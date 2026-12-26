@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { MyMembership } from "@/domains/pilot/people/port";
 import { guarded } from "@/lib/pilot/guarded-link";
-import { announcePilotSessionChange } from "@/lib/pilot/navigation-events";
+import { announcePilotSessionChange, isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { confirmAccount, confirmedAccountId, recheckAccount, sessionCount } from "@/lib/pilot/page-account";
 import { confirmedAt, failedAt, heldBy, mayPass, type Confirmed } from "../setup/held-screen";
 import { CARD, clearSetupStorage, PRIMARY_LINK, useSessionRevision } from "../setup/setup-api";
@@ -21,8 +21,20 @@ type Load =
   /** `session` is the session change it was read in: after another one, nothing of it is shown. */
   | { kind: "visitor"; session: number }
   | { kind: "signed-in"; me: MyMembership; confirmed: Confirmed; session: number };
-/** `sure`: it was known who is here when it was said. Any other line waits until that is known. */
-type Said = { tone: "ok" | "risk"; text: string; takesFocus: boolean; sure: boolean };
+type Said = {
+  tone: "ok" | "risk"; text: string; takesFocus: boolean;
+  /** It is for the account that is signed in here. Otherwise for someone who just was. */
+  theirs: boolean;
+  /** Shown also while it is not known who is here, because it was known when it was said. */
+  sure: boolean;
+  /** False when it was said in a hidden tab: then the next look at the page is the first one. */
+  seen: boolean;
+  /** Until the person who read it goes away or asks again. Only a fresh line takes the focus. */
+  fresh: boolean;
+};
+const looking = () => document.visibilityState !== "hidden";
+/** For a refusal that arrives when it is not known who reads it: true for who sent it, and for who came after. */
+const NOT_SAVED = "What was last sent from this page was not saved, because the account on this device changed.";
 
 /**
  * Who is here and where they stand: the first question of every People screen. A return to the tab asks it again. A visitor
@@ -34,13 +46,26 @@ export function useMe() {
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [again, setAgain] = useState(0);
   const [said, setSaid] = useState<Said | null>(null);
-  const unsure = useRef(true);
+  /** `asking`: this page asks again by itself or for the person in front of it, so nobody came or went. */
+  const unsure = useRef(true), asking = useRef(false);
 
-  // What was said goes when it is asked again who is here: the next person must not read it as theirs.
+  /**
+   * The next person must not read what was said to someone else. So a line goes on a real change, and waits on a return to
+   * the tab until the account it is for is confirmed. One for someone who was here before goes then too, unless it was never seen.
+   */
   useEffect(() => {
-    const forget = () => { unsure.current = true; setSaid(null); };
-    window.addEventListener("terroir:session-changed", forget);
-    return () => window.removeEventListener("terroir:session-changed", forget);
+    const cover = (event: Event) => {
+      unsure.current = true;
+      const real = !isPilotVisibilityCheck(event), asked = asking.current, seen = looking();
+      setSaid((last) => {
+        if (real || last === null) return null;
+        if (!last.seen) return { ...last, seen, sure: !last.theirs };
+        if (asked) return { ...last, fresh: false };
+        return last.theirs ? { ...last, sure: false, fresh: false } : null;
+      });
+    };
+    window.addEventListener("terroir:session-changed", cover);
+    return () => window.removeEventListener("terroir:session-changed", cover);
   }, []);
 
   useEffect(() => {
@@ -60,6 +85,7 @@ export function useMe() {
         return;
       }
       if (sent.status === 401) {
+        unsure.current = false;
         setLoad({ kind: "visitor", session: session.changes });
         return;
       }
@@ -79,7 +105,9 @@ export function useMe() {
   /** Every part of the page asks again, so one that also got no answer does not stay behind. */
   const checkAgain = useCallback(() => {
     setLoad((previous) => previous.kind === "unavailable" ? { kind: "loading" } : previous);
+    asking.current = true;
     recheckAccount();
+    asking.current = false;
   }, []);
   useRetryOnReconnect(load.kind === "unavailable", checkAgain);
 
@@ -88,7 +116,7 @@ export function useMe() {
   const held = state.kind === "signed-in" ? heldBy(state.confirmed, session.checks) : null;
   return {
     state, held, refresh, checkAgain,
-    said: said && (said.sure || held === null) ? said : null,
+    said: said && (said.sure || (state.kind === "signed-in" && held === null)) ? said : null,
     unsay: () => setSaid(null),
     /**
      * Something worked for the person on screen. Pass `takesFocus` when that took away the part they were using, and
@@ -97,14 +125,15 @@ export function useMe() {
     done: (text: string, { takesFocus = false, everywhere = false } = {}) => {
       const sure = !unsure.current;
       if (everywhere) recheckAccount();
-      setSaid({ tone: "ok", text, takesFocus, sure });
+      setSaid({ tone: "ok", text, takesFocus, theirs: true, sure, seen: looking(), fresh: true });
     },
     /** Someone else is here now, or this person signed in elsewhere. The page starts over for them, and tells them why. */
     someoneElse: (message: string) => {
+      const text = unsure.current ? NOT_SAVED : message;
       // The whole page learns it now. The first read that names them would otherwise do that, and take the line away.
       if (confirmedAccountId() === null) recheckAccount(); else announcePilotSessionChange();
       setLoad({ kind: "loading" });
-      setSaid({ tone: "risk", text: message, takesFocus: true, sure: true });
+      setSaid({ tone: "risk", text, takesFocus: true, theirs: false, sure: true, seen: looking(), fresh: true });
     },
   };
 }
@@ -113,7 +142,7 @@ export type Me = ReturnType<typeof useMe>;
 /** It takes the focus when what the person was using is gone from the page. That also scrolls it into view. */
 export function SaidLine({ said }: { said: Me["said"] }) {
   const line = useRef<HTMLParagraphElement>(null);
-  useEffect(() => { if (said?.takesFocus) line.current?.focus(); }, [said]);
+  useEffect(() => { if (said?.takesFocus && said.fresh) line.current?.focus(); }, [said]);
   if (!said) return null;
   return <p ref={line} tabIndex={-1} role={said.tone === "ok" ? "status" : "alert"} className={`${said.tone === "ok" ? OK_NOTICE : RISK_NOTICE} outline-none`}>{said.text}</p>;
 }
@@ -122,11 +151,14 @@ export function SaidLine({ said }: { said: Me["said"] }) {
 export function whileUnknown({ state, said, checkAgain }: Me): ReactNode {
   if (state.kind === "loading") return <p role="status" className="text-control text-ink-soft">Checking who is signed in…</p>;
   if (state.kind === "turned-off") return (
-    <section className={CARD}>
-      <h2 className="font-serif text-subheading">This account is turned off</h2>
-      <p role="alert" className="mt-xs text-control text-ink-soft">You can&apos;t join or use a profile with it. To use another account, sign out first.</p>
-      <Link href="/pilot/account" onClick={guarded("/pilot/account")} className={`mt-md ${PRIMARY_LINK}`}>Sign out from Your account</Link>
-    </section>
+    <div className="grid gap-lg">
+      <SaidLine said={said} />
+      <section className={CARD}>
+        <h2 className="font-serif text-subheading">This account is turned off</h2>
+        <p role="alert" className="mt-xs text-control text-ink-soft">You can&apos;t join or use a profile with it. To use another account, sign out first.</p>
+        <Link href="/pilot/account" onClick={guarded("/pilot/account")} className={`mt-md ${PRIMARY_LINK}`}>Sign out from Your account</Link>
+      </section>
+    </div>
   );
   if (state.kind === "not-ready") return <p className="text-control text-ink-soft">{state.message}</p>;
   if (state.kind === "unavailable") return (

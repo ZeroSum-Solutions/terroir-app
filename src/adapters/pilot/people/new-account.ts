@@ -45,14 +45,22 @@ async function makeAccount(server: ServerClient, { email, password }: Form): Pro
   const make = () => server.auth.admin.createUser({ id, email, password, email_confirm: true, app_metadata: { [MEMBER_MARK]: true } });
   let made = await make();
   // Of two forms with one email at the same moment, Auth answers the second with a fault of its own. Asked again, it knows.
-  if (made.error && classifyAuthError(made.error) === 503) made = await make();
+  const askedAgain = made.error !== null && classifyAuthError(made.error) === 503;
+  if (askedAgain) made = await make();
   const { data, error } = made;
-  if (error?.code === "email_exists") return "in_use";
+  if (error?.code === "email_exists") return askedAgain && await isMade(server, id) ? { id } : "in_use";
   if (BAD_EMAIL.has(error?.code ?? "")) return "bad_email";
   if (error) throw new PeopleUnavailable("account was not made", { cause: error });
   // An Auth server that ignores the id would have made a restaurant account, which must never join as a member's.
   if (data.user.id !== id) throw new PeopleUnavailable("account has another id");
   return { id };
+}
+
+/** The first request may have made the account although its answer was lost. Then the email is in use by this very form. */
+async function isMade(server: ServerClient, id: string): Promise<boolean> {
+  const { data, error } = await server.auth.admin.getUserById(id);
+  if (error && error.code !== "user_not_found") report(new PeopleUnavailable("can't tell whose account the email is", { cause: error }));
+  return data.user !== null;
 }
 
 /** Joins the new account in a session of its own, which ends here and is handed to nobody. */
@@ -94,7 +102,11 @@ export function createDoor(later: Later): JoinPort {
       const moment = pause(ANSWER_AFTER_MS).then(() => { answered = true; });
       const making = makeAccount(server, form);
       later(making.then(
-        (made) => typeof made === "string" ? undefined : joinOnce(made.id, form).catch(report),
+        (made) => {
+          if (typeof made !== "string") return joinOnce(made.id, form).catch(report);
+          // Too late to ask for another address: they were told to sign in, and that will not work.
+          if (made === "bad_email" && answered) report(new PeopleUnavailable("email was refused after the answer"));
+        },
         (error: unknown) => { if (answered) report(error); },
       ));
       if (await Promise.race([making, moment]) === "bad_email") return { ok: false, code: "PEOPLE_REQUEST_INVALID" };

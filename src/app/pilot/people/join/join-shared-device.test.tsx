@@ -6,6 +6,7 @@ import { sessionCount } from "@/lib/pilot/page-account";
 import { cleanup, click, mount } from "@/test/render";
 import { useSignedInAccount } from "../../account/use-signed-in-account";
 import { backToTab, button, field, fill, installPeopleServer, later, refusal, said, send, server, sessionChanged, visible } from "../people.test-helper";
+import { SaidLine, useMe } from "../use-me";
 import JoinPage from "./page";
 
 /** A tablet that several people use: what one of them typed, sent or was told never reaches the next. */
@@ -86,6 +87,9 @@ describe("what one person typed", () => {
     await act(async () => { window.dispatchEvent(new Event("online")); });
     expect(typed(page)).toBe("");
     expect(visible(page)).toContain("Not you? Sign out first");
+    // The page asked again by itself, so the person who sent the form may still be reading why it is gone.
+    expect(said(page)).toEqual([PEOPLE_REFUSALS[code].message]);
+    await backToTab();
     expect(said(page)).toEqual([]);
   });
 
@@ -155,6 +159,98 @@ describe("what one person was told", () => {
     expect(visible(page)).not.toContain("You've joined Terroir.");
     await read.release();
     expect(said(page)).toEqual(["You've joined Terroir."]);
+  });
+
+  it.each([
+    ["they have joined", "You've joined Terroir.", async () => {}, (reply: () => Promise<Response>) => reply()],
+    ["they had joined before", "You had already joined, so nothing in this form was saved.", async () => {
+      const age = { oldEnough: true, ruleVersion: "age-1", country: "PT" }, consent = { agreed: true, version: "membership-test-1" };
+      await server.world.reader(server.account).run({ version: 1, kind: "join", accountId: server.account!, operationKey: crypto.randomUUID(), handle: "another_tab", displayName: "Ada Example", age, consent });
+    }, (reply: () => Promise<Response>) => reply()],
+    ["someone else is signed in", PEOPLE_REFUSALS.ACCOUNT_CHANGED.message, async () => {}, async () => refusal("ACCOUNT_CHANGED")],
+  ])("is still there for them when it was said while they were in another tab: %s", async (_, line, before, reply) => {
+    const page = await open({ signedIn: true });
+    await before();
+    const tab = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    server.onSend = reply;
+    await send(page);
+    act(() => (document.activeElement as HTMLElement).blur());
+    // Another tab has this one ask again meanwhile, which nobody sees either.
+    await backToTab();
+    tab.mockRestore();
+    await backToTab();
+    expect(said(page)).toEqual([line]);
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("goes unseen when someone signs in from another tab meanwhile", async () => {
+    const page = await open({ signedIn: true });
+    const tab = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    server.onSend = async () => refusal("ACCOUNT_CHANGED");
+    await send(page);
+    await signIn();
+    await sessionChanged();
+    tab.mockRestore();
+    await backToTab();
+    expect(visible(page)).toContain("Joining isn't finished for this account.");
+    expect(said(page)).toEqual([]);
+  });
+
+  /** A page that a visitor can read too, such as someone's profile. */
+  function Anyone() { const me = useMe(); return <><SaidLine said={me.said} /><button onClick={() => me.done("Done.")}>Do it</button></>; }
+  it("is not told to a visitor after its person signed out", async () => {
+    await signIn();
+    const page = await mount(<Anyone />);
+    await click(button(page, "Do it"));
+    expect(said(page)).toEqual(["Done."]);
+    server.account = null;
+    await backToTab();
+    expect(said(page)).toEqual([]);
+  });
+
+  it("comes back with their page when they return, and leaves the focus alone", async () => {
+    const page = await open({ signedIn: true });
+    await send(page);
+    expect(document.activeElement?.textContent).toContain("Welcome");
+    act(() => (document.activeElement as HTMLElement).blur());
+    await backToTab();
+    expect([said(page), document.activeElement]).toEqual([["You've joined Terroir."], document.body]);
+  });
+
+  it("is not told as if they had sent it to whoever comes back while it is not known who that is", async () => {
+    const page = await open({ signedIn: true });
+    const answer = later(), read = later(), answers = globalThis.fetch;
+    server.onSend = async () => { await answer.wait; return refusal("ACCOUNT_CHANGED"); };
+    await send(page);
+    await signIn();
+    vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => { if (init?.method !== "POST") await read.wait; return answers(address, init); });
+    await backToTab();
+    await answer.release();
+    await read.release();
+    expect(visible(page)).toContain("Joining isn't finished for this account.");
+    expect(said(page)).toEqual(["What was last sent from this page was not saved, because the account on this device changed."]);
+  });
+
+  it("is kept until the page can be read when it could not be known who came back", async () => {
+    const page = await open({ signedIn: true });
+    const answer = later();
+    server.onSend = async (reply) => { const done = await reply(); await answer.wait; return done; };
+    await send(page);
+    server.onRead = lost;
+    await backToTab();
+    await answer.release();
+    expect(visible(page)).not.toContain("You've joined Terroir.");
+    server.onRead = (reply) => reply();
+    await click(button(page, "Try again"));
+    expect(said(page)).toEqual(["You've joined Terroir."]);
+  });
+
+  it("is told also when the account that is here now is turned off", async () => {
+    const page = await open({ signedIn: true });
+    await signIn();
+    server.onRead = async () => refusal("SETUP_ACTOR_DISABLED");
+    await send(page);
+    expect(said(page)).toEqual([PEOPLE_REFUSALS.ACCOUNT_CHANGED.message, expect.stringContaining("You can't join")]);
   });
 
   it("is told to the person who joined, also when the page can't be read again", async () => {

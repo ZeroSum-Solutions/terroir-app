@@ -1,5 +1,6 @@
 import { after } from "next/server";
 
+import { peopleIsOpen } from "@/adapters/pilot/people/is-open";
 import { createDoor } from "@/adapters/pilot/people/new-account";
 import { createMember } from "@/adapters/pilot/people/member";
 import { callsAs } from "@/adapters/pilot/people/people-calls";
@@ -38,12 +39,15 @@ const NOTHING_SAVED = "Terroir can't answer right now, so nothing was saved. Try
 const MAYBE_SAVED = "We don't know if this was saved. Send it again in a moment. Nothing is saved twice.";
 const MAYBE_MADE = "We don't know if your account was made. Send the form again in a moment. Sending it twice does no harm.";
 
+/** A fault here is left to the call that follows, which says what is wrong. */
+const isOpen = () => peopleIsOpen().catch(() => true);
+
 /** GET /api/pilot/people. */
 export async function readPeople(request: Request): Promise<Response> {
   const asked = new URL(request.url).searchParams;
   const { data: query } = peopleQuerySchema.safeParse(Object.fromEntries(asked));
   if (!query || asked.size !== Object.keys(query).length) return refuse("PEOPLE_REQUEST_INVALID");
-  if (query.view !== "me") return notReady();
+  if (query.view !== "me" || !await isOpen()) return notReady();
   const account = await openAccountReader();
   if (account instanceof Response) return account;
   const me = await account.read("read_my_membership", {}, myMembershipSchema);
@@ -55,7 +59,7 @@ export async function commandPeople(request: Request): Promise<Response> {
   if (!isSameOrigin(request)) return words("NOT_ALLOWED", "Request not allowed.", 403);
   const command = await readCommand(request);
   if (command instanceof Response) return command;
-  if (command.kind !== "create_account" && command.kind !== "join") return notReady();
+  if ((command.kind !== "create_account" && command.kind !== "join") || !await isOpen()) return notReady();
   let session: PinnedSession | NoSession;
   try {
     session = await pinSession();

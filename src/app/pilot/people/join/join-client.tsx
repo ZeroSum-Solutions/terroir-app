@@ -37,7 +37,7 @@ export function JoinClient() {
     <div className="grid gap-lg">
       <SaidLine said={said} />
       <HeldScreen held={page.held} onRetry={page.checkAgain} onClear={clear}>
-        {me.state === "joined" ? <Welcome profile={me.profile} arrived={said?.tone === "ok"} /> : (
+        {me.state === "joined" ? <Welcome profile={me.profile} arrived={said?.tone === "ok" && said.fresh} /> : (
           <div className="grid gap-lg">
             <div className="grid gap-xs text-control">
               <SignedInAs accountId={me.accountId} />

@@ -16,8 +16,10 @@ vi.mock("next/server", async (original) => ({ ...await original<object>(), after
 const ORIGIN = "http://127.0.0.1:3100";
 const SERVER_KEY = "synthetic-server-key";
 const RPC = "POST /rest/v1/rpc/";
-const [ANNOUNCE, MAKE, SIGN_IN, JOIN, SIGN_OUT, ME] =
-  [`${RPC}open_member_signup`, "POST admin/users", "POST token?grant_type=password", `${RPC}join_terroir`, "POST logout?scope=local", `${RPC}read_my_membership`];
+/** Asked once, until the database has what joining needs. */
+const OPEN = `${RPC}read_member_records`;
+const [ANNOUNCE, MAKE, LOOK, SIGN_IN, JOIN, SIGN_OUT, ME] =
+  [`${RPC}open_member_signup`, "POST admin/users", "GET admin/users/id", "POST token?grant_type=password", `${RPC}join_terroir`, "POST logout?scope=local", `${RPC}read_my_membership`];
 
 const details = {
   handle: "invented_person", displayName: "Invented Person",
@@ -47,7 +49,7 @@ const told = async (response: Response) => {
   expect(response.headers.get("cache-control")).toBe("no-store");
   return { status: response.status, ...await response.json() as object };
 };
-const asked = () => calls.map(({ what }) => what);
+const asked = () => calls.map(({ what }) => what.replace(/[\da-f-]{36}$/u, "id"));
 const lastBody = (what: string) => calls.findLast((call) => call.what === what)!.body!;
 /** What a database function raises: the code is the message. */
 const raise = (message: string, code = "P0001", status = 400) => () => Response.json({ code, message, details: null, hint: null }, { status });
@@ -55,7 +57,7 @@ const says = (value: unknown) => () => Response.json(value);
 const slowly = (millis: number, reply: () => Response) => () => new Promise<Response>((resolve) => { setTimeout(() => resolve(reply()), millis); });
 let records: string[] = [];
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   resetFakeAuth(); __resetRateLimitForTests(); later.length = 0; records = [];
   vi.stubEnv("NEXT_PUBLIC_APP_URL", ORIGIN);
@@ -67,8 +69,58 @@ beforeEach(() => {
   replies.set(SIGN_OUT, () => new Response(null, { status: 204 }));
   replies.set(JOIN, says(joined));
   replies.set(ME, says(me));
+  replies.set(OPEN, raise("permission denied for function read_member_records", "42501", 401));
+  await get("?view=me");
+  calls.length = 0;
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+describe("before the database can close a profile again", () => {
+  const missing = raise("Could not find the function public.read_member_records", "PGRST202", 404);
+  /** The route as a server that has just started. */
+  const fresh = async () => { vi.resetModules(); calls.length = 0; return await import("./route"); };
+  const sendTo = (route: { POST: typeof POST }, body: unknown) => route.POST(new Request(`${ORIGIN}/api/pilot/people`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify(body) }));
+  const look = (route: { GET: typeof GET }) => route.GET(new Request(`${ORIGIN}/api/pilot/people?view=me`));
+
+  it("is not ready for anyone, makes no account and joins nobody", async () => {
+    replies.set(OPEN, missing);
+    const route = await fresh();
+    for (const signedIn of [false, true]) {
+      if (signedIn) { replies.delete(SIGN_IN); await signInAs(alice); }
+      for (const response of [await look(route), await sendTo(route, form), await sendTo(route, command)]) {
+        expect(await told(response)).toMatchObject({ status: 503, code: "not_ready" });
+      }
+    }
+    expect(new Set(asked())).toEqual(new Set([OPEN]));
+  });
+
+  it("opens by itself once the database is ready, and does not ask again", async () => {
+    replies.set(OPEN, missing);
+    const route = await fresh();
+    expect(await told(await look(route))).toMatchObject({ code: "not_ready" });
+    replies.set(OPEN, raise("permission denied for function read_member_records", "42501", 401));
+    expect((await look(route)).status).toBe(401);
+    replies.set(OPEN, missing);
+    expect((await look(route)).status).toBe(401);
+    expect(asked()).toEqual([OPEN, OPEN]);
+  });
+
+  it.each<[string, () => Response]>([["no answer", () => { throw new TypeError("fetch failed"); }], ["a fault", raise("schema cache", "PGRST002", 503)]])("lets the call itself say what is wrong, and asks again: %s", async (_, reply) => {
+    replies.set(OPEN, reply);
+    const route = await fresh();
+    replies.delete(SIGN_IN); await signInAs(alice);
+    replies.set(ME, raise("schema cache", "PGRST002", 503));
+    for (let time = 0; time < 2; time += 1) expect(await told(await look(route))).toEqual({ status: 503, message: "We can't show this right now. Try again in a moment." });
+    expect(asked().filter((what) => what === OPEN)).toHaveLength(2);
+  });
+
+  it("answers as usual when the server has no address for the database", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "");
+    const route = await fresh();
+    expect(await told(await look(route))).toMatchObject({ status: 503, message: "We can't show this right now. Try again in a moment." });
+    expect(await told(await sendTo(route, command))).toMatchObject({ status: 503, message: expect.stringContaining("nothing was saved") as string });
+  });
+});
 
 describe("making an account", () => {
   const MADE = { status: 200, version: 1, kind: "create_account", next: "sign_in" };
@@ -94,11 +146,18 @@ describe("making an account", () => {
   it("gives one answer, at one moment, whatever became of the account", async () => {
     const fault = () => Response.json({ message: "no" }, { status: 500 });
     const all = [ANNOUNCE, MAKE, SIGN_IN, JOIN, SIGN_OUT];
+    /** The first answer about the new account is lost, and the second says that its email is in use: by whom, Auth tells by id. */
+    const lostAnswer = (look: () => Response | Promise<Response>) => () => {
+      replies.set(MAKE, [refusal(504), refusal(422, "email_exists")]);
+      replies.set(ANNOUNCE, () => { replies.set(`GET admin/users/${String(lastBody(ANNOUNCE).p_account_id)}`, look); return new Response(null, { status: 204 }); });
+    };
     const stories: [string, () => void, string[], string[]][] = [
       ["a new email", () => {}, all, []],
       // Its password is not tried and its account is not joined.
       ["an email in use", () => replies.set(MAKE, refusal(422, "email_exists")), [ANNOUNCE, MAKE], []],
-      ["two forms at once", () => replies.set(MAKE, [refusal(500, "unexpected_failure"), refusal(422, "email_exists")]), [ANNOUNCE, MAKE, MAKE], []],
+      ["two forms at once", lostAnswer(refusal(404, "user_not_found")), [ANNOUNCE, MAKE, MAKE, LOOK], []],
+      ["an account whose first answer was lost", lostAnswer(() => Response.json({ id: lastBody(ANNOUNCE).p_account_id })), [ANNOUNCE, MAKE, MAKE, LOOK, SIGN_IN, JOIN, SIGN_OUT], []],
+      ["nobody can tell whose email it is", lostAnswer(refusal(500, "unexpected_failure")), [ANNOUNCE, MAKE, MAKE, LOOK], ["UNEXPECTED_FAILURE"]],
       ["a taken handle", () => replies.set(JOIN, raise("PEOPLE_HANDLE_TAKEN", "23505", 409)), all, []],
       ["a sign-in that fails", () => replies.set(SIGN_IN, refusal(429, "over_request_rate_limit")), [ANNOUNCE, MAKE, SIGN_IN], ["OVER_REQUEST_RATE_LIMIT"]],
       ["a sign-in as someone else", () => replies.set(SIGN_IN, says({ access_token: "other-access", refresh_token: "other", token_type: "bearer", expires_in: 3600, user: { id: victim.id } })), [ANNOUNCE, MAKE, SIGN_IN, SIGN_OUT], [""]],
@@ -107,6 +166,8 @@ describe("making an account", () => {
       ["a session that won't end", () => replies.set(SIGN_OUT, refusal(500, "unexpected_failure")), [...all, SIGN_OUT], ["CHECK_SESSION_LEFT_OPEN"]],
       ["a slow account", () => replies.set(MAKE, slowly(9000, () => Response.json({ id: lastBody(MAKE).id }))), all, []],
       ["a slow account that is not made", () => replies.set(MAKE, slowly(9000, refusal(500, "unexpected_failure") as () => Response)), [ANNOUNCE, MAKE, MAKE], ["UNEXPECTED_FAILURE"]],
+      ["an email in use, found late", () => replies.set(MAKE, slowly(9000, refusal(422, "email_exists") as () => Response)), [ANNOUNCE, MAKE], []],
+      ["an email refused too late", () => replies.set(MAKE, slowly(9000, refusal(400, "email_address_invalid") as () => Response)), [ANNOUNCE, MAKE], [""]],
       ["a slow join", () => replies.set(JOIN, slowly(9000, () => Response.json(joined))), all, []],
     ];
     const working = new Map(replies);
@@ -157,7 +218,8 @@ describe("making an account", () => {
   it.each(["validation_failed", "email_address_invalid"])("asks for another email when Auth doesn't take this one: %s", async (code) => {
     replies.set(MAKE, refusal(400, code));
     expect(await told(await post(form))).toMatchObject({ status: 400, code: "PEOPLE_REQUEST_INVALID" });
-    expect(asked()).toEqual([ANNOUNCE, MAKE]);
+    await Promise.all(later);
+    expect([asked(), records]).toEqual([[ANNOUNCE, MAKE], []]);
   });
 
   it("refuses a form that can't pass before it calls anything", async () => {
