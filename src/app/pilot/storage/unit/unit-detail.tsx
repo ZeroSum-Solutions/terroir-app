@@ -15,7 +15,6 @@ import { count, filledWords, placeWords, sizeWords, storageHref, whereWords } fr
 import { useStorageCommand, useStorageRead, type Cellar } from "../use-storage";
 import { DeleteUnit } from "./delete-unit";
 import { FitPhoto } from "./fit-photo";
-import { PhotoWithSlots } from "./photo-stage";
 import { SlotMap, type Step } from "./slot-map";
 
 const TITLE = "Storage unit";
@@ -119,10 +118,7 @@ function Unit({ id, wanted, cellar }: { id: string; wanted: string | null; cella
         {doing === "change" ? <UnitForm cellar={cellar} opened={value} onSaved={() => close(true, true)} onClose={close} reload={reload} />
           : doing === "fit" ? <FitPhoto cellar={cellar} opened={value} onSaved={() => close(true, true)} onClose={close} />
           : doing === "delete" ? <DeleteUnit command={removal} unit={unit} done={gone} onDeleted={deleted} onClose={close} /> : (
-            <>
-              <SlotMap cellar={cellar} opened={value} command={command} last={last} setLast={setLast} stale={stale} refused={refused} wanted={lit ? wanted : null} onSeen={() => setLit(false)} reload={reload} />
-              {unit.photo ? <PhotoWithSlots opened={value} photo={unit.photo} lit={(lit && value.bottles.find(({ bottle }) => bottle.bottleId === wanted)) || null} /> : null}
-            </>
+            <SlotMap cellar={cellar} opened={value} command={command} last={last} setLast={setLast} stale={stale} refused={refused} wanted={lit ? wanted : null} onSeen={() => setLit(false)} reload={reload} />
           )}
         <div className="grid gap-sm">
           {/* Always there, so that a screen reader hears the words arrive. */}

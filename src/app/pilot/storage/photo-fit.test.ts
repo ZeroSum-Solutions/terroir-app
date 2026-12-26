@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Corners } from "@/domains/pilot/storage/port";
-import { firstEdge, onPhoto, PHOTO_ONLY, placed, sideOfFirst, spotsOn, START, turned, viewOf, withCorner } from "./photo-fit";
+import { firstEdge, onPhoto, openingAt, PHOTO_ONLY, placed, sideOfFirst, spotsOn, START, turned, viewOf, withCorner } from "./photo-fit";
 
 const corners = (...points: [number, number][]) => points.map(([x, y]) => ({ x, y })) as Corners;
 const row = (columns: number, more = {}) => ({ columns, holds: 1, pile: false, missing: [] as number[], height: 10, ...more });
@@ -61,6 +61,34 @@ describe("marks on a slanted photo", () => {
         expect((across * (y - from.y) * height - down * (x - from.x)) / Math.hypot(across, down)).toBeGreaterThan(size / 2);
       }
     }
+  });
+});
+
+describe("a press on the photo", () => {
+  const angled = corners([1000, 500], [9000, 2500], [8000, 8000], [500, 9500]);
+  const rows = [row(4, { missing: [2] }), row(3, { height: 30 }), row(1, { height: 5 })];
+
+  it("finds the opening that lies there, on each side of every edge between two", () => {
+    const at = onPhoto(angled);
+    const near = 1e-6;
+    const heights = [0, 10 / 45, 40 / 45, 1];
+    for (const [index, { columns, missing }] of rows.entries()) {
+      for (let column = 1; column <= columns; column += 1) {
+        const [left, right] = [(column - 1) / columns + near, column / columns - near];
+        const [top, bottom] = [heights[index] + near, heights[index + 1] - near];
+        for (const point of [at(left, top), at(right, top), at(right, bottom), at(left, bottom), at((left + right) / 2, (top + bottom) / 2)]) {
+          expect(openingAt(rows, angled, point)).toEqual(missing.includes(column) ? null : { row: index + 1, column });
+        }
+      }
+    }
+  });
+
+  it("finds none beside the unit", () => {
+    for (const [x, y] of [[0, 0], [7000, 1500], [1000, 499], [9001, 2500], [8001, 8001], [499, 9500], [10_000, 5000], [5000, 10_000], [20_000, 20_000], [-10_000, 5000]]) expect(openingAt(rows, angled, { x, y }), `${x},${y}`).toBeNull();
+  });
+
+  it("goes by the turned slots when the photo lies on its side", () => {
+    expect([[8500, 2000], [8500, 8000], [1500, 2000]].map(([x, y]) => openingAt([row(2), row(2)], turned(START), { x, y }))).toEqual([{ row: 1, column: 1 }, { row: 1, column: 2 }, { row: 2, column: 1 }]);
   });
 });
 
