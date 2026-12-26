@@ -280,7 +280,7 @@ describe("a decision", () => {
   it("offers nothing against a person for a club, sends no notice, and says that reporters see the outcome", async () => {
     const page = await open(club);
     expect(labels()).toEqual(["Take no action", "Hide it"]);
-    expect(page.textContent).toContain("Nobody gets a notice about it. Whoever reported it can see whether a moderator acted, and nothing more. Every choice closes the open report above.");
+    expect(page.textContent).toContain("Nobody gets a notice about it. Whoever reported it can see whether a moderator acted, and nothing more.Every choice closes the open report above.");
   });
 
   it("asks nothing when there is nothing left to decide", async () => {

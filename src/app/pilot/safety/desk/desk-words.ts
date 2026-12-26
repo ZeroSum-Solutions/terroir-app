@@ -55,12 +55,12 @@ type Told = Pick<SafetyRead<"case">, "item" | "about" | "openReports" | "actions
 export const effectOf = (action: DecisionAction, { about }: Pick<Told, "about">) => (action === "suspend" && about === null ? "They can’t join again until it ends." : EFFECTS[action]);
 
 /** Who learns of a decision, and which reports it closes. True of every choice, so that it is read once. `shown` and `later` count the open reports on the page and the ones after them. */
-export function tellsWords({ item, about, openReports, actions }: Told, { shown, later }: { shown: number; later: number }): string {
+export function tellsWords({ item, about, openReports, actions }: Told, { shown, later }: { shown: number; later: number }): string[] {
   const told = isShared(item.kind) ? "Nobody gets a notice about it."
     : about === null ? "This person has left, so no notice reaches them unless they join again."
       : `${openReports > 0 ? "Unless you take no action, the person" : "The person"} is told what was decided and for which rule, but not who decided or what you write below.`;
   const stay = actions.filter((action) => !(CLOSING_ACTIONS as readonly DecisionAction[]).includes(action)).map((action) => `“${ACTION_LABELS[action]}”`);
-  const closes = shown === 0 ? "" : ` Every choice closes the open ${shown === 1 ? "report" : "reports"} above${stay.length > 0 ? `, except ${stay.join(" and ")}` : ""}.`;
+  const closes = shown === 0 ? "" : `Every choice closes the open ${shown === 1 ? "report" : "reports"} above${stay.length > 0 ? `, except ${stay.join(" and ")}` : ""}.`;
   const open = later === 0 ? "" : ` ${later} later ${later === 1 ? "report is" : "reports are"} not shown yet and will stay open.`;
-  return `${told} Whoever reported it can see whether a moderator acted, and nothing more.${closes}${open}`;
+  return [`${told} Whoever reported it can see whether a moderator acted, and nothing more.`, `${closes}${open}`.trim()].filter(Boolean);
 }

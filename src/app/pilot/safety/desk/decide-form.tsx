@@ -75,7 +75,7 @@ export function DecideForm({ found, accountId, shown, onAgain, onClosed, onDecid
     <section aria-labelledby={`${id}-title`} className={CARD} onClickCapture={settledPress}>
       <h2 id={`${id}-title`} className="font-serif text-subheading">Decide</h2>
       {opened !== JSON.stringify(found.seen) ? <p role="status" className="mt-xs text-control font-semibold">This case changed after you opened it. Look at it again before you decide.</p> : null}
-      <p className="mt-xs text-control text-ink-soft">{tellsWords(found, { shown: shown.open, later: found.openReports - shown.open })}</p>
+      {tellsWords(found, { shown: shown.open, later: found.openReports - shown.open }).map((words) => <p key={words} className="mt-xs text-control text-ink-soft">{words}</p>)}
       <form ref={form} noValidate onSubmit={submit} className={`${styles.form} mt-sm text-control`}>
         <fieldset disabled={busy} className={styles.reasons} aria-describedby={describes("action")}>
           <legend className={styles.label}>What should happen?</legend>
