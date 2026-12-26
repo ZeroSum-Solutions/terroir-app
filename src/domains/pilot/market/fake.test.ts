@@ -547,6 +547,35 @@ function marketRules(createWorld: () => MarketWorld | Promise<MarketWorld>) {
       expect([await told(sam), await told(bea)]).toEqual(before);
     });
 
+    it("shows the right year at once when its owner corrects it, and closes the offers that wait", async () => {
+      const { listingId, bottleId, fromBea, fromCal } = await bidding();
+      const before = await bea.read({ view: "listing", id: listingId });
+      const right: Wine = { ...before.wine, editionId: uuid(), vintage: 2018 };
+      await world.correctYear(bottleId, right);
+      expect(await bea.read({ view: "listing", id: listingId })).toEqual({ ...before, wine: right, listingVersion: 2 });
+      expect([await bea.offerState(fromBea), await cal.offerState(fromCal), await told(bea)]).toEqual(["closed", "closed", ["offer_closed"]]);
+      await refused(bea.offer(fromBea), "MARKET_LISTING_CHANGED");
+      await bea.offer(fromBea, euros(150), 2);
+      await world.correctYear(bottleId, null);
+      expect(await bea.read({ view: "listing", id: listingId })).toMatchObject({ wine: { ...right, editionId: null, vintage: null }, listingVersion: 3 });
+      await bea.offer(fromBea, euros(150), 3);
+      await world.correctYear(bottleId, { ...right, editionId: null, vintage: null }, true);
+      expect([await bea.offerState(fromBea), (await bea.read({ view: "listing", id: listingId })).listingVersion]).toEqual(["waiting", 3]);
+    });
+
+    it("keeps an agreement when the year is corrected, and leaves a listing that ended as it was", async () => {
+      const { listingId, bottleId, fromBea, beas } = await bidding();
+      const right = { ...(await bea.read({ view: "listing", id: listingId })).wine, editionId: uuid(), vintage: 2018 };
+      await sam.accept(beas);
+      const before = await told(bea);
+      await world.correctYear(bottleId, right);
+      expect(await bea.read({ view: "enquiry", id: fromBea })).toMatchObject({ offer: { state: "accepted" }, listing: { state: "agreed", wine: right } });
+      expect(await told(bea)).toEqual(before);
+      await sam.end(listingId, "finished");
+      await world.correctYear(bottleId, { ...right, editionId: uuid(), vintage: 2017 });
+      expect(await bea.read({ view: "listing", id: listingId })).toMatchObject({ state: "ended", wine: right, listingVersion: 2 });
+    });
+
     it("goes off show when its days are over, until the seller lists it again unchanged", async () => {
       const { listingId, fromBea, beas } = await bidding();
       await world.expire(listingId);

@@ -34,6 +34,8 @@ export interface MarketWorld {
   useBottle(bottleId: string): Promise<void>;
   /** Links the bottle's wine to a page or to none, or gives the page the vintage it lacked. `vintageMissing` as in `addBottle`. */
   linkWine(bottleId: string, wine: Wine | null, vintageMissing?: boolean): Promise<void>;
+  /** The owner corrects the year of the bottle's wine. `wine` is its page then, or null when none is linked. `vintageMissing` as in `addBottle`. */
+  correctYear(bottleId: string, wine: Wine | null, vintageMissing?: boolean): Promise<void>;
   /** The owner corrects or takes back one entry, so its id is no longer current. */
   dropEntry(entryId: string): Promise<void>;
   block(by: string, of: string): Promise<void>;
@@ -358,6 +360,15 @@ export function createMarketWorld(clock: () => number = () => Date.now()): Marke
       notify(listing.seller, "listing_flagged", listing);
     },
     async linkWine(bottleId, wine, vintageMissing = false) { Object.assign(bottles.get(bottleId)!, { wine, vintageMissing }); },
+    async correctYear(bottleId, wine, vintageMissing = false) {
+      const bottle = Object.assign(bottles.get(bottleId)!, { wine, vintageMissing });
+      const listing = liveListing(bottle);
+      if (!listing) return;
+      const right = wineOf(wine) ?? { ...listing.wine, editionId: null, vintage: null };
+      if (right.wineId === listing.wine.wineId && right.editionId === listing.wine.editionId) return;
+      closeOffers(listing, { accepted: false, notice: true });
+      Object.assign(listing, { wine: right, version: listing.version + 1 });
+    },
     async dropEntry(entryId) { for (const { history } of bottles.values()) for (const entry of history) if (entry.entryId === entryId) entry.current = false; },
     async block(by, of) {
       flip(blocks, pair(by, of), true);
