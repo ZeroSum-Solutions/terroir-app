@@ -19,7 +19,7 @@ export type FakeItem = {
   kind: ItemKind; id: string; /** The member id of the person who wrote it, or last changed it. */ writer: string | null;
   audience: Audience; text: string; photoIds: string[]; madeAt: string; deleted: boolean;
   /** Readers see only a page's name on it. */ asPage: boolean; /** The accounts behind its page or club. */ team: string[];
-  /** For a kind with a rule of its own, such as a message: the accounts it lets in. Null for the four audiences alone. */ insiders: string[] | null;
+  /** For a kind with a rule of its own, such as a message: the accounts it lets in, the writer alone if not said. Null for the four audiences alone. */ insiders: string[] | null;
 };
 
 type Held = { memberId: string; name: { handle: string; displayName: string } | null; at: string };
@@ -47,6 +47,8 @@ async function answer<T>(work: () => T): Promise<SafetyAnswer<T>> {
   }
 }
 
+/** Their own rule says who gets in, never the four audiences alone. */
+const CLOSED_KINDS: ReadonlySet<ItemKind> = new Set(["storage_unit", "message", "event_note", "listing_enquiry"]);
 const PAGE = 50;
 const HOUR = 3_600_000_000;
 const pair = (from: string, to: string) => `${from} ${to}`;
@@ -66,7 +68,7 @@ function pageOf<T>(rows: { key: string; row: T }[], after: string | undefined, o
 export class FakeSafety {
   /** By member id. A person who closes a profile and joins again has two, with one account. */
   readonly profiles = new Map<string, FakeProfile>();
-  /** Key: follower, then followed, both accounts. Closing a profile ends its follows: whoever sets `closed` deletes them here. */
+  /** Key: follower, then followed, both member ids. Closing a profile ends its follows: whoever sets `closed` deletes them here. */
   readonly follows = new Map<string, "accepted" | "waiting">();
   readonly moderators = new Set<string>();
   private readonly items: FakeItem[] = [];
@@ -96,7 +98,9 @@ export class FakeSafety {
   }
 
   put(item: Pick<FakeItem, "kind" | "id" | "writer" | "text"> & Partial<FakeItem>): FakeItem {
-    const whole = { audience: "members" as const, photoIds: [], madeAt: this.stamp(), deleted: false, asPage: false, team: [], insiders: null, ...item };
+    const writer = this.accountOf(item.writer);
+    const insiders = CLOSED_KINDS.has(item.kind) ? (writer === null ? [] : [writer]) : null;
+    const whole = { audience: "members" as const, photoIds: [], madeAt: this.stamp(), deleted: false, asPage: false, team: [], insiders, ...item };
     this.items.push(whole);
     return whole;
   }
@@ -107,7 +111,9 @@ export class FakeSafety {
     return found !== null && this.letsIn(found, viewer) && canSee(this.facts(viewer, found));
   }
 
-  private letsIn({ insiders }: FakeItem, viewer: string | null): boolean {
+  private letsIn({ kind, writer, insiders }: FakeItem, viewer: string | null): boolean {
+    // Only its owner ever sees a storage map.
+    if (kind === "storage_unit") return viewer !== null && viewer === this.accountOf(writer);
     return insiders === null || (viewer !== null && insiders.includes(viewer));
   }
 
@@ -137,6 +143,14 @@ export class FakeSafety {
     return memberId === null ? null : this.profiles.get(memberId)?.accountId ?? null;
   }
 
+  /** Under every member id the two have had. */
+  private endFollows(from: string, to: string): void {
+    for (const key of this.follows.keys()) {
+      const [follower, followed] = key.split(" ");
+      if (this.accountOf(follower) === from && this.accountOf(followed) === to) this.follows.delete(key);
+    }
+  }
+
   /** Whether one account blocked the other, under any member id the other has had. */
   private hasBlocked(one: string, other: string): boolean {
     return [...this.profiles.values()].some((profile) => profile.accountId === other && this.blocks.has(pair(one, profile.memberId)));
@@ -162,7 +176,7 @@ export class FakeSafety {
       audience: item.audience, hidden: this.isHidden(item), deleted: item.deleted,
       blocked: !nobodys && this.blocked(viewer, writer?.accountId ?? null),
       withdrawn: !nobodys && writer?.consentWithdrawn === true,
-      follows: !nobodys && viewer !== null && writer !== null && this.follows.get(pair(viewer, writer.accountId)) === "accepted",
+      follows: !nobodys && writer !== null && this.follows.get(pair(reader?.memberId ?? "", writer.memberId)) === "accepted",
     };
   }
 
@@ -219,7 +233,7 @@ export class FakeSafety {
     // The name only if the caller could open that person's page now: a mute must not read a private name.
     const opens = me.ageConfirmed && !this.isNameless(other) && other.audience !== "only_me" && !this.blocked(me.accountId, other.accountId);
     held.set(key, { memberId, name: opens ? { handle: other.handle, displayName: other.displayName } : null, at: this.stamp() });
-    if (kind === "block") for (const [from, to] of [[me, other], [other, me]]) this.follows.delete(pair(from.accountId, to.accountId));
+    if (kind === "block") for (const [from, to] of [[me, other], [other, me]]) this.endFollows(from.accountId, to.accountId);
     return "done";
   }
 
