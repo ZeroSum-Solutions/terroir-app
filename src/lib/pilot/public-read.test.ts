@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { PEOPLE_REFUSALS } from "@/domains/pilot/people/port";
 import { GET, POST } from "@/app/api/pilot/age/route";
-import { alice, calls, clock, jar, refusal, replies, resetFakeAuth, rewriteCookie, sent, signInAs, victim } from "@/lib/auth/fake-auth.test-helper";
+import { alice, calls, clock, jar, refusal, replies, resetFakeAuth, rewriteCookie, secondsFromNow, sent, signInAs, victim } from "@/lib/auth/fake-auth.test-helper";
 import { openAccountReader, openConsumerReader, readOwnFirst } from "./public-read";
 
 const noteFailure = vi.hoisted(() => vi.fn());
@@ -137,6 +137,16 @@ describe("someone with a session cookie", () => {
   });
   it.each<[string, () => void]>([
     ["Auth is down", () => replies.set("GET user", refusal(502))],
+    ["Auth fails with a word that sounds like a sign-out", () => replies.set("GET user", refusal(500, "session_not_found"))],
+    ["Auth is busy and uses a word that sounds like a sign-out", () => replies.set("GET user", refusal(429, "session_not_found"))],
+    ["Auth gives up with a word that sounds like a sign-out", () => replies.set("GET user", refusal(408, "session_not_found"))],
+    ["Auth answers with no object", () => replies.set("GET user", () => Response.json(null))],
+    ["Auth names nobody", () => replies.set("GET user", () => Response.json({}))],
+    ...([
+      ["nothing in it", () => Response.json({})], ["no object at all", () => Response.json(null)],
+      ["a refusal that has no words", () => Response.json(null, { status: 400 })], ["a page", () => new Response("<p>Back soon</p>")],
+    ] as const).map(([what, answer]): [string, () => void] =>
+      [`Auth renews the session and answers with ${what}`, () => { rewriteCookie({ expires_at: secondsFromNow(30) }); replies.set("POST token?grant_type=refresh_token", answer); }]),
     ["the database can't find the function, for a moment or at all", () => replies.set(MINE, noFunction)],
     ["the database is down", () => replies.set(MINE, () => { throw new TypeError("fetch failed"); })],
     ["the answer is about someone else", () => replies.set(MINE, () => Response.json(joined(true, victim.id)))],

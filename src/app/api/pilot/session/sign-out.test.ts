@@ -102,7 +102,7 @@ describe("DELETE /api/pilot/session", () => {
   });
 
   it("says any other failure and keeps the cookies, so \"still signed in\" is true", async () => {
-    for (const [what, reply] of [["GET user", refusal(401)], ["GET user", refusal(403)], ["GET user", refusal(502)], [HERE, refusal(401)], [HERE, refusal(403, "bad_jwt")], [HERE, refusal(403)], [HERE, refusal(404)], [HERE, refusal(503)], [HERE, unreachable]] as const) {
+    for (const [what, reply] of [["GET user", refusal(401)], ["GET user", refusal(403)], ["GET user", refusal(502)], ["GET user", () => Response.json({})], ["GET user", refusal(500, "bad_jwt")], [HERE, refusal(401)], [HERE, refusal(403, "bad_jwt")], [HERE, refusal(403)], [HERE, refusal(404)], [HERE, refusal(503)], [HERE, unreachable]] as const) {
       replies.clear(); await signInAs(alice); replies.set(what, reply);
       expect((await leave()).status).toBe(503); expect(signedInCookie()).toBe(true); expect(written).toEqual([]);
     }
