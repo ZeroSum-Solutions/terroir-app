@@ -10,14 +10,22 @@ import { PROFILE_AUDIENCE_WORDS } from "../audience-words";
 import { nameProblem } from "../field-checks";
 import { OK_NOTICE, RISK_NOTICE, TextField } from "../form-parts";
 import { maybeDone, STILL_UNKNOWN, useCommand } from "../use-command";
+import type { Missing } from "./missing-answer";
 
 type Values = Pick<MyProfile, "displayName" | "audience">;
 /** What the person changed, and the version that was on the page when they began. */
 type Draft = { values: Partial<Values>; from: number };
-/** What the server said to the last save. `version` is the one it made, or the one it refused to change. */
-type Outcome = { kind: "saved" | "refused"; text: string; version: number };
-/** A save without an answer, made from `version`. */
+/**
+ * What became of the last save. `version` is the one it made, or the one it refused to change. `unsaved`: something the
+ * person did is not stored, which a read found out, so what is stored goes with it.
+ */
+type Outcome = { kind: "saved" | "refused" | "unsaved"; text: string; version: number };
+/** A save without an answer, made from `version`. Only a newer version tells what it did: a refusal of a later save doesn't. */
 type Doubt = { text: string; version: number; sent: Values };
+const SAVED = "Saved.";
+const FIRST_ONLY = "Your first save worked. What you changed after that is not saved.";
+const UNCONFIRMED = "We couldn't confirm that save, and your profile has changed since.";
+const MAY_ARRIVE = "Your profile is stored as you see it here. What you sent before that got no answer, and could still arrive.";
 
 /** A field that holds what is stored is not a change. Kept as one, it would hide what another device stores later. */
 function changesIn(values: Partial<Values>, stored: Values): Partial<Values> {
@@ -32,11 +40,11 @@ function changesIn(values: Partial<Values>, stored: Values): Partial<Values> {
  * The name and who can see the profile. The page owns what is stored. This form keeps only what the person changed, so a newer
  * version from another device shows through wherever they changed nothing.
  */
-export function ProfileForm({ accountId, profile, ready, cleared, onSaved, onRefresh, onSomeoneElse, onOpen }: {
+export function ProfileForm({ accountId, profile, missing, cleared, onSaved, onRefresh, onSomeoneElse, onOpen }: {
   accountId: string;
   profile: MyProfile;
-  /** False while an answer is missing: its own card then holds the page's one red button. */
-  ready: boolean;
+  /** While an answer is missing, its own card holds the page's one red button. */
+  missing: Missing | null;
   cleared: number;
   onSaved: (profile: MyProfile) => void;
   onRefresh: () => void;
@@ -51,38 +59,45 @@ export function ProfileForm({ accountId, profile, ready, cleared, onSaved, onRef
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [doubt, setDoubt] = useState<Doubt | null>(null);
   const [answers, setAnswers] = useState(0);
-  const { sending, run } = useCommand(accountId, onSomeoneElse);
+  const { sending, run } = useCommand(accountId, (message) => onSomeoneElse(doubt ? `${message} ${STILL_UNKNOWN}` : message));
 
-  const [seen, setSeen] = useState({ profile, ready });
-  if (seen.profile.profileVersion !== profile.profileVersion || seen.ready !== ready) {
-    setSeen({ profile, ready });
+  const [seen, setSeen] = useState({ profile, missing });
+  if (seen.profile.profileVersion !== profile.profileVersion || seen.missing !== missing) {
+    setSeen({ profile, missing });
     const { displayName, ...rest } = draft?.values ?? {};
     // The old name with a space behind it is not a change either, and phones add one.
     const same = displayName === undefined || displayName.trim() === seen.profile.displayName;
     const left = changesIn(same ? rest : { ...rest, displayName }, profile);
     setDraft(draft && Object.keys(left).length > 0 ? { ...draft, values: left } : null);
     // The answer that the refusal asked for has been given.
-    if (ready && !seen.ready && outcome?.kind === "refused") setOutcome(null);
+    if (seen.missing !== null && seen.missing !== missing && outcome?.kind === "refused") setOutcome(null);
   }
 
   const values: Values = { displayName: profile.displayName, audience: profile.audience, ...draft?.values };
   const changed = values.displayName.trim() !== profile.displayName || values.audience !== profile.audience;
   const newerThan = (version: number | undefined) => version !== undefined && profile.profileVersion > version;
-  /** Nobody knows what a save did, until a newer version has been read or a later save worked. A refusal doesn't tell. */
-  const unsure = doubt !== null && !newerThan(doubt.version);
+  if (doubt !== null && !sending && newerThan(doubt.version)) {
+    const arrived = profile.displayName === doubt.sent.displayName && profile.audience === doubt.sent.audience, more = changed || outcome !== null;
+    setDoubt(null);
+    setOutcome({ kind: arrived && !more ? "saved" : "unsaved", text: !arrived ? UNCONFIRMED : more ? FIRST_ONLY : SAVED, version: profile.profileVersion });
+  }
+  const unsure = doubt !== null;
   useEffect(() => onOpen(sending || unsure), [sending, unsure, onOpen]);
   useRetryOnReconnect(unsure || outcome?.kind === "refused", onRefresh);
   const held = useLeaveGuardWithWords(sending || changed, sending ? "Your profile is still being saved. Wait for the answer, then leave."
     : unsure ? "We don't know if your changes were saved. Save them again to be sure. If you undo them here and leave, they may still have been saved."
       : "Your changes aren't saved. Save them, or press Undo my changes, then leave.");
   // The answer takes the focus, which also brings it on screen: after "Go" on a phone the name field is far above it.
-  useEffect(() => { if (answers > 0) line.current?.focus(); }, [answers]);
+  // Someone who went on to another part of the page keeps it there.
+  useEffect(() => {
+    const here = document.activeElement;
+    if (answers > 0 && (here === document.body || form.current?.contains(here))) line.current?.focus();
+  }, [answers]);
 
   function restart(next: Draft | null) {
     setDraft(next);
     setProblem(null);
     setOutcome(null);
-    if (!unsure) setDoubt(null);
   }
   useOnClear(cleared, () => restart(null));
   function edit(change: Partial<Values>) {
@@ -107,10 +122,12 @@ export function ProfileForm({ accountId, profile, ready, cleared, onSaved, onRef
     if (!sent) return;
     setAnswers((count) => count + 1);
     if (sent.ok) {
+      const { outcome: what, profile: now } = sent.data;
       setDraft(null);
-      setDoubt(null);
-      setOutcome({ kind: "saved", text: "Saved.", version: sent.data.profile.profileVersion });
-      onSaved(sent.data.profile);
+      // Nothing had to change, so the save before it has not arrived. It still can.
+      if (what === "unchanged" && doubt !== null && now.profileVersion === doubt.version) setDoubt({ ...doubt, text: MAY_ARRIVE });
+      else { setDoubt(null); setOutcome({ kind: "saved", text: SAVED, version: now.profileVersion }); }
+      onSaved(now);
       return;
     }
     if (maybeDone(sent)) setDoubt({ text: sent.message, version, sent: asked });
@@ -119,17 +136,15 @@ export function ProfileForm({ accountId, profile, ready, cleared, onSaved, onRef
     onRefresh();
   }
 
-  const arrived = doubt !== null && !unsure && profile.displayName === doubt.sent.displayName && profile.audience === doubt.sent.audience;
   function notice(): { ok: boolean; text: string } | null {
     if (sending) return null;
-    if (outcome?.kind === "refused") return { ok: false, text: unsure ? `${outcome.text} ${STILL_UNKNOWN}` : outcome.text };
+    if (!outcome) return doubt && { ok: false, text: doubt.text };
+    if (outcome.kind !== "saved") return { ok: false, text: unsure ? `${outcome.text} ${STILL_UNKNOWN}` : outcome.text };
     // A save that was sent twice gets its first answer, which can be older than what is stored.
-    if (outcome) return { ok: true, text: newerThan(outcome.version) ? "Your changes were saved. After that, your profile was changed on another page or device." : outcome.text };
-    if (doubt === null || unsure) return doubt && { ok: false, text: doubt.text };
-    return arrived ? { ok: true, text: "Saved." } : { ok: false, text: "We couldn't confirm that save, and your profile has changed since." };
+    return { ok: true, text: newerThan(outcome.version) ? "Your changes were saved. After that, your profile was changed on another page or device." : outcome.text };
   }
-  const said = notice();
-  const showStored = (changed && newerThan(draft?.from)) || (outcome?.kind === "refused" && newerThan(outcome.version)) || (doubt !== null && !unsure && !arrived);
+  const said = notice(), ready = missing === null;
+  const showStored = (changed && newerThan(draft?.from)) || outcome?.kind === "unsaved" || (outcome?.kind === "refused" && newerThan(outcome.version));
   return (
     <form ref={form} onSubmit={(event) => void save(event)} noValidate aria-label="Your profile" aria-busy={sending || undefined} className={`${CARD} grid gap-md`}>
       <TextField id={id} name="displayName" problems={{ displayName: problem }} label="Name" hint="Other people see this. It can be a nickname."

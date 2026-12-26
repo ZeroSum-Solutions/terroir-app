@@ -53,7 +53,7 @@ export function MissingAnswer({ accountId, missing, hidden, cleared, onSend, onR
   const [notice, setNotice] = useState<string | null>(null);
   /** An answer was sent and got no reply. A refusal of a later one doesn't tell what became of it. */
   const [lost, setLost] = useState(false);
-  const { sending, run } = useCommand(accountId, onSomeoneElse);
+  const { sending, run } = useCommand(accountId, (message) => onSomeoneElse(lost ? `${message} ${STILL_UNKNOWN}` : message));
   useRetryOnReconnect(lost, onRefresh);
   useOnClear(cleared, () => { form.current?.reset(); setProblems({}); });
   const words = WORDS[missing];

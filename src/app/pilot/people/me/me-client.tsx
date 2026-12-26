@@ -12,6 +12,9 @@ import { ProfileForm } from "./profile-form";
 /** Said in place of a page that went with the sign-in. It tells nothing about the person, because anyone may read it now. */
 const ENDED = { tone: "risk", takesFocus: true, fresh: true, text: "The sign-in ended before we knew if the last change was saved. Sign in again to see what is stored." } as const;
 
+/** Closing drops everything, so it doesn't matter what was typed or sent here. */
+const CLOSED = { tone: "risk", takesFocus: true, fresh: true, text: "Your profile was closed on another page or device. Nothing you changed here is kept." } as const;
+
 /** A member's own profile: the name, who can see it, and an answer that is missing. Nobody else ever sees this page. */
 export function MeClient() {
   const page = useMe();
@@ -42,10 +45,21 @@ export function MeClient() {
       if (theirs) setFound({ what: asked.missing });
     }
   }
-  useEffect(() => { if (found) done(WORDS[found.what].done, { takesFocus: true }); }, [found, done]);
+  // The focus was in the card, or the person went on to the profile and is typing there.
+  useEffect(() => { if (found) done(WORDS[found.what].done, { takesFocus: document.activeElement === document.body }); }, [found, done]);
   const nothingOpen = () => { setSaving(false); setAsked(null); };
   // Whoever is here has no profile, so what is open was not theirs, or went with it.
   if (me?.state === "not_joined" && (saving || asked)) nothingOpen();
+
+  /** The profile that this page last showed. When its account has none now, or a new one, the form went without a word. */
+  const [last, setLast] = useState<{ accountId: string; memberId: string | null } | null>(null);
+  const [closed, setClosed] = useState(false);
+  const memberId = me?.state === "joined" ? me.profile.memberId : null;
+  if (me && (last?.accountId !== me.accountId || last.memberId !== memberId)) {
+    setClosed(last?.accountId === me.accountId && last.memberId !== null);
+    setLast({ accountId: me.accountId, memberId });
+  }
+  if (closed && (page.held !== null || me === null)) setClosed(false);
 
   if (state.kind === "visitor") return (
     <div className="grid gap-lg">
@@ -56,17 +70,17 @@ export function MeClient() {
   if (me === null) return whileUnknown(page);
   if (me.state === "not_joined") return (
     <div className="grid gap-lg">
-      <SaidLine said={said} />
+      <SaidLine said={closed ? CLOSED : said} />
       <HeldScreen held={page.held} onRetry={page.checkAgain}>
         <NotJoinedCard>Join with this account to get a profile.</NotJoinedCard>
       </HeldScreen>
     </div>
   );
 
-  const { memberId } = me.profile;
-  const profile = saved && saved.memberId === memberId && saved.profileVersion > me.profile.profileVersion ? saved : me.profile;
+  const profile = saved && saved.memberId === me.profile.memberId && saved.profileVersion > me.profile.profileVersion ? saved : me.profile;
   const someoneElse = (message: string) => { nothingOpen(); page.someoneElse(message); };
   const shared = { accountId: me.accountId, cleared, onSomeoneElse: someoneElse, onRefresh: page.refresh };
+  const unsay = () => { setClosed(false); page.unsay(); };
   function answered(what: Missing) {
     const upTo = latest.current!;
     setGiven((last) => ({ ...(last?.read === upTo ? last : null), read: upTo, ...(what === "age" ? { age: true } : { consent: true }) }));
@@ -74,15 +88,15 @@ export function MeClient() {
   }
   return (
     <div className="grid gap-lg">
-      <SaidLine said={said} />
+      <SaidLine said={closed ? CLOSED : said} />
       <HeldScreen held={page.held} onRetry={page.checkAgain} onClear={() => setCleared((value) => value + 1)}>
         {/* Someone who closed their profile and joined again has a new one, which nothing typed for the old one may change. */}
         <div key={memberId} className="grid gap-lg">
           {missing ? (
             <MissingAnswer key={missing} missing={missing} hidden={me.consent === "withdrawn"} {...shared}
-              onSend={() => { page.unsay(); setAsked({ memberId, missing }); }} onRefused={() => setAsked(null)} onDone={() => answered(missing)} />
+              onSend={() => { unsay(); setAsked({ memberId: me.profile.memberId, missing }); }} onRefused={() => setAsked(null)} onDone={() => answered(missing)} />
           ) : null}
-          <ProfileForm profile={profile} ready={missing === null} {...shared} onOpen={setSaving} onSaved={(next) => { setSaved(next); page.unsay(); page.refresh(); }} />
+          <ProfileForm profile={profile} missing={missing} {...shared} onOpen={setSaving} onSaved={(next) => { setSaved(next); unsay(); page.refresh(); }} />
         </div>
       </HeldScreen>
     </div>
