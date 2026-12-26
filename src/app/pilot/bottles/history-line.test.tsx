@@ -29,6 +29,10 @@ it("makes what the owner said look different from what was recorded, with its ow
   expect(said.textContent).toContain("May 2019");
   expect([...said.querySelectorAll("p")].find((one) => one.textContent === "Two\nlines")?.className).toContain("whitespace-pre-line");
   expect(said.className).not.toBe(added.className);
+  // A corrected year is the owner's word too, with the time when they gave it.
+  const vintage = { vintageKind: "year", vintageYear: 2016 } as const;
+  const year = await line({ kind: "year", entryId: uuid(4), at, before: { ...vintage, vintageYear: 2015 }, after: vintage });
+  expect([year.className, year.querySelector("time")?.dateTime, year.querySelector("button")]).toEqual([said.className, at, null]);
   expect(css).toMatch(/\.said \{[^}]*border-inline-start-style: dashed/);
 });
 
@@ -36,6 +40,7 @@ it("keeps what was undone, corrected or taken back in sight, crossed out", async
   const over = async (entry: HistoryEntry) => (await line(entry)).dataset.over;
   expect(await over({ kind: "pour", ...drawn, undone: true })).toBe("true");
   expect(await over({ kind: "waste", ...drawn, reason: "spilled", undone: true })).toBe("true");
+  expect(await over({ kind: "take_out", entryId: uuid(2), at, version: 2, operationKey: uuid(9), reason: "sold", note: null, undone: true })).toBe("true");
   expect(await over({ kind: "pour", ...drawn, undone: false })).toBeUndefined();
   expect(await over(claim)).toBeUndefined();
   const back = await line({ ...claim, takenBackAt: at, said: { ...GIFT, when: null, words: null }, earlier: [{ entryId: uuid(4), at, said: GIFT }, { entryId: uuid(5), at, said: { ...GIFT, words: "From an aunt" } }] });

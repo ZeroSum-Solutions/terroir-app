@@ -1,8 +1,8 @@
-import { CLAIM_CONFIDENCES, CLAIM_KINDS, CLAIM_SOURCES, ENTRY_SOURCES, WASTE_REASONS, type BottlesRead, type HistoryEntry } from "@/domains/pilot/bottles/port";
+import { CLAIM_CONFIDENCES, CLAIM_KINDS, CLAIM_SOURCES, ENTRY_SOURCES, OUT_REASONS, WASTE_REASONS, type BottlesRead, type HistoryEntry } from "@/domains/pilot/bottles/port";
 import { COLLECTION_LOCATION_SEPARATOR } from "@/domains/pilot/collection/contract";
 import { csvCell } from "@/domains/pilot/csv";
 
-import { LEFT, newestLines, SOURCE_WORDS } from "./history-words";
+import { LEFT, newestLines, reasonWords, SOURCE_WORDS } from "./history-words";
 
 export type RecordRow = BottlesRead<"records">["rows"][number];
 type Claim = Extract<HistoryEntry, { kind: "claim" }>;
@@ -11,15 +11,15 @@ type Claim = Extract<HistoryEntry, { kind: "claim" }>;
 const COLUMNS = [
   "bottle_id", "producer", "wine", "vintage_kind", "vintage_year", "volume_ml", "in_collection", "line_id", "recorded_utc", "recorded_by", "event",
   "amount_ml", "left_ml", "kept_with", "reason", "undone", "undoes_line_id", "location_id", "location", "from_location_id", "from_location",
-  "storage_id", "storage", "slot", "bottles_added", "note", "date_you_gave", "how_you_know", "how_sure_you_are", "your_words", "taken_back_utc", "corrected_by_line_id",
+  "storage_id", "storage", "slot", "bottles_added", "note", "vintage_kind_before", "vintage_year_before", "vintage_kind_after", "vintage_year_after", "date_you_gave", "how_you_know", "how_sure_you_are", "your_words", "taken_back_utc", "corrected_by_line_id",
 ] as const;
 type Cells = Partial<Record<(typeof COLUMNS)[number], string | number | null>>;
 
 const EVENTS: Record<Exclude<HistoryEntry["kind"], "claim">, string> = {
   added: "Added to your collection", open: "Opened", pour: "Poured", waste: "Threw away", undo: "Put back", close: "Finished",
   count: "Measured what was left", move: "Moved", placed: "Put in storage", left: "Left storage",
+  take_out: "Taken out of your collection", put_back: "Put back in your collection", year: "Vintage corrected",
 };
-const reasonWords = (reasons: Readonly<Record<string, string>>, reason: string | null) => (reason !== null && Object.hasOwn(reasons, reason) ? reasons[reason] : reason);
 const nameOf = ({ path }: { path: readonly string[] }) => path.join(COLLECTION_LOCATION_SEPARATOR);
 
 /** What only this kind of line has. */
@@ -36,7 +36,12 @@ function ownCells(entry: Exclude<HistoryEntry, Claim>): Cells {
     case "move": return {
       from_location_id: entry.from.locationId, from_location: nameOf(entry.from), location_id: entry.to.locationId, location: nameOf(entry.to),
     };
-    case "placed": case "left": return { storage_id: entry.unitId, storage: entry.unitName, slot: entry.slotName, ...(entry.kind === "left" && { reason: reasonWords(LEFT, entry.reason) }) };
+    case "take_out": return { reason: reasonWords(OUT_REASONS, entry.reason), note: entry.note, undone: entry.undone ? "yes" : "no" };
+    case "put_back": return { undoes_line_id: entry.undoes };
+    case "year": return {
+      vintage_kind_before: entry.before.vintageKind, vintage_year_before: entry.before.vintageYear, vintage_kind_after: entry.after.vintageKind, vintage_year_after: entry.after.vintageYear,
+    };
+    case "placed": case "left": return { storage_id: entry.unitId, storage: entry.unitName, slot: entry.slotName, ...(entry.kind === "left" && { reason: entry.reason && reasonWords(LEFT, entry.reason) }) };
   }
 }
 
