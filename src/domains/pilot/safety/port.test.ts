@@ -121,8 +121,8 @@ describe("what a person is told", () => {
     }
   });
 
-  it("can report every kind but a private one, and limits the three actions of 0199", () => {
+  it("can report every kind but a private one, and limits the four actions of this lane", () => {
     expect(Object.keys(ITEM_KINDS).filter((kind) => !(REPORTABLE_KINDS as string[]).includes(kind))).toEqual(["storage_unit"]);
-    expect(Object.keys(HOURLY_ALLOWANCES)).toEqual(["follow", "profile", "report"]);
+    expect(Object.keys(HOURLY_ALLOWANCES)).toEqual(["follow", "answer_follow", "profile", "report"]);
   });
 });
