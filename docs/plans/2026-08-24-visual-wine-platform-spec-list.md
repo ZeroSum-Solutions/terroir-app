@@ -21,7 +21,8 @@ Migration numbers define deterministic replay order, not commit landing chronolo
 [consumer build plan](2026-12-26-consumer-build.md) supersedes them: the rows stay so that the
 numbers are never reused, and `src/test/contracts/schema-numbers.test.ts` refuses a file with
 one of them. From `0198` on, numbers land in order without a gap, each row in the same pull
-request as its SQL. The CI uniqueness/manifest check governs every migration numbered `0112`
+request as its SQL. The free numbers below `0198`, such as `0180`, stay empty: a database that
+already has `0197` would refuse them. The CI uniqueness/manifest check governs every migration numbered `0112`
 or higher. No migration in that governed range may be created except from this manifest.
 
 | # | File | Contents | Depends on | Spec |
@@ -105,15 +106,14 @@ or higher. No migration in that governed range may be created except from this m
 | 0195 | `undo_after_other_place.sql` | Candidate/local guard on the assistant's count undo (0172): the undo is refused with `AGENT_COUNT_UNDO_UNAVAILABLE` while a count of the same delivery at another place stands that was recorded after the assistant's count (ordered by the commit stamps of the two operations, which are taken after the venue lock). An assistant count that was undone, and its undo, do not stand. The 0172 check keeps its name behind a new one; its own places are checked as before. One private helper function; no table, view, policy or index changes. | 0172; 0187; 0191; 0193 | — |
 | 0196 | `ask_count_baseline.sql` | Candidate/local guard in front of the 0172 propose and confirm of an assistant's count. The proposal keeps the two facts 0191 keeps for a session (posting versions of the other lots of the counted packages at the counted places, and the counts that stood, by session), read under the venue lock when it is made; confirm compares them under the same lock and turns the proposal stale, with its event and `PHYSICAL_COUNT_STOCK_MOVED` or `PHYSICAL_COUNT_SUPERSEDED` as the reason, before a session is begun or stock is written. A replay of a proposal keeps its first facts; a proposal made before it has none and is confirmed as before; undo is unchanged. One new closed table `agent_count_baselines`; no view, policy, index or public command changes. | 0153; 0156; 0168; 0170; 0172; 0191 | — |
 | 0197 | `correct_counted_delivery.sql` | Replaces the refusal of 0193: a counted delivery can be taken back or replaced, and the log is only added to. One transaction records the count set aside (`count_set_aside`), the correction with its reason, and, when the same package replaces the delivery, the counted number on the new one (`count_carry`); another package starts uncounted. A delivery with a bottle opened, used, written off or moved elsewhere is still refused with `STOCK_REVERSAL_UNAVAILABLE`, and so is one whose last count is not the last change where its bottles stand (the balance's posting version decides): a new count there settles it. The deferred ledger check holds both new kinds to their correction, lot, places and quantities. One new read for signed-in people, `pilot_receipt_corrections` (who, when, why, what had been counted; e-mail for owners only). Two operation kinds; no table, view, policy or index changes. The down file refuses with `COUNT_CORRECTIONS_RECORDED` once used. | 0153; 0156; 0175; 0176; 0178; 0193; 0194 | — |
-| 0148+ | reserved | Durable import staging IF VWP-D-04 chooses it; `wine_edition_formats` when barcode authority needs it; splat asset metadata if the spike passes | per decision | — |
+| 0148+ | superseded | **Superseded 2026-12-26:** no number is reserved ahead of its SQL. It was: durable import staging IF VWP-D-04 chooses it; `wine_edition_formats` when barcode authority needs it; splat asset metadata if the spike passes | per decision | — |
 
 The October 14 next-ten contract allocated 0163–0168. These rows were reconciled
 on October 15 after the manifest check exposed their missing entries. This records
 the source allocation; local rehearsal does not establish hosted activation.
 
-**Sequencing note:** rows 0112–0126 are superseded and never replay. The order-independent
-function replacements at 0127–0129 were allocated from the reserved band and landed on their
-own.
+**Sequencing note:** rows 0112–0126 are superseded and never replay. 0127 to 0129 (two function
+replacements and an import guard) do not depend on them and landed without them.
 
 Every migration: paired down, snapshot update, generated types, RLS tests, drift check,
 plus the regression suite for whatever landed surface it touches (NFR-4 / risk R7).
@@ -125,6 +125,9 @@ plus the regression suite for whatever landed surface it touches (NFR-4 / risk R
 Format: scope → key contracts → gated by → acceptance evidence. Full per-spec documents
 are written only for slices whose contracts aren't already normative in the synthesis/P4
 doc (marked ★); the rest cite their source and go straight to tickets once gates clear.
+
+**Superseded 2026-12-26:** the slices that name 0112 to 0126 (SPEC-01, 02, 09, 10, 15 and 24) went
+with those rows. Their text stays as history; their numbers must not be used.
 
 ### Identity & corpus
 

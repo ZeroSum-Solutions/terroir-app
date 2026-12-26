@@ -10,6 +10,8 @@ const MANIFEST = join(process.cwd(), "docs/plans/2026-08-24-visual-wine-platform
 const SUPERSEDED = Array.from({ length: 15 }, (_, index) => String(112 + index).padStart(4, "0"));
 /** The last migration before the consumer build. Every later number lands in order. */
 const LAST_BEFORE_CONSUMER = 197;
+/** How many migrations there are up to that one. They are never removed, and a gap such as 0180 is never filled. */
+const COUNT_BEFORE_CONSUMER = 163;
 
 const numbers = (folder: string) =>
   readdirSync(folder).flatMap((file) => file.match(/^(\d{4})_.+\.sql$/)?.[1] ?? []).sort();
@@ -28,8 +30,9 @@ describe("migration numbers", () => {
     expect(SUPERSEDED.filter((number) => taken.has(number))).toEqual([]);
   });
 
-  test("consumer migrations take the next number, with no gap that a late one could fill", () => {
+  test("a new migration takes the next number and never fills an old gap", () => {
     // db:migrate refuses a database whose history is not an exact prefix of the checkout.
+    expect(forward.filter((number) => Number(number) <= LAST_BEFORE_CONSUMER)).toHaveLength(COUNT_BEFORE_CONSUMER);
     const consumer = forward.map(Number).filter((number) => number > LAST_BEFORE_CONSUMER);
     expect(consumer).toEqual(consumer.map((_, index) => LAST_BEFORE_CONSUMER + 1 + index));
   });
