@@ -8,10 +8,11 @@ import { LESSON_LIMITS, type LearnCommand, type LearnResult, type LessonAuthor }
 
 import { useLeaveGuardWithWords } from "../../setup/setup-api";
 import { LearnProblemCard, Own } from "../learn-parts";
+import { nameOf } from "../learn-words";
 import styles from "../learn.module.css";
 import { useLearnCommand } from "../use-learn-command";
 import { Part, Parts } from "./form-parts";
-import { contentOf, EMPTY_DRAFT, problemsOf, type Draft, type Section, type Source } from "./lesson-draft";
+import { contentOf, EMPTY_DRAFT, nextKey, problemsOf, type Draft, type Section, type Source } from "./lesson-draft";
 import { AskFirst, Field, HELD, heldLines } from "./write-parts";
 
 export type Published = Extract<LearnResult, { kind: "publish" }>;
@@ -20,7 +21,7 @@ export type Right = "yes" | "no" | "not_now";
 const pageOf = (author: LessonAuthor | undefined) => (author?.kind === "producer" ? author.pageId : null);
 const NOT_OUT = "What you typed is not published. Publish it, copy it or throw it away, then leave.";
 /**
- * Writes a new lesson. `authors` is whom this person may write for now: it goes out for the first of them. And `right` whether they still may: an open form stays when
+ * Writes a new lesson. `authors` is whom this person may write for now, and `right` whether they still may: an open form stays when
  * they no longer do, so that nothing they typed is lost. `onClose` gets what became of it. `plain` leaves the one red button to
  * another part of the page. `shown`, `failed` and `className` are for `Own`.
  */
@@ -37,7 +38,13 @@ export function LessonForm({ accountId, authors, right, shown, failed, className
   const { send, busy, problem, reset } = useLearnCommand(accountId, { repeats: true });
   const command: LearnCommand = { kind: "publish", author: writeFor === null ? { kind: "terroir" } : { kind: "producer", pageId: writeFor }, content: contentOf(draft) };
   const typed = JSON.stringify(draft) !== JSON.stringify(EMPTY_DRAFT);
-  const problems = tried ? problemsOf(draft) : new Map<string, string>();
+  /** Undefined for someone the writer may no longer write for. */
+  const from = authors.find((author) => pageOf(author) === writeFor);
+  const faults = () => {
+    const found = problemsOf(draft);
+    return from ? found : new Map([["author", "Choose who this lesson is from."], ...found]);
+  };
+  const problems = tried ? faults() : new Map<string, string>();
   const held = useLeaveGuardWithWords(busy || typed, busy ? "This lesson is still being sent. Wait for the answer, then leave." : NOT_OUT);
 
   useEffect(() => { title.current?.focus({ preventScroll: true }); title.current?.scrollIntoView?.({ block: "nearest" }); }, []);
@@ -61,7 +68,7 @@ export function LessonForm({ accountId, authors, right, shown, failed, className
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (right !== "yes") return;
-    const wrong = [...problemsOf(draft).keys()][0];
+    const wrong = [...faults().keys()][0];
     if (wrong) {
       // Drawn first, so the field already names its problem when it takes the focus. The focus says nothing to someone who is in that
       // field already, so the line by the button does. It goes first, because the same words twice are read out once.
@@ -83,21 +90,27 @@ export function LessonForm({ accountId, authors, right, shown, failed, className
           <h2 id={id} ref={title} tabIndex={-1} className="font-serif text-heading-sm font-bold outline-none">Write a lesson</h2>
           <p className="mt-xs text-control text-ink-soft">Everyone can read it once you publish it.</p>
         </div>
+        {right !== "yes" || (authors.length === 1 && from) ? null : (
+          <Field {...field("author")} label="Who it is from" value={from ? pageOf(from) ?? TERROIR : ""} onType={(value) => setNow((old) => ({ ...old, writeFor: value === TERROIR ? null : value }))}
+            options={[...(from ? [] : [{ value: "", words: "Choose", disabled: true }]), ...authors.map((author) => ({ value: pageOf(author) ?? TERROIR, words: nameOf(author) }))]} />
+        )}
         <Field {...field("title")} label="Title" value={draft.title} onType={(value) => change({ title: value })} />
         <Field {...field("summary")} label="What it is about, in one line" value={draft.summary} onType={(value) => change({ summary: value })} />
 
-        <Parts title="The lesson">
+        <Parts title="The lesson" count={draft.sections.length} more="Add a part" full={draft.sections.length >= LESSON_LIMITS.sections} busy={busy}
+          onMore={() => change({ sections: [...draft.sections, { key: nextKey(draft.sections), heading: "", text: "" }] })}>
           {draft.sections.map(({ key, heading, text: words }, index) => (
-            <Part key={key} kind="part" number={index + 1}>
+            <Part key={key} kind="part" number={index + 1} filled={(heading + words).trim() !== ""} busy={busy} onRemove={draft.sections.length > 1 ? () => change({ sections: draft.sections.filter((one) => one.key !== key) }) : null}>
               <Field {...field(`heading-${key}`)} label="Heading" value={heading} onType={(value) => section(key, { heading: value })} />
               <Field {...field(`text-${key}`)} label="Text" hint={`Plain text, up to ${LESSON_LIMITS.text} characters.`} rows={7} value={words} onType={(value) => section(key, { text: value })} />
             </Part>
           ))}
         </Parts>
 
-        <Parts title="Sources" hint="Where the facts come from. A lesson needs at least one.">
+        <Parts title="Sources" hint="Where the facts come from. A lesson needs at least one." count={draft.sources.length} more="Add a source" full={draft.sources.length >= LESSON_LIMITS.sources} busy={busy}
+          onMore={() => change({ sources: [...draft.sources, { key: nextKey(draft.sources), title: "", by: "", url: "" }] })}>
           {draft.sources.map(({ key, title: name, by, url }, index) => (
-            <Part key={key} kind="source" number={index + 1}>
+            <Part key={key} kind="source" number={index + 1} filled={(name + by + url).trim() !== ""} busy={busy} onRemove={draft.sources.length > 1 ? () => change({ sources: draft.sources.filter((one) => one.key !== key) }) : null}>
               <Field {...field(`source-${key}`)} label="Title" value={name} onType={(value) => source(key, { title: value })} />
               <Field {...field(`by-${key}`)} label="Who wrote or published it" value={by} onType={(value) => source(key, { by: value })} />
               <Field {...field(`url-${key}`)} label="Address, if it is online" type="url" value={url} onType={(value) => source(key, { url: value })} />
@@ -118,3 +131,5 @@ export function LessonForm({ accountId, authors, right, shown, failed, className
     </Own>
   );
 }
+/** Terroir's own value in the list of authors, where the others have a page's id. */
+const TERROIR = "terroir";

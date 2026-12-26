@@ -3,28 +3,32 @@
 import { useId, useRef, useState, type ChangeEvent } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { SelectField } from "@/components/terroir-ui/select-field";
 
 import { INPUT } from "../../setup/setup-api";
 import { LearnProblemCard } from "../learn-parts";
 import styles from "../learn.module.css";
 import { mayBeSaved, useLearnCommand } from "../use-learn-command";
 
+type Option = { value: string; words: string; disabled?: boolean };
+
 /** A label, a line of help, the field, and what is wrong with it once the form was sent. */
-export function Field({ name, label, hint, problem, value, rows, type = "text", disabled, onType }: {
-  name: string; label: string; hint?: string; problem?: string; value: string; rows?: number; type?: "text" | "url"; disabled: boolean; onType: (text: string) => void;
+export function Field({ name, label, hint, problem, value, rows, options, type = "text", disabled, onType }: {
+  name: string; label: string; hint?: string; problem?: string; value: string; rows?: number; options?: Option[]; type?: "text" | "url"; disabled: boolean; onType: (text: string) => void;
 }) {
   const id = useId();
   const shared = {
     id, name, value, disabled, "aria-invalid": problem ? true : undefined,
     "aria-describedby": [hint ? `${id}-hint` : null, problem ? `${id}-problem` : null].filter(Boolean).join(" ") || undefined,
-    onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => onType(event.target.value),
+    onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => onType(event.target.value),
   };
   return (
     <div className="min-w-0">
       <label htmlFor={id} className="text-control">{label}</label>
       {hint ? <p id={`${id}-hint`} className="text-body-sm text-ink-soft">{hint}</p> : null}
-      {rows ? <textarea {...shared} dir="auto" rows={rows} className={`${INPUT} py-xs`} />
-        : <input {...shared} dir={type === "url" ? "ltr" : "auto"} type="text" inputMode={type} autoCapitalize={type === "url" ? "none" : undefined} autoComplete="off" className={INPUT} />}
+      {options ? <SelectField {...shared} className={INPUT}>{options.map(({ words, ...option }) => <option key={option.value} {...option}>{words}</option>)}</SelectField>
+        : rows ? <textarea {...shared} dir="auto" rows={rows} className={`${INPUT} py-xs`} />
+          : <input {...shared} dir={type === "url" ? "ltr" : "auto"} type="text" inputMode={type} autoCapitalize={type === "url" ? "none" : undefined} autoComplete="off" className={INPUT} />}
       {problem ? <div className="mt-xs"><p id={`${id}-problem`} className={`${styles.problem} text-control`}>{problem}</p></div> : null}
     </div>
   );

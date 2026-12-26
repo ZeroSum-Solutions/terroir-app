@@ -25,6 +25,12 @@ async function open() {
   await settle();
   return shown;
 }
+/** Picks whom the lesson is from. */
+const choose = (page: Element, author: string) => act(async () => {
+  const choice = page.querySelector("select")!;
+  choice.value = author;
+  choice.dispatchEvent(new Event("change", { bubbles: true }));
+});
 async function fill(page: Element) {
   await type(page, "Title", "Why cork matters");
   await type(page, "What it is about, in one line", "What a cork does.");
@@ -86,11 +92,33 @@ describe("writing a lesson", () => {
     expect(server.sent).toHaveLength(1);
   });
 
-  it("publishes it, and opens it", async () => {
-    server.learn.members.get(mo)!.moderator = false;
+  it("asks before it takes out a part with words in it, and goes on at the title of the group", async () => {
+    const page = await write();
+    // The only part and the only source stay.
+    expect(button(page, "Take out part 1") ?? button(page, "Take out source 1")).toBeUndefined();
+    await type(page, "Heading", "First");
+    await press(page, "Add a part");
+    await type(page, "Heading", "Second", 1);
+    await press(page, "Take out part 1");
+    expect(fields(page, "Heading")).toHaveLength(2);
+    await press(page, "Take it out");
+    expect(fields(page, "Heading").map(({ value }) => value)).toEqual(["Second"]);
+    expect(document.activeElement?.textContent).toBe("The lesson");
+    for (let n = 2; n <= 8; n += 1) await press(page, "Add a part");
+    for (let n = 2; n <= 12; n += 1) await press(page, "Add a source");
+    expect(button(page, "Add a part") ?? button(page, "Add a source")).toBeUndefined();
+    expect(page.textContent).toContain("That is as many as a lesson can have.");
+  });
+
+  it("publishes it for the one the person chose, and opens it", async () => {
     server.learn.producers.get(estate)!.team[mo] = "manager";
     const page = await write(), focused = focusedWords();
     await fill(page);
+    expect([...page.querySelector("select")!.options].map(({ text }) => text)).toEqual(["Terroir", "Example Estate"]);
+    await choose(page, estate);
+    await press(page, "Add a part");
+    expect(document.activeElement).toBe(fields(page, "Heading")[1]);
+    await press(page, "Take out part 2");
     await press(page, "Publish");
     expect(server.sent[0].command).toEqual({
       kind: "publish", author: { kind: "producer", pageId: estate }, content: {
@@ -104,6 +132,22 @@ describe("writing a lesson", () => {
     // Until the lesson is open there is nothing left to press a second time.
     expect(button(page, "Publish")).toBeUndefined();
     expect(focused.at(-1)).toBe("Your lesson is published.");
+  });
+
+  it("asks who a kept lesson is from when its writer has lost that page", async () => {
+    server.learn.producers.get(estate)!.team[mo] = "manager";
+    const page = await write();
+    await fill(page);
+    await choose(page, estate);
+    delete server.learn.producers.get(estate)!.team[mo];
+    await comeBack();
+    await press(page, "Publish");
+    expect(server.sent).toEqual([]);
+    expect(document.activeElement).toBe(page.querySelector("select"));
+    expect(problemOf(page.querySelector("select")!)).toBe("Choose who this lesson is from.");
+    await choose(page, "terroir");
+    await press(page, "Publish");
+    expect(server.sent[0].command).toMatchObject({ author: { kind: "terroir" } });
   });
 
   it("stays where the person went when the answer comes after they left", async () => {

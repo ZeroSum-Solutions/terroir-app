@@ -10,6 +10,7 @@ export type Draft = { title: string; summary: string; sections: Section[]; sourc
 export const EMPTY_DRAFT: Draft = {
   title: "", summary: "", sections: [{ key: 1, heading: "", text: "" }], sources: [{ key: 1, title: "", by: "", url: "" }],
 };
+export const nextKey = (parts: readonly { key: number }[]) => Math.max(0, ...parts.map(({ key }) => key)) + 1;
 
 /** A tab that came along with pasted text would be refused, and nobody can see it. */
 const plain = (text: string) => text.replaceAll("\t", " ");
