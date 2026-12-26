@@ -41,7 +41,7 @@ const lineCount = () => saved.map(({ words }) => words.trim().split("\r\n").leng
 const records = () => server.reads.filter((url) => url.includes("view=records"));
 
 describe("a copy of all bottles", () => {
-  it("is what the page is for when its address names no bottle, and reads nothing before it is asked to", async () => {
+  it("is what the page is for when its address names no bottle, and reads no records before it is asked to", async () => {
     const page = await open();
     expect([...document.querySelectorAll("h1")].map((one) => one.textContent)).toEqual(["Your bottle histories"]);
     // A page that has another title is said when it comes.
@@ -50,7 +50,7 @@ describe("a copy of all bottles", () => {
     expect(text()).toContain("Keep the file private: it has your own words and the names of your places. It isn’t a backup, because Terroir can’t read it back in.");
     expect([...document.querySelectorAll('[data-tone="primary"]')].map((one) => one.textContent)).toEqual([ALL]);
     expect(page.querySelector("a")?.getAttribute("href")).toBe("/pilot/collection");
-    expect([server.reads, status(), alerts()]).toEqual([[], "", []]);
+    expect([records(), status(), alerts()]).toEqual([[], "", []]);
   });
 
   it("has a heading that takes the focus when the page comes after a failure", async () => {
@@ -212,7 +212,7 @@ describe("a copy of one bottle", () => {
     await press(ONE);
     expect(status()).toBe("The download has started: 102 lines. Look in your downloads to be sure that the file is there. What changed while we read it may be missing.");
     expect([before, document.querySelectorAll("ol > li").length, lineCount(), saved[0].name.startsWith("terroir-bottle-history-"), saved[0].words.includes("Another")]).toEqual([100, 100, [102], true, false]);
-    expect([...document.querySelectorAll("a")].map((one) => [one.textContent, one.getAttribute("href")])).toEqual([["A copy of all your bottles", "/pilot/bottles"], ["Back to your collection", "/pilot/collection"]]);
+    expect([...document.querySelectorAll("a")].map((one) => [one.textContent, one.getAttribute("href")])).toEqual([["Bottles that left, and a copy of all your bottles", "/pilot/bottles"], ["Back to your collection", "/pilot/collection"]]);
     expect(document.querySelectorAll('[data-tone="primary"]')).toHaveLength(1);
   });
 

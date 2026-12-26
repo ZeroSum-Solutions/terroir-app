@@ -230,7 +230,7 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
       <section aria-labelledby="copy" className="my-xl">
         <h2 id="copy" className="mb-md font-serif text-subheading font-bold">Take a copy</h2>
         <RecordsDownload accountId={accountId} bottleId={bottleId} />
-        <Link href={ALL} onClick={guarded(ALL)} className={`mt-md ${SECONDARY_LINK}`}>A copy of all your bottles</Link>
+        <Link href={ALL} onClick={guarded(ALL)} className={`mt-md ${SECONDARY_LINK}`}>Bottles that left, and a copy of all your bottles</Link>
       </section>
       <ToCollection words="Back to your collection" />
     </>
