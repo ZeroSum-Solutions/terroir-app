@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 
 import { REASONS, type ReportedItem, type SafetyRead } from "@/domains/pilot/safety/port";
@@ -9,7 +9,7 @@ import { CARD } from "../../setup/setup-api";
 import { SafetyList } from "../safety-list";
 import { because, when } from "../safety-words";
 import { Failed, Refused } from "../signed-in-only";
-import { useSettledPress } from "../settled-press";
+import { Moved, usePressGuard } from "../settled-press";
 import { useSafetyPages } from "../use-safety-pages";
 import { DecideForm, NO_DRAFT } from "./decide-form";
 import { caseTitle, DESK, rulingWords, runningWords, STATE } from "./desk-words";
@@ -28,7 +28,9 @@ export function CaseView({ item, accountId, check }: { item: ReportedItem; accou
   const [draft, setDraft] = useState(NO_DRAFT);
   const [toTop, setToTop] = useState(0);
   const newest = useRef(found);
-  const settledPress = useSettledPress(toTop);
+  const { moved, settledPress } = usePressGuard();
+  // Another version of the case, or the way to its top, brings something else under the finger.
+  useLayoutEffect(() => { moved(); }, [moved, found, toTop]);
   useEffect(() => { newest.current = found; }, [found]);
 
   function readAgain() {
@@ -59,35 +61,36 @@ export function CaseView({ item, accountId, check }: { item: ReportedItem; accou
   const old = saved.on === found;
   const reports = list.rows ?? [];
   return (
-    // Reading it again takes the page to its top, where something else is under the finger.
-    <div className="grid gap-md" onClickCapture={settledPress}>
-      <div>
-        {back}
-        <h2 ref={heading} tabIndex={-1} className="mt-xs font-serif text-heading-sm wrap-anywhere focus-ring">{caseTitle(found)}</h2>
-        <p className="text-control text-ink-soft">{found.about ? `@${found.about.handle}. ` : ""}{old ? "" : STATE[found.itemState]}</p>
-        <p role="status" className="mt-xs text-control font-semibold empty:hidden">{saved.words}{!old && saved.on !== null && found.seen.decisions > saved.made ? " Something else was decided after it." : ""}</p>
-      </div>
-      {(old ? [] : found.suspensions).map((running) => (
-        <p key={running.at} className="rounded-card border border-risk-ink bg-risk-wash p-md text-control text-risk-ink">{runningWords(running)} {because(running.rule)}</p>
-      ))}
-      <Copies copies={found.copies} />
-      <SafetyList title="Reports" empty="There are none." older="Show later reports" list={list} rowKey={(row) => row.reportId}>
-        {(row) => (
-          <>
-            <p className="font-medium">{REASONS[row.reason]}</p>
-            {row.note === null ? null : <p className="mt-xs whitespace-pre-line wrap-anywhere">“{row.note}”</p>}
-            <p className="text-ink-soft">Reported {when(row.at)}.{old ? "" : row.open ? " Open" : " Closed"}</p>
-          </>
+    <Moved value={moved}>
+      <div className="grid gap-md" onClickCapture={settledPress}>
+        <div>
+          {back}
+          <h2 ref={heading} tabIndex={-1} className="mt-xs font-serif text-heading-sm wrap-anywhere focus-ring">{caseTitle(found)}</h2>
+          <p className="text-control text-ink-soft">{found.about ? `@${found.about.handle}. ` : ""}{old ? "" : STATE[found.itemState]}</p>
+          <p role="status" className="mt-xs text-control font-semibold empty:hidden">{saved.words}{!old && saved.on !== null && found.seen.decisions > saved.made ? " Something else was decided after it." : ""}</p>
+        </div>
+        {(old ? [] : found.suspensions).map((running) => (
+          <p key={running.at} className="rounded-card border border-risk-ink bg-risk-wash p-md text-control text-risk-ink">{runningWords(running)} {because(running.rule)}</p>
+        ))}
+        <Copies copies={found.copies} />
+        <SafetyList title="Reports" empty="There are none." older="Show later reports" list={list} rowKey={(row) => row.reportId}>
+          {(row) => (
+            <>
+              <p className="font-medium">{REASONS[row.reason]}</p>
+              {row.note === null ? null : <p className="mt-xs whitespace-pre-line wrap-anywhere">“{row.note}”</p>}
+              <p className="text-ink-soft">Reported {when(row.at)}.{old ? "" : row.open ? " Open" : " Closed"}</p>
+            </>
+          )}
+        </SafetyList>
+        <Decisions decisions={found.decisions} />
+        {old ? null : (
+          <DecideForm
+            key={saved.count} found={found} accountId={accountId} shown={{ all: reports.length, open: reports.filter((row) => row.open).length }} changed={list.changed}
+            draft={draft} onDraft={(change) => setDraft((before) => ({ ...before, ...change }))} onAgain={readAgain} onClosed={list.refuse} onDecided={decided}
+          />
         )}
-      </SafetyList>
-      <Decisions decisions={found.decisions} />
-      {old ? null : (
-        <DecideForm
-          key={saved.count} found={found} accountId={accountId} shown={{ all: reports.length, open: reports.filter((row) => row.open).length }} changed={list.changed}
-          draft={draft} onDraft={(change) => setDraft((before) => ({ ...before, ...change }))} onAgain={readAgain} onClosed={list.refuse} onDecided={decided}
-        />
-      )}
-    </div>
+      </div>
+    </Moved>
   );
 }
 
