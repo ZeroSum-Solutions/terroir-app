@@ -53,7 +53,11 @@ export function MissingAnswer({ accountId, missing, onDone, onSomeoneElse, onRef
       ? await run("age", { kind: "confirm_age", age: { oldEnough: true, ruleVersion: AGE_RULE.version, country: String(typed.get("country")) } })
       : await run("consent", { kind: "set_consent", consent: { agreed: true, version: MEMBER_CONSENT.version } });
     if (!sent) return;
-    if (sent.ok) onDone(words.done); else { setNotice(sent.message); onRefresh(); }
+    if (sent.ok) { onDone(words.done); return; }
+    flushSync(() => setNotice(sent.message));
+    // The button loses the focus while it is busy, and trying again is what comes next.
+    if (document.activeElement === document.body) form.current?.querySelector<HTMLElement>("[type=submit]")?.focus();
+    onRefresh();
   }
 
   return (

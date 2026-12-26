@@ -74,6 +74,7 @@ describe("a member's profile", () => {
     expect(await stored()).toMatchObject({ profile: { displayName: "Ada of the Cellar", audience: "members" } });
     expect(server.sent).toMatchObject([{ kind: "save_profile", accountId: server.account, expectedVersion: 1 }]);
     expect(statusOf(page)).toBe("Saved.");
+    expect(document.activeElement?.textContent).toBe("Saved.");
     expect([field(page, "displayName").value, level(page, "members").checked, button(page, "Save my profile").disabled]).toEqual(["Ada of the Cellar", true, true]);
     expect(await leaves()).toBe(true);
     await click(level(page, "only_me"));

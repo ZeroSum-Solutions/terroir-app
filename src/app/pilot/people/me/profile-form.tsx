@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { AUDIENCES, displayNameSchema, type Audience, type MyProfile } from "@/domains/pilot/people/port";
@@ -39,6 +39,9 @@ export function ProfileForm({ accountId, profile, ready, cleared, onSaved, onRef
   const held = useLeaveGuardWithWords(sending || changed, sending
     ? "Your profile is still being saved. Wait for the answer, then leave."
     : "Your changes aren't saved. Save them, or press Undo my changes, then leave.");
+  const line = useRef<HTMLParagraphElement>(null);
+  // The button loses the focus while it is busy. The answer takes it, which also brings it on screen.
+  useEffect(() => { if (outcome && document.activeElement === document.body) line.current?.focus(); }, [outcome]);
   const undo = () => { setDraft({}); setProblem(null); setOutcome(null); };
   useOnClear(cleared, undo);
 
@@ -96,7 +99,7 @@ export function ProfileForm({ accountId, profile, ready, cleared, onSaved, onRef
         ))}
       </fieldset>
       <p className="text-control text-ink-soft">Whatever you choose, your profile never shows your email address, your country, your bottles or where you keep them. People who follow you already keep following you.</p>
-      {notice ? <p role={notice.ok ? "status" : "alert"} className={notice.ok ? OK_NOTICE : RISK_NOTICE}>{notice.text}</p> : null}
+      {notice ? <p ref={line} tabIndex={-1} role={notice.ok ? "status" : "alert"} className={`${notice.ok ? OK_NOTICE : RISK_NOTICE} outline-none`}>{notice.text}</p> : null}
       {moved && !arrived && outcome.kind !== "saved" ? <StoredNow profile={profile} changed={changed} /> : null}
       {held}
       <div className="flex flex-wrap gap-sm">
