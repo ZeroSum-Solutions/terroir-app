@@ -2,7 +2,7 @@
 // A lane may land its fake itself (scripts/local/land-slice.mjs), so the app may use one only in a route, behind the
 // development switch. Otherwise a rule in a file named fake-rules.ts would reach people without the lead's review. This
 // reads the names of files under src; it does not follow a name that is put together while the app runs. Tests are free
-// to use a fake.
+// to use a fake. A lane's invented data (demo.ts) stays out of the app in the same way, with no switch.
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
@@ -15,6 +15,9 @@ const QUOTED = /["'`]((?:\.{1,2}|@)\/[^"'`\n]+)["'`]/g;
 /** What only tests run. */
 const TEST_ONLY = /^src\/test\/|\.test$|[/.-]test-helpers?$/;
 const FAKE = /^src\/domains\/pilot\/[^/]+\/fake(-[a-z0-9]+)*$/;
+
+/** The steps that `pnpm demo:consumer` sends, in one file or split over several, and their shape. */
+const DEMO = /^src\/(?:domains\/pilot\/[^/]+\/demo(?:-[a-z0-9]+)*|lib\/pilot\/demo)$/;
 
 const GUARD = "if (!pilotFakesOn()) return notReady();";
 const LOADED = /^@\/domains\/pilot\/[a-z]+\/fake(-[a-z0-9]+)*$/;
@@ -46,17 +49,17 @@ function withoutGuardedLoads(file: string, text: string): string {
 
 const bare = (file: string) => file.replace(/\.[jt]sx?$/, "");
 
-/** The fakes and test files that this file names and may not. */
+/** The fakes, demo files and test files that this file names and may not. */
 function misused(file: string, text: string): string[] {
   const from = bare(file);
-  if (FAKE.test(from) || TEST_ONLY.test(from)) return [];
+  if (TEST_ONLY.test(from)) return [];
   const checked = from.startsWith("src/app/api/pilot/") ? withoutGuardedLoads(file, text) : text;
   const names = [...checked.matchAll(QUOTED)].map(([, name]) =>
     bare(name.startsWith("@/") ? path.posix.join("src", name.slice(2)) : path.posix.join(path.posix.dirname(file), name)));
-  return names.filter((name) => FAKE.test(name) || TEST_ONLY.test(name));
+  return names.filter((name) => ((FAKE.test(name) || TEST_ONLY.test(name)) && !FAKE.test(from)) || (DEMO.test(name) && !DEMO.test(from)));
 }
 
-const WHY = "Outside a route's development switch the app may not name a fake or a test file, not even in a comment: write `fake.ts` "
+const WHY = "The app may never name a demo file, and a fake or a test file only behind a route's development switch, not even in a comment: write `fake.ts` "
   + `without a path there. In a route, write \`${GUARD}\` just so, as a statement of the function itself, before the load in that function.`;
 
 describe("the app uses a lane's fake only behind the development switch", () => {
@@ -79,6 +82,8 @@ describe("the app uses a lane's fake only behind the development switch", () => 
     ["src/domains/pilot/inbox/port.test.ts", 'import { createFake } from "./fake";\nimport { hands } from "./hands.test-helper";'],
     ["src/app/pilot/inbox/inbox-test-helpers.ts", 'import { createFake } from "@/domains/pilot/inbox/fake";'],
     ["src/domains/pilot/inbox/rules.ts", 'import { canContact } from "./port"; // never "fake"'],
+    ["src/domains/pilot/inbox/demo.ts", 'import type { DemoStep } from "@/lib/pilot/demo";\nimport { inboxCommandSchema } from "./port";\nimport { letters } from "./demo-letters";'],
+    ["src/domains/pilot/inbox/demo-letters.ts", 'import type { DemoStep } from "@/lib/pilot/demo";'],
   ])("allows it in %s", (file, text) => expect(misused(file, text)).toEqual([]));
 
   it.each([
@@ -101,6 +106,10 @@ describe("the app uses a lane's fake only behind the development switch", () => 
     ["a page, through a test", "src/app/pilot/inbox/page.tsx", 'import { canContact } from "@/domains/pilot/inbox/fake-rules.test";'],
     ["a page, by a roundabout path", "src/app/pilot/inbox/page.tsx", 'import { canContact } from "@/domains/pilot/people/../inbox/fake-rules";'],
     ["an adapter", "src/adapters/pilot/inbox/store.ts", 'import { notices } from "@/domains/pilot/inbox/fake-notices";'],
+    ["a route that shows a lane's demo", route, `${GUARD}\nconst { demo } = await import("@/domains/pilot/inbox/demo");`],
+    ["a page that shows a part of a demo", "src/app/pilot/inbox/page.tsx", 'import { letters } from "@/domains/pilot/inbox/demo-letters";'],
+    ["a fake that shows a demo", "src/domains/pilot/inbox/fake.ts", 'import { demo } from "./demo";'],
+    ["a demo that takes from a fake", "src/domains/pilot/inbox/demo.ts", 'import { notices } from "./fake";'],
     ["an adapter, through a test helper", "src/adapters/pilot/inbox/store.ts", 'import { rules } from "@/domains/pilot/inbox/hands.test-helper";'],
   ])("refuses it in %s", (_what, file, text) => expect(misused(file, text)).toHaveLength(1));
 });
