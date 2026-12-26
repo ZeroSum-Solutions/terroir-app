@@ -11,7 +11,7 @@ export default function MyProfilePage() {
       <div className={`${styles.content} ${styles.prose}`}>
         <header className={styles.pageHead}>
           <h1 className="font-serif">Your profile</h1>
-          <p>Your name on Terroir, and who can see it.</p>
+          <p>Your name on Terroir, and who can see your profile.</p>
         </header>
         <MeClient />
       </div>

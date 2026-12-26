@@ -8,11 +8,12 @@ import { finishRequestKey, requestKeyFor, settleRequestKey, useAnswerGuard } fro
 import { sendPeople } from "./people-api";
 
 /** A command as a screen writes it. The account and the key are added here. A password is never one of these. */
-export type Asked = MemberCommand extends infer C ? C extends { kind: "delete_account" | "join" } ? never : C extends MemberCommand ? Omit<C, "version" | "accountId" | "operationKey"> : never : never;
+type Asked = MemberCommand extends infer C ? C extends { kind: "delete_account" | "join" } ? never : C extends MemberCommand ? Omit<C, "version" | "accountId" | "operationKey"> : never : never;
 
 /**
  * Sends one signed-in command at a time. The key belongs to `slot` and to exactly this body, so sending the same thing again
- * after a lost answer does it once. Use one slot for all commands about one thing: an older key for it then never answers.
+ * after a lost answer does it once. Use one slot for all commands about one thing, so that another command drops the older key.
+ * Such an answer tells what happened then, which may not be what is stored now: read again after it.
  */
 export function useCommand(accountId: string, onSomeoneElse: (message: string) => void) {
   const [sending, setSending] = useState(false);

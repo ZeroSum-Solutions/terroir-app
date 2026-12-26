@@ -25,7 +25,7 @@ export function SignedOutCard({ page, children }: { page: string; children: Reac
 export function NotJoinedCard({ children }: { children: ReactNode }) {
   return (
     <section className={CARD}>
-      <h2 className="font-serif text-subheading">You haven&apos;t joined yet</h2>
+      <h2 className="font-serif text-subheading">You don&apos;t have a profile</h2>
       <p className="mt-xs text-control text-ink-soft">{children}</p>
       <Link href={JOIN} onClick={guarded(JOIN)} className={`mt-md ${PRIMARY_LINK}`}>Join Terroir</Link>
     </section>
