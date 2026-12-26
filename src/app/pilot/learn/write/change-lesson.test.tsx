@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { cleanup, mount } from "@/test/render";
 
-import { ana, button, comeBack, content, fields, gate, links, mo, press, pretendLearn, publish, readable, run, settle, type, v2019, wine } from "../learn.test-helper";
+import { ana, button, comeBack, content, fields, gate, links, mo, press, pretendLearn, publish, readable, run, settle, type, uuid, v2019, wine } from "../learn.test-helper";
 import { LessonReader } from "../lesson/lesson-reader";
 
 const router = vi.hoisted(() => ({ replace: () => undefined }));
@@ -23,6 +23,8 @@ async function open(lessonId = id) {
   await settle();
   return shown;
 }
+const revise = (lessonId: string, expectedVersion: number, note: string) =>
+  run(server.learn, mo, { kind: "revise", lessonId, expectedVersion, note, content: content({ summary: note }) });
 
 describe("changing a lesson", () => {
   it("starts from the newest words, asks what changed, and shows the new version", async () => {
@@ -32,11 +34,16 @@ describe("changing a lesson", () => {
     expect(page.querySelector("h1")?.textContent).toBe("Why old vines matter");
     expect(fields(page, "Address, if it is online")[0].value).toBe("https://www.example.org/vines");
     await type(page, "Title", "Why old vines matter to us");
+    const second = () => [...page.querySelectorAll("form li")].map((row) => row.textContent);
+    expect(second()).toEqual(["Example Estate, Slope, 2019Take off", "Example Estate, SlopeTake off"]);
+    await press(page, "Take off");
+    expect(second()[0]).toBe("Example Estate, Slope, 2019Taken offPut back");
+    expect(page.querySelector('[aria-label="Put back Example Estate, Slope, 2019"]')).not.toBeNull();
     await press(page, "Publish this version");
     expect(document.activeElement).toBe(fields(page, "What you changed")[0]);
     await type(page, "What you changed", "A better title.");
     await press(page, "Publish this version");
-    expect(server.sent[0].command).toMatchObject({ kind: "revise", lessonId: id, expectedVersion: 1, note: "A better title.", content: { wines: [{ wineId: wine, editionId: v2019 }, { wineId: wine, editionId: null }] } });
+    expect(server.sent[0].command).toMatchObject({ kind: "revise", lessonId: id, expectedVersion: 1, note: "A better title.", content: { wines: [{ wineId: wine, editionId: null }] } });
     expect(page.querySelector("h1")?.textContent).toBe("Why old vines matter to us");
     expect(page.textContent).toContain("Your changes are published.");
     expect(page.textContent).toContain("Version 2, changed");
@@ -66,6 +73,29 @@ describe("changing a lesson", () => {
     expect(page.textContent).toContain("Version 1, published");
   });
 
+  it("shows what someone else published meanwhile, and replaces it only after the person says so", async () => {
+    const page = await open();
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    await type(page, "What you changed", "My title.");
+    await revise(id, 1, "Their summary.");
+    await press(page, "Publish this version");
+    expect(page.querySelector("[role=alert]")?.textContent).toContain("Version 2 came out while you were writing.Their summary.Read it");
+    // Also after the form was closed and opened again.
+    await press(page, "Close and keep my words");
+    await press(page, "Go on with your changes");
+    expect(page.querySelector("[role=alert]")?.textContent).toContain("Version 2 came out while you were writing.Their summary.Read it");
+    expect(button(page, "Publish this version")).toBeUndefined();
+    expect(fields(page, "Title")[0].value).toBe("Mine");
+    await press(page, "Go on with my words");
+    expect(page.querySelector("[role=alert]")).toBeNull();
+    // Not Publish, which a held Enter would press too.
+    expect(document.activeElement?.textContent).toBe("Change this lesson");
+    await press(page, "Publish this version");
+    expect(server.sent.at(-1)?.command).toMatchObject({ expectedVersion: 2 });
+    expect(page.querySelector("h1")?.textContent).toBe("Mine");
+  });
+
   it("sends the same version again under the same key after a request that never arrived, and another lesson under its own", async () => {
     const other = await publish(server.learn, { title: "Another lesson" }), { fetch } = globalThis;
     let keys: string[] = [];
@@ -90,23 +120,6 @@ describe("changing a lesson", () => {
     expect(new Set(keys).size).toBe(2);
     expect(server.sent.map(({ operationKey }) => operationKey)).toEqual([keys[0]]);
     expect(page.querySelector("h1")?.textContent).toBe("Mine");
-  });
-});
-
-describe("a lesson that someone else changed meanwhile", () => {
-  it("keeps theirs, and the words that were typed here", async () => {
-    const page = await open();
-    await press(page, "Change it");
-    await type(page, "Title", "Mine");
-    await type(page, "What you changed", "My title.");
-    await run(server.learn, mo, { kind: "revise", lessonId: id, expectedVersion: 1, note: "Their summary.", content: content({ summary: "Theirs." }) });
-    await press(page, "Publish this version");
-    expect(page.querySelector("[role=alert]")?.textContent).toBe("This lesson changed after you opened it. Nothing was saved. Look at it again.");
-    expect(fields(page, "Title")[0].value).toBe("Mine");
-    await press(page, "Close and keep my words");
-    await comeBack();
-    expect(page.textContent).toContain("Version 2, changed");
-    expect(button(page, "Go on with your changes")).toBeDefined();
   });
 });
 
@@ -146,6 +159,7 @@ describe("a change whose answer was lost", () => {
   it("is sent again as it was, also when its own version is on the page by now", async () => {
     const page = await loseOne();
     await comeBack();
+    expect(page.textContent).not.toContain("came out while you were writing");
     await press(page, "Close and keep my words");
     await cleanup();
     const later = await open();
@@ -156,6 +170,35 @@ describe("a change whose answer was lost", () => {
     expect(later.textContent).toContain("Your changes are published.");
     expect(later.textContent).toContain("Version 2, changed");
     expect(button(later, "Change it")).toBeDefined();
+  });
+
+  it("is told from what someone else published after it, before the writer sends anything again", async () => {
+    const page = await loseOne();
+    await revise(id, 2, "Theirs.");
+    await comeBack();
+    expect(page.querySelector("form [role=alert]")?.textContent).toContain("Version 3 came out while you were writing. One of these changes may be the one you sent.Theirs.The title.");
+    expect(button(page, "Publish this version")).toBeUndefined();
+    await press(page, "Go on with my words");
+    await press(page, "Publish this version");
+    expect(server.sent.at(-1)?.command).toMatchObject({ expectedVersion: 3 });
+    expect(page.textContent).toContain("Version 4, changed");
+  });
+
+  it("is named as possibly the writer's own once they typed more", async () => {
+    const page = await loseOne();
+    await type(page, "Title", "Mine too");
+    // Nobody has asked for the lesson since, so the server says it.
+    await press(page, "Publish this version");
+    const said = page.querySelector<HTMLElement>("[role=alert]")!;
+    expect(said.textContent).toContain("Version 2 came out while you were writing. It may be the one you sent.The title.");
+    expect(document.activeElement).toBe(said);
+    await press(page, "Go on with my words");
+    await press(page, "Close and keep my words");
+    expect(document.activeElement?.textContent).toBe("What you typed is kept in this tab until you close it or sign out.");
+    await press(page, "Go on with your changes");
+    await press(page, "Publish this version");
+    expect(page.querySelector("h1")?.textContent).toBe("Mine too");
+    expect(page.textContent).toContain("Version 3, changed");
   });
 });
 
@@ -181,7 +224,59 @@ describe("a press after a lost answer with a field missing", () => {
     await press(page, "Publish this version");
     await type(page, "What you changed", "");
     await press(page, "Publish this version");
-    expect([...page.querySelectorAll("[role=alert]")].map((one) => one.textContent)).toEqual(["What you sent before may be published already.", "This was not sent. Check the fields marked above."]);
+    expect([...page.querySelectorAll("[role=alert]")].map((one) => one.textContent)).toEqual(["What you sent before may be published already. You see it before this takes its place.", "This was not sent. Check the fields marked above."]);
+  });
+});
+
+describe("a change that never arrived", () => {
+  it("is someone else's version by the time it is sent again", async () => {
+    const page = await open(), { fetch } = globalThis;
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    await type(page, "What you changed", "The title.");
+    vi.stubGlobal("fetch", async () => { throw new TypeError("Failed to fetch"); });
+    await press(page, "Publish this version");
+    vi.stubGlobal("fetch", fetch);
+    await revise(id, 1, "Their summary.");
+    await press(page, "Publish this version");
+    expect(page.querySelector("[role=alert]")?.textContent).toContain("Version 2 came out while you were writing.Their summary.Read it");
+  });
+});
+
+describe("a wine that is gone", () => {
+  it("is marked in the form, and can be taken off and put back", async () => {
+    id = await publish(server.learn, { wines: [{ wineId: wine, editionId: v2019 }] });
+    const page = await open();
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    await type(page, "What you changed", "The title.");
+    server.learn.wines.get(wine)!.hidden = true;
+    await press(page, "Publish this version");
+    expect(page.querySelector("[role=alert]")?.textContent).toBe("We can’t find one of these wines any more, so nothing was published. Take it off, then publish again.");
+    expect(page.querySelector("form li")?.textContent).toBe("Example Estate, Slope, 2019The lesson doesn’t show this one any more.Take off");
+    // Safari gives a pressed button no focus, and the page would jump back to the words above it.
+    const button = page.querySelector<HTMLElement>("form li button")!;
+    await act(async () => { (document.activeElement as HTMLElement).blur(); button.click(); });
+    expect(document.activeElement).toBe(document.body);
+    // Closing and opening keeps it, so that it can still be put back.
+    await press(page, "Close and keep my words");
+    await press(page, "Go on with your changes");
+    await press(page, "Put back");
+    await press(page, "Take off");
+    await press(page, "Publish this version");
+    expect(page.querySelector("h1")?.textContent).toBe("Mine");
+  });
+});
+
+describe("a wine whose page was merged into another", () => {
+  it("is not marked, because the lesson still shows it", async () => {
+    id = await publish(server.learn, { wines: [{ wineId: wine, editionId: v2019 }] });
+    const page = await open(), [other, vintage] = [uuid(61), uuid(71)];
+    await press(page, "Change it");
+    server.learn.wines.set(other, { ...server.learn.wines.get(wine)!, editions: { [vintage]: 2019 } });
+    server.learn.wines.get(wine)!.mergedInto = other;
+    await comeBack();
+    expect(page.querySelector("form li")?.textContent).toBe("Example Estate, Slope, 2019Take off");
   });
 });
 
@@ -239,6 +334,7 @@ describe("a change that is open when the writer comes back to the tab", () => {
     server.hold = answer.shut;
     await press(page, "Publish this version");
     await comeBack();
+    expect(page.textContent).not.toContain("came out while you were writing");
     await answer.open();
     expect(page.querySelector("h1")?.textContent).toBe("Mine");
     expect(page.querySelector("[inert]")).toBeNull();

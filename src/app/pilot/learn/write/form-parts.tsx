@@ -4,7 +4,49 @@ import { useEffect, useRef, type ReactNode } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 
+import { goOnHere, lessonHref } from "../learn-parts";
+import { wineLine } from "../learn-words";
+import styles from "../learn.module.css";
+import type { Base, Wine } from "./lesson-draft";
 import { AskFirst } from "./write-parts";
+
+/**
+ * A newer version came out in the meantime. The person sees what changed before their words take its place. `own`: it may be what
+ * they sent themselves, before an answer was lost.
+ */
+export function Newer({ lesson, base, own, onGoOn }: { lesson: Base; base: number; own: boolean; onGoOn: () => void }) {
+  const place = useRef<HTMLDivElement>(null);
+  useEffect(() => goOnHere(place.current, { far: true }), []);
+  return (
+    <div ref={place} tabIndex={-1} role="alert" className="grid justify-items-start gap-sm rounded-md border border-rule-strong p-md text-control outline-none">
+      <p className="font-semibold">Version {lesson.version} came out while you were writing.{!own ? "" : lesson.version === base + 1 ? " It may be the one you sent." : " One of these changes may be the one you sent."}</p>
+      <ul className="grid gap-xs wrap-anywhere">{lesson.changes.filter(({ version }) => version > base).map(({ version, note }) => <li key={version}><bdi>{note}</bdi></li>)}</ul>
+      <a href={lessonHref(lesson.lessonId)} target="_blank" rel="noopener" className={styles.source}>Read it<span className="sr-only"> (opens in a new tab)</span></a>
+      <p>Your words would take its place, so add what you want to keep from it first.</p>
+      <PressButton onClick={onGoOn}>Go on with my words</PressButton>
+    </div>
+  );
+}
+
+/**
+ * The wines of a lesson. One that is taken off can be put back until the version is published. `shown` is what the lesson has now,
+ * null when that says nothing. A page that was merged has another id and the same words.
+ */
+export function Wines({ wines, shown, busy, onSwitch }: { wines: Wine[]; shown: Base["wines"] | null; busy: boolean; onSwitch: (wine: Wine) => void }) {
+  return (
+    <ul className="grid gap-xs">
+      {wines.map((wine) => {
+        const words = wineLine(wine), press = wine.off ? "Put back" : "Take off", gone = shown !== null && !shown.some((one) => (one.wineId === wine.wineId && one.editionId === wine.editionId) || wineLine(one) === words);
+        return (
+          <li key={`${wine.wineId} ${wine.editionId}`} className="flex flex-wrap items-center justify-between gap-sm text-control">
+            <span className="min-w-0 wrap-anywhere"><span dir="auto">{words}</span>{wine.off ? <span className="block text-ink-soft">Taken off</span> : gone ? <span className="block text-risk-ink">The lesson doesn’t show this one any more.</span> : null}</span>
+            <PressButton size="sm" disabled={busy} aria-label={`${press} ${words}`} onClick={() => onSwitch(wine)}>{press}</PressButton>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
 /** A group of `count` parts. The writer goes on in a part they add, and at the title after one they take out. */
 export function Parts({ title, hint, count, more, full = false, busy, onMore, children }: {

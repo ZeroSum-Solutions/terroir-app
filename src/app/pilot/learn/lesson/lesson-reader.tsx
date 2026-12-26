@@ -89,7 +89,7 @@ function Lesson({ id }: { id: string }) {
         <Title>{lesson.title || "Lesson"}</Title>
         {body === null ? loading : failed}
         <LessonForm accountId={writing.accountId} lesson={lesson} right={right} shown={isHere(writing.accountId)} failed={problem !== null}
-          onPublished={(result) => published(writing.accountId, result)} onClose={(words, unsure) => closed(writing.accountId, words, unsure)} />
+          onPublished={(result) => published(writing.accountId, result)} onClose={(words, unsure) => closed(writing.accountId, words, unsure)} onStale={() => void read("all")} />
       </>
     );
   }

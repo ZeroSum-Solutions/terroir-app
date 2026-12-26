@@ -69,7 +69,7 @@ const WAY_ON: Partial<Record<LearnProblem["code"], { href: string; words: string
  * Why nothing came or was saved, with the way on. Someone who pressed for it goes on at its words. `onRetry` is for a read. Without
  * it, the button that was pressed is still there to press again. `plain` leaves the one red button to another part of the page.
  */
-export function LearnProblemCard({ problem, plain = false, onRetry }: { problem: LearnProblem & { pressed: boolean }; plain?: boolean; onRetry?: () => void }) {
+export function LearnProblemCard({ problem, words: other, plain = false, onRetry }: { problem: LearnProblem & { pressed: boolean }; words?: string; plain?: boolean; onRetry?: () => void }) {
   const words = useRef<HTMLParagraphElement>(null);
   useEffect(() => { if (problem.pressed) goOnHere(words.current, { far: true }); }, [problem]);
   if (problem.code === "not_ready") return <p ref={words} tabIndex={-1} data-problem="" className="text-control text-ink-soft outline-none">{problem.words}</p>;
@@ -77,7 +77,7 @@ export function LearnProblemCard({ problem, plain = false, onRetry }: { problem:
   const look = plain || (problem.pressed && !onRetry) ? SECONDARY_LINK : PRIMARY_LINK;
   return (
     <div className="grid justify-items-start gap-md">
-      <p ref={words} tabIndex={-1} data-problem="" role="alert" className={`${styles.problem} text-control outline-none`}>{problem.words}</p>
+      <p ref={words} tabIndex={-1} data-problem="" role="alert" className={`${styles.problem} text-control outline-none`}>{other ?? problem.words}</p>
       {way ? <Link href={way.href} onClick={guarded(way.href)} className={look}>{way.words}</Link>
         : problem.code === "SETUP_AUTH_REQUIRED" ? <SignIn className={look} />
           : onRetry && problem.code !== "SETUP_ACTOR_DISABLED" ? <PressButton onClick={onRetry}>Try again</PressButton> : null}

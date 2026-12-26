@@ -8,7 +8,9 @@ import type { Unsure } from "../use-learn-command";
 /** A lesson as it is typed. `key` is only for this page: it keeps a part's fields together while others come and go. */
 export type Section = { key: number; heading: string; text: string };
 export type Source = { key: number; title: string; by: string; url: string };
-export type Draft = { title: string; summary: string; sections: Section[]; sources: Source[]; wines: NamedWine[]; note: string };
+/** `off` is one the writer took off, which stays in the form until it is published, to put back. */
+export type Wine = NamedWine & { off: boolean };
+export type Draft = { title: string; summary: string; sections: Section[]; sources: Source[]; wines: Wine[]; note: string };
 /** `base` is the version the text started from, 0 for a new lesson. `writeFor` is a producer page, null for Terroir. `unsure`: see `useLearnCommand`. */
 export type Kept = { base: number; writeFor: string | null; draft: Draft; unsure: Unsure[] };
 /** What a form needs of the lesson it changes. */
@@ -37,7 +39,7 @@ export const nextKey = (parts: readonly { key: number }[]) => Math.max(0, ...par
 
 export function draftOf({ title, summary, sections, sources, wines }: Base): Draft {
   return {
-    title, summary, wines, note: "", sections: sections.map((section, index) => ({ key: index + 1, ...section })),
+    title, summary, wines: wines.map((wine) => ({ ...wine, off: false })), note: "", sections: sections.map((section, index) => ({ key: index + 1, ...section })),
     sources: sources.map(({ url, ...source }, index) => ({ key: index + 1, ...source, url: url ?? "" })),
   };
 }
@@ -60,7 +62,7 @@ export const contentOf = ({ title, summary, sections, sources, wines }: Draft): 
   title: plain(title).trim(), summary: plain(summary).trim(),
   sections: sections.map(({ heading, text }) => ({ heading: plain(heading).trim(), text: plain(text).trim() })),
   sources: sources.map(({ title: name, by, url }) => ({ title: plain(name).trim(), by: plain(by).trim(), url: url.trim() || null })),
-  wines: wines.map(({ wineId, editionId }) => ({ wineId, editionId })),
+  wines: wines.filter(({ off }) => !off).map(({ wineId, editionId }) => ({ wineId, editionId })),
 });
 
 /** What the writer says is new in this version. */
