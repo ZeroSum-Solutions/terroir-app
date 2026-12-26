@@ -34,8 +34,8 @@ describe("the reader's own lists", () => {
     });
     expect(names(page, "Requests")).toEqual(["Cy Example", "Bo Example"]);
     await press(page, "Let them follow: Bo Example");
-    expect(said(page)).toContain("Bo Example (@bo_example) follows you now.");
-    expect(document.activeElement?.textContent).toBe("Bo Example (@bo_example) follows you now.");
+    expect(said(page)).toContain("You said yes to Bo Example (@bo_example).");
+    expect(document.activeElement?.textContent).toBe("You said yes to Bo Example (@bo_example).");
     await press(page, "Say no to Cy Example");
     expect(visible(page)).toContain("Nobody is waiting for your answer.");
     expect(server.sent).toMatchObject([{ kind: "answer_follow", accept: true, memberId: bo.memberId, accountId: ada.account }, { kind: "answer_follow", accept: false }]);
@@ -51,8 +51,8 @@ describe("the reader's own lists", () => {
       await yes(ada, bo);
     });
     for (const [list, opens, keeps, ends, done] of [
-      ["Followers", "Remove Bo Example", "Keep this follower", "Yes, remove", "Bo Example (@bo_example) doesn't follow you any more."],
-      ["Following", "Unfollow Bo Example", "Keep following", "Yes, unfollow", "You don't follow Bo Example (@bo_example) any more."],
+      ["Followers", "Remove Bo Example", "Keep this follower", "Yes, remove", "You removed Bo Example (@bo_example) from your followers."],
+      ["Following", "Unfollow Bo Example", "Keep following", "Yes, unfollow", "You stopped following Bo Example (@bo_example)."],
     ]) {
       await press(page, list);
       await press(page, opens);
@@ -103,7 +103,7 @@ describe("the reader's own lists", () => {
     server.onSend = passOn;
     await press(page, "Let them follow: Bo Example");
     expect(new Set((server.sent as { operationKey: string }[]).map(({ operationKey }) => operationKey)).size).toBe(1);
-    expect(said(page)).toContain("Bo Example (@bo_example) follows you now.");
+    expect(said(page)).toContain("You said yes to Bo Example (@bo_example).");
   });
 
   it.each(ACTS)("finds out by itself when what was saved got no answer: %s, %j", async (list, presses, words) => {
@@ -188,7 +188,7 @@ describe("the reader's own lists", () => {
     act(() => button(page, "Followers").focus());
     await press(page, "Followers");
     await answer.release();
-    expect([said(page), names(page, "Followers")]).toEqual([["Cy Example (@cy_example) follows you now."], ["Cy Example", "Bo Example"]]);
+    expect([said(page), names(page, "Followers")]).toEqual([["You said yes to Cy Example (@cy_example)."], ["Cy Example", "Bo Example"]]);
     expect(document.activeElement).toBe(button(page, "Followers"));
     await press(page, "Following");
     expect(said(page)).toEqual([]);
@@ -218,9 +218,13 @@ describe("the reader's own lists", () => {
     server.onSend = async () => refusal("PEOPLE_TOO_MANY_ATTEMPTS");
     await press(page, "Say no to Dee Example");
     expect(said(page).slice(0, 2)).toEqual([PEOPLE_REFUSALS.PEOPLE_TOO_MANY_ATTEMPTS.message, UNSURE_CY]);
-    server.onSend = passOn;
+    const answer = later();
+    server.onSend = async (reply) => { await answer.wait; return reply(); };
     await press(page, "Say no to Dee Example");
+    expect(said(page)[0]).toBe(UNSURE_CY);
+    await answer.release();
     expect(said(page).slice(0, 2)).toEqual(["You said no to Dee Example (@dee_example).", UNSURE_CY]);
+    server.onSend = passOn;
     server.onRead = passOn;
     await backToTab();
     expect(said(page)).toEqual(["You said no to Dee Example (@dee_example).", NOT_YET_CY]);
@@ -244,10 +248,10 @@ describe("the reader's own lists", () => {
     server.onSend = passOn;
     await follow(cy, ada);
     await backToTab();
-    expect(said(page)).toEqual([`${ACTS[0][2]} They asked again after that.`]);
+    expect(said(page)).toEqual([`The earlier request of ${CY} is over. They asked again after that.`]);
     await as(cy.account, { kind: "unfollow", memberId: ada.memberId });
     await backToTab();
-    expect(said(page)).toEqual([ACTS[0][2]]);
+    expect(said(page)).toEqual([`The earlier request of ${CY} is over.`]);
     await follow(cy, ada);
     await backToTab();
     await press(page, "Say no to Cy Example");
@@ -257,8 +261,8 @@ describe("the reader's own lists", () => {
 
   it.each([
     ["Requests", ["Say no to Cy Example"], `The earlier request of ${CY} is over. They asked again after that.`],
-    ["Followers", ["Remove Bo Example", "Yes, remove"], "Bo Example (@bo_example) had stopped following you. They follow you again now."],
-    ["Following", ["Unfollow Bo Example", "Yes, unfollow"], "You had stopped following Bo Example (@bo_example). You follow them again now."],
+    ["Followers", ["Remove Bo Example", "Yes, remove"], "Bo Example (@bo_example) didn't follow you for a while. They follow you again now."],
+    ["Following", ["Unfollow Bo Example", "Yes, unfollow"], "You didn't follow Bo Example (@bo_example) for a while. You follow them again now."],
   ] as const)("knows a new row of the same person from the one that a lost answer was about: %s", async (list, presses, words) => {
     const { ada, page, around: { bo, cy } } = await open(everyList);
     await press(page, list);
@@ -298,8 +302,10 @@ describe("the reader's own lists", () => {
     const answer = later();
     Object.assign(server, { onSend: async (reply: () => Promise<Response>) => { await answer.wait; return reply(); }, onRead: passOn });
     await press(page, "Say no to Cy Example");
+    // The first may have worked, and this one may be done already. So nothing is said until it answers.
+    expect(said(page)).not.toContain(UNSURE_CY);
     await backToTab();
-    expect(said(page)).toEqual([UNSURE_CY]);
+    expect(said(page)).toEqual([]);
     await answer.release();
     expect([said(page), names(page, "Requests")]).toEqual([["What you sent before about Cy Example (@cy_example) was saved."], []]);
   });
@@ -325,7 +331,7 @@ describe("the reader's own lists", () => {
     const { ada, page, around: { cy } } = await open(everyList);
     await press(page, "Let them follow: Cy Example");
     await leaveTab();
-    expect(said(page)).toEqual(["Cy Example (@cy_example) follows you now."]);
+    expect(said(page)).toEqual(["You said yes to Cy Example (@cy_example)."]);
     await backToTab();
     expect(said(page)).toEqual([]);
     await as(cy.account, { kind: "unfollow", memberId: ada.memberId });
@@ -336,8 +342,80 @@ describe("the reader's own lists", () => {
     await press(page, "Say no to Cy Example");
     await leaveTab();
     await answer.release();
+    // They leave again while the page still checks who is here, so they have not seen it.
+    const check = later();
+    server.onRead = async (reply) => { await check.wait; return reply(); };
     await backToTab();
+    await leaveTab();
+    server.onRead = passOn;
+    await backToTab();
+    await check.release();
     expect(said(page)).toEqual(["You said no to Cy Example (@cy_example)."]);
+  });
+
+  it("says a refusal until it was read, also one that came while the person was away", async () => {
+    const { ada, page, around: { cy } } = await open(everyList);
+    const { message } = PEOPLE_REFUSALS.PEOPLE_REQUEST_GONE;
+    const answer = later();
+    server.onSend = async (reply) => { const done = await reply(); await answer.wait; return done; };
+    await as(cy.account, { kind: "unfollow", memberId: ada.memberId });
+    await press(page, "Let them follow: Cy Example");
+    await leaveTab();
+    await answer.release();
+    await backToTab();
+    expect(said(page)).toEqual([message]);
+    await leaveTab();
+    await follow(cy, ada);
+    await backToTab();
+    expect([said(page), names(page, "Requests")]).toEqual([[], ["Cy Example"]]);
+  });
+
+  it("says only what stays true when the person did something else since the answer", async () => {
+    const { ada, page, around: { cy } } = await open(everyList);
+    const answer = later();
+    server.onSend = async (reply) => { const done = await reply(); await answer.wait; return done; };
+    await press(page, "Let them follow: Cy Example");
+    await leaveTab();
+    await answer.release();
+    await as(cy.account, { kind: "unfollow", memberId: ada.memberId });
+    await follow(cy, ada);
+    await backToTab();
+    expect([said(page), names(page, "Requests")]).toEqual([["You said yes to Cy Example (@cy_example). They asked again after that."], ["Cy Example"]]);
+  });
+
+  it("keeps what is open about someone in one list when they are answered in another", async () => {
+    const { page } = await open(everyList);
+    await press(page, "Followers");
+    Object.assign(server, { onSend: offline, onRead: noLists });
+    for (const label of ["Remove Bo Example", "Yes, remove"]) await press(page, label);
+    Object.assign(server, { onSend: passOn, onRead: passOn });
+    for (const label of ["Following", "Unfollow Bo Example", "Yes, unfollow"]) await press(page, label);
+    expect(said(page)).toEqual(["You stopped following Bo Example (@bo_example).", expect.stringMatching(/^We didn't get an answer about Bo Example .* Open Followers to check\./u)]);
+  });
+
+  it("calls someone by the name they have now when they are in the list again", async () => {
+    const { ada, page, around: { cy } } = await open(everyList);
+    Object.assign(server, { onSend: losesAnswers, onRead: noLists });
+    await press(page, "Say no to Cy Example");
+    await as(cy.account, { kind: "save_profile", expectedVersion: 1, displayName: "Cyan Example", audience: "followers" });
+    await follow(cy, ada);
+    server.onRead = passOn;
+    await backToTab();
+    expect(said(page)).toEqual(["The earlier request of Cyan Example (@cy_example) is over. They asked again after that."]);
+  });
+
+  it("answers a new row at the first press, also when the answer about the old one was lost after it came", async () => {
+    const { ada, page, around: { cy } } = await open(everyList);
+    const answer = later();
+    server.onSend = async (reply) => { await reply(); await answer.wait; server.onRead = noLists; throw new TypeError("offline"); };
+    await press(page, "Say no to Cy Example");
+    await follow(cy, ada);
+    await backToTab();
+    await answer.release();
+    expect([said(page)[0], names(page, "Requests")]).toEqual([UNSURE_CY, ["Cy Example"]]);
+    Object.assign(server, { onSend: passOn, onRead: passOn });
+    await press(page, "Say no to Cy Example");
+    expect([said(page), names(page, "Requests")]).toEqual([["You said no to Cy Example (@cy_example)."], []]);
   });
 
   it("takes nobody out of another list than the one that the answer was for", async () => {
@@ -350,7 +428,7 @@ describe("the reader's own lists", () => {
     await press(page, "Followers");
     server.onRead = noLists;
     await answer.release();
-    expect([said(page)[0], names(page, "Followers")]).toEqual(["You don't follow Bo Example (@bo_example) any more.", ["Bo Example"]]);
+    expect([said(page)[0], names(page, "Followers")]).toEqual(["You stopped following Bo Example (@bo_example).", ["Bo Example"]]);
   });
 
   it("shows nothing of one list in another, and says on the button what is being done", async () => {
@@ -399,7 +477,7 @@ describe("the reader's own lists", () => {
     const question = document.activeElement!;
     expect(question.textContent).toContain("Sam Example (@sam_two) stops seeing what you share");
     await press(page, "Yes, remove");
-    expect(said(page)).toEqual(["Sam Example (@sam_two) doesn't follow you any more."]);
+    expect(said(page)).toEqual(["You removed Sam Example (@sam_two) from your followers."]);
     for (const part of [question, document.activeElement!, rows(page, "Followers")[0].querySelector("a")!]) expect(part.querySelector("bdi")?.textContent).toBe("Sam Example");
   });
 

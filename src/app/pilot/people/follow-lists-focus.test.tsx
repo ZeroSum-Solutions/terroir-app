@@ -1,10 +1,10 @@
 import { act, createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { AGE_RULE, PAGE_LIMIT } from "@/domains/pilot/people/port";
+import { AGE_RULE, MEMBER_CONSENT, PAGE_LIMIT } from "@/domains/pilot/people/port";
 import { cleanup } from "@/test/render";
 import { everyList, names, noLists, open, passOn, press, rows } from "./people-page.test-helper";
-import { as, backToTab, button, field, follow, installPeopleServer, later, member, said, server, type Member } from "./people.test-helper";
+import { as, backToTab, button, field, follow, installPeopleServer, later, leaveTab, member, said, server, type Member } from "./people.test-helper";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
 
@@ -16,6 +16,11 @@ beforeEach(() => {
     if (this.closest("[hidden]") || (this.className.includes("empty:hidden") && !this.hasChildNodes())) return;
     focus.call(this, options);
   });
+});
+/** What the browser does when it draws the page: a part that doesn't show any more loses the focus. */
+const drawn = () => act(async () => {
+  const at = document.activeElement as HTMLElement;
+  if (at.closest("[hidden]") || (at.className.includes("empty:hidden") && !at.hasChildNodes())) at.blur();
 });
 afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -68,6 +73,37 @@ it.each([["row", "Requests", "Say no to Cy Example"], ["question", "Followers", 
   expect([names(page, list), here()]).toEqual([[], { standsIn: true, text: expect.stringMatching(/^Nobody/u) }]);
 });
 
+it.each(["answer", "refusal"])("stays in the lists when the %s with the focus goes, because it was read", async (what) => {
+  const { ada, page } = await open(async (one) => { await everyList(one); if (what === "refusal") await server.world.outdate(one.account, "consent"); });
+  await pressed(page, "Let them follow: Cy Example");
+  expect(here()).toEqual({ standsIn: true, text: expect.stringMatching(what === "answer" ? /^You said yes/u : /^Agree/u) });
+  await leaveTab();
+  await as(ada.account, { kind: "set_consent", consent: { agreed: true, version: MEMBER_CONSENT.version } });
+  await backToTab();
+  await drawn();
+  expect([said(page), here()]).toEqual([[], { standsIn: true, text: expect.stringMatching(/^Who follows whom/u) }]);
+});
+
+it("goes to the first earlier row also when the connection had to come back first", async () => {
+  const { page } = await open(async (ada) => { for (let index = 0; index <= PAGE_LIMIT; index += 1) await follow(await member(`guest_${index}`, `Guest ${index}`), ada); });
+  server.onRead = noLists;
+  await pressed(page, "Show earlier ones");
+  server.onRead = passOn;
+  await act(async () => { window.dispatchEvent(new Event("online")); });
+  await drawn();
+  expect(document.activeElement).toBe(rows(page, "Requests")[PAGE_LIMIT]);
+});
+
+it("leaves someone alone who went on while the earlier rows were read", async () => {
+  const { page } = await open(async (ada) => { for (let index = 0; index <= PAGE_LIMIT; index += 1) await follow(await member(`guest_${index}`, `Guest ${index}`), ada); });
+  const read = later();
+  server.onRead = async (reply) => { await read.wait; return reply(); };
+  await pressed(page, "Show earlier ones");
+  await focusOn(field(page, "handle"));
+  await read.release();
+  expect([rows(page, "Requests").length, document.activeElement]).toEqual([PAGE_LIMIT + 1, field(page, "handle")]);
+});
+
 it.each(["finder", "way to confirm the age"])("stays on the page when the %s with the focus is gone on a return to the tab", async (part) => {
   const { ada, page } = await open(async (one) => { if (part !== "finder") await server.world.outdate(one.account, "age"); });
   await focusOn(part === "finder" ? field(page, "handle") : page.querySelector('a[href="/pilot/people/me"]')!);
@@ -94,7 +130,7 @@ it("goes to an answer that came while the page was checked, once the page is bac
   await backToTab();
   await answer.release();
   await check.release();
-  expect([said(page), here()]).toEqual([["Cy Example (@cy_example) follows you now."], { standsIn: true, text: "Cy Example (@cy_example) follows you now." }]);
+  expect([said(page), here()]).toEqual([["You said yes to Cy Example (@cy_example)."], { standsIn: true, text: "You said yes to Cy Example (@cy_example)." }]);
 });
 
 it("is left alone where the person went meanwhile", async () => {

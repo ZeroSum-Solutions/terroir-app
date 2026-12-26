@@ -11,7 +11,7 @@ import { FollowRow } from "./follow-row";
 import { calledIn, VIEWS, WITHDRAWN, type FollowAct } from "./follow-words";
 import { OK_NOTICE, RefusedLine, RISK_NOTICE } from "./form-parts";
 import type { FollowView } from "./people-api";
-import { useFocusTrail } from "./use-focus-trail";
+import { focusIsFree, useFocusTrail } from "./use-focus-trail";
 import { useFollowActs } from "./use-follow-acts";
 import { samePerson, useFollowList, type FollowItem } from "./use-follow-list";
 
@@ -29,10 +29,10 @@ export function FollowLists({ me, onSomeoneElse, onUnknown }: {
   onUnknown: (unknown: boolean) => void;
 }) {
   const [view, setView] = useState<FollowView>("requests");
-  const { act, acting, sending, heard, unknown, turnTo, lines } = useFollowActs(me, onSomeoneElse);
+  const line = useRef<HTMLDivElement>(null), list = useRef<HTMLUListElement>(null);
+  const { act, acting, sending, heard, unknown, turnTo, lines } = useFollowActs(me, line, onSomeoneElse);
   const { shown, refused, turn, growing, showMore, readAgain, drop } = useFollowList(view, me, heard);
   const held = useLeaveGuardWithWords(sending, "Your answer is still being saved. Wait a moment, then leave.");
-  const line = useRef<HTMLDivElement>(null), list = useRef<HTMLUListElement>(null);
   useEffect(() => onUnknown(unknown), [unknown, onUnknown]);
   const latest = useRef(turn);
   useEffect(() => { latest.current = turn; });
@@ -43,7 +43,7 @@ export function FollowLists({ me, onSomeoneElse, onUnknown }: {
   useEffect(() => {
     if (!answered.current || !line.current?.hasChildNodes() || line.current.closest("[hidden]")) return;
     answered.current = false;
-    if (document.activeElement === document.body || document.activeElement === pressed.current) line.current.focus();
+    if (focusIsFree() || document.activeElement === pressed.current) line.current.focus();
   });
   /** After "Show earlier ones" the first of the new rows, and after "Try again" the first of all. */
   const goTo = useRef<number | null>(null);
@@ -51,7 +51,7 @@ export function FollowLists({ me, onSomeoneElse, onUnknown }: {
     if (goTo.current === null || shown === null) return;
     const row = list.current?.children[goTo.current] as HTMLElement | undefined;
     goTo.current = null;
-    if (document.activeElement === document.body) row?.focus();
+    if (focusIsFree()) row?.focus();
   }, [shown]);
   const trail = useFocusTrail();
 
