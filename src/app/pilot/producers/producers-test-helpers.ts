@@ -83,6 +83,8 @@ export async function type(field: HTMLInputElement | HTMLTextAreaElement | HTMLS
 }
 export const button = (words: string) => [...document.querySelectorAll("button")].find((one) => one.textContent === words);
 export const alertText = () => document.querySelector('[role="alert"]')?.textContent ?? null;
+export const dialog = () => document.querySelector("dialog");
+export const text = () => document.body.textContent;
 export const status = () => [...document.querySelectorAll('[role="status"]')].map((line) => line.textContent).filter(Boolean);
 export const press = async (words: string) => { await click(button(words)!); await settle(); };
 export const submit = async () => { await act(async () => document.querySelector("form")!.requestSubmit()); await settle(); };

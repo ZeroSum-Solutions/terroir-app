@@ -9,9 +9,12 @@ import { REASONS } from "@/domains/pilot/safety/port";
 import { askForAge } from "@/lib/pilot/age-visit";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { confirmAccount } from "@/lib/pilot/page-account";
+import { useSignedInAccount } from "../account/use-signed-in-account";
+import { FollowButton } from "../feed/follow-button";
 import { Photo } from "../media/photo";
 import { RISK_NOTICE } from "../people/form-parts";
 import { focusIsFree } from "../safety/free-focus";
+import { ReportButton } from "../safety/report-button";
 import pilot from "../service/pilot-flow.module.css";
 import { CARD, useSessionRevision } from "../setup/setup-api";
 import { useRetryOnReconnect } from "../shell/connection-notice";
@@ -36,8 +39,20 @@ function Producer({ id }: { id: string }) {
   const { checks, changes } = useSessionRevision();
   const [shown, setShown] = useState<Shown | null>(null);
   const [refused, setRefused] = useState<Refused | null>(null);
+  /** The newest answer, while a sheet is open. It could take the sheet away with what was typed on it, or with what became of that. */
+  const [held, setHeld] = useState<Shown | Refused | null>(null);
+  const newest = useRef<Shown | Refused | null>(null);
   const [again, setAgain] = useState(0);
   const refresh = useCallback(() => setAgain((value) => value + 1), []);
+  const take = useCallback((next: Shown | Refused) => {
+    const gone = "code" in next;
+    newest.current = null;
+    setHeld(null);
+    setShown(gone ? null : next);
+    setRefused(gone ? next : null);
+  }, []);
+  const article = useRef<HTMLElement>(null);
+  const openSheet = useCallback(() => article.current?.querySelector<HTMLDialogElement>("dialog[open]"), []);
 
   useEffect(() => {
     const stop = new AbortController();
@@ -46,17 +61,31 @@ function Producer({ id }: { id: string }) {
       if (sent.ok) {
         // Someone else than before starts every part of the page over, this one too.
         if (sent.accountId !== null && !confirmAccount(sent.accountId)) return;
-        setShown({ answer: sent.value, accountId: sent.accountId, session: changes });
-        setRefused(null);
-        return;
-      }
-      if (askForAge(sent.code, router)) return;
+      } else if (askForAge(sent.code, router)) return;
       // No answer keeps the page that is there. A refusal ends it.
-      if (sent.code !== "unknown") setShown(null);
-      setRefused(sent);
+      else if (sent.code === "unknown") return setRefused(sent);
+      const next = sent.ok ? { answer: sent.value, accountId: sent.accountId, session: changes } : sent;
+      // An answer for a visitor doesn't wait: what is typed is for nobody else.
+      if (!openSheet() || (sent.ok && sent.accountId === null)) return take(next);
+      newest.current = next;
+      setHeld(next);
     }, () => undefined);
     return () => stop.abort();
-  }, [id, checks, changes, again, router]);
+  }, [id, checks, changes, again, router, take, openSheet]);
+  useEffect(() => {
+    if (held === null) return;
+    const sheet = openSheet();
+    const closed = () => {
+      // One that is still sending opens again when the browser closes it. And a newer answer may have taken the sheet away.
+      if (sheet?.open || newest.current !== held) return;
+      take(held);
+      // It may be old by now.
+      refresh();
+    };
+    if (!sheet) return closed();
+    sheet.addEventListener("close", closed);
+    return () => sheet.removeEventListener("close", closed);
+  }, [held, take, openSheet, refresh]);
   useRetryOnReconnect(refused?.code === "unknown", refresh);
 
   // The link or the button that led here is gone, so the person goes on at the name of the page.
@@ -77,7 +106,8 @@ function Producer({ id }: { id: string }) {
   const { page, me } = shown.answer;
   const reader = shown.session === changes ? { me, accountId: shown.accountId } : { me: null, accountId: null };
   return (
-    <article className="grid gap-lg">
+    <article ref={article} className="grid gap-lg">
+      {held ? <EndsWithSignIn sheet={openSheet} /> : null}
       <header>
         <h1 ref={title} tabIndex={-1} className="font-serif outline-none wrap-anywhere">{page.name}</h1>
         <p className="mt-sm flex flex-wrap items-center gap-sm text-control text-ink-soft">{placeWords(page)}{page.claimed ? <TeamBadge /> : null}</p>
@@ -86,6 +116,12 @@ function Producer({ id }: { id: string }) {
       {reader.me?.hiddenFor ? (
         <p className={RISK_NOTICE}>A moderator hid this page. The reason: {REASONS[reader.me.hiddenFor]}. Only its team sees it until it is restored.</p>
       ) : null}
+      <div className="flex flex-wrap items-center gap-xs empty:hidden">
+        {/* A page that is hidden already can be neither followed nor reported. Nobody is kept from ending a follow. */}
+        {reader.me && (reader.me.hiddenFor === null || reader.me.iFollow === "yes")
+          ? <FollowButton target={{ kind: "producer_page", id }} state={reader.me.iFollow} accountId={reader.accountId} onChanged={refresh} /> : null}
+        {reader.me?.hiddenFor ? null : <ReportButton item={{ kind: "producer_page", id }} accountId={reader.me ? reader.accountId : null} />}
+      </div>
       {page.about === null ? null : <p className="max-w-prose text-body whitespace-pre-line wrap-anywhere">{page.about}</p>}
       {page.photos.length === 0 ? null : (
         <ul aria-label="Photos" className="grid gap-md sm:grid-cols-2">{page.photos.map((photo) => <li key={photo.mediaId}><Photo photo={photo} /></li>)}</ul>
@@ -97,6 +133,14 @@ function Producer({ id }: { id: string }) {
       {me?.hiddenFor ? null : <Wines id={id} />}
     </article>
   );
+}
+
+/** Closes a sheet that an answer waits for once the sign-in has ended. A refusal doesn't say whom it is for. */
+function EndsWithSignIn({ sheet }: { sheet: () => HTMLDialogElement | null | undefined }) {
+  const { state } = useSignedInAccount();
+  const ended = state.kind === "signed-out";
+  useEffect(() => { if (ended) sheet()?.close(); }, [ended, sheet]);
+  return null;
 }
 
 function Wines({ id }: { id: string }) {
