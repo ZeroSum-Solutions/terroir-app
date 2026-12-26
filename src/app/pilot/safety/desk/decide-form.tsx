@@ -26,7 +26,7 @@ const enterSendsOnce = (event: KeyboardEvent) => { if (event.key === "Enter" && 
 /** One decision on a case. It is sent with what the page showed: it closes no report that was not on it, and the server refuses it after another decision. */
 export function DecideForm({ found, deciding, shown, changed, check, onAgain }: {
   found: SafetyRead<"case">; deciding: Deciding; /** How many reports are on the page. */ shown: { all: number; open: number };
-  /** The server has another case now than the page shows. */ changed: boolean; /** Grows when the page comes back. */ check: number; /** Reads the case again. */ onAgain: () => void;
+  /** The server has another case now than the page shows. */ changed: boolean; /** Another value when the page comes back. */ check: string; /** Reads the case again. */ onAgain: () => void;
 }) {
   const id = useId();
   const { busy, problem, moved, outdated } = deciding;
@@ -34,17 +34,16 @@ export function DecideForm({ found, deciding, shown, changed, check, onAgain }: 
   const [missing, setMissing] = useState<{ field: Missing; tries: number } | null>(null);
   const form = useRef<HTMLFormElement>(null);
 
-  // A problem can bring another choice under the finger.
-  const settledPress = useSettledPress(`${missing?.field} ${missing?.tries} ${problem} ${changed}`);
-
   const justBack = useJustChanged(check);
 
   // Nothing on the page would be dismissed while every open report is further down.
   const actions = found.actions.filter((one) => one !== "dismiss" || shown.open > 0);
   // What was open to this case may have gone when it was read again.
   const action = deciding.draft.action !== null && actions.includes(deciding.draft.action) ? deciding.draft.action : null;
-  const gone = action === null ? deciding.draft.action : null;
+  const gone = deciding.chosen !== null && !actions.includes(deciding.chosen) ? deciding.chosen : null;
   const needsRule = action !== null && NEEDS_RULE.includes(action);
+  // Each of these can bring another choice under the finger.
+  const settledPress = useSettledPress(`${action} ${missing?.field} ${missing?.tries} ${problem} ${changed}`);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -63,7 +62,7 @@ export function DecideForm({ found, deciding, shown, changed, check, onAgain }: 
   const describes = (field: Missing) => (missing?.field === field ? `${id}-${field}` : undefined);
 
   const again = changed || outdated ? <PressButton disabled={busy} onClick={onAgain}>Read the case again</PressButton> : null;
-  const trouble = problem ? <SheetProblem key={problem}>{problem}</SheetProblem> : null;
+  const trouble = problem ? <SheetProblem key={problem} check={check}>{problem}</SheetProblem> : null;
   const news = <p role="status" className="font-semibold empty:hidden">{changed ? "This case has changed since you opened it, and the page does not show how. Read it again before you decide." : ""}</p>;
 
   if (actions.length === 0) {
@@ -79,7 +78,7 @@ export function DecideForm({ found, deciding, shown, changed, check, onAgain }: 
     <section aria-labelledby={`${id}-title`} className={CARD} onClickCapture={settledPress}>
       <h2 id={`${id}-title`} className="font-serif text-subheading">Decide</h2>
       <p role="status" className="mt-xs text-control font-semibold empty:hidden">
-        {changed ? "" : gone ? `“${ACTION_LABELS[gone]}” can’t be chosen for this case any more. Choose again.` : moved ? "This case has changed since you first opened it. See what is new above, then choose what should happen." : ""}
+        {changed || !moved ? "" : `This case has changed since you first opened it${gone ? `, and “${ACTION_LABELS[gone]}” can’t be chosen any more` : ""}. See what is new above, then choose what should happen.`}
       </p>
       {tellsWords(found, { actions, shown: shown.open, later: found.openReports - shown.open }).map((words) => <p key={words} className="mt-xs text-control text-ink-soft">{words}</p>)}
       <form ref={form} noValidate onSubmit={submit} className={`${styles.form} mt-sm text-control`}>

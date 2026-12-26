@@ -6,12 +6,14 @@ import type { Decision, DecisionAction, Reason, SafetyRead } from "@/domains/pil
 
 import type { Refused } from "../safety-api";
 import { useSafetyCommand } from "../use-safety-command";
-import { leftWords } from "./desk-words";
+import { stateOf } from "../use-safety-pages";
 
 type Case = SafetyRead<"case">;
 export type Days = 1 | 7 | 30 | null;
 /** `on` is the version of the case that the choice was made on. */
 type Draft = { action: DecisionAction | null; on: string | null; rule: Reason | ""; days: Days | undefined; note: string };
+/** The answer about a decision whose case had left the page before it came. */
+export type Left = { on: Case; action: DecisionAction; /** Null: it was saved. */ refused: Refused | null; /** One before it never got an answer. */ doubted: boolean };
 const NO_DRAFT: Draft = { action: null, on: null, rule: "", days: undefined, note: "" };
 
 /** Answers that say this person may not have the case open any more. */
@@ -23,8 +25,6 @@ const LOOK_FIRST = `${NO_ANSWER}. If it was saved, it is under “Decisions so f
 const ONE_BEFORE = "We never got an answer about the one before it, so that one may have been saved. Read the case again to see.";
 const NOT_YET = `${NO_ANSWER}. It was not saved when this case was last read.`;
 
-const versionOf = ({ seen }: Case) => JSON.stringify(seen);
-
 /**
  * What a moderator is deciding about one case: what they typed, the decision on its way, and whether an earlier one is still
  * in doubt. It outlasts the case on the page, which can be taken down and read again at any moment. A choice holds only for
@@ -34,7 +34,7 @@ export function useDecision({ found, accountId, onClosed, onSend, onSaved, onLef
   /** The case as it is on the page, or null while there is none to decide on. */ found: Case | null; accountId: string;
   /** This person may not have the case open any more. */ onClosed: (refused: Refused) => void; onSend: () => void;
   /** `made`: how many decisions the case has with this one. */ onSaved: (action: DecisionAction, made: number) => void;
-  /** Instead of the others: the answer came after the case had left the page. */ onLeft: (on: Case, words: string, saved: boolean) => void;
+  /** Instead of the others. */ onLeft: (left: Left) => void;
 }) {
   const [draft, setDraft] = useState(NO_DRAFT);
   /** The first version that was on the page since the last decision that was saved. */
@@ -53,16 +53,17 @@ export function useDecision({ found, accountId, onClosed, onSend, onSaved, onLef
   const { send, busy, ...answer } = useSafetyCommand(accountId, (refused) => {
     if (sent.current === null) return;
     const { on, action } = sent.current;
-    if (left.current) return onLeft(on, leftWords(on, action, refused), false);
+    if (left.current) return onLeft({ on, action, refused, doubted: doubt === on.seen.decisions });
     if (refused.code === "unknown") setDoubt(on.seen.decisions);
-    setRefusedOn("the next one");
+    // The words of these stand in place of the case, and are no news about the one that comes after them.
+    setRefusedOn(CLOSES.includes(refused.code) ? null : "the next one");
     if (CLOSES.includes(refused.code)) onClosed(refused);
   });
   // The case can be read again in the same moment. So this is the one that is drawn first with the refusal.
   if (refusedOn === "the next one" && found !== null) setRefusedOn(found);
   const readSince = refusedOn !== "the next one" && refusedOn !== found;
   const { problem, code } = answer.code !== null && (CLOSES.includes(answer.code) || (readSince && answer.code !== "unknown")) ? { problem: null, code: null } : answer;
-  const version = found && versionOf(found);
+  const version = found && stateOf(found);
   if (opened === null && version !== null) setOpened(version);
 
   async function decide(on: Case, reports: number, decision: Decision, note: string) {
@@ -71,7 +72,7 @@ export function useDecision({ found, accountId, onClosed, onSend, onSaved, onLef
     sent.current = { on, action };
     onSend();
     if (!await send({ kind: "decide", item: on.item, decision, note, seen: { ...on.seen, reports } })) return;
-    if (left.current) return onLeft(on, leftWords(on, action, null), true);
+    if (left.current) return onLeft({ on, action, refused: null, doubted: false });
     setDoubt(null);
     setDraft(NO_DRAFT);
     setOpened(null);
@@ -90,7 +91,7 @@ export function useDecision({ found, accountId, onClosed, onSend, onSaved, onLef
   }
 
   return {
-    draft: { ...draft, action: draft.on === version ? draft.action : null },
+    draft: { ...draft, action: draft.on === version ? draft.action : null }, /** Also when it was chosen for another version. */ chosen: draft.action,
     change: ({ action, ...part }: Partial<Omit<Draft, "on">>) => setDraft((before) => ({ ...before, ...part, ...(action === undefined ? {} : { action, on: version }) })),
     decide, busy, problem: words(), /** Said where there is no case to show. */ doubted: doubt === null ? null : `${NO_ANSWER}, so it may have been saved.`,
     /** The case is not the one that this person began with. */ moved: opened !== null && version !== null && opened !== version,

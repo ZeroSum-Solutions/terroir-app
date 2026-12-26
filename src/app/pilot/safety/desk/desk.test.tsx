@@ -450,6 +450,61 @@ describe("a case", () => {
     expect(document.activeElement).toBe(page.querySelector("h2"));
   });
 
+  it("says that a case may be out of date until a read of it has worked", async () => {
+    await manyReports();
+    const page = await open(caseOf(post));
+    server.safety.find(post)!.deleted = true;
+    await comeBack();
+    const lost = () => new Response(null, { status: 502 });
+    server.nextRead = [lost()];
+    await pressAndWait("Read the case again");
+    // Another read that fails tells nothing new about the case.
+    server.nextRead = [lost()];
+    await pressAndWait("Show later reports");
+    expect(page.textContent).toContain("It is not hidden.This case may be out of date.Try again");
+    const late = Promise.withResolvers<undefined>();
+    server.nextRead = [late.promise];
+    await pressAndWait("Try again");
+    expect(page.textContent).toContain("It is not hidden.Reading the case again…This case may be out of date.");
+    await act(async () => late.resolve(undefined));
+    await settle();
+    expect(page.textContent).toContain("It has been deleted.");
+    expect(page.textContent).not.toContain("out of date");
+  });
+
+  it("keeps the photos open when somebody else has reported the same", async () => {
+    server.safety.find(post)!.photoIds = [uuid(40)];
+    await run(server.safety, bo, report());
+    const page = await open(caseOf(post));
+    await unfold(true);
+    const photo = page.querySelector("img");
+    server.time.now += 600_000;
+    await run(server.safety, mod, report());
+    await comeBack();
+    await pressAndWait("Read the case again");
+    expect(rows().filter((row) => row.startsWith("Hate"))).toHaveLength(2);
+    expect([page.querySelector("details")!.open, page.querySelector("img") === photo && photo !== null]).toEqual([true, true]);
+  });
+
+  it("lets the way back be pressed as soon as the case is there, because it has not moved", async () => {
+    await run(server.safety, bo, report());
+    const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now());
+    const late = Promise.withResolvers<undefined>();
+    server.nextRead = [late.promise];
+    const page = await open(caseOf(post));
+    clock.mockReturnValue(performance.now() + 500);
+    await act(async () => late.resolve(undefined));
+    await settle();
+    expect(await reaches(page.querySelector("summary, input")!)).toBe(false);
+    expect(await reaches(page.querySelector("a")!)).toBe(true);
+    // A case that is taken down makes the page short, and may bring the link under the finger.
+    server.nextRead = [Response.json({ code: "SAFETY_NOT_MODERATOR" }, { status: 403 })];
+    clock.mockReturnValue(performance.now() + 500);
+    await comeBack();
+    expect(await reaches(page.querySelector("a")!)).toBe(false);
+    clock.mockRestore();
+  });
+
   it("offers to try again when it could not load, and says on a return to the tab that it has changed", async () => {
     await run(server.safety, bo, report());
     server.nextRead = [new Response(null, { status: 502 })];

@@ -16,7 +16,7 @@ export type RowOf<V extends PagedView> = V extends "case" ? SafetyRead<"case">["
   : SafetyRead<Exclude<V, "case">>["rows"][number];
 /** Names a row for good, wherever it stands in its list. */
 export const rowKey = (row: RowOf<PagedView>) => ("item" in row ? `${row.item.kind} ${row.item.id}` : "memberId" in row ? row.memberId : "decisionId" in row ? row.decisionId : row.reportId);
-type Held<Row, Value> = { asked: string; rows: Row[]; next: string | null; pages: number; value: Value; changed: boolean };
+type Held<Row, Value> = { asked: string; rows: Row[]; next: string | null; pages: number; value: Value; changed: boolean; stale: boolean };
 type Task = "all" | "older";
 /** How often one read of a case starts over because somebody decided on it in the meantime. */
 const RESTARTS = 3;
@@ -27,6 +27,7 @@ export type SafetyPages<Row, Value = unknown> = {
   more: boolean; task: Task | null; problem: { task: Task; code: Refused["code"]; words: string } | null;
   /** Reads it again, or what comes after it, and answers with the first row that was not there before. */ read: (task: Task) => Promise<Row | null>;
   /** Only of a case: the server has another one now than the page shows. */ changed: boolean;
+  /** It was to be read again, and no read has worked since. */ stale: boolean;
   /** Takes everything down, after another answer that this person may not read it any more. */ refuse: (refused: Pick<Refused, "code" | "words">) => void;
   /** Takes out a row that the server has just let go. */ drop: (gone: (row: Row) => boolean) => void;
 };
@@ -44,8 +45,8 @@ export function useRecheckOnce() {
   }, []);
 }
 
-/** What a decision on a case depends on. */
-const stateOf = (value: object) => ("seen" in value ? JSON.stringify([value.seen, (value as SafetyRead<"case">).itemState, (value as SafetyRead<"case">).actions]) : null);
+/** What a decision on a case depends on. Null for a list. */
+export const stateOf = (value: object) => ("seen" in value ? JSON.stringify([value.seen, (value as SafetyRead<"case">).itemState, (value as SafetyRead<"case">).actions]) : null);
 
 /**
  * One list, or the reports of one case. A list is read again from the start each time `check` changes, as far down as it was
@@ -116,6 +117,7 @@ export function useSafetyPages<V extends PagedView>(query: PagedQuery<V>, accoun
       if (refused.code !== "unknown") refuse(refused);
       else {
         reading.current = null;
+        if (mine && kind === "all") keep({ ...mine, stale: true });
         setProblem({ task: kind, code: refused.code, words: refused.words });
         setTask(null);
         if (missed.current) void look();
@@ -149,7 +151,7 @@ export function useSafetyPages<V extends PagedView>(query: PagedQuery<V>, accoun
       return null;
     }
     reading.current = null;
-    keep({ asked, rows, next, pages, value, changed: false });
+    keep({ asked, rows, next, pages, value, changed: false, stale: false });
     setTask(null);
     if (missed.current) void look();
     return rows.find((row) => !had.has(rowKey(row))) ?? null;
@@ -176,5 +178,5 @@ export function useSafetyPages<V extends PagedView>(query: PagedQuery<V>, accoun
 
   // What was read for another query is not an answer to this one.
   const mine = held?.asked === asked ? held : null;
-  return { rows: mine?.rows ?? null, value: mine?.value ?? null, more: mine !== null && mine.next !== null, task, problem, changed: mine?.changed === true, read, refuse, drop };
+  return { rows: mine?.rows ?? null, value: mine?.value ?? null, more: mine !== null && mine.next !== null, task, problem, changed: mine?.changed === true, stale: mine?.stale === true, read, refuse, drop };
 }
