@@ -8,7 +8,7 @@ import { REASONS, type ReportedItem, type SafetyRead } from "@/domains/pilot/saf
 import { CARD } from "../../setup/setup-api";
 import { SafetyList } from "../safety-list";
 import { because, when } from "../safety-words";
-import { Failed } from "../signed-in-only";
+import { Failed, Refused } from "../signed-in-only";
 import { useSafetyPages } from "../use-safety-pages";
 import { caseTitle, DESK, rulingWords, runningWords, STATE } from "./desk-words";
 
@@ -29,7 +29,7 @@ export function CaseView({ item, accountId, check }: { item: ReportedItem; accou
         {back}
         {list.problem === null ? <p role="status" className="text-control text-ink-soft">Loading…</p>
           : list.problem.code === "unknown" ? <Failed words={list.problem.words} onRetry={() => void list.read("all")} />
-            : <p role="alert" className="text-control">{list.problem.words}</p>}
+            : <Refused words={list.problem.words} />}
       </div>
     );
   }
@@ -97,7 +97,7 @@ function Decisions({ decisions }: Pick<Case, "decisions">) {
             <p className="font-medium">{rulingWords(ruling)}</p>
             {ruling.rule === null ? null : <p>{because(ruling.rule)}</p>}
             <p className="mt-xs whitespace-pre-line wrap-anywhere">“{ruling.note}”</p>
-            <p className="text-ink-soft">{ruling.by ? ruling.by.displayName : "A moderator who has left"}, {when(ruling.at)}</p>
+            <p className="text-ink-soft">{ruling.by ? <bdi>{ruling.by.displayName}</bdi> : "A moderator who has left"}, {when(ruling.at)}</p>
           </li>
         ))}
       </ul>

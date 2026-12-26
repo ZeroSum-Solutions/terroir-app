@@ -7,7 +7,7 @@ import { reportedItemSchema } from "@/domains/pilot/safety/port";
 
 import { SafetyList } from "../safety-list";
 import { when } from "../safety-words";
-import { SignedInOnly } from "../signed-in-only";
+import { Refused, SignedInOnly } from "../signed-in-only";
 import { useSafetyPages } from "../use-safety-pages";
 import { CaseView } from "./case-view";
 import { caseTitle, caseUrl, DESK, reasonsWords, STATE } from "./desk-words";
@@ -26,7 +26,7 @@ export function Desk() {
     <SignedInOnly why="Sign in to open the desk.">
       {(accountId, check) => (item
         ? <CaseView key={`${accountId} ${item.kind} ${item.id}`} item={item} accountId={accountId} check={check} />
-        : <Cases key={`${accountId} ${state}`} state={state} accountId={accountId} check={check} />)}
+        : <Cases key={accountId} state={state} accountId={accountId} check={check} />)}
     </SignedInOnly>
   );
 }
@@ -35,7 +35,7 @@ function Cases({ state, accountId, check }: { state: keyof typeof VIEWS; account
   const list = useSafetyPages({ view: "desk", state }, accountId, check);
   const { title, empty, older } = VIEWS[state];
   // Someone who may not open the desk reads why, and no list.
-  if (list.rows === null && list.problem && list.problem.code !== "unknown") return <p role="alert" className="text-control">{list.problem.words}</p>;
+  if (list.rows === null && list.problem && list.problem.code !== "unknown") return <Refused words={list.problem.words} />;
   return (
     <div className="grid gap-md">
       <nav aria-label="Cases" className="flex gap-xs">
@@ -51,7 +51,7 @@ function Cases({ state, accountId, check }: { state: keyof typeof VIEWS; account
       <SafetyList title={title} empty={empty} older={older} list={list} rowKey={(row) => `${row.item.kind} ${row.item.id}`}>
         {(row) => (
           <>
-            <Link href={caseUrl(row.item)} className="inline-flex min-h-11 items-center font-medium underline wrap-anywhere focus-ring">{caseTitle(row)}</Link>
+            <Link href={caseUrl(row.item)} className="inline-flex min-h-11 min-w-11 items-center font-medium underline wrap-anywhere focus-ring">{caseTitle(row)}</Link>
             <p>{reasonsWords(row.reasons)}</p>
             <p className="text-ink-soft">
               {row.openReports > 0 ? `${row.openReports} open ${row.openReports === 1 ? "report" : "reports"}, the first ${when(row.firstAt)}.` : `Last reported ${when(row.lastAt)}.`}

@@ -5,7 +5,7 @@ import { NextRequest } from "next/server";
 import { describe, expect, it } from "vitest";
 import { CONSUMER_PAGES } from "@/domains/personas/consumer-pages";
 import { proxy } from "../../proxy";
-import { classifyPilotRoute } from "./route-policy";
+import { CANDIDATE_PAGES, classifyPilotRoute } from "./route-policy";
 
 const BRAND_ASSET_PATHS = [
   "/icon.png",
@@ -172,6 +172,7 @@ describe("candidate route policy", () => {
       .filter((file) => /(^|\/)page\.tsx$/u.test(file)).map((file) => join("/pilot", dirname(file)));
     expect(files.sort()).toEqual([...restaurant, ...CONSUMER_PAGES].sort());
     expect(files.filter((page) => classifyPilotRoute(page, "GET") !== "candidate-page")).toEqual([]);
+    expect([...CANDIDATE_PAGES].sort()).toEqual(files);
   });
 
   it("admits the root entrance as a document read only", () => {

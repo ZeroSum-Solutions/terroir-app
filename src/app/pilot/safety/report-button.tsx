@@ -73,7 +73,7 @@ function Report({ item, accountId }: { item: ReportedItem; accountId: string }) 
         <Flag size={18} aria-hidden="true" />Report
       </button>
       {open ? (
-        <SafetySheet title={sent === null ? `Report this ${what}` : SENT[sent].title} busy={busy} onClose={close}>
+        <SafetySheet title={sent === null ? `Report this ${what}` : SENT[sent].title} notice={missing ? `${missing} ${tries}` : problem} busy={busy} onClose={close}>
           {sent !== null ? (
             <>
               <p className={styles.text}>{SENT[sent].text}</p>
