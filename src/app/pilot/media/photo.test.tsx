@@ -10,7 +10,7 @@ let box: HTMLElement;
 let root: Root;
 /** The address from the root of our own site: the image component writes it out in full. */
 const address = () => { const { origin, pathname, search } = new URL(box.querySelector("img")!.src); return origin === location.origin ? pathname + search : origin; };
-/** The empty part that keeps the space: it has the photo's proportions, and the box is as high as it is. */
+/** The empty part that keeps the space: it has the photo's proportions, and the box is as high as it is unless long words need more. */
 const space = () => (box.firstElementChild!.firstElementChild as HTMLElement).style.aspectRatio;
 const show = (more: Partial<PhotoProps["photo"]> = {}) => act(async () => root.render(<Photo photo={{ ...photo, ...more }} />));
 
