@@ -75,7 +75,7 @@ function Person({ row, words, busy, working, sure, problem, onAsk, onUndo, onKee
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-sm">
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1 basis-40">
           {row.name ? <p className="font-medium wrap-anywhere">{row.name.displayName} <span className="font-normal text-ink-soft">@{row.name.handle}</span></p>
             : <p className="font-medium">We can’t show this person’s name now</p>}
           <p className="text-ink-soft">{since}</p>
