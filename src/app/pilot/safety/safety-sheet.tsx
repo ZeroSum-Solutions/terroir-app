@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react";
 
+import { focusIsFree } from "./free-focus";
 import styles from "./safety.module.css";
 import { useSettledPress } from "./settled-press";
 
@@ -59,13 +60,19 @@ export function SafetySheet({ title, notice = null, busy = false, onClose, child
   );
 }
 
-/** Why something was not saved, or may not have been. It takes the focus that the pressed button lost while it was busy. */
+/**
+ * Why something was not saved, or may not have been. It takes the focus that the pressed button lost while it was busy, and
+ * comes into view even for a person who has scrolled on, because it has to be seen. A person who has gone on with something
+ * else on the page, which has the focus now, is left there.
+ */
 export function SheetProblem({ children }: { children: string }) {
   const ref = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
+    const problem = ref.current;
+    if (!problem || !focusIsFree(problem.closest("dialog") ?? problem.closest("li, form"))) return;
     // In the middle of a small screen, so that the buttons below it can be seen too.
-    ref.current?.focus({ preventScroll: true });
-    ref.current?.scrollIntoView({ block: "center" });
+    problem.focus({ preventScroll: true });
+    problem.scrollIntoView({ block: "center" });
   }, []);
   return <p ref={ref} role="alert" tabIndex={-1} className={`${styles.problem} focus-ring`}>{children}</p>;
 }
