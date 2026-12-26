@@ -17,8 +17,7 @@ import { LISTING_STATES } from "./rules";
  *   actor id. Nobody lists as a producer page, a club or a restaurant.
  * The bottle. One of the caller's own, by the rule in `bottles/port.ts`, never a restaurant's, also when the caller works there or
  *   owns it. It is sealed and not retired. A bottle has at most one listing that hasn't ended. A listing changes no stock, and ending
- *   one doesn't either. No lane has a command yet that takes a sealed bottle out of a personal collection, so after a sale it stays there and
- *   could be listed again. Readers never get the bottle's id.
+ *   one doesn't either: its owner takes a sold bottle out with Bottles' own command. Readers never get the bottle's id.
  * The wine. The caller never sends one. Each save takes the page that the owner linked the bottle's wine to, and on it the bottle's
  *   own vintage (`linked_wine`, Wines), so a listing can't claim another wine than the bottle. The listing keeps the two ids. A read
  *   names them with `name_wine`. When that answers null, because a moderator hid the page, `browse` leaves the listing out. The page may lack
@@ -32,6 +31,10 @@ import { LISTING_STATES } from "./rules";
  * Changing a listing. An offer is for the listing as the buyer read it. So a change that readers can see adds one to
  *   `listingVersion` and closes the offers that wait. The wine changed only if `wine_now` of the stored pair isn't the new pair: when
  *   two pages merge, readers see no change. Every save starts the `LISTING_DAYS` again, also one that changes nothing.
+ * A corrected year. When the owner corrects the year of a wine they recorded (Bottles), each listing of its bottles that hasn't ended
+ *   takes the pair that a save would take now, in the same transaction. If no page is linked any more, it keeps its page and loses the
+ *   vintage. If readers then see another wine than before, the rule above holds: one more version, and the offers that wait are closed.
+ *   An accepted offer stays accepted, and the days don't start again. A listing never stops anyone from putting their own record right.
  * Enquiries. One for each buyer on a listing. Its words stay here alone, because an enquiry is reported as its own kind. It opens no
  *   chat: a buyer could use that to get past a no in Inbox. The seller's first answer does, by `answer_enquiry` or `accept_offer`,
  *   with `open_chat` (Inbox) in the same transaction. That gives the one chat of the two, and the rest is said there. Answering the
@@ -47,8 +50,8 @@ import { LISTING_STATES } from "./rules";
  * What ends things. Each in the transaction that causes it, so none can be missed:
  *   - The bottle is opened, finished or retired: a trigger on `physical_bottles` marks its listing that hasn't ended and closes
  *     the offers that wait. It looks at `status` and `retired` only, because a move or a pour changes nothing here. An accepted offer
- *     stays accepted. An ended listing never tells of the bottle again. The trigger never refuses: a listing must not stop anyone
- *     from recording what they did with their own bottle.
+ *     stays accepted. An ended listing never tells of the bottle again. A bottle that is put back takes no mark away. The trigger
+ *     never refuses: a listing must not stop anyone from recording what they did with their own bottle. Readers never learn why it went.
  *   - One of the two blocks the other: their offers to each other are closed, waiting or accepted. Unblocking brings none back.
  *   - The seller leaves: offers on their listings that haven't ended are closed, waiting or accepted. Then all their listings end,
  *     lose their words, price and history, and count as deleted, so they open for nobody.
@@ -65,7 +68,8 @@ import { LISTING_STATES } from "./rules";
  *   while that listing is locked. Of Market's commands only `save_listing` locks the bottle. Those on offers go by the mark that the
  *   trigger left. That trigger holds the bottle already, so it keeps this order. A transaction that retires several bottles, also lot
  *   by lot as `pilot_commit_count` does, first locks all those bottles and then all their listings, each in order of id, before it
- *   changes the first one.
+ *   changes the first one. A corrected year reaches the listings by a trigger for the whole statement, which locks them all in order of
+ *   id first. It crosses no `save_listing`, because both hold the owner's account.
  * Notices. `MARKET_NOTICES` go out through `notify` (Inbox), each about the listing and opening it. `enquiry_received` and
  *   `offer_received` also give the buyer as `p_by`, so that Inbox can hold back those of people whom the seller muted. The others give
  *   null there. When a buyer takes back an offer that waits, `forget_notice` takes its `offer_received` out of the seller's list. When
