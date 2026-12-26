@@ -1,8 +1,9 @@
 "use client";
-import {useEffect,useId,useRef} from "react";
+import {useEffect,useId,useRef,useState} from "react";
 import {PressButton} from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import type {LocatedBottle} from "@/domains/custody/stock-read";
+import type {VenuePlaceDraft} from "@/domains/custody/venue-place-recovery";
 import {venuePlacePath, type VenuePlace} from "@/domains/custody/venue-place-contract";
 import type {useVenuePlaces} from "./use-venue-places";
 import {bottleStatusWord, refsFor, shortRef} from "./service-words";
@@ -22,13 +23,27 @@ function placeNamer(places:readonly VenuePlace[]){
  return (placeId:string|null|undefined)=>{const place=places.find(p=>p.placeId===placeId);if(!place)return "an unknown place";const text=path(place);return (counts.get(text)??0)>1?`${text} (ref ${ref(place.placeId)})`:text;};
 }
 
+/** Text this device refused to keep. It stays on screen to copy until the person drops it. */
+function UnsavedText({draft,onDiscard}:{draft:VenuePlaceDraft;onDiscard:()=>void}){
+ const[copied,setCopied]=useState(""),fields=[["Name",draft.name],["Reason",draft.reason]].filter(([,value])=>value),text=fields.length===1?fields[0][1]:fields.map(([label,value])=>`${label}: ${value}`).join("\n");
+ const none="Copying isn’t available here. Select the text and copy it.";
+ const copy=()=>{try{const write=navigator.clipboard?.writeText(text);if(!write){setCopied(none);return;}write.then(()=>setCopied("Copied."),()=>setCopied(none));}catch{setCopied(none);}};
+ return <section className="space-y-sm rounded-card border border-rule p-sm" aria-label="Text this device couldn’t save">
+  {text?<textarea readOnly aria-label="Typed text not saved" className={INPUT} rows={3} value={text}/>:<p>This device couldn’t save your last choice. Discard it, then choose again.</p>}
+  <div className="flex flex-wrap gap-sm">{text&&<PressButton onClick={copy}>Copy</PressButton>}<PressButton onClick={onDiscard}>Discard</PressButton></div>
+  {copied&&<p role="status">{copied}</p>}
+ </section>;
+}
 export function PlacesWorkspace({selected,choices,onChoose,refText=shortRef,locked,lockedHint,controller:p}:{selected:LocatedBottle|null;locked:boolean;lockedHint?:string;controller:ReturnType<typeof useVenuePlaces>}&BottleChoice){
  const activate=p.activate;useEffect(()=>activate(),[activate]);
  // The form and the sent change take turns on screen, so focus follows whichever one replaced the other. A saved change found on opening moves nothing.
  const nextId=useId(),formRef=useRef<HTMLDivElement>(null),sentRef=useRef<HTMLElement>(null),shown=useRef<string|null|undefined>(undefined);
  const sentKey=p.current?p.current.recovery.journal?.request.operationKey??null:undefined;
  useEffect(()=>{if(sentKey===undefined)return;const before=shown.current;shown.current=sentKey;if(before===undefined||before===sentKey)return;(sentKey===null?formRef:sentRef).current?.focus();},[sentKey]);
- if(!p.current||!p.draft)return <div className="space-y-md"><p role="status">{p.notice||"Loading places…"}</p><PressButton disabled={p.loading||p.busy||!p.allowed} onClick={p.refresh}>Load places again</PressButton></div>;
+ const unsavedNode=p.unsaved?<UnsavedText draft={p.unsaved} onDiscard={p.discardUnsaved}/>:null;
+ if(!p.current||!p.draft)return <div className="space-y-md"><p role="status">{p.notice||"Loading places…"}</p>{unsavedNode}
+  {p.denied&&p.stored&&<><p>This change can’t be sent now. Setting it aside keeps a copy on this device and lets you use Service again.</p><PressButton disabled={p.loading||p.busy} onClick={p.setAside}>Set this place change aside</PressButton></>}
+  <PressButton disabled={p.loading||p.busy||!p.allowed} onClick={p.refresh}>Load places again</PressButton></div>;
  const{workspace,recovery}=p.current,d=p.draft,journal=recovery.journal,name=placeNamer(workspace.places);
  // A place that stopped being used leaves its menu, so the menu goes back to asking.
  const parents=parentChoices(workspace.places,d.placeKind),destinations=destinationChoices(workspace.places,d.sourcePlaceId),among=(choices:VenuePlace[],id:string|null)=>choices.some(place=>place.placeId===id)?id??"":"";
@@ -37,8 +52,9 @@ export function PlacesWorkspace({selected,choices,onChoose,refText=shortRef,lock
  return <div ref={formRef} tabIndex={-1} className="min-w-0 space-y-md focus-ring">
   <p className="text-control">Add a room or bin, or move a sealed bottle to another place. Moving a bottle doesn’t change how much stock you have.</p>
   {p.notice&&<p role="status">{p.notice}</p>}
+  {unsavedNode}
   {locked&&lockedHint&&<p role="status" className="text-control text-ink-soft">{lockedHint}</p>}
-  <PressButton disabled={p.loading||p.busy||p.pending||p.blocked||!p.allowed} onClick={p.refresh}>Refresh places</PressButton>
+  <PressButton disabled={p.loading||p.busy||p.pending||p.blocked&&!p.retryable||!p.allowed} onClick={p.refresh}>Refresh places</PressButton>
   {journal&&command&&<section ref={sentRef} tabIndex={-1} className="space-y-sm break-words rounded-card border border-rule p-sm focus-ring" aria-label="Last place change">
    <h4 className="font-serif text-subheading">{HEADING[journal.status]}</h4>
    {command.kind==="move"?<p>Move bottle {refText(command.bottleId)} from {name(command.sourcePlaceId)} to {name(command.destinationPlaceId)}</p>

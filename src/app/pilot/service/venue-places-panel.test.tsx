@@ -50,7 +50,9 @@ it("releases the parent dirty lock when a recheck denies place access",async()=>
  await act(async()=>root.render(<VenuePlacesPanel actorUserId={user} scope={scope} selected={selected} locked={false} onCommitted={committed} onDirty={dirty}/>));
  await click("Places and moving bottles");await until(()=>!!container.querySelector('[aria-label="Place action"]'));await fill("Place name","draft");expect(dirty).toHaveBeenLastCalledWith(true);
  denied=true;await act(async()=>window.dispatchEvent(new CustomEvent("terroir:session-changed",{detail:{reason:"visibility"}})));
- await until(()=>container.textContent?.includes("You no longer have access")===true);expect(dirty).toHaveBeenLastCalledWith(false);
+ await until(()=>container.textContent?.includes("You no longer have access")===true);
+ // A kept draft still holds Service, because Service refuses to send while one is kept; setting it aside lets go.
+ expect(dirty).toHaveBeenLastCalledWith(true);await click("Set this place change aside");expect(dirty).toHaveBeenLastCalledWith(false);
 });
 it("preserves a quota-failed placement name and exact input across visibility revalidation without hidden writes",async()=>{
  let resolve!:(response:Response)=>void,checking=false;

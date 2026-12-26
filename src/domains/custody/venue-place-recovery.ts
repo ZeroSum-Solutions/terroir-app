@@ -27,6 +27,12 @@ export async function retainVenuePlace(expected:VenuePlaceRecovery,request:Venue
  return write({...expected,journal:{request:parsed,requestSha256:digest,status:"uncertain"}},storage);}catch{return null;}}
 export function settleVenuePlace(request:VenuePlaceRequest,outcome:{status:"uncertain"|"confirmed"|"rejected";receipt?:VenuePlaceReceipt},storage=venuePlaceStorage()){try{const current=readVenuePlaceRecovery(request.actorUserId,request.scope,storage);if(!current.journal||canonicalVenuePlaceRequest(current.journal.request)!==canonicalVenuePlaceRequest(request))return null;if(current.journal.status!=="uncertain")return current;return write({...current,journal:{...current.journal,...outcome}},storage);}catch{return null;}}
 export function clearVenuePlace(expected:VenuePlaceRecovery,storage=venuePlaceStorage()){try{return expected.journal?.status!=="uncertain"&&currentMatches(expected,storage)?write({...expected,journal:null,draft:emptyVenuePlaceDraft()},storage):null;}catch{return null;}}
+export function venuePlaceAsideKey(user:string,scope:CustodyScope){return`terroir:venue-places-aside:v1:${user}:${scope.actorId}:${scope.tenantId}:${scope.venueId}`;}
+/** Keeps a copy of the stored record under a second key, reads the copy back, and only then clears the record. Null, with the record untouched, when any step fails. */
+export function setAsideVenuePlace(user:string,scope:CustodyScope,storage=venuePlaceStorage()){try{if(!storage)return null;const key=venuePlaceRecoveryKey(user,scope),raw=storage.getItem(key);if(raw===null)return null;decodeVenuePlaceRecovery(raw,user,scope);
+ let copy=venuePlaceAsideKey(user,scope);for(let n=1;storage.getItem(copy)!==null&&storage.getItem(copy)!==raw;n++){if(n>20)return null;copy=`${venuePlaceAsideKey(user,scope)}:${n}`;}
+ storage.setItem(copy,raw);if(storage.getItem(copy)!==raw||storage.getItem(key)!==raw)return null;
+ return write({version:1,actorUserId:user,scope,draft:emptyVenuePlaceDraft(),journal:null},storage);}catch{return null;}}
 export function venuePlaceDraftDirty(d:VenuePlaceDraft){return JSON.stringify(d)!==JSON.stringify(emptyVenuePlaceDraft());}
 
 export type VenuePlaceSnapshot=RetainedSnapshot<VenuePlaceRecovery>;
