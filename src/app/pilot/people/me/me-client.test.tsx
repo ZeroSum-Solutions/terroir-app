@@ -6,7 +6,7 @@ import { AUDIENCES, PEOPLE_REFUSALS, type Audience } from "@/domains/pilot/peopl
 import { cleanup, click } from "@/test/render";
 import { backToTab, button, field, installPeopleServer, later, refusal, said, server, sessionChanged, visible, words } from "../people.test-helper";
 import {
-  AFTER_ALL, alertOf, canSave, consent, elsewhere, leaves, level, losesAnswers, member, offline, open, passOn, picked, READY, reds, send, statusOf, stored, type, UNKNOWN,
+  AFTER_ALL, age, alertOf, canSave, consent, elsewhere, leaves, level, losesAnswers, member, offline, open, passOn, picked, READY, reds, send, statusOf, stored, type, UNKNOWN,
 } from "./me.test-helper";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
@@ -757,8 +757,109 @@ describe("a missing answer", () => {
     await elsewhere({ kind: "set_consent", consent });
     await then();
     server.onRead = passOn;
+    expect(document.activeElement?.textContent).toBe(PEOPLE_REFUSALS.PEOPLE_CONSENT_NEEDED.message);
     await backToTab();
     expect([said(page), field(page, "displayName").value]).toEqual([[], "Ada of the Cellar"]);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Your profile");
+  });
+
+  it("doesn't take the answer to one question for the answer to the other", async () => {
+    const page = await open(() => server.world.outdate(server.account!, "consent"));
+    await server.world.outdate(server.account!, "age");
+    await type(page, "Ada of the Cellar");
+    server.onRead = offline;
+    await send(page);
+    field(page, "agreed").checked = true;
+    await send(page, "Read the new terms");
+    expect(said(page)).toEqual(["You agreed to the member terms.", PEOPLE_REFUSALS.PEOPLE_AGE_NEEDED.message]);
+    server.onRead = passOn;
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(reds(page)).toEqual(["Confirm my age"]);
+  });
+
+  it("reads again once the connection is back also after the question was answered", async () => {
+    const page = await open();
+    await server.world.outdate(server.account!, "consent");
+    await type(page, "Ada of the Cellar");
+    await send(page);
+    field(page, "agreed").checked = true;
+    server.onRead = offline;
+    await send(page, "Read the new terms");
+    server.onRead = passOn;
+    await server.world.outdate(server.account!, "age");
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(reds(page)).toEqual(["Confirm my age"]);
+  });
+
+  it.each([
+    ["was given while the save was on its way", true, READY], ["was taken back since", false, PEOPLE_REFUSALS.PEOPLE_CONSENT_NEEDED.message],
+  ])("knows of a refusal that its question %s", async (_, during, line) => {
+    const page = await open(() => server.world.outdate(server.account!, "consent"));
+    const slow = later();
+    const agree = async () => {
+      server.onSend = passOn;
+      server.onRead = offline;
+      field(page, "agreed").checked = true;
+      await send(page, "Read the new terms");
+    };
+    if (!during) { await agree(); await elsewhere({ kind: "set_consent", consent: { ...consent, agreed: false } }); }
+    server.onSend = async (reply) => { const done = await reply(); await slow.wait; return done; };
+    await type(page, "Ada of the Cellar");
+    await send(page);
+    if (during) await agree();
+    await slow.release();
+    expect(said(page).at(-1)).toBe(line);
+  });
+
+  it.each([["is on the page", false], ["was just refused here", true]])("says that an answer is stored when another device gave it while its question %s", async (_, refused) => {
+    const page = await open(() => server.world.outdate(server.account!, "age"));
+    act(() => field(page, "country").focus());
+    await elsewhere({ kind: "confirm_age", age });
+    server.onSend = async () => refusal("PEOPLE_TOO_MANY_ATTEMPTS");
+    if (refused) {
+      field(page, "country").value = "ES";
+      field(page, "oldEnough").checked = true;
+      await send(page, "Confirm your age");
+    } else await backToTab();
+    expect([said(page), document.activeElement?.textContent]).toEqual([["Your age is confirmed."], "Your age is confirmed."]);
+  });
+
+  it("asks for an answer again when a read says so after it was given here", async () => {
+    const page = await open(() => server.world.outdate(server.account!, "consent"));
+    field(page, "agreed").checked = true;
+    server.onRead = offline;
+    await send(page, "Read the new terms");
+    server.onRead = passOn;
+    for (const what of ["age", "consent"] as const) await server.world.outdate(server.account!, what);
+    await backToTab();
+    field(page, "country").value = "ES";
+    field(page, "oldEnough").checked = true;
+    server.onRead = offline;
+    await send(page, "Confirm your age");
+    expect(reds(page)).toEqual(["Agree to the terms"]);
+  });
+
+  it("gives the button the focus back when the answer is refused", async () => {
+    const page = await open(() => server.world.outdate(server.account!, "consent"));
+    const slow = later();
+    server.onSend = async () => { await slow.wait; return refusal("PEOPLE_TOO_MANY_ATTEMPTS"); };
+    field(page, "agreed").checked = true;
+    const press = button(page, "Agree to the terms");
+    act(() => press.focus());
+    await send(page, "Read the new terms");
+    // A browser takes the focus from a button that is switched off.
+    act(() => press.blur());
+    await slow.release();
+    expect(document.activeElement).toBe(press);
+  });
+
+  it("keeps the focus in the form when another device stores what was chosen", async () => {
+    const page = await open();
+    await click(level(page, "only_me"));
+    act(() => button(page, "Undo my changes").focus());
+    await elsewhere({ kind: "save_profile", expectedVersion: 1, displayName: "Ada Example", audience: "only_me" });
+    await backToTab();
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Your profile");
   });
 
   it("doesn't call changes unsaved while it doesn't know that, also after the answer", async () => {
@@ -773,7 +874,7 @@ describe("a missing answer", () => {
     expect(said(page)).toEqual([`${PEOPLE_REFUSALS.PEOPLE_CONSENT_NEEDED.message} ${UNKNOWN}`]);
     await elsewhere({ kind: "set_consent", consent });
     await backToTab();
-    expect([lost.length, said(page)]).toEqual([1, lost]);
+    expect([lost.length, said(page)]).toEqual([1, ["You agreed to the member terms.", ...lost]]);
   });
 
   it("takes the refusal away once its answer is given, and keeps the changes", async () => {

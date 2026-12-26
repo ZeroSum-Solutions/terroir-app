@@ -124,6 +124,44 @@ describe("whose page it is", () => {
     expect(said(page)).toEqual([]);
   });
 
+  it("shows the new profile, and not what was last saved in the one before it", async () => {
+    const page = await open();
+    for (const name of ["Old One", "Old Two"]) { await type(page, name); await send(page); }
+    await elsewhere({ kind: "delete_account", currentPassword: "an invented password" });
+    await elsewhere({ kind: "join", handle: "ada_again", displayName: "Ada Again", age, consent });
+    await backToTab();
+    expect([field(page, "displayName").value, visible(page).includes("@ada_again")]).toEqual(["Ada Again", true]);
+  });
+
+  it("leaves the next person alone when the reply to someone before them comes late", async () => {
+    const page = await open();
+    await type(page, "Typed by Ada");
+    const slow = later();
+    server.onSend = async () => { await slow.wait; return refusal("ACCOUNT_CHANGED"); };
+    await send(page);
+    server.account = await member("bea", "Bea Example");
+    await sessionChanged();
+    await type(page, "Bea is typing");
+    await slow.release();
+    expect([field(page, "displayName").value, said(page)]).toEqual(["Bea is typing", []]);
+  });
+
+  it("doesn't forget an answer without a reply when its question comes back as another one", async () => {
+    const page = await open(() => server.world.outdate(server.account!, "consent"));
+    server.onSend = offline;
+    field(page, "agreed").checked = true;
+    await send(page, "Read the new terms");
+    await elsewhere({ kind: "set_consent", consent: { ...consent, agreed: false } });
+    await backToTab();
+    server.onSend = async () => refusal("PEOPLE_TOO_MANY_ATTEMPTS");
+    field(page, "agreed").checked = true;
+    await send(page, "Agree to the terms again");
+    expect(said(page)).toEqual([`${PEOPLE_REFUSALS.PEOPLE_TOO_MANY_ATTEMPTS.message} ${UNKNOWN}`]);
+    server.account = null;
+    await backToTab();
+    expect(said(page)[0]).toMatch(/^The sign-in ended before we knew/u);
+  });
+
   it("says nothing about a closed profile to someone else who has none", async () => {
     const page = await open();
     server.account = await server.world.addAccount();

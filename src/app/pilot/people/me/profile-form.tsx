@@ -10,12 +10,15 @@ import { PROFILE_AUDIENCE_WORDS } from "../audience-words";
 import { nameProblem } from "../field-checks";
 import { OK_NOTICE, RISK_NOTICE, TextField } from "../form-parts";
 import { maybeDone, STILL_UNKNOWN, useCommand } from "../use-command";
+import { useFocusTrail } from "../use-focus-trail";
 
 type Values = Pick<MyProfile, "displayName" | "audience">;
 /** What the person changed, and the version that was on the page when they began. */
 type Draft = { values: Partial<Values>; from: number };
 /** The answers that the server asks for before some changes. True while one is missing. */
 type Owes = { age: boolean; consent: boolean };
+/** What was heard last: a read, which tells about both answers, or what was given here since then, which tells only about that. */
+export type Heard = { from: "read" | "here" } & { [Answer in keyof Owes]?: true };
 /**
  * What became of the last save. `version` is the one it made, or the one it refused to change. `asks` is the answer that a
  * refusal waits for, and `answered` is that refusal once it was given. `found`: a read told it, and what is stored is not
@@ -47,13 +50,13 @@ function changesIn(values: Partial<Values>, stored: Values): Partial<Values> {
  * The name and who can see the profile. The page owns what is stored. This form keeps only what the person changed, so a newer
  * version from another device shows through wherever they changed nothing.
  */
-export function ProfileForm({ accountId, profile, owes, known, cleared, onSaved, onRefresh, onSomeoneElse, onOpen }: {
+export function ProfileForm({ accountId, profile, owes, heard, cleared, onSaved, onRefresh, onSomeoneElse, onOpen }: {
   accountId: string;
   profile: MyProfile;
   /** While one is missing, its own card holds the page's one red button. */
   owes: Owes;
   /** Another one with each read and each answer given here, also when it says the same. */
-  known: object;
+  heard: Heard;
   cleared: number;
   onSaved: (profile: MyProfile) => void;
   onRefresh: () => void;
@@ -71,7 +74,9 @@ export function ProfileForm({ accountId, profile, owes, known, cleared, onSaved,
   const [answers, setAnswers] = useState(0);
   const { sending, run } = useCommand(accountId, (message) => onSomeoneElse(message, doubt !== null));
 
-  const [seen, setSeen] = useState({ profile, known });
+  const [seen, setSeen] = useState({ profile, heard });
+  const latest = useRef(heard);
+  useEffect(() => { latest.current = heard; });
   let open = doubt;
   if (seen.profile.profileVersion !== profile.profileVersion) {
     setSeen({ ...seen, profile });
@@ -81,10 +86,10 @@ export function ProfileForm({ accountId, profile, owes, known, cleared, onSaved,
     const old = displayName === undefined || displayName.trim() === seen.profile.displayName;
     const left = changesIn(old ? rest : { ...rest, displayName }, profile);
     setDraft(draft && Object.keys(left).length > 0 ? { ...draft, values: left } : null);
-  } else if (seen.known !== known) {
-    setSeen({ ...seen, known });
-    // The answer that the refusal asked for has been given, here or elsewhere.
-    if (outcome?.asks && !owes[outcome.asks]) setOutcome({ ...outcome, kind: "answered" });
+  } else if (seen.heard !== heard) {
+    setSeen({ ...seen, heard });
+    // The answer that the refusal asked for has been given, here or elsewhere. One to the other question says nothing about it.
+    if (outcome?.asks && heard[outcome.asks]) setOutcome({ ...outcome, kind: "answered" });
   }
 
   const values: Values = { displayName: profile.displayName, audience: profile.audience, ...draft?.values };
@@ -97,7 +102,7 @@ export function ProfileForm({ accountId, profile, owes, known, cleared, onSaved,
   }
   const unsure = doubt !== null;
   useEffect(() => onOpen(sending || unsure), [sending, unsure, onOpen]);
-  useRetryOnReconnect(unsure || outcome?.kind === "refused", onRefresh);
+  useRetryOnReconnect(unsure || outcome?.kind === "refused" || outcome?.kind === "answered", onRefresh);
   const held = useLeaveGuardWithWords(sending || changed, sending ? "Your profile is still being saved. Wait for the answer, then leave."
     : unsure ? "We don't know if your changes were saved. Save them again to be sure. If you undo them here and leave, they may still have been saved."
       : "Your changes aren't saved. Save them, or press Undo my changes, then leave.");
@@ -107,6 +112,8 @@ export function ProfileForm({ accountId, profile, owes, known, cleared, onSaved,
     const here = document.activeElement;
     if (answers > 0 && (here === document.body || form.current?.contains(here))) line.current?.focus();
   }, [answers]);
+  // A read can take away what has the focus: that line, or "Undo my changes".
+  const trail = useFocusTrail();
 
   function restart(next: Draft | null) {
     setDraft(next);
@@ -130,7 +137,7 @@ export function ProfileForm({ accountId, profile, owes, known, cleared, onSaved,
       return;
     }
     // What is stored is on the page, beside the changes when it is newer than they are. So a save starts from there.
-    const asked: Values = { displayName: name.data, audience: values.audience }, version = profile.profileVersion;
+    const asked: Values = { displayName: name.data, audience: values.audience }, version = profile.profileVersion, before = heard;
     setOutcome(null);
     const sent = await run("profile", { kind: "save_profile", expectedVersion: version, ...asked });
     if (!sent) return;
@@ -145,7 +152,12 @@ export function ProfileForm({ accountId, profile, owes, known, cleared, onSaved,
       return;
     }
     if (maybeDone(sent)) setDoubt({ text: sent.message, version, sent: asked });
-    else setOutcome({ kind: "refused", text: sent.message, version, asks: sent.code === "PEOPLE_AGE_NEEDED" ? "age" : sent.code === "PEOPLE_CONSENT_NEEDED" ? "consent" : undefined });
+    else {
+      const asks = sent.code === "PEOPLE_AGE_NEEDED" ? "age" : sent.code === "PEOPLE_CONSENT_NEEDED" ? "consent" : undefined, now = latest.current;
+      // An answer that was given here while this was on its way came too late for it, and is not asked for again.
+      const given = asks && now.from === "here" && now[asks] && !(before.from === "here" && before[asks]);
+      setOutcome({ kind: given ? "answered" : "refused", text: sent.message, version, asks });
+    }
     // What is stored may be newer than the page: the server said so, or the answer was lost.
     onRefresh();
   }
@@ -162,7 +174,7 @@ export function ProfileForm({ accountId, profile, owes, known, cleared, onSaved,
   const said = notice();
   const showStored = (changed && newerThan(draft?.from)) || doubt?.checked || outcome?.kind === "found" || (outcome?.kind === "refused" && newerThan(outcome.version));
   return (
-    <form ref={form} onSubmit={(event) => void save(event)} noValidate aria-label="Your profile" aria-busy={sending || undefined} className={`${CARD} grid gap-md`}>
+    <form ref={form} tabIndex={-1} {...trail} onSubmit={(event) => void save(event)} noValidate aria-label="Your profile" aria-busy={sending || undefined} className={`${CARD} grid gap-md outline-none`}>
       <TextField id={id} name="displayName" problems={{ displayName: problem }} label="Name" hint="Other people see this. It can be a nickname."
         value={values.displayName} readOnly={sending} autoCapitalize="words" autoComplete="nickname" onChange={(event) => edit({ displayName: event.target.value })} />
       <div>

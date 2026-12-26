@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { MyMembership, MyProfile } from "@/domains/pilot/people/port";
 import { HeldScreen } from "../../setup/held-screen";
@@ -8,7 +8,7 @@ import { NotJoinedCard, SignedOutCard } from "../standing-cards";
 import { STILL_UNKNOWN } from "../use-command";
 import { SaidLine, useMe, whileUnknown } from "../use-me";
 import { isAnswered, MissingAnswer, missingAnswer, WORDS, type Missing } from "./missing-answer";
-import { ProfileForm } from "./profile-form";
+import { ProfileForm, type Heard } from "./profile-form";
 
 /** Said in place of a page that went with the sign-in. It tells nothing about the person, because anyone may read it now. */
 const ENDED = { tone: "risk", takesFocus: true, fresh: true, text: "The sign-in ended before we knew if everything you sent was saved. Sign in again to see what is stored." } as const;
@@ -38,15 +38,17 @@ export function MeClient() {
   const me = read?.state !== "joined" || !now ? read
     : { ...read, ageConfirmed: now.age ?? read.ageConfirmed, consent: now.consent ? "given" as const : read.consent };
   const missing = me?.state === "joined" ? missingAnswer(me) : null;
+  const memberId = me?.state === "joined" ? me.profile.memberId : null;
+  const heard = useMemo<Heard>(() => now ? { from: "here", age: now.age, consent: now.consent }
+    : { from: "read", ...(read?.state === "joined" && { ...(read.ageConfirmed && { age: true }), ...(read.consent === "given" && { consent: true }) }) }, [now, read]);
 
-  /** An answer that is stored, whether its reply or a read said so first. That took its card away. */
+  /** The card on the page. It goes once its answer is stored, whether a reply or a read said so, and whoever gave it. */
+  const [card, setCard] = useState<{ memberId: string; missing: Missing } | null>(null);
   const [found, setFound] = useState<{ what: Missing } | null>(null);
-  if (asked && me?.state === "joined") {
-    const theirs = me.profile.memberId === asked.memberId;
-    if (!theirs || isAnswered(me, asked.missing)) {
-      setAsked(null);
-      if (theirs) setFound({ what: asked.missing });
-    }
+  if (me?.state === "joined" && memberId !== null) {
+    if (card?.memberId === memberId && card.missing !== missing && isAnswered(me, card.missing)) setFound({ what: card.missing });
+    if (card?.memberId !== memberId || card.missing !== missing) { if (card || missing) setCard(missing && { memberId, missing }); }
+    if (asked && (asked.memberId !== memberId || isAnswered(me, asked.missing))) setAsked(null);
   }
   // The focus was in the card, or the person went on to the profile and is typing there.
   useEffect(() => { if (found) done(WORDS[found.what].done, { takesFocus: document.activeElement === document.body }); }, [found, done]);
@@ -57,7 +59,6 @@ export function MeClient() {
   /** The profile that this page last showed. When its account has none now, or a new one, the form went without a word. */
   const [last, setLast] = useState<{ accountId: string; memberId: string | null } | null>(null);
   const [closed, setClosed] = useState(false);
-  const memberId = me?.state === "joined" ? me.profile.memberId : null;
   if (me && (last?.accountId !== me.accountId || last.memberId !== memberId)) {
     setClosed(last?.accountId === me.accountId && last.memberId !== null);
     setLast({ accountId: me.accountId, memberId });
@@ -100,11 +101,11 @@ export function MeClient() {
         {/* Someone who closed their profile and joined again has a new one, which nothing typed for the old one may change. */}
         <div key={memberId} className="grid gap-lg">
           {missing ? (
-            <MissingAnswer key={missing} missing={missing} hidden={me.consent === "withdrawn"} {...shared}
+            <MissingAnswer key={missing} missing={missing} hidden={me.consent === "withdrawn"} open={asked !== null} {...shared}
               onSomeoneElse={(message, unknown) => someoneElse(message, unknown || isOpen.current.saving)}
               onSend={() => { unsay(); setAsked({ memberId: me.profile.memberId, missing }); }} onRefused={() => setAsked(null)} onDone={() => answered(missing)} />
           ) : null}
-          <ProfileForm profile={profile} owes={{ age: !me.ageConfirmed, consent: me.consent !== "given" }} known={now ?? me} {...shared}
+          <ProfileForm profile={profile} owes={{ age: !me.ageConfirmed, consent: me.consent !== "given" }} heard={heard} {...shared}
             onSomeoneElse={(message, unknown) => someoneElse(message, unknown || isOpen.current.asked !== null)}
             onOpen={setSaving} onSaved={(next) => { setSaved(next); unsay(); page.refresh(); }} />
         </div>

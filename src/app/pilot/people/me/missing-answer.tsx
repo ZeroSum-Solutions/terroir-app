@@ -36,10 +36,12 @@ export const WORDS: Record<Missing, { title: string; line: string; button: strin
 };
 
 /** Asks for the one answer that a member still owes. It is never filled in for them. */
-export function MissingAnswer({ accountId, missing, hidden, cleared, onSend, onRefused, onDone, onSomeoneElse, onRefresh }: {
+export function MissingAnswer({ accountId, missing, hidden, open, cleared, onSend, onRefused, onDone, onSomeoneElse, onRefresh }: {
   accountId: string; missing: Missing;
   /** They took back their agreement, which matters more than the answer asked for here. */
   hidden: boolean;
+  /** Another card sent an answer before this one, and it has no reply yet. */
+  open: boolean;
   cleared: number;
   /** Sent. Without a reply, the page finds out by reading. */
   onSend: () => void;
@@ -54,7 +56,7 @@ export function MissingAnswer({ accountId, missing, hidden, cleared, onSend, onR
   const [problems, setProblems] = useState<Problems>({});
   const [notice, setNotice] = useState<string | null>(null);
   /** An answer was sent and got no reply. A refusal of a later one doesn't tell what became of it. */
-  const [lost, setLost] = useState(false);
+  const [lost, setLost] = useState(open);
   const { sending, run } = useCommand(accountId, (message) => onSomeoneElse(message, lost));
   useRetryOnReconnect(lost, onRefresh);
   useOnClear(cleared, () => { form.current?.reset(); setProblems({}); });
