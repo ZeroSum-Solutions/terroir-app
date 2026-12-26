@@ -17,12 +17,13 @@ const FOR_ALL = ["directory", "wines", "of_wine"];
 export function pretendProducers() {
   const world = new FakeProducers();
   const server = {
-    world, signedIn: null as string | null, /** Every read is answered for this account instead. */ readsAs: null as string | null, reads: [] as string[], sent: [] as ProducerRequest[],
+    world, signedIn: null as string | null, /** The question who is signed in gets no answer. */ accountDown: false, /** Every read is answered for this account instead. */ readsAs: null as string | null, reads: [] as string[], sent: [] as ProducerRequest[],
     /** Answers one read another way, or when it settles; undefined lets the port answer after all. */ nextRead: [] as (Answer | Promise<Answer>)[],
     /** The same for what is sent. `lostAfter`: the port carries it out, and the answer gets lost. */ nextSend: [] as (Answer | "lostAfter")[],
   };
   const refused = (code: ProducerRefusalCode) => refusal(code, PRODUCER_REFUSALS[code].status, PRODUCER_REFUSALS[code].message);
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
+    if (url === "/api/pilot/account" && server.accountDown) return lost();
     if (url === "/api/pilot/account") return server.signedIn === null ? new Response(null, { status: 401 }) : Response.json({ accountId: server.signedIn, email: null });
     if (url === "/api/pilot/producers" && init.method === "POST") {
       const request = producerRequestSchema.parse(JSON.parse(String(init.body)));
@@ -112,4 +113,10 @@ export function holdAnswers() {
     return response;
   });
   return async () => { vi.mocked(fetch).mockImplementation(answer); await act(async () => go()); await settle(); };
+}
+/** Whether a link of the app would lead away now. */
+export async function leaves() {
+  const event = new CustomEvent("terroir:workspace-navigation", { cancelable: true, detail: {} });
+  await act(async () => { window.dispatchEvent(event); });
+  return !event.defaultPrevented;
 }

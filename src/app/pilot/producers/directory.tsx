@@ -43,6 +43,7 @@ export function Directory() {
   const code = list.problem?.code;
   useEffect(() => { askForAge(code, router); }, [code, router]);
 
+  const add = `/pilot/producers?${new URLSearchParams({ add: name })}`;
   if (code === "not_ready") return <p className="text-control text-ink-soft">{list.problem!.words}</p>;
   return (
     <div className="grid gap-lg">
@@ -65,6 +66,7 @@ export function Directory() {
       </ProducerList>
       {code === "PEOPLE_AGE_NEEDED" ? null : (
         <div className="flex flex-wrap gap-xs">
+          <Link href={add} onClick={guarded(add)} className={SECONDARY_LINK}>Add a missing producer</Link>
           <Link href={MANAGE} onClick={guarded(MANAGE)} className={SECONDARY_LINK}>Your producers</Link>
         </div>
       )}
