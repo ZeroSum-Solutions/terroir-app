@@ -1,7 +1,9 @@
+import Link from "next/link";
 import type { ComponentProps, ReactNode } from "react";
 
 import { AGE_RULE } from "@/domains/pilot/people/port";
 import { SelectField } from "@/components/terroir-ui/select-field";
+import { guarded } from "@/lib/pilot/guarded-link";
 import { INPUT } from "../setup/setup-api";
 import { countries } from "./countries";
 import { signInTo } from "./people-api";
@@ -76,13 +78,15 @@ export function AgeFields({ id, problems, disabled }: Omit<Field, "name"> & { di
   );
 }
 
-/** Why nothing was saved, beside the button. Someone whose sign-in ended gets the way back in with it. */
 export type Refused = { code: string; message: string };
-export function RefusedLine({ refused, page }: { refused: Refused; page: string }) {
+/** Why something was refused, with the way out where this lane has one: signing in again, or an answer that is missing. */
+export function RefusedLine({ refused: { code, message }, page }: { refused: Refused; page: string }) {
+  const link = "inline-flex min-h-11 items-center font-medium underline focus-ring";
   return (
     <div role="alert" className={RISK_NOTICE}>
-      <p>{refused.message}</p>
-      {refused.code === "SETUP_AUTH_REQUIRED" ? <a href={signInTo(page)} className="inline-flex min-h-11 items-center font-medium underline focus-ring">Sign in</a> : null}
+      <p>{message}</p>
+      {code === "SETUP_AUTH_REQUIRED" ? <a href={signInTo(page)} className={link}>Sign in</a>
+        : code === "PEOPLE_AGE_NEEDED" || code === "PEOPLE_CONSENT_NEEDED" ? <Link href="/pilot/people/me" onClick={guarded("/pilot/people/me")} className={link}>Answer on Your profile</Link> : null}
     </div>
   );
 }

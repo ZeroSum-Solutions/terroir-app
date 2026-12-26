@@ -51,5 +51,7 @@ export function useCommand(accountId: string, onSomeoneElse: (message: string) =
     if (!sent.ok && sent.code === ACCOUNT_CHANGED) { onSomeoneElse(sent.message); return null; }
     return sent;
   }
-  return { sending, run };
+  /** Ends the key of a command that is known to be over, so that the same body is a new command. */
+  const forget = (slot: string) => finishRequestKey(accountId, slot);
+  return { sending, run, forget };
 }

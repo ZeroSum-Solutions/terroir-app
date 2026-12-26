@@ -32,6 +32,8 @@ type Said = {
   /** Until the person who read it goes away or asks again. Only a fresh line takes the focus. */
   fresh: boolean;
 };
+/** Said in place of a page that went with the sign-in. It tells nothing about the person, because anyone may read it now. */
+export const ENDED = { tone: "risk", takesFocus: true, fresh: true, text: "The sign-in ended before we knew if everything you sent was saved. Sign in again to see what is stored." } as const;
 const looking = () => document.visibilityState !== "hidden";
 /** For a refusal that arrives when it is not known who reads it, or while nobody does: true for who sent it, and for who came after. */
 const NOT_SAVED = "What was last sent from this page was not saved, because the account on this device changed.";
@@ -126,6 +128,8 @@ export function useMe() {
     setSaid({ tone: "ok", text, takesFocus, theirs: true, sure, seen: looking(), fresh: true });
   }, []);
 
+  const unsay = useCallback(() => setSaid(null), []);
+
   const past = load.kind === "turned-off" ? load.check !== session.checks : "session" in load && load.session !== session.changes;
   const state: Load = past ? { kind: "loading" } : load;
   const held = state.kind === "signed-in" ? heldBy(state.confirmed, session.checks) : null;
@@ -138,7 +142,7 @@ export function useMe() {
   return {
     state, held, refresh, checkAgain, done,
     said: said && (said.sure || (state.kind === "signed-in" && held === null)) ? said : null,
-    unsay: () => setSaid(null),
+    unsay,
     /** Someone else is here now, or this person signed in elsewhere. The page starts over for them, and tells them why. */
     someoneElse: (message: string) => {
       const text = unsure.current || !looking() ? NOT_SAVED : message;
