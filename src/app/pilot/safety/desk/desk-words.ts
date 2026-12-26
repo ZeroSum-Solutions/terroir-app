@@ -9,7 +9,6 @@ type Ruling = SafetyRead<"case">["decisions"][number];
 export const DESK = "/pilot/safety/desk";
 export const caseUrl = ({ kind, id }: ReportedItem) => `${DESK}?${new URLSearchParams({ kind, id })}`;
 
-
 /** "Post by Ana Test", and for what belongs to nobody in particular "Club". The name stands between marks that keep its direction to itself. */
 export function caseTitle({ item, about }: Pick<Row, "item" | "about">): string {
   const kind = capital(ITEM_KINDS[item.kind]);
