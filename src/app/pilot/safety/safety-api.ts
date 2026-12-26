@@ -1,8 +1,11 @@
 import { z } from "zod";
 
 import {
-  isSafetyRefusal, matchesSafetyResult, SAFETY_REFUSALS, safetyResultSchema, type SafetyRefusalCode, type SafetyRequest, type SafetyResult,
+  isSafetyRefusal, matchesSafetyResult, SAFETY_REFUSALS, SAFETY_VIEWS, safetyResultSchema, type SafetyQuery, type SafetyRead, type SafetyRefusalCode,
+  type SafetyRequest, type SafetyResult,
 } from "@/domains/pilot/safety/port";
+import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
+import { readFetch } from "@/lib/pilot/read-fetch";
 
 export const SAFETY_API = "/api/pilot/safety";
 /** After this long without an answer the outcome is unknown, never a failure. */
@@ -38,6 +41,34 @@ export async function sendSafety(request: SafetyRequest): Promise<Sent<SafetyRes
     return result.success && matchesSafetyResult(request, result.data) ? { ok: true, value: result.data } : UNKNOWN;
   } catch {
     return UNKNOWN;
+  }
+}
+
+const NOT_READ: Refused = { ok: false, code: "unknown", words: "We couldn’t load this. Check the connection, then try again." };
+const readAnswerSchema = z.strictObject({ version: z.literal(1), accountId: z.string(), view: z.string(), body: z.unknown() });
+
+/** A read as the route takes it: `view`, then what that view asks for. A case is asked for by the `kind` and `id` of its item. */
+export function safetyQueryUrl(query: SafetyQuery): string {
+  const { item, ...rest } = "item" in query ? query : { ...query, item: null };
+  const given = Object.entries({ ...rest, ...item }).filter((entry): entry is [string, string] => entry[1] !== undefined);
+  return `${SAFETY_API}?${new URLSearchParams(given)}`;
+}
+
+/** Never throws, except for the caller's own stop. An answer made for another account is never shown. */
+export async function readSafety<Q extends SafetyQuery>(query: Q, accountId: string, signal: AbortSignal): Promise<Sent<SafetyRead<Q["view"]>>> {
+  try {
+    const response = await readFetch(safetyQueryUrl(query), { cache: "no-store", signal });
+    if (!response.ok) {
+      const refused = refusedWith(response.status, await response.json().catch(() => null));
+      return refused.code === "unknown" || refused.code === "refused" ? NOT_READ : refused;
+    }
+    const answer = readAnswerSchema.parse(await response.json());
+    if (answer.accountId !== accountId) return { ok: false, code: ACCOUNT_CHANGED, words: "Someone else is signed in on this device now." };
+    if (answer.view !== query.view) return NOT_READ;
+    return { ok: true, value: SAFETY_VIEWS[query.view].parse(answer.body) as SafetyRead<Q["view"]> };
+  } catch {
+    signal.throwIfAborted();
+    return NOT_READ;
   }
 }
 

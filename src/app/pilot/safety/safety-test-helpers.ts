@@ -2,8 +2,7 @@ import { act } from "react";
 import { vi } from "vitest";
 
 import { FakeSafety } from "@/domains/pilot/safety/fake";
-import type { SafetyRequest } from "@/domains/pilot/safety/port";
-import { SAFETY_REFUSALS } from "@/domains/pilot/safety/port";
+import { SAFETY_REFUSALS, type SafetyAnswer, type SafetyCommand, type SafetyQuery, type SafetyRequest } from "@/domains/pilot/safety/port";
 
 export const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 /** Accounts, and the public member id of each. */
@@ -11,16 +10,31 @@ export const [ana, bo] = [uuid(1), uuid(2)];
 export const member = (accountId: string) => uuid(100 + Number(accountId.slice(-3)));
 export const post = { kind: "post" as const, id: uuid(700) };
 
-type Answer = Response | "lost" | "saved but lost";
+/** `null`: the port answers after all. */
+type Answer = Response | "lost" | "saved but lost" | null;
 
-/** `POST /api/pilot/safety`, answered by the in-memory port for the person who is signed in. `next` answers one request another way. */
+const answered = (answer: SafetyAnswer<unknown>, body: (value: unknown) => unknown = (value) => value) => (answer.ok ? Response.json(body(answer.value))
+  : Response.json({ code: answer.refusal, message: "From the server." }, { status: SAFETY_REFUSALS[answer.refusal].status }));
+
+/**
+ * The account and Safety routes, answered by the in-memory port for the person who is signed in; null is nobody. `next`
+ * answers one command another way, and `nextRead` one Safety read.
+ */
 export function pretendSafety(signedIn: string | null = bo) {
   let ids = 9000;
   const safety = new FakeSafety(() => Date.parse("2026-12-26T12:00:00Z"), () => uuid(++ids));
   for (const [accountId, handle] of [[ana, "ana_test"], [bo, "bo_test"]]) safety.join({ accountId, memberId: member(accountId), handle, displayName: handle });
   safety.put({ ...post, writer: member(ana), text: "First words" });
-  const server = { safety, signedIn, sent: [] as SafetyRequest[], next: [] as (Answer | Promise<Answer>)[] };
-  vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+  const server = { safety, signedIn, sent: [] as SafetyRequest[], next: [] as (Answer | Promise<Answer>)[], reads: [] as string[], nextRead: [] as (Response | undefined | Promise<undefined>)[] };
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
+    if (url === "/api/pilot/account") return server.signedIn === null ? new Response(null, { status: 401 }) : Response.json({ accountId: server.signedIn, email: null });
+    if (init.method === undefined) {
+      const asked = Object.fromEntries(new URL(url, "http://test").searchParams) as { view: string };
+      server.reads = [...server.reads, asked.view];
+      const other = await server.nextRead.shift();
+      if (other) return other;
+      return answered(await safety.as(server.signedIn).read(asked as SafetyQuery), (body) => ({ version: 1, accountId: server.signedIn, view: asked.view, body }));
+    }
     const request = JSON.parse(init.body as string) as SafetyRequest;
     server.sent.push(request);
     const other = await server.next.shift();
@@ -28,8 +42,7 @@ export function pretendSafety(signedIn: string | null = bo) {
     if (other instanceof Response) return other;
     const answer = await safety.as(server.signedIn).run(request);
     if (other === "saved but lost") throw new TypeError("Failed to fetch");
-    return answer.ok ? Response.json(answer.value)
-      : Response.json({ code: answer.refusal, message: "From the server." }, { status: SAFETY_REFUSALS[answer.refusal].status });
+    return answered(answer);
   }));
   return server;
 }
@@ -54,4 +67,17 @@ export async function type(field: HTMLTextAreaElement, text: string) {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, text);
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
+}
+
+/** Sends commands as one person, past the screen. */
+export async function run(safety: FakeSafety, accountId: string, ...commands: SafetyCommand[]) {
+  for (const command of commands) {
+    const answer = await safety.as(accountId).run({ version: 1, accountId, operationKey: crypto.randomUUID(), command });
+    if (!answer.ok) throw new Error(answer.refusal);
+  }
+}
+
+/** Lets every read that is on its way arrive. */
+export async function settle() {
+  for (let i = 0; i < 4; i += 1) await act(async () => { await new Promise((done) => setTimeout(done)); });
 }
