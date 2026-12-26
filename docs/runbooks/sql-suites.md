@@ -9,7 +9,7 @@ listed file is missing.
 | Command | What it runs | Database | Rows left behind |
 |---|---|---|---|
 | `pnpm db:test:forward` | The pgTAP suites in `FORWARD_SQL_SUITES`, one psql session per suite | Yes, under the host lock | None from a run that passes, unless a suite does something on the [Limits](#limits) list. A run whose marker check fires fails, and keeps the rows written before the suite's commit (see [Scope](#scope)) |
-| `pnpm db:test:rollback` | `downs:check`, then each down -> up pair in `ROLLBACK_ROUNDTRIP_MIGRATIONS` inside one `BEGIN ... ROLLBACK`. A pair with a `seed` and a `check` file sends them after down and after up (0182). `pnpm db:test:rollback 0182` runs one pair: the full list stops at the first down file that refuses because rows exist | Yes, under the host lock | None by design (unchanged by this runbook and not rerun for it) |
+| `pnpm db:test:rollback` | `downs:check`, then each down -> up pair in `ROLLBACK_ROUNDTRIP_MIGRATIONS` inside one `BEGIN ... ROLLBACK`. Before the first pair it reads every file it will send and stops if one could end that transaction (transaction control or a psql meta-command). A pair with a `seed` and a `check` file sends them after down and after up (0182). A pair of 0198 or later first empties the member tables, inside the same transaction. `pnpm db:test:rollback 0182` runs one pair: the full list stops at the first down file that refuses because rows exist | Yes, under the host lock | None by design (unchanged by this runbook and not rerun for it) |
 | `pnpm db:test:concurrency` | The Python source contracts in `CONCURRENCY_CONTRACT_SUITES` | No | None: they only read files |
 | `node scripts/db/sql-suites.mjs inventory` | The classification check alone | No | None |
 

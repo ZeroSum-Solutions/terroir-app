@@ -12,7 +12,7 @@ import { confirmCluster, stackReaders } from "../local/live-stack.mjs";
 import { clusterGuardSql } from "../local/live-verification.mjs";
 import { PGTAP_PRELUDE, parseTap } from "../local/verify-phase.mjs";
 import { acquireStackLock } from "./lock.mjs";
-import { forwardMigrations } from "./migrations.mjs";
+import { forwardMigrations, transactionControlIn, utf8Text } from "./migrations.mjs";
 import { preflightForwardSuite } from "./sql-suite-plain.mjs";
 import { LEGACY_HISTORY_FLAG, PSQL_TIMEOUT_MS, assertHistoryMatches, assertOwnedStack, candidateStatus, pinnedQuery, redact, requireNetworkId, takeLegacyHistoryFlag } from "./stack.mjs";
 
@@ -335,20 +335,37 @@ function runForward(history, stack) {
   }
 }
 
+/**
+ * The files of one pair as text, in the order they are sent. One with transaction control or a psql meta-command is refused:
+ * it could end the runner's transaction, and what the pair cleared and took down would stay that way.
+ */
+function roundtripFiles(pair, root = REPO_ROOT) {
+  return [...(pair.unwind ?? []), pair.down, pair.seed, pair.up, pair.check].filter(Boolean).map((file) => {
+    const refuse = (why) => new Error(`REFUSING: ${file} (round trip of ${pair.name}) ${why}. The runner owns the transaction of every round trip (docs/runbooks/sql-suites.md).`);
+    const text = utf8Text(readFileSync(resolve(root, file)));
+    if (text === null) throw refuse("is not valid UTF-8");
+    let found;
+    try { found = transactionControlIn(text); } catch (error) { throw refuse(`cannot be checked: ${error.message}`); }
+    if (found.length) throw refuse(`could end the transaction: ${found.slice(0, 3).join("; ")}`);
+    return text;
+  });
+}
+
 /** One pair as sent: its clearing if any, later downs if any, down, its seed if any, up, its check if any, all undone. */
 export function roundtripScript(pair, systemIdentifier, root = REPO_ROOT) {
-  const files = [...(pair.unwind ?? []), pair.down, pair.seed, pair.up, pair.check].filter(Boolean);
-  return ["BEGIN;", clusterGuardSql(systemIdentifier), pair.clear ?? "", ...files.map((file) => readFileSync(resolve(root, file), "utf8")), "ROLLBACK;"].join("\n");
+  return ["BEGIN;", clusterGuardSql(systemIdentifier), pair.clear ?? "", ...roundtripFiles(pair, root), "ROLLBACK;"].join("\n");
 }
 
 function runRollback(history, stack, only) {
   assertCleanInventory();
   const downCheck = spawnSync("node", ["scripts/check-down-migrations.mjs"], { cwd: REPO_ROOT, stdio: "inherit" });
   if (downCheck.status !== 0) throw new Error(`downs:check failed (exit ${downCheck.status ?? 1})`);
+  const pairs = ROLLBACK_ROUNDTRIP_MIGRATIONS.filter(({ name }) => !only || name.startsWith(`${only}_`));
+  // Every file is checked before the lock is taken and before any pair runs.
+  for (const pair of pairs) roundtripFiles(pair);
   const release = stack.lock("db:test:rollback");
   try {
     const { read, systemIdentifier } = checkedStack(stack, history);
-    const pairs = ROLLBACK_ROUNDTRIP_MIGRATIONS.filter(({ name }) => !only || name.startsWith(`${only}_`));
     for (const pair of pairs) {
       read.sql(roundtripScript(pair, systemIdentifier));
       console.log(`rollback down->up ${pair.check ? "check" : "smoke test"} ok (rolled back): ${pair.name}`);
