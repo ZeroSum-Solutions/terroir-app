@@ -16,7 +16,9 @@
 /* The row makes the header taller. The settings sheet still opens under the bar, over the row, so that it ends above the tabs. */
 @media (max-width: 1023px) {
   .sections ~ :global(.shell-settings) { inset-block-start: 92px; max-block-size: calc(100dvh - var(--chrome-tabbar-total) - 108px); }
-  /* A sign-out that failed says so between the two, and the sheet must not cover it. */
-  .sections ~ :global(.shell-notice) ~ :global(.shell-settings) { inset-block-start: calc(100% + 8px); max-block-size: calc(100dvh - var(--chrome-tabbar-total) - 276px); }
+  /* A sign-out that failed says so between the two, and the sheet must not cover it. 100% is the header's own height. Where that
+     leaves little room above the tabs, as on a phone held sideways, the sheet covers the tabs and ends inside the window. Where even
+     that is too little it keeps two targets' height, and the page scrolls to it. */
+  .sections ~ :global(.shell-notice) ~ :global(.shell-settings) { inset-block-start: calc(100% + 8px); max-block-size: max(calc(100dvh - 100% - var(--chrome-tabbar-total) - 16px), min(176px, calc(100dvh - 100% - var(--safe-bottom) - 16px)), 104px); }
 }
 @media (forced-colors: active) { .sections a[aria-current="page"]:not(:focus-visible) { outline: 2px solid CanvasText; outline-offset: -3px; } }

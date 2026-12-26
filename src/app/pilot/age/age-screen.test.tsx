@@ -55,7 +55,8 @@ async function whileHeld(listener: (event: Event) => void, run: () => Promise<vo
 function later() {
   let answers!: (response: Response) => void;
   const reply = new Promise<Response>((resolve) => { answers = resolve; });
-  return { reply: () => reply, give: (body: object) => act(async () => answers(Response.json(body))) };
+  const send = (body: object) => answers(Response.json(body));
+  return { reply: () => reply, send, give: (body: object) => act(async () => send(body)) };
 }
 
 describe("age screen", () => {
@@ -148,6 +149,12 @@ describe("age screen", () => {
     await press(after, "Yes");
     expect(title(after)).toBe("Your account needs your answer"); expect(replace).not.toHaveBeenCalled();
   });
+  it("sends a member to their profile too when the browser refuses the cookie, which would not help them", async () => {
+    stub([NOBODY, answer(null, "joined")]);
+    const container = await mount();
+    await press(container, "Yes");
+    expect(link(container, "/pilot/people/me")).toBeTruthy(); expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
   it.each([[true], [false]])("on a late answer, moves the keyboard to the heading only if it was on this page (%s)", async (inside) => {
     const slow = later();
     stub([slow.reply]);
@@ -163,6 +170,95 @@ describe("age screen", () => {
     const container = await mount();
     await session(detail);
     expect(title(container)).toBe(shown);
+  });
+  it.each<[string, Parameters<typeof stub>[0], string | null, string, string]>([
+    ["a no", [NOBODY], "No", "These pages are for people", "Are you 21 or older?"], ["a yes that was kept", [NOBODY, BROWSER], "Yes", "Thank you", "Are you 21 or older?"],
+    ["an account's answer", [ACCOUNT], null, "You already answered", "Are you 21 or older?"],
+    ["a refused cookie", [answer(null, "signed_in"), answer(null, "signed_in")], "Yes", "Are you 21", ""],
+  ])("starts over for the next person after %s, before the new answer comes and also when none does", async (_what, reads, words, before, says) => {
+    const slow = later();
+    stub([...reads, slow.reply]);
+    const container = await mount();
+    if (words) await press(container, words);
+    expect(title(container)).toContain(before);
+    await session();
+    expect([title(container), status(container), container.querySelector('[role="alert"]'), link(container, NEXT)]).toEqual(["Are you 21 or older?", says, null, null]);
+    await slow.give({ message: "no answer that can be read" });
+    await press(container, "No");
+    expect(link(container, "/login")).toBeTruthy();
+  });
+  it("goes back to the question also when the last person's answer came in the same moment", async () => {
+    const first = later();
+    stub([first.reply, later().reply]);
+    const container = await mount();
+    // The answer has been taken in, and the page has not drawn it yet: `act` draws at its end.
+    await act(async () => {
+      first.send(ACCOUNT); await new Promise((done) => setTimeout(done, 5));
+      window.dispatchEvent(new CustomEvent("terroir:session-changed"));
+    });
+    expect(title(container)).toBe("Are you 21 or older?");
+  });
+  it("drops a yes that was under way when the session changed, stops it, and shows what holds for the next person", async () => {
+    const saved = later(), posts = stub([NOBODY, OUTDATED], saved.reply);
+    const container = await mount();
+    await press(container, "Yes");
+    await session();
+    expect(posts()[0][1]?.signal?.aborted).toBe(true);
+    expect(title(container)).toBe("Your account needs your answer");
+    await saved.give({ version: 1 });
+    expect(title(container)).toBe("Your account needs your answer"); expect(link(container, "/pilot/people/me")).toBeTruthy();
+    expect(replace).not.toHaveBeenCalled();
+  });
+  it("lets the next person answer while the last person's yes is still on its way", async () => {
+    const first = later(), second = later(), replies = [first.reply, second.reply];
+    stub([NOBODY, NOBODY, BROWSER], () => replies.shift()!());
+    const container = await mount();
+    await press(container, "Yes"); await session();
+    expect([button(container, "Yes").disabled, status(container)]).toEqual([false, ""]);
+    await press(container, "Yes"); await first.give({ version: 1 });
+    expect(button(container, "Saving").disabled).toBe(true); expect(replace).not.toHaveBeenCalled();
+    await second.give({ version: 1 });
+    expect(replace).toHaveBeenCalledExactlyOnceWith(NEXT);
+  });
+  it("does not let a return to the tab change the page under a yes that is being saved", async () => {
+    const saved = later();
+    stub([NOBODY, BROWSER, BROWSER], saved.reply);
+    const container = await mount();
+    await press(container, "Yes"); await session({ reason: "visibility" });
+    expect(button(container, "Saving").disabled).toBe(true);
+    await saved.give({ version: 1 });
+    expect(replace).toHaveBeenCalledExactlyOnceWith(NEXT);
+  });
+  it("stops waiting for a yes that nobody answers after 30 seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      stub([NOBODY]);
+      const container = await mount(), read = fetch;
+      vi.stubGlobal("fetch", (url: string, init?: RequestInit) => init?.method !== "POST" ? read(url, init)
+        : new Promise((_, reject) => { init.signal!.addEventListener("abort", () => reject(init.signal!.reason)); }));
+      await press(container, "Yes");
+      await act(async () => { await vi.advanceTimersByTimeAsync(29_000); });
+      expect(button(container, "Saving").disabled).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("Check your connection");
+      expect(button(container, "Yes").disabled).toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
+  it("takes nobody away who left the page before their yes was kept", async () => {
+    const saved = later();
+    stub([NOBODY, BROWSER], saved.reply);
+    const container = await mount();
+    await press(container, "Yes");
+    await act(async () => roots.pop()!.unmount());
+    await saved.give({ version: 1 });
+    expect(replace).not.toHaveBeenCalled();
+  });
+  it("leaves the keyboard in the dialog that opens to say what leaving would lose", async () => {
+    stub([NOBODY, BROWSER]);
+    const container = await mount();
+    const dialog = document.createElement("div"); dialog.setAttribute("role", "dialog"); dialog.tabIndex = -1;
+    await whileHeld((event) => { event.preventDefault(); document.body.append(dialog); dialog.focus(); }, () => press(container, "Yes"));
+    expect(title(container)).toBe("Thank you"); expect(document.activeElement).toBe(dialog);
   });
   it("doesn't let a return to the tab hide a sign-out that was still being read", async () => {
     stub([ACCOUNT, later().reply, DOWN]);

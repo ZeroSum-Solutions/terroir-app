@@ -20,6 +20,7 @@ const RULE_CHANGED = "The age rule changed after you opened this page. Reload it
 const COOKIE_REFUSED = "Your browser didn't keep the cookie, so we can't open the next page. Allow cookies for Terroir, then press Yes again.";
 /** A second tap this soon was meant for what stood there before. */
 const DOUBLE_TAP_MS = 400;
+const YES_LIMIT_MS = 30_000;
 
 type View = "asking" | "no" | "kept" | "browser" | "account" | "member";
 const TITLE: Record<View, string> = {
@@ -41,18 +42,19 @@ function viewFor({ confirmedBy, account }: AgeStanding): View {
 }
 
 /** Sends a yes and reads back what the browser holds, or gives the words to show. Sending it twice does no harm. */
-async function sendYes(): Promise<AgeStanding | string> {
+async function sendYes(signal: AbortSignal): Promise<AgeStanding | string> {
   try {
     const response = await fetch("/api/pilot/age", {
       method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", cache: "no-store", redirect: "error",
-      signal: AbortSignal.timeout(30_000), body: JSON.stringify({ oldEnough: true, ruleVersion: AGE_RULE.version }),
+      signal, body: JSON.stringify({ oldEnough: true, ruleVersion: AGE_RULE.version }),
     });
     if (response.status === 403) return NOT_ALLOWED;
     if (response.status === 409) return RULE_CHANGED;
     if (!response.ok) return UNAVAILABLE;
   } catch { return NO_ANSWER; }
-  const standing = await readStanding();
-  return typeof standing !== "string" && standing.confirmedBy === null ? COOKIE_REFUSED : standing;
+  const standing = await readStanding(signal);
+  // A cookie never counts for a member, so allowing cookies would not help them: they answer on their profile.
+  return typeof standing !== "string" && standing.confirmedBy === null && standing.account !== "joined" ? COOKIE_REFUSED : standing;
 }
 
 export function AgeScreen({ next }: { next: string }) {
@@ -62,7 +64,8 @@ export function AgeScreen({ next }: { next: string }) {
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [said, setSaid] = useState("");
-  const inFlight = useRef(false);
+  /** The yes that is under way. It belongs to whoever pressed it. */
+  const sent = useRef<AbortController | null>(null);
   const changedAt = useRef(-Infinity);
   const takesFocus = useRef(false);
   const screen = useRef<HTMLElement>(null);
@@ -74,40 +77,55 @@ export function AgeScreen({ next }: { next: string }) {
   /** After a press, focus follows to the new heading, unless the person has gone on to something else, such as Ask. */
   function show(to: View, focus = focusIsFree()) { changedAt.current = performance.now(); takesFocus.current = focus; setProblem(null); setSaid(""); setView(to); }
 
-  /** The page asks by itself. It never undoes what the person just pressed. After a sign-out, an answer that can't be read is not shown as theirs. */
-  const arrived = useEffectEvent((standing: AgeStanding | string, sameSession: boolean) => {
-    if (typeof standing !== "string") setSignedIn(standing.account !== "none");
-    if (view === "no" || view === "kept" || inFlight.current || (typeof standing === "string" && sameSession)) return;
-    const to = typeof standing === "string" ? "asking" : viewFor(standing);
+  /** The page asks by itself. It never undoes what the person just pressed. */
+  const arrived = useEffectEvent((standing: AgeStanding | string) => {
+    if (typeof standing === "string") return;
+    setSignedIn(standing.account !== "none");
+    if (view === "no" || view === "kept" || sent.current) return;
+    const to = viewFor(standing);
     if (to === view) return;
     show(to, focusIsHere());
     setSaid(TITLE[to]);
   });
+  /** Someone else may be here now. Nothing of the last person stays, not even while the next answer is on its way. */
+  const startOver = useEffectEvent(() => {
+    // Stopped, and not only ignored, so that a cookie still on its way isn't kept for the next person.
+    sent.current?.abort(); sent.current = null;
+    setSending(false); setSignedIn(false); setProblem(null); setSaid("");
+    // Set even when it is the question already: an answer that came just now may still be about to take its place.
+    if (view === "asking") setView("asking");
+    else { show("asking", focusIsHere()); setSaid(TITLE.asking); }
+  });
   useEffect(() => {
     let reading: AbortController | undefined;
-    // Stays true until an answer has come, so a return to the tab can't hide a sign-out that was still being read.
-    let changed = false;
-    const read = (sameSession: boolean) => {
+    const read = () => {
       reading?.abort();
-      changed ||= !sameSession;
       const { signal } = reading = new AbortController();
-      void readStanding(signal).then((standing) => { if (!signal.aborted) { arrived(standing, !changed); changed = false; } });
+      void readStanding(signal).then((standing) => { if (!signal.aborted) arrived(standing); });
     };
-    const session = (event: Event) => read(isPilotVisibilityCheck(event));
-    read(true);
+    const session = (event: Event) => { if (!isPilotVisibilityCheck(event)) startOver(); read(); };
+    read();
     window.addEventListener("terroir:session-changed", session);
-    return () => { reading?.abort(); window.removeEventListener("terroir:session-changed", session); };
+    return () => { reading?.abort(); sent.current?.abort(); sent.current = null; window.removeEventListener("terroir:session-changed", session); };
   }, []);
-  useEffect(() => { if (takesFocus.current) heading.current?.focus(); takesFocus.current = false; }, [view]);
+  useEffect(() => {
+    // Ask may have opened to say what leaving would lose. It holds the focus then.
+    if (takesFocus.current && !document.querySelector('[role="dialog"]')) heading.current?.focus();
+    takesFocus.current = false;
+  }, [view]);
   // The button is disabled while it is busy, and that drops the keyboard's place.
   useEffect(() => { if (problem && document.activeElement === document.body) yesButton.current?.focus(); }, [problem]);
 
   async function yes() {
-    if (inFlight.current) return;
-    inFlight.current = true;
+    if (sent.current) return;
+    const mine = sent.current = new AbortController();
+    const limit = setTimeout(() => mine.abort(), YES_LIMIT_MS);
     setSending(true); setProblem(null); setSaid("Saving your answer…");
-    const answer = await sendYes();
-    inFlight.current = false; setSending(false);
+    const answer = await sendYes(mine.signal);
+    clearTimeout(limit);
+    // The session changed or the page was left meanwhile, so this answer is about nobody who is here.
+    if (sent.current !== mine) return;
+    sent.current = null; setSending(false);
     if (typeof answer === "string") { setSaid(""); setProblem(answer); return; }
     setSignedIn(answer.account !== "none");
     if (viewFor(answer) !== "browser") { show(viewFor(answer)); return; }
