@@ -66,6 +66,7 @@ describe("a decision", () => {
     // Nothing typed is left for the next decision.
     expect([why().value, document.querySelectorAll("input:checked").length]).toEqual(["", 0]);
     expect([...choices()].map((label) => label.textContent)).toContain("Bring it back");
+    expect(page.textContent).toContain("The person is told what was decided and for which rule, but not who decided");
   });
 
   it("asks for each thing that is missing, one at a time, and sends nothing before", async () => {
@@ -143,6 +144,6 @@ describe("a decision", () => {
   it("offers nothing against a person, and promises to tell nobody, for a club", async () => {
     const page = await open(club);
     expect([...choices()].map((label) => label.textContent)).toEqual(["Take no action", "Hide it"]);
-    expect(page.textContent).not.toContain("is told, with");
+    expect(page.textContent).toContain("Nobody is told about a decision here. Every choice closes the open report.");
   });
 });

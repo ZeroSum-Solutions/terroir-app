@@ -44,18 +44,19 @@ export function rulingWords({ action, until }: Pick<Ruling, "action" | "until">)
 export const ACTION_LABELS: Record<DecisionAction, string> = {
   dismiss: "Take no action", hide: "Hide it", restore: "Bring it back", warn: "Warn the person", suspend: "Suspend the person", lift: "End the suspension",
 };
-const EFFECTS: Record<DecisionAction, string> = {
-  dismiss: "Nothing changes, and the person is not told.",
+export const EFFECTS: Record<DecisionAction, string> = {
+  dismiss: "Nothing changes.",
   hide: "Nobody else can see it until a moderator brings it back.",
   restore: "People can see it again.",
   warn: "Nothing is hidden.",
   suspend: "They can’t post, write or follow until it ends. They can still read, export their data and leave.",
   lift: "This ends every suspension of this person, from other cases too.",
 };
-export function effectWords(action: DecisionAction, { item, openReports }: Pick<Row, "item" | "openReports">): string {
-  const closes = openReports > 0 && (CLOSING_ACTIONS as readonly DecisionAction[]).includes(action);
-  // A page or a club has no one person to tell.
-  const told = action !== "dismiss" && !isShared(item.kind);
-  return [EFFECTS[action], told ? "The person is told, with the reason if there is one, but not by whom." : "", closes ? `This closes the open ${openReports === 1 ? "report" : "reports"}.` : ""]
-    .filter(Boolean).join(" ");
+/** What is true of every choice, so that it is read once. A page or a club has no one person to tell. */
+export function tellsWords({ item, openReports, actions }: Pick<SafetyRead<"case">, "item" | "openReports" | "actions">): string {
+  const told = isShared(item.kind) ? "Nobody is told about a decision here."
+    : `${openReports > 0 ? "Unless you take no action, the person" : "The person"} is told what was decided and for which rule, but not who decided or what you write below.`;
+  if (openReports === 0) return told;
+  const stay = actions.filter((action) => !(CLOSING_ACTIONS as readonly DecisionAction[]).includes(action)).map((action) => `“${ACTION_LABELS[action]}”`);
+  return `${told} Every choice closes the open ${openReports === 1 ? "report" : "reports"}${stay.length > 0 ? `, except ${stay.join(" and ")}` : ""}.`;
 }

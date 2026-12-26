@@ -10,7 +10,7 @@ import { tidyNote } from "../safety-api";
 import { FieldProblem, SheetProblem } from "../safety-sheet";
 import styles from "../safety.module.css";
 import { useSafetyCommand } from "../use-safety-command";
-import { ACTION_LABELS, effectWords } from "./desk-words";
+import { ACTION_LABELS, EFFECTS, tellsWords } from "./desk-words";
 
 const LENGTHS = [
   { days: 1, label: "1 day" }, { days: 7, label: "7 days" }, { days: 30, label: "30 days" }, { days: null, label: "Until a moderator ends it" },
@@ -57,6 +57,7 @@ export function DecideForm({ found, accountId, reading, onAgain, onDecided }: {
     <section aria-labelledby={`${id}-title`} className={CARD}>
       <h2 id={`${id}-title`} className="font-serif text-subheading">Decide</h2>
       {opened !== JSON.stringify(found.seen) ? <p role="status" className="mt-xs text-control font-semibold">This case changed after you opened it. Look at it again before you decide.</p> : null}
+      <p className="mt-xs text-control text-ink-soft">{tellsWords(found)}</p>
       <form ref={form} noValidate onSubmit={submit} className={`${styles.form} mt-sm text-control`}>
         <fieldset disabled={off} className={styles.reasons} aria-describedby={describes("action")}>
           <legend className={styles.label}>What should happen?</legend>
@@ -70,7 +71,7 @@ export function DecideForm({ found, accountId, reading, onAgain, onDecided }: {
                 />
                 {ACTION_LABELS[key]}
               </label>
-              <p id={`${id}-${key}-effect`} className="text-ink-soft">{effectWords(key, found)}</p>
+              <p id={`${id}-${key}-effect`} className="text-ink-soft">{EFFECTS[key]}</p>
             </div>
           ))}
         </fieldset>
