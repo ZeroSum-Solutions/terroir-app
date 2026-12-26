@@ -53,17 +53,19 @@ describe("what a person sends", () => {
 describe("photos on an item", () => {
   const photo = (n: number, description: string | null = null) => ({ mediaId: id(n), description });
 
-  it("keeps the order and accepts an empty list", () => {
-    expect(attachedPhotosSchema.parse([photo(3), photo(1)]).map((entry) => entry.mediaId)).toEqual([id(3), id(1)]);
-    expect(attachedPhotosSchema.parse([])).toEqual([]);
+  it("keeps the order, accepts empty lists and asks what the person was shown", () => {
+    expect(attachedPhotosSchema.parse({ photos: [photo(3), photo(1)], shown: [] }).photos.map((entry) => entry.mediaId)).toEqual([id(3), id(1)]);
+    expect(attachedPhotosSchema.parse({ photos: [], shown: [id(1)] })).toEqual({ photos: [], shown: [id(1)] });
+    for (const list of [null, [], { photos: [] }, { shown: [] }]) expect(attachedPhotosSchema.safeParse(list).success).toBe(false);
   });
 
   it("refuses the same photo twice and more than the most, sent or shown", () => {
     const many = Array.from({ length: MEDIA_MAX_PER_ITEM + 1 }, (_, n) => photo(n));
     const show = (photos: object[]) => shownPhotosSchema.safeParse(photos.map((entry) => ({ ...entry, width: 800, height: 600 }))).success;
-    expect(attachedPhotosSchema.safeParse(many.slice(1)).success && show(many.slice(1))).toBe(true);
+    const send = (photos: object[]) => attachedPhotosSchema.safeParse({ photos, shown: [] }).success;
+    expect(send(many.slice(1)) && show(many.slice(1))).toBe(true);
     for (const list of [many, [photo(1), photo(2), photo(1, "Again")]]) {
-      expect(attachedPhotosSchema.safeParse(list).success || show(list)).toBe(false);
+      expect(send(list) || show(list)).toBe(false);
     }
   });
 
