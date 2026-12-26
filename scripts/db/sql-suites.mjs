@@ -18,6 +18,19 @@ import { LEGACY_HISTORY_FLAG, PSQL_TIMEOUT_MS, assertHistoryMatches, assertOwned
 
 export { FORWARD_SUITE_HEADER, plainFileProblem, preflightForwardSuite, sqlStatements } from "./sql-suite-plain.mjs";
 
+/**
+ * The member migrations. Each builds on the ones before it, so a round trip takes all later ones back first, newest first.
+ * Their down files refuse while there are members, and what joining writes can't be deleted, so a round trip on a stack
+ * that people have joined on first empties it of them. The ROLLBACK brings everything back.
+ */
+const MEMBER_MIGRATIONS = [
+  "0198_member_accounts",
+  "0199_member_profiles",
+  "0200_member_profile_commands",
+  "0201_member_safety",
+];
+const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.member_blocks,public.member_mutes cascade;";
+
 /** Active forward pgTAP suites run against the full bootstrapped schema (0001..latest). */
 export const FORWARD_SQL_SUITES = [
   "supabase/tests/0074_public_api_grants.sql",
@@ -49,8 +62,7 @@ export const FORWARD_SQL_SUITES = [
   "supabase/tests/0195_undo_after_other_place.sql",
   "supabase/tests/0196_ask_count_baseline.sql",
   "supabase/tests/0197_correct_counted_delivery.sql",
-  "supabase/tests/0198_member_accounts.sql",
-  "supabase/tests/0199_member_profiles.sql",
+  ...MEMBER_MIGRATIONS.map((name) => `supabase/tests/${name}.sql`),
   "supabase/tests/agent_catalog_search.test.sql",
   "supabase/tests/agent_count_proposals.test.sql",
   "supabase/tests/agent_conversation_state.test.sql",
@@ -84,7 +96,7 @@ export const ROLLBACK_DOWN_ASSERTIONS = [
 /**
  * Recent additive migrations verified by a rolled-back down -> up round-trip on the bootstrapped stack.
  * A pair may name a `seed` file, sent between down and up, and a `check` file, sent after up. `unwind` names the down files of
- * later migrations that build on this one, sent first; the ROLLBACK brings them back.
+ * later migrations that build on this one, sent first; the ROLLBACK brings them back. `clear` runs before all of them.
  */
 export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
   name: "0170_agent_receiving_proposals", up: "supabase/migrations/0170_agent_receiving_proposals.sql",
@@ -161,17 +173,10 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 }, {
   name: "0197_correct_counted_delivery", up: "supabase/migrations/0197_correct_counted_delivery.sql",
   down: "supabase/migrations/down/0197_correct_counted_delivery.down.sql",
-}, {
-  name: "0198_member_accounts", up: "supabase/migrations/0198_member_accounts.sql",
-  down: "supabase/migrations/down/0198_member_accounts.down.sql",
-}, {
-  name: "0199_member_profiles", up: "supabase/migrations/0199_member_profiles.sql",
-  down: "supabase/migrations/down/0199_member_profiles.down.sql",
-}];
-// From 0198 on each migration builds on the ones before it, so all later ones are taken back first, newest first.
-ROLLBACK_ROUNDTRIP_MIGRATIONS.filter(({ name }) => name >= "0198").forEach((pair, index, stack) => {
-  if (index < stack.length - 1) pair.unwind = stack.slice(index + 1).map(({ down }) => down).reverse();
-});
+}, ...MEMBER_MIGRATIONS.map((name, index) => ({
+  name, up: `supabase/migrations/${name}.sql`, down: `supabase/migrations/down/${name}.down.sql`, clear: NO_MEMBERS,
+  ...(index < MEMBER_MIGRATIONS.length - 1 && { unwind: MEMBER_MIGRATIONS.slice(index + 1).map((later) => `supabase/migrations/down/${later}.down.sql`).reverse() }),
+}))];
 
 /** Python source-contract suites governing multi-session concurrency folders. */
 export const CONCURRENCY_CONTRACT_SUITES = [
@@ -329,10 +334,10 @@ function runForward(history, stack) {
   }
 }
 
-/** One pair as sent: later downs if any, down, its seed if any, up, its check if any, all undone. */
+/** One pair as sent: its clearing if any, later downs if any, down, its seed if any, up, its check if any, all undone. */
 export function roundtripScript(pair, systemIdentifier, root = REPO_ROOT) {
   const files = [...(pair.unwind ?? []), pair.down, pair.seed, pair.up, pair.check].filter(Boolean);
-  return ["BEGIN;", clusterGuardSql(systemIdentifier), ...files.map((file) => readFileSync(resolve(root, file), "utf8")), "ROLLBACK;"].join("\n");
+  return ["BEGIN;", clusterGuardSql(systemIdentifier), pair.clear ?? "", ...files.map((file) => readFileSync(resolve(root, file), "utf8")), "ROLLBACK;"].join("\n");
 }
 
 function runRollback(history, stack, only) {

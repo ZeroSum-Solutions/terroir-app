@@ -415,12 +415,42 @@ private table of operation keys, and one command and one read for signed-in peop
   profile that is closed. Go forward with a new migration. Before that check it takes its
   locks: it waits for the first one only, and stops with `55P03`, having changed nothing, when somebody is at work. Run it again.
 
+### Migration 0200 on a database in use
+
+0200 adds the commands and reads for a member's own profile and for finding other members. It adds functions and one trigger
+on `actors`, adds one line to the function that turns off the actor of a deleted account (0182) and changes no stored
+row. Adding the trigger holds writes to `actors` until the migration commits.
+
+- **Put 0199 and 0200 on a database together.** Only 0200 closes the profile of an account that is deleted. A profile whose
+  account was deleted while 0200 was missing stays open; `select member_internal.end_membership('<actor id>',true);` closes it.
+- **Closing a membership deletes nothing but the name and the stored answers.** The handle, the age rows and the consent rows
+  stay, for nobody else to read, until the owner decides how long they are kept.
+- **`close_membership` says whether the server may delete the account** (`deleteAccount`). If that deletion fails, the person
+  sends the same command again. Whoever joined again in between leaves again by that.
+- **An account that is deleted takes its open profile along,** whoever deletes it: the name goes and the handle stays taken. An
+  actor that is only turned off keeps its profile, which nobody can open.
+- **It can be taken back at any time.** The down file deletes the stored answers of its own commands, which serve only a request
+  that is sent twice. Profiles, age rows and consent rows stay, and 0199's down file still stops while there is a profile.
+
+### Migration 0201 on a database in use
+
+0201 adds blocks and mutes between members, and the switch and the hourly allowance that every write of shared content asks. It
+adds four closed tables and one private one, one command and two reads. No stored row changes.
+
+- **Content is off until somebody turns it on.** Each kind of content gets its row in `surface_switches`, switched off, from the
+  migration that brings its tables. Until then its write commands answer `SAFETY_NOT_OPEN`. Only `member_profile` starts on.
+- **An action without a row in `write_allowances` is refused,** never unlimited.
+- **It can't be taken back while anybody is blocked or muted.** The down file stops with `MEMBER_SAFETY_DOWN_REQUIRES_NO_ROWS`: the
+  older schema would show those people to each other again without telling them.
+- **A command or an account deletion that waits for a down file fails with `42883`** when that file, or the one of another member
+  migration, drops a function it was about to call. Nothing is changed. Send it again.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198` and `0199`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200` and `0201`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
