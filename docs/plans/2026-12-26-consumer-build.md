@@ -66,7 +66,7 @@ Run repo commands through `bash scripts/local/candidate-env.sh`, as `AGENTS.md` 
 | 0206 | `member_reads` | Media, Safety | `can_read_media`, one's own photos, and removing the files of deleted ones; one's own reports, notices and standing; the desk and one case | A photo: its owner, anyone who can see an item that uses it, and moderators for what was reported. One's own: self. Desk and case: moderators, never their own case | `member_moderation`, `member_media` |
 | 0207 | `wine_pages` | Wines | `wine_pages`, `wine_page_editions`, `wine_page_links`; `search_wine_pages` | Pages: everyone. Links: the owner of the linked wine. Writes: members propose, moderators merge | 0003, 0097, 0131, 0132, 0146, 0151, 0157, `member_moderation` |
 | 0208 | `storage_maps` | Storage | `storage_units`, `storage_slots`, `slot_placements` (current), `slot_events` (append-only); a trigger on `physical_bottles` empties the slot when a bottle moves, is opened, closed or retired | Owning personal tenant only, both ways | 0154, 0157, `member_media`, `member_reads` |
-| 0209 | `personal_bottle_history` | Bottles | `bottle_claims` (append-only); `read_personal_bottle_history` | Bottle owner only | 0157, `storage_maps` |
+| 0209 | `personal_bottle_history` | Bottles | `bottle_claims` (append-only); `read_personal_bottle_history` | Bottle owner only | 0157, `storage_maps`, `wine_pages` |
 | 0210 | `wine_reviews` | Reviews | `wine_reviews`, `wine_review_versions`, `wine_statements` (source, licence, confidence) | By audience; totals: everyone. Reviews: self. Statements: moderators | `member_safety`, `wine_pages` |
 | 0211 | `posts` | Feed | wine follows, `posts`, `post_items`, `notices`; internal `notify` | By audience and block. Writes: author. Notices: recipient | `member_safety`, `member_media`, `member_reads`, `wine_pages` |
 | 0212 | `comments_reactions` | Feed | `comments`, `reactions` | Same as the post. Writes: members who can see it | `posts` |
@@ -86,7 +86,7 @@ Today a collector's wine gets its own private random identity. So restaurant and
 
 ## 3. Lanes
 
-**Path rule.** "Set `x`" means `src/domains/pilot/x/`, `src/adapters/pilot/x/`, `src/app/pilot/x/`, `src/app/api/pilot/x/` and `e2e/pilot-x.test.ts`. CI already lints the `src` folders. An `e2e` file runs only if P has registered it, and P has registered five: `people`, `storage`, `inbox`, `clubs` and `market`. Run one with `pnpm verify:phase e2e/pilot-x.test.ts`; `e2e/two-people.ts` gives a test two signed-in people, and `e2e/sound-page.ts` checks a page at three widths. Each lane has one new API route, and its `POST` takes every command: create, change and delete. Existing routes stay as they are. The proxy uses exact paths for pages and new routes, so ids go in the query (`/pilot/wines?id=`).
+**Path rule.** "Set `x`" means `src/domains/pilot/x/`, `src/adapters/pilot/x/`, `src/app/pilot/x/`, `src/app/api/pilot/x/` and `e2e/pilot-x.test.ts`. CI already lints the `src` folders. An `e2e` file runs only if P has registered it, and P has registered five: `people`, `storage`, `inbox`, `clubs` and `market`. Run one with `pnpm verify:phase e2e/pilot-x.test.ts`; `e2e/two-people.ts` gives a test two signed-in people, or two member accounts, and `e2e/sound-page.ts` checks a page at three widths. Each lane has one new API route, and its `POST` takes every command: create, change and delete. Existing routes stay as they are. The proxy uses exact paths for pages and new routes, so ids go in the query (`/pilot/wines?id=`).
 
 **Protected** in the table names the reason a lane's rules and adapters need the lead's review. Section 4 says which slices that covers.
 
@@ -131,7 +131,7 @@ No lane owns `src/domains/custody/`, `src/domains/wine-knowledge/` or the restau
   9. Consumer home. The age page sends a visitor with no page to return to `/pilot`, so the signed-out home must give them a public place to open.
   10. Invented data runner that loads each lane's `demo.ts`.
   11. Check that every connected consumer write has its row in the action map (section 5, rule 13). Done with slice 2, in `agent-action-map.test.ts`. It fails when a write route has no row, or when a route's "not connected" or "reads" line is no longer true. What a row says about its write, a person checks.
-  12. Give live tests members. `createPilotMembers` in the shared fixture makes three accounts the way `open_member_signup` asks, signed up and not joined. `join` joins one through the real `join_terroir`, so no lane's test needs People's adapter for it. What joining writes can't be deleted, so the clean-up then answers `retained`, as after a committed receipt. Join only where a journey needs it. A browser test gets two members signed in side by side once slices 7 and 8 are in.
+  12. Give live and browser tests members. `createPilotMembers` in the shared fixture makes three accounts the way `open_member_signup` asks, signed up and not joined. `join` joins one through the real `join_terroir`, so no lane's test needs People's adapter for it. What joining writes can't be deleted, so the clean-up then answers `retained`, as after a committed receipt. Join only where a journey needs it. `members` in `e2e/two-people.ts` signs two of them in, side by side.
 - **Out of scope:** feature logic; a second workflow; hosting.
 
 ### S. Schema
