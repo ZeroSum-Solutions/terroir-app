@@ -13,8 +13,8 @@ words or fewer, large rows split by rules, phone first.
 
 ## Working on a fresh machine or in a cloud session
 
-- Node 24 and pnpm 10. In a Claude cloud session Node 22 is the default, so put Node 24 first:
-  `export PATH=/opt/node24/bin:$PATH`.
+- Node 24 and pnpm 10. Check `node --version` in a Claude cloud session. If it is older, put Node 24
+  first: `export PATH=/opt/node24/bin:$PATH`.
 - Install and check with the commands in AGENTS.md, "Run and check". Source tests, the type
   check, lint and the build need no database.
 - The database stack needs Docker and the Supabase CLI. `pnpm db:bootstrap` builds it from empty;

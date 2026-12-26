@@ -139,8 +139,9 @@ This section is the short form. The plan holds the full lists and wins if the tw
   `src/types/database.ts`, `docs/runbooks/`, the migration manifest and the schema checks in its table row.
   Another lane asks for tables through its `port.ts`. Its pull request is sent back if it touches these paths.
 - **Ordinary** is only `fake.ts`, screens, styles, display helpers, their tests and docs, inside your own lane.
-  Land it with `land` when an agent that did not write it finds no open problem and CI is green.
-- **Protected** is every file in `src/domains/pilot/`, `port.ts` included, except `fake.ts` and tests;
+  When an agent that did not write it finds no open problem and CI is green, land it with
+  `node scripts/local/land-slice.mjs`. It refuses protected paths, then runs `land`. Do not call `land` directly.
+- **Protected** is every file in `src/domains/pilot/`, `port.ts` included, except `fake.ts` and its test;
   `supabase/`, `src/adapters/`, `src/app/api/`, `src/lib/` and `src/proxy.ts`; dependencies, gates and CI;
   anything that touches sign-in, permissions, stock, listing prices or offers; and all work by lanes P and S.
   Never land it from a thread: post "ready for review" with the commit, the commands and their results.

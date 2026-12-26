@@ -87,7 +87,7 @@ Today a collector's wine gets its own private random identity. So restaurant and
 | Id | Name | Owned paths | Migrations needed | Protected | Can start |
 |---|---|---|---|---|---|
 | P | Platform | `src/proxy.ts`, `src/lib/pilot/`, `src/lib/security/`, `src/lib/supabase/`, `src/lib/api-route-inventory/`, `src/app/api/pilot/workspaces/`, `src/domains/personas/`, `src/app/pilot/{layout.tsx,page.tsx,pilot-client.tsx,workspace-navigation.tsx,shell,home,start,age}`, `src/app/api/pilot/age/`, `src/test/contracts/` except S's files, `src/test/fixtures/`, API ledgers in `docs/`, `docs/agent/`, `AGENTS.md`, `NOTICE.md`, `package.json`, the lockfile, `next.config.ts`, `playwright.config.ts`, shared helpers in `e2e/`, CI, `scripts/` except S's files | none | yes | Wave 0 |
-| S | Schema | `supabase/`, `scripts/db/`, `scripts/{check-migration-manifest,check-down-migrations,build-schema-snapshot}*`, the manifest file, `src/types/database.ts`, `docs/runbooks/`, `src/test/contracts/*-migration.test.ts`, `src/test/contracts/schema-*.test.ts` | writes all | yes | Wave 0 |
+| S | Schema | `supabase/`, `scripts/db/`, `scripts/{check-migration-manifest,check-down-migrations,build-schema-snapshot}*`, the manifest file (`docs/plans/2026-08-24-visual-wine-platform-spec-list.md`), `src/types/database.ts`, `docs/runbooks/`, `src/test/contracts/*-migration.test.ts`, `src/test/contracts/schema-*.test.ts` | writes all | yes | Wave 0 |
 | L1 | People | set `people`; `src/app/login/`, `src/lib/auth/` | 0198 | yes | Wave 0 |
 | L2 | Safety | set `safety` | 0199 | yes | Wave 0 |
 | L3 | Media | set `media` | 0200 | yes | Wave 0 |
@@ -304,12 +304,12 @@ Any lane may build in Wave 1, but no write adapter for shared content merges unt
 
 ### How a cloud thread works
 
-1. Read `AGENTS.md`, `DESIGN.md` and your lane here. Work only in your lane's paths. Branch `cloud/<lane>-<slice>`.
+1. Read `AGENTS.md`, `DESIGN.md` and your lane here. Work only in your lane's paths. P also writes the stubs, panels, `entry.ts` files and `e2e` files that its slices name, in every lane's folders. Branch `cloud/<lane>-<slice>`.
 2. Use a workflow inside a slice: map the code, write the slice, then have separate agents try to break it (rules, access, phone layout). Agents that only read may run in parallel. One agent edits a file at a time, and one heavy command runs at a time on a machine.
 3. One slice, one pull request, under about 500 hand-written lines. Report generated lines separately.
 4. Open the pull request ready for review, because cloud threads cannot change a draft to ready. Do that only once your checks pass. No tool or model names in commits or the pull request text.
-5. **Ordinary** means only `fake.ts`, screens, styles, display helpers, their tests and docs inside your own lane. Screens show people's text as text, never as HTML. When an agent that did not write it finds no open problem and CI is green, land it yourself with `land`.
-6. **Protected** means every `port.ts` (it is a schema request), every other file under `src/domains/pilot/` except `fake.ts` and tests (these are the rules), and anything touching sign-in, permissions, stock, listing prices or offers, `supabase/`, `src/adapters/`, `src/app/api/`, `src/proxy.ts`, `src/lib/`, dependencies, gates or CI, and all of P and S. Never land these. Say "ready for review" in your thread with the commit, the commands you ran and their results. The local lead reviews with a second model, re-runs the live database tests and lands.
+5. **Ordinary** means only `fake.ts`, screens, styles, display helpers, their tests and docs inside your own lane. Screens show people's text as text, never as HTML. When an agent that did not write it finds no open problem and CI is green, land it yourself with `node scripts/local/land-slice.mjs`. It refuses protected paths, all of Market and the join screen, then runs `land`. `entry.ts` is ordinary once P has added it. Tests of rules are protected.
+6. **Protected** means every `port.ts` (it is a schema request), every other file under `src/domains/pilot/` except `fake.ts` and its test (these are the rules), and anything touching sign-in, permissions, stock, listing prices or offers, `supabase/`, `src/adapters/`, `src/app/api/`, `src/proxy.ts`, `src/lib/`, dependencies, gates or CI, and all of P and S. Never land these. Say "ready for review" in your thread with the commit, the commands you ran and their results. The local lead reviews with a second model, re-runs the live database tests and lands.
 7. After a second failed review, close the pull request and cut a smaller slice.
 8. If you are blocked, say what you need in one line, then take the next slice in your lane that does not need it.
 
