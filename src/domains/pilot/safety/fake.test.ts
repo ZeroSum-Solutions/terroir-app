@@ -159,8 +159,17 @@ describe("blocks and mutes", () => {
     const recent = safety.put({ kind: "post", id: uuid(709), writer: memberId, text: "After", audience: "followers" });
     safety.follows.set(`${member(bo)} ${memberId}`, "accepted");
     expect([old, recent].map((item) => safety.sees(bo, item))).toEqual([false, true]);
-    await send(ana, person("block", bo));
+    // Under the old id too.
+    await send(bo, person("block", ana));
     expect(safety.follows.size).toBe(0);
+  });
+
+  it("keeps no follow for a follower who closed the profile and joins again", () => {
+    const close = safety.put({ kind: "post", id: uuid(708), writer: member(ana), text: "For followers", audience: "followers" });
+    safety.follows.set(following(bo, ana), "accepted");
+    safety.profiles.get(member(bo))!.closed = true;
+    safety.join({ accountId: bo, memberId: uuid(902), handle: "new_name", displayName: "New" });
+    expect(safety.sees(bo, close)).toBe(false);
   });
 
   it("lets nobody but the writer into a chat, a map, a tasting note or an enquiry unless told who else", () => {
@@ -169,7 +178,12 @@ describe("blocks and mutes", () => {
       expect([ana, bo, null].map((viewer) => safety.sees(viewer, item))).toEqual([true, false, false]);
     }
     const map = safety.put({ kind: "storage_unit", id: uuid(751), writer: member(ana), text: "Private", audience: "everyone", insiders: [bo] });
-    expect([ana, bo].map((viewer) => safety.sees(viewer, map))).toEqual([true, false]);
+    const message = safety.put({ kind: "message", id: uuid(752), writer: member(ana), text: "Private", insiders: [bo] });
+    expect([map, message].map((item) => [ana, bo, cy].map((viewer) => safety.sees(viewer, item)))).toEqual([[true, false, false], [true, true, false]]);
+    // Also when it is made from an item of an open kind, and before its writer has joined.
+    const copied = safety.put({ ...safety.find(post)!, kind: "message", id: uuid(753), writer: uuid(903) });
+    safety.join({ accountId: uuid(6), memberId: uuid(903), handle: "later", displayName: "Later" });
+    expect([uuid(6), bo].map((viewer) => safety.sees(viewer, copied))).toEqual([true, false]);
   });
 
   it("pages without losing or repeating a row while rows come and go", async () => {
