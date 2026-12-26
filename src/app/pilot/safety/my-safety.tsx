@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import Link from "next/link";
 
 import { REASONS, type SafetyRead } from "@/domains/pilot/safety/port";
@@ -11,6 +11,7 @@ import { HeldPeople } from "./held-people";
 import { readSafety, type Refused } from "./safety-api";
 import { SafetyList } from "./safety-list";
 import { aKind, because, capital, noticeWords, OUTCOMES, suspensionWords, when } from "./safety-words";
+import { Moved, usePressGuard } from "./settled-press";
 import { Failed, SignedInOnly } from "./signed-in-only";
 import { useRecheckOnce, useSafetyPages } from "./use-safety-pages";
 
@@ -28,6 +29,8 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
   const [refused, setRefused] = useState<Refused | null>(null);
   const [again, setAgain] = useState(0);
   const recheck = useRecheckOnce();
+  const { moved, settledPress } = usePressGuard();
+  useLayoutEffect(() => { moved(); }, [moved, standing, refused]);
 
   // First, so that a person who can't use this part yet reads that once and not once for each list.
   useEffect(() => {
@@ -56,20 +59,22 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
   if (standing === null && failed) return failed;
   if (standing === null) return <p role="status" className="text-control text-ink-soft">Loading…</p>;
   return (
-    <div className="grid gap-lg">
-      {failed}
-      {standing.moderator ? <Link href={DESK} className="inline-flex min-h-11 items-center justify-self-start text-control font-semibold underline focus-ring">Open the moderation desk</Link> : null}
-      {standing.suspension ? (
-        <section className="rounded-card border border-risk-ink bg-risk-wash p-md text-control text-risk-ink">
-          <h2 className="font-semibold">{suspensionWords(standing.suspension)}</h2>
-          <p className="mt-xs">{because(standing.suspension.rule)} You can still read, export your data and leave.</p>
-        </section>
-      ) : null}
-      <HeldPeople view="blocks" accountId={accountId} check={check} />
-      <HeldPeople view="mutes" accountId={accountId} check={check} />
-      <Reports accountId={accountId} check={check} />
-      <Notices accountId={accountId} check={check} />
-    </div>
+    <Moved value={moved}>
+      <div className="grid gap-lg" onClickCapture={settledPress}>
+        {failed}
+        {standing.moderator ? <Link href={DESK} className="inline-flex min-h-11 items-center justify-self-start text-control font-semibold underline focus-ring">Open the moderation desk</Link> : null}
+        {standing.suspension ? (
+          <section className="rounded-card border border-risk-ink bg-risk-wash p-md text-control text-risk-ink">
+            <h2 className="font-semibold">{suspensionWords(standing.suspension)}</h2>
+            <p className="mt-xs">{because(standing.suspension.rule)} You can still read, export your data and leave.</p>
+          </section>
+        ) : null}
+        <HeldPeople view="blocks" accountId={accountId} check={check} />
+        <HeldPeople view="mutes" accountId={accountId} check={check} />
+        <Reports accountId={accountId} check={check} />
+        <Notices accountId={accountId} check={check} />
+      </div>
+    </Moved>
   );
 }
 

@@ -9,7 +9,7 @@ export function createServiceRoleClient() {
     return null;
   }
   try {
-    return createClient<Database>(url, key, { auth: { persistSession: false } });
+    return createClient<Database>(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
   } catch {
     console.error("Supabase service-role client configuration is invalid.");
     return null;

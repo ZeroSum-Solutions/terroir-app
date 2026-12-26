@@ -1,0 +1,96 @@
+import { act } from "react";
+import { beforeEach, vi } from "vitest";
+
+import { createPeopleWorld, type PeopleWorld } from "@/domains/pilot/people/fake";
+import { isPeopleRefusal, PEOPLE_REFUSALS, peopleCommandSchema, peopleQuerySchema, type PeopleCommand, type PeopleRefusalCode, type PeopleResult } from "@/domains/pilot/people/port";
+
+/**
+ * A pretend server for the People screens. It checks each request with the port's schemas and answers from the fake, so a
+ * screen test meets the port's own rules. A test changes `server` to sign someone in or to spoil an answer.
+ */
+type Reply = () => Promise<Response>;
+const passOn = (reply: Reply) => reply();
+export const server = {
+  world: null as unknown as PeopleWorld,
+  /** Who is signed in, by the shared cookie. */
+  account: null as string | null,
+  /** The email that the account page and the join page read for them. Null when that read fails. */
+  email: "ada@example.test" as string | null,
+  /** Every command that arrived, in order. */
+  sent: [] as PeopleCommand[],
+  /** What the network does with a read and with a command. Both get the server's real answer to pass on, delay or lose. */
+  onRead: passOn as (reply: Reply) => Promise<Response>,
+  onSend: passOn as (reply: Reply) => Promise<Response>,
+};
+
+export function refusal(code: PeopleRefusalCode): Response {
+  const { status, message } = PEOPLE_REFUSALS[code];
+  return Response.json({ code, message }, { status });
+}
+const answer = (result: PeopleResult<unknown, string>) =>
+  result.ok ? Response.json(result.value) : isPeopleRefusal(result.code) ? refusal(result.code) : Response.json({}, { status: 500 });
+
+async function read(url: URL): Promise<Response> {
+  return answer(await server.world.reader(server.account).read(peopleQuerySchema.parse(Object.fromEntries(url.searchParams)) as { view: "me" }));
+}
+async function run(command: PeopleCommand): Promise<Response> {
+  if (command.kind !== "create_account") return answer(await server.world.reader(server.account).run(command as Extract<PeopleCommand, { kind: "join" }>));
+  return server.account === null ? answer(await server.world.door().createAccount(command)) : refusal("PEOPLE_ALREADY_SIGNED_IN");
+}
+
+/** Call it once at the top of a test file. */
+export function installPeopleServer(): void {
+  beforeEach(() => {
+    Object.assign(server, { world: createPeopleWorld(), account: null, email: "ada@example.test", sent: [], onRead: passOn, onSend: passOn });
+    sessionStorage.clear();
+    // The page still knows whose it was in the test before. Without this, the first read here would count as a change of person.
+    window.dispatchEvent(new Event("terroir:session-changed"));
+    vi.stubGlobal("fetch", vi.fn(async (address: string, init?: RequestInit) => {
+      const url = new URL(address, "http://local.test");
+      if (url.pathname === "/api/pilot/account") return server.account && server.email
+        ? Response.json({ accountId: server.account, email: server.email }) : Response.json({}, { status: server.account ? 503 : 401 });
+      if (url.pathname !== "/api/pilot/people") throw new Error(`Not a People request: ${address}`);
+      if (init?.method !== "POST") return server.onRead(() => read(url));
+      const command = peopleCommandSchema.parse(JSON.parse(String(init.body)));
+      server.sent = [...server.sent, command];
+      // Ends as a real request does when the page gives up on it.
+      return Promise.race([server.onSend(() => run(command)), new Promise<never>((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal!.reason)))]);
+    }));
+  });
+}
+
+/** What a person can read: hidden parts and the long country list are left out. */
+export function visible(container: Element): string {
+  const copy = container.cloneNode(true) as Element;
+  for (const part of copy.querySelectorAll("[hidden], option")) part.remove();
+  return copy.textContent ?? "";
+}
+export const button = (container: Element, name: string) =>
+  [...container.querySelectorAll("button")].find((one) => one.textContent === name && !one.closest("[hidden]"))!;
+/** Fills in what is on screen: a value is typed or chosen, true and false tick a box or leave it. */
+export function fill(container: Element, values: Record<string, string | boolean>): void {
+  for (const [name, value] of Object.entries(values)) {
+    const input = field(container, name);
+    if (!input) continue;
+    if (typeof value === "boolean") input.checked = value; else input.value = value;
+  }
+}
+/** Submits the form on screen, `times` over in the same moment. */
+export const send = (container: Element, times = 1) => act(async () => {
+  for (let press = 0; press < times; press += 1) container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+});
+/** What is said on the page now, by an alert or a status line. */
+export const said = (container: Element) => [...container.querySelectorAll('[role="alert"], [role="status"]')].filter((one) => !one.closest("[hidden]")).map((one) => one.textContent);
+export const field = (container: Element, name: string) => container.querySelector<HTMLInputElement>(`[name="${name}"]`)!;
+/** The words a field points to: its hint and its problem. */
+export const words = (container: Element, name: string) =>
+  (field(container, name).getAttribute("aria-describedby") ?? "").split(" ").map((id) => document.getElementById(id)?.textContent ?? "").join(" ").trim();
+/** Someone comes back to the tab, and another tab may have changed who is signed in. */
+export const backToTab = () => act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
+export const sessionChanged = () => act(async () => { window.dispatchEvent(new Event("terroir:session-changed")); });
+/** An answer that waits until the test lets it go. */
+export function later() {
+  let open!: () => void;
+  const wait = new Promise<void>((resolve) => { open = resolve; });
+  return { wait, release: () => act(async () => open()) };
+}

@@ -7,6 +7,7 @@ import { reportedItemSchema } from "@/domains/pilot/safety/port";
 
 import { SafetyList } from "../safety-list";
 import { when } from "../safety-words";
+import { Moved, usePressGuard } from "../settled-press";
 import { Refused, SignedInOnly } from "../signed-in-only";
 import { useSafetyPages } from "../use-safety-pages";
 import { CaseView } from "./case-view";
@@ -34,32 +35,35 @@ export function Desk() {
 function Cases({ state, accountId, check }: { state: keyof typeof VIEWS; accountId: string; check: number }) {
   const list = useSafetyPages({ view: "desk", state }, accountId, check);
   const { title, empty, older } = VIEWS[state];
+  const { moved, settledPress } = usePressGuard();
   // Someone who may not open the desk reads why, and no list.
   if (list.rows === null && list.problem && list.problem.code !== "unknown") return <Refused words={list.problem.words} />;
   return (
-    <div className="grid gap-md">
-      <nav aria-label="Cases" className="flex gap-xs">
-        {Object.entries(VIEWS).map(([key, view]) => (
-          <Link
-            key={key} href={view.href} aria-current={key === state ? "page" : undefined}
-            className="inline-flex min-h-11 items-center rounded-pill border border-rule-strong px-md text-control font-semibold focus-ring aria-[current]:bg-surface-inverse aria-[current]:text-on-inverse"
-          >
-            {view.label}
-          </Link>
-        ))}
-      </nav>
-      <SafetyList title={title} empty={empty} older={older} list={list} rowKey={(row) => `${row.item.kind} ${row.item.id}`}>
-        {(row) => (
-          <>
-            <Link href={caseUrl(row.item)} className="inline-flex min-h-11 min-w-11 items-center font-medium underline wrap-anywhere focus-ring">{caseTitle(row)}</Link>
-            <p>{reasonsWords(row.reasons)}</p>
-            <p className="text-ink-soft">
-              {row.openReports > 0 ? `${row.openReports} open ${row.openReports === 1 ? "report" : "reports"}, the first ${when(row.firstAt)}.` : `Last reported ${when(row.lastAt)}.`}
-              {row.itemState === "visible" ? "" : ` ${STATE[row.itemState]}`}
-            </p>
-          </>
-        )}
-      </SafetyList>
-    </div>
+    <Moved value={moved}>
+      <div className="grid gap-md" onClickCapture={settledPress}>
+        <nav aria-label="Cases" className="flex gap-xs">
+          {Object.entries(VIEWS).map(([key, view]) => (
+            <Link
+              key={key} href={view.href} aria-current={key === state ? "page" : undefined}
+              className="inline-flex min-h-11 items-center rounded-pill border border-rule-strong px-md text-control font-semibold focus-ring aria-[current]:bg-surface-inverse aria-[current]:text-on-inverse"
+            >
+              {view.label}
+            </Link>
+          ))}
+        </nav>
+        <SafetyList title={title} empty={empty} older={older} list={list} rowKey={(row) => `${row.item.kind} ${row.item.id}`}>
+          {(row) => (
+            <>
+              <Link href={caseUrl(row.item)} className="inline-flex min-h-11 min-w-11 items-center font-medium underline wrap-anywhere focus-ring">{caseTitle(row)}</Link>
+              <p>{reasonsWords(row.reasons)}</p>
+              <p className="text-ink-soft">
+                {row.openReports > 0 ? `${row.openReports} open ${row.openReports === 1 ? "report" : "reports"}, the first ${when(row.firstAt)}.` : `Last reported ${when(row.lastAt)}.`}
+                {row.itemState === "visible" ? "" : ` ${STATE[row.itemState]}`}
+              </p>
+            </>
+          )}
+        </SafetyList>
+      </div>
+    </Moved>
   );
 }

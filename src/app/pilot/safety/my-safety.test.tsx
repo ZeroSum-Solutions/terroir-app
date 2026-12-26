@@ -39,6 +39,8 @@ const mute = (n: number) => ({ kind: "mute" as const, memberId: member(uuid(n)) 
 const people = (to: number) => { for (let n = 10; n < to; n += 1) server.safety.join({ accountId: uuid(n), memberId: member(uuid(n)), handle: `h${n}`, displayName: `Person ${n}` }); };
 const comeBack = async () => { await act(async () => requestPilotVisibilityCheck()); await settle(); };
 const focused = () => document.activeElement;
+/** A button of the question that is open. */
+const questioned = (words: string) => [...document.querySelectorAll('[role="group"] button')].find((one) => one.textContent === words)!;
 /** An answer to one read that is not the port's. */
 const page = (view: string, body: unknown) => Response.json({ version: 1, accountId: bo, view, body });
 const failure = () => new Response("<html>", { status: 502 });
@@ -132,7 +134,7 @@ describe("blocks and mutes", () => {
     await press("Keep the block");
     expect([server.sent.length, document.activeElement]).toEqual([0, button("Unblock ana_test")]);
     await press("Unblock ana_test");
-    await click([...document.querySelectorAll('[role="group"] button')].find((one) => one.textContent === "Unblock")!);
+    await click(questioned("Unblock"));
     await settle();
     expect(server.sent).toMatchObject([{ command: { kind: "unblock", memberId: member(ana) } }]);
     expect(section("Blocked people").textContent).toContain("Your block has ended.");
@@ -179,6 +181,29 @@ describe("blocks and mutes", () => {
     expect(server.sent).toHaveLength(2);
   });
 
+  it("unmutes nobody when a change in the list above has just moved the buttons", async () => {
+    people(13);
+    await run(server.safety, bo, block(10), mute(11), mute(12));
+    await open();
+    const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 500);
+    await press("Unblock Person 10");
+    server.next = ["lost"];
+    await click(questioned("Unblock"));
+    clock.mockReturnValue(performance.now() + 500);
+    await tap(button("Keep the block"));
+    await tap(button("Unmute Person 12"));
+    // The read that asks whether the block still stands moves nothing.
+    await settle();
+    clock.mockReturnValue(performance.now() + 500);
+    await run(server.safety, bo, { kind: "unblock", memberId: member(uuid(10)) });
+    await comeBack();
+    await tap(button("Unmute Person 12"));
+    expect(server.sent).toMatchObject([{ command: { kind: "unblock" } }]);
+    clock.mockReturnValue(performance.now() + 500);
+    await tap(button("Unmute Person 12"));
+    expect(server.sent).toHaveLength(2);
+  });
+
   it("asks about the person whose button was pressed, also while it asks about another", async () => {
     people(12);
     await run(server.safety, bo, block(10), block(11));
@@ -189,15 +214,34 @@ describe("blocks and mutes", () => {
     expect(document.querySelectorAll('[role="group"]')).toHaveLength(1);
   });
 
-  it.each([["saved but lost", 0], ["lost", 1]] as const)("reads the list again when the answer was %s and the person decides to keep the block", async (answer, left) => {
+  it.each([["saved but lost", true], ["lost", false]] as const)("asks whether the block still stands when the answer was %s and the person decides to keep it", async (answer, over) => {
+    people(12);
+    await run(server.safety, bo, block(10), block(11));
+    await open();
+    await press("Unblock Person 11");
+    server.next = [answer];
+    await click(questioned("Unblock"));
+    expect(focused()).toBe(document.querySelector('[role="group"] [role="alert"]'));
+    server.reads = [];
+    await press("Keep the block");
+    expect([rows("Blocked people").length, alertText(), server.reads]).toEqual([over ? 1 : 2, null, ["relation"]]);
+    expect(section("Blocked people").textContent?.includes("Your block had already ended.")).toBe(over);
+    expect(focused()).toBe(over ? section("Blocked people").querySelector("li") : button("Unblock Person 11"));
+  });
+
+  it.each([
+    ["reads the list again when it can’t find out whether the block still stands", "lost", ["relation", "blocks"]],
+    ["asks nothing after a refusal", Response.json({ code: "SAFETY_SLOW_DOWN" }, { status: 429 }), []],
+  ] as const)("%s", async (_what, answer, reads) => {
     await run(server.safety, bo, block(1));
     await open();
     await press("Unblock ana_test");
     server.next = [answer];
-    await click([...document.querySelectorAll('[role="group"] button')].find((one) => one.textContent === "Unblock")!);
-    expect(focused()).toBe(document.querySelector('[role="group"] [role="alert"]'));
+    await click(questioned("Unblock"));
+    server.reads = [];
+    server.nextRead = [failure()];
     await press("Keep the block");
-    expect([rows("Blocked people").length, alertText()]).toEqual([left, null]);
+    expect([server.reads, rows("Blocked people").length, alertText()]).toEqual([reads, 1, null]);
   });
 
   it("leaves the focus alone when the person has gone on before the answer", async () => {
