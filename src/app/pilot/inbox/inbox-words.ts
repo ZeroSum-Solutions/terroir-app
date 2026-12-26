@@ -40,6 +40,8 @@ export const wineHref = ({ wineId, editionId }: NamedWine) => `/pilot/wines?${ne
 function besideWords({ wine, photos }: Pick<Extract<NonNullable<ChatRow["last"]>, { state: "shown" }>, "wine" | "photos">): string | null {
   return joined(wine ? wineLine(wine) : null, photos.length);
 }
+/** The same for a message on its way, which knows its wine by id only. */
+export const besidesWords = (hasWine: boolean, photos: number) => joined(hasWine ? "A wine" : null, photos);
 const joined = (wine: string | null, photos: number): string | null =>
   [wine, photos > 0 ? `${photos} ${photos === 1 ? "photo" : "photos"}` : null].filter((part) => part !== null).join(" and ") || null;
 

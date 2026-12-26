@@ -177,7 +177,7 @@ describe("reading a chat", () => {
     expect(server.sent).toEqual([]);
   });
 
-  it("follows the newest message while the reader is at the end", async () => {
+  it("follows the newest message while the reader is at the end, and goes to their own from further up", async () => {
     const chatId = await talk();
     await say(chatId, "ana", "Hello");
     await open(chatId);
@@ -186,6 +186,12 @@ describe("reading a chat", () => {
     await again();
     expect(toEnd).toHaveBeenCalled();
     expect(buttons()).not.toContain("1 new message");
+    await scroll(false);
+    toEnd.mockClear();
+    await typeInto(document.querySelector("textarea"), "Mine");
+    expect(toEnd).not.toHaveBeenCalled();
+    await press("Send");
+    expect(toEnd).toHaveBeenCalled();
   });
 
   it("knows where the reader is from the last of several reports", async () => {
@@ -354,19 +360,18 @@ describe("reading a chat", () => {
     expect(scrollBy.mock.calls).toEqual([[{ top: 300, behavior: "instant" }]]);
   });
 
-  it("takes nobody away from where they went when the earlier messages come", async () => {
+  it("takes nobody out of the field when the earlier messages come", async () => {
     const chatId = await talk();
     for (let index = 0; index < INBOX_PAGE + 3; index += 1) await say(chatId, "ana", `Message ${index}`);
     await open(chatId);
     let arrive = () => {};
     server.nextRead = [new Promise((done) => { arrive = () => done(null); })];
     await press("Show earlier messages");
-    const elsewhere = document.querySelector<HTMLElement>("h2 a")!;
-    elsewhere.focus();
+    document.querySelector("textarea")!.focus();
     arrive();
     await settle();
     expect(messages()).toHaveLength(INBOX_PAGE + 3);
-    expect(document.activeElement).toBe(elsewhere);
+    expect(document.activeElement).toBe(document.querySelector("textarea"));
   });
 
   it("says why the earlier messages didn't come for as long as nothing else is known", async () => {
@@ -673,8 +678,8 @@ describe("what a person can do about a chat", () => {
     expect(server.sent.filter(({ command }) => command.kind === "leave")).toEqual([]);
     expect(buttons()).toContain("Leave chat");
     expect(why()).toBe(1);
-    await server.world.block(server.ana, server.bo);
-    await again();
+    await typeInto(document.querySelector("textarea"), "Hi Ana");
+    await press("Send");
     expect(why()).toBe(0);
   });
 
@@ -707,7 +712,7 @@ describe("what a person can do about a chat", () => {
     await settle();
     expect(page.textContent).not.toContain("They can’t see if you have read this.");
     expect(buttons()).toContain("Leave chat");
-    expect(document.activeElement).toBe(goesOn ? button("Block or mute") : page.querySelector("[data-message]"));
+    expect(document.activeElement).toBe(goesOn ? button("Block or mute") : page.querySelector("textarea"));
     await cleanup();
     const cy = await server.world.join({ displayName: "Cy" });
     await open((await write(server.world, cy, server.bo, "Hello")).chatId);
@@ -720,6 +725,7 @@ describe("what a person can do about a chat", () => {
     const { chatId } = await write(server.world, server.ana, server.bo, "Hello");
     if (name === "Leave chat") await run(server.world, server.bo, { kind: "accept", chatId });
     await open(chatId);
+    if (name === "Leave chat") await typeInto(document.querySelector("textarea"), "Never mind");
     let arrive = () => {};
     server.next = [new Promise((done) => { arrive = () => done(null); })];
     await press(name);
@@ -730,6 +736,9 @@ describe("what a person can do about a chat", () => {
     await settle();
     await again();
     expect([document.querySelectorAll("dialog[open]").length, route.replace.mock.calls]).toEqual([1, []]);
+    // What was written goes with the chat all the same.
+    expect(document.body.textContent).not.toContain("Never mind");
+    expect(sessionStorage).toHaveLength(0);
     expect(buttons()).not.toContain("Leave chat");
     await pressInSheet("Not now");
     expect(route.replace.mock.calls).toEqual([[list]]);

@@ -1,0 +1,93 @@
+"use client";
+
+import { useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+
+import { PressButton } from "@/components/terroir-ui/press-button";
+import { MESSAGE_MAX, MESSAGE_PHOTOS_MAX } from "@/domains/pilot/inbox/port";
+import type { AttachedPhotos } from "@/domains/pilot/media/port";
+
+import { PhotoPicker } from "../../media/photo-picker";
+import { tidyNote } from "../../safety/safety-api";
+import inbox from "../inbox.module.css";
+import styles from "./chat.module.css";
+import type { SendCommand } from "./outbox";
+
+/** The second half of a double tap comes within this. */
+const DOUBLE_TAP_MS = 400;
+
+export type ComposerProps = {
+  name: string; accountId: string; to: SendCommand["to"];
+  draft: string; write: (draft: string) => void; post: (command: SendCommand) => void;
+};
+
+/** Where a message is written. What is typed stays until it is sent, also through a reload. */
+export function Composer({ name, accountId, to, draft, write, post }: ComposerProps) {
+  const [open, setOpen] = useState(false);
+  /** Null while a photo is not ready. A new picker for each message. */
+  const [photos, setPhotos] = useState<AttachedPhotos["photos"] | null>([]);
+  const [round, setRound] = useState(0);
+  /** Why it didn't go. Other words, or other photos, may not have that problem. */
+  const [failed, setFailed] = useState<{ words: string; draft: string } | null>(null);
+  const problem = failed?.draft === draft ? failed.words : null;
+  const form = useRef<HTMLFormElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLDivElement>(null);
+  const postedAt = useRef(-DOUBLE_TAP_MS);
+  const id = useId();
+  // With the photos it stands at the end of the chat, which may be far below.
+  useLayoutEffect(() => {
+    if (!open) return;
+    form.current?.scrollIntoView({ block: "end" });
+    // It opens above the button that was pressed.
+    picker.current?.focus({ preventScroll: true });
+  }, [open]);
+
+  function submit(event?: FormEvent) {
+    event?.preventDefault();
+    const attached = open ? photos : [];
+    const words = tidyNote(draft);
+    // The rest of the press that has just sent it.
+    if (words === null && attached?.length === 0 && performance.now() - postedAt.current < DOUBLE_TAP_MS) return field.current?.focus();
+    const over = (words?.length ?? 0) - MESSAGE_MAX;
+    const missing = attached === null ? "A photo isn’t ready. Wait for it, try it again or remove it."
+      : over > 0 ? `This is too long for one message. Take out ${over} ${over === 1 ? "character" : "characters"}.`
+        : words === null && attached.length === 0 ? "Write something first." : null;
+    setFailed(missing === null ? null : { words: missing, draft });
+    if (missing !== null || attached === null) return field.current?.focus();
+    post({ kind: "send", to, text: words, wine: null, photos: attached });
+    postedAt.current = performance.now();
+    setOpen(false);
+    setPhotos([]);
+    setRound(round + 1);
+    field.current?.focus();
+  }
+  /** Enter makes a new line, as on a phone. With Ctrl or Cmd it sends. */
+  function keys(event: KeyboardEvent) {
+    if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.nativeEvent.isComposing) return;
+    // Held down, it is still one press.
+    if (event.repeat) event.preventDefault();
+    else submit(event);
+  }
+
+  return (
+    <form ref={form} noValidate aria-label={`Write to ${name}`} className={styles.composer} data-tall={open || undefined} onSubmit={submit}>
+      {open ? (
+        <div ref={picker} role="group" tabIndex={-1} aria-label="Photos for this message" className="focus-ring">
+          <PhotoPicker key={round} accountId={accountId} opened={[]} most={MESSAGE_PHOTOS_MAX} onChange={(next) => { setPhotos(next?.photos ?? null); setFailed(null); }} />
+        </div>
+      ) : null}
+      <label className={styles.field}>
+        <span className="sr-only">Your message to {name}</span>
+        <textarea ref={field} dir="auto" value={draft} rows={1} placeholder="Write a message" className="focus-ring" onKeyDown={keys}
+          aria-invalid={problem !== null || undefined} aria-describedby={problem !== null ? `${id}-problem` : undefined}
+          onChange={(event) => { write(event.target.value); setFailed(null); }} />
+      </label>
+      {problem !== null ? <p id={`${id}-problem`} role="alert" className={`${inbox.problem} text-control`}>{problem}</p> : null}
+      {draft.length > MESSAGE_MAX - 200 ? <p className="text-control text-ink-soft">{draft.length} of {MESSAGE_MAX} characters</p> : null}
+      <div className={styles.send}>
+        <PressButton onClick={() => { setOpen(!open); setPhotos([]); setRound(round + 1); setFailed(null); }}>{!open ? "Photos" : photos?.length === 0 ? "Close photos" : "Take out the photos"}</PressButton>
+        <PressButton type="submit" tone="primary">Send</PressButton>
+      </div>
+    </form>
+  );
+}

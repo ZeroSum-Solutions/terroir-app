@@ -5,10 +5,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { focusIsFree } from "../../safety/free-focus";
 import { useFocusKept } from "../use-focus-kept";
 
-/** The last message, or the heading where there is none. */
-function newestOn(page: HTMLElement | null): HTMLElement | null {
+/** `newest` is the last message, on its way or arrived, or the heading where there is none. */
+type Goal = "field" | "newest";
+
+function find(page: HTMLElement | null, goal: Goal): HTMLElement | null {
   const last = (which: string) => [...page?.querySelectorAll<HTMLElement>(which) ?? []].at(-1) ?? null;
-  return last("[data-message]") ?? last("[data-heading]");
+  return goal === "field" ? last("textarea") : last("[data-message], [data-outgoing]") ?? last("[data-heading]");
 }
 
 /**
@@ -18,20 +20,20 @@ function newestOn(page: HTMLElement | null): HTMLElement | null {
 export function useGoingOn() {
   const page = useRef<HTMLDivElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
-  /** Anew with each answer. */
-  const [came, setCame] = useState<object | null>(null);
+  const [came, setCame] = useState<{ to: Goal; orRetry: boolean } | null>(null);
   useEffect(() => {
     if (came === null || !focusIsFree(null)) return;
-    (retry.current ?? newestOn(page.current))?.focus({ preventScroll: true });
+    (came.orRetry && retry.current ? retry.current : find(page.current, came.to))?.focus({ preventScroll: true });
   }, [came]);
-  const { around, asked } = useFocusKept(page, "[data-message]", (part) => (part?.isConnected ? part : newestOn(page.current))?.focus({ preventScroll: true }));
+  const { around, asked } = useFocusKept(page, "[data-message], [data-outgoing]", (part) => (part?.isConnected ? part : find(page.current, "newest"))?.focus({ preventScroll: true }));
 
   return {
     page, around, retry,
-    /** For a press that needs an answer: goes on at the newest message once that is there, or at `retry` when there was none. */
-    goOnAfter: useCallback(async (answer: Promise<void>) => {
+    goOn: useCallback((to: Goal) => setCame({ to, orRetry: false }), []),
+    /** For a press that needs an answer: goes on once that is there, or at `retry` when there was none. */
+    goOnAfter: useCallback(async (answer: Promise<void>, to: Goal) => {
       await asked(answer);
-      setCame({});
+      setCame({ to, orRetry: true });
     }, [asked]),
   };
 }

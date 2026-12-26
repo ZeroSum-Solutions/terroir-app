@@ -19,14 +19,15 @@ export type MessageListProps = {
   /** Why they didn't come. */ olderProblem: string | null;
   onDeleted: (messageId: string) => void;
   /** Whether the newest message is on the screen. */ onEnd: (isAtEnd: boolean) => void;
-  /** What stands below them all. */ foot?: ReactNode;
+  /** The reader's own messages on their way, below the others, and how many. */ children?: ReactNode; onTheirWay?: number;
+  /** What stands below them all. */ foot?: ReactNode; /** What stays on the screen while the messages move behind it. */ dock?: ReactNode;
 };
 
 /**
  * The messages, oldest first. The page opens at the newest one and stays there while the reader is there. A reader further up
  * is never moved: a button says that something new came.
  */
-export function MessageList({ held, accountId, name, gone, isReadingOlder, older, olderProblem, onDeleted, onEnd, foot }: MessageListProps) {
+export function MessageList({ held, accountId, name, gone, isReadingOlder, older, olderProblem, onDeleted, onEnd, children, onTheirWay = 0, foot, dock }: MessageListProps) {
   const { chat, messages, next, seenByOther } = held;
   const thread = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLOListElement>(null);
@@ -45,7 +46,7 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
   // A name that was hidden since goes from here too, for good: when it comes back, that is no new message.
   if (said.name !== name) setSaid({ words: "", about: "", name });
 
-  // All of it, with what stands below the newest message.
+  // All of it, with what stands below: the newest message alone would lie behind the dock.
   const toEnd = useCallback(() => thread.current?.scrollIntoView({ block: "end" }), []);
   /** Something is open on one message, and must not move away from under the reader. */
   const isBusy = useCallback(() => list.current?.querySelector('[aria-expanded="true"]') != null, []);
@@ -88,7 +89,7 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
     });
   }, [messages, newest, name, toEnd, isBusy, onEnd]);
 
-  // A reader at the end stays there when the messages grow, unless they are busy with one message. What
+  // A reader at the end stays there when the messages or the place to write grow, unless they are busy with one message. What
   // is above them may still be loading when the page opens, so until the reader does something the same goes for the whole page.
   useEffect(() => {
     if (!thread.current) return;
@@ -101,6 +102,23 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
     for (const sign of signs) window.addEventListener(sign, stop, { once: true, passive: true });
     return () => { grown.disconnect(); for (const sign of signs) window.removeEventListener(sign, stop); };
   }, [toEnd, isBusy]);
+
+  /** How much of the screen the dock covers, so that nothing the reader goes to is left behind it. */
+  const measured = useCallback((bar: HTMLDivElement | null) => {
+    if (!bar) return;
+    const tell = () => thread.current?.style.setProperty("--dock", getComputedStyle(bar).position === "sticky" ? `${bar.offsetHeight + 8}px` : "0px");
+    const grown = new ResizeObserver(tell);
+    grown.observe(bar);
+    // Read again here: the dock is there before the page around it is.
+    return () => { grown.disconnect(); thread.current?.style.removeProperty("--dock"); };
+  }, []);
+
+  // Somebody who sends a message goes to it.
+  const before = useRef(onTheirWay);
+  useLayoutEffect(() => {
+    if (onTheirWay > before.current) toEnd();
+    before.current = onTheirWay;
+  }, [onTheirWay, toEnd]);
 
   // The button lost the focus while it was busy.
   useEffect(() => { if (olderProblem !== null && focusIsFree(null)) earlier.current?.focus({ preventScroll: true }); }, [olderProblem]);
@@ -148,11 +166,13 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
           );
         })}
       </ol>
-      {messages.length === 0 ? <p className="text-control text-ink-soft">{chat.state === "closed" ? "There is nothing to show here." : "No messages here yet."}</p> : null}
+      {children}
+      {messages.length === 0 && onTheirWay === 0 ? <p className="text-control text-ink-soft">{chat.state === "closed" ? "There is nothing to show here." : "No messages here yet."}</p> : null}
       {/* A new part each time, because the same words twice are said once. */}
       <p role="status" className="sr-only"><span key={said.about}>{said.words}</span></p>
       {foot}
-      {unseen ? <div className={styles.news}><PressButton tone="primary" onClick={showNew}>{unseen.count === 1 ? "1 new message" : `${unseen.count} new messages`}</PressButton></div> : null}
+      {unseen ? <div className={styles.news}><PressButton tone={dock ? "secondary" : "primary"} onClick={showNew}>{unseen.count === 1 ? "1 new message" : `${unseen.count} new messages`}</PressButton></div> : null}
+      {dock ? <div ref={measured} className={styles.dock}>{dock}</div> : null}
       <div ref={end} className={styles.end} />
     </div>
   );

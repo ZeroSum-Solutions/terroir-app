@@ -1,5 +1,5 @@
 /* One chat. The colours and the type are the tokens of DESIGN.md. */
-/* `--under` is what lies over the end of the page: the tabs, where there are any. */
+/* `--under` is what lies below the place to write: the tabs, where there are any. */
 .chat { --under: calc(var(--safe-bottom) + 16px); display: grid; gap: 16px; }
 @media (max-width: 1023px) { :global(html:has(.shell-tabs)) .chat { --under: calc(var(--chrome-tabbar-total) + 8px); } }
 .head { display: grid; gap: 8px; }
@@ -37,6 +37,22 @@
 .about { max-width: 100%; }
 .removed { margin: 0; padding-block: 8px; color: var(--t-ink-soft); font-style: italic; }
 .messages > li[data-mine] .removed { text-align: end; }
-.news { position: sticky; bottom: var(--under); z-index: 1; justify-self: center; }
+/* It stays in reach while the messages move behind it. With photos in it, or on a very low screen, it is too tall for that. */
+.dock { position: sticky; bottom: var(--under); z-index: 1; }
+.dock:has([data-tall]) { position: static; }
+@media (max-height: 480px) { .dock { position: static; } }
+.news { position: sticky; bottom: calc(var(--under) + var(--dock, 0px)); z-index: 1; justify-self: center; }
 /* What the reader goes to is not left behind it. The page itself counts the tabs. */
-.messages :is(li, a, button, .question, .about) { scroll-margin-block: 16px; }
+.messages :is(li, a, button, .question, .about) { scroll-margin-block: 16px calc(var(--dock, 0px) + 16px); }
+
+.refused { display: grid; justify-items: end; gap: 8px; max-width: min(85%, 52ch); }
+.composer { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--t-rule-strong); border-radius: 24px; background: var(--t-surface); }
+.composer p { margin: 0; }
+.field { display: grid; }
+.field textarea {
+  width: 100%; min-height: 44px; max-height: 30dvh; padding: 10px 12px; border: 1px solid var(--t-edge); border-radius: 14px; background: var(--t-surface); color: var(--t-ink);
+  font-size: 16px; line-height: 1.4; resize: none; field-sizing: content;
+}
+.field textarea::placeholder { color: var(--t-ink-soft); opacity: 1; }
+.send { display: flex; justify-content: space-between; gap: 8px; }
+.send > :only-child { margin-inline-start: auto; }

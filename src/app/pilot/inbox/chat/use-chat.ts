@@ -10,8 +10,8 @@ import { withNewest, withOlder, type ChatAnswer, type HeldChat } from "./held-ch
 /** Somebody who is busy on the page sees a message within ten seconds, on a line that answers. After two minutes without a touch it can take half a minute. */
 const CHAT_PACE: Pace = { busyMs: 4_000, idleMs: 30_000 };
 
-/** `quiet` is a read that nobody asked for. */
-type Task = "all" | "older" | "quiet";
+/** `quiet` is a read that nobody asked for. `newest` is the same one, and doesn't wait for one that began before. */
+type Task = "all" | "older" | "quiet" | "newest";
 export type OpenChat = {
   /** Null until the first read has answered. */ held: HeldChat | null;
   /** The server doesn't show this chat any more. What was read before stays on the page, so that it can still be reported. */ gone: boolean;
@@ -19,6 +19,7 @@ export type OpenChat = {
   /** Reads what the page holds again, as far back as it goes. */ again: () => Promise<void>;
   /** Reads the messages before those on the page. The answer puts them there, so the caller can keep the place of what is being read. */
   older: () => Promise<(() => void) | null>;
+  /** Reads the newest messages now, because one was just added. */ newest: () => Promise<void>;
   /** The server has just deleted this message. */ removed: (messageId: string) => void;
 };
 
@@ -75,7 +76,7 @@ export function useChat(chatId: string, accountId: string, check: unknown, isHel
           if (isGone) setGone(true);
           else if (sent.code !== "unknown") { shown.current = null; setHeld(null); }
           // What the person asked for and didn't get stays said while nothing else is known.
-          const isQuiet = kind === "quiet" && sent.code === "unknown";
+          const isQuiet = (kind === "quiet" || kind === "newest") && sent.code === "unknown";
           const failed = { ...sent, task: kind };
           setProblem((said) => (isGone ? null : isQuiet && said?.task === "older" ? said : failed));
           setTask(null);
@@ -120,10 +121,15 @@ export function useChat(chatId: string, accountId: string, check: unknown, isHel
     const next = await read("older");
     return next && (() => keep(next));
   }, [keep, read]);
+  // What the person waits for goes first: the whole page is read again anew, and after older messages the next read has the newest.
+  const newest = useCallback(async () => {
+    const running = reading.current?.kind;
+    if (running !== "older") keep(await read(running === "all" ? "all" : "newest"));
+  }, [keep, read]);
   // Said here as well, because the server doesn't show it again when the chat is gone.
   const removed = useCallback((messageId: string) => {
     const now = shown.current;
     if (now) keep({ ...now, messages: now.messages.map((one) => (one.messageId === messageId ? { messageId, mine: one.mine, at: one.at, state: "removed" } : one)) });
   }, [keep]);
-  return { held, gone, task, problem, again, older, removed };
+  return { held, gone, task, problem, again, older, newest, removed };
 }

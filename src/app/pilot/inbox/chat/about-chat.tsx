@@ -13,14 +13,15 @@ import { useInboxCommand } from "../use-inbox-command";
 import styles from "./chat.module.css";
 
 export type AboutChatProps = {
-  chat: Chat; accountId: string; /** The server doesn't show it any more. */ gone: boolean;
-  /** The reader deleted their first message before an answer. */ isTakenBack: boolean; onLeft: () => void; onBlocked: () => void;
+  chat: Chat; accountId: string; /** The server doesn't show it any more. */ gone: boolean; /** Something that the reader wrote here waits to be sent. */ unsent: boolean;
+  /** The reader deleted their first message before an answer. */ isTakenBack: boolean;
+  /** Keeps what waits here from going out. */ rest: () => Promise<void>; onLeft: () => void; onBlocked: () => void;
 };
 
 /** Who the chat is with, and the ways out of it. */
-export function AboutChat({ chat: { chatId, other, state }, accountId, gone, isTakenBack, onLeft, onBlocked }: AboutChatProps) {
+export function AboutChat({ chat: { chatId, other, state }, accountId, gone, unsent, isTakenBack, rest, onLeft, onBlocked }: AboutChatProps) {
   const [asked, setAsked] = useState(false);
-  const { send, busy, problem, forget } = useInboxCommand(accountId);
+  const { post, run, busy, problem, forget } = useInboxCommand(accountId);
   const question = useRef<HTMLDivElement>(null);
   const way = useRef<HTMLButtonElement>(null);
   const wasAsked = useRef(asked);
@@ -32,7 +33,11 @@ export function AboutChat({ chat: { chatId, other, state }, accountId, gone, isT
   const name = nameOf(other);
 
   async function leave() {
-    const sent = await send({ kind: "leave", chatId });
+    // The question says that what waits goes with the chat, so none of it may overtake this.
+    const sent = await run(async () => {
+      await rest();
+      return post({ kind: "leave", chatId });
+    });
     if (sent?.ok) onLeft();
   }
 
@@ -46,7 +51,7 @@ export function AboutChat({ chat: { chatId, other, state }, accountId, gone, isT
         <div key="question" ref={question} role="group" tabIndex={-1} aria-label="Leave this chat?" className={`${styles.question} focus-ring`}>
           <p>{isTakenBack ? "It leaves your inbox. We don’t tell them. You can write to them again later." : state === "waiting"
             ? "Your message goes from their inbox too. We don’t tell them. You can write to them again later."
-            : `It leaves your inbox and you can’t read it again.${state === "open" ? " They can see that the chat has ended." : ""} If a message here should be reported, report it first.`}</p>
+            : `It leaves your inbox and you can’t read it again.${state === "open" ? " They can see that the chat has ended." : ""} If a message here should be reported, report it first.`}{unsent ? " What you wrote here and didn’t send goes with it." : ""}</p>
           {problem ? <SheetProblem>{problem.words}</SheetProblem> : null}
           <div className={styles.actions}>
             <PressButton tone="danger" busy={busy} onClick={() => void leave()}>{busy ? "Leaving…" : "Leave chat"}</PressButton>
