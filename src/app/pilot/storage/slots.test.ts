@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Row, StoredBottle } from "@/domains/pilot/storage/port";
-import { byWine, inOpening, reversed, roomIn, shortWords, wineWords, type InSlot } from "./slots";
+import { byWine, freeFrom, goesOn, inOpening, reversed, roomIn, shortWords, wineWords, type InSlot } from "./slots";
 
 const row = (patch: Partial<Row> = {}): Row => ({ columns: 3, holds: 1, pile: false, missing: [], height: 10, ...patch });
 const wine = (patch: Partial<StoredBottle> = {}): StoredBottle => ({
@@ -12,6 +12,17 @@ const spots = (free: { row: number; column: number; place: number | null }[]) =>
 
 describe("the free slots", () => {
   const rows = [row({ missing: [2] }), row({ holds: 2 }), row({ columns: 1, holds: 4, pile: true })];
+  it("go to the right, from the front to the back, and then down row by row", () => {
+    expect(spots(freeFrom(rows, [at(1, 3), at(2, 1, 1), at(2, 2, 2), at(3, 1, null)], { row: 1, column: 1 }))).toEqual([
+      [1, 1, 1], [2, 1, 2], [2, 2, 1], [2, 3, 1], [2, 3, 2], [3, 1, null], [3, 1, null], [3, 1, null],
+    ]);
+  });
+  it("start at the opening that was pressed, and never go back up", () => {
+    expect(spots(freeFrom(rows, [], { row: 2, column: 3 })).slice(0, 3)).toEqual([[2, 3, 1], [2, 3, 2], [3, 1, null]]);
+  });
+  it("are never more than one command can fill", () => {
+    expect(freeFrom([row({ columns: 2, holds: 100, pile: true })], [at(1, 1, null)], { row: 1, column: 1 })).toHaveLength(100);
+  });
   it("of one opening are what is left in it", () => {
     expect(spots(roomIn(rows, [at(2, 1, 2)], { row: 2, column: 1 }))).toEqual([[2, 1, 1]]);
     expect(roomIn(rows, [at(1, 1)], { row: 1, column: 1 })).toEqual([]);
@@ -49,7 +60,18 @@ it("cuts the middle of a long name for a small line, and never the vintage or th
   expect(shortWords({ bottle: wine() })).toBe("Test producer, Test wine 2019");
 });
 
+it("knows that the next page can have more of the last wine, in every size", () => {
+  const rows = [wine({ wineName: "Another" }), wine({ volumeMl: 1500 }), wine()].map((bottle) => ({ bottle }));
+  expect(rows.map((one) => goesOn([one], rows))).toEqual([false, true, true]);
+});
+
 it("puts the same wine, vintage and size together, in the order they came", () => {
   const rows = ["one", "two", "one"].map((packageId) => ({ bottle: wine({ packageId }) }));
   expect(byWine(rows).map(({ packageId, rows: same }) => [packageId, same.length])).toEqual([["one", 2], ["two", 1]]);
+});
+
+it("names a wine by its newest row, when its year was corrected between two pages", () => {
+  const rows = [2015, 2020].map((vintageYear) => ({ bottle: wine({ vintageYear }) }));
+  const [{ words, rows: same }, ...others] = byWine(rows);
+  expect([words, others, goesOn(same, rows)]).toEqual(["Test producer, Test wine 2020", [], true]);
 });

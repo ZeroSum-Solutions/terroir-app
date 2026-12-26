@@ -1,0 +1,107 @@
+"use client";
+
+import Link from "next/link";
+import { useId, useRef, useState } from "react";
+
+import { PressButton } from "@/components/terroir-ui/press-button";
+import { SelectField } from "@/components/terroir-ui/select-field";
+import { slotName, type Address, type StorageUnit } from "@/domains/pilot/storage/port";
+import { guarded } from "@/lib/pilot/guarded-link";
+import { INPUT } from "../../setup/setup-api";
+import { MoreBottles } from "../more-bottles";
+import { byWine, goesOn, openingName, sameSlot, shortWords, type Move } from "../slots";
+import { collectionHref, count } from "../unit-words";
+import { useBottlePages, useSearch } from "../use-bottle-pages";
+import type { Cellar } from "../use-storage";
+
+const WRONG = "mt-xs rounded-md bg-risk-wash p-sm text-control text-risk-ink";
+
+/**
+ * The bottles without a slot in the place of the unit, by wine. One goes in the first free slot, and more go in the next ones too.
+ * `deep` names the free slots of this opening when it holds bottles one behind the other, so the person can say which one is first.
+ */
+export function LooseBottles({ cellar, unit, place, free, deep, arrange }: {
+  cellar: Cellar; unit: StorageUnit; place: string; free: Address[]; deep: { slot: Address; name: string }[]; arrange: (moves: Move[], words: string) => void;
+}) {
+  const [text, setText] = useState("");
+  const [typed, setTyped] = useState("1");
+  /** Another phone can fill the slot that was chosen. Then the person chooses again. */
+  const [start] = useState(deep[0]?.slot.place ?? null);
+  const [depth, setDepth] = useState(start);
+  const search = useSearch(text);
+  const pages = useBottlePages({ view: "loose", tenantId: cellar.tenantId, id: unit.unitId, ...(search && { text: search }) }, cellar);
+  const found = useRef<HTMLParagraphElement>(null);
+  const id = useId();
+  const { rows, next, refused } = pages;
+  const chosen = deep.find(({ slot }) => slot.place === depth)?.slot;
+  const gone = deep.length > 0 && !chosen;
+  const slots = chosen ? [chosen, ...free.filter((slot) => !sameSlot(slot, chosen))] : free;
+  // With one slot left there is nothing to type, whatever was typed before.
+  const many = free.length === 1 ? 1 : /^\d{1,3}$/.test(typed.trim()) && Number(typed) >= 1 && Number(typed) <= free.length ? Number(typed) : null;
+  const wines = byWine(rows ?? []);
+  const collection = <Link href={collectionHref(cellar.tenantId)} onClick={guarded(collectionHref(cellar.tenantId))} className="underline focus-ring">your collection</Link>;
+
+  function put({ rows: loose }: (typeof wines)[number]) {
+    const words = shortWords(loose.at(-1)!);
+    const going = loose.slice(0, many ?? 1);
+    const moves = going.map(({ bottle }, index) => ({ bottleId: bottle.bottleId, from: null, to: slots[index] }));
+    const [first, last] = [openingName(slots[0]), openingName(slots[going.length - 1])];
+    arrange(moves, going.length === 1 ? `${words} is now in ${slotName(unit.rows, slots[0])}.`
+      : `${going.length} bottles of ${words} ${first === last ? `are now in ${first}.` : `have a slot now, from ${first} to ${last}.`}`);
+  }
+  /** Then there is nothing to choose or to search. */
+  const none = rows?.length === 0 && !search && !refused;
+  const matches = none ? <>There is no bottle to put here. Add one, or record that you moved one to {place}, in {collection}.</> : rows === null ? (refused ? "" : "Looking…") : rows.length === 0 ? `No bottle without a slot in ${place} matches that.`
+    : `${count(wines.length, "wine", "wines")}${next === null ? "" : " or more"} without a slot in ${place}.`;
+  return (
+    <section className="grid min-w-0 gap-md" aria-labelledby={`${id}-title`}>
+      <h3 id={`${id}-title`} className="text-control font-semibold">Put a bottle here</h3>
+      {!none && (deep.length > 1 || gone || depth !== start) ? (
+        <div>
+          <label htmlFor={`${id}-depth`} className="text-control">Which slot</label>
+          <SelectField id={`${id}-depth`} className={INPUT} value={gone ? "" : String(depth)} onChange={({ target }) => setDepth(Number(target.value))} aria-invalid={gone || undefined} aria-describedby={`${id}-gone`}>
+            {gone ? <option value="" disabled>Choose a slot</option> : null}
+            {deep.map(({ slot, name }) => <option key={name} value={String(slot.place)}>{name}</option>)}
+          </SelectField>
+          <p id={`${id}-gone`} role="status" className={gone ? WRONG : ""}>{gone ? "The slot you chose has a bottle in it now. Choose another one." : ""}</p>
+        </div>
+      ) : null}
+      {!none && free.length > 1 ? (
+        <div>
+          <label htmlFor={`${id}-many`} className="text-control">How many</label>
+          <input
+            id={`${id}-many`} type="text" inputMode="numeric" maxLength={3} autoComplete="off" className={INPUT} value={typed} onChange={({ target }) => setTyped(target.value)}
+            aria-invalid={many === null || undefined} aria-describedby={`${id}-help`}
+          />
+          <p id={`${id}-help`} role="status" className={many === null ? WRONG : "mt-xs text-control text-ink-soft"}>
+            {many === null ? `Use a whole number from 1 to ${free.length}.` : "More than one goes in the next free slots: to the right, then down row by row."}
+          </p>
+        </div>
+      ) : null}
+      {none ? null : (
+        <div>
+          <label htmlFor={`${id}-search`} className="text-control">Search the bottles without a slot in {place}</label>
+          <input id={`${id}-search`} type="search" maxLength={100} autoComplete="off" className={INPUT} value={text} onChange={({ target }) => setText(target.value)} />
+        </div>
+      )}
+      <p ref={found} tabIndex={-1} role="status" className="text-control text-ink-soft outline-none">{matches}</p>
+      <ul className="grid gap-md">
+        {wines.map((wine) => {
+          const going = Math.min(many ?? 1, wine.rows.length);
+          const words = going === 1 ? "Put one here" : `Put ${going} here`;
+          return (
+            <li key={wine.packageId} className="flex flex-wrap items-center justify-between gap-sm">
+              <div className="min-w-0 flex-1 basis-48 text-control">
+                <p className="font-medium wrap-anywhere">{wine.words}</p>
+                <p className="text-ink-soft">{wine.rows.length.toLocaleString("en")}{next !== null && goesOn(wine.rows, rows ?? []) ? " or more" : ""} without a slot</p>
+              </div>
+              <PressButton size="sm" disabled={many === null || gone} aria-label={`${words}: ${wine.words}`} onClick={() => put(wine)}>{words}</PressButton>
+            </li>
+          );
+        })}
+      </ul>
+      <MoreBottles pages={pages} count={found} />
+      {none ? null : <p className="text-control text-ink-soft">A bottle that is recorded in another place shows here after you record the move in {collection}.</p>}
+    </section>
+  );
+}
