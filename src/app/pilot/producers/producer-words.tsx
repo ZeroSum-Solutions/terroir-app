@@ -1,4 +1,4 @@
-import type { ProducerCard } from "@/domains/pilot/producers/port";
+import type { ProducerCard, ProducerRole } from "@/domains/pilot/producers/port";
 
 let names: Intl.DisplayNames | null = null;
 /** "Priorat, Spain". Call it in the browser: a server may name a country differently. */
@@ -13,3 +13,12 @@ export function TeamBadge() {
   return <span className="inline-flex shrink-0 items-center rounded-pill border border-edge px-xs py-3xs text-ledger text-ink">Team (test)</span>;
 }
 export const producerHref = (pageId: string) => `/pilot/producers?id=${pageId}`;
+export const MANAGE = "/pilot/producers/manage";
+export const manageHref = (pageId: string) => `${MANAGE}?id=${pageId}`;
+
+/** What a review says of somebody on the team. The claim and the invitation both tell it before the person says yes. */
+export const LABEL_WORDS = "Your reviews of wines that name this producer, also those you already wrote, get a label that says you work or worked there. They stop counting in the average. The label also shows while the page is hidden and after you leave the team.";
+export const ROLE_WORDS: Record<ProducerRole, { a: string; does: string }> = {
+  manager: { a: "a manager", does: "A manager changes the page, runs the team and posts as the page." },
+  writer: { a: "a writer", does: "A writer posts as the page and answers its messages." },
+};

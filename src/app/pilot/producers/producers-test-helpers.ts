@@ -3,7 +3,7 @@ import { vi } from "vitest";
 
 import { FakeProducers } from "@/domains/pilot/producers/fake";
 import {
-  PRODUCER_REFUSALS, type ProducerCommand, type ProducerQuery, type ProducerRefusalCode, type ProducerRequest, type ProducerResult,
+  PRODUCER_REFUSALS, producerRequestSchema, type ProducerCommand, type ProducerQuery, type ProducerRefusalCode, type ProducerRequest, type ProducerResult,
 } from "@/domains/pilot/producers/port";
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, click, mount } from "@/test/render";
@@ -17,12 +17,22 @@ const FOR_ALL = ["directory", "wines", "of_wine"];
 export function pretendProducers() {
   const world = new FakeProducers();
   const server = {
-    world, signedIn: null as string | null, reads: [] as string[],
+    world, signedIn: null as string | null, reads: [] as string[], sent: [] as ProducerRequest[],
     /** Answers one read another way, or when it settles; undefined lets the port answer after all. */ nextRead: [] as (Answer | Promise<Answer>)[],
+    /** The same for what is sent. `lostAfter`: the port carries it out, and the answer gets lost. */ nextSend: [] as (Answer | "lostAfter")[],
   };
   const refused = (code: ProducerRefusalCode) => refusal(code, PRODUCER_REFUSALS[code].status, PRODUCER_REFUSALS[code].message);
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
     if (url === "/api/pilot/account") return server.signedIn === null ? new Response(null, { status: 401 }) : Response.json({ accountId: server.signedIn, email: null });
+    if (url === "/api/pilot/producers" && init.method === "POST") {
+      const request = producerRequestSchema.parse(JSON.parse(String(init.body)));
+      server.sent = [...server.sent, request];
+      const other = server.nextSend.shift();
+      if (other instanceof Response) return other;
+      const answer = await world.as(server.signedIn).run(request);
+      if (other === "lostAfter") return lost();
+      return answer.ok ? Response.json(answer.value) : refused(answer.refusal);
+    }
     if (init.method !== undefined || !url.startsWith("/api/pilot/producers?")) throw new Error(`Not a request to producers: ${url}`);
     const asked = Object.fromEntries(new URL(url, "http://test").searchParams) as unknown as ProducerQuery;
     server.reads = [...server.reads, url.slice(url.indexOf("?"))];
@@ -83,6 +93,9 @@ export async function type(field: HTMLInputElement | HTMLTextAreaElement | HTMLS
 }
 export const button = (words: string) => [...document.querySelectorAll("button")].find((one) => one.textContent === words);
 export const alertText = () => document.querySelector('[role="alert"]')?.textContent ?? null;
+export const dialog = () => document.querySelector("dialog");
+export const title = () => dialog()?.querySelector("h2")?.textContent;
+export const text = () => document.body.textContent;
 export const status = () => [...document.querySelectorAll('[role="status"]')].map((line) => line.textContent).filter(Boolean);
 export const press = async (words: string) => { await click(button(words)!); await settle(); };
 export const submit = async () => { await act(async () => document.querySelector("form")!.requestSubmit()); await settle(); };
