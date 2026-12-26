@@ -34,7 +34,7 @@ export function SignedInOnly({ title, back, onClear, children }: { /** The headi
     return titled(
       <section className={CARD}>
         <h2 className="font-serif text-subheading">You’re signed out</h2>
-        <p className="mt-xs text-control text-ink-soft">Only you can see your bottles. Sign in to see this one.</p>
+        <p className="mt-xs text-control text-ink-soft">Only you can see your bottles. Sign in to see them.</p>
         {/* Plain link: /login is a document-only entrance. */}
         <a href={`/login?next=${encodeURIComponent(back)}`} className={`mt-md ${PRIMARY_LINK}`}>Sign in</a>
       </section>,

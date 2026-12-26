@@ -14,7 +14,7 @@ const SEND_LIMIT_MS = 20_000;
 export type Refused = { ok: false; code: BottlesRefusalCode | "not_ready" | "refused" | "unknown"; words: string };
 export type Sent<T> = { ok: true; value: T } | Refused;
 
-const NOT_READ: Refused = { ok: false, code: "unknown", words: "We couldn’t load this. Check the connection, then try again." };
+export const NOT_READ: Refused = { ok: false, code: "unknown", words: "We couldn’t load this. Check the connection, then try again." };
 /** The refusals that say something about a read. The others speak of saving, so for a read they are a failure to load. */
 const ABOUT_READS: ReadonlySet<string> = new Set<BottlesRefusalCode>(["SETUP_AUTH_REQUIRED", "BOTTLES_NOT_FOUND"]);
 

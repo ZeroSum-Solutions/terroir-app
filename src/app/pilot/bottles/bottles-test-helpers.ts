@@ -101,7 +101,7 @@ export const lines = () => [...document.querySelectorAll<HTMLElement>("ol > li")
 export const button = (words: string) => [...document.querySelectorAll("button")].find((one) => (one.getAttribute("aria-label") ?? one.textContent ?? "").startsWith(words));
 export const press = async (words: string) => { await click(button(words)!); await settle(); };
 export const alerts = () => [...document.querySelectorAll('[role="alert"]')].map((one) => one.textContent);
-export const status = () => [...document.querySelectorAll('[role="status"]')].map((one) => one.textContent).join();
+export const status = () => [...document.querySelectorAll('[role="status"]')].map((one) => one.textContent).filter(Boolean).join();
 export const dialog = () => document.querySelector('[role="dialog"]')?.textContent ?? null;
 export const field = (name: string) => document.querySelector<HTMLInputElement>(`form [name="${name}"]`)!;
 export async function fill(values: Record<string, string>) {

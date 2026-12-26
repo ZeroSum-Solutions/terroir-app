@@ -41,7 +41,8 @@ export const SOURCE_WORDS: Record<(typeof ENTRY_SOURCES)[HistoryEntry["kind"]], 
 const KEPT: Record<Extract<HistoryEntry, { kind: "open" }>["preservation"], string | null> = {
   none: null, vacuum: "Kept with a vacuum stopper.", argon: "Kept with argon.", coravin: "Kept with Coravin.",
 };
-const LEFT: Record<string, string> = {
+/** Why a bottle left its slot, in Storage's words and in ours. */
+export const LEFT: Record<string, string> = {
   owner: "You took it out.", unit_changed: "The slots there were changed.", unit_deleted: "That storage was removed from the map.",
   moved: "The bottle was moved.", opened: "The bottle was opened.", finished: "The bottle was finished.", retired: "The bottle left your collection.",
 };
@@ -77,6 +78,11 @@ export function entryWords(entry: HistoryEntry): { title: string; date: string; 
 }
 /** What the owner said happened, inside a sentence, which brings its own full stop: "Bought, May 2019". */
 export const saidWords = ({ kind, when }: Said) => `${CLAIM_KINDS[kind]}, ${when === null ? "date not known" : claimDateWords(when).replace(/\.$/, "")}`;
+/** Leaves out what the owner said before when the words that replaced it are here too: they can come on a later page. */
+export function newestLines(rows: readonly HistoryEntry[]): HistoryEntry[] {
+  const replaced = new Set(rows.flatMap((entry) => (entry.kind === "claim" ? entry.earlier.map(({ entryId }) => entryId) : [])));
+  return rows.filter(({ entryId }) => !replaced.has(entryId));
+}
 /** What was said before a correction. The owner's words stand on a line of their own, apart from what Terroir adds. */
 export const earlierWords = ({ at, said }: { at: string; said: Said }) =>
   `${saidWords(said)}. ${knownWords(said)} Written down ${inside(at)}.${said.words?.trim() ? `\n${said.words}` : ""}`;
