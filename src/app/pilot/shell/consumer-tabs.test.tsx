@@ -4,7 +4,7 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import type { WorkspaceContext } from "@/domains/personas/workspace-context";
-import { consumerTabs, isCurrent, publicEntries, sectionsAt } from "./consumer-tabs";
+import { consumerTabs, isCurrent, publicEntries, sectionsAt, shownWorkspace } from "./consumer-tabs";
 import { LANE_ENTRIES, type LaneEntries } from "./lane-entries";
 import type { LaneEntry } from "./lane-entry";
 import { manageEntries, workEntries } from "./navigation-entries";
@@ -131,6 +131,43 @@ describe("where a person is", () => {
       ["Bottles", `/pilot/collection${scope}`, null], ["Storage", `/pilot/storage${scope}`, "page"], ["Scan a label", `/pilot/label${scope}`, null],
     ]);
     await act(async () => root.unmount());
+  });
+
+  it("asks before leaving through the second row, with the link's own address", async () => {
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const asked = vi.fn((event: Event) => { event.preventDefault(); return (event as CustomEvent<{ destination: string }>).detail.destination; });
+    window.addEventListener("terroir:workspace-navigation", asked);
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    await act(async () => root.render(<TabSections tab={sectionsAt("/pilot/storage", personal, ready(...ALL))!} pathname="/pilot/storage" />));
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    await act(async () => { [...container.querySelectorAll("a")].at(-1)!.dispatchEvent(click); });
+    expect([click.defaultPrevented, asked.mock.results.map(({ value }) => value)]).toEqual([true, [`/pilot/label${scope}`]]);
+    window.removeEventListener("terroir:workspace-navigation", asked);
+    await act(async () => root.unmount());
+    container.remove();
+  });
+});
+
+describe("the workspace the shell shows", () => {
+  const second: WorkspaceContext = { ...personal, tenantId: id(4), tenantName: "Second cellar" };
+  const shown = (address: string, contexts: WorkspaceContext[]) => {
+    const { pathname, searchParams } = new URL(address, "https://terroir.example");
+    return shownWorkspace(pathname, contexts, searchParams);
+  };
+
+  it("is the person's one cellar on a consumer link that names none", () => {
+    for (const page of ["/pilot/feed", "/pilot/wines?id=example", "/pilot/clubs/event"]) expect(shown(page, [venue, personal]), page).toBe(personal);
+    expect(shown("/pilot/feed", [venue, personal, second])).toBeNull();
+    expect(shown("/pilot/feed", [venue])).toBe(venue);
+  });
+
+  it.each(["tenantId=", "businessId=", "venueId=", `businessId=${id(1)}`, `venueId=${id(2)}`, `tenantId=${id(3)}&tenantId=${id(3)}`, `businessId=${id(1)}&venueId=${id(2)}&tenantId=${id(3)}`])("is nobody's when the link names one badly: %s", (query) => {
+    expect(shown(`/pilot/feed?${query}`, [venue, personal])).toBeNull();
+  });
+
+  it.each(["/pilot", "/pilot/collection", "/pilot/discovery", "/pilot/service"])("is still asked for on %s, which reads the address itself", (page) => {
+    expect(shown(page, [venue, personal])).toBeNull();
   });
 });
 

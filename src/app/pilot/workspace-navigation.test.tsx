@@ -1,7 +1,7 @@
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { announcePilotSessionChange } from "@/lib/pilot/navigation-events";
+import { announcePilotSessionChange, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { LANE_ENTRIES } from "./shell/lane-entries";
 import { WorkspaceNavigation } from "./workspace-navigation";
 import type { WorkspaceContext } from "@/domains/personas/workspace-context";
@@ -31,6 +31,16 @@ function stubWorkspaces(...answers: (Response | Promise<Response>)[]) {
   const workspaces = vi.fn();
   for (const answer of answers) workspaces.mockReturnValueOnce(Promise.resolve(answer));
   vi.stubGlobal("fetch", vi.fn((url: string) => url === "/api/pilot/account" ? Promise.resolve(Response.json({ accountId: id(9), email: "person@example.test" })) : workspaces(url)));
+}
+/** Follows a link while a screen refuses to be left: was it stopped, and which address was asked about. */
+async function followHeld(container: HTMLElement, words: string) {
+  let destination: string | undefined;
+  const hold = (event: Event) => { event.preventDefault(); destination = (event as CustomEvent<{ destination: string }>).detail.destination; };
+  const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+  window.addEventListener("terroir:workspace-navigation", hold);
+  await act(async () => { [...container.querySelectorAll("a")].find((link) => link.textContent === words)!.dispatchEvent(click); });
+  window.removeEventListener("terroir:workspace-navigation", hold);
+  return [click.defaultPrevented, destination];
 }
 async function mount() { const container = document.createElement("div"); document.body.append(container); const root = createRoot(container); roots.push(root); await act(async () => root.render(<WorkspaceNavigation />)); return container; }
 
@@ -152,6 +162,18 @@ describe("consumer navigation once the lanes are ready", () => {
     expect(container.querySelector('a[aria-current="page"]')?.getAttribute("href")).toBe("/pilot/clubs");
     expect(container.textContent).not.toContain("Workspace navigation is unavailable");
   });
+  it("marks the place a visitor is in from a page below it", async () => {
+    route.pathname = "/pilot/clubs/event"; route.query = "";
+    stubWorkspaces(new Response(null, { status: 401 }));
+    const container = await mount();
+    expect([...container.querySelectorAll('a[aria-current="page"]')].map((link) => link.textContent)).toEqual(["Clubs"]);
+  });
+  it.each<[string, () => Response | Promise<Response>]>([["is being read", () => new Promise<Response>(() => {})], ["can't be read", () => new Response(null, { status: 503 })]])("offers no visitor's places while the workspace %s", async (_state, answer) => {
+    route.pathname = "/pilot/clubs"; route.query = "";
+    stubWorkspaces(answer());
+    const container = await mount();
+    expect(container.querySelector('nav[aria-label="Look around"]')).toBeNull();
+  });
   it("shows a person with a restaurant and a cellar as themselves on a consumer link that names no workspace", async () => {
     route.pathname = "/pilot/wines"; route.query = "id=example";
     stubWorkspaces(Response.json({ contexts: [venue, personal] }));
@@ -168,5 +190,26 @@ describe("consumer navigation once the lanes are ready", () => {
     const container = await mount();
     expect(container.querySelector(".shell-tabs")).toBeNull();
     expect(links(container, "Choose a workspace")).toHaveLength(2);
+  });
+  it("asks before leaving through a tab, with the link's own address", async () => {
+    route.pathname = "/pilot/feed"; route.query = `tenantId=${personal.tenantId}`;
+    stubWorkspaces(Response.json({ contexts: [personal] }));
+    const container = await mount();
+    expect(await followHeld(container, "Discover")).toEqual([true, `/pilot/wines?tenantId=${personal.tenantId}`]);
+  });
+  it.each([
+    ["goes to another wine, because the sheet stays", "id=a", true],
+    ["is stopped where the person's own cellar would replace a workspace they can't open", `tenantId=${id(8)}`, false],
+  ])("with a question typed in Ask, a move that names no workspace %s", async (_what, query, goes) => {
+    route.pathname = "/pilot/wines"; route.query = query;
+    stubWorkspaces(Response.json({ contexts: [venue, personal] }));
+    const container = await mount();
+    const press = async (words: string) => act(async () => { [...container.querySelectorAll("button")].find((button) => button.textContent?.includes(words))!.click(); });
+    await press("Ask Terroir"); await press("Dining room");
+    const box = container.querySelector<HTMLInputElement>('input[placeholder^="Ask about"]')!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, "Half a thought"); box.dispatchEvent(new Event("input", { bubbles: true })); });
+    let went: boolean | undefined;
+    act(() => { went = requestWorkspaceNavigation("/pilot/wines?id=b"); });
+    expect(went).toBe(goes);
   });
 });

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { NextRequest } from "next/server";
 import { describe, expect, it } from "vitest";
 import { CONSUMER_PAGES } from "@/domains/personas/consumer-pages";
@@ -166,13 +166,12 @@ describe("candidate route policy", () => {
     for (const near of [`${pathname}/`, `${pathname}/other`, pathname.toUpperCase(), `${pathname}s`, pathname.replace("/pilot/", "/pilot%2F")]) expect(classifyPilotRoute(near, "GET")).toBe("denied");
   });
 
-  it("registers every page a lane has, and lists it with the consumer pages", () => {
-    // Media and Reviews show inside other lanes' pages. A page of their own would land and never open.
-    const sets = [...new Set([...CONSUMER_PAGES.map((page) => page.split("/")[2]), "media", "reviews"])]
-      .filter((set) => existsSync(resolve(process.cwd(), "src/app/pilot", set)));
-    const files = sets.flatMap((set) => readdirSync(resolve(process.cwd(), "src/app/pilot", set), { recursive: true, encoding: "utf8" })
-      .filter((file) => /(^|\/)page\.tsx$/u.test(file)).map((file) => dirname(`/pilot/${set}/${file}`)));
-    expect(files.sort()).toEqual([...CONSUMER_PAGES].sort());
+  it("opens every page under /pilot, and lists each one as a restaurant page or a consumer page", () => {
+    const restaurant = ["", "/account", "/cellar", "/collection", "/count", "/discovery", "/purchasing", "/receiving", "/service", "/setup", "/setup/venue", "/start", "/team", "/today", "/tour"].map((page) => `/pilot${page}`);
+    const files = readdirSync(resolve(process.cwd(), "src/app/pilot"), { recursive: true, encoding: "utf8" })
+      .filter((file) => /(^|\/)page\.tsx$/u.test(file)).map((file) => join("/pilot", dirname(file)));
+    expect(files.sort()).toEqual([...restaurant, ...CONSUMER_PAGES].sort());
+    expect(files.filter((page) => classifyPilotRoute(page, "GET") !== "candidate-page")).toEqual([]);
   });
 
   it("admits the root entrance as a document read only", () => {
