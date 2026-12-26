@@ -1008,6 +1008,79 @@ export type Database = {
           },
         ]
       }
+      content_reports: {
+        Row: {
+          author_actor_id: string | null
+          author_member_id: string | null
+          created_at: string
+          digest: string
+          item_id: string
+          item_text: string
+          kind: string
+          note: string | null
+          number: number
+          photo_ids: string[]
+          photos: Json
+          reason: string
+          report_id: string
+          reporter_actor_id: string
+          shared: boolean
+        }
+        Insert: {
+          author_actor_id?: string | null
+          author_member_id?: string | null
+          created_at?: string
+          digest: string
+          item_id: string
+          item_text: string
+          kind: string
+          note?: string | null
+          number: number
+          photo_ids: string[]
+          photos: Json
+          reason: string
+          report_id?: string
+          reporter_actor_id: string
+          shared: boolean
+        }
+        Update: {
+          author_actor_id?: string | null
+          author_member_id?: string | null
+          created_at?: string
+          digest?: string
+          item_id?: string
+          item_text?: string
+          kind?: string
+          note?: string | null
+          number?: number
+          photo_ids?: string[]
+          photos?: Json
+          reason?: string
+          report_id?: string
+          reporter_actor_id?: string
+          shared?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: "content_reports_author_actor_id_fkey"
+            columns: ["author_actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "content_reports_author_member_id_fkey"
+            columns: ["author_member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "content_reports_reporter_actor_id_fkey"
+            columns: ["reporter_actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       custody_locations: {
         Row: {
           active: boolean
@@ -1778,6 +1851,40 @@ export type Database = {
           {
             foreignKeyName: "member_consents_member_id_fkey"
             columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
+      member_follows: {
+        Row: {
+          followed_id: string
+          follower_id: string
+          since: string
+          state: string
+        }
+        Insert: {
+          followed_id: string
+          follower_id: string
+          since?: string
+          state: string
+        }
+        Update: {
+          followed_id?: string
+          follower_id?: string
+          since?: string
+          state?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "member_follows_followed_id_fkey"
+            columns: ["followed_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "member_follows_follower_id_fkey"
+            columns: ["follower_id"]
             referencedRelation: "member_profiles"
             referencedColumns: ["member_id"]
           },
@@ -6446,6 +6553,14 @@ export type Database = {
         Args: { p_fields: string[]; p_wine_id: string }
         Returns: undefined
       }
+      answer_follow: {
+        Args: {
+          p_accept: boolean
+          p_member_id: string
+          p_operation_key: string
+        }
+        Returns: Json
+      }
       apply_import_batch_chunk: {
         Args: { p_batch_id: string; p_limit?: number }
         Returns: {
@@ -6590,6 +6705,10 @@ export type Database = {
       find_or_create_wines_batch: {
         Args: { p_restaurant_id: string; p_wines: Json }
         Returns: string[]
+      }
+      follow_member: {
+        Args: { p_member_id: string; p_operation_key: string }
+        Returns: Json
       }
       generate_slug: { Args: { input: string }; Returns: string }
       identity_normalize_text: { Args: { raw: string }; Returns: string }
@@ -7130,6 +7249,10 @@ export type Database = {
       read_member_contact: { Args: { p_member_id: string }; Returns: Json }
       read_member_profile: { Args: { p_member_id: string }; Returns: Json }
       read_member_records: { Args: never; Returns: Json }
+      read_my_follows: {
+        Args: { p_after: string; p_view: string }
+        Returns: Json
+      }
       read_my_membership: { Args: never; Returns: Json }
       reclaim_stuck_invoice_extract_jobs: {
         Args: { p_stuck_after_seconds: number }
@@ -7212,9 +7335,23 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      remove_follower: {
+        Args: { p_member_id: string; p_operation_key: string }
+        Returns: Json
+      }
       reorder_wine_list_items: {
         Args: { p_ordered_ids: string[] }
         Returns: undefined
+      }
+      report_content: {
+        Args: {
+          p_item: string
+          p_kind: string
+          p_note: string
+          p_operation_key: string
+          p_reason: string
+        }
+        Returns: Json
       }
       resolve_wine_variants_bulk: {
         Args: { p_restaurant_id: string; p_variants: Json }
@@ -7311,6 +7448,10 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      unfollow_member: {
+        Args: { p_member_id: string; p_operation_key: string }
+        Returns: Json
       }
       wine_published_list_slugs: {
         Args: { p_restaurant_id: string; p_wine_id: string }

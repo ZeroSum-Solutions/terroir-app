@@ -38,7 +38,9 @@ select ok(
         'actors', 'businesses', 'operating_groups', 'personal_contexts',
         'receipts', 'scope_grants', 'tenants', 'venues',
         'age_confirmations', 'member_consents', 'member_profiles',
-        'member_blocks', 'member_mutes', 'surface_switches', 'write_allowances'
+        'member_blocks', 'member_mutes', 'surface_switches', 'write_allowances',
+        'member_follows',
+        'content_reports'
       )
       and not (
         has_table_privilege('service_role', format('%I.%I', schemaname, tablename), 'select')
@@ -101,7 +103,9 @@ select ok(
         'actors', 'businesses', 'operating_groups', 'personal_contexts',
         'receipts', 'scope_grants', 'tenants', 'venues',
         'age_confirmations', 'member_consents', 'member_profiles',
-        'member_blocks', 'member_mutes', 'surface_switches', 'write_allowances'
+        'member_blocks', 'member_mutes', 'surface_switches', 'write_allowances',
+        'member_follows',
+        'content_reports'
       )
       and not (
         has_table_privilege('authenticated', format('%I.%I', schemaname, tablename), 'select')
@@ -136,7 +140,9 @@ select ok(
           'actors', 'businesses', 'operating_groups', 'personal_contexts',
           'receipts', 'scope_grants', 'tenants', 'venues',
           'age_confirmations', 'member_consents', 'member_profiles',
-        'member_blocks', 'member_mutes', 'surface_switches', 'write_allowances'
+        'member_blocks', 'member_mutes', 'surface_switches', 'write_allowances',
+        'member_follows',
+        'content_reports'
         )
       )
       and has_table_privilege('authenticated', format('%I.%I', schemaname, tablename), 'insert,update,delete')

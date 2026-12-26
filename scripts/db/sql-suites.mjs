@@ -28,8 +28,10 @@ const MEMBER_MIGRATIONS = [
   "0199_member_profiles",
   "0200_member_profile_commands",
   "0201_member_safety",
+  "0202_member_follows",
+  "0203_member_reports",
 ];
-const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.member_blocks,public.member_mutes cascade;";
+const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports cascade;";
 
 /** Active forward pgTAP suites run against the full bootstrapped schema (0001..latest). */
 export const FORWARD_SQL_SUITES = [
