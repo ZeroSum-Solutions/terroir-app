@@ -1,4 +1,4 @@
-import { act, createElement, type ReactNode } from "react";
+import { act, createElement, startTransition, useLayoutEffect, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceContext } from "@/domains/personas/workspace-context";
@@ -23,8 +23,8 @@ beforeEach(() => {
   route.push.mockReset(); route.replace.mockReset();
 });
 afterEach(async () => { for (const root of roots.splice(0)) await act(async () => root.unmount()); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
-async function mount(contexts: WorkspaceContext[]) {
-  vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(Response.json({ contexts }))));
+async function mount(contexts: WorkspaceContext[], account: { member?: true } = {}) {
+  vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(Response.json({ ...account, contexts }))));
   const container = document.createElement("div"); document.body.append(container);
   const root = createRoot(container); roots.push(root);
   await act(async () => root.render(<WorkspaceNavigation />));
@@ -180,6 +180,66 @@ describe("running the business", () => {
     route.pathname = "/pilot"; route.query = "";
     await mount([longVenue]); expect(route.replace).not.toHaveBeenCalled();
     await mount([]); expect(route.replace).toHaveBeenCalledWith("/pilot/setup");
+  });
+
+  it("sends a member who has not finished joining to join, from every page that only a restaurant could use", async () => {
+    for (const from of ["/pilot", "/pilot/start", "/pilot/setup"]) {
+      route.pathname = from; route.query = ""; route.replace.mockReset();
+      await mount([], { member: true }); expect(route.replace.mock.calls, from).toEqual([["/pilot/people/join"]]);
+    }
+    for (const from of ["/pilot/people/join", "/pilot/account", "/pilot/wines"]) expect(homeRedirect(from, [], true), from).toBeNull();
+    route.pathname = "/pilot"; route.replace.mockReset();
+    await mount([personal], { member: true }); expect(route.replace).not.toHaveBeenCalled();
+    for (const from of ["/pilot/start", "/pilot/setup"]) expect(homeRedirect(from, []), from).toBeNull();
+  });
+
+  it.each<[string, () => Promise<Response>]>([["is still on its way", () => new Promise<Response>(() => {})], ["fails", async () => new Response(null, { status: 503 })]])("never sends a member back to join on the answer from before they joined, also when the read on the join page %s", async (_how, onJoin) => {
+    let answer: () => Promise<Response> = async () => Response.json({ member: true, contexts: [] });
+    vi.stubGlobal("fetch", vi.fn(() => answer()));
+    route.query = "";
+    const root = createRoot(document.body.appendChild(document.createElement("div"))); roots.push(root);
+    const open = (pathname: string, next: () => Promise<Response>) => act(async () => { route.pathname = pathname; answer = next; root.render(<WorkspaceNavigation />); });
+    await open("/pilot", answer); expect(route.replace.mock.calls).toEqual([["/pilot/people/join"]]);
+    route.replace.mockReset();
+    await open("/pilot/people/join", onJoin);
+    let joined!: (response: Response) => void;
+    await open("/pilot", () => new Promise<Response>((done) => { joined = done; }));
+    expect(route.replace).not.toHaveBeenCalled();
+    await act(async () => { joined(Response.json({ member: true, contexts: [personal] })); });
+    expect(route.replace).not.toHaveBeenCalled();
+    await open("/pilot/start", async () => Response.json({ member: true, contexts: [] }));
+    expect(route.replace.mock.calls).toEqual([["/pilot/people/join"]]);
+  });
+
+  it("sends no one away on the join page's answer when it lands just as the home page appears", async () => {
+    const reads: ((answer: Response) => void)[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string) => new Promise<Response>((done) => { if (url === "/api/pilot/workspaces") reads[reads.length] = done; })));
+    route.pathname = "/pilot/people/join"; route.query = "";
+    const root = createRoot(document.body.appendChild(document.createElement("div"))); roots.push(root);
+    await act(async () => root.render(<WorkspaceNavigation />));
+    // Shown, with the read of the page before not stopped yet: only a layout effect in a transition, as a link makes, runs then.
+    const Arrival = () => { useLayoutEffect(() => reads[0](Response.json({ member: true, contexts: [] })), []); return null; };
+    const globals = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean };
+    globals.IS_REACT_ACT_ENVIRONMENT = false;
+    route.pathname = "/pilot"; startTransition(() => root.render(<><WorkspaceNavigation /><Arrival /></>));
+    await new Promise((done) => setTimeout(done, 50));
+    globals.IS_REACT_ACT_ENVIRONMENT = true;
+    expect(reads).toHaveLength(2); expect(route.replace).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, () => Response, string]>([
+    ["a restaurant account with no access", () => new Response(null, { status: 403 }), "/pilot/setup"],
+    ["a member who has not finished joining", () => Response.json({ member: true, contexts: [] }), "/pilot/people/join"],
+  ])("offers another try when the read on the home page fails, then still sends %s on", async (_who, answer, destination) => {
+    const read = vi.fn(async () => answer()); vi.stubGlobal("fetch", read);
+    route.pathname = "/pilot/account"; route.query = "";
+    const root = createRoot(document.body.appendChild(document.createElement("div"))); roots.push(root);
+    await act(async () => root.render(<WorkspaceNavigation />));
+    route.pathname = "/pilot"; read.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await act(async () => root.render(<WorkspaceNavigation />));
+    expect(document.body.textContent).toContain("Workspace navigation is unavailable"); expect(route.replace).not.toHaveBeenCalled();
+    await act(async () => { [...document.querySelectorAll("button")].find((button) => button.textContent === "Try again")!.click(); });
+    expect(route.replace.mock.calls).toEqual([[destination]]);
   });
 
   it("asks an open screen once, not on every return to the tab, and again when the session changes", async () => {

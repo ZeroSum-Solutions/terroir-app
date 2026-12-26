@@ -8,8 +8,11 @@ export const workspaceContextSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("business"), tenantId: UUID, tenantName: z.string(), venueId: UUID, venueName: z.string(), capabilities: workspaceCapabilitiesSchema, owner: z.literal(true).optional() }).strict(),
   z.object({ kind: z.literal("personal"), tenantId: UUID, tenantName: z.string(), venueId: z.null(), capabilities: workspaceCapabilitiesSchema }).strict(),
 ]);
-/** `accountId` is the signed-in account the list was read for. A page that shows other answers beside the list compares it. */
-export const workspacesSchema = z.object({ accountId: UUID.optional(), contexts: z.array(workspaceContextSchema) }).strict();
+/**
+ * `accountId` is the signed-in account the list was read for. A page that shows other answers beside the list compares it.
+ * `member` is present only for an account that was made for a member, and not for a restaurant. It gives no access.
+ */
+export const workspacesSchema = z.object({ accountId: UUID.optional(), member: z.literal(true).optional(), contexts: z.array(workspaceContextSchema) }).strict();
 export type WorkspaceContext = z.infer<typeof workspaceContextSchema>;
 
 export function workspaceKey(context: WorkspaceContext): string {

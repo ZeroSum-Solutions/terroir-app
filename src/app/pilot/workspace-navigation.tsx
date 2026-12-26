@@ -18,7 +18,8 @@ import { useWideLayout } from "./shell/use-wide-layout";
 import { VenueSwitcher } from "./shell/venue-switcher";
 import { homeRedirect } from "./home/home-destination";
 
-type NavigationState = { kind: "ready"; sessionRevision: number; contexts: WorkspaceContext[] } | { kind: "loading" | "signed-out" | "unavailable" };
+/** `visit`: the visit to a page that the answer was read for. Only an answer for the visit now shown sends anyone away. */
+type NavigationState = { kind: "ready"; sessionRevision: number; visit: number; contexts: WorkspaceContext[]; member?: true } | { kind: "loading" | "signed-out" | "unavailable" };
 
 function EntryLinks({ entries, pathname }: { entries: NavigationEntry[]; pathname: string }) {
   return entries.map((entry) => (
@@ -37,9 +38,13 @@ export function WorkspaceNavigation() {
   const [state, setState] = useState<NavigationState>({ kind: "loading" });
   const [sessionRevision, setSessionRevision] = useState(0);
   const [held, setHeld] = useState<ConsumerTab | null>(null);
+  const [{ id: visit, at }, setVisit] = useState({ id: 0, at: pathname });
   const attempted = useRef<string | null>(null);
   const settings = useSettingsMenu(`${sessionRevision}:${pathname}?${params.toString()}`);
   const signOut = useMenuSignOut(pathname, state.kind === "signed-out");
+
+  // Joining makes the first cellar without a new session, so an answer read on the page before may still say "nothing".
+  if (at !== pathname) setVisit({ id: visit + 1, at: pathname });
 
   useEffect(() => {
     const disposeBridge = installPilotSessionBridge();
@@ -57,25 +62,26 @@ export function WorkspaceNavigation() {
     if (onTour) return;
     const controller = new AbortController();
     // A repeat read that fails must not take away a good answer for the same session: that would close
-    // Ask Terroir, stop a question on its way and lose the one being typed.
-    const failed = () => setState((shown) => shown.kind === "ready" && shown.sessionRevision === sessionRevision ? shown : { kind: "unavailable" });
+    // Ask Terroir, stop a question on its way and lose the one being typed. One that would send them away is no good answer:
+    // it says "nothing yet", so say that it can't be read, and ask again.
+    const failed = () => setState((shown) => shown.kind === "ready" && shown.sessionRevision === sessionRevision && !homeRedirect(pathname, shown.contexts, shown.member) ? shown : { kind: "unavailable" });
     void readFetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal }).then(async (response) => {
       if (controller.signal.aborted) return;
       if (response.status === 401) { setState({ kind: "signed-out" }); return; }
       // Signed in, with no access to anything yet: an answer, not a failure.
-      if (response.status === 403) { setState({ kind: "ready", sessionRevision, contexts: [] }); return; }
+      if (response.status === 403) { setState({ kind: "ready", sessionRevision, visit, contexts: [] }); return; }
       const parsed = workspacesSchema.safeParse(await response.json().catch(() => null));
       if (controller.signal.aborted) return;
-      if (response.ok && parsed.success) setState({ kind: "ready", sessionRevision, contexts: parsed.data.contexts }); else failed();
+      if (response.ok && parsed.success) setState({ kind: "ready", sessionRevision, visit, contexts: parsed.data.contexts, member: parsed.data.member }); else failed();
     }).catch(() => { if (!controller.signal.aborted) failed(); });
     return () => controller.abort();
-  }, [onTour, pathname, sessionRevision]);
+  }, [onTour, pathname, sessionRevision, visit]);
 
   useRetryOnReconnect(state.kind === "unavailable", () => setSessionRevision((value) => value + 1));
 
   const ready = state.kind === "ready" && state.sessionRevision === sessionRevision;
   const contexts = ready ? state.contexts : [];
-  const destination = ready ? homeRedirect(pathname, contexts) : null;
+  const destination = ready && state.visit === visit ? homeRedirect(pathname, contexts, state.member) : null;
   // One attempt per visit: a screen that refuses to be left is not asked again on every access re-check.
   useEffect(() => { attempted.current = null; }, [pathname]);
   useEffect(() => {

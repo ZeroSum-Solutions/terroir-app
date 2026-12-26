@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { collectionTextSchema } from "@/domains/pilot/collection/contract";
+import { MEMBER_MARK } from "@/domains/pilot/people/port";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { NO_STORE, PILOT_UUID, pilotJson } from "./scope-context";
 import { noteFailure } from "@/lib/observability/note-failure";
@@ -14,8 +15,10 @@ const grantSchema = z.object({
   can_manage_collection: z.boolean(), revoked_at: z.string().nullable(),
 });
 export type PersonalContext = z.infer<typeof contextSchema>;
+/** `member`: the server made this account for a member. It says which way to send someone, and gives no access. */
 export type PersonalContextList =
-  | { kind: "listed"; actorUserId: string; actorId: string; contexts: PersonalContext[] }
+  | { kind: "listed"; actorUserId: string; actorId: string; member?: true; contexts: PersonalContext[] }
+  | { kind: "member-without-actor"; actorUserId: string; response: Response }
   | { kind: "response"; response: Response };
 export type PersonalScopeResolution =
   | { kind: "resolved"; actorUserId: string; actorId: string; context: PersonalContext }
@@ -40,6 +43,8 @@ async function listPersonalContextsImpl(client: ReceivingDb): Promise<PersonalCo
     ) };
   }
   const actorUserId = auth.data.user.id;
+  // As Auth answered it, never as the cookie says it: only the server can write this part of an account.
+  const member = auth.data.user.app_metadata?.[MEMBER_MARK] === true;
   const results = await Promise.all([
     client.from("actors").select("id,auth_user_id,disabled_at").eq("auth_user_id", actorUserId).is("disabled_at", null),
     client.from("scope_grants").select("actor_id,tenant_id,tenant_kind,scope_kind,venue_id,can_manage_collection,revoked_at")
@@ -57,7 +62,10 @@ async function listPersonalContextsImpl(client: ReceivingDb): Promise<PersonalCo
     return { kind: "response", response: pilotJson("Collection data is temporarily unavailable.", 503) };
   }
   const currentActors = actors.data.filter((actor) => actor.auth_user_id === actorUserId && actor.disabled_at === null);
-  if (currentActors.length === 0) return { kind: "response", response: pilotJson("Collection access is not assigned.", 403) };
+  if (currentActors.length === 0) {
+    const response = pilotJson("Collection access is not assigned.", 403);
+    return member ? { kind: "member-without-actor", actorUserId, response } : { kind: "response", response };
+  }
   if (currentActors.length !== 1) {
     noteFailure(null, "PERSONAL_SCOPE_AMBIGUOUS");
     return { kind: "response", response: pilotJson("Collection data is temporarily unavailable.", 503) };
@@ -74,13 +82,13 @@ async function listPersonalContextsImpl(client: ReceivingDb): Promise<PersonalCo
     noteFailure(null, "PERSONAL_SCOPE_AMBIGUOUS");
     return { kind: "response", response: pilotJson("Collection data is temporarily unavailable.", 503) };
   }
-  return { kind: "listed", actorUserId, actorId, contexts };
+  return { kind: "listed", actorUserId, actorId, ...(member ? { member } : {}), contexts };
 }
 
 /** Query selection narrows the current owner's contexts; it never creates one. */
 export async function resolvePersonalScope(request: Request, client: ReceivingDb): Promise<PersonalScopeResolution> {
   const listed = await listPersonalContexts(client);
-  if (listed.kind === "response") return listed;
+  if (listed.kind !== "listed") return { kind: "response", response: listed.response };
   const params = new URL(request.url).searchParams;
   const selected = params.getAll("tenantId");
   if (params.has("businessId") || params.has("venueId") || selected.length > 1
