@@ -11,7 +11,8 @@ import { ReportThis } from "./held-words";
 import { ListingRow, PagedRows } from "./market-lists";
 import { Problem } from "./market-answers";
 import { AppLink, listingPage, MARKET, PersonName, personWords } from "./market-parts";
-import { dayWords, stateWords } from "./market-words";
+import { dayWords, offerWords, stateWords } from "./market-words";
+import { TakeBack } from "./offers";
 import type { Listing } from "./one-listing";
 import { SignedInOnly } from "./signed-in-only";
 import { useMarketCommand } from "./use-market-command";
@@ -93,8 +94,21 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
             <p className="text-control">A moderator hid your question, so nobody can read it.</p>
             <div className="flex flex-wrap gap-sm"><AppLink href="/pilot/safety">See the decision</AppLink>{enquiry.chatId ? <ChatLink chatId={enquiry.chatId} about={aboutOf(enquiry)} /> : null}</div>
           </> : <><Said enquiry={enquiry} /><ChatOrWait chatId={enquiry.chatId} about={aboutOf(enquiry)} /></>}
+          {enquiry.offer ? <OfferLine accountId={accountId} enquiry={enquiry} offer={enquiry.offer} onDone={() => list.read("all")} /> : null}
         </div>
       )}
     </PagedRows>
+  );
+}
+
+/** The offer stays here also when its listing can't be opened, so that it can always be taken back. */
+function OfferLine({ accountId, enquiry, offer, onDone }: { accountId: string; enquiry: Enquiry; offer: NonNullable<Enquiry["offer"]>; onDone: () => Promise<void> }) {
+  const words = useRef<HTMLParagraphElement>(null);
+  const isAnotherYear = offer.wineChanged && offer.state === "accepted" && enquiry.listing?.state !== "ended";
+  return (
+    <>
+      <p ref={words} tabIndex={-1} className="text-control focus-ring">{offerWords(offer, enquiry.listing)}{isAnotherYear ? " After that they corrected the year of the wine." : null}</p>
+      <TakeBack accountId={accountId} enquiry={enquiry} offer={offer} listing={enquiry.listing} about={aboutOf(enquiry)} onDone={onDone} onTaken={() => words.current?.focus()} />
+    </>
   );
 }

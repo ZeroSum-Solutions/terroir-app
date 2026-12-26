@@ -11,6 +11,7 @@ import { useCleared, useUnsent } from "./held-words";
 import { NOTE_MAX, tidyNote } from "./listing-check";
 import { Loaded, Problem } from "./market-answers";
 import { AppLink, RISK_NOTICE } from "./market-parts";
+import { MyOffer, type Writing } from "./offers";
 import type { Listing } from "./one-listing";
 import { useMarketCommand, type MarketSender, type ReadAgain } from "./use-market-command";
 import { useMarketRead } from "./use-market-read";
@@ -31,7 +32,7 @@ export function Asking({ accountId, listing, check, onDone }: { accountId: strin
   const isKept = isLate && (wasKept || (words !== null && !(command.doubt.ofThis && !command.doubt.ofEarlier && words === tried)));
   if (isKept !== wasKept) setKept(isKept);
   const enquiryId = listing.enquiryId ?? sent;
-  if (enquiryId !== null && !isKept && !command.busy) return <Asked key={enquiryId} accountId={accountId} enquiryId={enquiryId} check={check} isNew={sent !== null} takesFocus={sent !== null || tried !== null || wasAsked} />;
+  if (enquiryId !== null && !isKept && !command.busy) return <Asked key={enquiryId} accountId={accountId} enquiryId={enquiryId} check={check} isNew={sent !== null} takesFocus={sent !== null || tried !== null || wasAsked} listing={listing} onDone={onDone} />;
   if (enquiryId === null && listing.state !== "open") return null;
   const letGo = () => { setTyped(""); setKept(false); };
   return (
@@ -67,7 +68,7 @@ function AskForm({ listingId, command: { send, busy, problem, doubt }, isLate, t
     <form noValidate aria-labelledby={`${id}-title`} onSubmit={(event) => void submit(event)} className="grid justify-items-start gap-sm">
       <div>
         <h2 id={`${id}-title`} className="font-serif text-subheading font-bold"><label htmlFor={id}>Ask the seller</label></h2>
-        <p id={`${id}-hint`} className="text-control text-ink-soft">The seller reads this and can open a chat with you to answer. You can ask once about each listing.</p>
+        <p id={`${id}-hint`} className="text-control text-ink-soft">The seller reads this and can open a chat with you to answer. You can ask once about each listing, and make an offer after that.</p>
       </div>
       <textarea
         id={id} ref={field} name="words" rows={3} disabled={busy} value={typed} onChange={({ target }) => { onType(target.value); setWrong(null); }}
@@ -85,20 +86,31 @@ function AskForm({ listingId, command: { send, busy, problem, doubt }, isLate, t
 
 const OPENS_NOT = "It can’t be opened now.";
 /** The reader's own question about this listing, and what came of it. */
-function Asked({ accountId, enquiryId, check, isNew, takesFocus }: { accountId: string; enquiryId: string; check: number; isNew: boolean; takesFocus: boolean }) {
-  const found = useMarketRead({ view: "enquiry", id: enquiryId }, accountId, check), { problem } = found;
+function Asked({ accountId, listing, enquiryId, check, isNew, takesFocus, onDone }: {
+  accountId: string; listing: Listing; enquiryId: string; check: number; isNew: boolean; takesFocus: boolean; onDone: ReadAgain;
+}) {
+  const [writing, setWriting] = useState<Writing>("no");
+  const found = useMarketRead({ view: "enquiry", id: enquiryId }, accountId, check), { body, problem, read } = found;
   const box = useRef<HTMLDivElement>(null), title = useRef<HTMLHeadingElement>(null);
   useFocusAt(title, takesFocus ? 1 : 0);
   useFocusKept(box);
+  const both: ReadAgain = async (doubt) => { await Promise.all([read(), onDone(doubt)]); };
+  // An offer that is being written stays when the question can't be read any more. Only its writer lets go of it.
+  const [last, setLast] = useState(body);
+  if (body !== null && body !== last) setLast(body);
+  const enquiry = body ?? (writing === "yes" ? last : null);
+  if (writing === "yes" && listing.state !== "open") setWriting("closed");
+  if (writing === "closed" && listing.state === "open") setWriting("no");
   return (
     <div ref={box} tabIndex={-1} className="grid gap-xl focus-ring">
       <section aria-labelledby="asked" className="grid gap-sm">
         <h2 id="asked" ref={title} tabIndex={-1} className="font-serif text-subheading font-bold focus-ring">Your question</h2>
         {isNew ? <p role="status" className="text-control">Sent.</p> : null}
         <Loaded of={problem?.code === "MARKET_NOT_FOUND" ? { ...found, problem: { ...problem, words: OPENS_NOT } } : found} elsewhere={<AppLink href={ASKED}>See all your questions</AppLink>}>
-          {({ chatId, ...asked }) => <div className="grid justify-items-start gap-sm"><Said enquiry={asked} /><ChatOrWait chatId={chatId} primary /></div>}
+          {({ chatId, ...asked }) => <div className="grid justify-items-start gap-sm"><Said enquiry={asked} /><ChatOrWait chatId={chatId} primary={writing !== "yes"} /></div>}
         </Loaded>
       </section>
+      {enquiry ? <MyOffer accountId={accountId} listing={listing} enquiry={enquiry} writing={writing} onWriting={setWriting} onDone={both} /> : null}
     </div>
   );
 }

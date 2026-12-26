@@ -138,6 +138,7 @@ describe("everything the reader asked", () => {
     expect(named(hidden, "See the decision").getAttribute("href")).toBe("/pilot/safety");
     // The sale goes on in the chat, also when the question is hidden.
     expect(named(hidden, "Open the chat").getAttribute("href")).toBe(`/pilot/inbox/chat?id=${other.chatId}`);
+    expect(named(hidden, "Take it back").getAttribute("aria-label")).toBe("Take it back, Les Terrasses, EUR 150.00");
     for (const row of [hidden, answered]) expect(named(row, "Open the chat").getAttribute("aria-label")).toBe("Open the chat, Les Terrasses");
     expect(answered.textContent).toContain("The second");
     expect(answered.textContent).toContain("The seller ended this listing.");
