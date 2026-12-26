@@ -1,5 +1,10 @@
-import type { NewBottles } from "@/domains/pilot/bottles/fake";
-import type { Claim } from "@/domains/pilot/bottles/port";
+import { act } from "react";
+import { vi } from "vitest";
+
+import { createFakeBottles, type NewBottles } from "@/domains/pilot/bottles/fake";
+import { BOTTLES_REFUSALS, type BottleCommand, type BottlesAnswer, type BottlesQuery, type Claim } from "@/domains/pilot/bottles/port";
+import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
+import { cleanup, click } from "@/test/render";
 
 export const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 /** Two accounts. The actor of each has the number 100 more. */
@@ -11,3 +16,75 @@ export const RACK = { unitId: uuid(22), unitName: "Hall rack", slotName: "Row 2,
 export const TINTO: NewBottles = { wine: { producerName: "Casa Verde", wineName: "Tinto", vintageKind: "year", vintageYear: 2016 }, place: HOME };
 
 export const GIFT: Claim = { kind: "gift", when: "2019-05", words: "From a cousin", source: "memory", confidence: "sure" };
+
+/** Another answer than the real one, once: one that never comes, a given one, or the real one only when the promise is done. */
+type Other = Response | "lost" | Promise<Response | null> | null;
+/**
+ * The account and Bottles routes, answered by the in-memory port for the person who is signed in; null is nobody. `nextAccount` and
+ * `next` answer the next reads of the account and of Bottles another way.
+ */
+export function pretendBottles(signedIn: string | null = ana) {
+  const clock = { time: Date.UTC(2025, 4, 1, 12) };
+  const bottles = createFakeBottles({ accounts: [ana, bo].map((accountId) => ({ accountId, actorId: actorOf(accountId) })), now: () => clock.time });
+  const server = { bottles, clock, signedIn, nextAccount: [] as Other[], reads: [] as string[], next: [] as Other[], run };
+  /** Does something as one person, a day later. */
+  async function run(accountId: string, command: BottleCommand) {
+    clock.time += 86_400_000;
+    const answer = await bottles.as(accountId).run({ version: 1, accountId, operationKey: crypto.randomUUID(), command });
+    if (!answer.ok) throw new Error(answer.refusal);
+    return answer.value;
+  }
+  const refused = (answer: Extract<BottlesAnswer<never>, { ok: false }>) =>
+    Response.json({ code: answer.refusal, message: "From the server." }, { status: BOTTLES_REFUSALS[answer.refusal].status });
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === "/api/pilot/account") {
+      const other = await server.nextAccount.shift();
+      if (other === "lost") throw new TypeError("Failed to fetch");
+      if (other) return other;
+      return server.signedIn === null ? new Response(null, { status: 401 }) : Response.json({ accountId: server.signedIn, email: null });
+    }
+    server.reads = [...server.reads, url];
+    const other = await server.next.shift();
+    if (other === "lost") throw new TypeError("Failed to fetch");
+    if (other) return other;
+    const query = Object.fromEntries(new URL(url, "http://test").searchParams) as BottlesQuery;
+    const answer = await bottles.as(server.signedIn).read(query);
+    return answer.ok ? Response.json({ version: 1, accountId: server.signedIn, view: query.view, body: answer.value })
+      : refused(answer);
+  }));
+  return server;
+}
+
+/** Lets every read that is on its way arrive. */
+export async function settle() {
+  for (let turn = 0; turn < 4; turn += 1) await act(async () => { await new Promise((done) => setTimeout(done)); });
+}
+
+/** Something that waits until `go`: `server.next = [answer.wait]`. */
+export function later() {
+  let go = () => {};
+  const wait = new Promise<null>((done) => { go = () => done(null); });
+  return { wait, go: async () => { go(); await settle(); } };
+}
+export const fails = (code: string, status: number) => Response.json({ code, message: "From the server." }, { status });
+/** The page remembers whose it was, so the next test starts without that. */
+export async function leave() {
+  await cleanup();
+  window.dispatchEvent(new Event("terroir:session-changed"));
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+}
+/** Opens the bottle and pours from it, so its history has `count` lines after the one that says it was added. */
+export async function drink(server: ReturnType<typeof pretendBottles>, bottleId: string, count: number) {
+  await server.run(ana, { kind: "open", bottleId, expectedVersion: 0, preservation: "none" });
+  for (let poured = 0; poured < count - 1; poured += 1) await server.run(ana, { kind: "pour", bottleId, expectedVersion: poured + 1, remainingMl: 750 - poured, amountMl: 1 });
+}
+
+export const text = () => document.body.textContent ?? "";
+export const lines = () => [...document.querySelectorAll<HTMLElement>("ol > li")];
+export const button = (words: string) => [...document.querySelectorAll("button")].find((one) => (one.getAttribute("aria-label") ?? one.textContent ?? "").startsWith(words));
+export const press = async (words: string) => { await click(button(words)!); await settle(); };
+export const alerts = () => [...document.querySelectorAll('[role="alert"]')].map((one) => one.textContent);
+export const status = () => [...document.querySelectorAll('[role="status"]')].map((one) => one.textContent).join();
+/** A return to the tab. */
+export const comeBack = async () => { await act(async () => requestPilotVisibilityCheck()); await settle(); };
