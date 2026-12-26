@@ -6,7 +6,6 @@ import { useEffect, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { guarded } from "@/lib/pilot/guarded-link";
-import { Photo } from "../../media/photo";
 import styles from "../../service/pilot-flow.module.css";
 import { CARD } from "../../setup/setup-api";
 import { CellarOnly, Failed, Named } from "../cellar-only";
@@ -15,9 +14,13 @@ import { UnitForm } from "../unit-form";
 import { count, filledWords, placeWords, sizeWords, storageHref, whereWords } from "../unit-words";
 import { useStorageCommand, useStorageRead, type Cellar } from "../use-storage";
 import { DeleteUnit } from "./delete-unit";
+import { FitPhoto } from "./fit-photo";
+import { PhotoWithSlots } from "./photo-stage";
 import { SlotMap, type Step } from "./slot-map";
 
 const TITLE = "Storage unit";
+/** What takes the place of the slots, and has a button that opens it. */
+type Part = "change" | "delete" | "fit";
 
 /** One rack, fridge or bin: what it is, where it stands, its photo and how full it is, and the way to change or delete it. */
 export function UnitDetail() {
@@ -34,7 +37,7 @@ function Unit({ id, wanted, cellar }: { id: string; wanted: string | null; cella
   const command = useStorageCommand(cellar);
   const [last, setLast] = useState<Step | null>(null);
   const removal = useStorageCommand(cellar);
-  const [doing, setDoing] = useState<"change" | "delete" | null>(null);
+  const [doing, setDoing] = useState<Part | null>(null);
   const [saved, setSaved] = useState(false);
   // It says so of what was sent before.
   if (saved && (command.busy || command.problem !== null)) setSaved(false);
@@ -44,10 +47,11 @@ function Unit({ id, wanted, cellar }: { id: string; wanted: string | null; cella
   if (value && value !== seen) setSeen(value);
   const [lit, setLit] = useState(wanted !== null);
   /** The part that was closed last, so its button takes the focus back. */
-  const closed = useRef<"change" | "delete" | null>(null);
+  const closed = useRef<Part | null>(null);
   const buttons = useRef<HTMLDivElement>(null);
+  const buttonFor = (part: Part) => buttons.current?.querySelector<HTMLElement>(`[data-for="${part}"]`);
   useEffect(() => {
-    if (doing === null && closed.current) buttons.current?.querySelector<HTMLElement>(`[data-for="${closed.current}"]`)?.focus();
+    if (doing === null && closed.current) (buttonFor(closed.current) ?? buttonFor("change"))?.focus();
   }, [doing]);
   const page = useRef<HTMLDivElement>(null);
   /** Why nothing can be changed now. It can stand far above the buttons. */
@@ -55,6 +59,9 @@ function Unit({ id, wanted, cellar }: { id: string; wanted: string | null; cella
   // Without a word the person would take what the page shows for what is saved. After a save there is one beside the buttons.
   const unread = stale && refused !== null && !saved;
   useEffect(() => { if (unread && buttons.current?.contains(document.activeElement)) showWhy(); }, [unread]);
+  // Another phone can take the photo off, and the button that has the focus goes with it.
+  const pictured = Boolean(value?.unit.photo);
+  useEffect(() => { if (!pictured && closed.current === "fit" && document.activeElement === document.body) buttonFor("change")?.focus({ preventScroll: true }); }, [pictured]);
 
   const all = storageHref(cellar.tenantId);
   const back = <Link href={all} onClick={guarded(all)} className="inline-flex min-h-11 items-center text-control underline focus-ring">All storage</Link>;
@@ -83,10 +90,10 @@ function Unit({ id, wanted, cellar }: { id: string; wanted: string | null; cella
   const close = (again: boolean, done = false) => { closed.current = doing; setDoing(null); setSaved(done); if (again) reload(); };
   /** What was sent from the slots, or the newest picture of them, comes first. Meanwhile the buttons do nothing, and keep the focus. */
   const waiting = command.busy || command.problem !== null || stale;
-  const begin = (part: "change" | "delete") => ({
+  const begin = (part: Part) => ({
     "data-for": part, "aria-disabled": waiting || undefined, className: "aria-disabled:cursor-not-allowed aria-disabled:text-ink-disabled",
   });
-  function start(part: "change" | "delete") {
+  function start(part: Part) {
     if (waiting) return refused || command.problem ? showWhy() : undefined;
     setSaved(false);
     setLit(false);
@@ -110,10 +117,11 @@ function Unit({ id, wanted, cellar }: { id: string; wanted: string | null; cella
           </p>
         </section>
         {doing === "change" ? <UnitForm cellar={cellar} opened={value} onSaved={() => close(true, true)} onClose={close} reload={reload} />
+          : doing === "fit" ? <FitPhoto cellar={cellar} opened={value} onSaved={() => close(true, true)} onClose={close} />
           : doing === "delete" ? <DeleteUnit command={removal} unit={unit} done={gone} onDeleted={deleted} onClose={close} /> : (
             <>
               <SlotMap cellar={cellar} opened={value} command={command} last={last} setLast={setLast} stale={stale} refused={refused} wanted={lit ? wanted : null} onSeen={() => setLit(false)} reload={reload} />
-              {unit.photo ? <Photo photo={unit.photo} /> : null}
+              {unit.photo ? <PhotoWithSlots opened={value} photo={unit.photo} lit={(lit && value.bottles.find(({ bottle }) => bottle.bottleId === wanted)) || null} /> : null}
             </>
           )}
         <div className="grid gap-sm">
@@ -121,6 +129,7 @@ function Unit({ id, wanted, cellar }: { id: string; wanted: string | null; cella
           <p role="status" className="text-control font-medium">{saved ? "Your changes are saved." : ""}</p>
           {doing === null ? (
             <div ref={buttons} className="flex flex-wrap gap-sm">
+              {unit.photo ? <PressButton {...begin("fit")} onClick={() => start("fit")}>Fit the slots to the photo</PressButton> : null}
               <PressButton {...begin("change")} onClick={() => start("change")}>Change</PressButton>
               <PressButton {...begin("delete")} onClick={() => start("delete")}>Delete</PressButton>
             </div>
