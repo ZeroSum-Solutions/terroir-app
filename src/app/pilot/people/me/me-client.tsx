@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { MyMembership, MyProfile } from "@/domains/pilot/people/port";
 import { HeldScreen } from "../../setup/held-screen";
 import { NotJoinedCard, SignedOutCard } from "../standing-cards";
+import { STILL_UNKNOWN } from "../use-command";
 import { SaidLine, useMe, whileUnknown } from "../use-me";
 import { isAnswered, MissingAnswer, missingAnswer, WORDS, type Missing } from "./missing-answer";
 import { ProfileForm } from "./profile-form";
@@ -26,6 +27,8 @@ export function MeClient() {
   /** What was sent and has no clear reply yet: a save of the profile, and a missing answer with whose it is. */
   const [saving, setSaving] = useState(false);
   const [asked, setAsked] = useState<{ memberId: string; missing: Missing } | null>(null);
+  const isOpen = useRef({ saving, asked });
+  useEffect(() => { isOpen.current = { saving, asked }; });
   const { state, said, done } = page;
   const read = state.kind === "signed-in" ? state.me : null;
   // A read can come while an answer is on its way. The answer is newer than that one too.
@@ -48,8 +51,8 @@ export function MeClient() {
   // The focus was in the card, or the person went on to the profile and is typing there.
   useEffect(() => { if (found) done(WORDS[found.what].done, { takesFocus: document.activeElement === document.body }); }, [found, done]);
   const nothingOpen = () => { setSaving(false); setAsked(null); };
-  // Whoever is here has no profile, so what is open was not theirs, or went with it.
-  if (me?.state === "not_joined" && (saving || asked)) nothingOpen();
+  // Whoever is here has no profile, so what is open was not theirs, or went with it. Nobody knows whose account is turned off.
+  if ((me?.state === "not_joined" || state.kind === "turned-off") && (saving || asked)) nothingOpen();
 
   /** The profile that this page last showed. When its account has none now, or a new one, the form went without a word. */
   const [last, setLast] = useState<{ accountId: string; memberId: string | null } | null>(null);
@@ -78,9 +81,12 @@ export function MeClient() {
   );
 
   const profile = saved && saved.memberId === me.profile.memberId && saved.profileVersion > me.profile.profileVersion ? saved : me.profile;
-  // What still has no answer stays open: if nobody is signed in now, the page tells them that.
-  const someoneElse = (message: string, unknown: boolean) => { if (!unknown) nothingOpen(); page.someoneElse(message); };
-  const shared = { accountId: me.accountId, cleared, onSomeoneElse: someoneElse, onRefresh: page.refresh };
+  // What still has no answer stays open, in the other form too: if nobody is signed in now, the page tells them that.
+  function someoneElse(message: string, unknown: boolean) {
+    if (!unknown) nothingOpen();
+    page.someoneElse(unknown ? `${message} ${STILL_UNKNOWN}` : message);
+  }
+  const shared = { accountId: me.accountId, cleared, onRefresh: page.refresh };
   const unsay = () => { setClosed(false); page.unsay(); };
   function answered(what: Missing) {
     const upTo = latest.current!;
@@ -95,9 +101,12 @@ export function MeClient() {
         <div key={memberId} className="grid gap-lg">
           {missing ? (
             <MissingAnswer key={missing} missing={missing} hidden={me.consent === "withdrawn"} {...shared}
+              onSomeoneElse={(message, unknown) => someoneElse(message, unknown || isOpen.current.saving)}
               onSend={() => { unsay(); setAsked({ memberId: me.profile.memberId, missing }); }} onRefused={() => setAsked(null)} onDone={() => answered(missing)} />
           ) : null}
-          <ProfileForm profile={profile} owes={{ age: !me.ageConfirmed, consent: me.consent !== "given" }} {...shared} onOpen={setSaving} onSaved={(next) => { setSaved(next); unsay(); page.refresh(); }} />
+          <ProfileForm profile={profile} owes={{ age: !me.ageConfirmed, consent: me.consent !== "given" }} read={read!} {...shared}
+            onSomeoneElse={(message, unknown) => someoneElse(message, unknown || isOpen.current.asked !== null)}
+            onOpen={setSaving} onSaved={(next) => { setSaved(next); unsay(); page.refresh(); }} />
         </div>
       </HeldScreen>
     </div>

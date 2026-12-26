@@ -18,9 +18,10 @@ type Draft = { values: Partial<Values>; from: number };
 type Owes = { age: boolean; consent: boolean };
 /**
  * What became of the last save. `version` is the one it made, or the one it refused to change. `asks` is the answer that a
- * refusal waits for. `found`: a read told it, and what is stored is not what the person saw here, so that goes with it.
+ * refusal waits for, until it is `answered`. `found`: a read told it, and what is stored is not what the person saw here, so
+ * that goes with it.
  */
-type Outcome = { kind: "saved" | "refused" | "found"; text: string; version: number; asks?: keyof Owes };
+type Outcome = { kind: "saved" | "refused" | "found"; text: string; version: number; asks?: keyof Owes; answered?: true };
 /**
  * A save without an answer, made from `version`. Only a newer version tells what it did: a refusal of a later save doesn't.
  * `before` is what the form showed when that version came. `checked`: what is stored was confirmed since, without this save.
@@ -29,6 +30,7 @@ type Doubt = { text: string; version: number; sent: Values; before?: Values; che
 const SAVED = "Saved.";
 const AFTER_ALL = "What you sent before was saved after all.";
 const UNCONFIRMED = "We couldn't confirm that save, and your profile has changed since.";
+const READY = "Your changes aren't saved yet. You can save them now.";
 const MAY_ARRIVE = "What you sent before got no answer, and could still arrive.";
 const same = (one: Values, other: Values) => one.displayName.trim() === other.displayName.trim() && one.audience === other.audience;
 
@@ -45,15 +47,17 @@ function changesIn(values: Partial<Values>, stored: Values): Partial<Values> {
  * The name and who can see the profile. The page owns what is stored. This form keeps only what the person changed, so a newer
  * version from another device shows through wherever they changed nothing.
  */
-export function ProfileForm({ accountId, profile, owes, cleared, onSaved, onRefresh, onSomeoneElse, onOpen }: {
+export function ProfileForm({ accountId, profile, owes, read, cleared, onSaved, onRefresh, onSomeoneElse, onOpen }: {
   accountId: string;
   profile: MyProfile;
   /** While one is missing, its own card holds the page's one red button. */
   owes: Owes;
+  /** Another one with each read, also when it says the same. */
+  read: object;
   cleared: number;
   onSaved: (profile: MyProfile) => void;
   onRefresh: () => void;
-  /** `unknown`: an earlier save still has no answer. */
+  /** `unknown`: a save before the refused one still has no answer. */
   onSomeoneElse: (message: string, unknown: boolean) => void;
   /** True from sending until it is known what became of it. The page still knows it when this form is gone. */
   onOpen: (open: boolean) => void;
@@ -65,20 +69,22 @@ export function ProfileForm({ accountId, profile, owes, cleared, onSaved, onRefr
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [doubt, setDoubt] = useState<Doubt | null>(null);
   const [answers, setAnswers] = useState(0);
-  const { sending, run } = useCommand(accountId, (message) => onSomeoneElse(doubt ? `${message} ${STILL_UNKNOWN}` : message, doubt !== null));
+  const { sending, run } = useCommand(accountId, (message) => onSomeoneElse(message, doubt !== null));
 
-  const [seen, setSeen] = useState({ profile, owes });
+  const [seen, setSeen] = useState({ profile, owes, read });
   let open = doubt;
-  if (seen.profile.profileVersion !== profile.profileVersion || seen.owes.age !== owes.age || seen.owes.consent !== owes.consent) {
-    setSeen({ profile, owes });
+  if (seen.profile.profileVersion !== profile.profileVersion) {
+    setSeen({ ...seen, profile });
     if (open && seen.profile.profileVersion <= open.version && profile.profileVersion > open.version) setDoubt(open = { ...open, before: { ...seen.profile, ...draft?.values } });
     const { displayName, ...rest } = draft?.values ?? {};
     // The old name with a space behind it is not a change either, and phones add one.
     const old = displayName === undefined || displayName.trim() === seen.profile.displayName;
     const left = changesIn(old ? rest : { ...rest, displayName }, profile);
     setDraft(draft && Object.keys(left).length > 0 ? { ...draft, values: left } : null);
-    // The answer that the refusal asked for has been given.
-    if (outcome?.asks && seen.owes[outcome.asks] && !owes[outcome.asks]) setOutcome(null);
+  } else if (seen.read !== read || seen.owes.age !== owes.age || seen.owes.consent !== owes.consent) {
+    setSeen({ ...seen, owes, read });
+    // The answer that the refusal asked for has been given, here or elsewhere.
+    if (outcome?.asks && !owes[outcome.asks]) setOutcome({ ...outcome, answered: true });
   }
 
   const values: Values = { displayName: profile.displayName, audience: profile.audience, ...draft?.values };
@@ -133,7 +139,7 @@ export function ProfileForm({ accountId, profile, owes, cleared, onSaved, onRefr
       const { outcome: what, profile: now } = sent.data;
       setDraft(null);
       // Nothing had to change, so the save before it has not arrived. It still can.
-      if (what === "unchanged" && doubt !== null && now.profileVersion === doubt.version) setDoubt({ ...doubt, text: MAY_ARRIVE, checked: true });
+      if (what === "unchanged" && doubt !== null && now.profileVersion === doubt.version) setDoubt((last) => last && { ...last, text: MAY_ARRIVE, checked: true });
       else { setDoubt(null); setOutcome({ kind: "saved", text: SAVED, version: now.profileVersion }); }
       onSaved(now);
       return;
@@ -146,7 +152,9 @@ export function ProfileForm({ accountId, profile, owes, cleared, onSaved, onRefr
 
   function notice(): { ok: boolean; text: string } | null {
     if (sending) return null;
-    if (!outcome) return doubt && { ok: false, text: doubt.text };
+    if (!outcome || (outcome.answered && unsure)) return doubt && { ok: false, text: doubt.text };
+    // The same line says it, so that the focus stays where the refusal was.
+    if (outcome.answered) return changed && !owes.age && !owes.consent ? { ok: true, text: READY } : null;
     if (outcome.kind !== "saved") return { ok: false, text: unsure ? `${outcome.text} ${STILL_UNKNOWN}` : outcome.text };
     // A save that was sent twice gets its first answer, which can be older than what is stored.
     return { ok: true, text: newerThan(outcome.version) ? "Your changes were saved. After that, your profile was changed on another page or device." : outcome.text };

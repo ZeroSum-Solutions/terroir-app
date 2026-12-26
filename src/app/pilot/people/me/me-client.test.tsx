@@ -2,66 +2,17 @@ import { act, createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createPeopleWorld } from "@/domains/pilot/people/fake";
-import { AUDIENCES, PEOPLE_REFUSALS, type Audience, type MemberCommand } from "@/domains/pilot/people/port";
-import { cleanup, click, mount } from "@/test/render";
+import { AUDIENCES, PEOPLE_REFUSALS, type Audience } from "@/domains/pilot/people/port";
+import { cleanup, click } from "@/test/render";
 import { backToTab, button, field, installPeopleServer, later, refusal, said, server, sessionChanged, visible, words } from "../people.test-helper";
-import MyProfilePage from "./page";
+import {
+  AFTER_ALL, alertOf, canSave, consent, elsewhere, leaves, level, losesAnswers, member, offline, open, passOn, picked, READY, reds, send, statusOf, stored, type, UNKNOWN,
+} from "./me.test-helper";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
 
 installPeopleServer();
 afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
-
-const age = { oldEnough: true, ruleVersion: "age-1", country: "ES" }, consent = { agreed: true, version: "membership-test-1" };
-type Asked = MemberCommand extends infer C ? C extends MemberCommand ? Omit<C, "version" | "accountId" | "operationKey"> : never : never;
-/** Does something outside the page, as another tab or device of the same person would. */
-async function elsewhere(asked: Asked, accountId = server.account!) {
-  const answer = await server.world.reader(accountId).run({ version: 1, accountId, operationKey: crypto.randomUUID(), ...asked } as Extract<MemberCommand, { kind: "join" }>);
-  expect(answer.ok).toBe(true);
-}
-async function member(handle = "ada", displayName = "Ada Example") {
-  const account = await server.world.addAccount();
-  await elsewhere({ kind: "join", handle, displayName, age, consent }, account);
-  return account;
-}
-async function open(prepare?: () => Promise<void>) {
-  server.account = await member();
-  await prepare?.();
-  return mount(<MyProfilePage />);
-}
-async function stored() {
-  const result = await server.world.reader(server.account).read({ view: "me" });
-  if (!result.ok || result.value.state !== "joined") throw new Error("Not joined");
-  return result.value;
-}
-
-const alertOf = (page: Element) => [...page.querySelectorAll('[role="alert"]')].find((one) => !one.closest("[hidden]"))?.textContent ?? null;
-const statusOf = (page: Element) => [...page.querySelectorAll('[role="status"]')].find((one) => !one.closest("[hidden]"))?.textContent ?? null;
-const level = (page: Element, audience: Audience) => page.querySelector<HTMLInputElement>(`input[value="${audience}"]`)!;
-const type = (page: Element, name: string) => act(async () => {
-  const input = field(page, "displayName");
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, name);
-  input.dispatchEvent(new Event("input", { bubbles: true }));
-});
-const send = (page: Element, label = "Your profile") => act(async () => {
-  page.querySelector(`form[aria-label="${label}"]`)!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-});
-const reds = (page: Element) => [...page.querySelectorAll('[data-tone="primary"]')].map((one) => one.textContent);
-const picked = (page: Element) => AUDIENCES.filter((audience) => level(page, audience).checked);
-const canSave = (page: Element) => !button(page, "Save my profile").disabled;
-/** The network from here on: nothing arrives, or what arrives is done and its answer is lost. */
-const offline = async () => { throw new TypeError("offline"); };
-const losesAnswers = async (reply: () => Promise<Response>) => { await reply(); throw new TypeError("offline"); };
-const passOn = (reply: () => Promise<Response>) => reply();
-async function leaves() {
-  let left = true;
-  await act(async () => { left = window.dispatchEvent(new CustomEvent("terroir:workspace-navigation", { cancelable: true, detail: { destination: "/pilot" } })); });
-  return left;
-}
-
-const AFTER_ALL = "What you sent before was saved after all.";
-const UNKNOWN = "We still don't know if what you sent before that was saved.";
-const CLOSED = "Your earlier profile was closed on another page or device. Nothing you changed on it is kept.";
 
 describe("a member's profile", () => {
   it("shows the name, the handle and who can see it, which is followers at first", async () => {
@@ -474,6 +425,22 @@ describe("another device, or no answer", () => {
     expect([said(page), canSave(page)]).toEqual([[], false]);
   });
 
+  it("knows also that the first save arrived while a second that changed nothing was answered", async () => {
+    const page = await open();
+    await click(level(page, "everyone"));
+    let arrives!: () => Promise<Response>;
+    server.onSend = async (reply) => { arrives = reply; throw new TypeError("offline"); };
+    await send(page);
+    await click(button(page, "Undo my changes"));
+    const slow = later();
+    server.onSend = async (reply) => { const sent = await reply(); await slow.wait; return sent; };
+    await send(page);
+    await arrives();
+    await backToTab();
+    await slow.release();
+    expect([said(page), picked(page)]).toEqual([[AFTER_ALL, "Saved now: Ada Example, seen by Everyone."], ["everyone"]]);
+  });
+
   it("leaves the focus with someone who went on to the other form", async () => {
     const page = await open(() => server.world.outdate(server.account!, "age"));
     const reply = later();
@@ -553,13 +520,28 @@ describe("another device, or no answer", () => {
     expect(alertOf(page)).toBeNull();
   });
 
-  it("keeps the refusal through a read that doesn't know its question yet", async () => {
+  it("goes on from a refusal whose question was answered elsewhere before this page could ask it", async () => {
     const page = await open();
-    await phone({});
-    server.onSend = async () => refusal("PEOPLE_AGE_NEEDED");
-    await type(page, "Ada of the Cellar");
+    await type(page, "Ada of the Cellar ");
+    await server.world.outdate(server.account!, "consent");
+    server.onRead = offline;
     await send(page);
-    expect([alertOf(page), visible(page).includes("Saved now:")]).toEqual([PEOPLE_REFUSALS.PEOPLE_AGE_NEEDED.message, true]);
+    const why = PEOPLE_REFUSALS.PEOPLE_CONSENT_NEEDED.message;
+    expect([said(page), document.activeElement?.textContent]).toEqual([[why], why]);
+    await elsewhere({ kind: "set_consent", consent });
+    server.onRead = passOn;
+    await backToTab();
+    expect([said(page), field(page, "displayName").value, canSave(page)]).toEqual([[READY], "Ada of the Cellar ", true]);
+    // Undoing them ends it, and so does saving.
+    await click(button(page, "Undo my changes"));
+    expect(said(page)).toEqual([]);
+  });
+
+  it("leaves a space that was just typed where it is when the page is read again", async () => {
+    const page = await open();
+    await type(page, "Ada Example ");
+    await backToTab();
+    expect(field(page, "displayName").value).toBe("Ada Example ");
   });
 
   it("says that its save was overtaken once another device has stored something else", async () => {
@@ -750,6 +732,33 @@ describe("a missing answer", () => {
     expect(vi.mocked(fetch).mock.calls.length).toBe(reads + 2);
   });
 
+  it("keeps the focus where the refusal was when its question is answered on another device", async () => {
+    const page = await open();
+    await server.world.outdate(server.account!, "consent");
+    await type(page, "Ada of the Cellar");
+    await send(page);
+    const line = document.activeElement;
+    expect([line?.textContent, reds(page)]).toEqual([PEOPLE_REFUSALS.PEOPLE_CONSENT_NEEDED.message, ["Agree to the terms"]]);
+    await elsewhere({ kind: "set_consent", consent });
+    await backToTab();
+    expect([document.activeElement === line, line?.textContent, reds(page)]).toEqual([true, READY, ["Save my profile"]]);
+  });
+
+  it("doesn't call changes unsaved while it doesn't know that, also after the answer", async () => {
+    const page = await open();
+    await type(page, "Ada of the Cellar");
+    server.onSend = offline;
+    await send(page);
+    const lost = said(page);
+    await server.world.outdate(server.account!, "consent");
+    server.onSend = passOn;
+    await send(page);
+    expect(said(page)).toEqual([`${PEOPLE_REFUSALS.PEOPLE_CONSENT_NEEDED.message} ${UNKNOWN}`]);
+    await elsewhere({ kind: "set_consent", consent });
+    await backToTab();
+    expect([lost.length, said(page)]).toEqual([1, lost]);
+  });
+
   it("takes the refusal away once its answer is given, and keeps the changes", async () => {
     const page = await open();
     await server.world.outdate(server.account!, "consent");
@@ -758,7 +767,7 @@ describe("a missing answer", () => {
     expect(alertOf(page)).toBe(PEOPLE_REFUSALS.PEOPLE_CONSENT_NEEDED.message);
     field(page, "agreed").checked = true;
     await send(page, "Read the new terms");
-    expect(said(page)).toEqual(["You agreed to the member terms."]);
+    expect(said(page)).toEqual(["You agreed to the member terms.", READY]);
     await send(page);
     expect(await stored()).toMatchObject({ profile: { displayName: "Ada of the Cellar" } });
     expect(said(page)).toEqual(["Saved."]);
@@ -794,200 +803,5 @@ describe("a missing answer", () => {
     await click(level(page, "only_me"));
     await send(page);
     expect(await stored()).toMatchObject({ profile: { audience: "only_me" }, consent: "outdated" });
-  });
-});
-
-describe("whose page it is", () => {
-  it("is hidden on a return to the tab until the same person is confirmed, with what they typed", async () => {
-    const page = await open();
-    await type(page, "Typed and not saved");
-    const answer = later();
-    server.onRead = async (reply) => { await answer.wait; return reply(); };
-    await backToTab();
-    expect(visible(page)).not.toContain("@ada");
-    await answer.release();
-    expect(visible(page)).toContain("@ada");
-    expect(field(page, "displayName").value).toBe("Typed and not saved");
-  });
-
-  it("hides also what it last said on a return to the tab", async () => {
-    const page = await open(() => server.world.outdate(server.account!, "age"));
-    field(page, "country").value = "FR";
-    field(page, "oldEnough").checked = true;
-    await send(page, "Confirm your age");
-    expect(said(page)).toContain("Your age is confirmed.");
-    server.onRead = offline;
-    await backToTab();
-    expect(visible(page)).not.toContain("Your age is confirmed.");
-  });
-
-  it("can drop what was typed while it can't be confirmed whose page it is", async () => {
-    const page = await open();
-    await type(page, "Typed and not saved");
-    server.onRead = offline;
-    await backToTab();
-    expect(visible(page)).not.toContain("@ada");
-    await click(button(page, "Clear what I typed"));
-    server.onRead = passOn;
-    await backToTab();
-    expect(field(page, "displayName").value).toBe("Ada Example");
-  });
-
-  it("keeps no sent words once the page is left, and shows none to the next person", async () => {
-    const page = await open();
-    await type(page, "Typed by Ada");
-    server.onSend = offline;
-    await send(page);
-    expect(JSON.stringify({ ...sessionStorage })).toContain("Typed by Ada");
-    await act(async () => { window.dispatchEvent(new Event("pagehide")); });
-    expect(sessionStorage).toHaveLength(0);
-    const answer = later();
-    server.onSend = async (reply) => { const made = await reply(); await answer.wait; return made; };
-    await send(page);
-    server.account = await member("bea", "Bea Example");
-    await sessionChanged();
-    await answer.release();
-    expect([field(page, "displayName").value, said(page)]).toEqual(["Bea Example", []]);
-    expect(visible(page)).not.toContain("Ada");
-  });
-
-  it("starts over for someone else, and saves nothing for them", async () => {
-    const page = await open();
-    const other = await member("bea", "Bea Example");
-    await type(page, "Typed by Ada");
-    server.account = other;
-    await send(page);
-    expect(alertOf(page)).toBe(PEOPLE_REFUSALS.ACCOUNT_CHANGED.message);
-    expect(visible(page)).toContain("@bea");
-    expect(visible(page)).not.toContain("@ada");
-    expect(field(page, "displayName").value).toBe("Bea Example");
-    expect(await stored()).toMatchObject({ profile: { profileVersion: 1 } });
-  });
-
-  it("clears also what was filled in for a missing answer", async () => {
-    const page = await open(() => server.world.outdate(server.account!, "age"));
-    await send(page, "Confirm your age");
-    field(page, "country").value = "ES";
-    field(page, "oldEnough").checked = true;
-    server.onRead = offline;
-    await backToTab();
-    await click(button(page, "Clear what I typed"));
-    server.onRead = passOn;
-    await backToTab();
-    expect([field(page, "country").value, field(page, "oldEnough").checked, field(page, "country").getAttribute("aria-invalid")]).toEqual(["", false, null]);
-  });
-
-  it("gives nothing that was typed for a profile to the one they joined with later", async () => {
-    const page = await open();
-    await type(page, "Typed for the first one");
-    const old = (await stored()).profile.memberId;
-    await elsewhere({ kind: "delete_account", currentPassword: "an invented password" });
-    await elsewhere({ kind: "join", handle: "ada_again", displayName: "Ada Again", age, consent });
-    await backToTab();
-    expect((await stored()).profile.memberId).not.toBe(old);
-    expect([field(page, "displayName").value, canSave(page), visible(page).includes("@ada_again")]).toEqual(["Ada Again", false, true]);
-    expect([said(page), document.activeElement?.textContent]).toEqual([[CLOSED], CLOSED]);
-    await type(page, "Ada Once More");
-    await send(page);
-    expect(said(page)).toEqual(["Saved."]);
-  });
-
-  it.each([["the profile", "Your profile"], ["a missing answer", "Confirm your age"]])("says why the page is gone when the profile was closed elsewhere: %s", async (_, form) => {
-    const page = await open(async () => { if (form !== "Your profile") await server.world.outdate(server.account!, "age"); });
-    await type(page, "Never saved");
-    field(page, form === "Your profile" ? "displayName" : "country").focus();
-    if (form !== "Your profile") { field(page, "country").value = "ES"; field(page, "oldEnough").checked = true; }
-    await elsewhere({ kind: "delete_account", currentPassword: "an invented password" });
-    await send(page, form);
-    expect(visible(page)).toContain("Join with this account to get a profile.");
-    expect([said(page), document.activeElement?.textContent]).toEqual([[CLOSED], CLOSED]);
-    // Whoever comes back to the tab doesn't read it.
-    await backToTab();
-    expect(said(page)).toEqual([]);
-  });
-
-  it("says nothing about a closed profile to someone else who has none", async () => {
-    const page = await open();
-    server.account = await server.world.addAccount();
-    await backToTab();
-    expect([visible(page).includes("Join with this account to get a profile."), said(page)]).toEqual([true, []]);
-    // Nor when they get one on another device.
-    await elsewhere({ kind: "join", handle: "bea", displayName: "Bea Example", age, consent });
-    await backToTab();
-    expect([visible(page).includes("@bea"), said(page)]).toEqual([true, []]);
-  });
-
-  const ENDED = "The sign-in ended before we knew if everything you sent was saved. Sign in again to see what is stored.";
-  it.each([["the profile", "Your profile"], ["a missing answer", "Confirm your age"]])("says that a change is open when the sign-in ends while it is saved: %s", async (_, form) => {
-    const page = await open(async () => { if (form !== "Your profile") await server.world.outdate(server.account!, "age"); });
-    if (form === "Your profile") await click(level(page, "everyone"));
-    else { field(page, "country").value = "ES"; field(page, "oldEnough").checked = true; }
-    server.onSend = async (reply) => { await reply(); server.account = null; throw new TypeError("offline"); };
-    await send(page, form);
-    expect([visible(page).includes("You're signed out"), said(page), document.activeElement?.textContent]).toEqual([true, [ENDED], ENDED]);
-    expect(visible(page)).not.toContain("Ada");
-    // Whoever signs in next starts without it.
-    Object.assign(server, { onSend: passOn, account: await member("bea", "Bea Example") });
-    await sessionChanged();
-    server.account = null;
-    await sessionChanged();
-    expect([visible(page).includes("You're signed out"), said(page)]).toEqual([true, []]);
-  });
-
-  it.each([["the profile", "Your profile"], ["a missing answer", "Confirm your age"]])("says it also when the reply is still on its way, and never after a refusal: %s", async (_, form) => {
-    const page = await open(async () => { if (form !== "Your profile") await server.world.outdate(server.account!, "age"); });
-    const answered = async () => {
-      if (form === "Your profile") await click(level(page, "everyone"));
-      else { field(page, "country").value = "ES"; field(page, "oldEnough").checked = true; }
-      await send(page, form);
-    };
-    const who = server.account;
-    server.onSend = async () => refusal("PEOPLE_TOO_MANY_ATTEMPTS");
-    await answered();
-    server.account = null;
-    await backToTab();
-    expect([visible(page).includes("You're signed out"), said(page)]).toEqual([true, []]);
-    server.account = who;
-    server.onSend = () => new Promise(() => {});
-    await backToTab();
-    await answered();
-    server.account = null;
-    await backToTab();
-    expect(said(page)).toEqual([ENDED]);
-  });
-
-  it.each([["the profile", "Your profile"], ["a missing answer", "Confirm your age"]])("knows what became of a change that was refused for someone else, when nobody is signed in by then: %s", async (_, form) => {
-    const page = await open(async () => { if (form !== "Your profile") await server.world.outdate(server.account!, "age"); });
-    if (form === "Your profile") await click(level(page, "everyone"));
-    else { field(page, "country").value = "ES"; field(page, "oldEnough").checked = true; }
-    server.onSend = async () => { server.account = null; return refusal("ACCOUNT_CHANGED"); };
-    await send(page, form);
-    expect([visible(page).includes("You're signed out"), said(page)]).toEqual([true, ["What was last sent from this page was not saved, because the account on this device changed."]]);
-  });
-
-  it.each([["the profile", "Your profile"], ["a missing answer", "Confirm your age"]])("doesn't forget a change without an answer when the next one is refused for someone else: %s", async (_, form) => {
-    const page = await open(async () => { if (form !== "Your profile") await server.world.outdate(server.account!, "age"); });
-    if (form === "Your profile") await click(level(page, "everyone"));
-    else { field(page, "country").value = "ES"; field(page, "oldEnough").checked = true; }
-    Object.assign(server, { onSend: losesAnswers, onRead: offline });
-    await send(page, form);
-    Object.assign(server, { onSend: async () => { server.account = null; return refusal("ACCOUNT_CHANGED"); }, onRead: passOn });
-    await send(page, form);
-    expect([visible(page).includes("You're signed out"), said(page)]).toEqual([true, [ENDED]]);
-  });
-
-  it("asks a signed-out person to sign in and to come back here", async () => {
-    const page = await open();
-    server.account = null;
-    await sessionChanged();
-    expect(page.querySelector("a")!.getAttribute("href")).toBe("/login?next=%2Fpilot%2Fpeople%2Fme");
-    expect(visible(page)).not.toContain("@ada");
-    expect(said(page)).toEqual([]);
-  });
-
-  it("sends someone who has not joined to the join page", async () => {
-    server.account = await server.world.addAccount({ restaurant: true });
-    const page = await mount(<MyProfilePage />);
-    expect(page.querySelector("a")!.getAttribute("href")).toBe("/pilot/people/join");
   });
 });
