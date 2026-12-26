@@ -1,26 +1,35 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 
+import { PressButton } from "@/components/terroir-ui/press-button";
 import { SECTION_ROW_SURFACE, SectionRow } from "@/components/terroir-ui/section-row";
 import type { LearnRead } from "@/domains/pilot/learn/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 
 import type { LearnProblem } from "../learn-api";
 import { ByLine, goOnHere, LearnProblemCard, lessonHref, Own, ShowMore, useGoOn } from "../learn-parts";
-import { dayOf } from "../learn-words";
+import { dayOf, nameOf } from "../learn-words";
 import styles from "../learn.module.css";
 import { useLearnRead } from "../use-learn-read";
+import { LessonForm, type Published } from "./lesson-form";
 import { HELD, heldLines, RemoveLesson, type RemovalStep } from "./write-parts";
 
 type Row = LearnRead<"authoring">["rows"][number];
-
-/** The lessons this person may change or take away. Everybody else sees nothing. `above`: what the page already says is wrong. */
-export function WriteLessons({ above }: { above: LearnProblem["code"] | null }) {
+/**
+ * For people who may write lessons, or may take one away. Everybody else sees nothing. `here` is who the page knows is here now,
+ * because a refusal names nobody. `plain` leaves the one red button to another part of the page.
+ * `above`: what the page already says is wrong.
+ */
+export function WriteLessons({ here, plain, above }: { here: string | null; plain: boolean; above: LearnProblem["code"] | null }) {
   const list = useLearnRead({ view: "authoring" }, { panel: true });
-  const { body, accountId, confirmed, problem, ask, amend } = list;
+  const { body, confirmed, problem, ask, amend } = list;
+  const router = useRouter();
   const [open, setOpen] = useState(false);
+  /** Whose form is open. It stays when they may not write any more, also when their account was turned off. */
+  const [writer, setWriter] = useState<string | null>(null);
   const line = useRef<HTMLParagraphElement>(null);
   const [news, setNews] = useState("");
   /** The lesson whose removal got no clear answer. It can also leave the list because this person may not change it any more. */
@@ -29,25 +38,57 @@ export function WriteLessons({ above }: { above: LearnProblem["code"] | null }) 
   useEffect(() => { if (said) goOnHere(line.current, { far: true }); }, [said]);
   const rows = useGoOn<HTMLUListElement>(list.goOn);
   const id = useId();
-  if (body === null || accountId === null) return null;
-  const { rows: lessons } = body;
-  // After the last lesson is gone, the words that say so still need a place.
-  if (lessons.length === 0 && said === "") return null;
 
+  const card = problem?.task === "all" && problem.code !== above ? <LearnProblemCard plain={plain} problem={problem} onRetry={() => ask("all")} /> : null;
+  const accountId = list.accountId ?? writer;
+  // Someone who doesn't write need not know that this couldn't be read.
+  if (accountId === null) return null;
+  const { authors, rows: lessons } = body ?? { authors: [], rows: [] };
+  const mayWrite = authors.length > 0, shown = body === null ? here === accountId : confirmed;
+  // After the last lesson is gone, the words that say so still need a place.
+  if (!mayWrite && writer === null && lessons.length === 0 && said === "") return null;
+
+  function write() {
+    setNews("");
+    setDoubted(null);
+    setWriter(accountId);
+  }
+  function published({ lessonId }: Published) {
+    // The form goes at once. Until the lesson is open, a second press would publish a second one.
+    setWriter(null);
+    setNews("Your lesson is published.");
+    router.push(lessonHref(lessonId));
+  }
+  function closed(words: string) {
+    setWriter(null);
+    setNews(words);
+  }
   function removal(about: string, step: RemovalStep) {
     setDoubted(step === "unsure" ? about : null);
     setNews(step === "removed" ? "The lesson is removed." : "");
     if (step === "removed") amend((old) => ({ ...old, rows: old.rows.filter(({ lessonId }) => lessonId !== about) }));
   }
 
+  // The form stands alone, because a section that can be folded would hide what came of sending it.
+  if (writer !== null) {
+    return (
+      <>
+        {card}
+        <LessonForm accountId={writer} authors={authors} right={body === null ? "not_now" : mayWrite ? "yes" : "no"} shown={shown} failed={problem !== null} className={`${SECTION_ROW_SURFACE} p-md`}
+          plain={plain} onPublished={published} onClose={closed} />
+      </>
+    );
+  }
   return (
     <>
-      {problem?.task === "all" && problem.code !== above ? <LearnProblemCard problem={problem} onRetry={() => ask("all")} /> : null}
-      <Own shown={confirmed} failed={problem !== null} held={heldLines(doubted && HELD.removed)} className={SECTION_ROW_SURFACE}>
-        <SectionRow label="Your lessons" hint="Lessons you can remove." expanded={open} controls={id} onClick={() => setOpen(!open)} />
+      {card}
+      <Own shown={shown} failed={problem !== null} held={heldLines(doubted && HELD.removed)} className={SECTION_ROW_SURFACE}>
+        <SectionRow label="Your lessons" hint={mayWrite ? `You write for ${new Intl.ListFormat("en").format(authors.map(nameOf))}.` : "Lessons you can remove."}
+          expanded={open} controls={id} onClick={() => setOpen(!open)} />
         <div id={id} hidden={!open} className="px-md pb-md">
           <div className="grid gap-md border-t border-rule pt-md">
             <p ref={line} role="status" tabIndex={-1} className="text-control text-ink-soft outline-none empty:hidden">{said}</p>
+            {mayWrite ? <PressButton tone={plain ? "secondary" : "primary"} className="justify-self-start" onClick={write}>Write a lesson</PressButton> : null}
             {lessons.length > 0 ? (
               <ul ref={rows}>
                 {lessons.map((row) => <Mine key={row.lessonId} row={row} accountId={accountId} onStep={(step) => removal(row.lessonId, step)} />)}

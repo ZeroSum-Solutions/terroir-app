@@ -9,16 +9,24 @@ import { recheckAccount, sessionCount } from "@/lib/pilot/page-account";
 import { sendLearn, type LearnProblem } from "./learn-api";
 
 export type Sent = Awaited<ReturnType<typeof sendLearn>>;
+/** Something sent that may have been carried out, and the key it went under. */
+type Unsure = { text: string; key: string };
 
 /** Without a clear answer, or after a sign-in that ended, it may have been saved: the route asks who is here once more after the work. */
 export const mayBeSaved = (sent: Sent) => !sent.ok && (sent.code === "unknown" || sent.code === "SETUP_AUTH_REQUIRED");
+/** Refused before the server looks a key up, by the order of checks in the port. That says nothing about an earlier send under the same key. */
+const BEFORE_THE_KEY: readonly LearnProblem["code"][] = ["unknown", "refused", "not_ready", "age_needed", "SETUP_AUTH_REQUIRED", "SETUP_ACTOR_DISABLED", ACCOUNT_CHANGED, "PEOPLE_NOT_JOINED", "LEARN_REQUEST_INVALID"];
+
 /**
- * Sends one command at a time for the account on screen; there is none before the first read. Each press gets a new key: the port
- * answers `unchanged` when it is already so, and an old key would bring back an old answer after it was changed on another device.
+ * Sends one command at a time for the account on screen; there is none before the first read. For a form (`repeats`)
+ * the same text goes out under the same key again until there is a clear answer, so it is carried out once. The others get a new key
+ * for each press: the port answers `unchanged` when it is already so, and an old key would bring back an old answer after it was
+ * changed on another device.
  */
-export function useLearnCommand(accountId: string | null) {
+export function useLearnCommand(accountId: string | null, { repeats = false } = {}) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<LearnProblem & { pressed: true } | null>(null);
+  const [unsure, setUnsure] = useState<Unsure[]>([]);
   const sending = useRef(false);
 
   /** Answers null when it was not sent, and when the answer was for the person before. */
@@ -28,11 +36,16 @@ export function useLearnCommand(accountId: string | null) {
     sending.current = true;
     setBusy(true);
     setProblem(null);
+    const text = JSON.stringify(command);
+    const again = repeats ? unsure.find((one) => one.text === text) : undefined;
+    const now = again ?? { text, key: crypto.randomUUID() };
+    if (!again) setUnsure([...unsure, now]);
     const started = sessionCount();
-    const sent = await sendLearn({ version: 1, accountId, operationKey: crypto.randomUUID(), command });
+    const sent = await sendLearn({ version: 1, accountId, operationKey: now.key, command });
     sending.current = false;
     setBusy(false);
     if (started !== sessionCount()) return null;
+    if (sent.ok || (again ? !BEFORE_THE_KEY.includes(sent.code) : !mayBeSaved(sent))) setUnsure(unsure.filter((one) => one !== again));
     if (sent.ok) return sent;
     setProblem({ ...sent, pressed: true });
     // After a sign-in that ended the page stays as it is, with the way to sign in beside what was pressed.
@@ -40,5 +53,5 @@ export function useLearnCommand(accountId: string | null) {
     return sent;
   }
 
-  return { send, busy, problem };
+  return { send, busy, problem, /** For when the person has dealt with the problem. */ reset: () => setProblem(null) };
 }

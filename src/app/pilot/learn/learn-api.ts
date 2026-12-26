@@ -19,6 +19,10 @@ const NOT_READ: LearnProblem = { ok: false, code: "unknown", words: "We couldn�
 const UNKNOWN: LearnProblem = {
   ok: false, code: "unknown", words: "We didn’t get a clear answer, so we don’t know if this was saved. Check the connection and send it again. Nothing is saved twice.",
 };
+/** For a new lesson, which can come out twice. */
+const UNKNOWN_NEW: LearnProblem = {
+  ok: false, code: "unknown", words: "We didn’t get a clear answer, so we don’t know if this was published. Check the connection and send it again as it is. If you change it first, it may be published twice.",
+};
 const REFUSED: LearnProblem = { ok: false, code: "refused", words: "Terroir didn’t accept this, so nothing was saved. Reload the page and try again." };
 const NOTHING_SAVED = " Nothing was saved.";
 /** A read saves nothing, so the route answers these in other words than the port's. */
@@ -58,14 +62,15 @@ export async function readLearn<Q extends LearnQuery>(query: Q, signal: AbortSig
 
 /** Never throws. An answer that doesn't prove the request was carried out counts as unknown. */
 export async function sendLearn(request: LearnRequest): Promise<{ ok: true; result: LearnResult } | LearnProblem> {
+  const unclear = request.command.kind === "publish" ? UNKNOWN_NEW : UNKNOWN;
   try {
     const response = await fetch(LEARN_API, {
       method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(request), signal: AbortSignal.timeout(SEND_LIMIT_MS),
     });
-    if (!response.ok) return await problemOf(response, [408, 429].includes(response.status) || response.status >= 500 ? UNKNOWN : REFUSED, false);
+    if (!response.ok) return await problemOf(response, [408, 429].includes(response.status) || response.status >= 500 ? unclear : REFUSED, false);
     const result = learnResultSchema.safeParse(await response.json());
-    return result.success && matchesLearnResult(request, result.data) ? { ok: true, result: result.data } : UNKNOWN;
+    return result.success && matchesLearnResult(request, result.data) ? { ok: true, result: result.data } : unclear;
   } catch {
-    return UNKNOWN;
+    return unclear;
   }
 }

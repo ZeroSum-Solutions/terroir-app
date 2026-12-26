@@ -1,0 +1,120 @@
+"use client";
+
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
+
+import { PressButton } from "@/components/terroir-ui/press-button";
+import { LESSON_LIMITS, type LearnCommand, type LearnResult, type LessonAuthor } from "@/domains/pilot/learn/port";
+
+import { useLeaveGuardWithWords } from "../../setup/setup-api";
+import { LearnProblemCard, Own } from "../learn-parts";
+import styles from "../learn.module.css";
+import { useLearnCommand } from "../use-learn-command";
+import { Part, Parts } from "./form-parts";
+import { contentOf, EMPTY_DRAFT, problemsOf, type Draft, type Section, type Source } from "./lesson-draft";
+import { AskFirst, Field, HELD, heldLines } from "./write-parts";
+
+export type Published = Extract<LearnResult, { kind: "publish" }>;
+/** `no`: the server said that they may not write any more. `not_now`: it said something else that is in the way, or nothing yet. */
+export type Right = "yes" | "no" | "not_now";
+const pageOf = (author: LessonAuthor | undefined) => (author?.kind === "producer" ? author.pageId : null);
+const NOT_OUT = "What you typed is not published. Publish it, copy it or throw it away, then leave.";
+/**
+ * Writes a new lesson. `authors` is whom this person may write for now: it goes out for the first of them. And `right` whether they still may: an open form stays when
+ * they no longer do, so that nothing they typed is lost. `onClose` gets what became of it. `plain` leaves the one red button to
+ * another part of the page. `shown`, `failed` and `className` are for `Own`.
+ */
+export function LessonForm({ accountId, authors, right, shown, failed, className, plain, onPublished, onClose }: {
+  accountId: string; authors: LessonAuthor[]; right: Right; shown: boolean; failed: boolean; className: string; plain: boolean; onPublished: (result: Published) => void; onClose: (words: string) => void;
+}) {
+  const id = useId();
+  /** `writeFor` is a producer page, null for Terroir. */
+  const [{ draft, writeFor }, setNow] = useState({ writeFor: pageOf(authors[0]), draft: EMPTY_DRAFT });
+  /** `refused`: the line beside the button, for the last press alone. */
+  const [{ tried, refused }, setTried] = useState({ tried: false, refused: false });
+  const form = useRef<HTMLFormElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const { send, busy, problem, reset } = useLearnCommand(accountId, { repeats: true });
+  const command: LearnCommand = { kind: "publish", author: writeFor === null ? { kind: "terroir" } : { kind: "producer", pageId: writeFor }, content: contentOf(draft) };
+  const typed = JSON.stringify(draft) !== JSON.stringify(EMPTY_DRAFT);
+  const problems = tried ? problemsOf(draft) : new Map<string, string>();
+  const held = useLeaveGuardWithWords(busy || typed, busy ? "This lesson is still being sent. Wait for the answer, then leave." : NOT_OUT);
+
+  useEffect(() => { title.current?.focus({ preventScroll: true }); title.current?.scrollIntoView?.({ block: "nearest" }); }, []);
+  function change(part: Partial<Draft>) {
+    // It was about other words.
+    if (problem) reset();
+    setNow((old) => ({ ...old, draft: { ...old.draft, ...part } }));
+  }
+  const section = (key: number, part: Partial<Section>) => change({ sections: draft.sections.map((one) => (one.key === key ? { ...one, ...part } : one)) });
+  const source = (key: number, part: Partial<Source>) => change({ sources: draft.sources.map((one) => (one.key === key ? { ...one, ...part } : one)) });
+
+  function close() {
+    onClose(typed ? "What you typed is thrown away." : "The form is closed.");
+  }
+
+  function published(result: LearnResult) {
+    // The person may have left this page meanwhile.
+    if (form.current !== null && result.kind === "publish") onPublished(result);
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (right !== "yes") return;
+    const wrong = [...problemsOf(draft).keys()][0];
+    if (wrong) {
+      // Drawn first, so the field already names its problem when it takes the focus. The focus says nothing to someone who is in that
+      // field already, so the line by the button does. It goes first, because the same words twice are read out once.
+      flushSync(() => { reset(); setTried({ tried: true, refused: false }); });
+      flushSync(() => setTried({ tried: true, refused: true }));
+      (form.current?.elements.namedItem(wrong) as HTMLElement | null)?.focus();
+      return;
+    }
+    setTried({ tried: true, refused: false });
+    const sent = await send(command);
+    if (sent?.ok) published(sent.result);
+  }
+
+  const field = (name: string) => ({ name, problem: problems.get(name), disabled: busy });
+  return (
+    <Own shown={shown} failed={failed} className={className} held={heldLines(HELD.form)}>
+      <form ref={form} onSubmit={(event) => void submit(event)} noValidate aria-labelledby={id} className="grid gap-lg">
+        <div>
+          <h2 id={id} ref={title} tabIndex={-1} className="font-serif text-heading-sm font-bold outline-none">Write a lesson</h2>
+          <p className="mt-xs text-control text-ink-soft">Everyone can read it once you publish it.</p>
+        </div>
+        <Field {...field("title")} label="Title" value={draft.title} onType={(value) => change({ title: value })} />
+        <Field {...field("summary")} label="What it is about, in one line" value={draft.summary} onType={(value) => change({ summary: value })} />
+
+        <Parts title="The lesson">
+          {draft.sections.map(({ key, heading, text: words }, index) => (
+            <Part key={key} kind="part" number={index + 1}>
+              <Field {...field(`heading-${key}`)} label="Heading" value={heading} onType={(value) => section(key, { heading: value })} />
+              <Field {...field(`text-${key}`)} label="Text" hint={`Plain text, up to ${LESSON_LIMITS.text} characters.`} rows={7} value={words} onType={(value) => section(key, { text: value })} />
+            </Part>
+          ))}
+        </Parts>
+
+        <Parts title="Sources" hint="Where the facts come from. A lesson needs at least one.">
+          {draft.sources.map(({ key, title: name, by, url }, index) => (
+            <Part key={key} kind="source" number={index + 1}>
+              <Field {...field(`source-${key}`)} label="Title" value={name} onType={(value) => source(key, { title: value })} />
+              <Field {...field(`by-${key}`)} label="Who wrote or published it" value={by} onType={(value) => source(key, { by: value })} />
+              <Field {...field(`url-${key}`)} label="Address, if it is online" type="url" value={url} onType={(value) => source(key, { url: value })} />
+            </Part>
+          ))}
+        </Parts>
+
+        {right !== "yes" ? <p role="alert" className={`${styles.problem} text-control`}>{right === "no" ? `You can’t write lessons any more.${typed ? " Copy what you want to keep." : ""}` : "You can’t publish this right now."}</p>
+          : problem ? <LearnProblemCard problem={problem} /> : null}
+        {refused && problems.size > 0 ? <p role="alert" className={`${styles.problem} text-control`}>This was not sent. Check the fields marked above.</p> : null}
+        {held}
+        <div className="flex flex-wrap items-start gap-sm">
+          {right !== "yes" ? null : <PressButton type="submit" tone={plain ? "secondary" : "primary"} busy={busy}>Publish</PressButton>}
+          {typed ? <AskFirst label="Throw away" question="Throw away what you typed here? You can’t undo this." yes="Throw it away" no="Keep it" busy={busy} onYes={close} />
+            : <PressButton disabled={busy} onClick={close}>Close</PressButton>}
+        </div>
+      </form>
+    </Own>
+  );
+}

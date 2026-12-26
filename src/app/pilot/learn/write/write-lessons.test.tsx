@@ -95,6 +95,7 @@ describe("your lessons", () => {
     server.lost = ["lessons", "authoring"];
     await comeBack();
     expect(readable(page)).toContain("We don’t know yet if the lesson was removed.");
+    expect(readable(page)).not.toContain("What you typed");
     server.lost = [];
     await comeBack();
     await press(page, "Remove for good");

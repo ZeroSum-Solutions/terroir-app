@@ -36,7 +36,7 @@ function Lists() {
 
   return (
     <div className="grid gap-lg">
-      {member ? <WriteLessons above={above} /> : null}
+      {member ? <WriteLessons here={confirmed ? accountId : null} plain={problem !== null} above={above} /> : null}
       {body === null && task !== null ? <p role="status" className="text-control text-ink-soft">Loading lessons…</p> : null}
       {problem?.task === "all" ? <LearnProblemCard problem={problem} onRetry={() => ask("all")} /> : null}
       {body ? (

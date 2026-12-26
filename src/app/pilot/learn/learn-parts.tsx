@@ -88,7 +88,8 @@ export function LearnProblemCard({ problem, plain = false, onRetry }: { problem:
 /**
  * What is one reader's own. Nobody can read or use it while the server is asked again who is here. It keeps its place for that
  * moment, and leaves no hole once the asking `failed`. Then the focus goes to a line that waits for it, or back to where it was,
- * unless the person has moved it since. `held` stands in for it when it is gone that way: what is not known yet still says so.
+ * unless the person has moved it since. `held` stands in for it when it is gone that way: what someone typed is not lost, and what
+ * is not known yet still says so.
  */
 export function Own({ shown, failed = false, held, className = "", children }: { shown: boolean; failed?: boolean; held?: ReactNode; className?: string; children: ReactNode }) {
   const part = useRef<HTMLDivElement>(null);

@@ -112,6 +112,17 @@ export function readable(page: Element): string | null {
   return copy.textContent;
 }
 export const links = (page: Element) => [...page.querySelectorAll("a")].map((link) => link.getAttribute("href"));
+/** The fields with this label, in the order of the page. */
+export const fields = (page: Element, label: string) => [...page.querySelectorAll("label")].filter((one) => one.textContent === label)
+  .map((one) => page.querySelector<HTMLInputElement>(`[id="${one.htmlFor}"]`)!);
+export async function type(page: Element, label: string, text: string, which = 0) {
+  const field = fields(page, label)[which];
+  const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(field, text);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
 /** A return to the tab, which asks again who is here. */
 export async function comeBack() {
   await act(async () => requestPilotVisibilityCheck());
