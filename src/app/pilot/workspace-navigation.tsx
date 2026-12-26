@@ -11,7 +11,7 @@ import { guarded } from "@/lib/pilot/guarded-link";
 import { installPilotSessionBridge, isPilotVisibilityCheck, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { readFetch } from "@/lib/pilot/read-fetch";
 import { useRetryOnReconnect } from "./shell/connection-notice";
-import { AskTerroirButton, GlobalAskDrawer, firstPath, isAskAvailable, isCurrent, manageEntries, publicEntries, sectionsAt, shownWorkspace, TabSections, workEntries, type NavigationEntry } from "./shell";
+import { AskTerroirButton, GlobalAskDrawer, firstPath, isAskAvailable, isCurrent, manageEntries, publicEntries, sectionsAt, shownWorkspace, TabSections, workEntries, type ConsumerTab, type NavigationEntry } from "./shell";
 import { AccountMenu, useMenuSignOut } from "./shell/account-menu";
 import { useSettingsMenu } from "./shell/settings-menu";
 import { useWideLayout } from "./shell/use-wide-layout";
@@ -36,6 +36,7 @@ export function WorkspaceNavigation() {
   const wide = useWideLayout();
   const [state, setState] = useState<NavigationState>({ kind: "loading" });
   const [sessionRevision, setSessionRevision] = useState(0);
+  const [held, setHeld] = useState<ConsumerTab | null>(null);
   const attempted = useRef<string | null>(null);
   const settings = useSettingsMenu(`${sessionRevision}:${pathname}?${params.toString()}`);
   const signOut = useMenuSignOut(pathname, state.kind === "signed-out");
@@ -44,7 +45,7 @@ export function WorkspaceNavigation() {
     const disposeBridge = installPilotSessionBridge();
     const changed = (event: Event) => {
       // Someone else may be signed in now, so the home page may be left again.
-      if (!isPilotVisibilityCheck(event)) attempted.current = null;
+      if (!isPilotVisibilityCheck(event)) { attempted.current = null; setHeld(null); }
       // Signed out stays shown while a return to the tab asks again: there is no one to hide, and no one to sign out.
       setState((previous) => previous.kind === "signed-out" && isPilotVisibilityCheck(event) ? previous : { kind: "loading" }); setSessionRevision((value) => value + 1);
     };
@@ -91,6 +92,9 @@ export function WorkspaceNavigation() {
   const visiting = state.kind === "signed-out" || (ready && contexts.length === 0);
   const tabs = current ? workEntries(current) : visiting ? publicEntries() : [];
   const openTab = sectionsAt(pathname, current);
+  // The row keeps its room while access is checked again, so the page does not jump each time the person comes back.
+  if (ready && held?.label !== openTab?.label) setHeld(openTab);
+  const row = openTab ?? (state.kind === "loading" && held && isCurrent(held, pathname) ? held : null);
   const askAvailable = ready && isAskAvailable(pathname, contexts);
   const manage = current ? manageEntries(current) : [];
   const ask = askAvailable ? <AskTerroirButton className="shell-ask focus-ring" /> : null;
@@ -116,7 +120,7 @@ export function WorkspaceNavigation() {
           </nav> : contexts.length > 0 ? <nav aria-label="Choose a workspace" className="shell-chooser">
             {contexts.map((context) => { const href = workspaceHref(firstPath(context), context); return <Link key={workspaceKey(context)} href={href} onClick={guarded(href)} className="focus-ring">{context.kind === "business" ? `${context.venueName} · ${context.tenantName}` : `${context.tenantName} · Personal`}</Link>; })}
           </nav> : state.kind === "unavailable" ? <div className="shell-chooser"><p>Workspace navigation is unavailable.</p><button type="button" className="focus-ring" onClick={() => setSessionRevision((value) => value + 1)}>Try again</button></div> : null}
-          {openTab ? <TabSections tab={openTab} pathname={pathname} /> : null}
+          {row ? <TabSections tab={row} pathname={pathname} held={!openTab} /> : null}
           {wide ? ask : null}
           {/* Outside the menu, which may have closed by the time the answer comes. */}
           {signOut.problem ? <p role="alert" className="shell-notice">{signOut.problem}</p> : null}
