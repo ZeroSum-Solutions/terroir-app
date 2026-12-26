@@ -6,6 +6,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 
 import { CARD } from "../setup/setup-api";
 import { focusIsFree } from "./free-focus";
+import { mayPass } from "./safety-api";
 import styles from "./safety.module.css";
 import { Moved } from "./settled-press";
 import { rowKey, type SafetyPages } from "./use-safety-pages";
@@ -59,7 +60,7 @@ export function SafetyList<Row extends Parameters<typeof rowKey>[0]>({ title, ab
       {problem ? (
         <div className="mt-sm grid justify-items-start gap-sm">
           <p role="alert" className={`${styles.problem} text-control`}>{problem.words}</p>
-          {problem.code !== "unknown" ? null : (
+          {!mayPass(problem.code) ? null : (
             <PressButton
               ref={retry}
               onClick={() => {

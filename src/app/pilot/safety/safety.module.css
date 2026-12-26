@@ -27,6 +27,8 @@
 .reasons .problem { margin: 8px 0; }
 /* What a person wrote, with their own line breaks. Each line runs in the direction of its own script. */
 .written { white-space: pre-line; overflow-wrap: anywhere; unicode-bidi: plaintext; }
+/* One of a few pages, side by side. Its colours can't say which one is open when the person's own colours replace them. */
+@media (forced-colors: active) { .choice[aria-current="page"]:not(:focus-visible) { outline: 2px solid CanvasText; outline-offset: -3px; } }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 @media (min-width: 640px) {

@@ -64,7 +64,7 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
     <Moved value={moved}>
       <div className="grid gap-lg" onClickCapture={settledPress}>
         {failed}
-        {standing.moderator ? <Link href={DESK} className="inline-flex min-h-11 items-center justify-self-start text-control font-semibold underline focus-ring">Open the moderation desk</Link> : null}
+        {standing.moderator && !standing.suspension ? <Link href={DESK} className="inline-flex min-h-11 items-center justify-self-start text-control font-semibold underline focus-ring">Open the moderation desk</Link> : null}
         {standing.suspension ? (
           <section className="rounded-card border border-risk-ink bg-risk-wash p-md text-control text-risk-ink">
             <h2 className="font-semibold">{suspensionWords(standing.suspension)}</h2>

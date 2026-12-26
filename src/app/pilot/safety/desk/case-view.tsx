@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
@@ -10,18 +10,19 @@ import { photoSource } from "../../media/photo";
 import { CARD } from "../../setup/setup-api";
 import { focusIsFree } from "../free-focus";
 import { SafetyList } from "../safety-list";
-import { because, when } from "../safety-words";
+import { because, capital, when } from "../safety-words";
 import styles from "../safety.module.css";
-import { Failed, Refused } from "../signed-in-only";
+import { Moved, usePressGuard } from "../settled-press";
+import { Failed, NotRead } from "../signed-in-only";
 import { useSafetyPages } from "../use-safety-pages";
-import { caseTitle, DESK, rulingWords, runningWords, STATE } from "./desk-words";
+import { caseTitle, deskUrl, howLong, rulingWords, runningWords, STATE, type DeskState } from "./desk-words";
 
 type Case = SafetyRead<"case">;
 /** As many versions as the port sends. */
 const MOST_COPIES = 20;
 
 /** One case: what was reported, why, and what was decided so far. It never says who reported it. */
-export function CaseView({ item, accountId, check }: { item: ReportedItem; accountId: string; check: number }) {
+export function CaseView({ item, from, accountId, check }: { item: ReportedItem; /** The list it was opened from. */ from: DeskState; accountId: string; check: number }) {
   const list = useSafetyPages({ view: "case", item }, accountId, check);
   const found = list.value;
   const top = useRef<HTMLDivElement>(null);
@@ -29,50 +30,66 @@ export function CaseView({ item, accountId, check }: { item: ReportedItem; accou
   const loaded = found !== null;
   // The person may have gone to the link while the case was loading.
   useEffect(() => { if (loaded && (focusIsFree() || document.activeElement === top.current)) heading.current?.focus(); }, [loaded]);
-  function retry() {
+  function readAgain() {
     // The button that was pressed goes.
-    top.current?.focus();
+    (heading.current ?? top.current)?.focus();
     void list.read("all");
   }
+  const { moved, settledPress } = usePressGuard();
+  // Opening a case, and each case that is not the one before, brings something else under the finger.
+  const drawn = JSON.stringify(found);
+  useLayoutEffect(() => { moved(); }, [moved, drawn, list.problem, check]);
 
   // The first in both, so that the link stays the same one when the case comes.
-  const back = <Link href={DESK} className="inline-flex min-h-11 items-center text-control font-semibold underline focus-ring">All cases</Link>;
+  const back = <Link href={deskUrl(from)} className="inline-flex min-h-11 items-center text-control font-semibold underline focus-ring">All cases</Link>;
   if (found === null) {
     return (
-      <div className="grid gap-md">
-        <div ref={top} tabIndex={-1} className="focus-ring">
-          {back}
-          <div className="mt-md grid justify-items-start">
-            {list.problem === null ? <p role="status" className="text-control text-ink-soft">Loading…</p>
-              : list.problem.code === "unknown" ? <Failed words={list.problem.words} onRetry={retry} />
-                : <Refused words={list.problem.words} />}
+      <Moved value={moved}>
+        <div className="grid gap-md" onClickCapture={settledPress}>
+          <div ref={top} tabIndex={-1} className="focus-ring">
+            {back}
+            <div className="mt-md grid justify-items-start">
+              {list.problem === null ? <p role="status" className="text-control text-ink-soft">Loading…</p> : <NotRead problem={list.problem} onRetry={readAgain} />}
+            </div>
           </div>
         </div>
-      </div>
+      </Moved>
     );
   }
+  // Said at the top, because it is about all of the case and not only its reports.
+  const old = list.problem?.task === "all" ? list.problem : null;
   return (
-    <div className="grid gap-md">
-      <div ref={top} tabIndex={-1} className="focus-ring">
-        {back}
-        <h2 ref={heading} tabIndex={-1} className="mt-xs font-serif text-heading-sm wrap-anywhere focus-ring">{caseTitle(found)}</h2>
-        <p className="text-control text-ink-soft">{found.about ? `@${found.about.handle}. ` : ""}{STATE[found.itemState]}</p>
+    <Moved value={moved}>
+      <div className="grid gap-md" onClickCapture={settledPress}>
+        <div ref={top} tabIndex={-1} className="focus-ring">
+          {back}
+          <h2 ref={heading} tabIndex={-1} className="mt-xs font-serif text-heading-sm wrap-anywhere focus-ring">{caseTitle(found)}</h2>
+          <p className="text-control text-ink-soft">{found.about ? `@${found.about.handle}. ` : ""}{STATE[found.itemState]}</p>
+          {old ? <div className="mt-sm"><Failed words={`This case may be out of date. ${old.words}`} onRetry={readAgain} /></div> : null}
+        </div>
+        {found.suspensions.length > 0 ? <Suspended running={found.suspensions} /> : null}
+        <Copies copies={found.copies} />
+        <SafetyList title="Reports" empty="There are none." older="Show later reports" list={old ? { ...list, problem: null } : list}>
+          {(row) => (
+            <>
+              <p className="font-medium">{REASONS[row.reason]}</p>
+              {row.note === null ? null : <p className={`${styles.written} mt-xs`}>“{row.note}”</p>}
+              <p className="text-ink-soft">Reported {when(row.at)}. {row.open ? "Open" : "Closed"}</p>
+            </>
+          )}
+        </SafetyList>
+        <Decisions decisions={found.decisions} />
       </div>
-      {found.suspensions.map((running) => (
-        <p key={running.at} className="rounded-card border border-risk-ink bg-risk-wash p-md text-control text-risk-ink">{runningWords(running)} {because(running.rule)}</p>
-      ))}
-      <Copies copies={found.copies} />
-      <SafetyList title="Reports" empty="There are none." older="Show later reports" list={list}>
-        {(row) => (
-          <>
-            <p className="font-medium">{REASONS[row.reason]}</p>
-            {row.note === null ? null : <p className={`${styles.written} mt-xs`}>“{row.note}”</p>}
-            <p className="text-ink-soft">Reported {when(row.at)}. {row.open ? "Open" : "Closed"}</p>
-          </>
-        )}
-      </SafetyList>
-      <Decisions decisions={found.decisions} />
-    </div>
+    </Moved>
+  );
+}
+
+function Suspended({ running }: { running: Case["suspensions"] }) {
+  return (
+    <section className="rounded-card border border-risk-ink bg-risk-wash p-md text-control text-risk-ink">
+      <p>{runningWords(running)}{running.length === 1 ? ` ${because(running[0].rule)}` : ""}</p>
+      {running.length === 1 ? null : <ul className="mt-xs">{running.map(({ at, rule, until }) => <li key={at}>{capital(howLong(until))}. {because(rule)}</li>)}</ul>}
+    </section>
   );
 }
 

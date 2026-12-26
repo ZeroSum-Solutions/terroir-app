@@ -5,7 +5,8 @@ import { SAFETY_REFUSALS, type Decision, type ReportedItem } from "@/domains/pil
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, click, mount } from "@/test/render";
 
-import { alertText, ana, bo, button, member, post, pretendSafety, run, settle, uuid } from "../safety-test-helpers";
+import { alertText, ana, bo, button, member, post, pretendSafety, run, settle, tap, uuid } from "../safety-test-helpers";
+import { when } from "../safety-words";
 import { Desk } from "./desk";
 
 let address = "";
@@ -52,6 +53,14 @@ const rows = () => [...document.querySelectorAll("li")].map((row) => (row.textCo
 const comeBack = async () => { await act(async () => requestPilotVisibilityCheck()); await settle(); };
 /** As a press does in a browser: the button has the focus first, and it goes with the button. */
 const pressAndWait = async (label: string) => { button(label).focus(); await click(button(label)); await settle(); };
+/** Whether a tap gets as far as this. */
+async function reaches(what: Element) {
+  const reached = vi.fn((event: Event) => event.preventDefault());
+  what.addEventListener("click", reached);
+  await tap(what);
+  what.removeEventListener("click", reached);
+  return reached.mock.calls.length === 1;
+}
 /** Opens or closes the photos, as a browser does and the test page does not. */
 const unfold = (open: boolean) => act(async () => {
   const photos = document.querySelector("details")!;
@@ -71,10 +80,11 @@ describe("the list of cases", () => {
     server.safety.put({ ...club, writer: member(ana), text: "Our club" });
     await run(server.safety, bo, report(), report(club));
     await open();
-    expect(rows()).toEqual([expect.stringMatching(/^Post by ana_testHate\.1 open report, the first today, /), expect.stringMatching(/^ClubHate\./)]);
+    expect(rows()).toEqual([expect.stringMatching(/^Post by ana_testHate\.1 open report, from today, /), expect.stringMatching(/^ClubHate\./)]);
     expect(document.querySelector("li a")?.getAttribute("href")).toBe(`/pilot/safety/desk?kind=post&id=${post.id}`);
     await decide({ action: "hide", rule: "hate" });
     await open("state=decided");
+    expect(document.querySelector("li a")?.getAttribute("href")).toBe(`/pilot/safety/desk?kind=post&id=${post.id}&state=decided`);
     expect(rows()).toEqual([expect.stringMatching(/^Post by ana_testHate\.Last reported today, .*\. It is hidden now\.$/)]);
     expect(document.querySelector('[aria-current="page"]')?.textContent).toBe("Decided");
     await open("");
@@ -173,10 +183,35 @@ describe("the list of cases", () => {
     change();
     for (const where of ["", caseOf(post)]) {
       const page = await open(where);
-      expect(alertText()).toBe(SAFETY_REFUSALS[code].message);
-      expect(page.textContent).not.toMatch(/First words|ana_test/);
+      // Nobody has tried to save anything.
+      expect(alertText()).toBe(SAFETY_REFUSALS[code].message.replace(" Nothing was saved.", ""));
+      expect(page.textContent).not.toMatch(/First words|ana_test|saved/);
       expect([...document.querySelectorAll("button")]).toEqual([]);
     }
+  });
+
+  it("shows the way on where a refusal has one", async () => {
+    await run(server.safety, bo, report());
+    for (const where of ["", caseOf(post)]) {
+      server.nextRead = [1, 2, 3].map(() => Response.json({ code: "SETUP_AUTH_REQUIRED" }, { status: 401 }));
+      const page = await open(where);
+      expect([alertText(), page.textContent?.includes("ana_test")]).toEqual([SAFETY_REFUSALS.SETUP_AUTH_REQUIRED.message, false]);
+      server.nextRead = [];
+      await pressAndWait("Try again");
+      expect([alertText(), page.textContent?.includes("ana_test")]).toEqual([null, true]);
+      server.nextRead = [Response.json({ code: "PEOPLE_NOT_JOINED" }, { status: 403 })];
+      expect((await open(where)).querySelector('[href="/pilot/people/join"]')?.textContent).toBe("Join");
+    }
+  });
+
+  it("says since when the reports of a case wait, and leads back to the list it was opened from", async () => {
+    await run(server.safety, bo, report());
+    server.safety.join({ accountId: uuid(4), memberId: member(uuid(4)), handle: "cy_test", displayName: "Cy" });
+    server.time.now += 60_000;
+    await run(server.safety, uuid(4), report());
+    expect((await open()).textContent).toContain(`2 open reports, the oldest from ${when("2026-12-26T12:00:00Z")}.`);
+    const back = async (where: string) => [...(await open(where)).querySelectorAll("a")].find((link) => link.textContent === "All cases")?.getAttribute("href");
+    expect([await back(caseOf(post)), await back(`${caseOf(post)}&state=decided`)]).toEqual(["/pilot/safety/desk", "/pilot/safety/desk?state=decided"]);
   });
 });
 
@@ -237,8 +272,21 @@ describe("a case", () => {
     const page = await open(caseOf(post));
     expect(page.textContent).toContain("This person is suspended until a moderator ends it. Reason: a threat or danger to someone.");
     expect(page.textContent).toMatch(/Decisions so far.*Suspended the person until a moderator ends it.*“Seen and judged\.”Mod Test, today, .*Warned the person.*Reason: spam or a scam\./);
+    expect(page.textContent).not.toContain("Until a moderator ends it.");
     server.safety.profiles.get(member(ana))!.closed = true;
     expect((await open(caseOf(post))).querySelector("h2")?.textContent).toBe("Post from a closed profile");
+  });
+
+  it.each([[null, "until a moderator ends it"], [7, `until ${when("2027-01-02T12:02:00Z")}`]] as const)("says once how long the person is suspended when more than one suspension runs", async (days, until) => {
+    await run(server.safety, bo, report());
+    for (const [length, rule] of [[1, "spam"], [days, "hate"], [1, "threat"]] as const) {
+      server.time.now += 60_000;
+      await decide({ action: "suspend", rule, days: length });
+    }
+    const page = await open(caseOf(post));
+    expect(page.textContent?.split("This person is suspended")).toHaveLength(2);
+    expect(page.textContent).toContain(`This person is suspended ${until}.`);
+    expect(rows()).toEqual(expect.arrayContaining([`Until ${when("2026-12-27T12:01:00Z")}. Reason: spam or a scam.`, `U${until.slice(1)}. Reason: hate.`]));
   });
 
   it("gives one answer for a case that is not there and one about the moderator", async () => {
@@ -254,30 +302,54 @@ describe("a case", () => {
     server.safety.put({ ...club, writer: member(ana), text: "Our club" });
     await run(server.safety, bo, report());
     const page = await open();
-    /** Whether a tap gets as far as the link of the case. */
-    const goes = () => {
-      const link = page.querySelector("li a")!;
-      const reached = vi.fn((event: Event) => event.preventDefault());
-      link.addEventListener("click", reached);
-      link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
-      link.removeEventListener("click", reached);
-      return reached.mock.calls.length === 1;
-    };
+    const goes = () => reaches(page.querySelector("li a")!);
     const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 500);
-    expect(goes()).toBe(true);
+    expect(await goes()).toBe(true);
     for (const changes of [false, true]) {
       if (changes) await run(server.safety, bo, report(club));
       // The account is known again and the list is still on its way.
       const late = Promise.withResolvers<undefined>();
       server.nextRead = [late.promise];
       await comeBack();
-      expect(goes()).toBe(false);
+      expect(await goes()).toBe(false);
       clock.mockReturnValue(performance.now() + 500);
-      expect(goes()).toBe(true);
+      expect(await goes()).toBe(true);
       // A list that was read again and is the same has moved nothing.
       await act(async () => late.resolve(undefined));
       await settle();
-      expect(goes()).toBe(!changes);
+      expect(await goes()).toBe(!changes);
+      // The choice of the list stands above it, and has not moved.
+      expect(await reaches(page.querySelector("nav a")!)).toBe(true);
+    }
+    clock.mockRestore();
+  });
+
+  it("opens and leaves nothing with the second half of the double tap that opened the case", async () => {
+    server.safety.find(post)!.photoIds = [uuid(40)];
+    await run(server.safety, bo, report());
+    const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now());
+    const later = () => clock.mockReturnValue(performance.now() + 500);
+    const late = Promise.withResolvers<undefined>();
+    server.nextRead = [late.promise];
+    const page = await open(caseOf(post));
+    expect(await reaches(page.querySelector("a")!)).toBe(false);
+    later();
+    expect(await reaches(page.querySelector("a")!)).toBe(true);
+    await act(async () => late.resolve(undefined));
+    await settle();
+    expect(await reaches(page.querySelector("summary")!)).toBe(false);
+    later();
+    expect(await reaches(page.querySelector("summary")!)).toBe(true);
+    // A case that was read again and is the same has moved nothing, and one that is not has.
+    for (const changes of [false, true]) {
+      if (changes) await decide({ action: "warn", rule: "spam" });
+      const again = Promise.withResolvers<undefined>();
+      server.nextRead = [again.promise];
+      await comeBack();
+      later();
+      await act(async () => again.resolve(undefined));
+      await settle();
+      expect(await reaches(page.querySelector("summary")!)).toBe(!changes);
     }
     clock.mockRestore();
   });
@@ -348,6 +420,19 @@ describe("a case", () => {
     await settle();
     expect(page.textContent).toContain("First words");
     expect([document.activeElement, back.textContent]).toEqual([back, "All cases"]);
+  });
+
+  it("says at the top that a case may be out of date when it can’t be read again", async () => {
+    await run(server.safety, bo, report());
+    const page = await open(caseOf(post));
+    server.safety.find(post)!.deleted = true;
+    server.nextRead = [new Response(null, { status: 502 })];
+    await comeBack();
+    expect(page.textContent).toContain("It is not hidden.This case may be out of date. We couldn’t load this. Check the connection, then try again.Try again");
+    expect(page.querySelectorAll("button")).toHaveLength(1);
+    await pressAndWait("Try again");
+    expect([alertText(), page.textContent?.includes("It has been deleted.")]).toEqual([null, true]);
+    expect(document.activeElement).toBe(page.querySelector("h2"));
   });
 
   it("offers to try again when it could not load, and reads it again on a return to the tab", async () => {

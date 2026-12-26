@@ -13,6 +13,8 @@ const SEND_LIMIT_MS = 20_000;
 
 /** `unknown`: it may have been saved. The same request, with its key, can be sent again without doing it twice. */
 export type Refused = { ok: false; code: SafetyRefusalCode | "not_ready" | "refused" | "unknown"; words: string };
+/** Whether the same read may be answered another way soon. The other refusals are about the person, and stay. */
+export const mayPass = (code: Refused["code"]) => code === "unknown" || code === "SETUP_AUTH_REQUIRED" || code === ACCOUNT_CHANGED;
 export type Sent<T> = { ok: true; value: T } | Refused;
 
 const UNKNOWN: Refused = {
@@ -60,7 +62,8 @@ export async function readSafety<Q extends SafetyQuery>(query: Q, accountId: str
     const response = await readFetch(safetyQueryUrl(query), { cache: "no-store", signal });
     if (!response.ok) {
       const refused = refusedWith(response.status, await response.json().catch(() => null));
-      return refused.code === "unknown" || refused.code === "refused" ? NOT_READ : refused;
+      // The shared words are also for what was sent. A read saves nothing, so it doesn't speak of that.
+      return refused.code === "unknown" || refused.code === "refused" ? NOT_READ : { ...refused, words: refused.words.replace(" Nothing was saved.", "") };
     }
     const answer = readAnswerSchema.parse(await response.json());
     if (answer.accountId !== accountId) return { ok: false, code: ACCOUNT_CHANGED, words: "Someone else is signed in on this device now." };
