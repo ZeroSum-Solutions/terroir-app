@@ -2,7 +2,7 @@
 // `land-slice`: which files a cloud thread may land itself.
 import { describe, expect, it } from "vitest";
 
-import { ordinaryLane, refusals } from "../../../scripts/local/land-slice.mjs";
+import { changedFiles, ordinaryLane, refusals } from "../../../scripts/local/land-slice.mjs";
 
 describe("landing a consumer slice", () => {
   it.each([
@@ -21,16 +21,33 @@ describe("landing a consumer slice", () => {
     "src/app/pilot/layout.tsx", "src/app/pilot/cellar/page.tsx", "src/app/login/page.tsx", "src/proxy.ts",
     "supabase/migrations/0198_member_profiles.sql", "package.json", ".github/workflows/rebuild-source.yml",
     "scripts/local/land-slice.mjs", "AGENTS.md", "docs/feature-ledger.json", "e2e/pilot-discovery.test.ts",
-    "src/app/pilot/storage/logo.svg",
+    "src/app/pilot/storage/logo.svg", "src/app/pilot/people/layout.tsx", "src/app/pilot/people/join-form.tsx",
+    "src/app/pilot/people/(auth)/join/page.tsx", "src/app/pilot/safety/desk/page.tsx", "src/app/pilot/producers/manage/page.tsx",
+    "src/app/pilot/collection/collection-gate.tsx", "e2e/pilot-people.test.ts", "e2e/pilot-wines.test.ts",
   ])("keeps %s for the lead", (path) => expect(ordinaryLane(path)).toBeNull());
 
-  it("refuses one protected file, two lanes, no files, and any branch of P or S", () => {
-    const screen = "src/app/pilot/storage/page.tsx";
-    expect(refusals([screen, "src/domains/pilot/storage/fake.ts"], "cloud/l5-3")).toEqual([]);
-    expect(refusals([screen, "src/proxy.ts"], "cloud/l5-3")).toEqual(["protected: src/proxy.ts"]);
-    expect(refusals([screen, "src/app/pilot/feed/page.tsx"], "cloud/l5-3")).toEqual(["more than one lane: L5, L9"]);
+  const plain = (...paths: string[]) => paths.map((path) => ({ path, mode: "100644" }));
+  const screen = "src/app/pilot/storage/page.tsx";
+
+  it("lets a lane land its own screens, deletions included", () => {
+    expect(refusals([...plain(screen), { path: "src/app/pilot/storage/old.tsx", mode: "000000" }], "cloud/l5-3")).toEqual([]);
+  });
+
+  it.each(["cloud/p-3", "cloud/s-0198", "cloud/platform-3", "cloud/l13-2", "cloud/l99-1", "cloud/l5", "HEAD", "main", "claude/l5-3"])(
+    "refuses the branch %s", (branch) => expect(refusals(plain(screen), branch)).toHaveLength(1));
+
+  it("refuses no files, a protected file, another lane's file and a link", () => {
     expect(refusals([], "cloud/l5-3")).toEqual(["no changed files"]);
-    for (const branch of ["cloud/p-3", "cloud/s-1"]) expect(refusals([screen], branch)).toHaveLength(1);
-    expect(refusals([screen], "cloud/people-3")).toEqual([]);
+    expect(refusals(plain(screen, "src/proxy.ts"), "cloud/l5-3")).toEqual(["protected: src/proxy.ts"]);
+    expect(refusals(plain(screen, "src/app/pilot/feed/page.tsx"), "cloud/l5-3")).toEqual([
+      "belongs to lane L9, not L5: src/app/pilot/feed/page.tsx",
+    ]);
+    expect(refusals([{ path: screen, mode: "120000" }], "cloud/l5-3")).toEqual([`not a plain file: ${screen}`]);
+  });
+
+  it("reads git's raw diff", () => {
+    expect(changedFiles(`:000000 120000 0000000 abc1234 A\0${screen}\0:100644 000000 abc1234 0000000 D\0src/proxy.ts\0`)).toEqual([
+      { path: screen, mode: "120000" }, { path: "src/proxy.ts", mode: "000000" },
+    ]);
   });
 });

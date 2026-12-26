@@ -140,10 +140,12 @@ This section is the short form. The plan holds the full lists and wins if the tw
   Another lane asks for tables through its `port.ts`. Its pull request is sent back if it touches these paths.
 - **Ordinary** is only `fake.ts`, screens, styles, display helpers, their tests and docs, inside your own lane.
   When an agent that did not write it finds no open problem and CI is green, land it with
-  `node scripts/local/land-slice.mjs`. It refuses protected paths, then runs `land`. Do not call `land` directly.
+  `node scripts/local/land-slice.mjs`. It refuses other lanes' files and every protected path it can tell by name, then runs `land`.
+  A pass is not proof: if a change is protected by the rules below, do not land it. Do not call `land` directly.
 - **Protected** is every file in `src/domains/pilot/`, `port.ts` included, except `fake.ts` and its test;
   `supabase/`, `src/adapters/`, `src/app/api/`, `src/lib/` and `src/proxy.ts`; dependencies, gates and CI;
-  anything that touches sign-in, permissions, stock, listing prices or offers; and all work by lanes P and S.
+  anything that touches sign-in, permissions, stock, listing prices or offers; the join, moderation desk and producer team screens;
+  `src/app/pilot/collection/`; and all work by lanes P, S and L13 (Market).
   Never land it from a thread: post "ready for review" with the commit, the commands and their results.
   The local lead reviews and lands it.
 - A change that is both, or fits neither, is protected.
