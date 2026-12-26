@@ -1,3 +1,8 @@
+/* A lesson's title can be longer than the six words of a page title, so it is set smaller. */
+.lesson .title { font-size: clamp(32px, 9vw, 52px); line-height: 1.04; }
+.lesson { display: grid; gap: 32px; overflow-wrap: anywhere; }
+.lead { max-width: 54ch; color: var(--t-ink-soft); font-size: 17px; line-height: 1.5; }
+.words { white-space: pre-line; font-size: 17px; line-height: 1.6; }
 .mark { display: inline-block; margin-inline-end: 6px; padding: 2px 10px; border: 1px solid var(--t-edge); border-radius: 999px; color: var(--t-ink); font-weight: 600; }
 .problem { margin: 0; padding: 8px 12px; border: 1px solid var(--t-risk-ink); border-radius: 12px; background: var(--t-risk-wash); color: var(--t-risk-ink); }
 /* The link's own area covers the row, so the whole of it can be pressed while its name stays the title. */
@@ -5,3 +10,4 @@
 .rowLink::after { position: absolute; inset: 0; content: ""; border-radius: 24px; }
 .rowLink:focus-visible { outline: none; }
 .rowLink:focus-visible::after { outline: 2px solid var(--t-focus); outline-offset: 2px; }
+.source { display: inline-flex; align-items: center; min-height: 44px; overflow-wrap: anywhere; text-decoration: underline; text-underline-offset: 3px; }

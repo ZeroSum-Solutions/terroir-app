@@ -48,6 +48,7 @@ export function SignIn({ className = SECONDARY_LINK }: { className?: string }) {
 /** Where a person can put right what stopped them. */
 const WAY_ON: Partial<Record<LearnProblem["code"], { href: string; words: string }>> = {
   PEOPLE_AGE_NEEDED: { href: "/pilot/people/me", words: "Confirm your age" },
+  LEARN_NOT_FOUND: { href: LESSONS, words: "See all lessons" },
 };
 
 /** Why nothing came, with the way on. Someone who pressed for it goes on at its words, which may be out of sight on a small screen. */
