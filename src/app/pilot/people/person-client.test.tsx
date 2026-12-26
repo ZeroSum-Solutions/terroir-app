@@ -74,6 +74,8 @@ describe("what a reader sees of someone", () => {
     const page = await show(bo.memberId);
     expect(title(page)).toBe("Bo Example");
     expect(visible(page)).toContain("@bo_example");
+    // A name in another writing direction stays in its place.
+    expect(page.querySelector("h1 > bdi")?.textContent).toBe("Bo Example");
     expect(parts(page)).toEqual(["follow", "panels", "report", "block"]);
     expect(given.follow).toMatchObject({ target: { kind: "member_profile", id: bo.memberId }, state: "no", accountId: ada.account });
     expect(given.panels).toEqual({ memberId: bo.memberId, isMe: false, accountId: ada.account });
@@ -272,6 +274,28 @@ describe("a page that can't be shown", () => {
     expect(parts(page)).toEqual([]);
   });
 
+  it("reads the page again by itself when the connection is back", async () => {
+    const { bo } = await people();
+    server.onRead = onPerson(() => new Response("Bad gateway", { status: 502 }));
+    const page = await show(bo.memberId);
+    expect(title(page)).toBe("Profile");
+    server.onRead = (reply) => reply();
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect([title(page), said(page)]).toEqual(["Bo Example", []]);
+  });
+
+  it("keeps the focus in the page when the button that had it goes away", async () => {
+    const { bo } = await people();
+    server.onRead = onPerson(() => new Response("Bad gateway", { status: 502 }));
+    const page = await show(bo.memberId), retry = button(page, "Try again")!;
+    server.onRead = (reply) => reply();
+    retry.focus();
+    await click(retry);
+    expect(retry.isConnected).toBe(false);
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement!.querySelector("h1")?.textContent).toBe("Bo Example");
+  });
+
   it("shows only the line of a part that is not built, with nothing to press", async () => {
     const { bo } = await people();
     server.onRead = async (reply) => { const answer = await reply(); return (await answer.clone().json()).view === "me" ? answer : Response.json({ code: "not_ready", message: "This part is being built." }, { status: 503 }); };
@@ -295,6 +319,18 @@ describe("blocking, and who is here", () => {
     await server.world.unblock(ada.account, bo.account);
     await backToTab();
     expect(title(page)).toBe("Bo Example");
+  });
+
+  it("does not bring the page back after a block with an answer from before it", async () => {
+    const { ada, bo } = await people();
+    const page = await show(bo.memberId), slow = later();
+    server.onRead = async (reply) => { const sent = await reply(); await slow.wait; return sent; };
+    await act(async () => given.follow!.onChanged!());
+    server.onRead = (reply) => reply();
+    await server.world.block(ada.account, bo.account);
+    await act(async () => given.block!.onBlocked!());
+    await slow.release();
+    expect(visible(page)).toContain("You blocked this person");
   });
 
   it("never shows what one reader saw to the next", async () => {
@@ -323,6 +359,25 @@ describe("blocking, and who is here", () => {
     const page = await show(bo.memberId);
     await vi.waitFor(() => expect(title(page)).toBe("Bo Example"));
     expect(given.panels).toMatchObject({ accountId: null });
+  });
+
+  it("asks once who is here when a signed-in reader is told to sign in, and then says so", async () => {
+    const { bo } = await people();
+    const signIn = onPerson(() => Response.json({ code: "SETUP_AUTH_REQUIRED", message: "Sign in first." }, { status: 401 }));
+    server.onRead = signIn;
+    const page = await show(bo.memberId);
+    await vi.waitFor(() => expect(said(page)).toEqual(["Sign in first.Sign in"]));
+    // Who is here and the page, twice.
+    expect(vi.mocked(fetch).mock.calls).toHaveLength(4);
+    server.onRead = (reply) => reply();
+    await click(button(page, "Try again"));
+    expect(title(page)).toBe("Bo Example");
+    // It worked in between, so the page may ask again.
+    vi.mocked(fetch).mockClear();
+    server.onRead = signIn;
+    await act(async () => given.follow!.onChanged!());
+    await vi.waitFor(() => expect(said(page)).toEqual(["Sign in first.Sign in"]));
+    expect(vi.mocked(fetch).mock.calls).toHaveLength(3);
   });
 
   it("starts afresh when a link on the page leads to someone else", async () => {

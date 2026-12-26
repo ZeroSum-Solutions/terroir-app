@@ -8,20 +8,21 @@ import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import type { MyMembership, PersonPage } from "@/domains/pilot/people/port";
 import { askForAge } from "@/lib/pilot/age-visit";
 import { guarded } from "@/lib/pilot/guarded-link";
-import { recheckAccount } from "@/lib/pilot/page-account";
 import { FollowButton } from "../feed/follow-button";
 import { PersonPanel as Messages } from "../inbox/person-panel";
 import { BlockButton } from "../safety/block-button";
 import { ReportButton } from "../safety/report-button";
 import styles from "../service/pilot-flow.module.css";
 import { HeldScreen, mayPass } from "../setup/held-screen";
-import { CARD, PRIMARY_LINK } from "../setup/setup-api";
+import { CARD, PRIMARY_LINK, type Refused } from "../setup/setup-api";
+import { useRetryOnReconnect } from "../shell/connection-notice";
 import { PanelBoundary } from "../shell/panel-boundary";
 import { PersonPanels } from "../shell/person-panels";
 import { FailedRead } from "./failed-read";
-import type { Refused } from "./form-parts";
 import { readPerson, signInTo } from "./people-api";
+import { useFocusTrail } from "./use-focus-trail";
 import { useMe, whileUnknown } from "./use-me";
+import { useWhoAgain } from "./use-who-again";
 
 const PEOPLE = "/pilot/people", ME = "/pilot/people/me", JOIN = "/pilot/people/join", SAFETY = "/pilot/safety", ACCOUNT = "/pilot/account";
 /** The server answers an account that is turned off as it answers a visitor. */
@@ -38,7 +39,7 @@ export function PersonClient({ id }: { id: string | null }) {
 }
 
 function Head({ name, children }: { name: string; children?: ReactNode }) {
-  return <header className={styles.pageHead}><h1 className="font-serif wrap-anywhere">{name}</h1>{children}</header>;
+  return <header className={styles.pageHead}><h1 className="font-serif wrap-anywhere"><bdi>{name}</bdi></h1>{children}</header>;
 }
 
 /** `reader` is new after each check of who is here, and the page is read again with it. */
@@ -47,30 +48,42 @@ function Person({ id, reader }: { id: string | null; reader: Reader }) {
   const [refused, setRefused] = useState<Refused | null>(null);
   const [blocked, setBlocked] = useState(false);
   const [again, setAgain] = useState(0);
-  const router = useRouter();
-  const me: MyMembership | null = reader.kind === "signed-in" ? reader.me : null;
+  const router = useRouter(), askWho = useWhoAgain(), trail = useFocusTrail();
+  const readAgain = () => setAgain((value) => value + 1);
+  useRetryOnReconnect(refused !== null && mayPass(refused), readAgain);
 
   useEffect(() => {
     if (id === null) return;
     const controller = new AbortController();
     void readPerson(id, controller.signal).then((sent) => {
       if (controller.signal.aborted) return;
-      if (sent.ok) { setShown(sent.data); setRefused(null); setBlocked(false); return; }
-      if (sent.status === 401 && reader.kind === "signed-in") { recheckAccount(); return; }
+      if (sent.ok) { askWho(null); setShown(sent.data); setRefused(null); setBlocked(false); return; }
+      if (sent.status === 401 && reader.kind === "signed-in" && askWho(sent)) return;
       // No answer keeps what is on screen, and with it anything typed there. A refusal ends it.
       if (!mayPass(sent)) setShown(null);
       // Before the age answer the age page opens, and it comes back here.
       setRefused(askForAge(sent.code, router) ? null : sent);
     });
     return () => controller.abort();
-  }, [id, reader, again, router]);
+  }, [id, reader, again, router, askWho]);
 
-  if (blocked) return <Blocked />;
-  if (id === null || refused?.code === "PEOPLE_NOT_FOUND") return <NotFound id={id} reader={reader} />;
-  const failed = refused ? <FailedRead refused={refused} page={`${PEOPLE}?id=${id}`} onRetry={() => setAgain((value) => value + 1)} /> : null;
-  if (!shown) return <><Head name="Profile" />{failed ?? <p role="status" className="text-control text-ink-soft">Loading…</p>}</>;
+  // Reading again also gives up an answer from before the block, which would bring the page back.
+  const onBlocked = () => { setBlocked(true); readAgain(); };
+  const failed = refused ? <FailedRead refused={refused} page={`${PEOPLE}?id=${id}`} onRetry={readAgain} /> : null;
+  return (
+    <div tabIndex={-1} className="outline-none" {...trail}>
+      {blocked ? <Blocked />
+        : id === null || refused?.code === "PEOPLE_NOT_FOUND" ? <NotFound id={id} reader={reader} />
+          : shown ? <Shown page={shown} reader={reader} failed={failed} onChanged={readAgain} onBlocked={onBlocked} />
+            : <><Head name="Profile" />{failed ?? <p role="status" className="text-control text-ink-soft">Loading…</p>}</>}
+    </div>
+  );
+}
 
-  const { person, isMe, relation, detail } = shown, accountId = me?.accountId ?? null;
+/** What the server let this reader see, with the other lanes' parts. `failed` is why the last look at it did not work. */
+function Shown({ page, reader, failed, onChanged, onBlocked }: { page: PersonPage; reader: Reader; failed: ReactNode; onChanged: () => void; onBlocked: () => void }) {
+  const me: MyMembership | null = reader.kind === "signed-in" ? reader.me : null;
+  const { person, isMe, relation, detail } = page, accountId = me?.accountId ?? null;
   return (
     <>
       <Head name={person.displayName}>
@@ -100,7 +113,7 @@ function Person({ id, reader }: { id: string | null; reader: Reader }) {
             <p>Your account is turned off, so you see what everyone sees. To use another account, sign out first.</p>
             <SignOut className={SECONDARY_LINK} />
           </div>
-        ) : <FollowButton target={{ kind: "member_profile", id: person.memberId }} state={relation?.iFollow ?? null} accountId={accountId} onChanged={() => setAgain((value) => value + 1)} />}
+        ) : <FollowButton target={{ kind: "member_profile", id: person.memberId }} state={relation?.iFollow ?? null} accountId={accountId} onChanged={onChanged} />}
         {detail === "full" ? <PersonPanels memberId={person.memberId} isMe={isMe} accountId={accountId} />
           : (
             <>
@@ -112,7 +125,7 @@ function Person({ id, reader }: { id: string | null; reader: Reader }) {
         {isMe ? null : (
           <div className="flex flex-wrap gap-sm empty:hidden">
             <ReportButton item={{ kind: "member_profile", id: person.memberId }} accountId={accountId} />
-            <BlockButton memberId={person.memberId} accountId={accountId} onBlocked={() => { setBlocked(true); setAgain((value) => value + 1); }} />
+            <BlockButton memberId={person.memberId} accountId={accountId} onBlocked={onBlocked} />
           </div>
         )}
       </div>
