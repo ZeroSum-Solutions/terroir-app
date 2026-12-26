@@ -1,7 +1,7 @@
 import { act } from "react";
 import { vi } from "vitest";
 
-import { createFakeBottles, type NewBottles } from "@/domains/pilot/bottles/fake";
+import { createFakeBottles, type FakeAccount, type NewBottles } from "@/domains/pilot/bottles/fake";
 import { BOTTLES_REFUSALS, type BottleCommand, type BottleRequest, type BottlesAnswer, type BottlesQuery, type Claim, type HistoryEntry } from "@/domains/pilot/bottles/port";
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, click } from "@/test/render";
@@ -27,8 +27,9 @@ type Other = Response | "lost" | Promise<Response | null> | null;
  */
 export function pretendBottles(signedIn: string | null = ana) {
   const clock = { time: Date.UTC(2025, 4, 1, 12) };
-  const bottles = createFakeBottles({ accounts: [ana, bo].map((accountId) => ({ accountId, actorId: actorOf(accountId) })), now: () => clock.time });
-  const server = { bottles, clock, signedIn, nextAccount: [] as Other[], reads: [] as string[], next: [] as Other[], sent: [] as BottleRequest[], nextSent: [] as (Other | "saved but lost")[], run };
+  const accounts: FakeAccount[] = [ana, bo].map((accountId) => ({ accountId, actorId: actorOf(accountId) }));
+  const bottles = createFakeBottles({ accounts, now: () => clock.time });
+  const server = { bottles, accounts, clock, signedIn, nextAccount: [] as Other[], reads: [] as string[], next: [] as Other[], sent: [] as BottleRequest[], nextSent: [] as (Other | "saved but lost")[], run };
   /** Does something as one person, a day later. */
   async function run(accountId: string, command: BottleCommand) {
     clock.time += 86_400_000;

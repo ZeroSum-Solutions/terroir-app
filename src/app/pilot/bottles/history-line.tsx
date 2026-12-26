@@ -7,9 +7,9 @@ import { earlierWords, entryWords, SOURCE_WORDS } from "./history-words";
 
 /**
  * One line of a history. The date is set apart, so its letters don't turn Terroir's own words around on a right-to-left device.
- * Only what the owner said can be changed or taken back, and nothing is while a form is open: then both are null.
+ * Only what the owner said can be changed or taken back, and only some lines can be undone. While a form is open nothing is, and all three are null.
  */
-export function HistoryLine({ entry, onChange, onTakeBack }: { entry: HistoryEntry; onChange: ((entry: ClaimEntry) => void) | null; onTakeBack: ((entry: ClaimEntry) => void) | null }) {
+export function HistoryLine({ entry, onChange, onTakeBack, onUndo }: { entry: HistoryEntry; onUndo: (() => void) | null; onChange: ((entry: ClaimEntry) => void) | null; onTakeBack: ((entry: ClaimEntry) => void) | null }) {
   const { title, date, details } = entryWords(entry);
   const said = entry.kind === "claim";
   const over = (said && entry.takenBackAt !== null) || ("undone" in entry && entry.undone);
@@ -30,6 +30,7 @@ export function HistoryLine({ entry, onChange, onTakeBack }: { entry: HistoryEnt
           <PressButton size="sm" aria-label={`Take back: ${title}, ${date}`} onClick={() => onTakeBack(entry)}>Take back</PressButton>
         </div>
       ) : null}
+      {onUndo ? <PressButton size="sm" className="mt-xs justify-self-start" aria-label={`Undo: ${title}, ${date}`} onClick={onUndo}>Undo</PressButton> : null}
     </li>
   );
 }
