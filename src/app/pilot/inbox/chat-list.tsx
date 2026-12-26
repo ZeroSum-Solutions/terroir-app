@@ -54,7 +54,7 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
   const words = WORDS[view];
   return (
     <section aria-label={words.title} onClickCapture={settledPress}>
-      {view === "requests" && rows?.length ? <p className="mb-sm text-control text-ink-soft">These people wrote to you and you don’t follow them. They can’t see if you have read it.</p> : null}
+      {view === "requests" && rows?.length ? <p className="mb-sm text-control text-ink-soft">These people wrote to you and wait for your yes. They can’t see if you have read it.</p> : null}
       <p ref={status} role="status" tabIndex={-1} className="mb-sm text-control focus-ring empty:hidden">{said || (rows === null && task !== null ? "Loading…" : "")}</p>
       {problem ? (
         <div className="mb-md grid justify-items-start gap-sm">
