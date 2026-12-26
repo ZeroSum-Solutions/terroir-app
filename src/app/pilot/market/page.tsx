@@ -1,20 +1,22 @@
 import type { Metadata } from "next";
 
 import styles from "../service/pilot-flow.module.css";
-import { NotReadyPage } from "../shell/not-ready-page";
 import { ListBottle } from "./list-bottle";
+import { Browse, MyListings } from "./market-lists";
+import { MarketTabs } from "./market-tabs";
 
 export const metadata: Metadata = { title: "Market" };
 
-/** `bottle` lists one of the reader's own bottles. */
+/** `bottle` lists one of the reader's own bottles, `show=mine` shows what they listed, and `wine` or `seller` narrows what everyone listed. */
 export default async function MarketPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const { bottle } = await searchParams;
-  if (typeof bottle !== "string") return <NotReadyPage title="Market" />;
+  const asked = await searchParams;
+  const { bottle, show, wine, seller } = Object.fromEntries(Object.entries(asked).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
   return (
     <main className={styles.flow}>
       <div className={`${styles.content} ${styles.prose}`}>
-        <header className={styles.pageHead}><h1 className="font-serif">List a bottle</h1></header>
-        <ListBottle bottleId={bottle} />
+        <header className={styles.pageHead}><h1 className="font-serif">{bottle ? "List a bottle" : "Market"}</h1></header>
+        {bottle ? <ListBottle bottleId={bottle} /> : show === "mine" ? <><MarketTabs current="mine" /><MyListings /></>
+          : <><MarketTabs current={wine || seller ? null : "all"} /><Browse wineId={wine} sellerId={seller} /></>}
       </div>
     </main>
   );
