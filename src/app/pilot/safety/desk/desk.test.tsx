@@ -151,6 +151,33 @@ describe("a case", () => {
     expect(alertText()).toBe(SAFETY_REFUSALS.SAFETY_NOT_FOUND.message);
   });
 
+  it("lets no press through just after the list comes back from a check of the account", async () => {
+    await run(server.safety, bo, report());
+    const page = await open();
+    /** Whether a tap gets as far as the link of the case. */
+    const goes = () => {
+      const link = page.querySelector("li a")!;
+      const reached = vi.fn((event: Event) => event.preventDefault());
+      link.addEventListener("click", reached);
+      link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+      link.removeEventListener("click", reached);
+      return reached.mock.calls.length === 1;
+    };
+    const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 500);
+    expect(goes()).toBe(true);
+    // The account is known again and the list is still on its way.
+    const late = Promise.withResolvers<undefined>();
+    server.nextRead = [late.promise];
+    await comeBack();
+    expect(goes()).toBe(false);
+    clock.mockReturnValue(performance.now() + 500);
+    expect(goes()).toBe(true);
+    await act(async () => late.resolve(undefined));
+    await settle();
+    expect(goes()).toBe(false);
+    clock.mockRestore();
+  });
+
   it("reads later reports, and shows what became of the ones above them since", async () => {
     await manyReports();
     const page = await open(caseOf(post));
