@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { cleanup, mount } from "@/test/render";
 
-import { ana, comeBack, estate, links, press, pretendLearn, publish, run, settle, uuid } from "./learn.test-helper";
+import { ana, button, comeBack, estate, gate, links, press, pretendLearn, publish, publishMany, run, settle, uuid } from "./learn.test-helper";
 import { dayOf } from "./learn-words";
 import { LessonList } from "./lesson-list";
 import LearnPage from "./page";
@@ -46,6 +46,56 @@ describe("the list of lessons", () => {
     expect(page.querySelector("main")?.lastElementChild?.lastElementChild?.textContent).toBe("There are no lessons yet.Sign in to see the lessons you finished.Sign in");
   });
 
+  it("reads on from the last row, once each, and puts the focus on the first new one", async () => {
+    await publishMany(server.learn, 53);
+    const page = await open();
+    expect(titles(page)).toHaveLength(50);
+    await press(page, "Show more lessons");
+    expect(new Set(titles(page)).size).toBe(53);
+    expect(document.activeElement?.textContent).toBe("Lesson 3");
+    expect(button(page, "Show more lessons")).toBeUndefined();
+    // A return to the tab reads as far down as the list was open.
+    await comeBack();
+    expect(titles(page)).toHaveLength(53);
+  });
+
+  it("keeps the rows when more of them could not be read, and tries the same again", async () => {
+    await publishMany(server.learn, 51);
+    const page = await open();
+    server.nextRead = ["lost", "lost"];
+    await press(page, "Show more lessons");
+    expect(titles(page)).toHaveLength(50);
+    expect(document.activeElement?.textContent).toContain("couldn’t load");
+    await press(page, "Try again");
+    expect(document.activeElement).toBe(page.querySelector('[role="alert"]'));
+    await press(page, "Try again");
+    expect(titles(page)).toHaveLength(51);
+    expect(document.activeElement?.textContent).toBe("Lesson 1");
+  });
+
+  it("stays at the last row for someone who came back to the tab before more of it was there", async () => {
+    await publishMany(server.learn, 51);
+    const page = await open();
+    server.nextRead = [new Promise<null>(() => undefined)];
+    await press(page, "Show more lessons");
+    await comeBack();
+    expect(titles(page)).toHaveLength(50);
+    expect(document.activeElement?.textContent).toBe("Lesson 2");
+  });
+
+  it("leaves the focus where the person went while more of it was coming", async () => {
+    await publishMany(server.learn, 51);
+    const page = await open();
+    const { shut, open: arrive } = gate();
+    server.nextRead = [shut.then(() => null)];
+    await press(page, "Show more lessons");
+    const field = page.appendChild(document.createElement("input"));
+    field.focus();
+    await arrive();
+    expect(titles(page)).toHaveLength(51);
+    expect(document.activeElement).toBe(field);
+  });
+
   it("goes on at what came for someone who tried the whole list again, and moves nobody who didn't", async () => {
     server.nextRead = ["lost", "lost"];
     const page = await open();
@@ -72,6 +122,28 @@ describe("the list of lessons", () => {
     await act(async () => { window.dispatchEvent(new Event("online")); });
     await settle();
     expect(titles(page)).toEqual(["Why old vines matter"]);
+  });
+
+  it("moves someone who waits at the words of a failed press to what came when the page tries again by itself", async () => {
+    await publishMany(server.learn, 53);
+    for (const [again, last] of [[async () => { await act(async () => { window.dispatchEvent(new Event("online")); }); await settle(); }, "Lesson 3"], [comeBack, "Lesson 4"]] as const) {
+      const page = await open();
+      server.nextRead = ["lost"];
+      await press(page, "Show more lessons");
+      expect(document.activeElement?.textContent).toContain("couldn’t load");
+      await again();
+      expect(document.activeElement?.textContent).toBe(last);
+      await cleanup();
+    }
+    // Not someone who has gone elsewhere since.
+    const page = await open();
+    server.nextRead = ["lost"];
+    await press(page, "Show more lessons");
+    (document.activeElement as HTMLElement).blur();
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    await settle();
+    expect(titles(page)).toHaveLength(53);
+    expect(document.activeElement).toBe(document.body);
   });
 });
 
@@ -113,10 +185,29 @@ describe("who is reading", () => {
     expect(links(page)).toHaveLength(1);
   });
 
+  it("says nothing about saving when a read is refused", async () => {
+    await publishMany(server.learn, 51);
+    const page = await open();
+    server.nextRead = [Response.json({ code: "LEARN_REQUEST_INVALID", message: "x" }, { status: 400 })];
+    await press(page, "Show more lessons");
+    expect(page.querySelector("[role=alert]")?.textContent).toBe("Something in this request isn't right.");
+  });
+
   it("says that the part is not ready, without a button that can't help", async () => {
     server.nextRead = [Response.json({ code: "not_ready", message: "x" }, { status: 503 })];
     const page = await open();
     expect(page.textContent).toBe("This part of Terroir is not ready yet.");
+  });
+
+  it("starts the list again for someone who signed out before they asked for more of it", async () => {
+    server.signedIn = ana;
+    const ids = await publishMany(server.learn, 51);
+    await run(server.learn, ana, { kind: "finish", lessonId: ids[50], version: 1 });
+    const page = await open();
+    server.signedIn = null;
+    await press(page, "Show more lessons");
+    expect(titles(page)[0]).toBe("Lesson 51");
+    expect(page.textContent).not.toContain("Finished");
   });
 
   it("starts over when someone else signs in", async () => {

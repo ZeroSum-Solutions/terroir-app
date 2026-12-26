@@ -10,6 +10,7 @@ import { guarded } from "@/lib/pilot/guarded-link";
 import { PRIMARY_LINK } from "../setup/setup-api";
 import type { LearnProblem } from "./learn-api";
 import styles from "./learn.module.css";
+import type { ListRead } from "./use-learn-read";
 
 export const LESSONS = "/pilot/learn";
 export const lessonHref = (lessonId: string) => `${LESSONS}/lesson?id=${lessonId}`;
@@ -59,14 +60,21 @@ export function LearnProblemCard({ problem, onRetry }: { problem: LearnProblem &
     words.current.focus({ preventScroll: true });
     words.current.scrollIntoView?.({ block: "center" });
   }, [problem]);
-  if (problem.code === "not_ready") return <p ref={words} tabIndex={-1} className="text-control text-ink-soft outline-none">{problem.words}</p>;
+  if (problem.code === "not_ready") return <p ref={words} tabIndex={-1} data-problem="" className="text-control text-ink-soft outline-none">{problem.words}</p>;
   const way = WAY_ON[problem.code];
   return (
     <div className="grid justify-items-start gap-md">
-      <p ref={words} tabIndex={-1} role="alert" className={`${styles.problem} text-control outline-none`}>{problem.words}</p>
+      <p ref={words} tabIndex={-1} data-problem="" role="alert" className={`${styles.problem} text-control outline-none`}>{problem.words}</p>
       {way ? <Link href={way.href} onClick={guarded(way.href)} className={PRIMARY_LINK}>{way.words}</Link>
         : problem.code === "SETUP_AUTH_REQUIRED" ? <SignIn className={PRIMARY_LINK} />
           : problem.code !== "SETUP_ACTOR_DISABLED" ? <PressButton onClick={onRetry}>Try again</PressButton> : null}
     </div>
   );
+}
+
+/** Under a list: the button for the rest of it, or why that didn't come. */
+export function ShowMore({ list: { more, task, problem, ask }, words }: { list: ListRead; words: string }) {
+  const show = () => ask("more");
+  if (problem?.task === "more") return <LearnProblemCard problem={problem} onRetry={show} />;
+  return more ? <PressButton className="justify-self-start" busy={task === "more"} disabled={task !== null} onClick={show}>{words}</PressButton> : null;
 }
