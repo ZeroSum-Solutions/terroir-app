@@ -161,10 +161,12 @@ const DOWN = forms(
 const onlyLooks = ({ head, bodies }: Statement, but = /^$/) =>
   head === "do $body$" && statements(bodies[0]!).every((step) => but.test(step.text) || !CHANGES.test(step.head));
 const CHANGES = /\b(?:grant|revoke|create|alter|drop|truncate|insert|update|delete|merge|copy|lock|perform|call|execute|set_config)\b|\b(?!pg_catalog\.)[a-z_]\w*\.\w+\(/;
+/** A guard may first hold the row of a bucket, so that no file lands after it looked. It never waits for that row. */
+const HOLD = "perform 1 from storage\\.buckets (\\w+) where \\1\\.id='[\\w-]+' for update nowait";
 /** Supabase lets nobody delete a bucket before this setting allows it. */
 const BUCKET = /^(?:begin )?(?:perform pg_catalog\.set_config\('storage\.allow_delete_query',.*,true\)|delete from storage\.buckets where id='[\w-]+')$/;
 /** The block of a down file that refuses while rows would be lost. */
-const isGuard = (statement: Statement) => onlyLooks(statement)
+const isGuard = (statement: Statement) => onlyLooks(statement, new RegExp(`^begin ${HOLD}$`))
   && statements(statement.bodies[0]!).some(({ text }) => /\braise exception\b[^']*('[^']*'[^']*)*?'\w*_DOWN_REQUIRES_\w+'/.test(text));
 const lockOf = ({ head }: Statement) => {
   const [, tables, nowait] = /^lock table (.*) in access exclusive mode( nowait)?$/.exec(head) ?? [];
@@ -245,7 +247,7 @@ function unseen(down: Statement[], text: string): string[] {
 const CHECKS = {
   "uses only the forms that these checks can read": ({ up, down }: Migration) => [
     ...up.filter((statement) => !UP.test(statement.head) && !onlyLooks(statement)),
-    ...opening(down).rest.filter((statement) => !DOWN.test(statement.head) && !onlyLooks(statement, BUCKET)),
+    ...opening(down).rest.filter((statement) => !DOWN.test(statement.head) && !onlyLooks(statement, BUCKET) && !isGuard(statement)),
   ].map(({ head }) => `${head}: these checks can't read this form`),
 
   "makes no overload": ({ made, down }: Migration) => [made, functionsIn(down)].flatMap((list) =>
@@ -474,6 +476,14 @@ notify pgrst,'reload schema';`;
     const [out, home] = ["alter function public.is_member(uuid) set schema shop", "alter function shop.is_member(uuid) set schema public"];
     expect(sample(more(UP, out), swap(DOWN, "drop schema shop", `${home};\ndrop schema shop`))).toEqual([]);
     expect(sample(more(UP, out), more(DOWN, home))).toEqual(["public.is_member: not put back as it was"]);
+  });
+
+  it("accepts a guard that first holds the row of a bucket, and nothing more", () => {
+    const held = (step: string) => sample(UP, swap(DOWN, "begin if", `begin ${step};if`)), hold = "perform 1 from storage.buckets b where b.id='photos' for update nowait";
+    expect(held(hold)).toEqual([]);
+    for (const other of [hold.replace(" nowait", ""), hold.replace("buckets", "objects"), hold.replace("b.id='photos'", "true"), hold.replace("1", "shop.empty()"), `${hold};${hold}`]) {
+      expect(held(other)).toEqual([cannot("do $body$"), NO_GUARD]);
+    }
   });
 
   it("wants no guard for functions alone, and one for a table that goes with its schema", () => {

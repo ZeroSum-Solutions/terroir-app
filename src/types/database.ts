@@ -1890,6 +1890,101 @@ export type Database = {
           },
         ]
       }
+      member_media: {
+        Row: {
+          claimed_at: string | null
+          deleted_at: string | null
+          height: number | null
+          media_id: string
+          operation_key: string
+          owner_actor_id: string
+          rights: string
+          rights_version: string
+          sha256: string | null
+          source_bytes: number
+          source_sha256: string
+          started_at: string
+          stored_at: string | null
+          stored_bytes: number | null
+          used_at: string | null
+          width: number | null
+        }
+        Insert: {
+          claimed_at?: string | null
+          deleted_at?: string | null
+          height?: number | null
+          media_id?: string
+          operation_key: string
+          owner_actor_id: string
+          rights: string
+          rights_version: string
+          sha256?: string | null
+          source_bytes: number
+          source_sha256: string
+          started_at?: string
+          stored_at?: string | null
+          stored_bytes?: number | null
+          used_at?: string | null
+          width?: number | null
+        }
+        Update: {
+          claimed_at?: string | null
+          deleted_at?: string | null
+          height?: number | null
+          media_id?: string
+          operation_key?: string
+          owner_actor_id?: string
+          rights?: string
+          rights_version?: string
+          sha256?: string | null
+          source_bytes?: number
+          source_sha256?: string
+          started_at?: string
+          stored_at?: string | null
+          stored_bytes?: number | null
+          used_at?: string | null
+          width?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "member_media_owner_actor_id_fkey"
+            columns: ["owner_actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      member_media_uses: {
+        Row: {
+          description: string | null
+          item_id: string
+          kind: string
+          media_id: string
+          position: number
+        }
+        Insert: {
+          description?: string | null
+          item_id: string
+          kind: string
+          media_id: string
+          position: number
+        }
+        Update: {
+          description?: string | null
+          item_id?: string
+          kind?: string
+          media_id?: string
+          position?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "member_media_uses_media_id_fkey"
+            columns: ["media_id"]
+            referencedRelation: "member_media"
+            referencedColumns: ["media_id"]
+          },
+        ]
+      }
       member_mutes: {
         Row: {
           created_at: string
@@ -6786,6 +6881,10 @@ export type Database = {
         Returns: Json
       }
       delete_invoice_scan: { Args: { p_scan_id: string }; Returns: Json }
+      delete_media: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
+      }
       dismiss_pricing_alert: {
         Args: { p_days?: number; p_wine_id: string }
         Returns: string
@@ -6818,6 +6917,10 @@ export type Database = {
       find_or_create_wines_batch: {
         Args: { p_restaurant_id: string; p_wines: Json }
         Returns: string[]
+      }
+      finish_media_upload: {
+        Args: { p_media_id: string; p_stored: Json }
+        Returns: Json
       }
       follow_member: {
         Args: { p_member_id: string; p_operation_key: string }
@@ -7540,6 +7643,10 @@ export type Database = {
       snooze_drink_window_alert: {
         Args: { p_days?: number; p_wine_id: string }
         Returns: string
+      }
+      start_media_upload: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
       }
       unaccent: { Args: { "": string }; Returns: string }
       undo_last_pour: {
