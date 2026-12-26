@@ -433,7 +433,7 @@ describe("what one person was told", () => {
     }
     // Not when they went on to something else, or had nothing in hand when the connection came back.
     const other = document.body.appendChild(document.createElement("input"));
-    for (const went of [true, false]) {
+    for (const went of [false, true]) {
       server.onRead = lost;
       const page = await mount(<JoinPage />), read = later();
       act(() => { if (went) button(page, "Try again").focus(); });
