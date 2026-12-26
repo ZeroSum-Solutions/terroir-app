@@ -10,11 +10,13 @@ import { askForAge } from "@/lib/pilot/age-visit";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { recheckAccount } from "@/lib/pilot/page-account";
 import { FollowButton } from "../feed/follow-button";
+import { PersonPanel as Messages } from "../inbox/person-panel";
 import { BlockButton } from "../safety/block-button";
 import { ReportButton } from "../safety/report-button";
 import styles from "../service/pilot-flow.module.css";
 import { HeldScreen, mayPass } from "../setup/held-screen";
 import { CARD, PRIMARY_LINK } from "../setup/setup-api";
+import { PanelBoundary } from "../shell/panel-boundary";
 import { PersonPanels } from "../shell/person-panels";
 import { FailedRead } from "./failed-read";
 import type { Refused } from "./form-parts";
@@ -29,9 +31,10 @@ type Reader = Extract<ReturnType<typeof useMe>["state"], { kind: "visitor" | "tu
 export function PersonClient({ id }: { id: string | null }) {
   const page = useMe();
   const { state } = page;
-  if (state.kind === "visitor" || state.kind === "turned-off") return <Person key={`${state.kind} ${id}`} id={id} reader={state} />;
+  // Another person starts afresh. Another reader does too, because the page goes away until it is known who they are.
+  if (state.kind === "visitor" || state.kind === "turned-off") return <Person key={id} id={id} reader={state} />;
   if (state.kind !== "signed-in") return <><Head name="Profile" />{whileUnknown(page)}</>;
-  return <HeldScreen held={page.held} onRetry={page.checkAgain}><Person key={`${state.me.accountId} ${id}`} id={id} reader={state} /></HeldScreen>;
+  return <HeldScreen held={page.held} onRetry={page.checkAgain}><Person key={id} id={id} reader={state} /></HeldScreen>;
 }
 
 function Head({ name, children }: { name: string; children?: ReactNode }) {
@@ -99,7 +102,13 @@ function Person({ id, reader }: { id: string | null; reader: Reader }) {
           </div>
         ) : <FollowButton target={{ kind: "member_profile", id: person.memberId }} state={relation?.iFollow ?? null} accountId={accountId} onChanged={() => setAgain((value) => value + 1)} />}
         {detail === "full" ? <PersonPanels memberId={person.memberId} isMe={isMe} accountId={accountId} />
-          : <p className="text-ink-soft">{relation?.iFollow === "requested" ? "You asked to follow them. Once they say yes, you see more here." : "Only their followers see more here."}</p>}
+          : (
+            <>
+              <p className="text-ink-soft">{relation?.iFollow === "requested" ? "You asked to follow them. Once they say yes, you see more here." : "Only their followers see more here."}</p>
+              {/* A first message may go to anyone whose name the reader sees. It waits there as a request. */}
+              <PanelBoundary name="Messages" subject={`${person.memberId}:${accountId}`}><Messages memberId={person.memberId} isMe={false} accountId={accountId} /></PanelBoundary>
+            </>
+          )}
         {isMe ? null : (
           <div className="flex flex-wrap gap-sm empty:hidden">
             <ReportButton item={{ kind: "member_profile", id: person.memberId }} accountId={accountId} />

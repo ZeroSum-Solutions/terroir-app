@@ -1,4 +1,4 @@
-import { act, createElement, type ReactNode } from "react";
+import { act, createElement, useState, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AUDIENCES, PEOPLE_REFUSALS } from "@/domains/pilot/people/port";
@@ -8,6 +8,7 @@ import type { BlockButtonProps } from "../safety/block-button";
 import type { ReportButtonProps } from "../safety/report-button";
 import type { PersonPanelProps } from "../shell/person-panels";
 import PeoplePage from "./page";
+import { PersonClient } from "./person-client";
 import {
   as, backToTab, button, follow, installPeopleServer, later, member, refusal, said, server, sessionChanged, visible, yes, type Member,
 } from "./people.test-helper";
@@ -17,8 +18,8 @@ const router = vi.hoisted(() => ({ replace: vi.fn<(href: string) => void>() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 const { given, part } = vi.hoisted(() => {
   /** What the other lanes' parts were last given, and null while a part has not been on the page. */
-  const given = { follow: null, block: null, report: null, panels: null } as {
-    follow: FollowButtonProps | null; block: BlockButtonProps | null; report: ReportButtonProps | null; panels: PersonPanelProps | null;
+  const given = { follow: null, block: null, report: null, panels: null, messages: null } as {
+    follow: FollowButtonProps | null; block: BlockButtonProps | null; report: ReportButtonProps | null; panels: PersonPanelProps | null; messages: PersonPanelProps | null;
   };
   const part = (name: keyof typeof given) => function Part(props: object) {
     Object.assign(given, { [name]: props });
@@ -30,11 +31,12 @@ vi.mock("../feed/follow-button", () => ({ FollowButton: part("follow") }));
 vi.mock("../safety/block-button", () => ({ BlockButton: part("block") }));
 vi.mock("../safety/report-button", () => ({ ReportButton: part("report") }));
 vi.mock("../shell/person-panels", () => ({ PersonPanels: part("panels") }));
+vi.mock("../inbox/person-panel", () => ({ PersonPanel: part("messages") }));
 
 installPeopleServer();
 afterEach(async () => {
   await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); router.replace.mockReset(); window.history.replaceState(null, "", "/");
-  Object.assign(given, { follow: null, block: null, report: null, panels: null });
+  Object.assign(given, { follow: null, block: null, report: null, panels: null, messages: null });
 });
 
 const show = async (id: string | string[]) => mount(await PeoplePage({ searchParams: Promise.resolve({ id }) }));
@@ -79,11 +81,12 @@ describe("what a reader sees of someone", () => {
     expect(given.block).toMatchObject({ memberId: bo.memberId, accountId: ada.account });
   });
 
-  it("shows only the name of a profile that is for followers, and loads nobody's panels", async () => {
+  it("shows only the name of a profile that is for followers, with a way to write but no other panel", async () => {
     const { ada, bo } = await people("followers");
     const page = await show(bo.memberId);
     expect(title(page)).toBe("Bo Example");
-    expect(parts(page)).toEqual(["follow", "report", "block"]);
+    expect(parts(page)).toEqual(["follow", "messages", "report", "block"]);
+    expect(given.messages).toEqual({ memberId: bo.memberId, isMe: false, accountId: ada.account });
     expect(visible(page)).toContain("Only their followers see more here.");
     await follow(ada, bo);
     await act(async () => given.follow!.onChanged!());
@@ -91,7 +94,7 @@ describe("what a reader sees of someone", () => {
     expect(given.follow!.state).toBe("requested");
     await yes(bo, ada);
     await backToTab();
-    expect(parts(page)).toContain("panels");
+    expect(parts(page)).toEqual(["follow", "panels", "report", "block"]);
     expect(given.follow!.state).toBe("yes");
   });
 
@@ -150,7 +153,7 @@ describe("an account that is turned off", () => {
     const { bo } = await people("members");
     turnOff(bo.memberId);
     const page = await show(bo.memberId);
-    expect(visible(page)).toContain("We can't find that person");
+    expect(visible(page)).toContain("Many people show it only to members. Your account is turned off. To use another one, sign out first.");
     expect([link(page, "Sign out from Your account"), link(page, "Sign in"), link(page, "Join Terroir")]).toEqual(["/pilot/account", undefined, undefined]);
   });
 
@@ -227,7 +230,9 @@ describe("a page that can't be shown", () => {
     expect(link(await show(bo.memberId), "Join Terroir")).toBe("/pilot/people/join");
     await cleanup();
     server.account = ada.account;
-    expect(link(await show(crypto.randomUUID()), "Find people")).toBe("/pilot/people");
+    const page = await show(crypto.randomUUID());
+    expect(link(page, "Find people")).toBe("/pilot/people");
+    expect(visible(page)).not.toContain("only to members");
   });
 
   it("asks a member for the age answer first, but not for their own page", async () => {
@@ -318,6 +323,39 @@ describe("blocking, and who is here", () => {
     const page = await show(bo.memberId);
     await vi.waitFor(() => expect(title(page)).toBe("Bo Example"));
     expect(given.panels).toMatchObject({ accountId: null });
+  });
+
+  it("starts afresh when a link on the page leads to someone else", async () => {
+    const { bo } = await people();
+    const cy = await member("cy_example", "Cy Example", "members"), answer = later();
+    let go!: (id: string) => void;
+    const page = await mount(createElement(function Address() {
+      const [id, setId] = useState(bo.memberId);
+      go = setId;
+      return createElement(PersonClient, { id });
+    }));
+    expect(title(page)).toBe("Bo Example");
+    server.onRead = async (reply) => { await answer.wait; return reply(); };
+    act(() => go(cy.memberId));
+    expect([title(page), parts(page)]).toEqual(["Profile", []]);
+    await answer.release();
+    expect(title(page)).toBe("Cy Example");
+  });
+
+  it("goes by the last answer, also when an earlier one arrives after it", async () => {
+    const { ada, bo } = await people();
+    const page = await show(bo.memberId), slow = later();
+    server.onRead = async (reply) => { const sent = await reply(); await slow.wait; return sent; };
+    await act(async () => given.follow!.onChanged!());
+    // Asking again gives up the first question, and that is not a failure to show.
+    await act(async () => given.follow!.onChanged!());
+    expect([title(page), button(page, "Try again")]).toEqual(["Bo Example", undefined]);
+    server.onRead = (reply) => reply();
+    await server.world.block(bo.account, ada.account);
+    await act(async () => given.follow!.onChanged!());
+    expect(visible(page)).toContain("We can't find that person");
+    await slow.release();
+    expect(visible(page)).toContain("We can't find that person");
   });
 
   it("asks a visitor once, even when the answer makes no sense", async () => {
