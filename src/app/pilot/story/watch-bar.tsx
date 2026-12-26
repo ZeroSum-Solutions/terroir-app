@@ -12,7 +12,7 @@ import type { Refused } from "./story-api";
 import styles from "./story.module.css";
 
 /** Where a person can settle what the refusal is about. */
-const WAY_ON: Partial<Record<Refused["code"], { href: string; words: string }>> = {
+export const WAY_ON: Partial<Record<Refused["code"], { href: string; words: string }>> = {
   PEOPLE_NOT_JOINED: { href: "/pilot/people/join", words: "Join" },
   PEOPLE_AGE_NEEDED: { href: "/pilot/people/me", words: "Confirm your age" },
   STORY_WATCHES_FULL: { href: "/pilot/story", words: "Your watched wines" },

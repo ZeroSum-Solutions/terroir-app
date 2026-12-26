@@ -2,10 +2,11 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { NEW_COUNT_MAX, STORY_PAGE } from "@/domains/pilot/story/port";
-import { cleanup } from "@/test/render";
+import { cleanup, mount } from "@/test/render";
 
 import { ana, bo, button, heldBack, marks, openPanel as open, press, said, settle, watched, y2015, y2016 } from "./story.test-helper";
 import { SEEN_AFTER_MS } from "./use-seen";
+import { WatchedWines } from "./watched-wines";
 
 /** Stands in for the browser's own, which also tells of each line once at the start. `show` puts lines, or a part of them, on the screen for a while, and `then` tells how that ends. */
 let watching: { lines: Set<Element>; tell: IntersectionObserverCallback; threshold: number }[] = [];
@@ -159,6 +160,21 @@ describe("reading what is new", () => {
       expect([button("Only new"), document.activeElement]).toEqual([undefined, document.querySelector("h2")]);
       await cleanup();
     }
+  });
+
+  it("lets the next page wait for a press and for the mark", async () => {
+    const server = await watched((s) => { s.post(); });
+    await open();
+    await show(marks());
+    const late = heldBack();
+    server.nextSent = [late.held];
+    await press("Stop watching");
+    await cleanup();
+    expect(server.sent.map((command) => command.kind)).toEqual(["unwatch", "mark_read"]);
+    await mount(<WatchedWines />);
+    await settle();
+    await late.go();
+    expect(document.querySelector("h2")!.textContent).toBe("You don’t watch any wines");
   });
 
   it("doesn't let a mark without an answer hold up the next page for long", async () => {

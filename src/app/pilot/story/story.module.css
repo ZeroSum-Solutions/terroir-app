@@ -22,4 +22,12 @@
 .open { display: inline-flex; align-items: center; min-height: 44px; padding-right: 12px; color: inherit; font-size: 14px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 .problem { display: grid; justify-items: start; gap: 12px; }
 
+/* The list of watched wines. */
+.watched { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 12px 0; border-top: 1px solid var(--t-rule); }
+/* The button goes below when a zoomed page leaves the name too little room. */
+.about { flex: 1 1 160px; min-width: 0; }
+.wine { display: grid; align-content: center; min-height: 44px; color: inherit; }
+.wine .name { font-size: 17px; line-height: 1.3; text-decoration: underline; text-underline-offset: 3px; }
+.whole { flex-basis: 100%; }
+
 @media (min-width: 640px) { .panel { padding: 24px; } }
