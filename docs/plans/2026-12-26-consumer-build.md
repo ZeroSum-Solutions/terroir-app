@@ -45,7 +45,7 @@ Run repo commands through `bash scripts/local/candidate-env.sh`, as `AGENTS.md` 
 - A change to a landed table is a new migration at the tail. So is any migration from a parked restaurant draft.
 - Never use 0112 to 0126. They are reserved for unbuilt tables in the old restaurant model.
 
-**While its tables have not landed**, a lane builds the domain rules, screens and tests against `fake.ts`, an in-memory version of its port. Its route answers 503 "not ready". A development-only switch may serve the fake for screenshots; a test proves production builds ignore it. When the migration lands, one PR adds the real adapter, and the same port tests run against both. Pilot adapters use an untyped database client and check rows with zod, so lanes never wait for generated types.
+**While its tables have not landed**, a lane builds the domain rules, screens and tests against `fake.ts`, an in-memory version of its port. Its route answers 503 "not ready". For screenshots, `TERROIR_PILOT_FAKES=on bash scripts/local/dev-local.sh` lets a route serve the fake. The handler starts with `if (!pilotFakesOn()) return notReady();` from `src/lib/pilot/fakes.ts`, then opens its reader, then loads `fake.ts` with `await import()`. A production build ignores the switch, and CI and every other wrapped command refuse it. When the migration lands, one PR adds the real adapter, and the same port tests run against both. Pilot adapters use an untyped database client and check rows with zod, so lanes never wait for generated types.
 
 **Generated types.** The generator is pinned to one image digest, which covers arm64 and x86-64, so any thread's machine can regenerate types. It needs Docker's containerd image store ([local stack](../runbooks/local-stack.md) says how to check). CI checks the snapshot and the down files (`src/test/contracts/schema-snapshot.test.ts` and `schema-down-files.test.ts`). It does not check that the types match the schema.
 
@@ -125,12 +125,12 @@ No lane owns `src/domains/custody/`, `src/domains/wine-knowledge/` or the restau
   3. Stub pages, workspace paths, `entry.ts` per lane, navigation that reads it.
   4. `wine-panel.tsx` and `person-panel.tsx` stubs per lane, in fixed lists the wine and person pages render. Typed stubs of the shared parts: report, block and follow buttons, photo and photo picker. Their lanes replace them.
   5. Age check. `/pilot/age` asks and `/api/pilot/age` answers with a signed cookie; both, and the join page and its route, work without one. One server helper makes every `public_*` call. It first needs a verified signed-in user who has confirmed age, or a valid cookie. The proxy can't do this, because it does not verify sessions, so a made-up session cookie must not count. The local start script makes the signing secret.
-  6. Development-only fake switch. The local wrapper refuses unknown variables, so add this exact one to `candidate-env.sh` and `candidate-target.mjs`. It is refused in CI and in production builds.
+  6. Development-only fake switch, `TERROIR_PILOT_FAKES=on`. The local wrapper refuses unknown variables, so add this exact one to `candidate-env.sh` and `candidate-target.mjs`. It is refused in CI and ignored by production builds.
   7. Register the five `e2e` files with one small real check each, in `browser-run.mjs`, `playwright.config.ts`, the CI lint list and their contract tests. Add one guarded two-person helper; specs still can't open a browser themselves.
   8. The workspaces answer says whether the account carries the member mark. A marked account that has not finished joining goes to `/pilot/people/join`. An unmarked account still goes to `/pilot/setup`, and those tests do not change.
   9. Consumer home. The age page sends a visitor with no page to return to `/pilot`, so the signed-out home must give them a public place to open.
   10. Invented data runner that loads each lane's `demo.ts`.
-  11. Move live consumer writes from the action map's exclusions into the map.
+  11. Check that every connected consumer write has its row in the action map (section 5, rule 13).
 - **Out of scope:** feature logic; a second workflow; hosting.
 
 ### S. Schema
@@ -334,12 +334,13 @@ Any lane may build in Wave 1, but no write adapter for shared content merges unt
 11. **The coordinator keeps the schema queue:** who lands now, and which port S drafts next.
 12. **Age and signed-out reads.** `src/lib/pilot/public-read.ts` has one helper for each kind of view. A route looks at which view is asked for, then calls that helper before anything else.
     - *Signed-out people may read it:* `openConsumerReader(request)`. Where the lane has a signed-in function for that view, a joined member is answered from it, because it knows about blocks. Everyone else, an account that is turned off included, is answered from its `public_*` function.
-    - *Only signed-in people may read it:* `openAccountReader()`. It never asks for an age, so a person's own lists always open. For a view that only members may read, such as Market or finding people, the lane's own function refuses first with PEOPLE_NOT_JOINED or PEOPLE_AGE_NEEDED.
+    - *Only signed-in people may read it:* `openAccountReader()`. It never asks for an age, so a person's own lists always open. For a view that only members may read, such as Market or finding people, the lane's own function refuses first with PEOPLE_NOT_JOINED or PEOPLE_AGE_NEEDED. A route whose views are all for signed-in people, and whose port adapter runs its reads and its commands, may open the session itself: `pinSession()` once, then a `createStatelessAuthClient()` for this request, with ``.setHeader("Authorization", `Bearer ${accessToken}`)`` on every call. When `pinSession()` gives no user, it answers 401 only if the session has `ended`, and otherwise 503 with `noteFailure`. A refusal in the lane's table keeps its own status, and words about saving are never shown for a read. Any other fault is a 503 with `noteFailure`.
     - *By id, and it may be the person's own,* such as a photo or a profile: `readOwnFirst(request, own, everyone)`. It asks the lane's signed-in function first, because a person's own things need no age answer.
 
     Read `readPublic` off the reader each time, as in `reader.readPublic("public_…")`. A contract test refuses the name anywhere else, and refuses a People or Media adapter that hands the server's database client to another file.
 
     Before the age answer a visitor gets a 403 with code `age_needed`. A page's main read passes the code and its router to `askForAge` from `src/lib/pilot/age-visit.ts`; a panel shows nothing. A member whose account holds no current answer gets PEOPLE_AGE_NEEDED instead, even where the browser holds a visitor's yes, and the page links to `/pilot/people/me`. Wine content comes only from the API, never from the page file or its metadata.
+13. **Connecting a route.** The pull request that connects a lane's `GET` or `POST` also changes that route's line in `src/test/contracts/agent-action-map.data.ts` and regenerates `docs/agent/action-map.md`. These are the only two of P's files a lane changes. A `GET` that works: change the line to "reads". A `POST` that works: delete the line and add one row for it, which names every command and everything it writes. A `POST` that only reads gets a row too, with `readInEffect: true`. A test fails while a line or a row is untrue.
 
 ## 6. Risks and what you would cut first
 

@@ -50,6 +50,13 @@ test("resolveAssistantMode maps unset/unknown/offline, guided-demo, and live cle
   assert.equal(resolveAssistantMode({ TERROIR_AGENT_MODEL: "live" }), "live");
 });
 
+test("validateEnvShape reports a short age secret and any lane fakes switch, by name only", () => {
+  assert.equal(validateEnvShape(validEnv({ TERROIR_AGE_COOKIE_SECRET: "s".repeat(32) })).ok, true);
+  const report = validateEnvShape(validEnv({ TERROIR_AGE_COOKIE_SECRET: "t".repeat(31), TERROIR_PILOT_FAKES: "off" }));
+  assert.deepEqual(report.issues, ["Invalid shape for env var TERROIR_AGE_COOKIE_SECRET", "Invalid shape for env var TERROIR_PILOT_FAKES"]);
+  assert.doesNotMatch(JSON.stringify(report), /ttt/);
+});
+
 test("validateEnvShape verifies required keys and never prints secret values", () => {
   const env = validEnv();
   const ok = validateEnvShape(env);

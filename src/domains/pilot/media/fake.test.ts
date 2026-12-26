@@ -202,7 +202,7 @@ describe("who can load a photo", () => {
     expect([await canLoad(ben, photo), await canLoad(ann, photo)]).toEqual([false, true]);
   });
 
-  it("reads as a visitor only for an account that has not joined", async () => {
+  it("reads as a visitor only for an account that has not joined or is turned off", async () => {
     const photo = await add(ann);
     attach(ann, POST, [plain(photo)]);
     show("visitor", POST);
@@ -211,6 +211,12 @@ describe("who can load a photo", () => {
     expect(await canLoad(ben, photo)).toBe(true);
     ben.actorId = null;
     expect(await canLoad(ben, photo)).toBe(true);
+    for (const who of [ann, mo]) who.turnedOff = true;
+    expect([await canLoad(ann, photo), await canLoad(mo, photo)]).toEqual([true, true]);
+    seen.clear(); // not on any page now, so not for a visitor, and not for its owner either while the account is off
+    expect([await canLoad(ann, photo), await canLoad(mo, photo)]).toEqual([false, false]);
+    ann.turnedOff = false;
+    expect(await canLoad(ann, photo)).toBe(true);
   });
 
   it("asks a joined person for their age first, whatever the id, except for their own photo", async () => {
@@ -271,7 +277,8 @@ describe("deleting", () => {
     Object.assign(ann, { turnedOff: true, joined: false, ageConfirmed: false, consent: "withdrawn", suspended: true });
     const own = media.as(ann.accountId);
     const all = async () => [await own.read(photo), await own.mine(null), await own.remove(deleteOf(ann, photo))];
-    expect(await all()).toEqual(Array(3).fill({ ok: false, refusal: "SETUP_ACTOR_DISABLED" }));
+    const off = { ok: false, refusal: "SETUP_ACTOR_DISABLED" };
+    expect(await all()).toEqual([NOT_FOUND, off, off]);
     ann.turnedOff = false;
     expect(await all()).toMatchObject([{ ok: true }, { value: { photos: [{ mediaId: photo }] } }, { ok: true }]);
   });

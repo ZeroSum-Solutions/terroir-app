@@ -106,21 +106,21 @@ The Clearing cases table says which files a row or an exclusion clears.
 - `src/app/api/wine-list-sections/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
 - `src/app/api/wine-lists/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
 - `src/app/api/wines/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
-- `src/app/api/pilot/bottles/`: Consumer route. It answers 503 and writes nothing until its lane connects real data; lane P then moves its writes into the table above (`docs/plans/2026-12-26-consumer-build.md`, slice 11). The assistant has no transport to it.
-- `src/app/api/pilot/clubs/`: Consumer route. It answers 503 and writes nothing until its lane connects real data; lane P then moves its writes into the table above (`docs/plans/2026-12-26-consumer-build.md`, slice 11). The assistant has no transport to it.
-- `src/app/api/pilot/feed/`: Consumer route. It answers 503 and writes nothing until its lane connects real data; lane P then moves its writes into the table above (`docs/plans/2026-12-26-consumer-build.md`, slice 11). The assistant has no transport to it.
-- `src/app/api/pilot/inbox/`: Consumer route. It answers 503 and writes nothing until its lane connects real data; lane P then moves its writes into the table above (`docs/plans/2026-12-26-consumer-build.md`, slice 11). The assistant has no transport to it.
-- `src/app/api/pilot/label/`: Consumer route. It answers 503 and writes nothing until its lane connects real data; lane P then moves its writes into the table above (`docs/plans/2026-12-26-consumer-build.md`, slice 11). The assistant has no transport to it.
-- `src/app/api/pilot/learn/`: Consumer route. It answers 503 and writes nothing until its lane connects real data; lane P then moves its writes into the table above (`docs/plans/2026-12-26-consumer-build.md`, slice 11). The assistant has no transport to it.
-- `src/app/api/pilot/market/`: Consumer route. It answers 503 and writes nothing until its lane connects real data; lane P then moves its writes into the table above (`docs/plans/2026-12-26-consumer-build.md`, slice 11). The assistant has no transport to it.
-- `src/app/api/pilot/media/`: Consumer route. It answers 503 and writes nothing until its lane connects real data; lane P then moves its writes into the table above (`docs/plans/2026-12-26-consumer-build.md`, slice 11). The assistant has no transport to it.
-- `src/app/api/pilot/people/`: Consumer route. It answers 503 and writes nothing until its lane connects real data; lane P then moves its writes into the table above (`docs/plans/2026-12-26-consumer-build.md`, slice 11). The assistant has no transport to it.
-- `src/app/api/pilot/producers/`: Consumer route. It answers 503 and writes nothing until its lane connects real data; lane P then moves its writes into the table above (`docs/plans/2026-12-26-consumer-build.md`, slice 11). The assistant has no transport to it.
-- `src/app/api/pilot/reviews/`: Consumer route. It answers 503 and writes nothing until its lane connects real data; lane P then moves its writes into the table above (`docs/plans/2026-12-26-consumer-build.md`, slice 11). The assistant has no transport to it.
-- `src/app/api/pilot/safety/`: Consumer route. It answers 503 and writes nothing until its lane connects real data; lane P then moves its writes into the table above (`docs/plans/2026-12-26-consumer-build.md`, slice 11). The assistant has no transport to it.
-- `src/app/api/pilot/storage/`: Consumer route. It answers 503 and writes nothing until its lane connects real data; lane P then moves its writes into the table above (`docs/plans/2026-12-26-consumer-build.md`, slice 11). The assistant has no transport to it.
-- `src/app/api/pilot/story/`: Consumer route. It answers 503 and writes nothing until its lane connects real data; lane P then moves its writes into the table above (`docs/plans/2026-12-26-consumer-build.md`, slice 11). The assistant has no transport to it.
-- `src/app/api/pilot/wines/`: Consumer route. It answers 503 and writes nothing until its lane connects real data; lane P then moves its writes into the table above (`docs/plans/2026-12-26-consumer-build.md`, slice 11). The assistant has no transport to it.
+- `src/app/api/pilot/bottles/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/clubs/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/feed/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/inbox/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/label/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/learn/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/market/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/media/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/people/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/producers/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/reviews/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/safety/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/storage/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/story/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/wines/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
 - `src/app/api/pilot/age/`: A visitor's own answer about their age. It sets one signed cookie in that browser, writes no row and changes no account. The assistant has no transport to it.
 - `src/app/api/dev-login/`: Development sign-in bypass: it answers 404 in production, `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
 - `src/app/auth/`: Account state (sign-out route, password reset server action), not a pilot write. `src/proxy.ts` answers 404 for these paths, and the assistant has no transport to them.
