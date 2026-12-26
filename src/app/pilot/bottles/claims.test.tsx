@@ -70,7 +70,7 @@ describe("adding what the owner knows", () => {
     server.next = [read.wait];
     await press("Save");
     expect(await claims()).toMatchObject([{ said: { kind: "bought", when: "2019-05-07", words: "A small shop", source: "paper", confidence: "likely" } }]);
-    expect([form(), status()]).toEqual([null, "Saved."]);
+    expect([form(), status()]).toEqual([null, "What you said was saved."]);
     await read.go();
     expect(document.activeElement).toBe(lines()[0]);
     expect(lines()[0].textContent).toContain("May 7, 2019");
@@ -135,7 +135,7 @@ describe("adding what the owner knows", () => {
   it("leaves the focus where the person put it while it was on its way", async () => {
     await begin();
     const away = () => document.querySelector<HTMLElement>('a[href="/pilot/collection"]')!;
-    for (const [answer, words] of [[fails("BOTTLES_CLAIMS_FULL", 409), ""], [null, "Saved."]] as const) {
+    for (const [answer, words] of [[fails("BOTTLES_CLAIMS_FULL", 409), ""], [null, "What you said was saved."]] as const) {
       const post = later();
       server.nextSent = [post.wait.then(() => answer)];
       await press("Save");
@@ -164,7 +164,7 @@ describe("adding what the owner knows", () => {
     const [year, month, day] = new Date(server.clock.time).toISOString().slice(0, 10).split("-");
     await fill({ ...VALID, year, month, day });
     await press("Save");
-    expect(status()).toBe("Saved. It is further down, with the later lines.");
+    expect(status()).toBe("What you said was saved. It is further down, with the later lines.");
     expect(document.activeElement).toBe(button("Add what you know"));
   });
 
@@ -172,7 +172,7 @@ describe("adding what the owner knows", () => {
     await begin();
     server.next = ["lost"];
     await press("Save");
-    expect([status(), lines().length]).toEqual(["Saved.", 1]);
+    expect([status(), lines().length]).toEqual(["What you said was saved.", 1]);
     expect(document.activeElement).toBe(button("Add what you know"));
     await press("Try again");
     expect(document.activeElement).toBe(lines()[0]);
@@ -186,7 +186,7 @@ describe("adding what the owner knows", () => {
     await begin();
     server.next = [fails("SETUP_AUTH_REQUIRED", 401)];
     await press("Save");
-    expect([status(), document.activeElement]).toEqual(["Saved.", lines()[0]]);
+    expect([status(), document.activeElement]).toEqual(["What you said was saved.", lines()[0]]);
   });
 
   it("doesn't take the focus out of a field when the lines come late", async () => {
@@ -212,7 +212,7 @@ describe("adding what the owner knows", () => {
     await fill(VALID);
     await press("Save");
     await page.go();
-    expect([lines()[0].querySelector("h3")?.textContent, status()]).toEqual(["Bought", "Saved."]);
+    expect([lines()[0].querySelector("h3")?.textContent, status()]).toEqual(["Bought", "What you said was saved."]);
   });
 });
 
@@ -326,7 +326,7 @@ describe("when nobody knows if it was saved", () => {
     await act(async () => { requestWorkspaceNavigation("/pilot/collection"); });
     expect(alerts()).toEqual(["This is still being sent. Wait for the answer, then leave."]);
     await post.go();
-    expect([form(), status()]).toEqual([null, "Saved."]);
+    expect([form(), status()]).toEqual([null, "What you said was saved."]);
   });
 
   it("says where to look when the answer of an older form is lost while a new one is open", async () => {
@@ -433,7 +433,7 @@ describe("leaving with something typed", () => {
   });
 
   it.each([
-    [null, "Saved."], ["lost", DOUBT],
+    [null, "What you said was saved."], ["lost", DOUBT],
   ])("still gets the answer (%s) of what was on its way when it was cleared", async (answer, words) => {
     await begin({ ...VALID, words: "Mine" });
     const post = later();
@@ -498,7 +498,7 @@ describe("changing a line", () => {
     await press("Save");
     expect((await claims())[0]).toMatchObject({ said: { ...GIFT, when: "2018" }, earlier: [{ said: { when: "2019-05-07" } }] });
     expect(lines()[0].textContent).toContain("What you said before");
-    expect([status(), document.activeElement]).toEqual(["Saved.", lines()[0]]);
+    expect([status(), document.activeElement]).toEqual(["What you said was saved.", lines()[0]]);
     await press("Change: Received as a gift");
     expect(status()).toBe("");
   });
@@ -526,7 +526,7 @@ describe("changing a line", () => {
     expect(document.querySelector("ol")?.textContent).toContain("Phone");
     await press("Save");
     expect(await claims()).toMatchObject([{ said: { words: "Changed here" }, earlier: [{}, { said: { words: "Phone" } }] }]);
-    expect([alerts(), status()]).toEqual([[], "Saved."]);
+    expect([alerts(), status()]).toEqual([[], "What you said was saved."]);
   });
 
   it("writes a new line when the old one was taken back elsewhere, and says so first", async () => {

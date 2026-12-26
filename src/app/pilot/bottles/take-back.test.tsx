@@ -114,7 +114,7 @@ describe("taking a line back", () => {
     expect(alerts()).toEqual([]);
     await fill(VALID);
     await press("Save");
-    expect([alerts(), status()]).toEqual([[], "Saved."]);
+    expect([alerts(), status()]).toEqual([[], "What you said was saved."]);
     server.nextSent = [fails("BOTTLES_CLAIMS_FULL", 409)];
     await press("Change: ");
     await press("Save");

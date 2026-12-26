@@ -15,6 +15,7 @@ export type BottlePages<V extends BottlesView> = {
   held: Held<V> | null; task: Task | null; problem: { task: Task; refused: Refused } | null;
   /** Reads from the start again, as far as it was open, or the next page. */
   read: (task: Task) => Promise<void>;
+  /** What is held when it is called, for an answer that comes later than the render that asked. */ now: () => Held<V> | null;
 };
 
 /**
@@ -77,5 +78,6 @@ export function useBottlePages<Q extends BottlesQuery>(query: Q, accountId: stri
     };
   }, [read]);
 
-  return { held, task, problem, read };
+  const now = useCallback(() => shown.current, []);
+  return { held, task, problem, read, now };
 }
