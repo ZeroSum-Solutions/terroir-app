@@ -1,11 +1,14 @@
 "use client";
 
+import { useState } from "react";
+
 import { MARKET_TERMS, marketQuerySchema, type MarketRead } from "@/domains/pilot/market/port";
 
 import { ReportThis } from "./held-words";
 import { Loaded } from "./market-answers";
 import { AppLink, COLLECTION, MARKET, PersonName, WineHead } from "./market-parts";
 import { historyWords, priceWords, stateWords } from "./market-words";
+import { OwnListing } from "./own-listing";
 import { SignedInOnly } from "./signed-in-only";
 import { useMarketRead } from "./use-market-read";
 
@@ -24,12 +27,18 @@ export function OneListing({ listingId }: { listingId: string | null }) {
 }
 
 function Shown({ accountId, listingId, check }: { accountId: string; listingId: string; check: number }) {
-  const found = useMarketRead({ view: "listing", id: listingId }, accountId, check);
+  const found = useMarketRead({ view: "listing", id: listingId }, accountId, check), { read } = found;
+  // Something can have been carried out on a listing that can't be opened any more. A seller finds it among their own in any case.
+  const [hasActed, setActed] = useState(false);
+  const after = () => { setActed(true); return read(); };
   return (
-    <Loaded of={found} elsewhere={<AppLink href={MARKET}>See all listings</AppLink>}>
+    <Loaded of={found} elsewhere={hasActed ? <><p className="text-control">Your listings show what became of it.</p><AppLink href={`${MARKET}?show=mine`}>See your listings</AppLink></>
+      : <AppLink href={MARKET}>See all listings</AppLink>}
+    >
       {(listing) => (
         <article className="grid gap-xl">
           <Bottle listing={listing} />
+          {listing.own ? <OwnListing accountId={accountId} listing={listing} own={listing.own} onDone={after} /> : null}
           <Past listing={listing} />
           <section aria-labelledby="terms" className="grid justify-items-start gap-xs">
             <h2 id="terms" className="font-serif text-subheading font-bold">How a sale works</h2>
