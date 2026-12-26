@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 
 import { focusIsFree } from "./free-focus";
+import { readSafety } from "./safety-api";
 import { SafetyList } from "./safety-list";
 import { SheetProblem } from "./safety-sheet";
 import { when } from "./safety-words";
@@ -14,12 +15,12 @@ import { useSafetyPages, type OwnRow } from "./use-safety-pages";
 const WORDS = {
   blocks: {
     title: "Blocked people", about: "While you’re signed in, you don’t see each other. We don’t tell them.", empty: "You haven’t blocked anyone.", older: "Show earlier blocks",
-    since: "Blocked", undo: "Unblock", undoing: "Unblocking…", undone: "Your block has ended.", command: "unblock",
+    since: "Blocked", undo: "Unblock", undoing: "Unblocking…", undone: "Your block has ended.", gone: "Your block had already ended. You can block them again on their profile.", command: "unblock",
     warning: "This ends your block. A follow that ended with it does not come back.",
   },
   mutes: {
     title: "Muted people", about: "They are out of your lists. They can’t tell.", empty: "You haven’t muted anyone.", older: "Show earlier mutes",
-    since: "Muted", undo: "Unmute", undoing: "Unmuting…", undone: "Your mute has ended.", command: "unmute", warning: null,
+    since: "Muted", undo: "Unmute", undoing: "Unmuting…", undone: "Your mute has ended.", gone: "", command: "unmute", warning: null,
   },
 } as const;
 
@@ -27,7 +28,7 @@ const WORDS = {
 export function HeldPeople({ view, accountId, check }: { view: "blocks" | "mutes"; accountId: string; check: unknown }) {
   const words = WORDS[view];
   const list = useSafetyPages(view, accountId, check);
-  const { send, busy, problem, reset } = useSafetyCommand(accountId);
+  const { send, busy, problem, code, reset } = useSafetyCommand(accountId);
   /** The person whose button was pressed last. */
   const [asked, setAsked] = useState<string | null>(null);
   const [sure, setSure] = useState<string | null>(null);
@@ -37,33 +38,38 @@ export function HeldPeople({ view, accountId, check }: { view: "blocks" | "mutes
   async function undo(memberId: string) {
     setAsked(memberId);
     setStatus("");
-    if (!await send({ kind: words.command, memberId })) return;
-    // The reader goes on at the next person, whose row takes this one's place.
+    if (await send({ kind: words.command, memberId })) ended(memberId, words.undone);
+  }
+
+  /** Takes the row away, says why, and goes on at the next person, whose row takes its place. */
+  function ended(memberId: string, why: string) {
     const row = heading.current?.closest("section")?.querySelector(`[data-row="${CSS.escape(memberId)}"]`);
     const next = (row?.nextElementSibling ?? row?.previousElementSibling ?? heading.current) as HTMLElement | null;
     const stayed = focusIsFree(row);
     setSure(null);
-    setStatus(words.undone);
+    setStatus(why);
     list.drop((one) => one.memberId === memberId);
     if (stayed) next?.focus({ preventScroll: true });
   }
 
-  function keep() {
+  async function keep(memberId: string) {
     setSure(null);
-    if (problem === null) return;
-    // The answer was lost, so the block may have ended all the same.
     reset();
-    void list.read("all");
+    if (code !== "unknown") return;
+    // The answer was lost, so the block may have ended all the same.
+    const now = await readSafety({ view: "relation", memberId }, accountId, new AbortController().signal);
+    if (!now.ok) void list.read("all");
+    else if (!now.value.blocked) ended(memberId, words.gone);
   }
 
   return (
-    <SafetyList title={words.title} about={words.about} empty={words.empty} older={words.older} list={list} rowKey={(row) => row.memberId} heading={heading} status={status} moved={`${sure} ${problem}`}>
+    <SafetyList title={words.title} about={words.about} empty={words.empty} older={words.older} list={list} rowKey={(row) => row.memberId} heading={heading} status={status} change={`${sure} ${problem}`}>
       {(row) => (
         <Person
           row={row} words={words} busy={busy} working={busy && asked === row.memberId} sure={sure === row.memberId} asking={sure !== null}
           problem={asked === row.memberId ? problem : null}
           onAsk={() => (words.warning === null ? void undo(row.memberId) : setSure(row.memberId))}
-          onUndo={() => void undo(row.memberId)} onKeep={keep}
+          onUndo={() => void undo(row.memberId)} onKeep={() => void keep(row.memberId)}
         />
       )}
     </SafetyList>

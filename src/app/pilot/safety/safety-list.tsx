@@ -1,28 +1,29 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 
 import { CARD } from "../setup/setup-api";
 import { focusIsFree } from "./free-focus";
 import styles from "./safety.module.css";
-import { useSettledPress } from "./settled-press";
+import { Moved } from "./settled-press";
 import type { SafetyPages } from "./use-safety-pages";
 
 /** One titled list of the Safety page: loading, empty, failed, and the older rows. `rowKey` names a row for good. */
-export function SafetyList<Row>({ title, about, empty, older, list, rowKey, heading, status, moved, children }: {
+export function SafetyList<Row>({ title, about, empty, older, list, rowKey, heading, status, change, children }: {
   title: string; about: string; empty: string; /** The words of the button that reads further. */ older: string;
   list: SafetyPages<Row>; rowKey: (row: Row) => string; heading?: Ref<HTMLHeadingElement>;
-  /** What was just done here. */ status?: string; /** Changes when something else than the rows moves what is on it. */ moved?: string; children: (row: Row) => ReactNode;
+  /** What was just done here. */ status?: string; /** Another value when something in the rows moves what is on them. */ change?: string; children: (row: Row) => ReactNode;
 }) {
   const id = useId();
   const items = useRef<HTMLUListElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const [target, setTarget] = useState<string | null>(null);
   const { rows, more, task, problem, read } = list;
-  // Rows that come and go bring another row's button under the finger.
-  const [settledRows, settledRest] = [useSettledPress(rows), useSettledPress(moved)];
+  const moved = useContext(Moved);
+  // What comes and goes here brings another button under the finger, in the lists below it too.
+  useLayoutEffect(() => { moved(); }, [moved, rows, more, problem, status, change]);
 
   // The button that was pressed may be gone, so the reader goes on at the first row it brought, which is where the button was.
   useEffect(() => {
@@ -37,7 +38,7 @@ export function SafetyList<Row>({ title, about, empty, older, list, rowKey, head
   }
 
   return (
-    <section aria-labelledby={id} className={CARD} onClickCapture={(event) => { settledRows(event); settledRest(event); }}>
+    <section aria-labelledby={id} className={CARD}>
       <h2 id={id} ref={heading} tabIndex={-1} className="font-serif text-subheading focus-ring">{title}</h2>
       <p className="mt-xs text-control text-ink-soft">{about}</p>
       <p role="status" className="text-control empty:hidden mt-sm">{status || (rows === null && task !== null ? "Loading…" : "")}</p>

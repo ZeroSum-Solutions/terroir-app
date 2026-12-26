@@ -60,7 +60,11 @@ export function SafetySheet({ title, notice = null, busy = false, onClose, child
   );
 }
 
-/** Why something was not saved, or may not have been. It takes the focus that the pressed button lost while it was busy, unless the person has gone on elsewhere on the page. */
+/**
+ * Why something was not saved, or may not have been. It takes the focus that the pressed button lost while it was busy, and
+ * comes into view even for a person who has scrolled on, because it has to be seen. A person who has gone on with something
+ * else on the page, which has the focus now, is left there.
+ */
 export function SheetProblem({ children }: { children: string }) {
   const ref = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
