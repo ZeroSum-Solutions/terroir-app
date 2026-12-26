@@ -1,0 +1,102 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import type { ProducerRead } from "@/domains/pilot/producers/port";
+import { REASONS } from "@/domains/pilot/safety/port";
+import { askForAge } from "@/lib/pilot/age-visit";
+import { confirmAccount } from "@/lib/pilot/page-account";
+import { FollowButton } from "../feed/follow-button";
+import { Photo } from "../media/photo";
+import { RISK_NOTICE } from "../people/form-parts";
+import { focusIsFree } from "../safety/free-focus";
+import { ReportButton } from "../safety/report-button";
+import pilot from "../service/pilot-flow.module.css";
+import { useSessionRevision } from "../setup/setup-api";
+import { useRetryOnReconnect } from "../shell/connection-notice";
+import { MISSING, OwnProblem } from "./own-problem";
+import { placeWords, TeamBadge } from "./producer-words";
+import { readProducers, type Refused } from "./producers-api";
+
+const BACK: [string, string] = ["/pilot/producers", "All producers"];
+type Shown = { answer: ProducerRead<"page">; accountId: string | null; /** The session change it was read in. */ session: number };
+
+/** One producer, for everyone. What the reader is to the page shows only while they are the one it was read for. */
+export function ProducerPage({ id }: { /** Null when the address names no page. */ id: string | null }) {
+  if (id === null) return <><Heading /><OwnProblem refused={MISSING} back={BACK} /></>;
+  return <Producer id={id} />;
+}
+const Heading = () => <header className={pilot.pageHead}><h1 className="font-serif">Producer</h1></header>;
+
+function Producer({ id }: { id: string }) {
+  const router = useRouter();
+  const { checks, changes } = useSessionRevision();
+  const [shown, setShown] = useState<Shown | null>(null);
+  const [refused, setRefused] = useState<Refused | null>(null);
+  const [again, setAgain] = useState(0);
+  const refresh = useCallback(() => setAgain((value) => value + 1), []);
+
+  useEffect(() => {
+    const stop = new AbortController();
+    void readProducers({ view: "page", id }, stop.signal).then((sent) => {
+      if (stop.signal.aborted) return;
+      if (sent.ok) {
+        // Someone else than before starts every part of the page over, this one too.
+        if (sent.accountId !== null && !confirmAccount(sent.accountId)) return;
+        setShown({ answer: sent.value, accountId: sent.accountId, session: changes });
+        setRefused(null);
+        return;
+      }
+      if (askForAge(sent.code, router)) return;
+      // No answer keeps the page that is there. A refusal ends it.
+      if (sent.code !== "unknown") setShown(null);
+      setRefused(sent);
+    }, () => undefined);
+    return () => stop.abort();
+  }, [id, checks, changes, again, router]);
+  useRetryOnReconnect(refused?.code === "unknown", refresh);
+
+  // The link or the button that led here is gone, so the person goes on at the name of the page.
+  const title = useRef<HTMLHeadingElement>(null);
+  const opened = shown !== null;
+  useEffect(() => { if (opened && focusIsFree(null)) title.current?.focus({ preventScroll: true }); }, [opened]);
+
+  const problem = refused ? <OwnProblem refused={refused} onRetry={refresh} back={BACK} /> : null;
+  // Somebody else may be here now, and a hidden page is for its team alone.
+  if (shown === null || (shown.session !== changes && shown.answer.me?.hiddenFor)) {
+    return (
+      <>
+        <Heading />
+        {problem ?? <p role="status" className="text-control text-ink-soft">Loading…</p>}
+      </>
+    );
+  }
+  const { page, me } = shown.answer;
+  const reader = shown.session === changes ? { me, accountId: shown.accountId } : { me: null, accountId: null };
+  return (
+    <article className="grid gap-lg">
+      <header>
+        <h1 ref={title} tabIndex={-1} className="font-serif outline-none wrap-anywhere">{page.name}</h1>
+        <p className="mt-sm flex flex-wrap items-center gap-sm text-control text-ink-soft">{placeWords(page)}{page.claimed ? <TeamBadge /> : null}</p>
+      </header>
+      {problem}
+      {reader.me?.hiddenFor ? (
+        <p className={RISK_NOTICE}>A moderator hid this page. The reason: {REASONS[reader.me.hiddenFor]}. Only its team sees it until it is restored.</p>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-xs empty:hidden">
+        {/* A page that is hidden already can be neither followed nor reported. Nobody is kept from ending a follow. */}
+        {reader.me && (reader.me.hiddenFor === null || reader.me.iFollow === "yes")
+          ? <FollowButton target={{ kind: "producer_page", id }} state={reader.me.iFollow} accountId={reader.accountId} onChanged={refresh} /> : null}
+        {reader.me?.hiddenFor ? null : <ReportButton item={{ kind: "producer_page", id }} accountId={reader.me ? reader.accountId : null} />}
+      </div>
+      {page.about === null ? null : <p className="max-w-prose text-body whitespace-pre-line wrap-anywhere">{page.about}</p>}
+      {page.photos.length === 0 ? null : (
+        <ul aria-label="Photos" className="grid gap-md sm:grid-cols-2">{page.photos.map((photo) => <li key={photo.mediaId}><Photo photo={photo} /></li>)}</ul>
+      )}
+      <p className="text-control text-ink-soft">
+        {page.claimed ? "A moderator accepted the team behind this page. This is a test: nobody has checked their papers." : "Nobody from this producer runs this page now."}
+      </p>
+    </article>
+  );
+}
