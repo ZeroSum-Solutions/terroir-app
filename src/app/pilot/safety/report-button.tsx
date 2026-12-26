@@ -7,7 +7,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { ITEM_KINDS, REASONS, type Reason, type ReportedItem } from "@/domains/pilot/safety/port";
 
 import { tidyNote } from "./safety-api";
-import { SafetySheet, SheetProblem } from "./safety-sheet";
+import { FieldProblem, SafetySheet, SheetProblem } from "./safety-sheet";
 import styles from "./safety.module.css";
 import { useSafetyCommand } from "./use-safety-command";
 
@@ -36,8 +36,9 @@ function Report({ item, accountId }: { item: ReportedItem; accountId: string }) 
   const [reason, setReason] = useState<Reason | null>(null);
   const [note, setNote] = useState("");
   const [missing, setMissing] = useState<"reason" | "note" | null>(null);
+  const [tries, setTries] = useState(0);
   const [sent, setSent] = useState<"done" | "unchanged" | null>(null);
-  const { send, busy, problem } = useSafetyCommand(accountId);
+  const { send, busy, problem, reset } = useSafetyCommand(accountId);
   const firstReason = useRef<HTMLInputElement>(null);
   const noteField = useRef<HTMLTextAreaElement>(null);
   const id = useId();
@@ -48,15 +49,18 @@ function Report({ item, accountId }: { item: ReportedItem; accountId: string }) 
     const words = tidyNote(note);
     const lacks = reason === null ? "reason" : reason === "other" && words === null ? "note" : null;
     setMissing(lacks);
+    setTries((count) => count + 1);
     if (reason === null) return firstReason.current?.focus();
     if (lacks === "note") return noteField.current?.focus();
-    const result = await send({ kind: "report", item, reason, note: words });
+    const result = await send({ kind: "report", item: { kind: item.kind, id: item.id }, reason, note: words });
     if (result?.kind === "report") setSent(result.outcome);
   }
 
   /** What was typed stays until it is sent, so a sheet closed by mistake loses nothing. */
   function close() {
     setOpen(false);
+    setMissing(null);
+    reset();
     if (sent === null) return;
     setSent(null);
     setReason(null);
@@ -80,7 +84,7 @@ function Report({ item, accountId }: { item: ReportedItem; accountId: string }) 
               <p className={styles.text}>Moderators get a copy of it as it is now. They see what you write here, but not who you are.</p>
               <fieldset disabled={busy} className={styles.reasons} aria-describedby={missing === "reason" ? `${id}-reason` : undefined}>
                 <legend className={styles.label}>What is wrong with it?</legend>
-                {missing === "reason" ? <p id={`${id}-reason`} role="alert" className={styles.problem}>Choose what is wrong first.</p> : null}
+                {missing === "reason" ? <FieldProblem key={tries} id={`${id}-reason`}>Choose what is wrong first.</FieldProblem> : null}
                 {(Object.keys(REASONS) as Reason[]).map((key, index) => (
                   <label key={key} className={styles.reason}>
                     <input ref={index === 0 ? firstReason : undefined} type="radio" name={`${id}-reasons`} checked={reason === key} onChange={() => { setReason(key); setMissing(null); }} />
@@ -96,7 +100,7 @@ function Report({ item, accountId }: { item: ReportedItem; accountId: string }) 
                   onChange={(event) => { setNote(event.target.value); setMissing(null); }}
                 />
               </label>
-              {missing === "note" ? <p id={`${id}-note`} role="alert" className={styles.problem}>Say what is wrong first.</p> : null}
+              {missing === "note" ? <FieldProblem key={tries} id={`${id}-note`}>Say what is wrong first.</FieldProblem> : null}
               {note.length > NOTE_MAX - 100 ? <p className={styles.text}>{note.length} of {NOTE_MAX} characters</p> : null}
               {problem ? <SheetProblem>{problem}</SheetProblem> : null}
               <div className={styles.actions}>
