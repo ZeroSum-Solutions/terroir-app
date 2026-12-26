@@ -3,53 +3,24 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 
-import { PressButton } from "@/components/terroir-ui/press-button";
 import { ITEM_KINDS, REASONS, type SafetyRead } from "@/domains/pilot/safety/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { recheckAccount } from "@/lib/pilot/page-account";
 
-import { heldAccount, useSignedInAccount } from "../account/use-signed-in-account";
-import { HeldScreen } from "../setup/held-screen";
 import { CARD, PRIMARY_LINK } from "../setup/setup-api";
 import { HeldPeople } from "./held-people";
 import { readSafety, type Refused } from "./safety-api";
 import { SafetyList } from "./safety-list";
 import { because, noticeWords, OUTCOMES, suspensionWords, when } from "./safety-words";
+import { Failed, SignedInOnly } from "./signed-in-only";
 import { useSafetyPages } from "./use-safety-pages";
 
 /** The signed-in person's own blocks, mutes, reports, and what moderators decided about them. */
 export function MySafety() {
-  const { state, reload } = useSignedInAccount();
-  const [checked, setChecked] = useState<{ state: typeof state; count: number }>({ state, count: 0 });
-  // Each time the server names the account again, everything below is read again too.
-  if (state.kind === "ready" && checked.state !== state) setChecked({ state, count: checked.count + 1 });
-  const known = heldAccount(state);
-
-  if (state.kind === "signed-out") {
-    return (
-      <section className={CARD}>
-        <h2 className="font-serif text-subheading">You’re signed out</h2>
-        <p className="mt-xs text-control text-ink-soft">Sign in to see who you blocked and what you reported.</p>
-        {/* Plain link: /login is a document-only entrance. */}
-        <a href="/login" className={`mt-md ${PRIMARY_LINK}`}>Sign in</a>
-      </section>
-    );
-  }
-  if (state.kind === "unavailable") return <Failed words="We can’t show which account is signed in right now." onRetry={reload} />;
-  if (known === null) return <p role="status" className="text-control text-ink-soft">Checking who is signed in…</p>;
   return (
-    <HeldScreen held={state.kind === "loading" ? { message: null } : null} onRetry={reload}>
-      <Mine key={known.accountId} accountId={known.accountId} check={checked.count} />
-    </HeldScreen>
-  );
-}
-
-function Failed({ words, onRetry }: { words: string; onRetry: () => void }) {
-  return (
-    <div className={`${CARD} grid justify-items-start gap-md`}>
-      <p role="alert" className="text-control">{words}</p>
-      <PressButton onClick={onRetry}>Try again</PressButton>
-    </div>
+    <SignedInOnly why="Sign in to see who you blocked and what you reported.">
+      {(accountId, check) => <Mine key={accountId} accountId={accountId} check={check} />}
+    </SignedInOnly>
   );
 }
 
