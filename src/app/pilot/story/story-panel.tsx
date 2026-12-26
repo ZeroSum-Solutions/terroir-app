@@ -1,0 +1,66 @@
+"use client";
+
+import { useEffect, useId, useRef, useState } from "react";
+
+import { PressButton } from "@/components/terroir-ui/press-button";
+
+import type { WinePanelProps } from "../shell/wine-panels";
+import { StoryEntryView } from "./story-entry";
+import styles from "./story.module.css";
+import { entryKey, useStory } from "./use-story";
+
+/** The page around the panel says these itself, once: the age question, a wine that is gone, and a part of Terroir that isn't there yet. */
+const SAID_BY_THE_PAGE = new Set<string>(["not_ready", "age_needed", "PEOPLE_AGE_NEEDED", "STORY_NOT_FOUND"]);
+
+/** What has been said and done about this wine over time, from new to old. */
+export function StoryPanel({ wineId, editionId, accountId }: WinePanelProps) {
+  const id = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const list = useRef<HTMLOListElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const [target, setTarget] = useState<string | null>(null);
+  const { rows, more, task, problem, read } = useStory({ wineId, editionId, accountId });
+
+  // The button that was pressed moves down or goes, so the reader goes on at the first entry it brought.
+  useEffect(() => {
+    if (target === null) return;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === button.current) list.current?.querySelector<HTMLElement>(`[data-entry="${CSS.escape(target)}"]`)?.focus({ preventScroll: true });
+    queueMicrotask(() => setTarget(null));
+  }, [target]);
+
+  async function readOlder() {
+    const first = await read("older");
+    if (first) setTarget(entryKey(first));
+  }
+
+  if (problem && SAID_BY_THE_PAGE.has(problem.why.code)) return null;
+  return (
+    <section aria-labelledby={id} className={styles.panel}>
+      <h2 id={id} ref={heading} tabIndex={-1} className="font-serif text-subheading focus-ring">Story</h2>
+      <p role="status" className={styles.status}>{rows === null && task !== null ? "Loading the story…" : ""}</p>
+      {rows && rows.length > 0 ? (
+        <ol ref={list} className={styles.entries}>
+          {rows.map((entry) => (
+            <li key={entryKey(entry)} data-entry={entryKey(entry)} tabIndex={-1} className={`${styles.entry} focus-ring`}><StoryEntryView entry={entry} accountId={accountId} /></li>
+          ))}
+        </ol>
+      ) : rows ? <p className={styles.quiet}>{editionId === null ? "Nobody has said anything about this wine yet." : "Nothing about this vintage yet. Other vintages may have a story."}</p> : null}
+      {problem ? (
+        <div className={styles.problem}>
+          <p role="alert">{problem.why.words}</p>
+          <PressButton
+            onClick={() => {
+              // Once the entries are gone, the older ones can only follow from the top again.
+              if (problem.task === "older" && rows !== null) return void readOlder();
+              heading.current?.focus({ preventScroll: true });
+              void read("first");
+            }}
+          >
+            Try again
+          </PressButton>
+        </div>
+      ) : more ? <PressButton ref={button} busy={task === "older"} disabled={task !== null} onClick={() => void readOlder()}>Show older entries</PressButton> : null}
+    </section>
+  );
+}
