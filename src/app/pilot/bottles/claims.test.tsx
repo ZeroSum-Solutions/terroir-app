@@ -16,6 +16,7 @@ const UNKNOWN = "We didn’t get a clear answer, so we don’t know if this was 
 const DOUBT = "We don’t know if that was saved. Look for it in the list before you write it again.";
 const STOPPED = "Nothing was sent. Check the fields marked above.";
 const AGAIN = "This was already saved, so it wasn’t written again.";
+const CHANGED = "This note changed after you opened this page. Look at it again. Nothing was saved.";
 let server: ReturnType<typeof pretendBottles>;
 let bottle: string;
 
@@ -367,6 +368,11 @@ describe("leaving with something typed", () => {
     expect(alerts()).toEqual([UNKNOWN, "We don’t know yet if this was saved. Send it again or close it before you leave this page."]);
     await press("Close");
     expect(requestWorkspaceNavigation("/pilot/collection")).toBe(true);
+    // Also when nothing was typed.
+    await press("Change: ");
+    server.nextSent = ["lost"];
+    await press("Save");
+    expect(await isKept(toCollection())).toBe(true);
   });
 
   it("keeps it, and the key of what was sent, on a return to the tab without a connection", async () => {
@@ -462,13 +468,104 @@ describe("leaving with something typed", () => {
   });
 });
 
+describe("changing a line", () => {
+  beforeEach(async () => { await server.run(ana, { kind: "add_claim", bottleId: bottle, claim: { ...GIFT, when: "2019-05-07" } }); });
+  const elsewhere = async (words: string) => server.run(ana, { kind: "correct_claim", bottleId: bottle, entryId: (await claims())[0].entryId, claim: { ...GIFT, words } });
+
+  it("starts from what it says now, keeps the old words under it, and goes on at it", async () => {
+    await server.run(ana, { kind: "add_claim", bottleId: bottle, claim: { ...GIFT, when: "2020" } });
+    await open();
+    expect([...document.querySelectorAll("ol button")].map((one) => one.getAttribute("aria-label"))).toEqual([
+      "Change: Received as a gift, May 7, 2019", "Take back: Received as a gift, May 7, 2019", "Change: Received as a gift, 2020", "Take back: Received as a gift, 2020",
+    ]);
+    await press("Change: Received as a gift");
+    expect(document.activeElement?.textContent).toBe("Change what you said");
+    expect(form()?.textContent).toContain("What you said before stays in the history below it.");
+    expect(["kind", "year", "month", "day", "words", "source", "confidence"].map((name) => field(name).value)).toEqual(["gift", "2019", "05", "07", "From a cousin", "memory", "sure"]);
+    expect([button("Change"), button("Take back")]).toEqual([undefined, undefined]);
+    await fill({ year: "2018", month: "", day: "" });
+    await press("Save");
+    expect((await claims())[0]).toMatchObject({ said: { ...GIFT, when: "2018" }, earlier: [{ said: { when: "2019-05-07" } }] });
+    expect(lines()[0].textContent).toContain("What you said before");
+    expect([status(), document.activeElement]).toEqual(["Saved.", lines()[0]]);
+    await press("Change: Received as a gift");
+    expect(status()).toBe("");
+  });
+
+  it("goes back to the line when it is cancelled, also when it was changed elsewhere since", async () => {
+    await open();
+    await press("Change: ");
+    await press("Cancel");
+    expect(document.activeElement).toBe(lines()[0]);
+    await press("Change: ");
+    await elsewhere("Phone");
+    await comeBack();
+    await press("Cancel");
+    expect(document.activeElement).toBe(button("Add what you know"));
+  });
+
+  it("says when somebody was first, keeps what was typed, and replaces the newer words only after that", async () => {
+    await open();
+    await press("Change: ");
+    await elsewhere("Phone");
+    await comeBack();
+    await fill({ words: "Changed here" });
+    await press("Save");
+    expect([alerts(), field("words").value]).toEqual([[CHANGED], "Changed here"]);
+    expect(document.querySelector("ol")?.textContent).toContain("Phone");
+    await press("Save");
+    expect(await claims()).toMatchObject([{ said: { words: "Changed here" }, earlier: [{}, { said: { words: "Phone" } }] }]);
+    expect([alerts(), status()]).toEqual([[], "Saved."]);
+  });
+
+  it("writes a new line when the old one was taken back elsewhere, and says so first", async () => {
+    await open();
+    await press("Change: ");
+    await server.run(ana, { kind: "take_back_claim", bottleId: bottle, entryId: (await claims())[0].entryId });
+    await fill({ words: "Again" });
+    await press("Save");
+    expect(alerts()).toEqual([`${CHANGED} It was taken back, so Save writes a new line.`]);
+    await press("Save");
+    expect((await claims()).map(({ said, takenBackAt }) => [said.words, takenBackAt !== null])).toEqual([["From a cousin", true], ["Again", false]]);
+  });
+
+  it("writes a change once when its answer was lost, although the list shows it already", async () => {
+    await open();
+    await press("Change: ");
+    await fill({ words: "From an aunt" });
+    server.nextSent = ["saved but lost"];
+    await press("Save");
+    expect(lines()[0].textContent).toContain("From an aunt");
+    await press("Send again");
+    expect(await claims()).toMatchObject([{ said: { words: "From an aunt" }, earlier: [{}] }]);
+    expect([form(), status()]).toEqual([null, AGAIN]);
+  });
+
+  it("can't be left while it is on its way, also when nothing was typed", async () => {
+    await open();
+    await press("Change: ");
+    const post = later();
+    server.nextSent = [post.wait];
+    await press("Save");
+    expect(requestWorkspaceNavigation("/pilot/collection")).toBe(false);
+    await post.go();
+    expect(requestWorkspaceNavigation("/pilot/collection")).toBe(true);
+  });
+
+  it("is still possible on a bottle that is gone", async () => {
+    server.bottles.retire(bottle);
+    await open();
+    expect([button("Change: "), button("Add what you know")]).not.toContain(undefined);
+  });
+});
+
 it("names the months right west of Greenwich", async () => {
   const zone = process.env.TZ;
   process.env.TZ = "America/Los_Angeles";
   vi.resetModules();
   const { ClaimForm: Fresh } = await import("./claim-form") as { ClaimForm: typeof ClaimForm };
   const command = { send: async () => null, busy: false, problem: null, reset: () => {}, isUnknown: () => false };
-  await mount(<Fresh bottleId={bottle} command={command} onSaved={() => {}} onChanged={() => {}} onClose={() => {}} />);
+  await mount(<Fresh bottleId={bottle} command={command} entry={null} now={null} onSaved={() => {}} onChanged={() => {}} onClose={() => {}} />);
   expect(field("month").querySelectorAll("option")[1].textContent).toBe("January");
   if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
 });

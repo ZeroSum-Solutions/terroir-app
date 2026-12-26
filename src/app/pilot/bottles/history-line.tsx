@@ -1,10 +1,15 @@
+import { PressButton } from "@/components/terroir-ui/press-button";
 import { ENTRY_SOURCES, type HistoryEntry } from "@/domains/pilot/bottles/port";
 
 import styles from "./bottles.module.css";
+import type { ClaimEntry } from "./claim-form";
 import { earlierWords, entryWords, SOURCE_WORDS } from "./history-words";
 
-/** One line of a history. The date is set apart, so its letters don't turn Terroir's own words around on a right-to-left device. */
-export function HistoryLine({ entry }: { entry: HistoryEntry }) {
+/**
+ * One line of a history. The date is set apart, so its letters don't turn Terroir's own words around on a right-to-left device.
+ * Only what the owner said can be changed or taken back, and nothing is while a form is open: then both are null.
+ */
+export function HistoryLine({ entry, onChange, onTakeBack }: { entry: HistoryEntry; onChange: ((entry: ClaimEntry) => void) | null; onTakeBack: ((entry: ClaimEntry) => void) | null }) {
   const { title, date, details } = entryWords(entry);
   const said = entry.kind === "claim";
   const over = (said && entry.takenBackAt !== null) || ((entry.kind === "pour" || entry.kind === "waste") && entry.undone);
@@ -18,6 +23,12 @@ export function HistoryLine({ entry }: { entry: HistoryEntry }) {
           <summary className="min-h-11 cursor-pointer py-sm text-control focus-ring">What you said before</summary>
           <ul className="grid gap-xs">{entry.earlier.map((before) => <li key={before.entryId} className="whitespace-pre-line text-control text-ink-soft">{earlierWords(before)}</li>)}</ul>
         </details>
+      ) : null}
+      {said && entry.takenBackAt === null && onChange && onTakeBack ? (
+        <div className="mt-xs flex flex-wrap gap-sm">
+          <PressButton size="sm" aria-label={`Change: ${title}, ${date}`} onClick={() => onChange(entry)}>Change</PressButton>
+          <PressButton size="sm" aria-label={`Take back: ${title}, ${date}`} onClick={() => onTakeBack(entry)}>Take back</PressButton>
+        </div>
       ) : null}
     </li>
   );
