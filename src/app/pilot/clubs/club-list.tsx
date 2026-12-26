@@ -43,7 +43,7 @@ export function ClubList<Row>({ list: { value, problem, busy, read }, keyOf, mor
 }
 
 /** One club as a link to its page. */
-export function ClubLink({ club }: { club: ClubCard }) {
+export function ClubLink({ club, note }: { club: ClubCard; note?: string }) {
   const href = clubHref(club.clubId);
   return (
     <Link href={href} onClick={guarded(href)} className="flex min-h-14 items-center gap-md rounded-md py-xs focus-ring">
@@ -54,6 +54,7 @@ export function ClubLink({ club }: { club: ClubCard }) {
         {/* The block runs as our words do, so a name in another script starts at the same edge. */}
         <span className="block text-body-lg font-semibold wrap-anywhere"><bdi>{club.name}</bdi></span>
         <span className="block text-ink-soft wrap-anywhere">{aboutCard(club)}</span>
+        {note ? <span className="block font-medium">{note}</span> : null}
       </span>
     </Link>
   );

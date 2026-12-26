@@ -13,7 +13,7 @@ import type { ClubsSender } from "./use-clubs-command";
 type Way = "leave" | "close";
 type Props = {
   clubId: string; place: Exclude<ClubPlace, "none">; can: readonly ClubAction[]; closed: boolean;
-  access: ClubAccess;
+  /** Null for a club that a moderator took down. */ access: ClubAccess | null;
   sender: ClubsSender; /** What to say about it, and where the person stands now. */ onDone: (words: string, place: ClubPlace) => void;
   /** What a notice further up says, which can come while a question is open. */ above: string | undefined;
   /** Reads the club again, so that a question speaks of the club as it is. */ onAsk: () => void; /** The buttons that come first. */ children?: ReactNode;
@@ -42,14 +42,14 @@ export function ClubActions({ clubId, place, can, closed, access, sender, above,
   const words = LEAVE_WORDS[place], leave = { kind: "leave_club", clubId } as const, closing = { kind: "close_club", clubId } as const;
   const left = () => { setSure(null); onDone(words.done, "none"); };
   const back = closed ? "This club is closed. If you leave, you can’t read it any more."
-    : place === "invited" && (access === "public" || access === "request") ? NEW_INVITE : BACK_WORDS[access];
+    : place === "invited" && (access === "public" || access === "request") ? NEW_INVITE : BACK_WORDS[access ?? "hidden"];
 
   return (
     <div ref={root} onClickCapture={settledPress} className="not-has-[button]:hidden">
       {sure ? (
         <div role="group" aria-label={sure === "leave" ? words.ask : "Close the club?"} className="grid gap-sm">
           <p data-question tabIndex={-1} className="focus-ring">
-            {sure === "close" ? `Close the club? ${CLOSE_WORDS.open}` : `${words.ask} ${place === "organiser" ? "You won’t run it any more. " : ""}${back}`}
+            {sure === "close" ? `Close the club? ${CLOSE_WORDS[access === null ? "hidden" : "open"]}` : `${words.ask} ${place === "organiser" ? "You won’t run it any more. " : ""}${back}`}
           </p>
           <div className="flex flex-wrap gap-xs">
             {/* First what changes nothing, because it stands where the button was that opened the question. */}
