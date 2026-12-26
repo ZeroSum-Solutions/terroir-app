@@ -5,7 +5,7 @@ import { REASONS, SAFETY_REFUSALS, type ReportedItem } from "@/domains/pilot/saf
 import { cleanup, click, mount } from "@/test/render";
 
 import { ReportButton } from "./report-button";
-import { alertText, ana, bo, button, dialog, member, post, pretendSafety, type } from "./safety-test-helpers";
+import { alertText, ana, bo, button, dialog, member, post, pretendSafety, tap, type } from "./safety-test-helpers";
 
 afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -55,6 +55,21 @@ describe("the report button", () => {
     expect([alertText(), document.activeElement]).toEqual(["Say what is wrong first.", note()]);
     expect(scrolled).toHaveBeenCalledTimes(2);
     expect(server.sent).toEqual([]);
+  });
+
+  it("takes no reason from the second half of a double tap on Send", async () => {
+    pretendSafety();
+    await open();
+    const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 500);
+    const reason = () => [...document.querySelectorAll("label")].find((label) => label.textContent === REASONS.minor)!;
+    for (let tries = 0; tries < 2; tries++) {
+      await send();
+      await tap(reason());
+      expect([alertText(), document.querySelectorAll("input:checked").length]).toEqual(["Choose what is wrong first.", 0]);
+      clock.mockReturnValue(performance.now() + 500);
+    }
+    await tap(reason());
+    expect([alertText(), document.querySelectorAll("input:checked").length]).toEqual([null, 1]);
   });
 
   it("says when an earlier report still waits, so nobody thinks that the new words arrived", async () => {
@@ -159,14 +174,14 @@ describe("the report button", () => {
     expect(dialog()).toBeNull();
   });
 
-  it("asks who is signed in when it turns out to be somebody else", async () => {
-    pretendSafety(ana);
+  it.each([["somebody else", ana, "ACCOUNT_CHANGED"], ["nobody", null, "SETUP_AUTH_REQUIRED"]] as const)("asks who is signed in when it turns out to be %s", async (_who, signedIn, code) => {
+    pretendSafety(signedIn);
     const recheck = vi.fn();
     window.addEventListener("terroir:session-changed", recheck, { once: true });
     await open();
     await choose(REASONS.spam);
     await send();
-    expect(alertText()).toBe(SAFETY_REFUSALS.ACCOUNT_CHANGED.message);
+    expect(alertText()).toBe(SAFETY_REFUSALS[code].message);
     expect(recheck).toHaveBeenCalledOnce();
   });
 

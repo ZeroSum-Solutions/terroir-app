@@ -14,7 +14,7 @@ export const post = { kind: "post" as const, id: uuid(700) };
 type Answer = Response | "lost" | "saved but lost";
 
 /** `POST /api/pilot/safety`, answered by the in-memory port for the person who is signed in. `next` answers one request another way. */
-export function pretendSafety(signedIn: string = bo) {
+export function pretendSafety(signedIn: string | null = bo) {
   let ids = 9000;
   const safety = new FakeSafety(() => Date.parse("2026-12-26T12:00:00Z"), () => uuid(++ids));
   for (const [accountId, handle] of [[ana, "ana_test"], [bo, "bo_test"]]) safety.join({ accountId, memberId: member(accountId), handle, displayName: handle });
@@ -42,6 +42,12 @@ export function button(name: string): HTMLButtonElement {
 }
 export const dialog = () => document.querySelector("dialog");
 export const alertText = () => document.querySelector('[role="alert"]')?.textContent ?? null;
+
+/** A finger's or a mouse's press, which `click` of the test tools is not: that one counts as a keyboard's. */
+export const tap = (target: Element) => act(async () => {
+  target.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+});
 
 export async function type(field: HTMLTextAreaElement, text: string) {
   await act(async () => {
