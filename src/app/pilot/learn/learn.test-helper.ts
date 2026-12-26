@@ -46,7 +46,7 @@ export function pretendLearn(signedIn: string | null = null) {
     }
     server.reads = [...server.reads, url.search];
     const query = Object.fromEntries(url.searchParams) as LearnQuery;
-    const other = await server.nextRead.shift();
+    const other = query.view === "authoring" ? null : await server.nextRead.shift();
     if (other === "lost" || server.lost.includes(query.view)) throw new TypeError("Failed to fetch");
     if (other) return other;
     return answered(await learn.as(server.signedIn).read(query), (body) => ({ version: 1, accountId: server.signedIn, view: query.view, body }));
@@ -104,6 +104,12 @@ export async function press(page: Element, words: string) {
     if (document.activeElement === one) focusNobody();
   });
   await settle();
+}
+/** The words that can be read now: a part that is hidden or out of use for a moment is left out. */
+export function readable(page: Element): string | null {
+  const copy = page.cloneNode(true) as Element;
+  copy.querySelectorAll("[hidden], [inert]").forEach((part) => part.remove());
+  return copy.textContent;
 }
 export const links = (page: Element) => [...page.querySelectorAll("a")].map((link) => link.getAttribute("href"));
 /** A return to the tab, which asks again who is here. */

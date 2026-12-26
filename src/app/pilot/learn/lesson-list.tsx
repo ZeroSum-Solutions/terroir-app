@@ -13,6 +13,7 @@ import { ByLine, LearnProblemCard, lessonHref, PROGRESS, ShowMore, SignIn, useGo
 import { dayOf } from "./learn-words";
 import styles from "./learn.module.css";
 import { useLearnRead } from "./use-learn-read";
+import { WriteLessons } from "./write/write-lessons";
 
 /** Every lesson, and a person's own. A real session change starts the page over. */
 export function LessonList() {
@@ -27,7 +28,7 @@ function Lists() {
   const visitor = body !== null && accountId === null;
   // `AGE_NEEDED` is for visitors alone. A member without an age answer gets another code.
   const signedOut = visitor || problem?.code === "SETUP_AUTH_REQUIRED" || problem?.code === AGE_NEEDED;
-  // A person's own list needs no age answer, so it stays while that one is missing here. Every other answer without a list says nothing new about who is here.
+  // A person's own lists need no age answer, so they stay while that one is missing here. Every other answer without a list says nothing new about who is here.
   const [member, setMember] = useState(false);
   const isMember = accountId !== null || problem?.code === "PEOPLE_AGE_NEEDED" || (member && !signedOut);
   if (task === null && member !== isMember) setMember(isMember);
@@ -35,6 +36,7 @@ function Lists() {
 
   return (
     <div className="grid gap-lg">
+      {member ? <WriteLessons above={above} /> : null}
       {body === null && task !== null ? <p role="status" className="text-control text-ink-soft">Loading lessons…</p> : null}
       {problem?.task === "all" ? <LearnProblemCard problem={problem} onRetry={() => ask("all")} /> : null}
       {body ? (

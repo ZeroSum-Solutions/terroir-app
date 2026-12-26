@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, type ReactNode, type Ref } from "react";
+import { useId, useState, type ReactNode, type Ref } from "react";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 
@@ -10,10 +10,12 @@ import { guarded } from "@/lib/pilot/guarded-link";
 
 import { ReportButton } from "../../safety/report-button";
 import { CARD, useSessionRevision } from "../../setup/setup-api";
-import { ByLine, LearnProblemCard, LESSONS, Own, useGoOn } from "../learn-parts";
+import { ByLine, goOnHere, LearnProblemCard, LESSONS, Own, useGoOn } from "../learn-parts";
 import { AUTHOR_NOTE, dayOf, siteOf, wineLine } from "../learn-words";
 import styles from "../learn.module.css";
 import { useLearnRead } from "../use-learn-read";
+import { ChangeLesson } from "../write/change-lesson";
+import { HELD, heldLines, type RemovalStep } from "../write/write-parts";
 import { ChangedSince, LessonProgress } from "./lesson-progress";
 
 const NO_SUCH = { ok: false, code: "LEARN_NOT_FOUND", words: LEARN_REFUSALS.LEARN_NOT_FOUND.message, pressed: false } as const;
@@ -35,8 +37,16 @@ const Title = ({ children }: { children: string }) => <div className={styles.les
 function Lesson({ id }: { id: string }) {
   const { body, accountId, confirmed, problem, ask, goOn, amend } = useLearnRead({ view: "lesson", id });
   const top = useGoOn<HTMLElement>(goOn);
+  const [removed, setRemoved] = useState(false);
+  /** A removal without a clear answer, to say so also while that part can't be shown. */
+  const [doubt, setDoubt] = useState(false);
   const failed = problem ? <LearnProblemCard problem={problem} onRetry={() => ask("all")} /> : null;
   if (body === null) return <><Title>Lesson</Title>{failed ?? <p role="status" className="text-control text-ink-soft">Loading the lesson…</p>}</>;
+  if (removed && accountId !== null) return <><Title>Lesson</Title>{failed}<Own shown={confirmed} failed={problem !== null}><Said>The lesson is removed.</Said></Own></>;
+  function removal(step: RemovalStep) {
+    setDoubt(step === "unsure");
+    if (step === "removed") setRemoved(true);
+  }
   return (
     <>
       {failed}
@@ -44,9 +54,18 @@ function Lesson({ id }: { id: string }) {
       <Words lesson={body} top={top} />
       <div><ReportButton item={{ kind: "lesson", id }} accountId={accountId} /></div>
       <Own shown={confirmed} failed={problem !== null}><LessonProgress lesson={body} accountId={accountId} onSaved={(finished) => amend((lesson) => ({ ...lesson, mine: lesson.mine && { ...lesson.mine, finished } }))} /></Own>
+      {accountId !== null && body.mine?.canChange ? (
+        <Own shown={confirmed} failed={problem !== null} held={heldLines(doubt && HELD.removed)}><ChangeLesson lessonId={id} accountId={accountId} onRemoval={removal} /></Own>
+      ) : null}
     </>
   );
 }
+
+/** What just happened. The part that was pressed is gone, so the reader goes on here. */
+function Said({ children }: { children: string }) {
+  return <p ref={goOn} role="status" tabIndex={-1} className="text-control outline-none">{children}</p>;
+}
+const goOn = (line: HTMLParagraphElement | null) => goOnHere(line, { far: true });
 
 function Words({ lesson, top }: { lesson: LearnRead<"lesson">; top: Ref<HTMLElement> }) {
   const note = AUTHOR_NOTE[lesson.author.kind];

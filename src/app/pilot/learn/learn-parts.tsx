@@ -88,9 +88,9 @@ export function LearnProblemCard({ problem, plain = false, onRetry }: { problem:
 /**
  * What is one reader's own. Nobody can read or use it while the server is asked again who is here. It keeps its place for that
  * moment, and leaves no hole once the asking `failed`. Then the focus goes to a line that waits for it, or back to where it was,
- * unless the person has moved it since.
+ * unless the person has moved it since. `held` stands in for it when it is gone that way: what is not known yet still says so.
  */
-export function Own({ shown, failed = false, className = "", children }: { shown: boolean; failed?: boolean; className?: string; children: ReactNode }) {
+export function Own({ shown, failed = false, held, className = "", children }: { shown: boolean; failed?: boolean; held?: ReactNode; className?: string; children: ReactNode }) {
   const part = useRef<HTMLDivElement>(null);
   const before = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -110,7 +110,10 @@ export function Own({ shown, failed = false, className = "", children }: { shown
     else if (place?.isConnected && focusIsFree(place)) place.focus({ preventScroll: true });
   }, [shown]);
   return (
-    <div ref={part} className={`${className} empty:hidden ${shown ? "" : "invisible"}`} inert={!shown} hidden={!shown && failed}>{children}</div>
+    <>
+      {held && !shown && failed ? <div className="grid gap-xs text-control">{held}</div> : null}
+      <div ref={part} className={`${className} empty:hidden ${shown ? "" : "invisible"}`} inert={!shown} hidden={!shown && failed}>{children}</div>
+    </>
   );
 }
 
