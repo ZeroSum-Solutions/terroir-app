@@ -2,7 +2,7 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 
 import {
   attachedPhotosSchema, deleteRequestSchema, MEDIA_HOURLY_ALLOWANCE, MEDIA_MAX_BYTES, MEDIA_MAX_PER_ITEM, MEDIA_PAGE_LIMIT, MEDIA_UNUSED_HOURS,
-  uploadRequestSchema,
+  storedFileSchema, uploadRequestSchema,
   type AttachedPhotos, type DeleteReceipt, type MediaAnswer, type MediaItemKind, type MediaPort, type MediaRequest, type OwnPhotos,
   type ShownPhotos, type UploadReceipt, type UploadRequest,
 } from "./port";
@@ -31,7 +31,7 @@ type Item = { kind: MediaItemKind; itemId: string };
 export type FakeMediaOptions = {
   accounts: readonly FakeAccount[];
   /** Writes the photo again, or says why it can't. */
-  prepare(file: Uint8Array): Promise<{ ok: true; picture: Picture } | { ok: false; refusal: string }>;
+  prepare(file: Uint8Array): Promise<MediaAnswer<Picture>>;
   /** The Safety lane's answers. The reader is an actor, or null for a visitor. Each one is no until a test says otherwise. */
   canSee?(reader: string | null, kind: MediaItemKind, itemId: string): boolean;
   canReview?(reader: string, kind: MediaItemKind, itemId: string): boolean;
@@ -65,6 +65,8 @@ const HOUR = 3_600_000;
 const refuse = (refusal: string) => ({ ok: false, refusal }) as const;
 /** The database answers microseconds. */
 const at = (time: number) => new Date(time).toISOString().replace("Z", "000Z");
+/** What is handed out is a copy, so nobody can change what is stored. */
+const replay = <T extends UploadReceipt | DeleteReceipt>(receipt: T) => ({ ok: true, value: { ...structuredClone(receipt), replayed: true } }) as const;
 const same = (one: unknown, other: unknown) => JSON.stringify(one) === JSON.stringify(other);
 async function sha256(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", Uint8Array.from(bytes));
@@ -131,9 +133,8 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
       if (!same(known.command, command)) return refuse("MEDIA_KEY_CONFLICT");
       const photo = photos.get(known.mediaId);
       if (!photo || photo.deletedAt !== null) return refuse("MEDIA_NOT_FOUND");
-      if (known.receipt) return { ok: true, value: { receipt: { ...(known.receipt as UploadReceipt), replayed: true } } };
       photo.startedAt = now();
-      return { ok: true, value: { photo } };
+      return { ok: true, value: known.receipt ? { receipt: replay(known.receipt as UploadReceipt).value } : { photo } };
     }
     const refusal = uploadRefusal(account, actor);
     if (refusal) return refuse(refusal);
@@ -148,34 +149,31 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
   function finish(photo: Photo, operationKey: string, picture: Picture): MediaAnswer<UploadReceipt> {
     const known = answers.get(photo.key);
     if (photo.deletedAt !== null || known?.mediaId !== photo.mediaId) return refuse("MEDIA_NOT_FOUND");
-    if (known.receipt) return { ok: true, value: { ...(known.receipt as UploadReceipt), replayed: true } };
-    photo.picture = { ...picture, bytes: Uint8Array.from(picture.bytes) };
+    if (known.receipt) return replay(known.receipt as UploadReceipt);
+    photo.picture = picture;
     photo.uploadedAt = now();
     const { mediaId, command } = photo;
     const receipt: UploadReceipt = {
       version: 1, operationKey, replayed: false, command, photo: { mediaId, width: picture.width, height: picture.height },
     };
     known.receipt = receipt;
-    return { ok: true, value: receipt };
+    return { ok: true, value: structuredClone(receipt) };
   }
 
   function as(accountId: string | null): MediaPort {
-    /** The account behind this port, or the refusal every signed-in function starts with. */
-    function signedIn(): MediaAnswer<FakeAccount> {
+    /** The account behind this port, or the refusal every signed-in function starts with. A command says which account its page shows. */
+    function signedIn(shown = accountId): MediaAnswer<FakeAccount> {
       const account = options.accounts.find((one) => one.accountId === accountId);
       if (!account) return refuse("SETUP_AUTH_REQUIRED");
+      if (shown !== accountId) return refuse(ACCOUNT_CHANGED);
       return account.turnedOff ? refuse("SETUP_ACTOR_DISABLED") : { ok: true, value: account };
-    }
-    function sender(request: MediaRequest): MediaAnswer<FakeAccount> {
-      const who = signedIn();
-      return who.ok && request.accountId !== accountId ? refuse(ACCOUNT_CHANGED) : who;
     }
 
     return {
       async upload(sent, file) {
         const parsed = uploadRequestSchema.safeParse(sent);
         if (!parsed.success) return refuse("MEDIA_REQUEST_INVALID");
-        const who = sender(parsed.data);
+        const who = signedIn(parsed.data.accountId);
         if (!who.ok) return who;
         const started = start(who.value, parsed.data);
         if (!started.ok) return started;
@@ -186,7 +184,11 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
         if (file.length !== command.sourceBytes || await sha256(file) !== command.sourceSha256) return refuse("MEDIA_FILE_CHANGED");
         const prepared = await options.prepare(file);
         if (!prepared.ok) return prepared;
-        const answer = finish(started.value.photo, operationKey, prepared.picture);
+        const { width, height } = prepared.value;
+        const bytes = Uint8Array.from(prepared.value.bytes);
+        // Throws when `prepare` answers something that the database would not take: a fault, not a refusal.
+        storedFileSchema.omit({ sha256: true }).parse({ storedBytes: bytes.length, width, height });
+        const answer = finish(started.value.photo, operationKey, { bytes, width, height });
         sweep();
         return answer;
       },
@@ -194,7 +196,7 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
       async remove(sent) {
         const parsed = deleteRequestSchema.safeParse(sent);
         if (!parsed.success) return refuse("MEDIA_REQUEST_INVALID");
-        const who = sender(parsed.data);
+        const who = signedIn(parsed.data.accountId);
         if (!who.ok) return who;
         const { operationKey, command } = parsed.data;
         const actor = who.value.actorId;
@@ -203,7 +205,7 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
         const known = answers.get(key);
         if (known) {
           if (!same(known.command, command)) return refuse("MEDIA_KEY_CONFLICT");
-          return { ok: true, value: { ...(known.receipt as DeleteReceipt), replayed: true } };
+          return replay(known.receipt as DeleteReceipt);
         }
         const photo = photos.get(command.mediaId);
         if (!live(photo) || photo.owner !== actor) return refuse("MEDIA_NOT_FOUND");
@@ -211,7 +213,7 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
         const receipt: DeleteReceipt = { version: 1, operationKey, replayed: false, command, deletedAt: at(now()) };
         answers.set(key, { command, mediaId: photo.mediaId, receipt });
         sweep();
-        return { ok: true, value: receipt };
+        return { ok: true, value: structuredClone(receipt) };
       },
 
       async read(mediaId) {
@@ -256,7 +258,8 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
   function attach(actorId: string, { kind, itemId }: Item, wanted: AttachedPhotos): MediaAnswer<ShownPhotos> {
     if (wanted.length > MEDIA_MAX_PER_ITEM) return refuse("MEDIA_ITEM_FULL");
     const parsed = attachedPhotosSchema.safeParse(wanted);
-    if (!parsed.success) return refuse("MEDIA_REQUEST_INVALID");
+    // The schema trims a description, but the database refuses one that wasn't trimmed before.
+    if (!parsed.success || parsed.data.some(({ description }, index) => description !== wanted[index].description)) return refuse("MEDIA_REQUEST_INVALID");
     const here = isOn({ kind, itemId });
     const before = uses.filter(here).map((use) => use.mediaId);
     const allowed = parsed.data.every(({ mediaId }) => {
