@@ -151,16 +151,16 @@ export function PhotoPicker({ accountId, opened, most = MEDIA_MAX_PER_ITEM, onCh
   }
 
   return (
-    <section className="grid gap-md" aria-labelledby={`${id}-title`}>
+    <section className="@container grid grid-cols-1 gap-md" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`} className="font-serif text-subheading">Photos</h2>
-      {entries.length > 0 && <ol className="grid gap-md">
+      {entries.length > 0 && <ol className="grid grid-cols-1 gap-md">
         {entries.map(({ key, now, text, fileName }, index) => {
           const name = `photo ${index + 1}`;
           return (
-            <li key={key} className="grid gap-sm rounded-card bg-surface p-md sm:grid-cols-[10rem_minmax(0,1fr)]">
+            <li key={key} className="grid grid-cols-1 gap-sm rounded-card bg-surface p-md @min-[30rem]:grid-cols-[10rem_minmax(0,1fr)]">
               <div className="grid min-w-0 content-start gap-xs">
-                {now.state === "stored" ? <Photo photo={{ ...now.photo, description: text.trim() || null }} />
-                  : <p className="grid min-h-24 place-items-center rounded-card bg-surface-sunken p-sm text-center text-control text-ink-soft">{now.state === "sending" ? "Sending…" : "Not saved"}</p>}
+                {now.state === "stored" ? <div className="w-full max-w-40"><Photo photo={{ ...now.photo, description: text.trim() || null }} /></div>
+                  : <p className="grid min-h-24 w-full max-w-40 place-items-center rounded-card bg-surface-sunken p-sm text-center text-control text-ink-soft">{now.state === "sending" ? "Sending…" : "Not saved"}</p>}
                 {fileName && <p className="break-all text-ledger text-ink-soft">{fileName}</p>}
               </div>
               <div className="grid min-w-0 content-start gap-sm">
