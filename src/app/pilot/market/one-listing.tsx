@@ -4,12 +4,15 @@ import { useState } from "react";
 
 import { MARKET_TERMS, marketQuerySchema, type MarketRead } from "@/domains/pilot/market/port";
 
+import { Asking } from "./ask";
+import { ASKED } from "./enquiry-parts";
 import { ReportThis } from "./held-words";
 import { Loaded } from "./market-answers";
 import { AppLink, COLLECTION, MARKET, PersonName, WineHead } from "./market-parts";
 import { historyWords, priceWords, stateWords } from "./market-words";
 import { OwnListing } from "./own-listing";
 import { SignedInOnly } from "./signed-in-only";
+import { isAny, type Doubt } from "./use-market-command";
 import { useMarketRead } from "./use-market-read";
 
 export type Listing = MarketRead<"listing">;
@@ -29,16 +32,20 @@ export function OneListing({ listingId }: { listingId: string | null }) {
 function Shown({ accountId, listingId, check }: { accountId: string; listingId: string; check: number }) {
   const found = useMarketRead({ view: "listing", id: listingId }, accountId, check), { read } = found;
   // Something can have been carried out on a listing that can't be opened any more. A seller finds it among their own in any case.
-  const [hasActed, setActed] = useState(false);
-  const after = () => { setActed(true); return read(); };
+  const [acted, setActed] = useState<"selling" | "buying" | null>(null);
+  const after = (side: "selling" | "buying", doubt?: Doubt) => {
+    if (doubt === undefined || isAny(doubt)) setActed(side);
+    return read();
+  };
   return (
-    <Loaded of={found} elsewhere={hasActed ? <><p className="text-control">Your listings show what became of it.</p><AppLink href={`${MARKET}?show=mine`}>See your listings</AppLink></>
-      : <AppLink href={MARKET}>See all listings</AppLink>}
+    <Loaded of={found} elsewhere={acted === "selling" ? <><p className="text-control">Your listings show what became of it.</p><AppLink href={`${MARKET}?show=mine`}>See your listings</AppLink></>
+      : acted === "buying" ? <><p className="text-control">Your questions show what became of it.</p><AppLink href={ASKED}>See all your questions</AppLink></> : <AppLink href={MARKET}>See all listings</AppLink>}
     >
       {(listing) => (
         <article className="grid gap-xl">
           <Bottle listing={listing} />
-          {listing.own ? <OwnListing accountId={accountId} listing={listing} own={listing.own} onDone={after} /> : null}
+          {listing.own ? <OwnListing accountId={accountId} listing={listing} own={listing.own} onDone={() => after("selling")} />
+            : <Asking accountId={accountId} listing={listing} check={check} onDone={(doubt) => after("buying", doubt)} />}
           <Past listing={listing} />
           <section aria-labelledby="terms" className="grid justify-items-start gap-xs">
             <h2 id="terms" className="font-serif text-subheading font-bold">How a sale works</h2>
@@ -67,7 +74,7 @@ function Bottle({ listing }: { listing: Listing }) {
   );
 }
 
-function Past({ listing: { history, own, state, seller } }: { listing: Listing }) {
+function Past({ listing: { history, own, state, seller, enquiryId } }: { listing: Listing }) {
   const isOwn = own !== null;
   const readers = state === "open" && seller.state === "member" ? "Members read it like this."
     : own?.outcome === "finished" && seller.state === "member" ? "Only you and the buyer can still read this." : own?.outcome ? "Only you can still read this." : null;
@@ -90,7 +97,7 @@ function Past({ listing: { history, own, state, seller } }: { listing: Listing }
           })}
         </ol>
       ) : <p className="mt-xs text-control">{isOwn ? "You show no history of this bottle." : state === "ended" ? "No history of this bottle is shown here."
-        : `The seller shows no history of this bottle. There may still be something to know.`}</p>}
+        : `The seller shows no history of this bottle. There may still be something to know${state === "open" && enquiryId === null ? ", so ask" : ""}.`}</p>}
     </section>
   );
 }

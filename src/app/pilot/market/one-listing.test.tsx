@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { useState } from "react";
+import { act, useState } from "react";
 import { describe, expect, it } from "vitest";
 
 import { FORMER_MEMBER, NAME_HIDDEN } from "@/domains/pilot/people/port";
@@ -7,7 +7,7 @@ import { cleanup, click, mount } from "@/test/render";
 
 import { openListing, past, type Context } from "./listing-test-helpers";
 import { PersonName } from "./market-parts";
-import { agree, alertOf, back, bea, buttons, cutOff, dialog, elsewhere, focused, holdAccount, later, named, onScreens, press, pretendMarket, refusal, run, sam, settle, show, terrasses, type, ways } from "./market-test-helpers";
+import { agree, alertOf, back, bea, buttons, cutOff, dialog, elsewhere, focused, holdAccount, later, named, onScreens, press, pretendMarket, refusal, run, sam, settle, show, terrasses, type, uuid, ways } from "./market-test-helpers";
 import { historyWords, whenWords } from "./market-words";
 import { OneListing } from "./one-listing";
 
@@ -21,7 +21,7 @@ describe("somebody else's listing", () => {
     }
     expect(page.querySelector('a[href^="/pilot/people?id="]')?.textContent).toMatch(/^Sam Sample@/);
     expect(named(page, "See the wine’s page").getAttribute("href")).toBe(`/pilot/wines?id=${terrasses.wineId}&vintage=${terrasses.editionId}`);
-    expect(buttons(page)).toEqual(["Report"]);
+    expect(buttons(page)).toEqual(["Send", "Report"]);
     expect(page.textContent).not.toContain(listingId);
   });
 
@@ -36,7 +36,12 @@ describe("somebody else's listing", () => {
 
   it("never lets an empty past look like a clean one", async () => {
     const { page } = await openListing({ reader: bea });
-    expect(page.textContent).toContain("The seller shows no history of this bottle. There may still be something to know.");
+    expect(page.textContent).toContain("The seller shows no history of this bottle. There may still be something to know, so ask.");
+    await elsewhere();
+    // Whoever has asked can't ask again, and nobody can once it is off show.
+    const asked = await openListing({ reader: bea, prepare: ({ server: { world }, listingId }) => run(world, bea, { kind: "enquire", listingId, words: "Hello" }) });
+    expect(asked.page.textContent).toContain("There may still be something to know.");
+    expect(asked.page.textContent).not.toContain("so ask");
   });
 
   it("says that the seller waits for offers when there is no price", async () => {
@@ -137,6 +142,24 @@ describe("somebody else's listing", () => {
     expect(slow.textContent).toContain("EUR 180.00");
   });
 
+  it("asks before it goes to the seller while a question is typed", async () => {
+    const { page } = await openListing({ reader: bea });
+    await type(page, "words", "Was it kept cool?");
+    const link = new MouseEvent("click", { bubbles: true, cancelable: true });
+    await act(async () => { page.querySelector('a[href^="/pilot/people?id="]')!.dispatchEvent(link); });
+    expect(link.defaultPrevented).toBe(true);
+  });
+
+  it("never shows one member's question to the next one who signs in", async () => {
+    const { page, server } = await openListing({ reader: bea });
+    await type(page, "words", "Was it kept cool?");
+    await server.world.addMember("Carl Sample", uuid(3));
+    server.signedIn = uuid(3);
+    await back();
+    expect(page.textContent).toContain("EUR 180.00");
+    expect(page.querySelector("textarea")?.value).toBe("");
+  });
+
   it("starts anew for another listing, and shows nothing of the first one under it", async () => {
     const server = await pretendMarket(bea);
     const list = async (name: string) => {
@@ -150,12 +173,14 @@ describe("somebody else's listing", () => {
     }
     const page = await mount(<Two />);
     await settle();
+    await type(page, "words", "For the first");
     const { answer, come } = later();
     server.nextRead = [answer];
     await press(page, "The other one");
     expect(page.textContent).not.toContain("Les Terrasses");
     await come(null);
     expect(page.querySelector("h2")?.textContent).toBe("Another");
+    expect(page.querySelector("textarea")?.value).toBe("");
   });
 
   it("drops a report that was begun, together with everything else that was typed", async () => {
@@ -197,6 +222,40 @@ describe("somebody else's listing", () => {
     expect(document.querySelector("dialog[open]")).not.toBeNull();
     await show(bea);
     expect(document.querySelector("dialog[open]")).not.toBeNull();
+  });
+
+  it("puts an open report away while the listing is gone and words stay, or it would block the way to drop them", async () => {
+    const { page, server, listingId } = await openListing({ reader: bea });
+    await type(page, "words", "Is it still there?");
+    await press(page, "Report");
+    dialog().querySelector("textarea")!.name = "report";
+    await type(document, "report", "They threatened me");
+    await server.world.hide("listing", listingId);
+    await back();
+    expect(document.querySelector("dialog[open]")).toBeNull();
+    expect(focused()).toContain("We can't find that.");
+    // The connection goes too, and comes back first. The report waits for the listing.
+    const connect = cutOff();
+    await back();
+    connect();
+    await press(page, "Try again");
+    expect(document.querySelector("dialog[open]")).toBeNull();
+    await server.world.hide("listing", listingId, false);
+    await back();
+    expect(dialog().querySelector("textarea")!.value).toBe("They threatened me");
+  });
+
+  it("lets a report that was put away go with everything that was typed", async () => {
+    const { page, server, listingId } = await openListing({ reader: bea });
+    await type(page, "words", "Is it still there?");
+    await press(page, "Report");
+    await server.world.hide("listing", listingId);
+    await back();
+    await press(page, "Drop what I typed");
+    await server.world.hide("listing", listingId, false);
+    await back();
+    expect(named(page, "Report")).toBeDefined();
+    expect(document.querySelector("dialog[open]")).toBeNull();
   });
 
   it("puts a report away while it is being sent and nobody can say who is signed in, and shows its answer after that", async () => {
