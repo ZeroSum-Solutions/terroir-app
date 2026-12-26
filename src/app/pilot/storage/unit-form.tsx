@@ -16,7 +16,7 @@ import { CARD, INPUT, PRIMARY_LINK, useLeaveGuard } from "../setup/setup-api";
 import { Failed, useTyping } from "./cellar-only";
 import { asBefore, outcome } from "./row-edits";
 import { RowsEditor } from "./rows-editor";
-import { collectionHref, count, losing, OPENINGS, placeWords, wayOut } from "./unit-words";
+import { collectionHref, count, losing, OPENINGS, placeWords, stayWords, wayOut } from "./unit-words";
 import { usePlaces, useStorageCommand, type Cellar } from "./use-storage";
 
 const EMPTY = { name: "", look: "rack", placeId: "", rows: "", columns: "", holds: "1", pile: "" };
@@ -167,9 +167,7 @@ export function UnitForm({ cellar, opened = null, onSaved, onClose, reload }: { 
   const [verb, sending] = unit ? [takesOut > 0 ? `Save and take out ${count(takesOut, "bottle", "bottles")}` : "Save", "Saving…"] : ["Add it", "Adding…"];
   const off = busy || unsure || done;
   /** Why a link on the page was turned away. */
-  const staying = busy ? "This is still being sent. Wait for the answer before you leave."
-    : problem?.code === "STORAGE_UNIT_STALE" ? "This was changed after you opened it, so it can’t be saved. Press See what is saved before you leave."
-    : unsure ? "We don’t know if this was saved. Send it again, or press See what is saved, before you leave." : `This isn’t saved yet. ${unit ? "Save" : "Add"} it, or cancel, before you leave.`;
+  const staying = stayWords({ busy, unsure, problem }, `This isn’t saved yet. ${unit ? "Save" : "Add"} it, or cancel, before you leave.`);
 
   return (
     <form ref={form} noValidate onSubmit={submit} className={`${CARD} grid gap-lg`} aria-labelledby={`${id}-title`}>

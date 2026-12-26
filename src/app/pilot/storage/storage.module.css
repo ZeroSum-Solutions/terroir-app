@@ -57,3 +57,31 @@
   .sheetBody { padding: 24px; }
   .sending { --end: 24px; }
 }
+
+/* The photo of a unit and the slots on it. Each has two edges, a light one and a dark one, so that one of them shows on any photo. A full one is a disc with a dark middle, like the end of a bottle. */
+.stage { position: relative; width: 100%; margin-inline: auto; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.fitted { position: absolute; max-width: none; pointer-events: none; }
+.spots { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+/* What lies outside the slots is a little darker, so that their edge shows without a line. */
+.outside { position: absolute; background: var(--t-scrim); opacity: 0.7; pointer-events: none; }
+/* These lie on a photo and not on the page, so they keep their colours when the person's system sets others. */
+.outside, .spot, .corner, .first { forced-color-adjust: none; }
+.spot {
+  position: absolute; translate: -50% -50%; aspect-ratio: 1; min-width: 5px; border: 1.5px solid var(--t-surface); border-radius: 999px;
+  box-shadow: 0 0 0 1.5px var(--t-ink), inset 0 0 0 1px var(--t-ink);
+}
+.spot[data-look="full"] { background: radial-gradient(circle closest-side, var(--t-surface-inverse) 50%, var(--t-surface) 56%); }
+.spot[data-look="part"] { background: radial-gradient(circle closest-side, var(--t-surface-inverse) 24%, var(--t-surface) 30% 56%, transparent 62%); }
+.spot[data-lit] { z-index: 1; background: var(--t-lit); box-shadow: 0 0 0 1.5px var(--t-ink), 0 0 0 5px var(--t-surface), 0 0 0 7px var(--t-lit); animation: lit 900ms var(--ease-standard) 2; }
+/* Above the first row, so that a photo that lies on its side shows which way the slots go. */
+.first { position: absolute; translate: 0 -50%; transform-origin: 0 50%; height: 6px; border-radius: 999px; background: var(--t-surface); box-shadow: 0 0 0 2px var(--t-ink); pointer-events: none; }
+/* A corner is hollow, so that the photo under it stays in sight. */
+.corner { position: absolute; translate: -50% -50%; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 999px; background: transparent; cursor: grab; touch-action: none; }
+.corner:active { cursor: grabbing; }
+.corner::before { content: ""; width: 20px; height: 20px; border: 3px solid var(--t-surface); border-radius: 999px; box-shadow: 0 0 0 2px var(--t-ink), inset 0 0 0 2px var(--t-ink); }
+.corner[aria-pressed="true"] { z-index: 1; }
+.corner[aria-pressed="true"]::before { width: 28px; height: 28px; border-color: var(--t-lit); }
+/* A light ring on both sides of the dark one, for a dark photo. */
+.corner:focus-visible { box-shadow: 0 0 0 6px var(--t-surface); }
+@media (prefers-reduced-motion: reduce) { .spot[data-lit] { animation: none; } }
+@media (forced-colors: active) { .spot[data-lit] { outline: 3px solid Highlight; } }
