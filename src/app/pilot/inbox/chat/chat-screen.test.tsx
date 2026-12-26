@@ -271,12 +271,14 @@ describe("reading a chat", () => {
     await again();
     expect(messages()).toEqual(["You: Mine", "Ana: Hers"]);
     expect([said(), toEnd.mock.calls.length, buttons().filter((words) => words?.includes("new message"))]).toEqual(["", 0, []]);
-    // One that was taken back before it was read is none either.
-    const { messageId } = await say(chatId, "ana", "Oops");
-    await run(server.world, server.ana, { kind: "delete", messageId });
-    await again();
-    expect(messages()).toHaveLength(3);
-    expect([said(), buttons().filter((words) => words?.includes("new message"))]).toEqual(["", []]);
+    // One that was taken back before it was read here is none either, whoever wrote it.
+    for (const by of ["ana", "bo"] as const) {
+      const { messageId } = await say(chatId, by, "Oops");
+      await run(server.world, server[by], { kind: "delete", messageId });
+      await again();
+      expect([said(), buttons().filter((words) => words?.includes("new message"))]).toEqual(["", []]);
+    }
+    expect(messages()).toHaveLength(4);
     await say(chatId, "ana", "News");
     await again();
     expect(said()).toBe("New message from Ana");
@@ -666,10 +668,32 @@ describe("what a person can do about a chat", () => {
     await open(chatId);
     await press("Say no");
     await run(server.world, server.bo, { kind: "accept", chatId });
+    const why = () => document.body.textContent.split("That chat is open already, so nothing was changed.").length - 1;
+    let arrive = () => {};
+    server.nextRead = [null, new Promise((done) => { arrive = () => done(null); })];
     await press("Say no");
+    expect(why()).toBe(1);
+    arrive();
+    await settle();
     expect(server.sent.filter(({ command }) => command.kind === "leave")).toEqual([]);
     expect(buttons()).toContain("Leave chat");
-    expect(document.body.textContent).toContain("That chat is open already, so nothing was changed.");
+    expect(why()).toBe(1);
+    await typeInto(document.querySelector("textarea"), "Hi Ana");
+    await press("Send");
+    expect(why()).toBe(0);
+  });
+
+  it("doesn't say of an open chat that its request isn't there, when that was so only for a moment", async () => {
+    const { chatId } = await write(server.world, server.ana, server.bo, "Hello");
+    await open(chatId);
+    await server.world.block(server.ana, server.bo);
+    await press("Say yes");
+    expect(document.body.textContent).toContain("This chat isn’t there any more.");
+    await server.world.block(server.ana, server.bo, false);
+    await again();
+    await press("Say yes");
+    expect(buttons()).toContain("Leave chat");
+    expect(document.body.textContent).not.toContain("isn’t there any more");
   });
 
   it.each([false, true])("answers a request in place, with a yes or a no (the keyboard has gone on: %s)", async (goesOn) => {

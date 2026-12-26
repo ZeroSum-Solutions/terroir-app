@@ -45,9 +45,9 @@ export function ChatScreen() {
   const memberId = memberIdSchema.safeParse(asked.get("with")).data;
   /** The chat that the page of a first message has led to, and the one that it has arrived in. */
   const [led, setLed] = useState<string | null>(null);
-  const [made, setMade] = useState<{ chatId: string; accountId: string } | null>(null);
+  const [made, setMade] = useState<{ chatId: string; check: number } | null>(null);
   const madeIn = made?.chatId;
-  // Once that chat is left it is no news any more, also on the way back.
+  // Once that chat is left it is no news any more, also on the way back, nor once it is asked again who is here.
   useEffect(() => (id !== undefined && id === madeIn ? () => setMade(null) : undefined), [id, madeIn]);
   if (id === undefined && memberId === undefined) return <NoChat />;
   return (
@@ -55,9 +55,9 @@ export function ChatScreen() {
       {(accountId, check) => (
         <>
           {/* The page of the first message goes as soon as it has arrived, and this stays. */}
-          <p role="status" className="sr-only">{id !== undefined && id === madeIn && made?.accountId === accountId ? "Your message was sent" : ""}</p>
-          {id !== undefined ? <Open key={`${accountId} ${id}`} chatId={id} accountId={accountId} check={check} isLed={id === led} onMade={() => setMade({ chatId: id, accountId })} />
-            : <WithPerson key={`${accountId} ${memberId}`} memberId={memberId!} accountId={accountId} check={check} onLed={setLed} onMade={(chatId) => setMade({ chatId, accountId })} />}
+          <p role="status" className="sr-only">{id !== undefined && id === madeIn && made?.check === check ? "Your message was sent" : ""}</p>
+          {id !== undefined ? <Open key={`${accountId} ${id}`} chatId={id} accountId={accountId} check={check} isLed={id === led} onMade={() => setMade({ chatId: id, check })} />
+            : <WithPerson key={`${accountId} ${memberId}`} memberId={memberId!} accountId={accountId} check={check} onLed={setLed} onMade={(chatId) => setMade({ chatId, check })} />}
         </>
       )}
     </SignedInOnly>
@@ -141,7 +141,6 @@ function Open({ chatId, accountId, check, isLed, onMade }: OpenProps) {
     onceClosed(sheet, () => leaveTo(list));
   };
   const { shown, entries } = outbox;
-  const settledPress = useChatPress(`${held?.chat.state} ${held?.messages.at(-1)?.messageId} ${gone} ${problem?.words}`, entries);
   const onEnd = useSeen(gone ? null : held, accountId);
   const onDeleted = useCallback((messageId: string) => { removed(messageId); void again(); }, [removed, again]);
   /** Why a no changed nothing. The answer that shows the open chat takes the question away, with what it said. */
@@ -156,6 +155,7 @@ function Open({ chatId, accountId, check, isLed, onMade }: OpenProps) {
   // Whoever takes back their first message before an answer may write another one.
   const showsNone = held?.chat.state === "waiting" && held.next === null && held.messages.every((message) => !message.mine || message.state === "removed");
   const askAgain = useAskAgain(showsNone && held.chat.other.state !== "former" ? held.chat.other.memberId : null, accountId, check);
+  const settledPress = useChatPress(`${held?.chat.state} ${held?.messages.at(-1)?.messageId} ${gone} ${askAgain} ${problem?.words}`, entries);
 
   if (problem && stops(problem)) return <Stopped refused={problem} />;
   if (isMissing && held === null) return <div {...around} className={styles.chat} onClickCapture={settledPress}><OutgoingList {...outgoing} canSend={false} canWrite={false} /><NoChat /></div>;
@@ -185,7 +185,7 @@ function Open({ chatId, accountId, check, isLed, onMade }: OpenProps) {
       {canCarry && chat.other.state === "member" ? <WriteAgain memberId={chat.other.memberId} carryTo={outbox.carryTo} /> : null}
       {chat.state === "request" && !gone
         ? <div className={styles.answer}><RequestAnswer chatId={chatId} accountId={accountId} name={name} unsent={unsent} rest={outbox.rest}
-            onYes={() => readFor("field")} onNo={() => answeredSo(`${LIST}?view=requests`)} onMissing={(why) => { setSaid(why); readFor("newest"); }} /></div> : null}
+            onYes={() => readFor("field")} onNo={() => answeredSo(`${LIST}?view=requests`)} onMissing={(why, isOpen) => { setSaid(isOpen ? why : ""); readFor("newest"); }} /></div> : null}
     </>
   );
   return (

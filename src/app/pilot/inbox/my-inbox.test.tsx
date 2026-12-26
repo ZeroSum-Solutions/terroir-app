@@ -280,6 +280,16 @@ describe("chats", () => {
     expect([rows().length, document.activeElement]).toEqual([INBOX_PAGE, last]);
   });
 
+  it("goes on at the way to try again when the server refuses the list and all of it goes", async () => {
+    await people(2);
+    await open();
+    document.querySelector<HTMLElement>("li a")!.focus();
+    const slowDown = () => Response.json({ code: "SAFETY_SLOW_DOWN", message: "x" }, { status: INBOX_REFUSALS.SAFETY_SLOW_DOWN.status });
+    server.nextRead = [slowDown(), slowDown()];
+    await comeBack();
+    expect([rows(), document.activeElement]).toEqual([[], button("Try again")]);
+  });
+
   it("goes on at the first chat when the one with the focus goes, and moves nobody who has let go of it", async () => {
     await people(2);
     const cai = await server.world.join({ displayName: "Cai" });
@@ -701,11 +711,25 @@ describe("requests", () => {
     await open("requests");
     if (what.startsWith("has")) [server.next, server.nextRead] = [["lost"], [failure()]];
     await press(`${what.startsWith("has") ? "Say yes" : "Say no"} to Ana`);
-    await write(server.world, await server.world.join({ displayName: "Cai" }), server.bo, "Me too");
+    const newest = await server.world.join({ displayName: "Cai" });
+    await write(server.world, newest, server.bo, "Me too");
     await comeBack();
     expect(rows().join()).not.toContain("Ana");
     expect(statusText()).toMatch(what.startsWith("has") ? /^That request isn’t on this page any more. If your yes was saved/ : /^That request isn’t on this page any more.$/);
     expect(document.activeElement?.getAttribute("role")).toBe("status");
+    // The one that took its place goes, and it is back.
+    const cai = [...document.querySelectorAll("li")].find((row) => row.textContent?.startsWith("Cai"))!;
+    if (what.startsWith("is")) {
+      await click([...cai.querySelectorAll("button")].find((one) => one.textContent === "Say no")!);
+      await server.world.set(newest.accountId, { consent: "withdrawn" });
+      await comeBack();
+      // Older ones are still here, so this one is over.
+      expect(document.activeElement?.textContent).toBe("That request isn’t waiting any more.");
+      expect(rows().at(-1)).toMatch(/^Ana/);
+      await server.world.set(newest.accountId, { consent: "given" });
+      await comeBack();
+      expect([rows()[0].startsWith("Cai"), statusText()]).toEqual([true, ""]);
+    }
     await press("Show earlier requests");
     expect([rows().at(-1)?.startsWith("Ana"), statusText()]).toEqual([true, ""]);
   });

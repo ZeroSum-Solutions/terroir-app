@@ -85,7 +85,7 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
     const came = theirs.length === 0 ? [] : [theirs.length === 1 ? `New message from ${name}` : `${theirs.length} new messages from ${name}`];
     queueMicrotask(() => {
       if (!isShown && theirs.length > 0) setUnseen((now) => ({ first: now?.first ?? theirs[0].messageId, count: (now?.count ?? 0) + theirs.length }));
-      setSaid({ words: [...came, ...(newest.mine ? ["Your message was sent"] : [])].join(". "), about: newest.messageId, name });
+      setSaid({ words: [...came, ...(newest.mine && newest.state === "shown" ? ["Your message was sent"] : [])].join(". "), about: newest.messageId, name });
     });
   }, [messages, newest, name, toEnd, isBusy, onEnd]);
 

@@ -77,7 +77,7 @@ export function WithPerson({ memberId, accountId, check, onLed, onMade }: WithPe
   }
   if (found === null) {
     return (
-      <div {...around} className={styles.chat} onClickCapture={settledPress}>
+      <div {...around} className={styles.chat}>
         {problem ? (
           <div className="grid justify-items-start gap-sm">
             <p role="alert" className={`${inbox.problem} text-control`}>{problem.words}</p>

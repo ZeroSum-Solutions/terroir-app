@@ -35,14 +35,17 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
   const router = useRouter();
   // Here and not in the card, which a read may take away while its answer is on the way.
   const whileHere = useWhileHere();
-  const [said, setSaid] = useState("");
+  /** `gone` is the request that these words are about, when it left the list by itself. */
+  const [{ words: said, gone }, setSaid] = useState<{ words: string; gone?: string }>({ words: "" });
+  // It can come back by itself too.
+  if (gone !== undefined && rows?.some((row) => rowId(row) === gone)) setSaid({ words: "" });
   /** The last answer that may not have been saved. When a later read has no such request any more, that says what became of it. */
   const [unsure, setUnsure] = useState<{ chatId: string; at: string; answer: "yes" | "no" } | null>(null);
   const [settled, setSettled] = useState<object | null>(null);
   /** Of a request that has left the list. One that is older than all of these may wait on the next page. */
   const goneWords = (at: string) => (more && !rows?.some((row) => row.at < at) ? "That request isn’t on this page any more." : "That request isn’t waiting any more.");
   if (unsure !== null && rows !== null && !rows.some((row) => rowId(row) === unsure.chatId)) {
-    setSaid(`${goneWords(unsure.at)}${unsure.answer === "yes" ? " If your yes was saved, the chat is with your chats." : ""}`);
+    setSaid({ words: `${goneWords(unsure.at)}${unsure.answer === "yes" ? " If your yes was saved, the chat is with your chats." : ""}`, gone: unsure.chatId });
     setUnsure(null);
     setSettled({});
   }
@@ -74,7 +77,7 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
     if (part?.matches("[data-row]") && part.isConnected) return part.focus({ preventScroll: true });
     // A request can go by itself while the reader is busy with it. After a refusal all of them go, and may be back soon.
     if (view === "requests" && rows !== null && part?.matches("[data-row]")) {
-      setSaid(goneWords(part.dataset.at ?? ""));
+      setSaid({ words: goneWords(part.dataset.at ?? ""), gone: part.dataset.row });
       return status.current?.focus({ preventScroll: true });
     }
     const all = items.current?.querySelectorAll<HTMLElement>("[data-row]");
@@ -84,7 +87,7 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
   });
 
   async function readOn(task: "all" | "older") {
-    setSaid("");
+    setSaid({ words: "" });
     const first = await asked(read(task));
     setCame({ task, first: first && rowId(first) });
   }
@@ -98,7 +101,7 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
       drop(chatId);
       if (stayed) setLeft({});
     };
-    setSaid(words);
+    setSaid({ words });
     setUnsure((now) => (now?.chatId === chatId ? null : now));
     onAnswered();
     if (sheet) onceClosed(sheet, go);

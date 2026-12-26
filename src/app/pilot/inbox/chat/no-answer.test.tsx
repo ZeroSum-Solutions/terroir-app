@@ -416,6 +416,18 @@ describe("a connection that drops", () => {
     expect([outgoing(), field()?.value]).toEqual([[], "One\nand more"]);
   });
 
+  it("gives them back to a field that had nothing in it, without what was said of that", async () => {
+    await open(`id=${await talk()}`);
+    server.next = [refusal("SAFETY_SLOW_DOWN")];
+    const now = vi.spyOn(performance, "now").mockReturnValue(10_000);
+    await send("Hello");
+    now.mockReturnValue(20_000);
+    await click(document.querySelector("form [type=submit]")!);
+    expect(field()?.getAttribute("aria-invalid")).toBe("true");
+    await press("Change it");
+    expect([field()?.value, field()?.getAttribute("aria-invalid")]).toEqual(["Hello", null]);
+  });
+
   it("takes those behind it back too, so that nothing arrives before it", async () => {
     const chatId = await talk();
     await open(`id=${chatId}`);

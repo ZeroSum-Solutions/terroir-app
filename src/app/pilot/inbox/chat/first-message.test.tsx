@@ -132,11 +132,13 @@ describe("a first message", () => {
     await send("Hello Dee");
     await turnTo(route.replace.mock.calls.at(-1)![0].split("?")[1]);
     expect(said()).toBe("Your message was sent");
-    server.signedIn = (await server.world.join({ displayName: "Eli" })).accountId;
-    await act(async () => window.dispatchEvent(new Event("terroir:session-changed")));
-    await settle();
-    expect(page()).toContain("We can’t find that chat.");
-    expect(page()).not.toContain("Your message was sent");
+    for (const who of [await server.world.join({ displayName: "Eli" }), server.bo]) {
+      server.signedIn = who.accountId;
+      await act(async () => window.dispatchEvent(new Event("terroir:session-changed")));
+      await settle();
+      expect(page().includes("We can’t find that chat.")).toBe(who !== server.bo);
+      expect(said()).toBe("");
+    }
   });
 
   it.each(["Stop trying", "Send"])("is not thrown away by the second half of a double tap on \"%s\"", async (name) => {
@@ -573,6 +575,27 @@ describe("a first message", () => {
     expect(server.reads[0]).toBe("with");
     expect(field()?.value).toBe("Hello");
     expect(page()).not.toContain("You were writing this.");
+  });
+
+  it.each(["on the page of that person", "in its chat", "in its chat, where it was refused"])("is not thrown away by a tap that was meant for the field, which has just gone: %s", async (where) => {
+    if (where.startsWith("in its")) {
+      const { chatId } = await write(server.world, server.bo, server.ana, "Helo");
+      await open(`id=${chatId}`);
+      await press("More about your message");
+      await press("Delete");
+    } else await open(`with=${server.ana.memberId}`);
+    server.next = [refusal("SAFETY_SLOW_DOWN")];
+    await (where.endsWith("refused") ? send : type)("Hello Ana");
+    const now = vi.spyOn(performance, "now").mockReturnValue(10_000);
+    await server.world.setAudience(server.ana, "only_me");
+    await again();
+    expect([page().includes("Hello Ana"), field()]).toEqual([true, null]);
+    now.mockReturnValue(10_200);
+    await tap("Throw it away");
+    expect(page()).toContain("Hello Ana");
+    now.mockReturnValue(11_000);
+    await tap("Throw it away");
+    expect(page()).not.toContain("Hello Ana");
   });
 
   it("says in one way that a person can't be written to, whatever the reason", async () => {
