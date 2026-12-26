@@ -1,9 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { cleanup } from "@/test/render";
 
 import { settle, write } from "../inbox-test-helpers";
-import { again, atAna, follow, follows, goesOut, late, open, openList, outgoing, page, press, refusal, send, server, talk } from "./chat-test-helpers";
+import { again, atAna, follow, follows, goesOut, late, open, openList, outgoing, page, press, refusal, send, server, talk, tap } from "./chat-test-helpers";
 
 describe("the way back from the inbox", () => {
   const line = () => [...document.querySelectorAll("p")].map((one) => one.textContent ?? "").find((words) => /of yours|your messages|Messages in/.test(words)) ?? null;
@@ -86,6 +86,27 @@ describe("the way back from the inbox", () => {
     await cleanup();
     await openList();
     expect(line()).toBe("A message of yours waits for you. Open its chat to see why.");
+  });
+
+  it("chooses nothing for somebody who taps the list just when it comes", async () => {
+    const stranger = await server.world.join({ displayName: "Cai" });
+    await write(server.world, stranger, server.bo, "May I ask you something?");
+    await open(`id=${await talk()}`);
+    const answer = late("lost");
+    server.next = [answer.promise];
+    await send("One");
+    await cleanup();
+    const now = vi.spyOn(performance, "now").mockReturnValue(10_000);
+    await openList("requests");
+    now.mockReturnValue(20_000);
+    await answer.arrive();
+    expect(line()).not.toBeNull();
+    const before = server.sent.length;
+    await tap("Say yes");
+    expect(server.sent).toHaveLength(before);
+    now.mockReturnValue(21_000);
+    await tap("Say no");
+    expect(page()).toContain("This message leaves your inbox.");
   });
 
   it("promises nothing for one that waits for the person's word", async () => {

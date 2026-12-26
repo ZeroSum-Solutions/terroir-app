@@ -107,6 +107,18 @@ describe("a first message", () => {
     expect(said()).toBe("");
   });
 
+  it("says that it was sent once, and not again on the way back to its chat", async () => {
+    const turnTo = await openTab();
+    await turnTo(`with=${server.ana.memberId}`);
+    await send("Hello Ana");
+    const chat = route.replace.mock.calls.at(-1)![0].split("?")[1];
+    await turnTo(chat);
+    expect(said()).toBe("Your message was sent");
+    await turnTo(`with=${server.ana.memberId}`);
+    await turnTo(chat);
+    expect([messages(), said()]).toEqual([["You: Hello Ana"], ""]);
+  });
+
   it("leads the keyboard on when a refused one is changed or thrown away", async () => {
     await open(`with=${server.ana.memberId}`);
     server.next = [refusal("SAFETY_SLOW_DOWN")];

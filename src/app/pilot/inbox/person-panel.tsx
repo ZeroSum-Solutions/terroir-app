@@ -26,5 +26,5 @@ function Write({ memberId, accountId }: { memberId: string; accountId: string })
     }, () => undefined);
     return () => stop.abort();
   }, [memberId, accountId]);
-  return way && <Link href={way.href} prefetch={false} className={SECONDARY_LINK}>{way.label}</Link>;
+  return way && <Link href={way.href} prefetch={false} className={`${SECONDARY_LINK} justify-self-start`}>{way.label}</Link>;
 }

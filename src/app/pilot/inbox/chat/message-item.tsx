@@ -11,26 +11,25 @@ import { Photo } from "../../media/photo";
 import { focusIsFree } from "../../safety/free-focus";
 import { ReportButton } from "../../safety/report-button";
 import { SheetProblem } from "../../safety/safety-sheet";
-import { dayAndTime, GONE_WORDS, wineHref, wineLine } from "../inbox-words";
+import { GONE_WORDS, wineHref, wineLine } from "../inbox-words";
 import { useInboxCommand } from "../use-inbox-command";
 import styles from "./chat.module.css";
 
 export type MessageItemProps = {
-  message: Message; accountId: string; /** The other person, in words. */ name: string;
+  message: Message; /** When it was written. */ time: string; accountId: string; /** The other person, in words. */ name: string;
   /** The other person has seen it, and none of the reader's own after it. */ isSeen: boolean;
   onDeleted: (messageId: string) => void;
 };
 
 /** One message, with what can be done about it behind a button of its own. */
-export function MessageItem({ message, accountId, name, isSeen, onDeleted }: MessageItemProps) {
+export function MessageItem({ message, time, accountId, name, isSeen, onDeleted }: MessageItemProps) {
   const [open, setOpen] = useState(false);
   const more = useRef<HTMLButtonElement>(null);
   const about = useRef<HTMLDivElement>(null);
   const id = useId();
   // A small screen may not show what has just opened.
   useEffect(() => { if (open) about.current?.scrollIntoView({ block: "nearest" }); }, [open]);
-  const { mine, at } = message;
-  const { time } = dayAndTime(at);
+  const { mine } = message;
   const by = mine ? "You" : name;
   if (message.state === "removed") {
     return <p className={styles.removed}><span className="sr-only">{by}: </span>This message was removed <span className={styles.time}>{time}</span></p>;

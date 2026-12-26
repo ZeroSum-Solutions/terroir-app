@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 
 import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 
@@ -15,10 +15,11 @@ function shortened(words: string): string {
 }
 
 /** The way back to messages that are not settled. They go out only while their chat is open, and some wait for the person's word. */
-export function Unsent({ accountId }: { accountId: string }) {
+export function Unsent({ accountId, onMoved }: { accountId: string; /** What stands below has just moved. */ onMoved: () => void }) {
   const [places, setPlaces] = useState(() => unsentPlaces(accountId));
   // The answer to one that was just sent can come after its page was left.
   useEffect(() => onUnsentChange(() => setPlaces(unsentPlaces(accountId))), [accountId]);
+  useLayoutEffect(() => { onMoved(); }, [onMoved, places]);
   useKeptFromLoss(places.length > 0);
   if (places.length === 0) return null;
   const isOne = places.length === 1;

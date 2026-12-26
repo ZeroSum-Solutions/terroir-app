@@ -14,6 +14,7 @@ import { noticeWords, type NoticeRow } from "./notice-words";
 import { onceClosed } from "./once-closed";
 import { RequestCard } from "./request-card";
 import { stops, Stopped } from "./stopped";
+import { useFocusKept } from "./use-focus-kept";
 import { useWhileHere } from "./use-inbox-command";
 import { rowId, useInboxList, type ListView } from "./use-inbox-list";
 import { useNoticesSeen } from "./use-notices-seen";
@@ -26,6 +27,7 @@ const WORDS = {
 
 /** The reader's chats, their requests with the answer beside each, or their notices. */
 export function ChatList({ view, accountId, check, onAnswered }: { view: ListView; accountId: string; check: unknown; /** Something here waits no more. */ onAnswered: () => void }) {
+  const page = useRef<HTMLElement>(null);
   const items = useRef<HTMLUListElement>(null);
   const isHeld = () => items.current?.querySelector("dialog[open]") != null;
   const { rows, more, task, problem, read, drop } = useInboxList(view, accountId, check, isHeld);
@@ -64,10 +66,20 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
   useEffect(() => { if (left !== null) status.current?.focus(); }, [left]);
   // A read did this, and not the reader, who may be further down.
   useEffect(() => { if (settled !== null && focusIsFree(null)) status.current?.focus({ preventScroll: true }); }, [settled]);
+  // What has the focus can also go with a read that nobody asked for: a problem that has passed, or the row itself.
+  const { around, asked } = useFocusKept(page, "[data-row], [data-foot]", (part) => {
+    // A request can go by itself while the reader is busy with it.
+    if (view === "requests" && part?.matches("[data-row]") && !part.isConnected) {
+      setSaid("That request isn’t waiting any more.");
+      return status.current?.focus({ preventScroll: true });
+    }
+    const first = items.current?.querySelector<HTMLElement>("[data-row]");
+    ((part?.matches("[data-foot]") ? older.current : null) ?? first ?? status.current)?.focus({ preventScroll: true });
+  });
 
-  async function readOn(asked: "all" | "older") {
-    const first = await read(asked);
-    setCame({ task: asked, first: first && rowId(first) });
+  async function readOn(task: "all" | "older") {
+    const first = await asked(read(task));
+    setCame({ task, first: first && rowId(first) });
   }
 
   /** It is no request any more. A sheet that was opened on it since stays, with what is typed in it, and the row goes once that has closed. */
@@ -98,13 +110,13 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
   // Where the button for them was, which may be far below.
   const isAtFoot = more && problem?.task === "older";
   const failed = problem ? (
-    <div className={`${isAtFoot ? "mt-md" : "mb-md"} grid justify-items-start gap-sm`}>
+    <div data-foot={isAtFoot || undefined} className={`${isAtFoot ? "mt-md" : "mb-md"} grid justify-items-start gap-sm`}>
       <p role="alert" className={`${styles.problem} text-control`}>{problem.words}{rows?.length ? " What you see here may be old." : ""}</p>
       <PressButton ref={retry} onClick={() => void readOn(problem.task === "older" ? "older" : "all")}>Try again</PressButton>
     </div>
   ) : null;
   return (
-    <section aria-label={words.title} onClickCapture={settledPress}>
+    <section {...around} aria-label={words.title} onClickCapture={settledPress}>
       {view === "requests" && rows?.length ? <p className="mb-sm text-control text-ink-soft">These people wrote to you and wait for your yes. They can’t see if you have read it.</p> : null}
       <p ref={status} role="status" tabIndex={-1} className="mb-sm text-control focus-ring empty:mb-0">{said || (rows === null && task !== null ? "Loading…" : "")}</p>
       {isAtFoot ? null : failed}

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
+import { usePressGuard } from "../safety/settled-press";
 import { SignedInOnly } from "../safety/signed-in-only";
 import { ChatList } from "./chat-list";
 import styles from "./inbox.module.css";
@@ -32,6 +33,7 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
   const asked = useSearchParams().get("view");
   const open: ListView = VIEWS.find(({ view }) => view === asked)?.view ?? "chats";
   const { counts, refused, refresh } = useCounts(accountId, check);
+  const { moved, settledPress } = usePressGuard();
   if (refused && stops(refused)) return <Stopped refused={refused} />;
   return (
     <>
@@ -43,8 +45,11 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
           </Link>
         ))}
       </nav>
-      <Unsent accountId={accountId} />
-      <ChatList key={open} view={open} accountId={accountId} check={check} onAnswered={() => void refresh()} />
+      {/* That line comes and goes by itself, and moves the list under the finger. */}
+      <div onClickCapture={settledPress}>
+        <Unsent accountId={accountId} onMoved={moved} />
+        <ChatList key={open} view={open} accountId={accountId} check={check} onAnswered={() => void refresh()} />
+      </div>
     </>
   );
 }

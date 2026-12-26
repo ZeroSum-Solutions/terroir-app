@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
@@ -36,6 +36,8 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
   const above = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const newest = messages.at(-1);
+  // Working these out is slow, and a letter that is typed below draws the whole chat again.
+  const times = useMemo(() => messages.map(({ at }) => dayAndTime(at)), [messages]);
   /** When the newest one that was ever here was written. */
   const last = useRef<string | undefined>(undefined);
   const drawn = useRef(false);
@@ -108,8 +110,8 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
     const tell = () => thread.current?.style.setProperty("--dock", getComputedStyle(bar).position === "sticky" ? `${bar.offsetHeight + 8}px` : "0px");
     const grown = new ResizeObserver(tell);
     grown.observe(bar);
-    const page = thread.current;
-    return () => { grown.disconnect(); page?.style.removeProperty("--dock"); };
+    // Read again here: the dock is there before the page around it is.
+    return () => { grown.disconnect(); thread.current?.style.removeProperty("--dock"); };
   }, []);
 
   // Somebody who sends a message goes to it.
@@ -153,13 +155,13 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
       ) : null}
       <ol ref={list} aria-label="Messages" className={styles.messages}>
         {messages.map((message, index) => {
-          const { day } = dayAndTime(message.at);
-          const isNewDay = index === 0 || dayAndTime(messages[index - 1].at).day !== day;
+          const { day, time } = times[index];
+          const isNewDay = index === 0 || times[index - 1].day !== day;
           return (
             <Fragment key={message.messageId}>
               {isNewDay ? <li className={styles.day}>{day}</li> : null}
               <li data-message={message.messageId} data-mine={message.mine || undefined} tabIndex={-1} className="focus-ring">
-                <MessageItem message={message} accountId={accountId} name={name} isSeen={message.messageId === seenByOther} onDeleted={onDeleted} />
+                <MessageItem message={message} time={time} accountId={accountId} name={name} isSeen={message.messageId === seenByOther} onDeleted={onDeleted} />
               </li>
             </Fragment>
           );

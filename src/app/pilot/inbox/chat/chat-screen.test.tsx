@@ -478,6 +478,19 @@ describe("who may read a chat", () => {
     expect(server.reads.length).toBeGreaterThan(2);
   });
 
+  it("says that the chat is gone, keeps what was read, and goes on by itself once it is back", async () => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Hello");
+    const page = await open(chatId);
+    await server.world.block(server.ana, server.bo);
+    await again();
+    expect(messages()).toEqual(["Ana: Hello"]);
+    expect(page.textContent).toContain("This chat isn’t there any more. What you see stays until you close the page");
+    await server.world.block(server.ana, server.bo, false);
+    await again();
+    expect(page.textContent).not.toContain("This chat isn’t there any more.");
+  });
+
   it("shows a member without a current age answer one way on", async () => {
     const chatId = await talk();
     await server.world.set(server.bo.accountId, { ageConfirmed: false });

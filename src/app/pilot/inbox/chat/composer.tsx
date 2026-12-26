@@ -12,6 +12,9 @@ import inbox from "../inbox.module.css";
 import styles from "./chat.module.css";
 import type { SendCommand } from "./outbox";
 
+/** The second half of a double tap comes within this. */
+const DOUBLE_TAP_MS = 400;
+
 export type ComposerProps = {
   /** A first message to somebody who has to say yes goes without photos. */ mode: "at_once" | "as_request";
   name: string; accountId: string; to: SendCommand["to"];
@@ -28,6 +31,7 @@ export function Composer({ mode, name, accountId, to, draft, write, post }: Comp
   const form = useRef<HTMLFormElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLDivElement>(null);
+  const postedAt = useRef(-DOUBLE_TAP_MS);
   const id = useId();
   const withPhotos = open && mode === "at_once";
   // With the photos it stands at the end of the chat, which may be far below.
@@ -42,6 +46,8 @@ export function Composer({ mode, name, accountId, to, draft, write, post }: Comp
     event?.preventDefault();
     const attached = withPhotos ? photos : [];
     const words = tidyNote(draft);
+    // The rest of the press that has just sent it.
+    if (words === null && attached?.length === 0 && performance.now() - postedAt.current < DOUBLE_TAP_MS) return field.current?.focus();
     const over = (words?.length ?? 0) - MESSAGE_MAX;
     const missing = attached === null ? "A photo isn’t ready. Wait for it, try it again or remove it."
       : over > 0 ? `This is too long for one message. Take out ${over} ${over === 1 ? "character" : "characters"}.`
@@ -49,13 +55,19 @@ export function Composer({ mode, name, accountId, to, draft, write, post }: Comp
     setProblem(missing);
     if (missing !== null || attached === null) return field.current?.focus();
     post({ kind: "send", to, text: words, wine: null, photos: attached });
+    postedAt.current = performance.now();
     setOpen(false);
     setPhotos([]);
     setRound(round + 1);
     field.current?.focus();
   }
   /** Enter makes a new line, as on a phone. With Ctrl or Cmd it sends. */
-  const keys = (event: KeyboardEvent) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) submit(event); };
+  function keys(event: KeyboardEvent) {
+    if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.nativeEvent.isComposing) return;
+    // Held down, it is still one press.
+    if (event.repeat) event.preventDefault();
+    else submit(event);
+  }
 
   return (
     <form ref={form} noValidate aria-label={`Write to ${name}`} className={styles.composer} data-tall={withPhotos || undefined} onSubmit={submit}>

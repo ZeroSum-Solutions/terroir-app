@@ -56,6 +56,22 @@ async function openWithClock(view: "chats" | "requests" = "chats") {
   await wait(100);
   return wait;
 }
+/** The page, and what a press on one of its tabs does: the address is another one, and the page is drawn again. */
+async function openWithTabs() {
+  let turn = () => {};
+  function Page() {
+    const [, draw] = useState(0);
+    turn = () => draw((count) => count + 1);
+    return <MyInbox />;
+  }
+  await mount(<Page />);
+  await settle();
+  return async (label: string) => {
+    route.query = tab(label).getAttribute("href")!.split("?")[1] ?? "";
+    await act(async () => turn());
+    await settle();
+  };
+}
 const people = async (count: number) => { for (let n = 0; n < count; n += 1) await server.world.openChat(await server.world.join({ displayName: `Person ${n}` }), server.bo); };
 
 describe("who the page is for", () => {
@@ -195,6 +211,88 @@ describe("chats", () => {
     server.nextRead = [Response.json({ ...second.value, rows: [first.value.rows.at(-1), ...second.value.rows] })];
     await press("Show earlier chats");
     expect(rows()).toHaveLength(INBOX_PAGE + 2);
+  });
+
+  it("does nothing for a tap right after the list has moved", async () => {
+    await people(1);
+    await open();
+    const now = vi.spyOn(performance, "now").mockReturnValue(10_000);
+    await server.world.openChat(await server.world.join({ displayName: "Cai" }), server.bo);
+    await comeBack();
+    expect(rows()[0]).toMatch(/^Cai/);
+    const heard = vi.fn((event: Event) => event.preventDefault());
+    const tapFirst = async () => {
+      const link = document.querySelector("li a")!;
+      link.addEventListener("click", heard);
+      await act(async () => { link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })); });
+    };
+    await tapFirst();
+    expect(heard).not.toHaveBeenCalled();
+    now.mockReturnValue(11_000);
+    await tapFirst();
+    expect(heard).toHaveBeenCalledOnce();
+  });
+
+  it("asks who is signed in once an answer is for somebody else, and shows that person their own", async () => {
+    await friends();
+    await write(server.world, server.ana, server.bo, "Hello");
+    const wait = await openWithClock();
+    expect(rows()[0]).toMatch(/^Ana/);
+    server.signedIn = server.ana.accountId;
+    await wait(11_000);
+    expect(rows()[0]).toMatch(/^Bo/);
+  });
+
+  it.each(["at the end of the list", "above the list"])("goes on when a later read takes the way to try again away, %s", async (where) => {
+    await people(INBOX_PAGE + 2);
+    const wait = await openWithClock();
+    server.nextRead = [failure()];
+    if (where === "above the list") {
+      await act(async () => requestPilotVisibilityCheck());
+      await wait(100);
+      server.nextRead = [failure()];
+      button("Try again").focus();
+      await click(button("Try again"));
+    } else await click(button("Show earlier chats"));
+    await wait(100);
+    expect(document.activeElement).toBe(button("Try again"));
+    await wait(11_000);
+    expect(alertText()).toBeNull();
+    expect(document.activeElement).toBe(where === "above the list" ? document.querySelector("li") : button("Show earlier chats"));
+  });
+
+  it("goes on at the first chat when the one with the focus goes, and moves nobody who has let go of it", async () => {
+    await people(2);
+    const cai = await server.world.join({ displayName: "Cai" });
+    const gone = await server.world.openChat(cai, server.bo);
+    await open();
+    const leave = async (chatId: string) => { await run(server.world, server.bo, { kind: "leave", chatId }); await comeBack(); };
+    document.querySelector<HTMLElement>("li a")!.focus();
+    await leave(gone);
+    expect([rows().length, focusedName()]).toEqual([2, "Person 1"]);
+    const link = document.querySelector<HTMLElement>("li a")!;
+    link.focus();
+    link.blur();
+    await leave(link.getAttribute("href")!.split("=")[1]);
+    expect([rows().length, document.activeElement]).toEqual([1, document.body]);
+    const last = document.querySelector<HTMLElement>("li a")!;
+    last.focus();
+    await leave(last.getAttribute("href")!.split("=")[1]);
+    expect([rows().length, document.activeElement?.getAttribute("role")]).toEqual([0, "status"]);
+  });
+
+  it("opens the notices from their tab, and shows no chat there while they are not read yet", async () => {
+    await people(1);
+    const turnTo = await openWithTabs();
+    expect(rows()).toHaveLength(1);
+    let arrive = () => {};
+    server.nextRead = [new Promise((done) => { arrive = () => done(null); })];
+    await turnTo("Notices");
+    expect([rows(), tab("Notices").getAttribute("aria-current"), document.querySelector("section")?.getAttribute("aria-label")]).toEqual([[], "page", "Notices"]);
+    arrive();
+    await settle();
+    await turnTo("Chats");
+    expect(rows()[0]).toMatch(/^Person 0/);
   });
 
   it("says at the end of the list when what comes after it can't be read, with the way to try again there", async () => {
@@ -554,6 +652,20 @@ describe("requests", () => {
     expect(rows()).toEqual([]);
   });
 
+  it("says that a request has gone by itself to somebody who was about to answer it", async () => {
+    await write(server.world, await server.world.join({ displayName: "Cai" }), server.bo, "Me too");
+    await open("requests");
+    const asked = [...document.querySelectorAll("li")].find((row) => row.textContent?.startsWith("Ana"))!;
+    await click([...asked.querySelectorAll("button")].find((one) => one.textContent === "Say no")!);
+    await settle();
+    expect(asked.contains(document.activeElement)).toBe(true);
+    await server.world.block(server.ana, server.bo);
+    await comeBack();
+    expect(rows()).toHaveLength(1);
+    expect(document.activeElement?.getAttribute("role")).toBe("status");
+    expect(document.activeElement?.textContent).toBe("That request isn’t waiting any more.");
+  });
+
   it("goes on to the requests behind the first page once all of that are answered", async () => {
     for (let n = 0; n < INBOX_PAGE; n += 1) await write(server.world, await server.world.join({ displayName: `Person ${n}` }), server.bo, "Hello");
     await open("requests");
@@ -570,20 +682,11 @@ describe("requests", () => {
     await friends();
     await write(server.world, server.bo, await server.world.join({ displayName: "Cai" }), "Hello");
     const requests = await server.world.reader(server.bo.accountId).read({ view: "requests" });
-    function Tab() {
-      const [, draw] = useState(0);
-      turn = () => draw((count) => count + 1);
-      return <MyInbox />;
-    }
-    let turn = () => {};
-    await mount(<Tab />);
-    await settle();
+    const turnTo = await openWithTabs();
     expect(rows()).toHaveLength(1);
     let arrive = () => {};
     server.nextRead = [new Promise((done) => { arrive = () => done(Response.json(requests.ok ? requests.value : null)); })];
-    route.query = "view=requests";
-    await act(async () => turn());
-    await settle();
+    await turnTo("Requests");
     expect(rows()).toEqual([]);
     arrive();
     await settle();

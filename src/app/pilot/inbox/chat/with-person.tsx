@@ -21,7 +21,7 @@ import { useKeptFromLoss, useOutbox } from "./use-outbox";
 
 export type WithPersonProps = {
   memberId: string; accountId: string; check: unknown; /** There is a chat, and the page goes there. */ onLed: (chatId: string) => void;
-  /** The first message has arrived in it. */ onMade: (chatId: string) => void;
+  /** The first message has arrived in it. Null as long as there is none from here. */ onMade: (chatId: string | null) => void;
 };
 /** A first message to a person. When there is a chat with them already, this is the way to it. */
 export function WithPerson({ memberId, accountId, check, onLed, onMade }: WithPersonProps) {
@@ -37,6 +37,8 @@ export function WithPerson({ memberId, accountId, check, onLed, onMade }: WithPe
     setChatId(sent.chatId);
   });
   const { moveTo } = outbox;
+  // An earlier one is no news on the way back to its chat.
+  useEffect(() => onMade(null), [onMade]);
   const unsent = isUnsent(outbox);
   useKeptFromLoss(unsent && !stops(problem) && (found !== null || problem !== null));
   const { around, goOn } = useGoingOn();

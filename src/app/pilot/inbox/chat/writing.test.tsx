@@ -31,6 +31,49 @@ describe("writing in a chat", () => {
     expect(await atAna(chatId)).toEqual(["Hi", "Hello"]);
   });
 
+  it("takes a double tap on Send, and keys that are held down, for one press", async () => {
+    const chatId = await talk();
+    await open(`id=${chatId}`);
+    const now = vi.spyOn(performance, "now").mockReturnValue(10_000);
+    await type("One");
+    await tap("Send");
+    button("Send").focus();
+    await tap("Send");
+    expect([await atAna(chatId), alertText(), document.activeElement]).toEqual([["One"], null, field()]);
+    const enter = (more: KeyboardEventInit) => act(async () => { field()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true, ...more })); });
+    now.mockReturnValue(20_000);
+    await type("Two");
+    await enter({});
+    now.mockReturnValue(21_000);
+    await enter({ repeat: true });
+    await settle();
+    expect([await atAna(chatId), alertText()]).toEqual([["One", "Two"], null]);
+    await tap("Send");
+    expect(alertText()).toBe("Write something first.");
+  });
+
+  it("works out no time again for a letter that is typed", async () => {
+    const chatId = await talk();
+    for (const text of ["One", "Two", "Three"]) await run(server.world, server.ana, { kind: "send", to: { kind: "chat", chatId }, text, wine: null, photos: [] });
+    await open(`id=${chatId}`);
+    const made = vi.spyOn(Intl, "DateTimeFormat");
+    await type("Hello");
+    expect(field()?.value).toBe("Hello");
+    expect(made).not.toHaveBeenCalled();
+  });
+
+  it("keeps no room for the place to write once that has gone", async () => {
+    vi.stubGlobal("ResizeObserver", class { constructor(private tell: () => void) {} observe() { queueMicrotask(this.tell); } unobserve() {} disconnect() {} });
+    const chatId = await talk();
+    await run(server.world, server.ana, { kind: "send", to: { kind: "chat", chatId }, text: "Goodbye", wine: null, photos: [] });
+    await open(`id=${chatId}`);
+    const thread = document.querySelector<HTMLElement>('[aria-label="Messages"]')!.parentElement!;
+    expect(thread.style.getPropertyValue("--dock")).not.toBe("");
+    await run(server.world, server.ana, { kind: "leave", chatId });
+    await again();
+    expect([field(), thread.isConnected, thread.style.getPropertyValue("--dock")]).toEqual([null, true, ""]);
+  });
+
   it("sends nothing that is empty or too long, and says why", async () => {
     await open(`id=${await talk()}`);
     await send("   ");
