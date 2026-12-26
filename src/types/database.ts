@@ -6448,6 +6448,7 @@ export type Database = {
         Args: { p_source_wine_id: string; p_target_wine_id: string }
         Returns: Json
       }
+      open_member_signup: { Args: { p_account_id: string }; Returns: undefined }
       pilot_agent_catalog_candidates: {
         Args: {
           p_business_id: string
