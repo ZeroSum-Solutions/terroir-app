@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { PRODUCER_WORDS_MAX } from "@/domains/pilot/producers/port";
+import { PRODUCER_WORDS_MAX, type ProducerCommand } from "@/domains/pilot/producers/port";
 import { RISK_NOTICE } from "../people/form-parts";
 import { SafetySheet, SheetProblem } from "../safety/safety-sheet";
 import { INPUT } from "../setup/setup-api";
@@ -88,6 +88,62 @@ export function DecideSheet({ opened, now, accountId, onStale, onClose, onDone, 
       <div className="flex flex-wrap gap-xs">
         {never.length > 0 ? null : <PressButton tone="primary" busy={accepting} disabled={busy !== null} onClick={() => decide(true)}>{accepting ? "Accepting…" : "Accept"}</PressButton>}
         <PressButton busy={busy !== null && !accepting} disabled={busy !== null} onClick={() => decide(false)}>Decline</PressButton>
+        <PressButton disabled={busy !== null} onClick={onClose}>Not now</PressButton>
+      </div>
+    </SafetySheet>
+  );
+}
+
+type Why = "false" | "ended";
+const WHY: Record<Why, string> = {
+  false: "The claim was false. Nobody sees any more what this team wrote as the page. Its photos on the page go, and the page gets its earlier words back.",
+  ended: "The claim was true, but somebody took the team over, or no manager can act. What the team wrote stays.",
+};
+
+/** Ends a team that runs a page, or finds that a claim was false, also after its team ended. */
+export function EndSheet({ opened, now, accountId, onStale, onClose, onDone, ...kept }: Props) {
+  const { claimId, page, person, state, hidden } = now ?? opened;
+  const { send, busy, problem } = useProducerCommand(accountId);
+  const { read, drawn, missing } = useNote("end-note", kept, busy !== null);
+  const over = state === "ended";
+  const [why, setWhy] = useState<Why | null>(over ? "false" : null);
+  const [unsaid, setUnsaid] = useState(0);
+  const choices = useRef<HTMLFieldSetElement>(null);
+  async function end() {
+    if (why === null) {
+      setUnsaid(unsaid + 1);
+      choices.current?.querySelector("input")?.focus();
+      return;
+    }
+    const note = read();
+    if (note === null) return;
+    const command: ProducerCommand = { kind: "end_team", claimId, falseClaim: why === "false", note };
+    const result = await send(command);
+    if (!result) onStale();
+    else if (result.outcome === "unchanged") onDone("This was already decided. Your choice and your reason were not saved. Look under “Past”.");
+    else onDone(why === "false" ? "You took away what this team wrote." : `The team of ${page.name} has ended.`);
+  }
+  if (now === null && busy === null) return <Gone name={page.name} onClose={onClose} />;
+  return (
+    <SafetySheet title={over ? "Was this claim false?" : "End this team?"} notice={`${missing} ${unsaid} ${problem?.words} ${hidden}`} busy={busy !== null} onClose={onClose}>
+      <p className="wrap-anywhere">The claim of <PersonName person={person} /> on <b className="font-semibold">{page.name}</b>.</p>
+      {over ? <p>Its team has ended. If the claim was false, nobody sees any more what that team wrote as the page. Words and photos of that team that are still on the page go too, and its earlier words come back. This also happens while another team runs the page. That team stays.</p> : (
+        <fieldset ref={choices} disabled={busy !== null} aria-describedby={unsaid ? "end-unsaid" : undefined}>
+          <legend className="text-control font-semibold">What is wrong?</legend>
+          {(Object.keys(WHY) as Why[]).map((one) => (
+            <label key={one} className="flex min-h-11 items-start gap-sm py-xs text-control">
+              <input type="radio" name="why" checked={why === one} onChange={() => { setWhy(one); setUnsaid(0); }} className="mt-0.5 size-5 shrink-0 focus-ring" />
+              <span>{WHY[one]}</span>
+            </label>
+          ))}
+          {unsaid ? <p id="end-unsaid" role="alert" className={`mt-xs ${RISK_NOTICE}`}>Choose what is wrong first.</p> : null}
+        </fieldset>
+      )}
+      <p className="text-control text-ink-soft">{over ? "This can’t be undone." : `Everybody on the team loses their place, and the page can be claimed again${hidden ? " once it is restored" : ""}. This can’t be undone.`}</p>
+      {drawn}
+      {problem ? <SheetProblem>{problem.words}</SheetProblem> : null}
+      <div className="flex flex-wrap gap-xs">
+        <PressButton tone="danger" busy={busy !== null} onClick={end}>{over ? "Take it away" : "End the team"}</PressButton>
         <PressButton disabled={busy !== null} onClick={onClose}>Not now</PressButton>
       </div>
     </SafetySheet>

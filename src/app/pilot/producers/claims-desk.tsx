@@ -10,7 +10,7 @@ import { SaidLine } from "../people/use-me";
 import { focusIsFree } from "../safety/free-focus";
 import safety from "../safety/safety.module.css";
 import { SignedInOnly } from "../safety/signed-in-only";
-import { DecideSheet } from "./claim-decisions";
+import { DecideSheet, EndSheet } from "./claim-decisions";
 import { OwnProblem } from "./own-problem";
 import { ProducerList } from "./producer-list";
 import { claimsHref, MANAGE, PersonName, placeWords, producerHref, ROLE_WORDS, Statement, when, type ClaimRow, type ClaimsState } from "./producer-words";
@@ -87,6 +87,7 @@ function Listed({ rows, list, empty, single, accountId, refresh, home }: {
   const [notes, setNotes] = useState<Record<string, string>>({});
   const keepFocus = useFocusHome(home);
   const { said, say, unsay } = useSaid();
+  const Sheet = asked?.state === "waiting" ? DecideSheet : EndSheet;
   return (
     <div onFocusCapture={keepFocus} className="grid gap-md">
       <SaidLine said={said} />
@@ -94,7 +95,7 @@ function Listed({ rows, list, empty, single, accountId, refresh, home }: {
         {(claim) => <Claim claim={claim} single={single} onAsk={() => { unsay(); setAsked(claim); }} />}
       </ProducerList>
       {asked ? (
-        <DecideSheet
+        <Sheet
           key={asked.claimId} opened={asked} now={rows?.find(({ claimId }) => claimId === asked.claimId) ?? null} accountId={accountId} onStale={refresh}
           note={notes[asked.claimId] ?? ""} onNote={(text) => setNotes({ ...notes, [asked.claimId]: text })}
           onClose={() => setAsked(null)} onDone={(text) => { setAsked(null); say(text); refresh(); }}
@@ -104,7 +105,7 @@ function Listed({ rows, list, empty, single, accountId, refresh, home }: {
   );
 }
 
-const ACTION: Partial<Record<ClaimRow["state"], string>> = { waiting: "Decide" };
+const ACTION: Partial<Record<ClaimRow["state"], string>> = { waiting: "Decide", accepted: "End the team", ended: "Take it away" };
 
 function Claim({ claim, single, onAsk }: { claim: ClaimRow; single: boolean; onAsk: () => void }) {
   const { page, hidden, person, state, at, decidedAt, team, statement, note, refusedBefore, claimsMade, othersWaiting } = claim;
