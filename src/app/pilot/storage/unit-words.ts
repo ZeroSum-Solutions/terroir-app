@@ -18,4 +18,14 @@ export function sizeWords(rows: readonly Row[]): string {
   return `${count(rows.length, "row", "rows")}${across}${deep}`;
 }
 
+/** How many bottles go in one opening. Short, because a small phone cuts the rest of a choice off. */
+export const OPENINGS = { 1: "One bottle", 2: "Two deep", 3: "Three deep", pile: "A pile" } as const;
+
 export const unitHref = (tenantId: string, unitId: string) => `/pilot/storage/unit?${new URLSearchParams({ tenantId, id: unitId })}`;
+export const collectionHref = (tenantId: string) => `/pilot/collection?${new URLSearchParams({ tenantId })}`;
+
+/** Where a person can put right why they may not add or change a unit now. */
+export function wayOut(code: string): { href: string; label: string } | null {
+  if (code === "PEOPLE_NOT_JOINED") return { href: "/pilot/people/join", label: "Join" };
+  return code === "PEOPLE_AGE_NEEDED" || code === "PEOPLE_CONSENT_NEEDED" ? { href: "/pilot/people/me", label: "Open your profile" } : null;
+}

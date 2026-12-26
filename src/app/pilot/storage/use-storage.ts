@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { StorageQuery, StorageRead } from "@/domains/pilot/storage/port";
+import type { StorageCommand, StorageQuery, StorageRead, StorageResult } from "@/domains/pilot/storage/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { recheckAccount } from "@/lib/pilot/page-account";
 
-import { readStorage, type Refused, type Sent } from "./storage-api";
+import { useAnswerGuard } from "../setup/setup-api";
+import { readStorage, sendStorage, UNKNOWN, type Refused, type Sent } from "./storage-api";
 
 /** The account and the personal cellar that a page is about. `check` grows each time the server has named them again. */
 export type Cellar = { accountId: string; tenantId: string; check: number };
@@ -48,4 +49,79 @@ export function useStorageRead<Q extends StorageQuery>(query: Q, { accountId, ch
   const reload = useCallback(() => { setHeld((last) => ({ ...last, refused: null })); setAgain((value) => value + 1); }, []);
   const { value, refused } = held.asked === asked ? held : { value: null, refused: null };
   return { value, refused, stale: value !== null && held.at < again, reload };
+}
+
+/** These are said before the server looks whether it has done the command already, so they say nothing about the time before. */
+const saysNothing = (code: string) => !/^(STORAGE|PEOPLE|SAFETY|MEDIA)_/.test(code) || code === "STORAGE_CELLAR_CLOSED";
+/**
+ * Sends one command at a time. A command keeps its key until it is carried out, so sending the same again does it once.
+ * `unsure` is true while the last one may or may not have been saved: a page must not let the person send another one then,
+ * only `resend` exactly the same. An answer that comes after the person left the page, or for somebody else, does nothing.
+ */
+export function useStorageCommand({ accountId, tenantId }: Cellar) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<Refused | null>(null);
+  const kept = useRef<{ command: StorageCommand; operationKey: string; /** It may have been carried out already. */ unclear: boolean } | null>(null);
+  const sending = useRef(false);
+  const guard = useAnswerGuard();
+
+  async function send(command: StorageCommand): Promise<StorageResult | null> {
+    // A second press can come before the button is drawn as busy.
+    if (sending.current) return null;
+    const before = JSON.stringify(kept.current?.command) === JSON.stringify(command) ? kept.current : null;
+    const { operationKey, unclear } = kept.current = before ?? { command, operationKey: crypto.randomUUID(), unclear: false };
+    sending.current = true;
+    setBusy(true);
+    setProblem(null);
+    const still = guard();
+    const sent = await sendStorage({ version: 1, accountId, tenantId, operationKey, command });
+    sending.current = false;
+    if (!still()) return null;
+    setBusy(false);
+    if (sent.ok) {
+      kept.current = null;
+      return sent.value;
+    }
+    const open = sent.code === "unknown" || (unclear && saysNothing(sent.code));
+    kept.current = { command, operationKey, unclear: open };
+    setProblem(open ? UNKNOWN : sent);
+    if (doubted(sent.code)) recheckAccount();
+    return null;
+  }
+
+  return {
+    send, busy, problem, unsure: problem?.code === "unknown",
+    resend: async () => (kept.current ? send(kept.current.command) : null),
+    /** For when the page reads what is saved. After that, the same command again is a new one. */
+    clear: () => { kept.current = null; setProblem(null); },
+  };
+}
+export type Command = ReturnType<typeof useStorageCommand>;
+
+type Place = StorageRead<"places">["rows"][number];
+/** Every place of the cellar, page after page. Null until all are there. */
+export function usePlaces({ accountId, tenantId, check }: Cellar) {
+  const [places, setPlaces] = useState<Place[] | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [again, setAgain] = useState(0);
+  const doubt = useDoubt();
+
+  useEffect(() => {
+    const stop = new AbortController();
+    void (async () => {
+      let [rows, after]: [Place[], string | null] = [[], null];
+      do {
+        const sent: Sent<StorageRead<"places">> = await readStorage({ view: "places", tenantId, ...(after === null ? {} : { after }) }, accountId, stop.signal);
+        if (stop.signal.aborted) return;
+        doubt(sent);
+        if (!sent.ok) return setProblem(sent.words);
+        [rows, after] = [[...rows, ...sent.value.rows], sent.value.next];
+      } while (after !== null);
+      setPlaces(rows);
+      setProblem(null);
+    })().catch(() => undefined);
+    return () => stop.abort();
+  }, [accountId, tenantId, check, again, doubt]);
+
+  return { places, problem, reload: () => { setProblem(null); setAgain((value) => value + 1); } };
 }
