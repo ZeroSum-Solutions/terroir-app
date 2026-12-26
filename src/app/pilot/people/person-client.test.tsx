@@ -16,16 +16,18 @@ import {
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
 const router = vi.hoisted(() => ({ replace: vi.fn<(href: string) => void>() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
-const { given, part } = vi.hoisted(() => {
+const { given, part, broken } = vi.hoisted(() => {
+  const broken = new Set<string>();
   /** What the other lanes' parts were last given, and null while a part has not been on the page. */
   const given = { follow: null, block: null, report: null, panels: null, messages: null } as {
     follow: FollowButtonProps | null; block: BlockButtonProps | null; report: ReportButtonProps | null; panels: PersonPanelProps | null; messages: PersonPanelProps | null;
   };
   const part = (name: keyof typeof given) => function Part(props: object) {
     Object.assign(given, { [name]: props });
+    if (broken.has(name)) throw new Error("Another lane's fault");
     return createElement("button", { "data-part": name }, name);
   };
-  return { given, part };
+  return { given, part, broken };
 });
 vi.mock("../feed/follow-button", () => ({ FollowButton: part("follow") }));
 vi.mock("../safety/block-button", () => ({ BlockButton: part("block") }));
@@ -35,7 +37,7 @@ vi.mock("../inbox/person-panel", () => ({ PersonPanel: part("messages") }));
 
 installPeopleServer();
 afterEach(async () => {
-  await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); router.replace.mockReset(); window.history.replaceState(null, "", "/");
+  await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); router.replace.mockReset(); broken.clear(); window.history.replaceState(null, "", "/");
   Object.assign(given, { follow: null, block: null, report: null, panels: null, messages: null });
 });
 
@@ -43,6 +45,11 @@ const show = async (id: string | string[]) => mount(await PeoplePage({ searchPar
 const parts = (page: Element) => [...page.querySelectorAll("[data-part]")].map((one) => one.getAttribute("data-part"));
 const title = (page: Element) => page.querySelector("h1")!.textContent;
 const link = (page: Element, name: string) => [...page.querySelectorAll("a")].find((one) => one.textContent === name)?.getAttribute("href");
+
+/** The title of the page that has the focus, and null when the focus fell to the top of the document. */
+const focused = () => document.activeElement === document.body ? null : document.activeElement!.querySelector("h1")?.textContent;
+/** Which questions the page asked. */
+const asked = () => vi.mocked(fetch).mock.calls.map(([address]) => new URL(String(address), "http://local.test").searchParams.get("view"));
 
 /** The route's answer before the browser holds an age answer. */
 const ageFirst = () => Response.json({ code: "age_needed", message: "Confirm your age first." }, { status: 403 });
@@ -136,8 +143,49 @@ describe("what a reader sees of someone", () => {
     server.account = await server.world.addAccount({ restaurant: true });
     const page = await show(bo.memberId);
     expect(title(page)).toBe("Bo Example");
-    expect(parts(page)).toEqual(["panels", "report", "block"]);
+    // Following, reporting and blocking all need a member.
+    expect(parts(page)).toEqual(["panels"]);
+    expect(visible(page)).toContain("Join Terroir to follow people, and to report or block someone.");
     expect(link(page, "Join Terroir")).toBe("/pilot/people/join");
+  });
+
+  it("tells the reader the truth about who sees their own page", async () => {
+    const { ada } = await people();
+    const page = await show(ada.memberId);
+    expect(visible(page)).toContain("You choose who can see it on Your profile.");
+    await as(ada.account, { kind: "set_consent", consent: { agreed: false, version: "membership-test-1" } });
+    await backToTab();
+    expect(visible(page)).toContain("nobody else sees it until you agree again");
+    expect(visible(page)).not.toContain("You choose who");
+  });
+
+  it("goes on without the messages when they break", async () => {
+    const { bo } = await people("followers");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    broken.add("messages");
+    const page = await show(bo.memberId);
+    expect(visible(page)).toContain("Messages can’t be shown right now.");
+    expect(parts(page)).toEqual(["follow", "report", "block"]);
+  });
+
+  it("asks before it leaves something unsent on the page", async () => {
+    const { ada, bo } = await people();
+    await follow(bo, ada);
+    const hold = (event: Event) => event.preventDefault(), stays = (page: Element, name: string) => {
+      const press = new MouseEvent("click", { bubbles: true, cancelable: true });
+      act(() => { [...page.querySelectorAll("a")].find((one) => one.textContent === name)!.dispatchEvent(press); });
+      return press.defaultPrevented;
+    };
+    window.addEventListener("terroir:workspace-navigation", hold);
+    try {
+      expect(stays(await show(bo.memberId), "Answer in your requests")).toBe(true);
+      await cleanup();
+      expect(stays(await show(ada.memberId), "Your profile")).toBe(true);
+      await cleanup();
+      await as(bo.account, { kind: "save_profile", expectedVersion: 2, displayName: "Bo Example", audience: "everyone" });
+      server.account = await server.world.addAccount({ restaurant: true });
+      expect(stays(await show(bo.memberId), "Join Terroir")).toBe(true);
+    } finally { window.removeEventListener("terroir:workspace-navigation", hold); }
   });
 });
 
@@ -292,8 +340,7 @@ describe("a page that can't be shown", () => {
     retry.focus();
     await click(retry);
     expect(retry.isConnected).toBe(false);
-    expect(document.activeElement).not.toBe(document.body);
-    expect(document.activeElement!.querySelector("h1")?.textContent).toBe("Bo Example");
+    expect(focused()).toBe("Bo Example");
   });
 
   it("shows only the line of a part that is not built, with nothing to press", async () => {
@@ -347,26 +394,108 @@ describe("blocking, and who is here", () => {
     expect(visible(page)).toContain("We can't find that person");
   });
 
-  it("reads who is here again when the sign-in ended before the page was read", async () => {
+  it("notices that the sign-in ended, though the server then only answers as it does a visitor", async () => {
     const { bo } = await people("everyone");
     let reads = 0;
-    server.onRead = async (reply) => {
-      reads += 1;
-      if (reads !== 2) return reply();
-      server.account = null;
-      return Response.json({ code: "SETUP_AUTH_REQUIRED", message: "Sign in first." }, { status: 401 });
-    };
+    server.onRead = (reply) => { reads += 1; if (reads === 2) server.account = null; return reply(); };
     const page = await show(bo.memberId);
-    await vi.waitFor(() => expect(title(page)).toBe("Bo Example"));
-    expect(given.panels).toMatchObject({ accountId: null });
+    await vi.waitFor(() => expect(given.panels).toMatchObject({ accountId: null }));
+    expect([title(page), given.follow!.accountId]).toEqual(["Bo Example", null]);
+  });
+
+  it.each([["someone's page for members", "members", "bo"], ["their own page", "everyone", "ada"]] as const)("notices it also when the page only reads itself again: %s", async (_, audience, whose) => {
+    const { ada, bo } = await people(audience);
+    if (whose === "ada") await as(ada.account, { kind: "save_profile", expectedVersion: 1, displayName: "Ada Example", audience });
+    const page = await show({ ada, bo }[whose].memberId);
+    server.onRead = onPerson(() => new Response("Bad gateway", { status: 502 }));
+    await backToTab();
+    Object.assign(given, { follow: null, block: null });
+    server.onRead = (reply) => reply();
+    server.account = null;
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    if (whose === "bo") {
+      expect(link(page, "Sign in")).toBe(`/login?next=${encodeURIComponent(`/pilot/people?id=${bo.memberId}`)}`);
+      expect(visible(page)).not.toContain("Bo Example");
+    } else {
+      // A visitor may see that page. Nothing on it acts for the account that was here.
+      expect([title(page), given.follow!.accountId, given.block!.accountId]).toEqual(["Ada Example", null, null]);
+    }
+  });
+
+  it("asks once who is here before it says that someone it showed can't be found, and not right after that", async () => {
+    const { ada, bo } = await people();
+    const page = await show(bo.memberId);
+    await server.world.block(bo.account, ada.account);
+    vi.mocked(fetch).mockClear();
+    await act(async () => given.follow!.onChanged!());
+    expect(visible(page)).toContain("We can't find that person");
+    expect(asked()).toEqual(["person", "me", "person"]);
+    vi.mocked(fetch).mockClear();
+    await backToTab();
+    expect(asked()).toEqual(["me", "person"]);
+    // The answer was a clear no, so a connection that is back brings nothing new.
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(asked()).toEqual(["me", "person"]);
+  });
+
+  it("asks no more than it needs to", async () => {
+    const { ada, bo } = await people("everyone");
+    const cy = await member("cy_example", "Cy Example", "only_me");
+    /** The first page for an account asks twice who is here, because someone else was. */
+    const opens = async (id: string) => { await cleanup(); vi.mocked(fetch).mockClear(); await show(id); return asked(); };
+    await show(bo.memberId);
+    for (const id of [ada.memberId, cy.memberId, bo.memberId]) expect(await opens(id)).toEqual(["me", "person"]);
+    vi.mocked(fetch).mockClear();
+    await server.world.block(ada.account, bo.account);
+    await act(async () => given.block!.onBlocked!());
+    expect(asked()).toEqual(["person"]);
+    server.account = await server.world.addAccount({ restaurant: true });
+    await opens(bo.memberId);
+    expect(await opens(bo.memberId)).toEqual(["me", "person"]);
+  });
+
+  it("reads the page again for a visitor who comes back to it", async () => {
+    const { bo } = await people("everyone");
+    server.account = null;
+    const page = await show(bo.memberId);
+    expect(title(page)).toBe("Bo Example");
+    await as(bo.account, { kind: "save_profile", expectedVersion: 2, displayName: "Bo Example", audience: "members" });
+    await backToTab();
+    expect(visible(page)).not.toContain("Bo Example");
+  });
+
+  it("covers the page and reads nothing while it is not known who is here", async () => {
+    const { bo } = await people();
+    const page = await show(bo.memberId), answer = later();
+    server.onRead = async () => { await answer.wait; return new Response("Bad gateway", { status: 502 }); };
+    vi.mocked(fetch).mockClear();
+    await backToTab();
+    expect(visible(page)).not.toContain("Bo Example");
+    await answer.release();
+    expect(visible(page)).not.toContain("Bo Example");
+    expect(asked()).toEqual(["me"]);
+    server.onRead = (reply) => reply();
+    await click(button(page, "Try again"));
+    expect(title(page)).toBe("Bo Example");
+  });
+
+  it("shows nothing that a member saw to an account that has left meanwhile", async () => {
+    const { ada, bo } = await people();
+    const page = await show(bo.memberId);
+    await as(ada.account, { kind: "delete_account", currentPassword: "an invented password" });
+    server.onRead = onPerson(() => new Response("Bad gateway", { status: 502 }));
+    await backToTab();
+    expect(visible(page)).not.toContain("Bo Example");
+    expect(parts(page)).toEqual([]);
   });
 
   it("asks once who is here when a signed-in reader is told to sign in, and then says so", async () => {
     const { bo } = await people();
-    const signIn = onPerson(() => Response.json({ code: "SETUP_AUTH_REQUIRED", message: "Sign in first." }, { status: 401 }));
+    const signIn = onPerson(() => Response.json({ message: "The words of the shared reader." }, { status: 401 }));
     server.onRead = signIn;
     const page = await show(bo.memberId);
-    await vi.waitFor(() => expect(said(page)).toEqual(["Sign in first.Sign in"]));
+    await vi.waitFor(() => expect(said(page)).toEqual([`${PEOPLE_REFUSALS.SETUP_AUTH_REQUIRED.message}Sign in`]));
+    expect(link(page, "Sign in")).toBe(`/login?next=${encodeURIComponent(`/pilot/people?id=${bo.memberId}`)}`);
     // Who is here and the page, twice.
     expect(vi.mocked(fetch).mock.calls).toHaveLength(4);
     server.onRead = (reply) => reply();
@@ -376,13 +505,14 @@ describe("blocking, and who is here", () => {
     vi.mocked(fetch).mockClear();
     server.onRead = signIn;
     await act(async () => given.follow!.onChanged!());
-    await vi.waitFor(() => expect(said(page)).toEqual(["Sign in first.Sign in"]));
+    await vi.waitFor(() => expect(said(page)).toEqual([`${PEOPLE_REFUSALS.SETUP_AUTH_REQUIRED.message}Sign in`]));
     expect(vi.mocked(fetch).mock.calls).toHaveLength(3);
   });
 
-  it("starts afresh when a link on the page leads to someone else", async () => {
-    const { bo } = await people();
-    const cy = await member("cy_example", "Cy Example", "members"), answer = later();
+  it.each(["a member", "a visitor"])("starts afresh when a link on the page leads to someone else, and keeps the focus there: %s", async (who) => {
+    const { bo } = await people("everyone");
+    const cy = await member("cy_example", "Cy Example", "everyone"), answer = later();
+    if (who === "a visitor") server.account = null;
     let go!: (id: string) => void;
     const page = await mount(createElement(function Address() {
       const [id, setId] = useState(bo.memberId);
@@ -391,10 +521,27 @@ describe("blocking, and who is here", () => {
     }));
     expect(title(page)).toBe("Bo Example");
     server.onRead = async (reply) => { await answer.wait; return reply(); };
+    page.querySelector<HTMLElement>('[data-part="panels"]')!.focus();
     act(() => go(cy.memberId));
     expect([title(page), parts(page)]).toEqual(["Profile", []]);
     await answer.release();
     expect(title(page)).toBe("Cy Example");
+    expect(focused()).toBe("Cy Example");
+  });
+
+  it("keeps the focus in the page when somebody else reads it, and for an account that is turned off", async () => {
+    const { bo } = await people("everyone");
+    const page = await show(bo.memberId);
+    page.querySelector<HTMLElement>('[data-part="follow"]')!.focus();
+    server.account = null;
+    await sessionChanged();
+    expect([given.follow!.accountId, focused()]).toEqual([null, "Bo Example"]);
+    await cleanup();
+    turnOff(bo.memberId);
+    const other = await show(bo.memberId);
+    [...other.querySelectorAll("a")].find((one) => one.textContent === "Sign out from Your account")!.focus();
+    await backToTab();
+    expect(focused()).toBe("Bo Example");
   });
 
   it("goes by the last answer, also when an earlier one arrives after it", async () => {

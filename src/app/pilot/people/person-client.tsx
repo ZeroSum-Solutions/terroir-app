@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
-import type { MyMembership, PersonPage } from "@/domains/pilot/people/port";
+import { PEOPLE_REFUSALS, type MyMembership, type PersonPage } from "@/domains/pilot/people/port";
 import { askForAge } from "@/lib/pilot/age-visit";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { FollowButton } from "../feed/follow-button";
@@ -30,20 +30,32 @@ type Reader = Extract<ReturnType<typeof useMe>["state"], { kind: "visitor" | "tu
 
 /** One person's page, for a visitor too. The server decides what the reader gets, and this shows that and no more. A null `id` is a broken link. */
 export function PersonClient({ id }: { id: string | null }) {
-  const page = useMe();
+  const page = useMe(), trail = useFocusTrail();
   const { state } = page;
-  // Another person starts afresh. Another reader does too, because the page goes away until it is known who they are.
-  if (state.kind === "visitor" || state.kind === "turned-off") return <Person key={id} id={id} reader={state} />;
-  if (state.kind !== "signed-in") return <><Head name="Profile" />{whileUnknown(page)}</>;
-  return <HeldScreen held={page.held} onRetry={page.checkAgain}><Person key={id} id={id} reader={state} /></HeldScreen>;
+  // Another person starts afresh. Another reader does too, because the page goes away until it is known who they are, and so
+  // does one who joined or left meanwhile.
+  const myId = state.kind === "signed-in" && state.me.state === "joined" ? state.me.profile.memberId : null;
+  return (
+    <div tabIndex={-1} className="outline-none" {...trail}>
+      {state.kind === "visitor" || state.kind === "turned-off" ? <Person key={id} id={id} reader={state} sure />
+        : state.kind === "signed-in" ? <HeldScreen held={page.held} onRetry={page.checkAgain}><Person key={`${id} ${myId}`} id={id} reader={state} sure={page.held === null} /></HeldScreen>
+          : <><Head name="Profile" />{whileUnknown(page)}</>}
+    </div>
+  );
 }
 
 function Head({ name, children }: { name: string; children?: ReactNode }) {
   return <header className={styles.pageHead}><h1 className="font-serif wrap-anywhere"><bdi>{name}</bdi></h1>{children}</header>;
 }
 
-/** `reader` is new after each check of who is here, and the page is read again with it. */
-function Person({ id, reader }: { id: string | null; reader: Reader }) {
+/** For an answer that somebody gets who is not signed in. */
+const SIGNED_OUT: Refused = { ok: false, status: 401, code: "SETUP_AUTH_REQUIRED", message: PEOPLE_REFUSALS.SETUP_AUTH_REQUIRED.message };
+
+/**
+ * `reader` is new after each check of who is here, and the page is read again with it. Nothing is read while that is not
+ * `sure`: it would be read for whoever is here then.
+ */
+function Person({ id, reader, sure }: { id: string | null; reader: Reader; sure: boolean }) {
   const [shown, setShown] = useState<PersonPage | null>(null);
   const [refused, setRefused] = useState<Refused | null>(null);
   const [blocked, setBlocked] = useState(false);
@@ -52,29 +64,35 @@ function Person({ id, reader }: { id: string | null; reader: Reader }) {
   const readAgain = () => setAgain((value) => value + 1);
   useRetryOnReconnect(refused !== null && mayPass(refused), readAgain);
 
+  const checked = useRef<Reader | null>(null);
   useEffect(() => {
-    if (id === null) return;
+    if (id === null || !sure) return;
     const controller = new AbortController();
+    const justChecked = checked.current !== reader;
+    checked.current = reader;
     void readPerson(id, controller.signal).then((sent) => {
       if (controller.signal.aborted) return;
-      if (sent.ok) { askWho(null); setShown(sent.data); setRefused(null); setBlocked(false); return; }
-      if (sent.status === 401 && reader.kind === "signed-in" && askWho(sent)) return;
+      // Once a sign-in has ended, the server answers as it does a visitor, and doesn't say so. A member would hear who
+      // follows whom. "Not found" sounds the same to both, so it counts only right after a check of who is here.
+      const asVisitor = reader.kind === "signed-in" && reader.me.state === "joined"
+        && (sent.ok ? !sent.data.isMe && sent.data.relation === null : sent.code === "PEOPLE_NOT_FOUND" && !justChecked && !blocked);
+      const doubtful = asVisitor || (!sent.ok && sent.status === 401 && reader.kind === "signed-in");
+      if (askWho(doubtful ? SIGNED_OUT : null)) return;
+      if (sent.ok) { setShown(sent.data); setRefused(null); setBlocked(false); return; }
       // No answer keeps what is on screen, and with it anything typed there. A refusal ends it.
       if (!mayPass(sent)) setShown(null);
       // Before the age answer the age page opens, and it comes back here.
       setRefused(askForAge(sent.code, router) ? null : sent);
     });
     return () => controller.abort();
-  }, [id, reader, again, router, askWho]);
+  }, [id, reader, sure, blocked, again, router, askWho]);
 
-  // Reading again also gives up an answer from before the block, which would bring the page back.
-  const onBlocked = () => { setBlocked(true); readAgain(); };
   const failed = refused ? <FailedRead refused={refused} page={`${PEOPLE}?id=${id}`} onRetry={readAgain} /> : null;
   return (
     <div tabIndex={-1} className="outline-none" {...trail}>
       {blocked ? <Blocked />
         : id === null || refused?.code === "PEOPLE_NOT_FOUND" ? <NotFound id={id} reader={reader} />
-          : shown ? <Shown page={shown} reader={reader} failed={failed} onChanged={readAgain} onBlocked={onBlocked} />
+          : shown ? <Shown page={shown} reader={reader} failed={failed} onChanged={readAgain} onBlocked={() => setBlocked(true)} />
             : <><Head name="Profile" />{failed ?? <p role="status" className="text-control text-ink-soft">Loading…</p>}</>}
     </div>
   );
@@ -100,12 +118,12 @@ function Shown({ page, reader, failed, onChanged, onBlocked }: { page: PersonPag
         ) : null}
         {isMe ? (
           <div className="grid justify-items-start gap-xs">
-            <p>This is your own page. You choose who can see it on Your profile.</p>
+            <p>This is your own page. {me?.state === "joined" && me.consent === "withdrawn" ? "You took back your agreement to the member terms, so nobody else sees it until you agree again." : "You choose who can see it on Your profile."}</p>
             <Link href={ME} onClick={guarded(ME)} className={SECONDARY_LINK}>Your profile</Link>
           </div>
         ) : me?.state === "not_joined" ? (
           <div className="grid justify-items-start gap-xs">
-            <p>Join Terroir to follow people.</p>
+            <p>Join Terroir to follow people, and to report or block someone.</p>
             <Link href={JOIN} onClick={guarded(JOIN)} className={SECONDARY_LINK}>Join Terroir</Link>
           </div>
         ) : reader.kind === "turned-off" ? (
@@ -122,7 +140,7 @@ function Shown({ page, reader, failed, onChanged, onBlocked }: { page: PersonPag
               <PanelBoundary name="Messages" subject={`${person.memberId}:${accountId}`}><Messages memberId={person.memberId} isMe={false} accountId={accountId} /></PanelBoundary>
             </>
           )}
-        {isMe ? null : (
+        {isMe || me?.state === "not_joined" ? null : (
           <div className="flex flex-wrap gap-sm empty:hidden">
             <ReportButton item={{ kind: "member_profile", id: person.memberId }} accountId={accountId} />
             <BlockButton memberId={person.memberId} accountId={accountId} onBlocked={onBlocked} />
