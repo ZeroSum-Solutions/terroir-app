@@ -58,11 +58,9 @@ export function keepOutbox(accountId: string, place: Place, { draft, entries }: 
 }
 
 export const doubt = (words = "We didn’t get an answer to this, so it may have arrived already."): Why => ({ code: "doubt", words });
-/** Why one waits that the person has stopped. */
-export const stopped = ({ tried }: Outgoing): Why => (tried ? doubt() : { code: "untried", words: "This wasn’t sent." });
 /** Leaves everything that has no answer to the person, in place of sending it by itself. */
 export const asked = ({ draft, entries }: Outbox): Outbox => ({
-  draft, entries: entries.map((entry) => (entry.refused !== null || entry.sentAs !== null ? entry : { ...entry, refused: stopped(entry) })),
+  draft, entries: entries.map((entry) => (entry.refused !== null || entry.sentAs !== null ? entry : { ...entry, refused: entry.tried ? doubt() : { code: "untried", words: "This wasn’t sent." } })),
 });
 /** It is not at the other person's, and nothing is on its way there. */
 const isStillHere = ({ tried, refused, sentAs }: Outgoing) => sentAs === null && (refused === null ? !tried : refused.code !== "doubt");

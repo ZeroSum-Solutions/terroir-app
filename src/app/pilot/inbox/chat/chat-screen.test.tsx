@@ -632,6 +632,7 @@ describe("what a person can do about a chat", () => {
     const { chatId } = await write(server.world, server.ana, server.bo, "Hello");
     if (name === "Leave chat") await run(server.world, server.bo, { kind: "accept", chatId });
     await open(chatId);
+    if (name === "Leave chat") await typeInto(document.querySelector("textarea"), "Never mind");
     let arrive = () => {};
     server.next = [new Promise((done) => { arrive = () => done(null); })];
     await press(name);
@@ -642,6 +643,10 @@ describe("what a person can do about a chat", () => {
     await settle();
     await again();
     expect([document.querySelectorAll("dialog[open]").length, route.replace.mock.calls]).toEqual([1, []]);
+    // What was written goes with the chat all the same.
+    expect(document.body.textContent).not.toContain("Never mind");
+    expect(sessionStorage).toHaveLength(0);
+    expect(buttons()).not.toContain("Leave chat");
     await pressInSheet("Not now");
     expect(route.replace.mock.calls).toEqual([[list]]);
   });

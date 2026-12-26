@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { click } from "@/test/render";
 
@@ -13,14 +13,55 @@ describe("where the keyboard goes when a button goes", () => {
   ] as const)("goes on at the message from %s when that %s", async (name, _what, answer) => {
     const chatId = await talk();
     await open(`id=${chatId}`);
-    server.next = ["lost", answer];
+    server.next = ["lost", "lost", answer];
     await send("One");
+    if (answer !== null) await send("Two");
+    else await online();
     if (name === "Try now") await use(name);
     else {
       button(name).focus();
       await online();
     }
     expect(focused()).toBe(answer === null ? "You: One" : onItsWay());
+  });
+
+  it("moves nobody who has let go of the button before that", async () => {
+    await open(`id=${await talk()}`);
+    server.next = ["lost"];
+    await send("One");
+    button("Try now").focus();
+    button("Try now").blur();
+    await online();
+    expect([messages(), focused()]).toEqual([["You: One"], null]);
+  });
+
+  it("leaves them on the button of a sheet that has closed", async () => {
+    await open(`id=${await talk()}`);
+    const opener = button("Block or mute");
+    // A browser gives it back while the page is being drawn, and the page doesn't hear of it.
+    vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function (this: HTMLDialogElement) { this.removeAttribute("open"); opener.focus(); });
+    await use("Block or mute");
+    await use("Not now");
+    expect(document.activeElement).toBe(opener);
+    await again();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("goes on at the message also when its button went while the page was hidden to check the account", async () => {
+    await open(`id=${await talk()}`);
+    server.next = ["lost"];
+    await send("One");
+    button("Try now").focus();
+    const [answers, account] = [vi.mocked(fetch).getMockImplementation()!, late()];
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (url === "/api/pilot/account") await account.promise;
+      return answers(url, init);
+    });
+    await again();
+    await online();
+    expect([messages(), focused()]).toEqual([["You: One"], null]);
+    await account.arrive();
+    expect(focused()).toBe("You: One");
   });
 
   it("stays on the button for as long as there is no answer", async () => {
@@ -75,8 +116,13 @@ describe("where the keyboard goes when a button goes", () => {
     const chatId = await talk();
     await run(server.world, server.ana, { kind: "send", to: { kind: "chat", chatId }, text: "Hello", wine: null, photos: [] });
     const wait = await openWithClock(`id=${chatId}`);
-    server.nextRead = [failure()];
+    server.nextRead = [failure(), null, failure()];
     await wait(5_000);
+    // Also after one that was pressed.
+    button("Try again").focus();
+    await click(button("Try again"));
+    await wait(5_000);
+    expect(server.nextRead).toEqual([]);
     button("Try again").focus();
     await wait(10_000);
     expect(page()).not.toContain("Try again");

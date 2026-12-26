@@ -376,8 +376,22 @@ describe("requests", () => {
     server.next = ["lost", "saved but lost"];
     for (const name of ["Say yes to Ana", "Say no to Ana", "Say no"]) { await click(button(name)); await wait(100); }
     expect(alertText()).toMatch(/don’t know if this was saved/);
+    // Somebody who has gone on with something else is left there.
+    (tab("Chats") as HTMLElement).focus();
     await wait(11_000);
     expect([rows(), statusText()]).toEqual([[], "That request isn’t waiting any more."]);
+    expect(document.activeElement).toBe(tab("Chats"));
+  });
+
+  it("speaks of the yes when the no after it never went off", async () => {
+    const wait = await openWithClock("requests");
+    server.next = ["saved but lost"];
+    server.nextRead = [failure()];
+    for (const name of ["Say yes to Ana", "Say no to Ana"]) { await click(button(name)); await wait(100); }
+    server.nextRead = [failure()];
+    await click(button("Say no"));
+    await wait(11_000);
+    expect([rows(), statusText()]).toEqual([[], "That request isn’t waiting any more. If your yes was saved, the chat is with your chats."]);
   });
 
   it.each(["a no", "a yes to somebody who has gone"])("keeps a report open that was started while %s was on its way", async (what) => {

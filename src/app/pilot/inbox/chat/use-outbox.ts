@@ -6,7 +6,7 @@ import { useLeaveGuard } from "../../setup/setup-api";
 import { sendInbox, type ResultOf } from "../inbox-api";
 import { useRecheckOnce } from "../use-inbox-list";
 import {
-  answered, asked, carryWords, EMPTY, keepOutbox, moveOutbox, onUnsentChange, openOutbox, outcomeOf, setOff, settled, stopped, toChange, withOutcome, type Outbox, type Outgoing,
+  answered, asked, carryWords, doubt, EMPTY, keepOutbox, moveOutbox, onUnsentChange, openOutbox, outcomeOf, setOff, settled, toChange, withOutcome, type Outbox, type Outgoing,
   type Place, type SendCommand,
 } from "./outbox";
 
@@ -143,7 +143,7 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
     tryNow: () => void flush(),
     stop: () => {
       const first = current.current.entries.find(({ sentAs }) => sentAs === null);
-      if (first) mark(first.operationKey, { refused: stopped(first) });
+      if (first) mark(first.operationKey, { refused: doubt() });
     },
     rest: async () => {
       change(asked);

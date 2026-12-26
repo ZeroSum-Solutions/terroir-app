@@ -75,13 +75,14 @@ describe("the way back from the inbox", () => {
 
   it("doesn't say of one that waits for the person's word that it goes out by itself, when the one before it does", async () => {
     await open(`id=${await talk()}`);
-    server.next = ["lost", "lost", "lost"];
+    server.next = ["lost", "lost", "lost", "lost"];
     await send("One");
     await send("Two");
     await press("Leave chat");
     await press("Leave chat");
     await press("Not now");
     await press("Send again");
+    expect(page()).toContain("No answer yet");
     await cleanup();
     await openList();
     expect(line()).toBe("A message of yours waits for you. Open its chat to see why.");

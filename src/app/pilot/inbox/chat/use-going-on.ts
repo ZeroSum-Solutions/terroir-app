@@ -33,6 +33,8 @@ export function useGoingOn() {
   // After each draw, because each can take away what has the focus. A button that is only busy is still there.
   useEffect(() => {
     if (on.current === null || on.current.control.isConnected || waits.current) return;
+    // Nothing on it takes the focus while the account is checked. The page is drawn again after that.
+    if (page.current?.closest("[inert]")) return;
     const { message } = on.current;
     on.current = null;
     if (focusIsFree(null)) (message instanceof HTMLElement && message.isConnected ? message : find(page.current, "newest"))?.focus({ preventScroll: true });
