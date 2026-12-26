@@ -10,6 +10,8 @@ let box: HTMLElement;
 let root: Root;
 /** The address from the root of our own site: the image component writes it out in full. */
 const address = () => { const { origin, pathname, search } = new URL(box.querySelector("img")!.src); return origin === location.origin ? pathname + search : origin; };
+/** The empty part that keeps the space: it has the photo's proportions, and the box is as high as it is. */
+const space = () => (box.firstElementChild!.firstElementChild as HTMLElement).style.aspectRatio;
 const show = (more: Partial<PhotoProps["photo"]> = {}) => act(async () => root.render(<Photo photo={{ ...photo, ...more }} />));
 
 beforeEach(() => {
@@ -24,7 +26,7 @@ it("shows the stored photo from our own server, with its words and its own size"
   expect(address()).toBe(`/api/pilot/media?id=${id(1)}`);
   expect(picture.hasAttribute("srcset")).toBe(false);
   expect([picture.alt, picture.getAttribute("width"), picture.getAttribute("height")]).toEqual(["The top shelf", "800", "600"]);
-  expect((box.firstElementChild as HTMLElement).style.aspectRatio).toBe("800 / 600");
+  expect(space()).toBe("800 / 600");
   await show({ description: null });
   expect(box.querySelector("img")!.alt).toBe("Photo without a description");
 });
@@ -34,7 +36,7 @@ it("keeps the space and says so when the photo can't be loaded, and tries again 
   await act(async () => { box.querySelector("img")!.dispatchEvent(new Event("error")); });
   expect(box.querySelector("img")).toBeNull();
   expect(box.textContent).toBe("This photo can’t be shown right now. The top shelf");
-  expect((box.firstElementChild as HTMLElement).style.aspectRatio).toBe("800 / 600");
+  expect(space()).toBe("800 / 600");
   await show({ mediaId: id(2) });
   expect(address()).toBe(`/api/pilot/media?id=${id(2)}`);
 });
