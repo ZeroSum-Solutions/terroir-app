@@ -5,10 +5,10 @@ import { SETUP_REFUSALS } from "@/domains/setup/onboarding-contract";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 
 /**
- * Bottles port, lane L6: where one personal bottle has been, opening and finishing it, and what its owner knows of its past.
- * It is also the request to lane S for the migration `personal_bottle_history`, which comes after Wines' and Storage's. `./rules`
- * holds the order of a history and what a stock command does. What the database must do beyond the types is said beside them,
- * and the functions are listed at the end.
+ * Bottles port, lane L6: where one personal bottle has been, opening, finishing and taking it out, and what its owner knows of its
+ * past. It is also the request to lane S for the migrations `personal_bottle_out`, `personal_wine_year` and
+ * `personal_bottle_history`, which comes after Wines' and Storage's. `./rules` holds the order of a history and what a stock
+ * command does. What the database must do beyond the types is said beside them, and the functions are listed at the end.
  *
  * WHOSE BOTTLE. A bottle is the reader's own when it has no venue, their actor owns its personal tenant, that tenant isn't
  *   archived, and their grant on it is active with `can_manage_collection`: the same bottles as on the collection page. A person
@@ -19,7 +19,8 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   their profile keeps their bottles and everything below.
  * TWO KINDS OF TRUTH. What Terroir recorded comes from the receipt, the stock ledger and the storage map, with the server's
  *   time. What the owner says about the past is a claim: it has a source and a confidence, never a server time as its date, and
- *   looks different on every screen. A claim changes no stock.
+ *   looks different on every screen. A claim changes no stock. A corrected year is the owner's word too, but it has no source or
+ *   confidence, and stands at the server's time.
  * NOTHING IS REWRITTEN. Receipts, stock events, slot events and claims only gain rows. So an `entryId`, the id of the row,
  *   always says the same thing. Only `undone`, `takenBackAt`, `earlier` and the names of places can change around it.
  */
@@ -80,6 +81,12 @@ export const preservationSchema = z.enum(["none", "vacuum", "argon", "coravin"])
 /** Why wine was thrown away. The ledger takes any words, so what it holds is read as text. */
 export const WASTE_REASONS = { corked: "Corked", spoiled: "Past its best", spilled: "Spilled", other: "Another reason" } as const;
 export type WasteReason = keyof typeof WASTE_REASONS;
+/** Why a sealed bottle left the collection. No price, and no field for who has it now. */
+export const OUT_REASONS = {
+  sold: "Sold", given_away: "Given away", broken: "Broken", lost: "Lost or stolen", mistake: "Added by mistake", other: "Another reason",
+} as const;
+export type OutReason = keyof typeof OUT_REASONS;
+const reasonOf = <R extends string>(reasons: Record<R, string>) => z.enum(Object.keys(reasons) as [R, ...R[]]);
 
 const bottleId = id;
 /** `expectedVersion` is the bottle's version that the person saw, and `remainingMl` what was left in it then. */
@@ -87,19 +94,24 @@ const seen = { bottleId, expectedVersion: bottleVersion };
 const drawn = { ...seen, remainingMl: levelMl, amountMl };
 const fits = (command: { amountMl: number; remainingMl: number }) => command.amountMl <= command.remainingMl;
 /**
- * One command is one operation of the existing stock ledger, `pilot_commit_physical_service`, which this port doesn't change.
- * It takes the time from the server, so an opening of last week can only be a claim. It has no way to take a sealed bottle
- * out of the collection: given away, sold and broken are not "opened" or "finished".
+ * One command is one stock event and raises the version by one. The first five are operations of the existing ledger,
+ * `pilot_commit_physical_service`, which this port doesn't change. The last two have a function of their own. The time comes from
+ * the server, so an opening of last week can only be a claim.
  */
 export const stockCommandSchema = z.discriminatedUnion("kind", [
   /** A sealed bottle. Can't be undone. */
   z.strictObject({ kind: z.literal("open"), ...seen, preservation: preservationSchema }),
   z.strictObject({ kind: z.literal("pour"), ...drawn }).refine(fits),
-  z.strictObject({ kind: z.literal("waste"), ...drawn, reason: z.enum(Object.keys(WASTE_REASONS) as [WasteReason, ...WasteReason[]]) }).refine(fits),
+  z.strictObject({ kind: z.literal("waste"), ...drawn, reason: reasonOf(WASTE_REASONS) }).refine(fits),
   /** Finished: an open bottle with nothing left. Can't be undone, and no pour can be undone after it. */
   z.strictObject({ kind: z.literal("close"), ...seen }),
   /** Puts back the whole amount of one pour or waste. `undoesKey` is that entry's `operationKey`. The person says it is the same bottle. */
   z.strictObject({ kind: z.literal("undo"), ...drawn, undoesKey: id, sameBottleHere: z.literal(true) }),
+  /** A sealed bottle leaves the collection. It stays sealed and full, and is `gone`. "Another reason" needs a note. */
+  z.strictObject({ kind: z.literal("take_out"), ...seen, reason: reasonOf(OUT_REASONS), note: claimWords.nullable() })
+    .refine(({ reason, note }) => reason !== "other" || note !== null),
+  /** Undoes the taking out, when that was the last event. The bottle is back in its place, and in no slot. */
+  z.strictObject({ kind: z.literal("put_back"), ...seen, undoesKey: id, sameBottleHere: z.literal(true) }),
 ]);
 export type StockCommand = z.infer<typeof stockCommandSchema>;
 /**
@@ -113,7 +125,23 @@ export const claimCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("take_back_claim"), bottleId, entryId: id }),
 ]);
 export type ClaimCommand = z.infer<typeof claimCommandSchema>;
-export const bottleCommandSchema = z.union([stockCommandSchema, claimCommandSchema]);
+
+const vintageKind = z.enum(["unknown", "non_vintage", "year"]);
+/** As it is stored. */
+const vintageSchema = z.strictObject({ vintageKind, vintageYear: z.number().int().nullable() });
+export type BottleVintage = z.infer<typeof vintageSchema>;
+/**
+ * Corrects the year of the wine that this bottle was added under, so it goes for every bottle of that wine: `sameWine` of the read
+ * says how many. `seen` is the vintage on the page; another one now is BOTTLES_CHANGED. A year that hasn't begun is BOTTLES_DATE_AHEAD.
+ * Receipts keep what was typed then, and all else shows the corrected year: this port's reads, the collection page's bottles and
+ * saved wines, also for a bottle that is added later, and `page` with the vintage of that year. It changes no stock.
+ */
+export const yearCommandSchema = z.strictObject({
+  kind: z.literal("correct_year"), bottleId, vintageKind, vintageYear: z.number().int().min(1800).max(2200).nullable(), seen: vintageSchema,
+}).refine((now) => (now.vintageKind === "year") === (now.vintageYear !== null))
+  .refine((now) => now.vintageKind !== now.seen.vintageKind || now.vintageYear !== now.seen.vintageYear);
+export type YearCommand = z.infer<typeof yearCommandSchema>;
+export const bottleCommandSchema = z.union([stockCommandSchema, claimCommandSchema, yearCommandSchema]);
 export type BottleCommand = z.infer<typeof bottleCommandSchema>;
 export const isStockCommand = (command: BottleCommand): command is StockCommand => stockCommandSchema.options.some(({ shape }) => shape.kind.value === command.kind);
 
@@ -123,8 +151,8 @@ export const isStockCommand = (command: BottleCommand): command is StockCommand 
  * The same key with another command is BOTTLES_KEY_CONFLICT. A refusal uses up no key, except that nobody knows it after
  * BOTTLES_UNCONFIRMED. No refusal says anything about an earlier try of the same request, because some are checked before the key.
  * So a page keeps the request and its key until a receipt comes or the person changes the command. The row that a command wrote
- * holds its key, so a key outlives the person's profile. The ledger and `bottle_claims` keep their keys apart, so a page makes a
- * new key for every command.
+ * holds its key, so a key outlives the person's profile. A corrected year is an operation of the ledger without a stock effect, so it
+ * shares its keys with the stock commands. Only `bottle_claims` keeps its own. A page makes a new key for every command.
  */
 export const bottleRequestSchema = z.strictObject({ version: one, accountId: id, operationKey: id, command: bottleCommandSchema });
 export type BottleRequest = z.infer<typeof bottleRequestSchema>;
@@ -132,10 +160,13 @@ export type BottleRequest = z.infer<typeof bottleRequestSchema>;
 export const bottleStateSchema = z.strictObject({ status: z.enum(["sealed", "open", "closed"]), remainingMl: levelMl, version: bottleVersion })
   .refine(({ status, remainingMl }) => status === "open" || (status === "closed") === (remainingMl === 0));
 export type BottleState = z.infer<typeof bottleStateSchema>;
-/** `entryId` is the row that the command wrote; for a taking back no history shows it. `state` is the bottle just after a stock command, and null for a claim. */
+/**
+ * `entryId` is the row that the command wrote; for a taking back no history shows it. `state` is the bottle just after a stock command,
+ * and null for the others. Only the receipt of a corrected year has `bottles`: how many it goes for.
+ */
 export const bottleReceiptSchema = z.strictObject({
-  version: one, operationKey: id, replayed: z.boolean(), command: bottleCommandSchema, entryId: id, state: bottleStateSchema.nullable(),
-}).refine(({ command, state }) => isStockCommand(command) === (state !== null));
+  version: one, operationKey: id, replayed: z.boolean(), command: bottleCommandSchema, entryId: id, state: bottleStateSchema.nullable(), bottles: z.number().int().min(1).optional(),
+}).refine(({ command, state, bottles }) => isStockCommand(command) === (state !== null) && (command.kind === "correct_year") === (bottles !== undefined));
 export type BottleReceipt = z.infer<typeof bottleReceiptSchema>;
 
 /** The receipt when it answers exactly this request, or null. Null leaves the outcome unknown: keep the request and retry. */
@@ -154,10 +185,8 @@ const stored = z.string();
 const placeSchema = z.strictObject({ locationId: id, path: z.array(stored).min(1) });
 /** Storage keeps the words of the day: the unit may have another name now, or be gone. */
 const slot = { unitId: id, unitName: stored, slotName: stored };
-/** What the owner typed when they added the wine. */
-const wineSchema = z.strictObject({
-  producerName: stored, wineName: stored, vintageKind: z.enum(["unknown", "non_vintage", "year"]), vintageYear: z.number().int().nullable(),
-});
+/** What the owner typed when they added the wine, with the year as they corrected it last. */
+const wineSchema = z.strictObject({ producerName: stored, wineName: stored, ...vintageSchema.shape });
 
 const entry = { entryId: id, at };
 /** `version` is the bottle's version after a stock event, and at the time of a slot event. */
@@ -181,6 +210,9 @@ export const historyEntrySchema = z.discriminatedUnion("kind", [
   /** Somebody measured the open bottle and set what is left. Nothing before it can be undone any more. This port has no command for it. */
   z.strictObject({ kind: z.literal("count"), ...step, remainingMl: levelMl }),
   z.strictObject({ kind: z.literal("move"), ...step, from: placeSchema, to: placeSchema }),
+  /** `undone`: it was put back. `undoes` is the `entryId` of the taking out. */
+  z.strictObject({ kind: z.literal("take_out"), ...step, operationKey: id, undone: z.boolean(), reason: stored, note: stored.nullable() }),
+  z.strictObject({ kind: z.literal("put_back"), ...step, undoes: id }),
   /**
    * Storage's `slot_events`. When a stock event emptied the slot, both have the same `version` and the stock event comes first.
    * Only a stock event raises the version, so each later slot event of a bottle has a later `at`, also when the server's clock went
@@ -193,22 +225,28 @@ export const historyEntrySchema = z.discriminatedUnion("kind", [
    * before, oldest first. One that was taken back keeps its last words and says when.
    */
   z.strictObject({ kind: z.literal("claim"), ...claimRow, takenBackAt: at.nullable(), earlier: z.array(z.strictObject(claimRow)).max(CLAIMS_MAX) }),
+  /**
+   * A corrected year, on each bottle of that wine that was added before it, with the same `entryId`. It stands by its `at`, which is
+   * later than those receipts and than the correction before it, also when the server's clock went back.
+   */
+  z.strictObject({ kind: z.literal("year"), ...entry, before: vintageSchema, after: vintageSchema }),
 ]);
 export type HistoryEntry = z.infer<typeof historyEntrySchema>;
 export type EntryKind = HistoryEntry["kind"];
 /** Where an entry comes from. Every line of a history shows it. */
 export const ENTRY_SOURCES = {
   added: "receipt", open: "ledger", pour: "ledger", waste: "ledger", undo: "ledger", close: "ledger", count: "ledger", move: "ledger",
-  placed: "storage", left: "storage", claim: "owner",
+  take_out: "ledger", put_back: "ledger", placed: "storage", left: "storage", claim: "owner", year: "owner",
 } as const satisfies Record<EntryKind, "receipt" | "ledger" | "storage" | "owner">;
 export const entryKindSchema = z.enum(Object.keys(ENTRY_SOURCES) as [EntryKind, ...EntryKind[]]);
 
 /**
- * `gone`: retired, so no longer in the collection. No event says when or why, so no entry does; the history stays readable.
+ * `gone`: retired, so no longer in the collection; the history stays readable. Its last `take_out` says when and why. No entry does
+ * for a bottle that was retired in another way.
  * `canService`: the owner's grant has `can_service`. Joining Terroir turns it on for the oldest of their tenants only, so it can be off
  * for somebody who has joined. A screen offers joining only to somebody who hasn't.
  * `slot` comes from Storage's `bottle_spot`, and `page` from Wines' `linked_wine`: the wine page that the owner linked, if any, and
- * its vintage, if the page has it.
+ * its vintage of the wine's year as it is now, or null while the page has none.
  */
 export const ownBottleSchema = z.strictObject({
   bottleId, wine: wineSchema, capacityMl: amountMl, state: bottleStateSchema, gone: z.boolean(), canService: z.boolean(),
@@ -226,10 +264,15 @@ export const BOTTLES_VIEWS = {
   /**
    * One bottle and its history in the order of `orderHistory`. A cursor holds a place in that order, not the id of a row. What is
    * recorded later comes after all that was recorded before it, so pages never repeat it. It can be missing until the next look only
-   * when its `at` is before the moment of a claim that a page already ended on. A claim that is written, corrected or taken back
-   * between two pages can come twice or be missing until the next look.
+   * when its `at` is before the moment of a claim that a page already ended on, or, for a corrected year, when the server's clock went
+   * back. A claim that is written, corrected or taken back between two pages can come twice or be missing until the next look.
    */
-  bottle: z.strictObject({ bottle: ownBottleSchema, ...pageOf(historyEntrySchema) }),
+  bottle: z.strictObject({
+    bottle: ownBottleSchema,
+    /** All bottles that were added under its wine: this one, finished ones and those that are gone too. Two saved wines with the same words are two. */
+    sameWine: z.number().int().min(1),
+    ...pageOf(historyEntrySchema),
+  }),
   /**
    * For the wine page: the bottles whose `page` is this wine, and this vintage when one is chosen. An old id of a page or vintage that
    * was merged answers for the one it was merged into. Open ones first, then sealed, then finished, then by id. None that are gone. A
@@ -237,7 +280,12 @@ export const BOTTLES_VIEWS = {
    * row of each `bottleId`.
    */
   wine: z.strictObject({ counts: z.strictObject({ sealed: count, open: count, closed: count }), ...pageOf(ownBottleSchema) }),
-  /** Every entry of every bottle, for a copy of one's own data: by bottle id, then in the order of its history. Those that are gone too. */
+  /** Those that are gone, by bottle id, so one that turns up again can be found and put back. */
+  gone: z.strictObject(pageOf(ownBottleSchema)),
+  /**
+   * Every entry of every bottle, for a copy of one's own data: by bottle id, then in the order of its history. Those that are gone
+   * too. Each page has `wine`, `gone` and the entries as they are when it is read.
+   */
   records: z.strictObject(pageOf(z.strictObject({ bottleId, wine: wineSchema, capacityMl: amountMl, gone: z.boolean(), entry: historyEntrySchema }))),
 } as const;
 export type BottlesView = keyof typeof BOTTLES_VIEWS;
@@ -245,6 +293,7 @@ export type BottlesRead<V extends BottlesView> = z.infer<(typeof BOTTLES_VIEWS)[
 export const bottlesQuerySchema = z.discriminatedUnion("view", [
   z.strictObject({ view: z.literal("bottle"), id: bottleId, after: cursor.optional() }),
   z.strictObject({ view: z.literal("wine"), wineId: id, editionId: id.optional(), after: cursor.optional() }),
+  z.strictObject({ view: z.literal("gone"), after: cursor.optional() }),
   z.strictObject({ view: z.literal("records"), after: cursor.optional() }),
 ]);
 export type BottlesQuery = z.infer<typeof bottlesQuerySchema>;
@@ -271,7 +320,7 @@ export const BOTTLES_REFUSALS = {
   BOTTLES_CLAIM_CHANGED: { status: 409, message: "This note changed after you opened this page. Look at it again. Nothing was saved." },
   BOTTLES_CLAIMS_FULL: { status: 409, message: "This bottle can't hold more notes about its past. Nothing was saved." },
   BOTTLES_DATE_AHEAD: { status: 422, message: "That date is still to come. Choose an earlier one, or leave it out." },
-  /** For `bottle_history_items`: one answer for an entry that isn't this bottle's, was corrected or was taken back. */
+  /** For `bottle_history_items`: one answer for an entry that isn't this bottle's, and a claim that was corrected or taken back. */
   BOTTLES_ENTRY_CHANGED: { status: 409, message: "The history of this bottle changed after you opened it. Look at it again. Nothing was saved." },
   /** The outcome is unknown. The same request can be sent again. */
   BOTTLES_UNCONFIRMED: { status: 503, message: "We couldn't confirm this. Try again. Nothing will be saved twice." },
@@ -302,31 +351,41 @@ export interface BottlesPort {
  *
  * To `authenticated`. The person is read from the verified token. An account that is turned off gets SETUP_ACTOR_DISABLED first.
  *   read_personal_bottle_history(p_bottle_id uuid, p_after text), read_my_bottles_of_wine(p_wine_id uuid, p_edition_id uuid,
- *     p_after text) and read_my_bottle_records(p_after text) answer `bottlesViewAnswerSchema` of "bottle", "wine" and "records".
- *     An `after` that this read didn't give is BOTTLES_REQUEST_INVALID. For an account that never had an actor the last two are
- *     empty. They read every place and slot event themselves, so a place that is no longer in use still has its name. A chain of
- *     stock events with a gap or an unknown kind is a fault. For a bottle that is gone the version may be past its last event.
+ *     p_after text), read_my_gone_bottles(p_after text) and read_my_bottle_records(p_after text) answer `bottlesViewAnswerSchema`
+ *     of "bottle", "wine", "gone" and "records". An `after` that this read didn't give is BOTTLES_REQUEST_INVALID. For an account
+ *     that never had an actor all but the first are empty. They read every place and slot event themselves, so a place that is no
+ *     longer in use still has its name. A chain of stock events with a gap or an unknown kind is a fault. For a bottle that is gone
+ *     the version may be past its last event.
  *   record_bottle_claim(p_operation_key uuid, p_command jsonb) takes a `claimCommandSchema` and answers `bottleReceiptSchema`.
  *     It checks in this order: the request, a known key, whose bottle it is, whether the claim changed, whether the bottle can
  *     hold more, the date. A claim can also be made on a bottle that is open, finished or gone.
+ *   take_out_personal_bottle(p_operation_key uuid, p_command jsonb) takes "take_out" and "put_back", and
+ *     correct_personal_wine_year(p_operation_key uuid, p_command jsonb) takes a `yearCommandSchema`. Both answer
+ *     `bottleReceiptSchema` and need no `can_service`. They check in this order: the request, a known key, whose bottle it is, the
+ *     state or the vintage that the person saw, the date. A year can also be corrected on a bottle that is open, finished or gone.
+ *     A retry finds its key also while the bottle is gone. BOTTLES_UNDO_UNAVAILABLE is for an `undoesKey` that isn't the bottle's
+ *     last event. A note has the rules of a claim's words. A taking out empties the slot. The corrected year goes into the private
+ *     release, so Wines' `linked_wine` follows it, and into every view that answers an `identity_snapshot` for a personal tenant.
+ *     The view `collection_wines` answers the saved wines with it.
  *
  * Internal.
  *   bottle_history_items(p_actor uuid, p_bottle_id uuid, p_entry_ids uuid[]) answers an array of `historyEntrySchema` in the order
  *     of the history, for a listing's fixed copy (Market). It answers all of them or none: BOTTLES_ENTRY_CHANGED for an id that
- *     isn't on the bottle, was corrected or was taken back, and BOTTLES_NOT_FOUND when the bottle isn't this actor's. It holds what
- *     only the owner sees, and Market leaves all of it out of its copy: every place, storage unit and slot with its id, the receipt's
- *     `note` and `count`, every `operationKey`, every `version` (it counts the moves that the seller didn't choose), and `earlier`.
- *     What a claim says now may be shown.
+ *     isn't on the bottle and for a claim that was corrected or taken back, and BOTTLES_NOT_FOUND when the bottle isn't this
+ *     actor's. It holds what only the owner sees, and Market leaves all of it out of its copy: every place, storage unit and slot
+ *     with its id, every `note`, the receipt's `count`, every `operationKey`, every `version` (it counts the moves that the seller
+ *     didn't choose), and `earlier`. What a claim says now may be shown, and every corrected year, also after a later one.
  *
- * LOCKS. A claim takes the account lock first, since nobody but the owner writes one, and asks for no other. Its reference to the bottle
- *   can still wait for a stock command that is running on that bottle, and the other way round. So nothing that holds a bottle may
- *   ask for the account lock.
+ * LOCKS. A claim takes the account lock first, since nobody but the owner writes one, and asks for no other. Its reference to the
+ *   bottle can still wait for a stock command that is running on that bottle, and the other way round. So nothing that holds a
+ *   bottle may ask for the account lock. A correction of a year locks the wine, as adding bottles does, before it reads the vintage
+ *   and the time.
  *
- * STOCK COMMANDS need no new function. The adapter first calls `read_personal_bottle_history` for the bottle, and a refusal from it is
- *   the answer: it says whether the account is turned off and whose bottle it is. Then it reads the bottle's tenant, lot, wine and
- *   capacity, which never change, and calls `pilot_commit_physical_service` with a null venue. What a bottle held before is its
- *   capacity for `open` and nothing for `close`, so a retry builds the same command. The order is: whose bottle it is, the grant, a
- *   known key, then the bottle. PHYSICAL_PERMISSION_DENIED is BOTTLES_SERVICE_OFF, PHYSICAL_OPERATION_CONFLICT is BOTTLES_KEY_CONFLICT
- *   and PHYSICAL_REVERSAL_INVALID is BOTTLES_UNDO_UNAVAILABLE. A stale or unfitting state is BOTTLES_CHANGED, also
- *   PHYSICAL_IDENTITY_MISMATCH, which a bottle that is gone answers. Anything else is BOTTLES_UNCONFIRMED.
+ * THE LEDGER'S FIVE COMMANDS need no new function. The adapter first calls `read_personal_bottle_history` for the bottle, and a
+ *   refusal from it is the answer: it says whether the account is turned off and whose bottle it is. Then it reads the bottle's
+ *   tenant, lot, wine and capacity, which never change, and calls `pilot_commit_physical_service` with a null venue. What a bottle
+ *   held before is its capacity for `open` and nothing for `close`, so a retry builds the same command. The order is: whose bottle
+ *   it is, the grant, a known key, then the bottle. PHYSICAL_PERMISSION_DENIED is BOTTLES_SERVICE_OFF, PHYSICAL_OPERATION_CONFLICT
+ *   is BOTTLES_KEY_CONFLICT and PHYSICAL_REVERSAL_INVALID is BOTTLES_UNDO_UNAVAILABLE. A stale or unfitting state is
+ *   BOTTLES_CHANGED, also PHYSICAL_IDENTITY_MISMATCH, which a bottle that is gone answers. Anything else is BOTTLES_UNCONFIRMED.
  */

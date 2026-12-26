@@ -23,7 +23,7 @@ const run = (command: Parameters<typeof server.run>[1]) => server.run(ana, comma
 
 describe("the copy of the histories", () => {
   it("has every kind of line, with all that is known of it", async () => {
-    const [first, second] = server.bottles.add(actorOf(ana), { ...TINTO, count: 2, note: "=From the \"old\" cellar" });
+    const [first, second] = server.bottles.add(actorOf(ana), { ...TINTO, wine: { ...TINTO.wine, vintageKind: "unknown", vintageYear: null }, count: 2, note: "=From the \"old\" cellar" });
     server.bottles.move(first, CELLAR);
     server.bottles.put(first, RACK);
     await run({ kind: "open", bottleId: first, expectedVersion: 1, preservation: "argon" });
@@ -32,6 +32,9 @@ describe("the copy of the histories", () => {
     const open = { bottleId: first, state: { status: "open", remainingMl: 750, version: 4 } } as const;
     for (const command of finishCommands(open, { kind: "waste", reason: "corked" })) await run(command);
     server.bottles.retire(first);
+    const out = await run({ kind: "take_out", bottleId: second, expectedVersion: 0, reason: "broken", note: "+Fell" });
+    await run({ kind: "put_back", bottleId: second, expectedVersion: 1, undoesKey: out.operationKey, sameBottleHere: true });
+    const corrected = await run({ kind: "correct_year", bottleId: second, vintageKind: "year", vintageYear: 2016, seen: { vintageKind: "unknown", vintageYear: null } });
     const old = await run({ kind: "add_claim", bottleId: second, claim: { ...GIFT, words: "From a cousin,\nin spring" } });
     await run({ kind: "correct_claim", bottleId: second, entryId: old.entryId, claim: { ...GIFT, kind: "bought", when: null, words: null, confidence: "unsure" } });
     const [now] = await rowsOf(server, second, "claim");
@@ -51,6 +54,8 @@ describe("the copy of the histories", () => {
     const [ledger, storage, receipt, owner] = ["Recorded by Terroir", "From your storage map", "Recorded when it was added", "What you said"].map((recorded_by) => ({ recorded_by }));
     const rack = { storage_id: RACK.unitId, storage: "Hall rack", slot: "Row 2, column 4" };
     const added = { ...receipt, ...at("added"), event: "Added to your collection", bottles_added: "2", location_id: HOME.locationId, location: "Home", note: "'=From the \"old\" cellar" };
+    // The two bottles share it, like the line that says when they were added.
+    const year = { ...owner, line_id: corrected.entryId, recorded_utc: at("year").recorded_utc, event: "Vintage corrected", vintage_kind_before: "unknown", vintage_kind_after: "year", vintage_year_after: "2016" };
     expect(read.filter(({ bottle_id }) => bottle_id === first)).toEqual([
       { ...one, ...added },
       { ...one, ...ledger, ...at("move"), event: "Moved", from_location_id: HOME.locationId, from_location: "Home", location_id: CELLAR.locationId, location: "Home / Basement" },
@@ -62,10 +67,13 @@ describe("the copy of the histories", () => {
       { ...one, ...ledger, ...at("count"), event: "Measured what was left", left_ml: "750" },
       { ...one, ...ledger, ...at("waste"), event: "Threw away", amount_ml: "750", left_ml: "0", undone: "no", reason: "Corked" },
       { ...one, ...ledger, ...at("close"), event: "Finished" },
+      { ...one, ...year },
     ]);
     const claim = { ...two, ...owner, how_you_know: "I was there" };
     expect(read.filter(({ bottle_id }) => bottle_id === second)).toEqual(expect.arrayContaining([
-      { ...two, ...added },
+      { ...two, ...added }, { ...two, ...year },
+      { ...two, ...ledger, line_id: out.entryId, recorded_utc: expect.any(String) as string, event: "Taken out of your collection", reason: "Broken", note: "'+Fell", undone: "yes" },
+      { ...two, ...ledger, line_id: expect.any(String) as string, recorded_utc: expect.any(String) as string, event: "Put back in your collection", undoes_line_id: out.entryId },
       { ...claim, line_id: old.entryId, recorded_utc: now.earlier[0].at, event: "Received as a gift", date_you_gave: "2019-05", how_sure_you_are: "Sure", your_words: "From a cousin,\nin spring", corrected_by_line_id: now.entryId },
       { ...claim, line_id: now.entryId, recorded_utc: now.at, event: "Bought", how_sure_you_are: "Not sure", taken_back_utc: expect.stringMatching(/^2025-/) as string },
     ]));
@@ -79,6 +87,16 @@ describe("the copy of the histories", () => {
     const { csv, lines } = recordsFile([...before, ...await records()]);
     expect(table(csv).map(({ line_id }) => line_id).sort()).toEqual([before.find(({ entry }) => entry.kind === "added")!.entry.entryId, old.entryId, now.entryId].sort());
     expect(lines).toBe(3);
+  });
+
+  it("says what the year was before, and that a bottle is still out", async () => {
+    const [bottle] = server.bottles.add(actorOf(ana), TINTO);
+    await run({ kind: "correct_year", bottleId: bottle, vintageKind: "non_vintage", vintageYear: null, seen: { vintageKind: "year", vintageYear: 2016 } });
+    await run({ kind: "take_out", bottleId: bottle, expectedVersion: 0, reason: "sold", note: null });
+    const [, year, out] = table(recordsFile(await records()).csv);
+    expect(year).toMatchObject({ vintage_kind: "non_vintage", vintage_kind_before: "year", vintage_year_before: "2016", vintage_kind_after: "non_vintage" });
+    expect(out).toMatchObject({ in_collection: "no", reason: "Sold", undone: "no" });
+    expect([year.vintage_year, year.vintage_year_after, out.note]).toEqual([undefined, undefined, undefined]);
   });
 
   it("says one thing of a bottle that changed between two pages", async () => {

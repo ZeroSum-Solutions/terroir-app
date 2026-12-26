@@ -27,6 +27,11 @@ describe("the words of a history", () => {
     [{ kind: "undo", ...step, amountMl: 150, remainingMl: 750, undoes: uuid(2) }, "Put back 150 ml", ["An earlier line was undone. 750 ml were left."]],
     [{ kind: "close", ...step }, "Finished", []], [{ kind: "count", ...step, remainingMl: 1 }, "Measured what was left", ["1 ml was left."]],
     [{ kind: "move", ...step, from: HOME, to: CELLAR }, "Moved to Home, Basement", ["Before: Home."]], [{ kind: "placed", ...step, ...RACK }, "Put in Hall rack", ["Row 2, column 4."]],
+    [{ kind: "take_out", ...step, operationKey: uuid(9), undone: false, reason: "given_away", note: " To a cousin " }, "Taken out of your collection", ["Reason: Given away", "Your note: To a cousin"]],
+    [{ kind: "take_out", ...step, operationKey: uuid(9), undone: true, reason: "A later reason", note: null }, "Taken out of your collection", ["Reason: A later reason", "This was undone later."]],
+    [{ kind: "put_back", ...step, undoes: uuid(2) }, "Put back in your collection", ["An earlier line was undone."]],
+    [{ kind: "year", ...row, before: { vintageKind: "unknown", vintageYear: null }, after: { vintageKind: "year", vintageYear: 2016 } }, "Vintage corrected: 2016", ["Before: not known. This goes for every bottle that you added as this wine."]],
+    [{ kind: "year", ...row, before: { vintageKind: "year", vintageYear: 2016 }, after: { vintageKind: "non_vintage", vintageYear: null } }, "Vintage corrected: no vintage", ["Before: 2016. This goes for every bottle that you added as this wine."]],
     left("owner", "You took it out."), left("moved", "The bottle was moved."), left("opened", "The bottle was opened."), left("finished", "The bottle was finished."),
     left("retired", "The bottle left your collection."), left("unit_deleted", "That storage was removed from the map."), left("unit_changed", "The slots there were changed."), left("a later kind"), left(null),
   ])("says %j", (entry, title, details) => expect(entryWords(entry)).toEqual({ title, date: expect.stringMatching(/May 1(, 2025)?/), details }));

@@ -14,6 +14,9 @@ const pour = (n: number, version: number, at: string, undone = false) =>
 const close = (n: number, version: number, at: string): HistoryEntry => ({ kind: "close", entryId: id(n), at, version });
 const placed = (n: number, version: number, at: string): HistoryEntry => ({ kind: "placed", entryId: id(n), at, version, ...slot });
 const left = (n: number, version: number, at: string): HistoryEntry => ({ kind: "left", entryId: id(n), at, version, ...slot, reason: "opened" });
+const year = (n: number, at: string): HistoryEntry => ({ kind: "year", entryId: id(n), at, before: { vintageKind: "unknown", vintageYear: null }, after: { vintageKind: "year", vintageYear: 2016 } });
+const out = (n: number, version: number, undone = false) =>
+  ({ kind: "take_out", entryId: id(n), at: time("2026-05-10"), version, operationKey: id(n + 500), undone, reason: "sold", note: null }) as const;
 const claim = (n: number, when: string | null, at = time("2026-06-01")): HistoryEntry =>
   ({ kind: "claim", entryId: id(n), at, said: { kind: "stored", when, words: null, source: "memory", confidence: "sure" }, takenBackAt: null, earlier: [] });
 
@@ -38,6 +41,12 @@ describe("the order of a history", () => {
     expectOrder(added(day), placed(9, 0, day), open(8, 1, time("2026-05-12", 5)), left(7, 1, time("2026-05-12", 4)), close(6, 2, time("2026-05-13")));
     expectOrder(added(time("2026-05-11")), placed(1, 0, day));
     expectOrder(added(day), placed(1, 0, day), placed(2, 0, day));
+  });
+
+  it("puts a corrected year where its time is, after what has the same time", () => {
+    const [day, next] = [time("2026-05-10"), time("2026-05-11")];
+    expectOrder(added(day), open(1, 1, day), year(8, day), year(9, day), pour(2, 2, next), year(3, next));
+    expectOrder(claim(4, "2026-05-10", next), added(day), year(3, next));
   });
 
   it("puts a claim where its date begins, the wider date first, and an unknown date before everything", () => {
@@ -88,7 +97,9 @@ describe("a stock command", () => {
   const [CLOSE, POUR]: StockCommand[] = [{ kind: "close", ...seen }, { kind: "pour", ...drawn }];
   const WASTE: StockCommand = { kind: "waste", ...drawn, reason: "spilled" };
   const UNDO: StockCommand = { kind: "undo", ...drawn, undoesKey: id(7), sameBottleHere: true };
-  const after = (status: BottleState["status"], remainingMl: number, command: StockCommand, version = 4) => stateAfter({ state: { status, remainingMl, version }, capacityMl: 750 }, command);
+  const OUT: StockCommand = { kind: "take_out", ...seen, reason: "sold", note: null };
+  const BACK: StockCommand = { kind: "put_back", ...seen, undoesKey: id(7), sameBottleHere: true };
+  const after = (status: BottleState["status"], remainingMl: number, command: StockCommand, version = 4, gone = false) => stateAfter({ state: { status, remainingMl, version }, capacityMl: 750, gone }, command);
 
   it("changes the bottle by exactly one step", () => {
     expect(after("sealed", 750, OPEN)).toEqual({ status: "open", remainingMl: 750, version: 5 });
@@ -96,6 +107,17 @@ describe("a stock command", () => {
     expect(after("open", 600, UNDO)).toEqual({ status: "open", remainingMl: 750, version: 5 });
     expect(after("open", 0, CLOSE)).toEqual({ status: "closed", remainingMl: 0, version: 5 });
     expect(after("open", 150, { ...drawn, kind: "pour", remainingMl: 150 })).toEqual({ status: "open", remainingMl: 0, version: 5 });
+  });
+
+  it("takes out only a sealed bottle that is here, and puts back only one that is gone", () => {
+    const same = { status: "sealed", remainingMl: 750, version: 5 };
+    expect([after("sealed", 750, OUT), after("sealed", 750, OUT, 4, true)]).toEqual([same, null]);
+    expect([after("sealed", 750, BACK), after("sealed", 750, BACK, 4, true)]).toEqual([null, same]);
+    for (const [command, gone] of [[OUT, false], [BACK, true]] as const) {
+      for (const status of ["open", "closed"] as const) expect(after(status, 0, command, 4, gone)).toBeNull();
+      for (const version of [3, 5]) expect(after("sealed", 750, command, version, gone)).toBeNull();
+    }
+    for (const command of [OPEN, CLOSE, POUR, WASTE, UNDO]) expect(after(command === OPEN ? "sealed" : "open", command === CLOSE ? 0 : 600, command, 4, true)).toBeNull();
   });
 
   it("doesn't fit a bottle in any other state", () => {
@@ -120,7 +142,7 @@ describe("finishing a bottle", () => {
     expect(commands.map(({ kind }) => kind)).toEqual(kinds);
     for (const command of commands) {
       expect(stockCommandSchema.parse(command)).toEqual(command);
-      state = state && stateAfter({ state, capacityMl: 750 }, command);
+      state = state && stateAfter({ state, capacityMl: 750, gone: false }, command);
     }
     expect(state).toEqual({ status: "closed", remainingMl: 0, version: 4 + kinds.length });
   });
@@ -148,9 +170,17 @@ describe("undoing an entry", () => {
     expect(stockCommandSchema.safeParse(undoCommand(bottle, wasted)).success).toBe(true);
   });
 
+  it("puts a bottle back that is still gone, and only once", () => {
+    const gone = { bottleId: id(1), gone: true, state: { status: "sealed", remainingMl: 750, version: 6 } } as const;
+    const back = { kind: "put_back", bottleId: id(1), expectedVersion: 6, undoesKey: id(503), sameBottleHere: true };
+    expect(undoCommand(gone, out(3, 6))).toEqual(back);
+    expect(stockCommandSchema.parse(back)).toEqual(back);
+    expect([undoCommand(gone, out(3, 4, true)), undoCommand({ ...gone, gone: false }, out(3, 6)), undoCommand(gone, { kind: "put_back", entryId: id(4), at: time("2026-05-10"), version: 5, undoes: id(3) })]).toEqual([null, null, null]);
+  });
+
   it("isn't offered for other entries, twice, or for a bottle that is finished or gone", () => {
     const back: HistoryEntry = { kind: "undo", entryId: id(4), at: day, version: 6, amountMl: 150, remainingMl: 750, undoes: id(3) };
-    for (const entry of [added(day), open(2, 1, day), close(5, 5, day), placed(6, 0, day), claim(7, null), back, pour(3, 4, day, true)]) expect(undoCommand(bottle, entry), entry.kind).toBeNull();
+    for (const entry of [added(day), open(2, 1, day), close(5, 5, day), placed(6, 0, day), claim(7, null), year(9, day), back, pour(3, 4, day, true)]) expect(undoCommand(bottle, entry), entry.kind).toBeNull();
     expect(undoCommand(bottle, { kind: "count", entryId: id(8), at: day, version: 6, remainingMl: 450 })).toBeNull();
     expect(undoCommand({ ...bottle, gone: true }, pour(3, 4, day))).toBeNull();
     expect(undoCommand({ ...bottle, state: { status: "closed", remainingMl: 0, version: 7 } }, pour(3, 4, day))).toBeNull();
