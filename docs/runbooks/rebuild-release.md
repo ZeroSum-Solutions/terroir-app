@@ -398,7 +398,9 @@ place in a restaurant. No stored row changes, and nothing calls the new function
   account can't be used. That person needs another account for the restaurant until email is confirmed for members. Nothing
   checks an actor that an administrator links to a member account by hand: revoke its restaurant grants first.
 - **It can't be taken back once it was used.** The down file stops with `MEMBER_ACCOUNTS_DOWN_REQUIRES_NO_ROWS` while an account
-  is announced, also one that was never made. Go forward with a new migration.
+  is announced, also one that was never made. Go forward with a new migration. Before that check it takes its locks: it waits
+  for the first one only, and stops with `55P03`, having changed nothing, when somebody signs up, accepts an invite or changes
+  a restaurant's team in that moment. Run it again.
 
 ## Release approval checklist
 

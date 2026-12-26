@@ -1,6 +1,10 @@
 -- Down 0198: sign-up and the first step of an owner's command as 0053 and 0175 left them. It stops while an account is
 -- announced: without the mark it would count as a restaurant account.
-lock table member_internal.accounts in access exclusive mode;
+-- Live work takes these locks in both orders: an accepted invite writes its membership and then reads the mark, a sign-up and
+-- an owner's command read the mark first. So only the first lock waits. When another is not free at once, the file stops
+-- with 55P03 before it changes anything, and is run again.
+lock table public.scope_grants in access exclusive mode;
+lock table public.memberships,member_internal.accounts in access exclusive mode nowait;
 do $$begin
  if exists(select 1 from member_internal.accounts) then raise exception using errcode='55000',message='MEMBER_ACCOUNTS_DOWN_REQUIRES_NO_ROWS';end if;
 end $$;
