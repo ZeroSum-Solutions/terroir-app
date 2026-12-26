@@ -97,6 +97,24 @@ describe("reading a chat", () => {
     expect(toEnd).toHaveBeenCalled();
   });
 
+  it("works out a time once, and again on the next day", async () => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Hello");
+    const wait = await openWithClock(chatId);
+    const day = () => document.querySelector("ol li")?.textContent;
+    vi.setSystemTime("2026-12-26T14:00:00Z");
+    await wait(5_000);
+    expect(day()).toBe("Today");
+    const [made, reads] = [vi.spyOn(Intl, "DateTimeFormat"), server.reads.length];
+    await wait(5_000);
+    expect(server.reads.length).toBeGreaterThan(reads);
+    expect(made).not.toHaveBeenCalled();
+    made.mockRestore();
+    vi.setSystemTime("2026-12-27T14:00:00Z");
+    await wait(5_000);
+    expect(day()).toBe("Yesterday");
+  });
+
   it("reads further back on demand, and as far back again when it is read anew", async () => {
     const chatId = await talk();
     const said = Array.from({ length: INBOX_PAGE + 3 }, (_, index) => `Ana: Message ${index}`);

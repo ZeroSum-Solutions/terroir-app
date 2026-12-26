@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
@@ -36,8 +36,7 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
   const above = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const newest = messages.at(-1);
-  // Working these out is slow, and a letter that is typed below draws the whole chat again.
-  const times = useMemo(() => messages.map(({ at }) => dayAndTime(at)), [messages]);
+  const times = messages.map(({ at }) => dayAndTime(at));
   /** When the newest one that was ever here was written. */
   const last = useRef<string | undefined>(undefined);
   const drawn = useRef(false);
