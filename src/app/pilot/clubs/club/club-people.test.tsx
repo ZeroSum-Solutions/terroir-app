@@ -19,7 +19,7 @@ async function open(clubId: string) {
   return page;
 }
 /** The names on each list that shows, and what is said there. */
-const lists = () => Object.fromEntries([...document.querySelectorAll("section")].map((one) => [one.querySelector("h2")!.textContent, [...one.querySelectorAll("li bdi")].map((name) => name.textContent).join(" ")]));
+const lists = () => Object.fromEntries([...document.querySelectorAll("section")].filter((one) => !one.querySelector("form")).map((one) => [one.querySelector("h2")!.textContent, [...one.querySelectorAll("li bdi")].map((name) => name.textContent).join(" ")]));
 const said = (title: string) => section(title)?.querySelector('[role="status"]')?.textContent;
 const named = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 async function pressNamed(label: string) {
@@ -286,6 +286,20 @@ describe("what was open when something changed", () => {
     await comeBack();
     expect([document.querySelector('[role="group"]'), named("Change: Cy") !== null]).toEqual([null, true]);
   });
+
+  it("tells somebody that the role is gone who got it while the page was open", async () => {
+    const clubId = await here.server.start("public"), gone = "You don’t run this club any more, so you see only who is in it.";
+    await join(clubId, bo);
+    here.server.signedIn = bo;
+    const page = await open(clubId);
+    expect(page.textContent).not.toContain(gone);
+    await organiser(clubId, bo);
+    await comeBack();
+    expect(document.querySelector("form")).not.toBeNull();
+    await byAna(clubId, { kind: "set_role", role: "member" });
+    await comeBack();
+    expect(page.textContent).toContain(gone);
+  });
 });
 
 describe("when something goes wrong", () => {
@@ -430,6 +444,55 @@ describe("when something goes wrong", () => {
     expect([here.server.reads.filter((view) => view === "club").length, section("Asking to join")?.querySelector('[role="alert"]')?.textContent]).toEqual([2, "Only an organiser of this club can do that."]);
   });
 
+  const letIn = () => document.querySelector<HTMLButtonElement>('button[aria-label^="Let in"]'), isMore = (url: string) => url.includes("after=");
+  const isSearch = (url: string) => url.startsWith("/api/pilot/people?");
+  /** What was pressed first and has its answer late, and what is pressed after it. */
+  const slow = {
+    "a yes": [letIn, () => holdBack(isCommand, 1)],
+    "the list after a yes": [letIn, () => holdBack(isRead("people"))],
+    "a refusal": [letIn, () => { here.server.next = [refusal("SAFETY_SLOW_DOWN")]; return holdBack(isCommand, 1); }],
+    "more rows": [() => button("Show more people who ask"), () => holdBack(isMore, 1)],
+    "no more rows": [() => button("Show more people who ask"), () => { here.server.nextRead = [noAnswer()]; return holdBack(isMore, 1); }],
+    Find: [() => button("Find"), () => holdBack(isSearch, 1)],
+    "an invite": [() => named("Invite Cy"), () => holdBack(isCommand, 1)],
+  } as const;
+  const later = {
+    Find: [() => button("Find"), () => holdBack(isSearch, 1), /^1 person for /],
+    "Invite Cy": [() => named("Invite Cy"), () => holdBack(isCommand, 1), /^Invited\. /],
+    "Take the invite back": [() => named("Take the invite back: Bo"), () => holdBack(isCommand, 1), /^Invited$|^You took the invite back\./],
+    "Let in": [letIn, () => holdBack(isCommand, 1), /joined the club\./],
+    "Show more members": [() => button("Show more members"), () => holdBack(isMore, 1), /^Show more members$|^G/],
+  } as const;
+  /** A browser takes the focus from a button that is switched off. This one doesn't, but it has only one place for it. */
+  async function loseFocus() {
+    const away = document.body.appendChild(document.createElement("button"));
+    await act(async () => { away.focus(); away.blur(); away.remove(); });
+  }
+
+  it.each([
+    ...(["a yes", "the list after a yes", "a refusal", "more rows", "no more rows"] as const).flatMap((first) => (["Find", "Invite Cy", "Take the invite back"] as const).map((then) => [first, then] as const)),
+    ["a yes", "Show more members"], ["a refusal", "Show more members"], ["more rows", "Show more members"], ["no more rows", "Show more members"],
+    ["Find", "Let in"], ["an invite", "Let in"], ["an invite", "Take the invite back"],
+  ] as const)("calls nobody back when %s comes only after a press somewhere else: %s", async (first, then) => {
+    const clubId = await here.server.start("request");
+    await crowd(here.server, clubId, 104);
+    for (let n = 10; n < 62; n += 1) await here.server.run(ana, { kind: "admit_person", clubId, memberId: member(uuid(n)), from: "asked" });
+    await byAna(clubId, { kind: "admit_person", from: "none" });
+    await open(clubId);
+    await act(async () => { document.querySelector("input")!.value = "cy_test"; });
+    if (first === "an invite" || then === "Invite Cy") await press("Find");
+    const [one, holdOne] = slow[first], [other, holdOther, end] = later[then], comes = holdOne();
+    await pressOn(one());
+    const comesToo = holdOther(), from = one()?.closest("section") ?? section("Invite somebody")!, to = other()!.closest("section")!;
+    // No list goes while an answer to a press on it is on its way.
+    await pressOn(other());
+    await loseFocus();
+    await comes();
+    expect(from.contains(document.activeElement)).toBe(false);
+    await comesToo();
+    expect([to.contains(document.activeElement), focused()]).toEqual([true, expect.stringMatching(end)]);
+  });
+
   it("offers nothing about somebody again from a list that was asked for before their own command", async () => {
     const clubId = await here.server.start("request");
     await crowd(here.server, clubId, 3);
@@ -502,6 +565,20 @@ describe("when something goes wrong", () => {
     expect(alertText()).toBeNull();
   });
 
+  it("doesn't take a tap when a refused invite has moved the lists", async () => {
+    const tapAfter = stopClock(), clubId = await here.server.start("request");
+    await join(clubId, bo);
+    await open(clubId);
+    await act(async () => { document.querySelector("input")!.value = "cy_test"; button("Find").click(); });
+    await settle();
+    here.server.next = [refusal("SAFETY_SLOW_DOWN")];
+    const release = holdBack(isRead("club"));
+    await tapAfter(1000, button("Invite"));
+    await tapAfter(200, named("Let in: Bo")!);
+    await release();
+    expect(here.server.sent).toHaveLength(1);
+  });
+
   it("drops a refusal with a press on another list, but not what nobody knows yet", async () => {
     const clubId = await here.server.start("request");
     await crowd(here.server, clubId, 2);
@@ -536,6 +613,18 @@ describe("when something goes wrong", () => {
     expect(alertText()).toContain("many times");
     await press("Cancel");
     expect(alertText()).toBeNull();
+  });
+
+  it("says which list didn't come, and shows the others", async () => {
+    const clubId = await here.server.start("public");
+    await join(clubId, bo);
+    const real = fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => (url.includes("list=members") ? noAnswer() : real(url, init)));
+    await open(clubId);
+    expect([section("Who is in")?.querySelector('[role="alert"]') !== null, buttons()]).toEqual([true, ["Find", "Try again"]]);
+    vi.stubGlobal("fetch", real);
+    await press("Try again");
+    expect([lists(), focused()]).toEqual([{ "Who is in": "Ana Bo" }, "Who is in"]);
   });
 
   it("shows a problem beside the person it is about, and only there", async () => {
@@ -787,5 +876,12 @@ describe("answers and reads that come late, or not at all", () => {
     expect(focused()).toBe("Asking to join");
     await comeBack();
     expect([section("Asking to join"), page()]).toEqual([undefined, "Members"]);
+  });
+
+  it("offers nobody an invite to a closed club", async () => {
+    const clubId = await here.server.start("public");
+    await here.server.run(ana, { kind: "close_club", clubId });
+    await open(clubId);
+    expect([lists(), document.querySelector("form")]).toEqual([{ "Who is in": "Ana" }, null]);
   });
 });
