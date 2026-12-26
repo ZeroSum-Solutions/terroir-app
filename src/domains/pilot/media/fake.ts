@@ -2,7 +2,7 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 
 import {
   attachedPhotosSchema, deleteRequestSchema, MEDIA_HOURLY_ALLOWANCE, MEDIA_MAX_BYTES, MEDIA_MAX_PER_ITEM, MEDIA_PAGE_LIMIT, MEDIA_UNUSED_HOURS,
-  storedFileSchema, uploadRequestSchema,
+  mediaIdSchema, storedFileSchema, uploadRequestSchema,
   type AttachedPhotos, type DeleteReceipt, type MediaAnswer, type MediaItemKind, type MediaPort, type MediaRequest, type OwnPhotos,
   type ShownPhotos, type UploadReceipt, type UploadRequest,
 } from "./port";
@@ -45,7 +45,7 @@ export type FakeMediaOptions = {
 export type FakeMedia = {
   /** The port for one signed-in account, or for a visitor who has passed the age check. */
   as(accountId: string | null): MediaPort;
-  /** `attach_media`. The caller has locked the item and checked that this person may change it. */
+  /** `attach_media`. The caller has locked the item and checked that this person may change it. Throws when the item's id is no uuid. */
   attach(actorId: string, item: Item, wanted: AttachedPhotos): MediaAnswer<null>;
   /** `detach_media`, for an item that is being deleted. */
   detach(item: Item): void;
@@ -79,7 +79,7 @@ async function sha256(bytes: Uint8Array): Promise<string> {
 }
 
 export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
-  const now = options.now ?? Date.now;
+  const now = options.now ?? (() => Date.now()); // so a test may replace the clock later
   const photos = new Map<string, Photo>();
   const answers = new Map<string, Known>();
   let uses: Use[] = [];
@@ -275,6 +275,7 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
   }
 
   function attach(actorId: string, { kind, itemId }: Item, wanted: AttachedPhotos): MediaAnswer<null> {
+    mediaIdSchema.parse(itemId);
     if (wanted?.photos?.length > MEDIA_MAX_PER_ITEM) return refuse("MEDIA_ITEM_FULL");
     const parsed = attachedPhotosSchema.safeParse(wanted);
     // The schema trims a description, but the database refuses one that wasn't trimmed before.
@@ -291,7 +292,7 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
     });
     if (!allowed) return refuse("MEDIA_NOT_FOUND");
     const after = [...listed, ...before.filter(({ mediaId }) => !among(listed, mediaId) && !shown.includes(mediaId))];
-    // Photos that this person still can't see make room first, the last one before the others.
+    // Photos that this person didn't list and still can't see make room, the last one before the others. A listed one never does.
     for (let index = after.length - 1; index >= listed.length && after.length > MEDIA_MAX_PER_ITEM; index -= 1) {
       if (withheld(actorId, after[index].mediaId)) after.splice(index, 1);
     }

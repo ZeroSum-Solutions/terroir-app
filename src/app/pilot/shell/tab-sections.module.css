@@ -10,4 +10,4 @@
 @media (min-width: 1024px) {
   .sections { flex-direction: column; gap: 2px; padding: 0 0 0 34px; }
 }
-@media (forced-colors: active) { .sections a[aria-current="page"] { outline: 2px solid CanvasText; outline-offset: -3px; } }
+@media (forced-colors: active) { .sections a[aria-current="page"]:not(:focus-visible) { outline: 2px solid CanvasText; outline-offset: -3px; } }

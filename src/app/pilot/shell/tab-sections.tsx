@@ -8,7 +8,7 @@ export function TabSections({ tab, pathname }: { tab: ConsumerTab; pathname: str
   return (
     <nav aria-label={`Inside ${tab.label}`} className={styles.sections}>
       {tab.sections.map((section) => (
-        <Link key={section.label} href={section.href} onClick={guarded(section.href)} aria-current={isCurrent(section, pathname) ? "page" : undefined} className="focus-ring">
+        <Link key={section.href} href={section.href} onClick={guarded(section.href)} aria-current={isCurrent(section, pathname) ? "page" : undefined} className="focus-ring">
           {section.label}
         </Link>
       ))}
