@@ -1783,6 +1783,40 @@ export type Database = {
           },
         ]
       }
+      member_follows: {
+        Row: {
+          followed_id: string
+          follower_id: string
+          since: string
+          state: string
+        }
+        Insert: {
+          followed_id: string
+          follower_id: string
+          since?: string
+          state: string
+        }
+        Update: {
+          followed_id?: string
+          follower_id?: string
+          since?: string
+          state?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "member_follows_followed_id_fkey"
+            columns: ["followed_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "member_follows_follower_id_fkey"
+            columns: ["follower_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
       member_mutes: {
         Row: {
           created_at: string
@@ -6446,6 +6480,14 @@ export type Database = {
         Args: { p_fields: string[]; p_wine_id: string }
         Returns: undefined
       }
+      answer_follow: {
+        Args: {
+          p_accept: boolean
+          p_member_id: string
+          p_operation_key: string
+        }
+        Returns: Json
+      }
       apply_import_batch_chunk: {
         Args: { p_batch_id: string; p_limit?: number }
         Returns: {
@@ -6590,6 +6632,10 @@ export type Database = {
       find_or_create_wines_batch: {
         Args: { p_restaurant_id: string; p_wines: Json }
         Returns: string[]
+      }
+      follow_member: {
+        Args: { p_member_id: string; p_operation_key: string }
+        Returns: Json
       }
       generate_slug: { Args: { input: string }; Returns: string }
       identity_normalize_text: { Args: { raw: string }; Returns: string }
@@ -7130,6 +7176,10 @@ export type Database = {
       read_member_contact: { Args: { p_member_id: string }; Returns: Json }
       read_member_profile: { Args: { p_member_id: string }; Returns: Json }
       read_member_records: { Args: never; Returns: Json }
+      read_my_follows: {
+        Args: { p_after: string; p_view: string }
+        Returns: Json
+      }
       read_my_membership: { Args: never; Returns: Json }
       reclaim_stuck_invoice_extract_jobs: {
         Args: { p_stuck_after_seconds: number }
@@ -7211,6 +7261,10 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      remove_follower: {
+        Args: { p_member_id: string; p_operation_key: string }
+        Returns: Json
       }
       reorder_wine_list_items: {
         Args: { p_ordered_ids: string[] }
@@ -7311,6 +7365,10 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      unfollow_member: {
+        Args: { p_member_id: string; p_operation_key: string }
+        Returns: Json
       }
       wine_published_list_slugs: {
         Args: { p_restaurant_id: string; p_wine_id: string }
