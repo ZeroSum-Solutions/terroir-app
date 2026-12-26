@@ -1,7 +1,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { INBOX_PAGE } from "@/domains/pilot/inbox/port";
+import { INBOX_PAGE, INBOX_REFUSALS } from "@/domains/pilot/inbox/port";
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, click, mount } from "@/test/render";
 
@@ -133,6 +133,49 @@ describe("reading a chat", () => {
     expect(messages()).toEqual(said);
   });
 
+  it("tells the server what was seen, only once the newest message is on the screen", async () => {
+    const chatId = await talk();
+    const { messageId } = await say(chatId, "ana", "Hello");
+    await scroll(false);
+    route.query = `id=${chatId}`;
+    await mount(<ChatScreen />);
+    await scroll(false);
+    server.sent = [];
+    await say(chatId, "ana", "Are you there?");
+    await again();
+    expect(server.sent).toEqual([]);
+    await scroll(true);
+    const seen = server.sent.map(({ command }) => command);
+    expect(seen).toMatchObject([{ kind: "seen", chatId }]);
+    expect(seen[0]).not.toMatchObject({ messageId });
+    await again();
+    expect(server.sent).toHaveLength(1);
+  });
+
+  it.each([["got no answer", 2], ["was refused", 1]])("tells it again when that %s: %i in all", async (what, times) => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Hello");
+    server.next = [what === "was refused" ? Response.json({ code: "SAFETY_SLOW_DOWN", message: "x" }, { status: INBOX_REFUSALS.SAFETY_SLOW_DOWN.status }) : "lost"];
+    await open(chatId);
+    await again();
+    await again();
+    expect(server.sent).toHaveLength(times);
+  });
+
+  it("tells it also of somebody the reader has muted, who would notice, and never of a request", async () => {
+    const chatId = await talk();
+    const { messageId } = await say(chatId, "ana", "Hello");
+    await server.world.mute(server.bo, server.ana);
+    await open(chatId);
+    await say(chatId, "bo", "Hi");
+    await again();
+    expect(server.sent.map(({ command }) => command)).toEqual([{ kind: "seen", chatId, messageId }]);
+    await cleanup();
+    server.sent = [];
+    await open((await write(server.world, await server.world.join(), server.bo, "May I?")).chatId);
+    expect(server.sent).toEqual([]);
+  });
+
   it("follows the newest message while the reader is at the end", async () => {
     const chatId = await talk();
     await say(chatId, "ana", "Hello");
@@ -250,6 +293,28 @@ describe("reading a chat", () => {
     await again();
     expect([said(), toEnd.mock.calls.length]).toEqual(["Your message was sent", 0]);
     expect(buttons().join()).not.toContain("new message");
+  });
+
+  it("goes on at the newest message after a second try, and at the button when that fails too", async () => {
+    const chatId = await talk();
+    const { messageId } = await say(chatId, "ana", "Hello");
+    await open(chatId);
+    server.nextRead = [failure(), failure()];
+    await again();
+    button("Try again").focus();
+    await press("Try again");
+    expect(document.activeElement).toBe(button("Try again"));
+    await press("Try again");
+    expect(focused()).toBe(messageId);
+  });
+
+  it("tells the server nothing from a tab that is not shown", async () => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Hello");
+    vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    await open(chatId);
+    expect(messages()).toEqual(["Ana: Hello"]);
+    expect(server.sent).toEqual([]);
   });
 
   it("keeps the place of what is being read when the earlier messages come above it", async () => {
@@ -416,6 +481,17 @@ describe("who may read a chat", () => {
     await server.world.set(server.bo.accountId, { ageConfirmed: false });
     const page = await open(chatId);
     expect([...page.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual(["/pilot/people/me"]);
+  });
+
+  it("tells the server again what was seen when that got no answer", async () => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Hello");
+    server.next = ["lost"];
+    await open(chatId);
+    await again();
+    expect(server.sent.map(({ command }) => command.kind)).toEqual(["seen", "seen"]);
+    await again();
+    expect(server.sent).toHaveLength(2);
   });
 });
 

@@ -13,6 +13,8 @@ import { stops, Stopped } from "../stopped";
 import styles from "./chat.module.css";
 import { MessageList } from "./message-list";
 import { useChat } from "./use-chat";
+import { useGoingOn } from "./use-going-on";
+import { useSeen } from "./use-seen";
 
 const LIST = "/pilot/inbox";
 const STANDS: Record<Chat["state"], string | null> = {
@@ -36,24 +38,27 @@ export function ChatScreen() {
 function NoChat() {
   return (
     <div className="grid justify-items-start gap-md">
-      <p className="text-control">We can’t find that chat. You may have left it, or it isn’t there any more.</p>
+      <p data-heading tabIndex={-1} className="text-control focus-ring">We can’t find that chat. You may have left it, or it isn’t there any more.</p>
       <Link href={LIST} className={SECONDARY_LINK}>Open your inbox</Link>
     </div>
   );
 }
 
 function Open({ chatId, accountId, check }: { chatId: string; accountId: string; check: unknown }) {
+  const { around, retry, goOnAfter } = useGoingOn();
   const { held, gone, task, problem, again, older } = useChat(chatId, accountId, check);
+  const onEnd = useSeen(gone ? null : held, accountId);
+  const readAgain = () => void goOnAfter(again());
 
   if (problem && stops(problem)) return <Stopped refused={problem} />;
-  if (held === null && problem?.code === "INBOX_NOT_FOUND") return <NoChat />;
+  if (held === null && problem?.code === "INBOX_NOT_FOUND") return <div {...around} className={styles.chat}><NoChat /></div>;
   const failed = problem && (held === null || problem.task !== "older") ? (
     <div className="grid justify-items-start gap-sm">
       <p role="alert" className={`${inbox.problem} text-control`}>{problem.words}{held ? " What you see here may be old." : ""}</p>
-      <PressButton onClick={() => void again()}>Try again</PressButton>
+      <PressButton ref={retry} onClick={readAgain}>Try again</PressButton>
     </div>
   ) : null;
-  if (held === null) return <div className={styles.chat}>{failed ?? <p role="status" className="text-control text-ink-soft">Loading…</p>}</div>;
+  if (held === null) return <div {...around} className={styles.chat}>{failed ?? <p role="status" className="text-control text-ink-soft">Loading…</p>}</div>;
 
   const { chat } = held;
   const name = nameOf(chat.other);
@@ -66,12 +71,12 @@ function Open({ chatId, accountId, check }: { chatId: string; accountId: string;
     </>
   );
   return (
-    <div className={styles.chat}>
-      <h2 className={styles.name}>
+    <div {...around} className={styles.chat}>
+      <h2 data-heading tabIndex={-1} className={`${styles.name} focus-ring`}>
         {chat.other.state === "member"
           ? <Link href={`/pilot/people?id=${chat.other.memberId}`} prefetch={false} className={`${styles.person} focus-ring`}><bdi>{name}</bdi> <span className={styles.handle}>@{chat.other.handle}</span></Link> : name}
       </h2>
-      <MessageList held={held} name={name} gone={gone} isReadingOlder={task === "older"} older={older} olderProblem={problem?.task === "older" ? problem.words : null} foot={foot} />
+      <MessageList held={held} name={name} gone={gone} isReadingOlder={task === "older"} older={older} olderProblem={problem?.task === "older" ? problem.words : null} onEnd={onEnd} foot={foot} />
     </div>
   );
 }

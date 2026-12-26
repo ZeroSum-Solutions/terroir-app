@@ -17,6 +17,7 @@ export type MessageListProps = {
   /** The server doesn't show this chat any more. */ gone: boolean;
   isReadingOlder: boolean; /** Reads them, and answers with what puts them on the page. */ older: () => Promise<(() => void) | null>;
   /** Why they didn't come. */ olderProblem: string | null;
+  /** Whether the newest message is on the screen. */ onEnd: (isAtEnd: boolean) => void;
   /** What stands below them all. */ foot?: ReactNode;
 };
 
@@ -24,7 +25,7 @@ export type MessageListProps = {
  * The messages, oldest first. The page opens at the newest one and stays there while the reader is there. A reader further up
  * is never moved: a button says that something new came.
  */
-export function MessageList({ held, name, gone, isReadingOlder, older, olderProblem, foot }: MessageListProps) {
+export function MessageList({ held, name, gone, isReadingOlder, older, olderProblem, onEnd, foot }: MessageListProps) {
   const { chat, messages, next, seenByOther } = held;
   const thread = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLOListElement>(null);
@@ -54,10 +55,11 @@ export function MessageList({ held, name, gone, isReadingOlder, older, olderProb
       const isIn = entries.at(-1)?.isIntersecting === true;
       atEnd.current = isIn;
       if (isIn) setUnseen(null);
+      onEnd(isIn);
     });
     watch.observe(mark);
     return () => watch.disconnect();
-  }, []);
+  }, [onEnd]);
 
   useLayoutEffect(() => {
     const [before, isFirst] = [last.current, !drawn.current];
