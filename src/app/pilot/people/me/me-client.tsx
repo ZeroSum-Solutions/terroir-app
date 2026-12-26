@@ -43,10 +43,13 @@ export function MeClient() {
     }
   }
   useEffect(() => { if (found) done(WORDS[found.what].done, { takesFocus: true }); }, [found, done]);
+  const nothingOpen = () => { setSaving(false); setAsked(null); };
+  // Whoever is here has no profile, so what is open was not theirs, or went with it.
+  if (me?.state === "not_joined" && (saving || asked)) nothingOpen();
 
   if (state.kind === "visitor") return (
     <div className="grid gap-lg">
-      <SaidLine said={saving || asked ? ENDED : null} />
+      <SaidLine said={saving || asked ? ENDED : said} />
       <SignedOutCard page="/pilot/people/me">Sign in to see your profile.</SignedOutCard>
     </div>
   );
@@ -62,7 +65,8 @@ export function MeClient() {
 
   const { memberId } = me.profile;
   const profile = saved && saved.memberId === memberId && saved.profileVersion > me.profile.profileVersion ? saved : me.profile;
-  const shared = { accountId: me.accountId, cleared, onSomeoneElse: page.someoneElse, onRefresh: page.refresh };
+  const someoneElse = (message: string) => { nothingOpen(); page.someoneElse(message); };
+  const shared = { accountId: me.accountId, cleared, onSomeoneElse: someoneElse, onRefresh: page.refresh };
   function answered(what: Missing) {
     const upTo = latest.current!;
     setGiven((last) => ({ ...(last?.read === upTo ? last : null), read: upTo, ...(what === "age" ? { age: true } : { consent: true }) }));

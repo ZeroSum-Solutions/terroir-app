@@ -58,7 +58,7 @@ export function ProfileForm({ accountId, profile, ready, cleared, onSaved, onRef
     setSeen({ profile, ready });
     const { displayName, ...rest } = draft?.values ?? {};
     // The old name with a space behind it is not a change either, and phones add one.
-    const same = displayName === undefined || [seen.profile.displayName, profile.displayName].includes(displayName.trim());
+    const same = displayName === undefined || displayName.trim() === seen.profile.displayName;
     const left = changesIn(same ? rest : { ...rest, displayName }, profile);
     setDraft(draft && Object.keys(left).length > 0 ? { ...draft, values: left } : null);
     // The answer that the refusal asked for has been given.

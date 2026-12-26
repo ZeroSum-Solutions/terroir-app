@@ -525,16 +525,16 @@ describe("a missing answer", () => {
   });
 
   it("tells nobody else that an answer was stored, or that one is open", async () => {
-    for (const their of ["complete", "outdated"] as const) {
+    for (const their of ["complete", "outdated", "none"] as const) {
       const page = await open(() => server.world.outdate(server.account!, "age"));
       field(page, "country").value = "ES";
       field(page, "oldEnough").checked = true;
       Object.assign(server, { onSend: losesAnswers, onRead: offline });
       await send(page, "Confirm your age");
-      Object.assign(server, { onSend: passOn, onRead: passOn, account: await member(`bea_${their}`, "Bea Example") });
+      Object.assign(server, { onSend: passOn, onRead: passOn, account: their === "none" ? await server.world.addAccount() : await member(`bea_${their}`, "Bea Example") });
       if (their === "outdated") await server.world.outdate(server.account!, "age");
       await sessionChanged();
-      expect([visible(page).includes(`@bea_${their}`), said(page)]).toEqual([true, []]);
+      expect([visible(page).includes(their === "none" ? "Join with this account" : `@bea_${their}`), said(page)]).toEqual([true, []]);
       server.account = null;
       await sessionChanged();
       expect([visible(page).includes("You're signed out"), said(page)]).toEqual([true, []]);
@@ -738,6 +738,15 @@ describe("whose page it is", () => {
     server.account = null;
     await backToTab();
     expect(said(page)).toEqual([ENDED]);
+  });
+
+  it.each([["the profile", "Your profile"], ["a missing answer", "Confirm your age"]])("knows what became of a change that was refused for someone else, when nobody is signed in by then: %s", async (_, form) => {
+    const page = await open(async () => { if (form !== "Your profile") await server.world.outdate(server.account!, "age"); });
+    if (form === "Your profile") await click(level(page, "everyone"));
+    else { field(page, "country").value = "ES"; field(page, "oldEnough").checked = true; }
+    server.onSend = async () => { server.account = null; return refusal("ACCOUNT_CHANGED"); };
+    await send(page, form);
+    expect([visible(page).includes("You're signed out"), said(page)]).toEqual([true, ["What was last sent from this page was not saved, because the account on this device changed."]]);
   });
 
   it("asks a signed-out person to sign in and to come back here", async () => {
