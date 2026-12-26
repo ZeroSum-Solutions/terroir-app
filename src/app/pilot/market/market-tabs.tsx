@@ -4,9 +4,10 @@ import Link from "next/link";
 
 import { guarded } from "@/lib/pilot/guarded-link";
 
+import { ASKED } from "./enquiry-parts";
 import { MARKET } from "./market-parts";
 
-const TABS = { all: { href: MARKET, words: "All" }, mine: { href: `${MARKET}?show=mine`, words: "Your listings" } } as const;
+const TABS = { all: { href: MARKET, words: "All" }, mine: { href: `${MARKET}?show=mine`, words: "Your listings" }, asked: { href: ASKED, words: "Your questions" } } as const;
 
 /** The parts of Market, above each of them. `current` is null on a page that is none of them. */
 export function MarketTabs({ current }: { current: keyof typeof TABS | null }) {

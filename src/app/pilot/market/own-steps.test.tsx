@@ -86,7 +86,7 @@ describe("the steps of a seller at their own listing", () => {
   it("says that a step is done when the listing can't be read after it, and doesn't offer it twice", async () => {
     const { page, server } = await openListing();
     await press(page, "Take it down");
-    server.nextRead = ["lost"];
+    server.nextRead = ["lost", "lost"];
     await press(dialog(), "Take it down");
     expect(page.querySelector("[aria-labelledby=own]")!.textContent).toContain("Done.");
     expect(ownSteps(page)).toEqual([]);
@@ -234,7 +234,7 @@ describe("the steps of a seller at their own listing", () => {
     const { page, server } = await openListing({ prepare: agree });
     await press(page, "Show it again");
     server.next = ["saved but lost"];
-    server.nextRead = ["lost"];
+    server.nextRead = ["lost", "lost"];
     await press(dialog(), "Show it again");
     // On another device: another offer, and another yes.
     const rows = await server.world.reader(bea).read({ view: "enquiries", side: "buying" });
@@ -242,7 +242,7 @@ describe("the steps of a seller at their own listing", () => {
     const { offerId } = await run(server.world, bea, { kind: "make_offer", enquiryId, seenVersion: 1, price: { amountMinor: "14000", currency: "EUR" }, terms: "market-terms-test-1" });
     await run(server.world, sam, { kind: "accept_offer", offerId, terms: "market-terms-test-1" });
     await press(page, "Show it again");
-    server.nextRead = ["lost"];
+    server.nextRead = ["lost", "lost"];
     await press(dialog(), "Show it again");
     expect(server.sent[1]).toEqual(server.sent[0]);
     expect(page.textContent).toContain("Your first try was saved.");
@@ -330,10 +330,10 @@ describe("the steps of a seller at their own listing", () => {
     const { page, server } = await openListing({ prepare: agree });
     await press(page, "Show it again");
     server.next = ["saved but lost"];
-    server.nextRead = ["lost"];
+    server.nextRead = ["lost", "lost"];
     await press(dialog(), "Show it again");
     const { answer, come } = later<"lost">();
-    server.nextRead = [answer];
+    server.nextRead = [answer, answer];
     await press(page, "Show it again");
     await press(dialog(), "Show it again");
     await come("lost");
@@ -345,9 +345,9 @@ describe("the steps of a seller at their own listing", () => {
     const { page, server } = await openListing({ prepare: agree });
     await press(page, "The sale is done");
     server.next = ["saved but lost"];
-    server.nextRead = ["lost"];
+    server.nextRead = ["lost", "lost"];
     await press(dialog(), "The sale is done");
-    server.nextRead = ["lost"];
+    server.nextRead = ["lost", "lost"];
     await press(page, "Take it down");
     await press(dialog(), "Take it down");
     expect(ownWords(page)).toBe("You said that the sale is done.");

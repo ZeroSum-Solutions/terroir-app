@@ -14,6 +14,7 @@ describe("Market's page", () => {
     ["one wine", { wine: uuid(701) }, "Market", undefined, [`view=browse&wineId=${uuid(701)}`]],
     ["one seller", { seller: uuid(9) }, "Market", undefined, [`view=browse&sellerId=${uuid(9)}`]],
     ["one's own", { show: "mine" }, "Market", "Your listings", ["view=mine"]],
+    ["what one asked", { show: "asked" }, "Market", "Your questions", ["view=enquiries&side=buying"]],
     ["the form for a bottle", { bottle: uuid(5) }, "List a bottle", undefined, [`view=bottle&id=${uuid(5)}`]],
     ["everything, when it doesn't know what is asked", { show: "sold", wine: ["a", "b"] }, "Market", "All", ["view=browse"]],
   ] as const)("shows %s", async (_, asked, title, tab, reads) => {

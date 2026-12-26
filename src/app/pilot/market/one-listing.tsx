@@ -11,6 +11,7 @@ import { Loaded } from "./market-answers";
 import { AppLink, COLLECTION, MARKET, PersonName, WineHead } from "./market-parts";
 import { historyWords, priceWords, stateWords } from "./market-words";
 import { OwnListing } from "./own-listing";
+import { Questions } from "./questions";
 import { SignedInOnly } from "./signed-in-only";
 import { isAny, type Doubt } from "./use-market-command";
 import { useMarketRead } from "./use-market-read";
@@ -31,6 +32,8 @@ export function OneListing({ listingId }: { listingId: string | null }) {
 
 function Shown({ accountId, listingId, check }: { accountId: string; listingId: string; check: number }) {
   const found = useMarketRead({ view: "listing", id: listingId }, accountId, check), { read } = found;
+  // A step at the listing can close the offers on it, so the questions are read again too.
+  const [steps, setSteps] = useState(0);
   // Something can have been carried out on a listing that can't be opened any more. A seller finds it among their own in any case.
   const [acted, setActed] = useState<"selling" | "buying" | null>(null);
   const after = (side: "selling" | "buying", doubt?: Doubt) => {
@@ -44,7 +47,7 @@ function Shown({ accountId, listingId, check }: { accountId: string; listingId: 
       {(listing) => (
         <article className="grid gap-xl">
           <Bottle listing={listing} />
-          {listing.own ? <OwnListing accountId={accountId} listing={listing} own={listing.own} onDone={() => after("selling")} />
+          {listing.own ? <><OwnListing accountId={accountId} listing={listing} own={listing.own} onDone={() => { setSteps((count) => count + 1); return after("selling"); }} /><Questions accountId={accountId} listing={listing} check={check + steps} /></>
             : <Asking accountId={accountId} listing={listing} check={check} onDone={(doubt) => after("buying", doubt)} />}
           <Past listing={listing} />
           <section aria-labelledby="terms" className="grid justify-items-start gap-xs">

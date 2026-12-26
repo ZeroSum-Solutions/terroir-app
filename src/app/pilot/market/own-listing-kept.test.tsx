@@ -60,7 +60,7 @@ describe("what the form for a change keeps and says when something else happens"
     expect(left()).toBe("180.00 EUR\nMy first words\n\n180.00 EUR\nMy second words");
     await press(page, "Change it");
     await type(page, "note", "My first words");
-    server.nextRead = ["lost"];
+    server.nextRead = ["lost", "lost"];
     await press(page, "Save");
     expect(ownWords(page)).toBe("Saved. ");
     expect(left()).toBe("180.00 EUR\nMy second words");
@@ -157,7 +157,7 @@ describe("what the form for a change keeps and says when something else happens"
     await press(page, "Change it");
     await type(page, "amount", "200");
     server.next = ["saved but lost"];
-    server.nextRead = ["lost"];
+    server.nextRead = ["lost", "lost"];
     await press(page, "Save");
     await type(page, "note", "My new words");
     await back();
@@ -190,7 +190,7 @@ describe("what the form for a change keeps and says when something else happens"
     await press(page, "Change it");
     await type(page, "amount", "170");
     server.next = ["saved but lost"];
-    server.nextRead = ["lost"];
+    server.nextRead = ["lost", "lost"];
     await press(page, "Save");
     await type(page, "amount", "175");
     await press(page, "Save");
@@ -225,7 +225,7 @@ describe("what the form for a change keeps and says when something else happens"
     await press(page, "Change it");
     await type(page, "amount", "170");
     server.next = ["saved but lost", "lost"];
-    server.nextRead = ["lost"];
+    server.nextRead = ["lost", "lost"];
     await press(page, "Save");
     await type(page, "amount", "175");
     await press(page, "Save");
