@@ -98,7 +98,7 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
             {loose === 0 ? `No sealed bottle in ${place} is waiting for a slot.` : `${count(loose, "sealed bottle", "sealed bottles")} in ${place} ${loose === 1 ? "has" : "have"} no slot yet.`}
           </p>
         </section>
-        {doing === "change" ? <UnitForm cellar={cellar} opened={unit} onSaved={() => close(true, true)} onClose={close} />
+        {doing === "change" ? <UnitForm cellar={cellar} opened={value} onSaved={() => close(true, true)} onClose={close} reload={reload} />
           : doing === "delete" ? <DeleteUnit command={removal} unit={unit} done={gone} onDeleted={deleted} onClose={close} />
             : unit.photo ? <Photo photo={unit.photo} /> : null}
         <div className="grid gap-sm">
