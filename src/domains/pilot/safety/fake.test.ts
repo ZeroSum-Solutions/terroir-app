@@ -11,6 +11,7 @@ const DAY = 86_400_000;
 // Accounts 1 to 9, and the public member id of each.
 const [ana, bo, cy, mod, mod2] = [1, 2, 3, 4, 5].map(uuid);
 const member = (accountId: string) => uuid(100 + Number(accountId.slice(-3)));
+const following = (follower: string, followed: string) => `${member(follower)} ${member(followed)}`;
 const post: ReportedItem = { kind: "post", id: uuid(700) };
 
 let safety: FakeSafety, time: number, ids: number;
@@ -58,7 +59,7 @@ describe("blocks and mutes", () => {
     const note = { kind: "post" as const, id: uuid(701) };
     safety.put({ ...note, writer: member(ana), text: "For followers", audience: "followers" });
     const theirs = safety.put({ kind: "post", id: uuid(703), writer: member(bo), text: "Theirs" });
-    safety.follows.set(`${bo} ${ana}`, "accepted").set(`${ana} ${bo}`, "waiting");
+    safety.follows.set(following(bo, ana), "accepted").set(following(ana, bo), "waiting");
     expect(safety.sees(bo, note)).toBe(true);
     expect(await send(ana, person("block", bo))).toMatchObject({ outcome: "done" });
     expect([safety.sees(bo, post), safety.sees(bo, note), safety.sees(ana, theirs), safety.follows.size]).toEqual([false, false, false, 0]);
@@ -80,7 +81,7 @@ describe("blocks and mutes", () => {
   });
 
   it("closes nothing with a mute, and refuses oneself and an id nobody ever had", async () => {
-    safety.follows.set(`${bo} ${ana}`, "accepted");
+    safety.follows.set(following(bo, ana), "accepted");
     await send(bo, person("mute", ana));
     expect([safety.sees(bo, post), safety.follows.size]).toEqual([true, 1]);
     expect(await read(bo, { view: "relation", memberId: member(ana) })).toMatchObject({ blocked: false, muted: true });
@@ -137,10 +138,10 @@ describe("blocks and mutes", () => {
     const page = safety.put({ kind: "post", id: uuid(704), writer: member(ana), text: "From the page", asPage: true, team: [ana] });
     const forFollowers = safety.put({ ...page, id: uuid(707), audience: "followers" });
     const close = safety.put({ kind: "post", id: uuid(705), writer: member(ana), text: "For followers", audience: "followers" });
-    safety.follows.set(`${bo} ${ana}`, "waiting");
+    safety.follows.set(following(bo, ana), "waiting");
     expect([null, uuid(9), bo].map((viewer) => safety.sees(viewer, post))).toEqual([false, false, true]);
     expect(safety.sees(bo, close)).toBe(false);
-    safety.follows.set(`${bo} ${ana}`, "accepted");
+    safety.follows.set(following(bo, ana), "accepted");
     // A follow of the writer is no follow of the page.
     expect([safety.sees(bo, close), safety.sees(bo, forFollowers)]).toEqual([true, false]);
     safety.profiles.get(member(bo))!.ageConfirmed = false;
@@ -149,6 +150,26 @@ describe("blocks and mutes", () => {
     safety.profiles.get(member(ana))!.consentWithdrawn = true;
     // The page's post stays: closing it would tell who wrote it.
     expect([cy, mod].map((viewer) => [safety.sees(viewer, post), safety.sees(viewer, page)])).toEqual([[false, true], [false, true]]);
+  });
+
+  it("follows a profile and not the person, so a new one opens nothing of the old one, and a block ends both", async () => {
+    const old = safety.put({ kind: "post", id: uuid(708), writer: member(ana), text: "Before", audience: "followers" });
+    safety.profiles.get(member(ana))!.closed = true;
+    const { memberId } = safety.join({ accountId: ana, memberId: uuid(901), handle: "new_name", displayName: "New" });
+    const recent = safety.put({ kind: "post", id: uuid(709), writer: memberId, text: "After", audience: "followers" });
+    safety.follows.set(`${member(bo)} ${memberId}`, "accepted");
+    expect([old, recent].map((item) => safety.sees(bo, item))).toEqual([false, true]);
+    await send(ana, person("block", bo));
+    expect(safety.follows.size).toBe(0);
+  });
+
+  it("lets nobody but the writer into a chat, a map, a tasting note or an enquiry unless told who else", () => {
+    for (const kind of ["storage_unit", "message", "event_note", "listing_enquiry"] as const) {
+      const item = safety.put({ kind, id: uuid(750), writer: member(ana), text: "Private", audience: "everyone" });
+      expect([ana, bo, null].map((viewer) => safety.sees(viewer, item))).toEqual([true, false, false]);
+    }
+    const map = safety.put({ kind: "storage_unit", id: uuid(751), writer: member(ana), text: "Private", audience: "everyone", insiders: [bo] });
+    expect([ana, bo].map((viewer) => safety.sees(viewer, map))).toEqual([true, false]);
   });
 
   it("pages without losing or repeating a row while rows come and go", async () => {
