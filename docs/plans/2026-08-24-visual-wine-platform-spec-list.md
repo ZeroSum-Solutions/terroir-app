@@ -17,29 +17,30 @@ only when its evals AND the global gates are green.
 ## 1. Migration manifest (normative — satisfies VWP-FR-005)
 
 Migration numbers define deterministic replay order, not commit landing chronology. Numbers
-`0112`–`0126` remain preallocated to the Visual Wine Platform sequence; approved,
-order-independent migrations may use the reserved band and land earlier. The CI
-uniqueness/manifest check governs every migration numbered `0112` or higher. No migration in
-that governed range may be created except from this manifest; changes to the manifest land in
-THIS document first.
+`0112`–`0126` were allocated to the Visual Wine Platform sequence. None was built, and the
+[consumer build plan](2026-12-26-consumer-build.md) supersedes them: the rows stay so that the
+numbers are never reused, and `src/test/contracts/schema-numbers.test.ts` refuses a file with
+one of them. From `0198` on, numbers land in order without a gap, each row in the same pull
+request as its SQL. The CI uniqueness/manifest check governs every migration numbered `0112`
+or higher. No migration in that governed range may be created except from this manifest.
 
 | # | File | Contents | Depends on | Spec |
 |---|---|---|---|---|
-| 0112 | `wine_editions.sql` | `wine_editions` (vintage-grain, `0`=NV, `UNIQUE (canonical_wine_id, vintage)`, vintage CHECK, `lwin11` partial unique `WHERE lwin11 IS NOT NULL`), P2 §8 write posture, `wine_variants.edition_id` + client-write guard, server-side linking fn (provenance-recording) + LWIN11 corroboration gate (canonical + vintage agreement), backfill + quarantine queue | P2 (0097–0101); spike 11 verdict | SPEC-01 |
-| 0113 | `image_licenses.sql` | P4 as designed (was P4-0112) | — | SPEC-02 |
-| 0114 | `image_sources.sql` | P4 (was 0113) | 0113 | SPEC-02 |
-| 0115 | `wine_images.sql` | P4 core table — keyed `canonical_wine_id` + `(vintage, size_ml)` tuple, NO edition FK (was 0114) | 0113–0114 | SPEC-02 |
-| 0116 | `wine_images_storage.sql` | P4 (was 0115) | 0115 | SPEC-02 |
-| 0117 | `enrichment_source_attempts.sql` | P4 (was 0116) | 0114 | SPEC-02 |
-| 0118 | `wine_image_enrichment_jobs.sql` | P4 (was 0117) | 0115–0117 | SPEC-02 |
-| 0119 | `merge_canonical_wines_images.sql` | P4 (was 0118; down restores 0100's exact prior body) | 0115 | SPEC-02 |
-| 0120 | `resolve_wine_images_bulk.sql` | P4 (was 0119) | 0115 | SPEC-02 |
-| 0121 | `containers_slots.sql` | `containers` (types: rack_grid, fridge_shelves, case, wall, zone) + `slots`, `restaurant_id` + RLS across both, composite same-tenant FKs | — | SPEC-09 |
-| 0122 | `bottle_placements.sql` | `bottle_placements` (slot_id, inventory_item_id, active/removed lifecycle), `UNIQUE (slot_id)` over active rows, transactional `count(active) ≤ inventory_items.quantity` guard, place-from-lot operation (one row per bottle) | 0121 | SPEC-09 |
-| 0123 | `bins_to_containers.sql` | ONE-TIME move: each live bin → a `zone` container (code/zone/capacity carried; `zone` containers auto-generate unordered slots, capacity-bounded when set); each lot's binned quantity → N placements; `inventory_items.bin_id`/`bin_location` become read-legacy (writes revoked); `wine_lists.show_bin_codes` surface repointed at container codes | 0121–0122; bins e2e suite migrated in the same PR | SPEC-10 |
-| 0124 | `ratings_stores.sql` | `user_wine_reviews`, `external_rating_events` (one grain per event), `rating_aggregates` (two grains, lineage, no fan-out) | 0112 | SPEC-15 |
-| 0125 | `ratings_read_model.sql` | Read model (edition-first, labeled canonical fallback, tenant-local rollups) | 0124 | SPEC-15 |
-| 0126 | `legacy_ratings_migration.sql` | 0025 `wines.rating`/`rating_source`/`review_excerpt` → `external_rating_events`; readers repointed in the same PR | 0124–0125 | SPEC-24 |
+| 0112 | `wine_editions.sql` | **Superseded 2026-12-26, never built.** `wine_editions` (vintage-grain, `0`=NV, `UNIQUE (canonical_wine_id, vintage)`, vintage CHECK, `lwin11` partial unique `WHERE lwin11 IS NOT NULL`), P2 §8 write posture, `wine_variants.edition_id` + client-write guard, server-side linking fn (provenance-recording) + LWIN11 corroboration gate (canonical + vintage agreement), backfill + quarantine queue | P2 (0097–0101); spike 11 verdict | SPEC-01 |
+| 0113 | `image_licenses.sql` | **Superseded 2026-12-26, never built.** P4 as designed (was P4-0112) | — | SPEC-02 |
+| 0114 | `image_sources.sql` | **Superseded 2026-12-26, never built.** P4 (was 0113) | 0113 | SPEC-02 |
+| 0115 | `wine_images.sql` | **Superseded 2026-12-26, never built.** P4 core table — keyed `canonical_wine_id` + `(vintage, size_ml)` tuple, NO edition FK (was 0114) | 0113–0114 | SPEC-02 |
+| 0116 | `wine_images_storage.sql` | **Superseded 2026-12-26, never built.** P4 (was 0115) | 0115 | SPEC-02 |
+| 0117 | `enrichment_source_attempts.sql` | **Superseded 2026-12-26, never built.** P4 (was 0116) | 0114 | SPEC-02 |
+| 0118 | `wine_image_enrichment_jobs.sql` | **Superseded 2026-12-26, never built.** P4 (was 0117) | 0115–0117 | SPEC-02 |
+| 0119 | `merge_canonical_wines_images.sql` | **Superseded 2026-12-26, never built.** P4 (was 0118; down restores 0100's exact prior body) | 0115 | SPEC-02 |
+| 0120 | `resolve_wine_images_bulk.sql` | **Superseded 2026-12-26, never built.** P4 (was 0119) | 0115 | SPEC-02 |
+| 0121 | `containers_slots.sql` | **Superseded 2026-12-26, never built.** `containers` (types: rack_grid, fridge_shelves, case, wall, zone) + `slots`, `restaurant_id` + RLS across both, composite same-tenant FKs | — | SPEC-09 |
+| 0122 | `bottle_placements.sql` | **Superseded 2026-12-26, never built.** `bottle_placements` (slot_id, inventory_item_id, active/removed lifecycle), `UNIQUE (slot_id)` over active rows, transactional `count(active) ≤ inventory_items.quantity` guard, place-from-lot operation (one row per bottle) | 0121 | SPEC-09 |
+| 0123 | `bins_to_containers.sql` | **Superseded 2026-12-26, never built.** ONE-TIME move: each live bin → a `zone` container (code/zone/capacity carried; `zone` containers auto-generate unordered slots, capacity-bounded when set); each lot's binned quantity → N placements; `inventory_items.bin_id`/`bin_location` become read-legacy (writes revoked); `wine_lists.show_bin_codes` surface repointed at container codes | 0121–0122; bins e2e suite migrated in the same PR | SPEC-10 |
+| 0124 | `ratings_stores.sql` | **Superseded 2026-12-26, never built.** `user_wine_reviews`, `external_rating_events` (one grain per event), `rating_aggregates` (two grains, lineage, no fan-out) | 0112 | SPEC-15 |
+| 0125 | `ratings_read_model.sql` | **Superseded 2026-12-26, never built.** Read model (edition-first, labeled canonical fallback, tenant-local rollups) | 0124 | SPEC-15 |
+| 0126 | `legacy_ratings_migration.sql` | **Superseded 2026-12-26, never built.** 0025 `wines.rating`/`rating_source`/`review_excerpt` → `external_rating_events`; readers repointed in the same PR | 0124–0125 | SPEC-24 |
 | 0127 | `match_lwin_deterministic_tiebreak.sql` | `create or replace public.match_lwin(text, text, float)`: retain 0078 matching semantics and add `ORDER BY score DESC, lc.lwin_id ASC`; `match_lwin_batch` and `match_lwin_bulk` inherit the total ordering through their existing calls | 0078 | — |
 | 0128 | `apply_import_batch_chunk_sibling_lock.sql` | `create or replace public.apply_import_batch_chunk(uuid, integer)`: transaction-scoped advisory lock plus under-lock sibling-applied recheck; raise `P0004` on conflict | 0108 | — |
 | 0129 | `import_batches_digest_boundary.sql` | `not valid` CHECK requiring new `content_sha256` values to match a shape 0128 can normalise, plus a `before update` trigger freezing the column (`P0005`); closes the manufactured-malformed-digest bypass of 0128's barrier | 0128 | — |
@@ -110,14 +111,9 @@ The October 14 next-ten contract allocated 0163–0168. These rows were reconcil
 on October 15 after the manifest check exposed their missing entries. This records
 the source allocation; local rehearsal does not establish hosted activation.
 
-**Sequencing note (documented deviation from PRD phase lettering):** rows 0112–0126
-preserve the VWP DDL replay sequence. The order-independent function replacements at
-0127–0129 are allocated from the reserved band and may land before that sequence; on a
-clean rebuild they replay after it. Within the VWP sequence, substrate DDL (0121–0123)
-precedes ratings DDL (0124–0126) to honor the synthesis's audited
-"containers/slots/placements = 0121+" assignment. PRD Phases C and D describe feature
-delivery and may overlap; ratings feature work starts as soon as 0124–0125 land. Nothing
-in ratings blocks on the bins move (0123).
+**Sequencing note:** rows 0112–0126 are superseded and never replay. The order-independent
+function replacements at 0127–0129 were allocated from the reserved band and landed on their
+own.
 
 Every migration: paired down, snapshot update, generated types, RLS tests, drift check,
 plus the regression suite for whatever landed surface it touches (NFR-4 / risk R7).
