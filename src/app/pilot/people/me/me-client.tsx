@@ -104,7 +104,7 @@ export function MeClient() {
               onSomeoneElse={(message, unknown) => someoneElse(message, unknown || isOpen.current.saving)}
               onSend={() => { unsay(); setAsked({ memberId: me.profile.memberId, missing }); }} onRefused={() => setAsked(null)} onDone={() => answered(missing)} />
           ) : null}
-          <ProfileForm profile={profile} owes={{ age: !me.ageConfirmed, consent: me.consent !== "given" }} read={read!} {...shared}
+          <ProfileForm profile={profile} owes={{ age: !me.ageConfirmed, consent: me.consent !== "given" }} known={now ?? me} {...shared}
             onSomeoneElse={(message, unknown) => someoneElse(message, unknown || isOpen.current.asked !== null)}
             onOpen={setSaving} onSaved={(next) => { setSaved(next); unsay(); page.refresh(); }} />
         </div>

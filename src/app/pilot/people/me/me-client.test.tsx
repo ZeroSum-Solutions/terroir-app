@@ -744,6 +744,23 @@ describe("a missing answer", () => {
     expect([document.activeElement === line, line?.textContent, reds(page)]).toEqual([true, READY, ["Save my profile"]]);
   });
 
+  it.each([
+    ["nothing is left to save", () => elsewhere({ kind: "save_profile", expectedVersion: 1, displayName: "Ada of the Cellar", audience: "followers" })],
+    ["another question is open", () => server.world.outdate(server.account!, "age")],
+  ])("says no more of a refusal when its question is answered and %s", async (_, then) => {
+    const page = await open();
+    await type(page, "Ada of the Cellar");
+    await server.world.outdate(server.account!, "consent");
+    server.onRead = offline;
+    await send(page);
+    expect(said(page)).toEqual([PEOPLE_REFUSALS.PEOPLE_CONSENT_NEEDED.message]);
+    await elsewhere({ kind: "set_consent", consent });
+    await then();
+    server.onRead = passOn;
+    await backToTab();
+    expect([said(page), field(page, "displayName").value]).toEqual([[], "Ada of the Cellar"]);
+  });
+
   it("doesn't call changes unsaved while it doesn't know that, also after the answer", async () => {
     const page = await open();
     await type(page, "Ada of the Cellar");
@@ -766,8 +783,10 @@ describe("a missing answer", () => {
     await send(page);
     expect(alertOf(page)).toBe(PEOPLE_REFUSALS.PEOPLE_CONSENT_NEEDED.message);
     field(page, "agreed").checked = true;
+    server.onRead = offline;
     await send(page, "Read the new terms");
     expect(said(page)).toEqual(["You agreed to the member terms.", READY]);
+    server.onRead = passOn;
     await send(page);
     expect(await stored()).toMatchObject({ profile: { displayName: "Ada of the Cellar" } });
     expect(said(page)).toEqual(["Saved."]);
