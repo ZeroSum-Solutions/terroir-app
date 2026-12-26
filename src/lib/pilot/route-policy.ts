@@ -74,6 +74,24 @@ const CANDIDATE_API_METHODS = new Map<string, ReadonlySet<string>>([
   ["/api/pilot/setup/venue-settings", new Set(["GET", "POST"])],
   ["/api/pilot/team", new Set(["GET", "POST"])],
   ["/api/pilot/team/revoke", new Set(["POST"])],
+  // Consumer side, one route per lane: GET reads and POST takes every command. The proxy checks
+  // the origin of a POST and cannot tell who is signed in, so each handler decides who may read or write.
+  ["/api/pilot/age", new Set(["GET", "POST"])],
+  ["/api/pilot/bottles", new Set(["GET", "POST"])],
+  ["/api/pilot/clubs", new Set(["GET", "POST"])],
+  ["/api/pilot/feed", new Set(["GET", "POST"])],
+  ["/api/pilot/inbox", new Set(["GET", "POST"])],
+  ["/api/pilot/label", new Set(["GET", "POST"])],
+  ["/api/pilot/learn", new Set(["GET", "POST"])],
+  ["/api/pilot/market", new Set(["GET", "POST"])],
+  ["/api/pilot/media", new Set(["GET", "POST"])],
+  ["/api/pilot/people", new Set(["GET", "POST"])],
+  ["/api/pilot/producers", new Set(["GET", "POST"])],
+  ["/api/pilot/reviews", new Set(["GET", "POST"])],
+  ["/api/pilot/safety", new Set(["GET", "POST"])],
+  ["/api/pilot/storage", new Set(["GET", "POST"])],
+  ["/api/pilot/story", new Set(["GET", "POST"])],
+  ["/api/pilot/wines", new Set(["GET", "POST"])],
 ]);
 
 const REQUIRED_ASSETS = new Set([

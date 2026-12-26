@@ -10,13 +10,14 @@ import { serve } from "./observed-server.test-helper";
 
 /** Every pilot route handler, forced to fail where it opens its session, through a real HTTP server. */
 const SECRETS = ["guest@example.test", "sk-synthetic-token", "1234.56"];
-const fail = vi.hoisted(() => () => Promise.reject(Object.assign(new Error("guest@example.test sk-synthetic-token 1234.56"),
-  { name: "AuthRetryableFetchError", code: "sk-synthetic-token" })));
+const fail = vi.hoisted(() => vi.fn(() => Promise.reject(Object.assign(new Error("guest@example.test sk-synthetic-token 1234.56"),
+  { name: "AuthRetryableFetchError", code: "sk-synthetic-token" }))));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: fail, createVerifiedSessionClient: fail, createClientWithTransport: fail,
 }));
 /** The password reset steps use the Auth client that keeps no session. */
 vi.mock("@/lib/auth/stateless-client", () => ({ createStatelessAuthClient: () => {
+  fail().catch(() => {});
   throw Object.assign(new Error("guest@example.test sk-synthetic-token 1234.56"), { name: "AuthRetryableFetchError", code: "sk-synthetic-token" });
 } }));
 vi.mock("server-only", () => ({}));
@@ -75,12 +76,15 @@ describe("every pilot route", () => {
     expect(methods).not.toEqual([]);
     for (const key of methods) {
       sink.records.length = 0;
+      fail.mockClear();
       const method = key.split(" ")[0];
       const response = await fetch(`${server.origin}/api/pilot/${route.replace("[id]", ID)}${QUERY[key] ?? ""}`,
         { method, ...(method === "POST" ? { body: BODY[key] ?? SESSION } : {}) });
-      expect(response.status, key).toBe(503);
+      expect(response.status, `${key}: open the session before you check the query or the body`).toBe(503);
       expect(sink.records, key).toHaveLength(1);
-      expect(sink.records[0].errorName, `${key}: call noteFailure(error) in the catch that answers 503`).toBe("AuthRetryableFetchError");
+      // A consumer stub opens no session, so it has no error to note. A handler that opened one must note what it caught.
+      const stub = sink.records[0].errorCode === "NOT_READY" && fail.mock.calls.length === 0;
+      expect(sink.records[0].errorName, `${key}: call noteFailure(error) in the catch that answers 503`).toBe(stub ? "HandledFailureError" : "AuthRetryableFetchError");
       expect(sink.records[0]).toMatchObject({ reference: response.headers.get(REFERENCE_HEADER),
         route: `/api/pilot/${route}`, operation: method });
       const output = JSON.stringify(sink.records) + JSON.stringify([...response.headers]) + await response.text();
