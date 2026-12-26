@@ -383,12 +383,32 @@ everyone who can see the deliveries can call. It adds no table and changes no ri
 - **Known limit:** the role shown for a person is the one their grant holds now. When a person's role was changed in place, an
   older correction shows the newer role. The person recorded on the entry itself never changes.
 
+### Migration 0198 on a database in use
+
+0198 lets the server make an account for a person without a restaurant. It adds one closed table in a private schema and one
+function for the server. For announced accounts only, it changes the sign-up trigger and refuses every owner's command and every
+place in a restaurant. No stored row changes, and nothing calls the new function until the join page lands.
+
+- **Keep public sign-up off in Auth.** An account that Auth makes without the server is not announced, so it counts as a
+  restaurant account and gets a restaurant.
+- **The server announces first.** It calls `open_member_signup` with an id of its own, waits for the answer, and only then makes
+  the account with that id. The announcement must be committed first: Auth uses its own connection and can't see one that is
+  still open. Announced after the account exists, it is refused with `MEMBER_ACCOUNT_EXISTS`, and the restaurant is already made.
+- **A member account can't become a restaurant's.** Nobody has proved its email, so an owner who enters it is told that the
+  account can't be used. That person needs another account for the restaurant until email is confirmed for members. Nothing
+  checks an actor that an administrator links to a member account by hand: revoke its restaurant grants first.
+- **It can't be taken back once it was used.** The down file stops with `MEMBER_ACCOUNTS_DOWN_REQUIRES_NO_ROWS` while an account
+  is announced, also one that was never made. Go forward with a new migration. Before that check it takes its locks: it waits
+  for the first one only, and stops with `55P03`, having changed nothing, when a sign-up, an invite, an owner's command or any
+  page that reads memberships is running in that moment. Run it again, best at a quiet time.
+  A sign-up that waits for the file fails and is tried again.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196` and `0197`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197` and `0198`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.

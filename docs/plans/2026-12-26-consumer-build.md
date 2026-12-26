@@ -38,9 +38,9 @@ Run repo commands through `bash scripts/local/candidate-env.sh`, as `AGENTS.md` 
 
 **Migrations land one PR at a time, in number order.** `scripts/db/migrate.mjs` refuses a database whose history is not an exact prefix of the checkout. A lower number that lands late breaks every stack. So:
 
-- The numbers below are planned. A number becomes real when its manifest row lands, in the same PR as its SQL.
+- The table below gives each migration's planned number. The rest of this plan uses names. A migration takes the next free number when its PR opens, and its manifest row lands in that PR.
 - S has one landing thread and up to two drafting threads. Drafts stay on branches until their turn.
-- If the next migration is not ready, an independent one takes its number.
+- If the next migration is not ready, an independent one goes first. One that would pass the 500-line limit is split, and the parts keep their place in the order.
 - Batches are at most three, because `db:migrate` refuses more than three pending. A thread further behind rebuilds its own stack with `pnpm db:bootstrap --recreate`.
 - A change to a landed table is a new migration at the tail. So is any migration from a parked restaurant draft.
 - Never use 0112 to 0126. They are reserved for unbuilt tables in the old restaurant model.
@@ -51,26 +51,32 @@ Run repo commands through `bash scripts/local/candidate-env.sh`, as `AGENTS.md` 
 
 **Access rule for every new table.** Row security is on. `anon` and `authenticated` have no table rights. All access goes through functions with a fixed `search_path` and explicit grants. Writes take an operation key and replay safely. Signed-out reads use a few `public_*` functions that return named columns only. `anon` can't call them: the app server does, with its existing server-only client, after it has checked the age cookie. So nobody can skip the age screen by calling the database directly. That client bypasses row security, so these functions apply the audience rules themselves.
 
-**Later tables extend earlier rules.** `can_see`, `can_contact`, `can_read_media`, the check that moderators don't judge themselves, and the kinds a follow can point at know only the kinds that exist when they land. Each migration that adds a kind of content replaces them to add its own, in the same PR, with matrix rows. An unknown kind is refused.
+**Later tables extend earlier rules.** `can_see`, `can_contact`, `can_read_media`, the check that moderators don't judge themselves, and the kinds a follow can point at know only the kinds that exist when they land. Each migration that adds a kind of content replaces them to add its own, in the same PR, with matrix rows. An unknown kind is refused. The same holds for follows, suspensions and hidden items: the migration that adds one also replaces the earlier People and Safety functions that must know it. So `member_follows` makes a block end follows and requests and teaches `can_see` about followers. `member_moderation` makes `assert_can_act` and `join_terroir` refuse a suspended person, and `can_see` a hidden item.
 
-| Order | Number | Domain | Tables and functions | Who reads / who writes | Depends on |
+| Number | Name | Domain | Tables and functions | Who reads / who writes | Depends on |
 |---|---|---|---|---|---|
-| 1 | 0198 `member_profiles` | People | `member_profiles`, `age_confirmations`, `member_consents` (append-only, `data_region`); `join_terroir` creates the actor, personal tenant, personal grant (service and collection rights on) and profile; accounts marked as members get no restaurant from the sign-up trigger, and `pilot_setup_create_restaurant` refuses them | Profile: by its audience. Age and consent: self only. Writes: self | 0053, 0152, 0154, 0164, 0175, 0182 |
-| 2 | 0199 `member_safety` | Safety | `follows` (people; wines and pages are added later), `member_blocks`, `member_mutes`, `content_reports`, `moderation_actions`, `moderator_grants`, `write_allowances`, `surface_switches`; helpers `assert_can_act`, `can_see`, `can_contact` | Blocks: blocker only. Reports: reporter and moderators. Actions: moderators write, never on themselves or on a page or club they belong to | 0198 |
-| 3 | 0200 `member_media` | Media | `media_objects`, `media_uses`, private bucket `member-media`; `attach_media`, `can_read_media` | Owner, plus anyone who can see an item that uses it. Only the owner can attach a photo to anything | 0199 |
-| 4 | 0201 `wine_pages` | Wines | `wine_pages`, `wine_page_editions`, `wine_page_links`; `search_wine_pages` | Pages: everyone. Links: the owner of the linked wine. Writes: members propose, moderators merge | 0003, 0097, 0131, 0132, 0146, 0151, 0157, 0199 |
-| 5 | 0202 `storage_maps` | Storage | `storage_units`, `storage_slots`, `slot_placements` (current), `slot_events` (append-only); a trigger on `physical_bottles` empties the slot when a bottle moves, is opened, closed or retired | Owning personal tenant only, both ways | 0154, 0157, 0200 |
-| 6 | 0203 `personal_bottle_history` | Bottles | `bottle_claims` (append-only); `read_personal_bottle_history` | Bottle owner only | 0157, 0202 |
-| 7 | 0204 `wine_reviews` | Reviews | `wine_reviews`, `wine_review_versions`, `wine_statements` (source, licence, confidence) | By audience; totals: everyone. Reviews: self. Statements: moderators | 0199, 0201 |
-| 8 | 0205 `posts` | Feed | wine follows, `posts`, `post_items`, `notices`; internal `notify` | By audience and block. Writes: author. Notices: recipient | 0199 to 0201 |
-| 9 | 0206 `comments_reactions` | Feed | `comments`, `reactions` | Same as the post. Writes: members who can see it | 0205 |
-| 10 | 0207 `conversations` | Inbox | `conversations`, `conversation_members`, `messages` | Members of the conversation only | 0199 to 0201, 0205 |
-| 11 | 0208 `producer_pages` | Producers | `producer_pages`, `producer_members`, `producer_claims`; `posts.producer_page_id`, so an announcement is a post and feed, comments, reports, blocks and stories already cover it; own-wine reviews labelled; messages to a page | Pages: everyone. Members and claims: the team and moderators | 0199, 0201, 0204, 0205, 0207 |
-| 12 | 0209 `clubs` | Clubs | `clubs`, `club_members`, `club_invites`; the club room, whose members follow club membership | Public clubs: everyone. Private: members. Writes: organisers | 0205, 0207 |
-| 13 | 0210 `club_events` | Clubs | `club_events`, `event_rsvps`, `event_wines`, `event_notes` | By event audience. Attendee list and exact address: organisers and currently accepted, unblocked guests, checked on every read | 0204, 0209 |
-| 14 | 0211 `market_listings` | Market | `listings`, `listing_enquiries`, `listing_offers`, `listing_history_items` (a fixed copy the seller chose; hidden with the listing); a trigger on `physical_bottles` flags the listing when its bottle is opened, closed or retired, and offers check the bottle is still sealed | Listings: members. Enquiries and offers: the two sides | 0201, 0203, 0207, 0208 |
-| 15 | 0212 `lessons` | Learn | `lessons`, `lesson_versions`, `lesson_progress` | Lessons: everyone. Progress: self | 0199, 0201, 0208 |
-| 16 | 0213 `wine_watches` | Story | `wine_watches`, `watch_cursors`; `read_wine_story` joins statements, reviews, posts, events and lessons the reader may see | Story: by the audience of each entry. Watches: self | 0199, 0201, 0204, 0205, 0208, 0210, 0212 |
+| 0198 | `member_accounts` | People | `open_member_signup` marks an account before it is made; a marked account gets no restaurant from the sign-up trigger, `pilot_setup_create_restaurant` refuses it, and `pilot_team_set_access` answers TEAM_ACCOUNT_UNAVAILABLE for it | The app server marks. No API role reads the marks. Unmarked accounts behave as before | 0053, 0152, 0175, 0179 |
+| 0199 | `member_profiles` | People | `member_profiles`, `age_confirmations`, `member_consents` (append-only, `data_region`); `join_terroir` creates the actor, personal tenant, personal grant (service and collection rights on) and profile | Profile: by its audience. Age and consent: self only. Writes: self | 0152, 0154, `member_accounts` |
+| 0200 | `member_profile_commands` | People | Functions to save a profile, change consent, close a profile, find people and read one's own records | Self; finding: joined members | `member_profiles` |
+| 0201 | `member_safety` | Safety | `member_blocks`, `member_mutes`, `write_allowances`, `surface_switches`; helpers `assert_can_act`, `can_see`, `can_contact` | Blocks and mutes: read and written by whoever made them. Switches and limits: written by migrations and the local script only | `member_profile_commands` |
+| 0202 | `member_follows` | People | `member_follows` (people; wines and pages are added later); the People functions that must know who follows whom | The two people. Writes: self | `member_safety` |
+| 0203 | `member_reports` | Safety | `content_reports` | Reporter and moderators | `member_follows` |
+| 0204 | `member_moderation` | Safety | `moderation_actions`, `moderator_grants`, suspensions; `can_review` | Moderators write, never on themselves or on a page or club they belong to | `member_reports` |
+| 0205 | `member_media` | Media | `member_media`, `member_media_uses`, private bucket `member-media`; starting, storing and deleting a photo; `attach_media`, `item_photos` | Owner. Only the owner can add a photo to anything | `member_moderation` |
+| 0206 | `member_reads` | Media, Safety | `can_read_media`, one's own photos, and removing the files of deleted ones; one's own reports, notices and standing; the desk and one case | A photo: its owner, anyone who can see an item that uses it, and moderators for what was reported. One's own: self. Desk and case: moderators, never their own case | `member_moderation`, `member_media` |
+| 0207 | `wine_pages` | Wines | `wine_pages`, `wine_page_editions`, `wine_page_links`; `search_wine_pages` | Pages: everyone. Links: the owner of the linked wine. Writes: members propose, moderators merge | 0003, 0097, 0131, 0132, 0146, 0151, 0157, `member_moderation` |
+| 0208 | `storage_maps` | Storage | `storage_units`, `storage_slots`, `slot_placements` (current), `slot_events` (append-only); a trigger on `physical_bottles` empties the slot when a bottle moves, is opened, closed or retired | Owning personal tenant only, both ways | 0154, 0157, `member_media`, `member_reads` |
+| 0209 | `personal_bottle_history` | Bottles | `bottle_claims` (append-only); `read_personal_bottle_history` | Bottle owner only | 0157, `storage_maps` |
+| 0210 | `wine_reviews` | Reviews | `wine_reviews`, `wine_review_versions`, `wine_statements` (source, licence, confidence) | By audience; totals: everyone. Reviews: self. Statements: moderators | `member_safety`, `wine_pages` |
+| 0211 | `posts` | Feed | wine follows, `posts`, `post_items`, `notices`; internal `notify` | By audience and block. Writes: author. Notices: recipient | `member_safety`, `member_media`, `member_reads`, `wine_pages` |
+| 0212 | `comments_reactions` | Feed | `comments`, `reactions` | Same as the post. Writes: members who can see it | `posts` |
+| 0213 | `conversations` | Inbox | `conversations`, `conversation_members`, `messages` | Members of the conversation only | `member_safety`, `member_media`, `wine_pages`, `posts` |
+| 0214 | `producer_pages` | Producers | `producer_pages`, `producer_members`, `producer_claims`; `posts.producer_page_id`, so an announcement is a post and feed, comments, reports, blocks and stories already cover it; own-wine reviews labelled; messages to a page | Pages: everyone. Members and claims: the team and moderators | `member_safety`, `wine_pages`, `wine_reviews`, `posts`, `conversations` |
+| 0215 | `clubs` | Clubs | `clubs`, `club_members`, `club_invites`; the club room, whose members follow club membership | Public clubs: everyone. Private: members. Writes: organisers | `posts`, `conversations` |
+| 0216 | `club_events` | Clubs | `club_events`, `event_rsvps`, `event_wines`, `event_notes` | By event audience. Attendee list and exact address: organisers and currently accepted, unblocked guests, checked on every read | `wine_reviews`, `clubs` |
+| 0217 | `market_listings` | Market | `listings`, `listing_enquiries`, `listing_offers`, `listing_history_items` (a fixed copy the seller chose; hidden with the listing); a trigger on `physical_bottles` flags the listing when its bottle is opened, closed or retired, and offers check the bottle is still sealed | Listings: members. Enquiries and offers: the two sides | `wine_pages`, `personal_bottle_history`, `conversations`, `producer_pages` |
+| 0218 | `lessons` | Learn | `lessons`, `lesson_versions`, `lesson_progress` | Lessons: everyone. Progress: self | `member_safety`, `wine_pages`, `producer_pages` |
+| 0219 | `wine_watches` | Story | `wine_watches`, `watch_cursors`; `read_wine_story` joins statements, reviews, posts, events and lessons the reader may see | Story: by the audience of each entry. Watches: self | `member_safety`, `wine_pages`, `wine_reviews`, `posts`, `producer_pages`, `club_events`, `lessons` |
 
 **Switches.** Every surface that accepts public content (posts, comments, reviews, chat, producer posts, clubs, events, listings, lessons) starts switched off in `surface_switches`, and its write functions refuse while it is off. A surface is switched on only when its content can be reported, a block works on it, a moderator can hide it, and tests prove direct calls are refused.
 
@@ -88,21 +94,21 @@ Today a collector's wine gets its own private random identity. So restaurant and
 |---|---|---|---|---|---|
 | P | Platform | `src/proxy.ts`, `src/lib/pilot/`, `src/lib/security/`, `src/lib/supabase/`, `src/lib/api-route-inventory/`, `src/lib/observability/`, `src/app/api/pilot/workspaces/`, `src/domains/personas/`, `src/app/pilot/{layout.tsx,page.tsx,pilot-client.tsx,workspace-navigation.tsx,shell,home,start,age}`, `src/app/api/pilot/age/`, `src/test/contracts/` except S's files, `src/test/fixtures/`, API ledgers in `docs/`, `docs/agent/`, `AGENTS.md`, `NOTICE.md`, `package.json`, the lockfile, `next.config.ts`, `playwright.config.ts`, shared helpers in `e2e/`, CI, `scripts/` except S's files | none | yes | Wave 0 |
 | S | Schema | `supabase/`, `scripts/db/`, `scripts/{check-migration-manifest,check-down-migrations,build-schema-snapshot}*`, the manifest file (`docs/plans/2026-08-24-visual-wine-platform-spec-list.md`), `src/types/database.ts`, `docs/runbooks/`, `src/test/contracts/*-migration.test.ts`, `src/test/contracts/schema-*.test.ts` | writes all | yes | Wave 0 |
-| L1 | People | set `people`; `src/app/login/`, `src/lib/auth/` | 0198 | yes | Wave 0 |
-| L2 | Safety | set `safety` | 0199 | yes | Wave 0 |
-| L3 | Media | set `media` | 0200 | yes | Wave 0 |
-| L4 | Wines | set `wines` | 0201 | no | Wave 1 |
-| L5 | Storage | set `storage` | 0202 | yes (stock) | Wave 1 |
-| L6 | Bottles | set `bottles`; set `collection`; `src/adapters/pilot/collection-*` | 0203 | yes (stock) | Wave 1 |
-| L7 | Label scan | set `label` | 0201 | no | Wave 1 |
-| L8 | Reviews | set `reviews` | 0204 | no | Wave 1 |
-| L9 | Feed | set `feed` | 0205, 0206 | yes (audience) | Wave 1 |
-| L10 | Inbox | set `inbox` | 0207 | yes (private messages) | Wave 1 |
-| L11 | Producers | set `producers` | 0208 | yes (acting for a page) | Wave 1 |
-| L12 | Clubs | set `clubs` | 0209, 0210 | yes (membership) | Wave 1 |
-| L13 | Market | set `market` | 0211 | yes | Wave 1 |
-| L14 | Learn | set `learn` | 0212 | no | Wave 1 |
-| L15 | Story | set `story` | 0213 | no | Wave 1 |
+| L1 | People | set `people`; `src/app/login/`, `src/lib/auth/` | `member_accounts`, `member_profiles`, `member_profile_commands`, `member_follows` | yes | Wave 0 |
+| L2 | Safety | set `safety` | `member_safety`, `member_reports`, `member_moderation`, `member_reads` | yes | Wave 0 |
+| L3 | Media | set `media` | `member_media`, `member_reads` | yes | Wave 0 |
+| L4 | Wines | set `wines` | `wine_pages` | no | Wave 1 |
+| L5 | Storage | set `storage` | `storage_maps` | yes (stock) | Wave 1 |
+| L6 | Bottles | set `bottles`; set `collection`; `src/adapters/pilot/collection-*` | `personal_bottle_history` | yes (stock) | Wave 1 |
+| L7 | Label scan | set `label` | `wine_pages` | no | Wave 1 |
+| L8 | Reviews | set `reviews` | `wine_reviews` | no | Wave 1 |
+| L9 | Feed | set `feed` | `posts`, `comments_reactions` | yes (audience) | Wave 1 |
+| L10 | Inbox | set `inbox` | `conversations` | yes (private messages) | Wave 1 |
+| L11 | Producers | set `producers` | `producer_pages` | yes (acting for a page) | Wave 1 |
+| L12 | Clubs | set `clubs` | `clubs`, `club_events` | yes (membership) | Wave 1 |
+| L13 | Market | set `market` | `market_listings` | yes | Wave 1 |
+| L14 | Learn | set `learn` | `lessons` | no | Wave 1 |
+| L15 | Story | set `story` | `wine_watches` | no | Wave 1 |
 
 No lane owns `src/domains/custody/`, `src/domains/wine-knowledge/` or the restaurant screens, including `src/app/pilot/discovery/` and its API. They are frozen.
 
@@ -190,7 +196,7 @@ No lane owns `src/domains/custody/`, `src/domains/wine-knowledge/` or the restau
 ### L6. Bottles
 
 - **What a person can do:** see where a bottle has been, record opening and finishing it, add what they know of its past, and export it.
-- **Data and access rules:** owner only. The current history read needs a venue, so personal bottles need their own. Adding a bottle writes a receipt but no stock event, so history starts from the receipt. The open and pour commands already accept a personal owner, if the personal grant allows service; 0198 sets that. Claims about the past ("bought at auction, 2019") are append-only, with source and confidence, and look different from recorded events.
+- **Data and access rules:** owner only. The current history read needs a venue, so personal bottles need their own. Adding a bottle writes a receipt but no stock event, so history starts from the receipt. The open and pour commands already accept a personal owner, if the personal grant allows service; `join_terroir` sets that. Claims about the past ("bought at auction, 2019") are append-only, with source and confidence, and look different from recorded events.
 - **Screens and routes:** `/pilot/bottles?id=`, existing `/pilot/collection`; `/api/pilot/bottles`.
 - **Edge cases:** equal times; undone events; no slot; a corrected claim; a large collection.
 - **Acceptance checks:** order is stable to the microsecond; another account gets 404; existing collection tests pass unchanged.
@@ -295,9 +301,9 @@ Each lane has at most one open pull request. At most three protected pull reques
 
 | Wave | Runs at once | Builder threads | Done when |
 |---|---|---|---|
-| 0 | P slices 1 to 8; S slices 1 and 2, then 0198 to 0200; L1, L2 and L3 ports | 5 | Stubs are on `main`; the three ports are merged; a thread's machine can build a database and run the CI checks |
-| 1 | Every lane builds its port, rules, fake and screens. S lands 0201 to 0206. L1 to L6 and L9 connect real data as tables land | 17 | Join, block and report work live; the block matrix is green; the wine page and one rack work live |
-| 2 | S lands 0207 to 0213. L8 and L10 to L15 connect real data | up to 17 | Chat, producers, clubs, market, story and lessons pass the block matrix |
+| 0 | P slices 1 to 8; S slices 1 and 2, then the nine migrations from `member_accounts` to `member_reads`; L1, L2 and L3 ports | 5 | Stubs are on `main`; the three ports are merged; a thread's machine can build a database and run the CI checks |
+| 1 | Every lane builds its port, rules, fake and screens. S lands `wine_pages` to `comments_reactions`. L1 to L6 and L9 connect real data as tables land | 17 | Join, block and report work live; the block matrix is green; the wine page and one rack work live |
+| 2 | S lands `conversations` to `wine_watches`. L8 and L10 to L15 connect real data | up to 17 | Chat, producers, clubs, market, story and lessons pass the block matrix |
 | 3 | Fitted rack, slot suggestions, 3D viewer, consumer home, invented data, accessibility and full journeys | 6 to 8 | The definition of done passes on a fresh clone |
 
 Any lane may build in Wave 1, but no write adapter for shared content merges until L2's adapter is on `main`. The database enforces this too: content commands call the safety helpers.
@@ -346,7 +352,7 @@ Any lane may build in Wave 1, but no write adapter for shared content merges unt
 | A new table skips blocking | The matrix test fails on any content kind it does not know |
 | Personal data in a public repo | Invented data only |
 | Restaurant work breaks | Restaurant paths are frozen; affected tests run on every PR, all tests at each wave's end |
-| The sign-up change breaks restaurants | Unmarked accounts behave exactly as today; S tests both kinds before 0198 lands |
+| The sign-up change breaks restaurants | Unmarked accounts behave exactly as today; S tests both kinds before `member_accounts` lands |
 
 **Cut in this order:** 3D capture viewer; slot suggestions; fitted rack model; Learn; offers (keep enquiries); blind tastings; group chat rooms; barcode reading. **Never cut:** People, Safety, Media checks, the wine page link, or the restaurant tests.
 
