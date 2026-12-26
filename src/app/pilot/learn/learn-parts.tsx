@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 
 import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import type { LessonAuthor } from "@/domains/pilot/learn/port";
@@ -41,6 +41,17 @@ export function useGoOn<T extends HTMLElement>(goOn: { row: number } | null) {
   return list;
 }
 
+/** Lines that got the focus while the `Own` around them could not have it. */
+const waiting = new WeakMap<Element, { line: HTMLElement; far: boolean }>();
+/** The person who pressed goes on at the line that says what came of it, unless they have moved on. `far`: it can be out of sight on a small screen. */
+export function goOnHere(line: HTMLElement | null, { far = false } = {}) {
+  if (line === null || !focusIsFree(line)) return;
+  const closed = line.closest("[inert]");
+  if (closed) { waiting.set(closed, { line, far }); return; }
+  line.focus({ preventScroll: true });
+  if (far) line.scrollIntoView?.({ block: "center" });
+}
+
 /** Back to this page after signing in. A plain link, because /login is a document-only entrance. */
 export function SignIn({ className = SECONDARY_LINK }: { className?: string }) {
   return <a href={`/login?next=${encodeURIComponent(location.pathname + location.search)}`} className={className}>Sign in</a>;
@@ -49,26 +60,57 @@ export function SignIn({ className = SECONDARY_LINK }: { className?: string }) {
 /** Where a person can put right what stopped them. */
 const WAY_ON: Partial<Record<LearnProblem["code"], { href: string; words: string }>> = {
   PEOPLE_AGE_NEEDED: { href: "/pilot/people/me", words: "Confirm your age" },
+  PEOPLE_CONSENT_NEEDED: { href: "/pilot/people/me", words: "See the member terms" },
+  PEOPLE_NOT_JOINED: { href: "/pilot/people/join", words: "Join" },
   LEARN_NOT_FOUND: { href: LESSONS, words: "See all lessons" },
 };
 
-/** Why nothing came, with the way on. Someone who pressed for it goes on at its words, which may be out of sight on a small screen. */
-export function LearnProblemCard({ problem, onRetry }: { problem: LearnProblem & { pressed: boolean }; onRetry: () => void }) {
+/**
+ * Why nothing came or was saved, with the way on. Someone who pressed for it goes on at its words. `onRetry` is for a read. Without
+ * it, the button that was pressed is still there to press again.
+ */
+export function LearnProblemCard({ problem, onRetry }: { problem: LearnProblem & { pressed: boolean }; onRetry?: () => void }) {
   const words = useRef<HTMLParagraphElement>(null);
-  useEffect(() => {
-    if (!problem.pressed || words.current === null || !focusIsFree(words.current)) return;
-    words.current.focus({ preventScroll: true });
-    words.current.scrollIntoView?.({ block: "center" });
-  }, [problem]);
+  useEffect(() => { if (problem.pressed) goOnHere(words.current, { far: true }); }, [problem]);
   if (problem.code === "not_ready") return <p ref={words} tabIndex={-1} data-problem="" className="text-control text-ink-soft outline-none">{problem.words}</p>;
   const way = WAY_ON[problem.code];
+  const look = problem.pressed && !onRetry ? SECONDARY_LINK : PRIMARY_LINK;
   return (
     <div className="grid justify-items-start gap-md">
       <p ref={words} tabIndex={-1} data-problem="" role="alert" className={`${styles.problem} text-control outline-none`}>{problem.words}</p>
-      {way ? <Link href={way.href} onClick={guarded(way.href)} className={PRIMARY_LINK}>{way.words}</Link>
-        : problem.code === "SETUP_AUTH_REQUIRED" ? <SignIn className={PRIMARY_LINK} />
-          : problem.code !== "SETUP_ACTOR_DISABLED" ? <PressButton onClick={onRetry}>Try again</PressButton> : null}
+      {way ? <Link href={way.href} onClick={guarded(way.href)} className={look}>{way.words}</Link>
+        : problem.code === "SETUP_AUTH_REQUIRED" ? <SignIn className={look} />
+          : onRetry && problem.code !== "SETUP_ACTOR_DISABLED" ? <PressButton onClick={onRetry}>Try again</PressButton> : null}
     </div>
+  );
+}
+
+/**
+ * What is one reader's own. Nobody can read or use it while the server is asked again who is here. It keeps its place for that
+ * moment, and leaves no hole once the asking `failed`. Then the focus goes to a line that waits for it, or back to where it was,
+ * unless the person has moved it since.
+ */
+export function Own({ shown, failed, children }: { shown: boolean; failed: boolean; children: ReactNode }) {
+  const part = useRef<HTMLDivElement>(null);
+  const before = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const remember = () => {
+      const { activeElement } = document;
+      if (activeElement instanceof HTMLElement && part.current?.contains(activeElement)) before.current = activeElement;
+    };
+    window.addEventListener("terroir:session-changed", remember);
+    return () => window.removeEventListener("terroir:session-changed", remember);
+  }, []);
+  useLayoutEffect(() => {
+    if (!shown || part.current === null) return;
+    const next = waiting.get(part.current), place = before.current;
+    waiting.delete(part.current);
+    before.current = null;
+    if (next?.line.isConnected) goOnHere(next.line, next);
+    else if (place?.isConnected && focusIsFree(place)) place.focus({ preventScroll: true });
+  }, [shown]);
+  return (
+    <div ref={part} className={`empty:hidden ${shown ? "" : "invisible"}`} inert={!shown} hidden={!shown && failed}>{children}</div>
   );
 }
 

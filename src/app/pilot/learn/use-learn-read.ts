@@ -126,11 +126,20 @@ export function useLearnRead<Q extends LearnQuery>(query: Q, { panel = false } =
     return () => { left = true; reading.current?.abort(); reading.current = null; };
   }, [read]);
 
+  /** Puts in what the server has just saved, for the person this was read for. A read on its way may not know it yet, so that one starts again. */
+  const amend = useCallback((change: (body: LearnRead<Q["view"]>) => LearnRead<Q["view"]>) => {
+    const old = latest.current;
+    if (old?.subject !== subject) return;
+    latest.current = { ...old, body: change(old.body) };
+    setShown(latest.current);
+    if (reading.current) void again("all");
+  }, [subject, again]);
+
   const now = shown?.subject === subject ? shown : null;
   const problem = trouble?.subject === subject ? trouble : null;
   useRetryOnReconnect(problem?.code === "unknown", () => void again(problem?.task ?? "all"));
   return {
     /** Null until the first answer, and after a refusal. */ body: now?.body ?? null, accountId: now?.accountId ?? null,
-    confirmed: now?.check === check, more: Boolean(pagedOf(now?.body)?.next), task, problem, ask, goOn,
+    confirmed: now?.check === check, more: Boolean(pagedOf(now?.body)?.next), task, problem, ask, goOn, amend,
   };
 }

@@ -7,14 +7,14 @@ import { ArrowLeft } from "lucide-react";
 import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import { LEARN_REFUSALS, type LearnRead } from "@/domains/pilot/learn/port";
 import { guarded } from "@/lib/pilot/guarded-link";
-import { recheckAccount } from "@/lib/pilot/page-account";
 
 import { ReportButton } from "../../safety/report-button";
 import { CARD, useSessionRevision } from "../../setup/setup-api";
-import { ByLine, LearnProblemCard, LESSONS, useGoOn } from "../learn-parts";
+import { ByLine, LearnProblemCard, LESSONS, Own, useGoOn } from "../learn-parts";
 import { AUTHOR_NOTE, dayOf, siteOf, wineLine } from "../learn-words";
 import styles from "../learn.module.css";
 import { useLearnRead } from "../use-learn-read";
+import { ChangedSince, LessonProgress } from "./lesson-progress";
 
 const NO_SUCH = { ok: false, code: "LEARN_NOT_FOUND", words: LEARN_REFUSALS.LEARN_NOT_FOUND.message, pressed: false } as const;
 
@@ -24,7 +24,7 @@ export function LessonReader({ id }: { id: string | null }) {
   return (
     <div className="grid gap-lg">
       <Link href={LESSONS} onClick={guarded(LESSONS)} className={`${SECONDARY_LINK} justify-self-start`}><ArrowLeft size={18} aria-hidden="true" />All lessons</Link>
-      {id === null ? <><Title>Lesson</Title><LearnProblemCard problem={NO_SUCH} onRetry={recheckAccount} /></> : <Lesson key={`${id} ${changes}`} id={id} />}
+      {id === null ? <><Title>Lesson</Title><LearnProblemCard problem={NO_SUCH} /></> : <Lesson key={`${id} ${changes}`} id={id} />}
     </div>
   );
 }
@@ -33,15 +33,17 @@ export function LessonReader({ id }: { id: string | null }) {
 const Title = ({ children }: { children: string }) => <div className={styles.lesson}><h1 dir="auto" className={`font-serif ${styles.title}`}>{children}</h1></div>;
 
 function Lesson({ id }: { id: string }) {
-  const { body, accountId, problem, ask, goOn } = useLearnRead({ view: "lesson", id });
+  const { body, accountId, confirmed, problem, ask, goOn, amend } = useLearnRead({ view: "lesson", id });
   const top = useGoOn<HTMLElement>(goOn);
   const failed = problem ? <LearnProblemCard problem={problem} onRetry={() => ask("all")} /> : null;
   if (body === null) return <><Title>Lesson</Title>{failed ?? <p role="status" className="text-control text-ink-soft">Loading the lesson…</p>}</>;
   return (
     <>
       {failed}
+      <Own shown={confirmed} failed={problem !== null}><ChangedSince lesson={body} /></Own>
       <Words lesson={body} top={top} />
       <div><ReportButton item={{ kind: "lesson", id }} accountId={accountId} /></div>
+      <Own shown={confirmed} failed={problem !== null}><LessonProgress lesson={body} accountId={accountId} onSaved={(finished) => amend((lesson) => ({ ...lesson, mine: lesson.mine && { ...lesson.mine, finished } }))} /></Own>
     </>
   );
 }

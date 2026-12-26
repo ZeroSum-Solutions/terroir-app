@@ -2,7 +2,7 @@ import { act } from "react";
 import { vi } from "vitest";
 
 import { FakeLearn } from "@/domains/pilot/learn/fake";
-import { LEARN_REFUSALS, LESSON_HOURLY_ALLOWANCE, type LearnAnswer, type LearnCommand, type LearnQuery, type LessonContent, type WriteAs } from "@/domains/pilot/learn/port";
+import { LEARN_REFUSALS, learnRequestSchema, LESSON_HOURLY_ALLOWANCE, type LearnAnswer, type LearnCommand, type LearnQuery, type LearnRequest, type LessonContent, type WriteAs } from "@/domains/pilot/learn/port";
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 
 export const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -19,7 +19,8 @@ const answered = (answer: LearnAnswer<unknown>, body: (value: unknown) => unknow
 
 /**
  * The Learn route, answered by the in-memory port for the person who is signed in; null is a visitor. `nextRead` answers one
- * read another way.
+ * read another way. `sent` holds every command that arrived. With `loseNext` the next command is carried out and its answer is lost,
+ * and `hold` keeps answers back until it is done.
  */
 export function pretendLearn(signedIn: string | null = null) {
   let ids = 9000, time = Date.parse("2026-12-26T12:00:00Z");
@@ -29,10 +30,18 @@ export function pretendLearn(signedIn: string | null = null) {
   }
   learn.producers.set(estate, { name: "Example Estate", accepted: true, hidden: false, teamId: uuid(80), team: { [pat]: "manager" } });
   learn.wines.set(wine, { producer: "Example Estate", name: "Slope", style: "red", editions: { [v2019]: 2019 }, hidden: false, mergedInto: null });
-  const server = { learn, signedIn, reads: [] as string[], nextRead: [] as (Response | "lost" | Promise<Response | null>)[] };
-  vi.stubGlobal("fetch", vi.fn(async (address: string) => {
+  const server = { learn, signedIn, reads: [] as string[], sent: [] as LearnRequest[], nextRead: [] as (Response | "lost" | Promise<Response | null>)[], loseNext: false, hold: Promise.resolve() };
+  vi.stubGlobal("fetch", vi.fn(async (address: string, init: RequestInit = {}) => {
     const url = new URL(address, "http://test");
     if (url.pathname !== "/api/pilot/learn") throw new Error(`Not a Learn request: ${address}`);
+    if (init.method === "POST") {
+      const request = learnRequestSchema.parse(JSON.parse(String(init.body)));
+      server.sent = [...server.sent, request];
+      const answer = await learn.as(server.signedIn).run(request);
+      await server.hold;
+      if (server.loseNext) { server.loseNext = false; throw new TypeError("Failed to fetch"); }
+      return answered(answer);
+    }
     server.reads = [...server.reads, url.search];
     const query = Object.fromEntries(url.searchParams) as LearnQuery;
     const other = await server.nextRead.shift();
