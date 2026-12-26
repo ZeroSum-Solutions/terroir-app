@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, useEffect, useState } from "react";
 import { vi } from "vitest";
 
 import { FakeSafety } from "@/domains/pilot/safety/fake";
@@ -26,8 +26,10 @@ export function pretendSafety(signedIn: string | null = bo) {
   const safety = new FakeSafety(() => time.now, () => uuid(++ids));
   for (const [accountId, handle] of [[ana, "ana_test"], [bo, "bo_test"]]) safety.join({ accountId, memberId: member(accountId), handle, displayName: handle });
   safety.put({ ...post, writer: member(ana), text: "First words" });
-  const server = { safety, time, signedIn, sent: [] as SafetyRequest[], next: [] as (Answer | Promise<Answer>)[], reads: [] as string[], nextRead: [] as (Response | undefined | Promise<undefined> | (() => Promise<undefined>))[] };
+  const server = { safety, time, signedIn, /** What the account route answers in place of who is signed in. */ account: null as Response | Promise<Response | null> | null, sent: [] as SafetyRequest[], next: [] as (Answer | Promise<Answer>)[], reads: [] as string[], nextRead: [] as (Response | undefined | Promise<undefined> | (() => Promise<undefined>))[] };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
+    const account = url === "/api/pilot/account" ? await server.account : null;
+    if (account) return account;
     if (url === "/api/pilot/account") return server.signedIn === null ? new Response(null, { status: 401 }) : Response.json({ accountId: server.signedIn, email: null });
     if (init.method === undefined) {
       const { kind, id, ...rest } = Object.fromEntries(new URL(url, "http://test").searchParams);
@@ -83,4 +85,12 @@ export async function run(safety: FakeSafety, accountId: string, ...commands: Sa
 /** Lets every read that is on its way arrive. */
 export async function settle() {
   for (let i = 0; i < 4; i += 1) await act(async () => { await new Promise((done) => setTimeout(done)); });
+}
+
+/** Where a page starts, and the way to another place, for tests that put `useTestAddress` in place of `useSearchParams`. */
+export const testAddress = { where: "", go: (where: string): void => void where };
+export function useTestAddress() {
+  const [where, setWhere] = useState(testAddress.where);
+  useEffect(() => { testAddress.go = setWhere; }, []);
+  return new URLSearchParams(where);
 }

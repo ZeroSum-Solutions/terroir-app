@@ -13,13 +13,19 @@ import styles from "./safety.module.css";
 
 /**
  * Shows its content for the account the server names, and hides it while that is asked again. `check` grows each time the
- * server has named the account, so that what stands below can be read again too.
+ * server has named the account, so that what stands below can be read again too. While it is `held`, nobody sees it.
  */
-export function SignedInOnly({ why, children }: { /** What signing in gives. */ why: string; children: (accountId: string, check: number) => ReactNode }) {
-  const { state, reload } = useSignedInAccount();
+export function SignedInOnly({ why, children }: { /** What signing in gives. */ why: string; children: (accountId: string, check: number, held: boolean) => ReactNode }) {
+  const { state, session, reload } = useSignedInAccount();
+  /** Who was here last. The answer that never came says nothing about them, so what they typed stays, hidden, until one does. */
+  const [last, setLast] = useState<{ accountId: string; session: number } | null>(null);
   const [checked, setChecked] = useState<{ state: typeof state; count: number }>({ state, count: 0 });
   if (state.kind === "ready" && checked.state !== state) setChecked({ state, count: checked.count + 1 });
-  const known = heldAccount(state);
+  const named = heldAccount(state)?.accountId ?? null;
+  if (state.kind === "signed-out" ? last !== null : named !== null && (last?.accountId !== named || last.session !== session)) {
+    setLast(named === null ? null : { accountId: named, session });
+  }
+  const known = named ?? (last?.session === session ? last.accountId : null);
 
   if (state.kind === "signed-out") {
     return (
@@ -31,9 +37,9 @@ export function SignedInOnly({ why, children }: { /** What signing in gives. */ 
       </section>
     );
   }
-  if (state.kind === "unavailable") return <Failed words="We can’t show which account is signed in right now." onRetry={reload} />;
-  if (known === null) return <p role="status" className="text-control text-ink-soft">Checking who is signed in…</p>;
-  return <HeldScreen held={state.kind === "loading" ? { message: null } : null} onRetry={reload}>{children(known.accountId, checked.count)}</HeldScreen>;
+  const words = state.kind === "unavailable" ? "We can’t show which account is signed in right now." : null;
+  if (known === null) return words ? <Failed words={words} onRetry={reload} /> : <p role="status" className="text-control text-ink-soft">Checking who is signed in…</p>;
+  return <HeldScreen held={state.kind === "ready" ? null : { message: words }} onRetry={reload}>{children(known, checked.count, state.kind !== "ready")}</HeldScreen>;
 }
 
 /** Stands in place of what could not be read, with the way on where there is one. */
