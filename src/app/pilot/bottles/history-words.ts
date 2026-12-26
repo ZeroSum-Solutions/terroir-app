@@ -1,5 +1,5 @@
 import {
-  CLAIM_CONFIDENCES, CLAIM_KINDS, CLAIM_SOURCES, ENTRY_SOURCES, WASTE_REASONS, type Claim, type HistoryEntry, type OwnBottle,
+  CLAIM_CONFIDENCES, CLAIM_KINDS, CLAIM_SOURCES, ENTRY_SOURCES, OUT_REASONS, WASTE_REASONS, type BottleVintage, type Claim, type HistoryEntry, type OwnBottle,
 } from "@/domains/pilot/bottles/port";
 import { readingTime } from "@/domains/setup/reading-time";
 
@@ -7,7 +7,7 @@ import { readingTime } from "@/domains/setup/reading-time";
 type Said = Extract<HistoryEntry, { kind: "claim" }>["said"];
 
 export const placeWords = ({ path }: OwnBottle["place"]) => path.join(", ");
-export const vintageWords = ({ vintageKind, vintageYear }: OwnBottle["wine"]) =>
+export const vintageWords = ({ vintageKind, vintageYear }: BottleVintage) =>
   (vintageYear !== null ? String(vintageYear) : vintageKind === "non_vintage" ? "NV" : "Vintage unknown");
 
 export function stateWords({ state, capacityMl, gone }: Pick<OwnBottle, "state" | "capacityMl" | "gone">): string {
@@ -34,6 +34,10 @@ const leftWords = (ml: number) => `${ml} ml ${ml === 1 ? "was" : "were"} left.`;
 /** With the two questions of the form, so "Not sure" is never read as doubt about the source. */
 const knownWords = ({ source, confidence }: Said) => `How you know: ${CLAIM_SOURCES[source]}. How sure you are: ${CLAIM_CONFIDENCES[confidence]}.`;
 
+const correctedWords = ({ vintageKind, vintageYear }: BottleVintage) => (vintageKind === "unknown" ? "not known" : vintageKind === "non_vintage" ? "no vintage" : String(vintageYear));
+/** The words for a reason, or the ones that the ledger holds when they are none of ours. */
+export const reasonWords = (reasons: Readonly<Record<string, string>>, reason: string) => (Object.hasOwn(reasons, reason) ? reasons[reason] : reason.trim());
+
 export const SOURCE_WORDS: Record<(typeof ENTRY_SOURCES)[HistoryEntry["kind"]], string> = {
   receipt: "Recorded when it was added", ledger: "Recorded by Terroir", storage: "From your storage map", owner: "What you said",
 };
@@ -59,7 +63,7 @@ export function entryWords(entry: HistoryEntry): { title: string; date: string; 
     }
     case "open": return { title: "Opened", date, details: [KEPT[entry.preservation]].filter((words) => words !== null) };
     case "pour": case "waste": {
-      const reason = entry.kind === "waste" ? Object.entries(WASTE_REASONS).find(([key]) => key === entry.reason)?.[1] ?? entry.reason.trim() : "";
+      const reason = entry.kind === "waste" ? reasonWords(WASTE_REASONS, entry.reason) : "";
       return { title: entry.kind === "pour" ? `Poured ${entry.amountMl} ml` : `Threw away ${entry.amountMl} ml`, date, details: [
         ...(reason ? [`Reason: ${reason}`] : []), entry.undone ? "This was undone later." : leftWords(entry.remainingMl),
       ] };
@@ -68,6 +72,14 @@ export function entryWords(entry: HistoryEntry): { title: string; date: string; 
     case "close": return { title: "Finished", date, details: [] };
     case "count": return { title: "Measured what was left", date, details: [leftWords(entry.remainingMl)] };
     case "move": return { title: `Moved to ${placeWords(entry.to)}`, date, details: [`Before: ${placeWords(entry.from)}.`] };
+    case "take_out": {
+      const [reason, note] = [reasonWords(OUT_REASONS, entry.reason), entry.note?.trim()];
+      return { title: "Taken out of your collection", date, details: [
+        ...(reason ? [`Reason: ${reason}`] : []), ...(note ? [`Your note: ${note}`] : []), ...(entry.undone ? ["This was undone later."] : []),
+      ] };
+    }
+    case "put_back": return { title: "Put back in your collection", date, details: ["An earlier line was undone."] };
+    case "year": return { title: `Vintage corrected: ${correctedWords(entry.after)}`, date, details: [`Before: ${correctedWords(entry.before)}. This goes for every bottle that you added as this wine.`] };
     case "placed": return { title: `Put in ${entry.unitName}`, date, details: [`${entry.slotName}.`] };
     case "left": return { title: `Left ${entry.unitName}`, date, details: [`${entry.slotName}.`, ...(LEFT[entry.reason ?? ""] ? [LEFT[entry.reason ?? ""]] : [])] };
     case "claim": return { title: CLAIM_KINDS[entry.said.kind], date: claimDateWords(entry.said.when), details: [

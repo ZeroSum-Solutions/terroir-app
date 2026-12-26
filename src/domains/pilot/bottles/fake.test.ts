@@ -139,6 +139,120 @@ describe("opening and finishing", () => {
   });
 });
 
+describe("taking a sealed bottle out", () => {
+  const out = ({ bottleId, state }: OwnBottle): StockCommand => ({ kind: "take_out", bottleId, expectedVersion: state.version, reason: "broken", note: "Fell" });
+
+  it("keeps it sealed and full, says when and why, and empties its slot. Putting it back undoes that, but not the slot", async () => {
+    ann.canService = false;
+    fake.put(bottle, SLOT);
+    const taken = await done(out(await look()));
+    expect(taken.state).toEqual({ status: "sealed", remainingMl: 750, version: 1 });
+    expect(await look()).toMatchObject({ gone: true, slot: null, place: HOME, state: taken.state });
+    const [line, left] = (await history()).slice(-2);
+    expect([line, left]).toMatchObject([{ kind: "take_out", entryId: taken.entryId, reason: "broken", note: "Fell", undone: false }, { kind: "left", version: 1, reason: "retired" }]);
+    const command = undoCommand(await look(), line)!;
+    const back = await done(command);
+    expect(await look()).toMatchObject({ gone: false, slot: null, place: HOME, state: { status: "sealed", remainingMl: 750, version: 2 } });
+    expect((await history()).filter(({ kind }) => kind.endsWith("k") || kind.endsWith("out"))).toMatchObject([{ undone: true }, { kind: "put_back", entryId: back.entryId, undoes: taken.entryId }]);
+    expect(await send(ann, { ...command, expectedVersion: 2 } as StockCommand)).toEqual(refused("BOTTLES_CHANGED"));
+  });
+
+  it("finds the key of a retry while the bottle is gone, and before it looks whose bottle it is", async () => {
+    const [key, command] = [nextKey(), out(await look())];
+    await send(ann, command, key);
+    expect(await send(ann, command, key)).toMatchObject({ ok: true, value: { replayed: true } });
+    expect(await send(ann, { ...command, bottleId: id(5) }, key)).toEqual(refused("BOTTLES_KEY_CONFLICT"));
+    expect(await send(ann, command)).toEqual(refused("BOTTLES_CHANGED"));
+    for (const who of [ann, ben]) expect(await send(who, { ...command, bottleId: who === ann ? id(5) : bottle })).toEqual(refused("BOTTLES_NOT_FOUND"));
+  });
+
+  it("is refused for a bottle that was opened, and undoes only the last event", async () => {
+    await done(open(await look()));
+    expect(await send(ann, out(await look()))).toEqual(refused("BOTTLES_CHANGED"));
+    [bottle] = fake.add(actor(ann), TINTO);
+    const [first, second] = [nextKey(), nextKey()];
+    await send(ann, out(await look()), first);
+    await done(undoCommand(await look(), (await history()).at(-1)!)!);
+    await send(ann, out(await look()), second);
+    const back = (undoesKey: string): StockCommand => ({ kind: "put_back", bottleId: bottle, expectedVersion: 3, undoesKey, sameBottleHere: true });
+    expect(await send(ann, back(first))).toEqual(refused("BOTTLES_UNDO_UNAVAILABLE"));
+    expect((await send(ann, back(second))).ok).toBe(true);
+    // A bottle that was retired in another way has no taking out to undo.
+    fake.retire(bottle);
+    expect(await send(ann, { ...back(second), expectedVersion: 4 })).toEqual(refused("BOTTLES_UNDO_UNAVAILABLE"));
+  });
+});
+
+describe("correcting the year of a wine", () => {
+  const correct = (vintageYear: number, seen: number, bottleId = bottle): BottleCommand =>
+    ({ kind: "correct_year", bottleId, vintageKind: "year", vintageYear, seen: { vintageKind: "year", vintageYear: seen } });
+
+  it("goes for every bottle that was added under it, says how many, and keeps the old year in each history", async () => {
+    const [second, third] = fake.add(actor(ann), { ...TINTO, count: 2 });
+    const [larger] = fake.add(actor(ann), { ...TINTO, capacityMl: 1500 });
+    const [others] = fake.add(actor(ben), TINTO);
+    fake.retire(third);
+    expect(await read({ view: "bottle", id: bottle })).toMatchObject({ sameWine: 3 });
+    const receipt = await done(correct(2018, 2016, second));
+    expect(receipt).toMatchObject({ state: null, bottles: 3 });
+    for (const one of [bottle, second, third]) {
+      expect((await look(one)).wine.vintageYear).toBe(2018);
+      expect((await history(one)).at(-1)).toMatchObject({ kind: "year", entryId: receipt.entryId, before: { vintageKind: "year", vintageYear: 2016 }, after: { vintageKind: "year", vintageYear: 2018 } });
+    }
+    expect([(await look()).state.version, (await look(larger)).wine.vintageYear]).toEqual([0, 2016]);
+    expect((await fake.as(ben.accountId).read({ view: "bottle", id: others }))).toMatchObject({ value: { bottle: { wine: { vintageYear: 2016 } } } });
+    // One that is added later has the new year, and nothing to say about the old one.
+    const [later] = fake.add(actor(ann), TINTO);
+    expect([(await look(later)).wine.vintageYear, await kinds(later), (await read({ view: "bottle", id: later })).sameWine]).toEqual([2018, ["added"], 4]);
+  });
+
+  it("takes the bottles from the old vintage of a wine page, and leaves them on the page", async () => {
+    const [linked] = fake.add(actor(ann), { ...TINTO, page: { wineId: WINE, editionId: OLD } });
+    await done(correct(2018, 2016));
+    const of = async (editionId?: string) => (await read({ view: "wine", wineId: WINE, ...(editionId && { editionId }) })).rows.map(({ bottleId }) => bottleId);
+    expect([(await look(linked)).page, await of(OLD), await of(), (await look()).page]).toEqual([{ wineId: WINE, editionId: null }, [], [linked], null]);
+  });
+
+  it("needs no service grant, and takes a bottle that is finished or gone", async () => {
+    ann.canService = false;
+    await done(correct(2017, 2016));
+    ann.canService = true;
+    for (const command of finishCommands(await look(), { kind: "pour" })) await done(command);
+    await done(correct(2018, 2017));
+    fake.retire(bottle);
+    await done(correct(2019, 2018));
+    expect((await look()).wine.vintageYear).toBe(2019);
+  });
+
+  it("goes by the kind of vintage too: not known isn't the same as none", async () => {
+    const [unknown, none] = [{ vintageKind: "unknown", vintageYear: null }, { vintageKind: "non_vintage", vintageYear: null }] as const;
+    const [old] = fake.add(actor(ann), { ...TINTO, wine: { ...TINTO.wine, ...unknown } });
+    await done({ kind: "correct_year", bottleId: old, ...none, seen: unknown });
+    expect(await send(ann, { ...correct(2016, 2016, old), seen: unknown } as BottleCommand)).toEqual(refused("BOTTLES_CHANGED"));
+    await done({ ...correct(2016, 2016, old), seen: none } as BottleCommand);
+    expect((await history(old)).slice(1)).toMatchObject([{ before: unknown, after: none }, { before: none, after: { vintageKind: "year", vintageYear: 2016 } }]);
+  });
+
+  it("looks for the key first, then whose bottle it is, the vintage on the page and the date", async () => {
+    const key = nextKey();
+    await send(ann, correct(2018, 2016), key);
+    expect(await send(ann, correct(2027, 2016, id(99)), key)).toEqual(refused("BOTTLES_KEY_CONFLICT"));
+    expect(await send(ann, correct(2027, 2016, id(99)))).toEqual(refused("BOTTLES_NOT_FOUND"));
+    expect(await send(ann, correct(2027, 2016))).toEqual(refused("BOTTLES_CHANGED"));
+  });
+
+  it("refuses a year that isn't the one on the page, or is still to come, and gives a retry its first answer", async () => {
+    const [key, command] = [nextKey(), correct(2018, 2016)];
+    const first = await send(ann, command, key);
+    expect(await send(ann, correct(2017, 2016))).toEqual(refused("BOTTLES_CHANGED"));
+    expect(await send(ann, command, key)).toEqual({ ok: true, value: { ...(first as { value: BottleReceipt }).value, replayed: true } });
+    expect(await send(ann, correct(2027, 2018))).toEqual(refused("BOTTLES_DATE_AHEAD"));
+    expect((await send(ann, correct(2026, 2018))).ok).toBe(true);
+    expect(await send(ben, correct(2018, 2026))).toEqual(refused("BOTTLES_NOT_FOUND"));
+    expect((await kinds()).filter((kind) => kind === "year")).toHaveLength(2);
+  });
+});
+
 describe("where the bottle was", () => {
   it("shows every place and slot with the words of that day, and the stock event before the slot that it emptied", async () => {
     const put = (slot = SLOT) => { time += DAY; fake.put(bottle, slot); };
@@ -280,6 +394,11 @@ describe("retries", () => {
     await send(ann, tell(), said);
     expect(await send(ann, pour(await look()), stock)).toEqual(refused("BOTTLES_KEY_CONFLICT"));
     expect(await send(ann, tell({ ...GIFT, words: null }), said)).toEqual(refused("BOTTLES_KEY_CONFLICT"));
+    // A corrected year is an operation of the ledger. A claim isn't.
+    const year = (vintageYear: number, before: number): BottleCommand => ({ kind: "correct_year", bottleId: bottle, vintageKind: "year", vintageYear, seen: { vintageKind: "year", vintageYear: before } });
+    expect(await send(ann, year(2017, 2016), stock)).toEqual(refused("BOTTLES_KEY_CONFLICT"));
+    expect((await send(ann, year(2017, 2016), said)).ok).toBe(true);
+    expect(await send(ann, pour(await look()), said)).toEqual(refused("BOTTLES_KEY_CONFLICT"));
     expect(await send(ann, pour({ ...(await look()), bottleId: id(5) }), stock)).toEqual(refused("BOTTLES_NOT_FOUND"));
     expect(await send(ann, tell(GIFT, id(5)), said)).toEqual(refused("BOTTLES_KEY_CONFLICT"));
     expect(await send(ann, tell({ ...GIFT, when: "2099" }), free)).toEqual(refused("BOTTLES_DATE_AHEAD"));
@@ -322,7 +441,7 @@ describe("whose bottle it is", () => {
 
   it("has nothing for an account that never had an actor", async () => {
     const nobody = { accountId: id(3), actorId: null };
-    expect(await read({ view: "records" }, nobody)).toEqual({ rows: [], next: null });
+    for (const view of ["records", "gone"] as const) expect(await read({ view }, nobody)).toEqual({ rows: [], next: null });
     expect(await read({ view: "wine", wineId: WINE }, nobody)).toEqual({ counts: { sealed: 0, open: 0, closed: 0 }, rows: [], next: null });
   });
 });
@@ -391,7 +510,7 @@ describe("pages", () => {
     // It goes on from where the last bottle stood, also when that one has another state now.
     await done(open(rows[BOTTLES_PAGE_LIMIT - 1]));
     expect((await read({ view: "wine", wineId: WINE, after: place })).rows).toHaveLength(1);
-    for (const query of [{ view: "records" }, { view: "wine", wineId: WINE, editionId: OLD }, { view: "bottle", id: bottle }] as BottlesQuery[]) {
+    for (const query of [{ view: "records" }, { view: "gone" }, { view: "wine", wineId: WINE, editionId: OLD }, { view: "bottle", id: bottle }] as BottlesQuery[]) {
       for (const wrong of [place, "made up"]) expect(await fake.as(ann.accountId).read({ ...query, after: wrong })).toEqual(refused("BOTTLES_REQUEST_INVALID"));
     }
     expect(await fake.as(ben.accountId).read({ view: "wine", wineId: WINE, after: place })).toEqual(refused("BOTTLES_REQUEST_INVALID"));
@@ -415,6 +534,18 @@ describe("pages", () => {
     const all = await of();
     expect([all.counts, all.rows.slice(2, 6)]).toEqual([{ sealed: 4, open: 2, closed: 1 }, [own[4], own[5], young, loose].sort()]);
     expect(await look(own[1])).toEqual((await read({ view: "wine", wineId: WINE })).rows[0]);
+  });
+
+  it("lists the bottles that are gone, so one can be put back", async () => {
+    const own = fake.add(actor(ann), { ...TINTO, count: BOTTLES_PAGE_LIMIT + 2 }).sort();
+    const [theirs] = fake.add(actor(ben), TINTO);
+    for (const one of [...own.slice(1), theirs]) fake.retire(one);
+    const { operationKey } = await done({ kind: "take_out", bottleId: own[0], expectedVersion: 0, reason: "lost", note: null });
+    const all = await pages({ view: "gone" });
+    expect(all.map((rows) => rows.map(({ bottleId }) => bottleId))).toEqual([own.slice(0, BOTTLES_PAGE_LIMIT), own.slice(BOTTLES_PAGE_LIMIT)]);
+    expect(all[0][0]).toEqual(await look(own[0]));
+    await done({ kind: "put_back", bottleId: own[0], expectedVersion: 1, undoesKey: operationKey, sameBottleHere: true });
+    expect((await read({ view: "gone" })).rows[0].bottleId).toBe(own[1]);
   });
 
   it("gives every line of every bottle for one's own records, those that are gone too", async () => {
