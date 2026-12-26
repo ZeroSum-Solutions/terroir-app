@@ -1,0 +1,46 @@
+"use client";
+
+import { useRef, useState } from "react";
+
+import type { BottleCommand, BottleReceipt, BottlesRefusalCode } from "@/domains/pilot/bottles/port";
+
+import { sendBottle, UNKNOWN, type Refused } from "./bottles-api";
+
+/** The refusals of a claim that come after the search for its key. So after one of these an earlier try of the same claim was not saved either. */
+const KEY_IS_NEW: ReadonlySet<string> = new Set<BottlesRefusalCode>(["BOTTLES_KEY_CONFLICT", "BOTTLES_NOT_FOUND", "BOTTLES_CLAIM_CHANGED", "BOTTLES_CLAIMS_FULL", "BOTTLES_DATE_AHEAD"]);
+
+/** Sends one command at a time. It keeps its key until a receipt comes, also after a refusal: that says nothing about an earlier try. So the same command is done once. After a refusal the page reads again, and that finds out whether somebody else is signed in. */
+export function useBottleCommand(accountId: string) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<Refused | null>(null);
+  const kept = useRef<{ command: string; operationKey: string } | null>(null);
+  const sending = useRef(false);
+  /** Whether the last answer left it open. The state is only there at the next render. */
+  const unknown = useRef(false);
+
+  async function send(command: BottleCommand): Promise<BottleReceipt | null> {
+    // A second press can come before the button is drawn as busy.
+    if (sending.current) return null;
+    const text = JSON.stringify(command);
+    const operationKey = kept.current?.command === text ? kept.current.operationKey : crypto.randomUUID();
+    const isDoubted = unknown.current && kept.current?.command === text;
+    kept.current = { command: text, operationKey };
+    sending.current = true;
+    setBusy(true);
+    setProblem(null);
+    const answer = await sendBottle({ version: 1, accountId, operationKey, command });
+    const sent = isDoubted && !answer.ok && !KEY_IS_NEW.has(answer.code) ? UNKNOWN : answer;
+    sending.current = false;
+    setBusy(false);
+    unknown.current = !sent.ok && sent.code === "unknown";
+    if (sent.ok) {
+      kept.current = null;
+      return sent.value;
+    }
+    setProblem(sent);
+    return null;
+  }
+  /** For when a question is opened: an old problem is no longer news. The key stays, so the same command is still done once. */
+  const reset = () => setProblem(null);
+  return { send, busy, problem, reset, isUnknown: () => unknown.current };
+}

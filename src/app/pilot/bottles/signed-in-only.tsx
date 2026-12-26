@@ -12,7 +12,7 @@ import { CARD, PRIMARY_LINK } from "../setup/setup-api";
 const UNSURE = "We can’t show which account is signed in right now.";
 
 /** Shows its content for the account that the server names, and hides it while that is asked again. `check` grows with every answer, so the content is read again too. */
-export function SignedInOnly({ title, back, children }: { /** The heading until the content brings its own. */ title: string; /** This page, for after signing in. */ back: string; children: (accountId: string, check: number) => ReactNode }) {
+export function SignedInOnly({ title, back, onClear, children }: { /** The heading until the content brings its own. */ title: string; /** This page, for after signing in. */ back: string; /** Drops what was typed. Left out while there is nothing to type in. */ onClear?: () => void; children: (accountId: string, check: number) => ReactNode }) {
   const { state, session } = useSignedInAccount();
   /** The last answer that named somebody. It stands until a real session change or a signed-out answer. */
   const [last, setLast] = useState<{ state: typeof state; accountId: string | null; session: number; count: number }>({ state, accountId: null, session, count: 0 });
@@ -43,7 +43,7 @@ export function SignedInOnly({ title, back, children }: { /** The heading until 
   if (known === null && state.kind === "unavailable") return titled(<Failed retry={again} words={UNSURE} onRetry={() => { retried.current = true; recheckAccount(); }} />);
   if (known === null) return titled(<p role="status" className="text-control text-ink-soft">Checking who is signed in…</p>);
   return (
-    <HeldScreen held={state.kind === "ready" ? null : { message: state.kind === "unavailable" ? UNSURE : null }} onRetry={recheckAccount}>
+    <HeldScreen held={state.kind === "ready" ? null : { message: state.kind === "unavailable" ? UNSURE : null }} onRetry={recheckAccount} onClear={onClear}>
       <div ref={content}>{children(known, last.count)}</div>
     </HeldScreen>
   );
