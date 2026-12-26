@@ -71,6 +71,8 @@ describe("a person's own tabs", () => {
     const [cellar, discover] = consumerTabs(personal, ready("storage", "clubs"));
     expect([cellar.label, cellar.href, names(cellar.sections)]).toEqual(["Cellar", `/pilot/collection${scope}`, ["Collection", "Storage"]]);
     expect([discover.label, discover.href, names(discover.sections)]).toEqual(["Discover", `/pilot/discovery${scope}`, ["Find a wine", "Clubs"]]);
+    const [later] = consumerTabs(personal, ready("wines", "clubs")).filter(({ label }) => label === "Discover");
+    expect([later.href, names(later.sections)]).toEqual([`/pilot/wines${scope}`, ["Wines", "Clubs", "Find a wine"]]);
   });
 
   it("hides the whole cellar from a workspace without a collection", () => {
@@ -86,10 +88,26 @@ describe("a person's own tabs", () => {
 });
 
 describe("a lane's entry", () => {
+  /** The type import and one object of texts and yes or no, and nothing else: no other import, re-export, directive or call. */
+  const plainData = /^import type \{ LaneEntry \} from "\.\.\/shell\/lane-entry";\s+export const entry: LaneEntry = \{(?:"[^"\n]*"|\b(?:path|label|ready|also|true|false)\b|[\s:,[\]])*\};$/u;
+  const withoutComments = (source: string) => source.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gmu, "").trim();
+  const read = (lane: string) => withoutComments(readFileSync(resolve(process.cwd(), `src/app/pilot/${lane}/entry.ts`), "utf8"));
+
   it.each(ALL)("of %s is plain data, because every pilot screen loads it, restaurant ones too", (lane) => {
-    const source = readFileSync(resolve(process.cwd(), `src/app/pilot/${lane}/entry.ts`), "utf8");
-    expect(source.match(/^import .*$/gmu)).toEqual(['import type { LaneEntry } from "../shell/lane-entry";']);
-    expect(source).not.toMatch(/\bimport\(|\brequire\(/u);
+    expect(read(lane)).toMatch(plainData);
+  });
+
+  it.each([
+    'export { WinePanels } from "../shell/wine-panels";', 'export * from "../shell/wine-panels";', 'import"../shell/wine-panels";',
+    'import { WinePanels } from "../shell/wine-panels";', 'const later = () => import("../shell/wine-panels");',
+  ])("would not pass with %s", (line) => {
+    expect(`${read("feed")}\n${line}`).not.toMatch(plainData);
+    expect(`${line}\n${read("feed")}`).not.toMatch(plainData);
+  });
+
+  it("would not pass with a computed value or a directive", () => {
+    expect(read("feed").replace(/ready: \w+/u, 'ready: process.env.NODE_ENV === "development"')).not.toMatch(plainData);
+    expect(`"use client";\n${read("feed")}`).not.toMatch(plainData);
   });
 });
 
