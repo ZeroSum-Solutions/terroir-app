@@ -1,30 +1,61 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 
+import { PressButton } from "@/components/terroir-ui/press-button";
 import type { StorageUnit } from "@/domains/pilot/storage/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { Photo } from "../media/photo";
 import { CARD } from "../setup/setup-api";
 import { CellarOnly, Failed } from "./cellar-only";
+import { UnitForm } from "./unit-form";
 import { filledWords, sizeWords, unitHref, whereWords } from "./unit-words";
 import { useStorageRead, type Cellar } from "./use-storage";
 
-/** The racks, fridges and bins of one cellar. */
+/** A button that can't be used for a moment looks so, and keeps the focus. */
+const OFF = "aria-disabled:translate-y-0 aria-disabled:cursor-not-allowed aria-disabled:border-rule aria-disabled:[background:var(--t-surface-sunken)] aria-disabled:text-ink-disabled aria-disabled:shadow-none aria-disabled:backdrop-blur-none";
+
+/** The racks, fridges and bins of one cellar, and the way to add one. */
 export function StorageList() {
   return <CellarOnly>{(cellar) => <Units cellar={cellar} />}</CellarOnly>;
 }
 
 function Units({ cellar }: { cellar: Cellar }) {
-  const { value, refused, reload } = useStorageRead({ view: "units", tenantId: cellar.tenantId }, cellar);
+  const router = useRouter();
+  const { value, refused, stale, reload } = useStorageRead({ view: "units", tenantId: cellar.tenantId }, cellar);
+  const [adding, setAdding] = useState(false);
+  const closed = useRef(false);
+  const add = useRef<HTMLButtonElement>(null);
+  const page = useRef<HTMLDivElement>(null);
+  // The form that had the focus is gone.
+  useEffect(() => { if (!adding && closed.current) add.current?.focus(); }, [adding]);
+  /** Why nothing can be added now. It can stand above a long list. */
+  const showWhy = () => page.current?.querySelector<HTMLElement>('[role="alert"]')?.focus();
+  // Without a word the person would take the old list for what is saved.
+  const unread = stale && refused !== null;
+  useEffect(() => { if (unread && document.activeElement === add.current) showWhy(); }, [unread]);
+
+  if (adding) {
+    const close = (again: boolean) => { closed.current = true; setAdding(false); if (again) reload(); };
+    return <UnitForm cellar={cellar} onSaved={(unitId) => router.push(unitHref(cellar.tenantId, unitId))} onClose={close} />;
+  }
   if (refused?.code === "not_ready") return <p className="text-control text-ink-soft">{refused.words}</p>;
   if (!value) return refused ? <Failed words={refused.words} onRetry={reload} /> : <p role="status" className="text-control text-ink-soft">Loading your storage…</p>;
+  function begin() {
+    if (stale) return showWhy();
+    setAdding(true);
+  }
   return (
-    <div className="grid gap-lg">
+    <div ref={page} className="grid gap-lg">
       {refused ? <Failed words={refused.words} onRetry={reload} /> : null}
+      {/* What is saved can be something else than this list: a rack may have been added although no answer came. */}
+      <p role="status" className={stale && !refused ? "text-control text-ink-soft" : "sr-only"}>{stale && !refused ? "Loading what is saved…" : ""}</p>
       {value.units.length === 0
-        ? <p className={`${CARD} text-control`}>Nothing here yet.</p>
+        ? stale ? null : <p className={`${CARD} text-control`}>Nothing here yet. Add a rack, a fridge or a bin. Then give each bottle a slot, so you can find it again.</p>
         : <ul className="grid gap-md">{value.units.map((unit) => <li key={unit.unitId}><UnitCard unit={unit} href={unitHref(cellar.tenantId, unit.unitId)} /></li>)}</ul>}
+      <PressButton ref={add} tone="primary" className={`justify-self-start ${OFF}`} aria-disabled={stale || undefined} onClick={begin}>Add a rack, fridge or bin</PressButton>
     </div>
   );
 }
