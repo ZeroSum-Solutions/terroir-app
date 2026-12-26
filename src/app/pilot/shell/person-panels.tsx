@@ -23,7 +23,11 @@ const PANELS: [name: string, Panel: ComponentType<PersonPanelProps>][] = [
   ["Posts", Feed], ["Reviews", Reviews], ["Clubs", Clubs], ["Listings", Market], ["Messages", Inbox],
 ];
 
-/** Everything the other lanes add to a person's page. The page renders it only for a reader who may see the full profile. */
+/**
+ * Everything the other lanes add to a person's page. The page renders it only for a reader who may see the full profile.
+ * Another person or another account starts each panel afresh.
+ */
 export function PersonPanels(props: PersonPanelProps) {
-  return PANELS.map(([name, Panel]) => <PanelBoundary key={`${name}:${props.memberId}`} name={name}><Panel {...props} /></PanelBoundary>);
+  const subject = `${props.memberId}:${props.accountId}`;
+  return PANELS.map(([name, Panel]) => <PanelBoundary key={name} name={name} subject={subject}><Panel key={subject} {...props} /></PanelBoundary>);
 }

@@ -2,9 +2,12 @@ import type { ComponentType } from "react";
 import type { ShownPhoto } from "./photo";
 
 export type PhotoPickerProps = {
-  /** The photos on the item so far, in order. The screen that shows the picker keeps them and sends them with the item. */
+  /**
+   * The photos on the item so far, in order. The screen that shows the picker keeps them, and sends each one's `mediaId`
+   * and `description` with the item: that is `AttachedPhotos`, which refuses the size.
+   */
   photos: readonly ShownPhoto[];
-  /** Called with the whole new list, stored photos only. */
+  /** Called with the whole new list, stored photos only. A description left blank is null, never an empty text. */
   onChange: (photos: ShownPhoto[]) => void;
   /** True while a photo is on its way. The screen must not save then, or the item would go without it. */
   onUploading: (uploading: boolean) => void;

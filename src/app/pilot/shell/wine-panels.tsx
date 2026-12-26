@@ -27,7 +27,13 @@ const PANELS: [name: string, Panel: ComponentType<WinePanelProps>][] = [
   ["Reviews", Reviews], ["Story", Story], ["Posts", Feed], ["Your bottles", Bottles], ["Listings", Market], ["Tastings", Clubs], ["Producer", Producers], ["Lessons", Learn], ["Sharing", Inbox],
 ];
 
-/** Everything the other lanes add to a wine page. The page renders it once, below its own facts. */
+/**
+ * Everything the other lanes add to a wine page. The page renders it once, below its own facts. Another wine or another
+ * account starts each panel afresh; another vintage doesn't, so words being written in a panel stay.
+ */
 export function WinePanels(props: WinePanelProps) {
-  return PANELS.map(([name, Panel]) => <PanelBoundary key={`${name}:${props.wineId}`} name={name}><Panel {...props} /></PanelBoundary>);
+  const { wineId, editionId, accountId } = props;
+  return PANELS.map(([name, Panel]) => (
+    <PanelBoundary key={name} name={name} subject={`${wineId}:${editionId}:${accountId}`}><Panel key={`${wineId}:${accountId}`} {...props} /></PanelBoundary>
+  ));
 }
