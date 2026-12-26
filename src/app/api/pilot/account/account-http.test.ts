@@ -19,6 +19,8 @@ const CHECK = "POST token?grant_type=password";
 const RENEW = "POST token?grant_type=refresh_token";
 /** What a gateway in between answers: no word of Auth's own. */
 const page = (status: number) => () => new Response("<html>blocked</html>", { status });
+/** An answer with no object in it, which says nothing about the sign-in. */
+const nothing = (status: number) => () => Response.json(null, { status });
 const unreachable = () => { throw new TypeError("transport detail"); };
 
 function request(body: unknown = typed, requestOrigin: string | null = origin, address = "192.0.2.1") {
@@ -67,7 +69,7 @@ describe("who is signed in", () => {
 
   it("separates signed out from an Auth that cannot say", async () => {
     expect((await accountResponse()).status).toBe(401);
-    for (const [reply, status] of [[refusal(403, "session_not_found"), 401], [refusal(401), 503], [page(401), 503], [refusal(502), 503], [refusal(429), 503], [unreachable, 503]] as const) {
+    for (const [reply, status] of [[refusal(403, "session_not_found"), 401], [refusal(401), 503], [page(401), 503], [nothing(200), 503], [nothing(401), 503], [refusal(502), 503], [refusal(429), 503], [unreachable, 503]] as const) {
       await signInAs(alice); replies.set("GET user", reply);
       const response = await accountResponse();
       expect(response.status).toBe(status); expect(await response.text()).not.toContain("transport detail");
@@ -75,7 +77,7 @@ describe("who is signed in", () => {
   });
 
   it("keeps the person signed in when Auth throttles or fails a renewal, and names the failure", async () => {
-    for (const reply of [refusal(429), refusal(500), refusal(400), page(400), page(401), refusal(403), page(404), refusal(400, "request_timeout"), refusal(400, "user_banned")]) {
+    for (const reply of [refusal(429), refusal(500), refusal(400), page(400), page(401), refusal(403), page(404), refusal(400, "request_timeout"), refusal(400, "user_banned"), nothing(200), nothing(400)]) {
       noteFailure.mockClear(); await signInAs(alice); rewriteCookie({ expires_at: secondsFromNow(30) }); replies.set(RENEW, reply);
       expect((await accountResponse()).status).toBe(503);
       expect(signedInCookie()).toBe(true); expect(written).toEqual([]); expect(noteFailure).toHaveBeenCalledOnce();
@@ -95,7 +97,7 @@ describe("who is signed in", () => {
     await signInAs(alice); rewriteCookie({ access_token: "expired" });
     expect(await (await accountResponse()).json()).toEqual({ accountId: alice.id, email: alice.email });
     expect(sent().map(([what]) => what)).toEqual(["GET user", RENEW, "GET user"]); expect(written).toHaveLength(1);
-    for (const [reply, status] of [[refusal(400, "refresh_token_not_found"), 401], [refusal(500), 503], [refusal(400), 503]] as const) {
+    for (const [reply, status] of [[refusal(400, "refresh_token_not_found"), 401], [refusal(500), 503], [refusal(400), 503], [nothing(200), 503]] as const) {
       await signInAs(alice); rewriteCookie({ access_token: "expired" }); replies.set(RENEW, reply);
       expect((await accountResponse()).status).toBe(status); expect(signedInCookie()).toBe(true); expect(written).toEqual([]);
     }

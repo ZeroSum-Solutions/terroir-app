@@ -13,6 +13,18 @@ export type PinnedSession = { user: VerifiedUser; accessToken: string };
 export type NoSession = { ended: boolean; error: AuthFailure | null };
 
 /**
+ * Auth answers with a JSON object. Anything else says nothing about a sign-in, so the client is handed a failure instead.
+ * Left alone, a bare `null` makes the client reject a promise of its own that nobody listens to. The status is 500, and
+ * not 502, because the client asks again after a 502, and the person would wait most of a minute. A real 502 stays one.
+ */
+async function readable(response: Response): Promise<Response> {
+  const text = await response.clone().text();
+  let answer: unknown = null;
+  try { answer = JSON.parse(text); } catch { /* Not JSON, so not an object either. */ }
+  return typeof answer === "object" && answer !== null ? response : Response.json({}, { status: Math.max(500, response.status) });
+}
+
+/**
  * Reads the request's session once and pins it. The cookie is not signed: its token, refresh token and expiry can
  * belong to different people, and the Auth client decides from that expiry, on every call, whether to swap the token.
  * So the swap happens here at most once, Auth names the owner of the exact token that came out, and every later step
@@ -29,7 +41,7 @@ export async function pinSession(): Promise<PinnedSession | NoSession> {
   /** The status of Auth's last answer to the step under way, or null when it was not asked. */
   let status: number | null = null;
   const send: typeof fetch = async (input, init) => {
-    const response = await fetch(input, init);
+    const response = await readable(await fetch(input, init));
     status = response.status;
     return response;
   };
@@ -37,8 +49,8 @@ export async function pinSession(): Promise<PinnedSession | NoSession> {
     isSessionEnded(error) && (status === null || (status >= 400 && status < 500 && status !== 408 && status !== 429));
   const { client, persistSessionCookies } = await createVerifiedSessionClient(send);
   const pin = async (reading: () => Promise<{ data: { session: { access_token: string } | null }; error: AuthFailure | null }>): Promise<PinnedSession | (NoSession & { tokenRefused?: boolean })> => {
-    // The client returns every failure of Auth's that it can read. It throws for a cookie it can't decode or renew from,
-    // which it finds out without asking, and for an answer that is not an object.
+    // The client returns every failure of Auth's. It throws for a cookie it can't decode or renew from, which it finds out
+    // without asking.
     status = null;
     const read = await reading().catch((error: AuthFailure) => ({ unreadable: error }));
     if ("unreadable" in read) return { ended: status === null, error: read.unreadable };
