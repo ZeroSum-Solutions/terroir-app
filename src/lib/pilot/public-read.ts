@@ -45,22 +45,22 @@ const STANDING: Refusals = {
   PEOPLE_AGE_NEEDED: { status: 403, message: AGE_WORDS },
   SETUP_ACTOR_DISABLED: { status: 403, message: "This account is turned off." },
 };
-/** `read_my_membership` answers these for an account that is turned off, or before its migration has landed. */
-const NOT_A_MEMBER = new Set(["SETUP_ACTOR_DISABLED", "PGRST202"]);
 /** The client puts the name into an address. A name built from request text could otherwise lead to a table, or to Auth. */
 const FUNCTION_NAME = /^[a-z][a-z0-9_]*$/u;
+/** The server's own key may call every function there is. So with it only these names pass, whatever a cast made of the type. */
+const PUBLIC_NAME = /^public_[a-z0-9_]+$/u;
 
 function unavailable(error: unknown, code: FailureCode | null = null): Response {
   noteFailure(error, code);
   return pilotJson("We can't show this right now. Try again in a moment.", 503);
 }
 
-/** With `token`, the function runs as that token's owner; without one, as the holder of the client's key. */
+/** With `token`, the function runs as that token's owner. Without one it runs on the server's own key. */
 function readWith<Name extends string>(open: () => ReceivingDb | null, token?: string): Read<Name> {
   return async (name, args, schema, lane = {}) => {
     const refusals = { ...lane, ...STANDING };
     try {
-      if (!FUNCTION_NAME.test(name)) return unavailable(new TypeError("Not a function name."));
+      if (!(token === undefined ? PUBLIC_NAME : FUNCTION_NAME).test(name)) return unavailable(new TypeError("Not a function name."));
       const client = open();
       if (!client) return unavailable(null, "PUBLIC_READ_NOT_CONFIGURED");
       const call = client.rpc(name, args);
@@ -88,7 +88,7 @@ const accountReader = ({ user, accessToken }: { user: { id: string }; accessToke
  * and the database says whether that person has joined. A visitor without one costs neither call. When Auth or the
  * database can't say, the answer is 503 and never "a visitor", because that would let a blocked member read as one.
  */
-export async function ageStanding(request: Request): Promise<Standing | Response> {
+async function whoReads(request: Request, { beforeMembers = false } = {}): Promise<Standing | Response> {
   try {
     const browser = hasAgeCookie(request) ? "browser" as const : null;
     const session = await pinSession();
@@ -96,7 +96,7 @@ export async function ageStanding(request: Request): Promise<Standing | Response
     const account = accountReader(session);
     const own: ReceivingDb = createStatelessAuthClient();
     const { data, error } = await own.rpc("read_my_membership").setHeader("Authorization", `Bearer ${session.accessToken}`);
-    if (error && (NOT_A_MEMBER.has(error.code) || NOT_A_MEMBER.has(error.message.trim()))) return { account, member: null, confirmedBy: browser };
+    if (error && (error.message.trim() === "SETUP_ACTOR_DISABLED" || (beforeMembers && error.code === "PGRST202"))) return { account, member: null, confirmedBy: browser };
     if (error) return unavailable(error);
     const mine = myMembershipSchema.safeParse(data);
     if (!mine.success || mine.data.accountId !== account.accountId) return unavailable(mine.error ?? null, "DATA_SHAPE_INVALID");
@@ -105,6 +105,15 @@ export async function ageStanding(request: Request): Promise<Standing | Response
   } catch (error) {
     return unavailable(error);
   }
+}
+
+/**
+ * For `GET /api/pilot/age` alone, which shows nothing that anyone wrote. Until the member tables are there, a database without
+ * `read_my_membership` means that nobody has joined. Every other caller answers 503 to that, because a database that has
+ * only lost sight of the function for a moment would make a blocked member a visitor. Goes with the first slice after 0198.
+ */
+export async function ageStanding(request: Request): Promise<Standing | Response> {
+  return whoReads(request, { beforeMembers: true });
 }
 
 /**
@@ -127,9 +136,11 @@ export async function openAccountReader(): Promise<AccountReader | Response> {
  * anything else it does with the request, apart from reading which view is asked for, and returns the Response if it gets one.
  */
 export async function openConsumerReader(request: Request): Promise<ConsumerReader | Response> {
-  const standing = await ageStanding(request);
-  if (standing instanceof Response) return standing;
-  const { account, member, confirmedBy } = standing;
+  const standing = await whoReads(request);
+  return standing instanceof Response ? standing : afterAge(standing);
+}
+
+function afterAge({ account, member, confirmedBy }: Standing): ConsumerReader | Response {
   // A member's answer is kept with their account, as the lanes' signed-in functions also require. A visitor's cookie never counts for them.
   if (confirmedBy === "account" || (confirmedBy === "browser" && !member)) return { account, member, readPublic };
   return Response.json({ code: member ? "PEOPLE_AGE_NEEDED" : AGE_NEEDED, message: AGE_WORDS }, { status: 403, headers: NO_STORE });
@@ -138,8 +149,9 @@ export async function openConsumerReader(request: Request): Promise<ConsumerRead
 /**
  * For one thing by id that may be the person's own, such as a photo or a profile. Their own needs no age answer, and their
  * photos stay theirs after they close their profile. So a signed-in person is answered by `own`, the lane's signed-in
- * function, which looks at that first. A visitor, and an account that has not joined or is turned off, goes on through
- * `openConsumerReader` to `everyone`.
+ * function, which looks at that first. A visitor, and an account that has not joined or is turned off, goes on to
+ * `everyone`, after the same age check as in `openConsumerReader`. Someone who turns out to have joined by then does not:
+ * only `own` knows who blocked them.
  */
 export async function readOwnFirst<T>(request: Request, own: (account: AccountReader) => Answer<T>, everyone: (reader: ConsumerReader) => Answer<T>): Answer<T> {
   const account = await openAccountReader();
@@ -147,7 +159,10 @@ export async function readOwnFirst<T>(request: Request, own: (account: AccountRe
     const answer = await own(account);
     if (!(answer instanceof Response) || !(await readsAsVisitor(answer))) return answer;
   } else if (account.status !== 401) return account;
-  const reader = await openConsumerReader(request);
+  const standing = await whoReads(request);
+  if (standing instanceof Response) return standing;
+  if (standing.member) return own(standing.member);
+  const reader = afterAge(standing);
   return reader instanceof Response ? reader : everyone(reader);
 }
 

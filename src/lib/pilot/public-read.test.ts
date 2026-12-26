@@ -23,6 +23,7 @@ const uuid = (value: number) => `00000000-0000-4000-8000-${String(value).padStar
 const profile = { memberId: uuid(5), handle: "example_person", displayName: "Example person", audience: "followers", profileVersion: 1 };
 const joined = (ageConfirmed: boolean, accountId = alice.id) => ({ version: 1, view: "me", state: "joined", accountId, marked: true, tenantId: uuid(6), profile, ageConfirmed, consent: "given" });
 
+const noFunction = () => Response.json({ code: "PGRST202", message: "no function" }, { status: 404 });
 const request = (cookie: string) => new Request(`${APP}/api/pilot/wines?id=1`, { headers: cookie ? { cookie } : {} });
 const say = (body: unknown, origin = APP) => POST(new Request(`${APP}/api/pilot/age`, { method: "POST", headers: { origin }, body: JSON.stringify(body) }));
 const YES = { oldEnough: true, ruleVersion: "age-1" };
@@ -120,7 +121,6 @@ describe("someone with a session cookie", () => {
   it.each<[string, () => Response]>([
     ["has not joined", () => Response.json({ version: 1, view: "me", state: "not_joined", accountId: alice.id, marked: false })],
     ["is turned off", () => Response.json({ code: "P0001", message: "SETUP_ACTOR_DISABLED" }, { status: 400 })],
-    ["signed in before the membership table landed", () => Response.json({ code: "PGRST202", message: "no function" }, { status: 404 })],
   ])("counts as a visitor when the account %s", async (_who, answer) => {
     const { cookie } = await yes();
     await signInAs(alice);
@@ -137,6 +137,7 @@ describe("someone with a session cookie", () => {
   });
   it.each<[string, () => void]>([
     ["Auth is down", () => replies.set("GET user", refusal(502))],
+    ["the database can't find the function, for a moment or at all", () => replies.set(MINE, noFunction)],
     ["the database is down", () => replies.set(MINE, () => { throw new TypeError("fetch failed"); })],
     ["the answer is about someone else", () => replies.set(MINE, () => Response.json(joined(true, victim.id)))],
     ["the answer has another shape", () => replies.set(MINE, () => Response.json({ ageConfirmed: true }))],
@@ -172,6 +173,22 @@ describe("one thing that may be the person's own", () => {
     expect(await thing(cookie)).toEqual(PAGE);
     expect(asked().at(-1)).toBe(PUBLIC);
   });
+  it.each<[string, boolean]>([["with an age answer", true], ["without one", false]])("is asked of the lane's own function again for someone who joined in between, %s", async (_what, ageConfirmed) => {
+    const { cookie } = await yes();
+    const { access } = await signInAs(alice);
+    replies.set(AS_MEMBER, refuse("PEOPLE_NOT_JOINED"));
+    replies.set(MINE, () => { replies.set(AS_MEMBER, refuse("WINES_NOT_FOUND")); return Response.json(joined(ageConfirmed)); });
+    expect(await thing(cookie)).toMatchObject({ status: 404 });
+    expect(sent().filter(([what]) => what !== "GET user")).toEqual([[AS_MEMBER, access], [MINE, access], [AS_MEMBER, access]]);
+  });
+  it.each<[string, () => Response | Promise<Response>]>([["can't find the function", noFunction], ["is down", refusal(502)]])("is shown to no one when the lane says they have not joined and then the database %s", async (_what, answer) => {
+    const { cookie } = await yes();
+    await signInAs(alice);
+    replies.set(AS_MEMBER, refuse("PEOPLE_NOT_JOINED"));
+    replies.set(MINE, answer);
+    expect(await thing(cookie)).toMatchObject({ status: 503 });
+    expect(asked()).not.toContain(PUBLIC);
+  });
   it("is asked of the public function only for a visitor, after the age check", async () => {
     const { cookie } = await yes();
     expect(await thing()).toEqual(ASK);
@@ -200,7 +217,18 @@ describe("a lane's function", () => {
     for (const name of ["public_x/../../actors", "public_x/../../../auth/v1/admin/users", "public_x?select=*", "public_x#", "public_%2e%2e", "public_ x"] as const) {
       expect(await reader.readPublic(name, {}, wine), name).toMatchObject({ status: 503 });
     }
+    // Past the type, as a cast or an untyped helper goes: the server's key opens no other function.
+    for (const name of ["open_member_signup", "read_my_membership", "public_", "xpublic_wine_page", "PUBLIC_wine_page"] as unknown as `public_${string}`[]) {
+      expect(await reader.readPublic(name, {}, wine), name).toMatchObject({ status: 503 });
+    }
     expect(calls).toEqual([]);
+  });
+  it("is called by a plain name under a person's own token too", async () => {
+    await signInAs(alice);
+    const reader = await openAccountReader();
+    if (reader instanceof Response) throw new Error("refused");
+    for (const name of ["read_x/../../actors", "read_x?select=*", ""]) expect(await reader.read(name, {}, wine), name).toMatchObject({ status: 503 });
+    expect(asked()).toEqual(["GET user"]);
   });
   it("says where the reader's account stands in words for a read, also when the lane passes its port's own table", async () => {
     await signInAs(alice);
@@ -238,6 +266,11 @@ describe("the age route", () => {
     expect(await standing(cookie)).toEqual({ version: 1, confirmedBy: "browser", account: "joined" });
     replies.set(MINE, () => Response.json({ version: 1, view: "me", state: "not_joined", accountId: alice.id, marked: false }));
     expect(await standing()).toEqual({ version: 1, confirmedBy: null, account: "signed_in" });
+    // Only here, and only until the member tables are on main.
+    replies.set(MINE, noFunction);
+    expect(await standing()).toEqual({ version: 1, confirmedBy: null, account: "signed_in" });
+    replies.set(MINE, refusal(502));
+    expect((await GET(request(""))).status).toBe(503);
   });
   it("marks the cookie Secure on a secure address", async () => {
     vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.example.test");

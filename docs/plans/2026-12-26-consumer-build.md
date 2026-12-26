@@ -331,6 +331,8 @@ Any lane may build in Wave 1, but no write adapter for shared content merges unt
     - *Only signed-in people may read it:* `openAccountReader()`. It never asks for an age, so a person's own lists always open. For a view that only members may read, such as Market or finding people, the lane's own function refuses first with PEOPLE_NOT_JOINED or PEOPLE_AGE_NEEDED.
     - *By id, and it may be the person's own,* such as a photo or a profile: `readOwnFirst(request, own, everyone)`. It asks the lane's signed-in function first, because a person's own things need no age answer.
 
+    Read `readPublic` off the reader each time, as in `reader.readPublic("public_…")`. A contract test refuses the name anywhere else, and refuses a People or Media adapter that hands the server's database client to another file.
+
     Before the age answer a visitor gets a 403 with code `age_needed`. A page's main read passes the code and its router to `askForAge` from `src/lib/pilot/age-visit.ts`; a panel shows nothing. A member whose account holds no current answer gets PEOPLE_AGE_NEEDED instead, even where the browser holds a visitor's yes, and the page links to `/pilot/people/me`. Wine content comes only from the API, never from the page file or its metadata.
 
 ## 6. Risks and what you would cut first
