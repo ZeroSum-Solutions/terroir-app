@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { act, useState } from "react";
+import { act, StrictMode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -195,6 +195,51 @@ describe("adding photos", () => {
     expect(picker.box.textContent).toContain("This is full: 1 photo.");
   });
 
+  it("gives no place to a file that is too large, so a good one chosen with it is not left out", async () => {
+    const large = photo("large"); Object.defineProperty(large, "size", { value: MEDIA_MAX_BYTES + 1 });
+    const picker = await mount({ most: 1 });
+    await picker.allow();
+    await picker.choose(large, photo("two"));
+    await settle(() => expect(picker.status()).toBe("1 file can’t be used. Remove it. 1 new photo is ready."));
+    expect(picker.rows().map((row) => row.querySelectorAll("img").length)).toEqual([0, 1]);
+  });
+
+  it("keeps the answer about rights that a photo was chosen under, also when it changes while the photo waits", async () => {
+    let finish = () => {};
+    between = (nth, answer) => (nth === 1 ? new Promise((resolve) => { finish = () => resolve(answer()); }) : null);
+    const picker = await mount();
+    await picker.allow(0);
+    await picker.choose(photo("one"), photo("two"));
+    await settle(() => expect(sent).toHaveLength(1));
+    await picker.allow(1);
+    await picker.choose(photo("three"));
+    finish();
+    await settle(() => expect(sent).toHaveLength(3));
+    expect(sent.map(({ request }) => request.command.rights)).toEqual(["took_it", "took_it", "has_permission"]);
+  });
+
+  it("lets a photo that is sent again wait its turn", async () => {
+    between = (nth, _, signal) => (nth === 1 ? Promise.reject(new TypeError("offline")) : never(signal));
+    const picker = await mount();
+    await picker.allow();
+    await picker.choose(photo("one"), photo("two"));
+    await settle(() => expect(sent).toHaveLength(2));
+    await picker.press("Try again to send photo 1");
+    await settle(() => expect(picker.status()).toBe("Sending 2 photos. Keep this page open."));
+    expect([sent.length, most]).toEqual([2, 1]);
+  });
+
+  it("sends in strict mode, which closes and opens every screen once in development", async () => {
+    const box = document.createElement("div"); document.body.append(box);
+    const root = createRoot(box); roots.push(root);
+    await act(async () => root.render(<StrictMode><PhotoPicker accountId={account} opened={[]} onChange={() => {}} /></StrictMode>));
+    await act(async () => box.querySelector<HTMLInputElement>("input[type=radio]")!.click());
+    const input = box.querySelector<HTMLInputElement>("input[type=file]")!;
+    Object.defineProperty(input, "files", { configurable: true, value: [photo("one")] });
+    await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+    await settle(() => expect(box.querySelectorAll("img")).toHaveLength(1));
+  });
+
   it("keeps the words and the file when the person has to sign in again first", async () => {
     between = (nth) => (nth === 1 ? Promise.resolve(Response.json({ message: "Sign in again to continue." }, { status: 401 })) : null);
     const picker = await mount();
@@ -357,7 +402,7 @@ describe("stopping", () => {
   });
 
   it("gives up waiting for an answer that never comes, and offers to try again", async () => {
-    between = (_, __, signal) => never(signal);
+    between = (nth, _, signal) => (nth === 1 ? never(signal) : null);
     const picker = await mount();
     await picker.allow();
     vi.useFakeTimers();
@@ -367,6 +412,9 @@ describe("stopping", () => {
     expect(picker.button("Try again to send photo 1")).toBeUndefined();
     await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
     expect(picker.button("Try again to send photo 1")).toBeDefined();
+    vi.useRealTimers();
+    await picker.press("Try again to send photo 1");
+    await settle(() => expect(picker.last()?.photos).toHaveLength(1));
   });
 });
 
@@ -392,9 +440,10 @@ describe("changing the photos of an item", () => {
   it("reports a change once, also to a screen that keeps the value and draws again", async () => {
     let drawn = 0;
     function Screen() {
-      const [value, setValue] = useState<AttachedPhotos | null>(null);
+      const [form, setForm] = useState<{ title: string; photos: AttachedPhotos | null }>({ title: "", photos: null });
       drawn += 1;
-      return <><PhotoPicker accountId={account} opened={opened} onChange={setValue} />{value?.photos.length}</>;
+      if (drawn > 20) throw new Error("It never stops.");
+      return <><PhotoPicker accountId={account} opened={opened} onChange={(photos) => setForm({ ...form, photos })} />{form.photos?.photos.length}</>;
     }
     const box = document.createElement("div"); document.body.append(box);
     const root = createRoot(box); roots.push(root);
@@ -422,10 +471,11 @@ describe("changing the photos of an item", () => {
     expect(document.activeElement).toBe(picker.input());
   });
 
-  it("does not send the form around it when a person presses Enter in a description", async () => {
+  it("does not send the form around it when a person presses Enter in a description or on an answer", async () => {
     const picker = await mount({ opened });
-    const press = (key: string) => { const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }); picker.box.querySelector("input[type=text]")!.dispatchEvent(event); return event.defaultPrevented; };
-    expect([press("Enter"), press("a")]).toEqual([true, false]);
+    const press = (field: string, key: string) => { const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }); picker.box.querySelector(`input[type=${field}]`)!.dispatchEvent(event); return event.defaultPrevented; };
+    expect([press("text", "Enter"), press("text", "a"), press("radio", "Enter"), press("radio", " ")]).toEqual([true, false, true, false]);
+    expect(press("file", "Enter")).toBe(false); // it opens the file chooser
   });
 
   it("moves a photo and keeps the focus on a button that works", async () => {

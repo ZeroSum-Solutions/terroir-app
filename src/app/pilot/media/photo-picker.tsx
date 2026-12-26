@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { flushSync } from "react-dom";
 
 import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
@@ -19,7 +19,10 @@ export type PhotoPickerProps = {
   opened: ShownPhotos;
   /** The most photos this item may carry, when that is fewer than the port allows. */
   most?: number;
-  /** What the screen sends with the item. Null while a photo is on its way: the screen must not save then, or the item would go without it. */
+  /**
+   * What the screen sends with the item. Null while a photo is on its way, was refused or has a description that can't be
+   * stored: the screen must not save then, or the item would go without it. The picker says in words what is wrong.
+   */
   onChange: (photos: AttachedPhotos | null) => void;
   /** True while the screen is saving. */
   disabled?: boolean;
@@ -42,6 +45,8 @@ const focusRemove = (card: Element | null | undefined) => {
   button?.focus();
   return !!button;
 };
+/** Enter would send the form around the picker, before its photos are there. */
+const holdEnter = (event: KeyboardEvent) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) event.preventDefault(); };
 const storable = (text: string) => text.trim() === "" || photoDescriptionSchema.safeParse(text).success;
 
 /** The list for the item's command, or null while a photo is on its way, was refused or has a description that can't be stored. */
@@ -117,7 +122,8 @@ export function PhotoPicker({ accountId, opened, most = MEDIA_MAX_PER_ITEM, onCh
   function choose(files: File[]) {
     if (!rights || files.length === 0) return;
     const room = Math.max(0, limit - held);
-    const added = files.slice(0, room).map((file): Entry => {
+    const leftOut = files.filter((file) => fileProblem(file) === null).slice(room);
+    const added = files.filter((file) => !leftOut.includes(file)).map((file): Entry => {
       const key = crypto.randomUUID();
       const problem = fileProblem(file);
       if (problem) return { key, text: "", fileName: file.name, now: { state: "failed", message: problem, again: false } };
@@ -127,7 +133,7 @@ export function PhotoPicker({ accountId, opened, most = MEDIA_MAX_PER_ITEM, onCh
       return { key, text: "", fileName: file.name, now: { state: "sending" } };
     });
     setEntries((all) => [...all, ...added]);
-    setNotice(files.length > room ? `Up to ${count(limit, "photo fits", "photos fit")} here, so ${count(files.length - room, "was", "were")} left out.` : "");
+    setNotice(leftOut.length > 0 ? `Up to ${count(limit, "photo fits", "photos fit")} here, so ${count(leftOut.length, "was", "were")} left out.` : "");
     void run();
   }
 
@@ -188,8 +194,7 @@ export function PhotoPicker({ accountId, opened, most = MEDIA_MAX_PER_ITEM, onCh
                   <input type="text" value={text} maxLength={MEDIA_DESCRIPTION_MAX} disabled={disabled} aria-invalid={!storable(text) || undefined}
                     aria-describedby={[now.state === "failed" && `${key}-why`, !storable(text) && `${key}-text`, `${id}-help`].filter(Boolean).join(" ")}
                     className="min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled aria-invalid:border-risk-ink"
-                    onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) event.preventDefault(); }} // or it would send the form around it
-                    onChange={(event) => change(key, { text: event.target.value })} />
+                    onKeyDown={holdEnter} onChange={(event) => change(key, { text: event.target.value })} />
                 </label>
                 {!storable(text) && <p id={`${key}-text`} className="rounded-md bg-risk-wash p-sm text-control text-risk-ink">Some characters here can’t be saved. Type the words again.</p>}
                 <div className="flex flex-wrap gap-xs">
@@ -208,7 +213,7 @@ export function PhotoPicker({ accountId, opened, most = MEDIA_MAX_PER_ITEM, onCh
         <legend className="mb-xs text-control font-semibold">May you use the photos you add?</legend>
         {MEDIA_RIGHTS.map((right) => (
           <label key={right} className="flex min-h-11 items-center gap-sm text-control">
-            <input type="radio" name={`${id}-rights`} className="shrink-0 accent-mark focus-ring" checked={rights === right} onChange={() => { setRights(right); setNotice(""); }} />{RIGHTS_WORDS[right]}
+            <input type="radio" name={`${id}-rights`} className="shrink-0 accent-mark focus-ring" checked={rights === right} onKeyDown={holdEnter} onChange={() => { setRights(right); setNotice(""); }} />{RIGHTS_WORDS[right]}
           </label>
         ))}
         <label className={cn(SECONDARY_LINK, "relative mt-xs w-fit cursor-pointer", (disabled || full) && "pointer-events-none border-rule text-ink-disabled [background:var(--t-surface-sunken)] [box-shadow:none]")}>
