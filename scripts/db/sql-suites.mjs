@@ -51,6 +51,7 @@ export const FORWARD_SQL_SUITES = [
   "supabase/tests/0197_correct_counted_delivery.sql",
   "supabase/tests/0198_member_accounts.sql",
   "supabase/tests/0199_member_profiles.sql",
+  "supabase/tests/0200_member_profile_commands.sql",
   "supabase/tests/agent_catalog_search.test.sql",
   "supabase/tests/agent_count_proposals.test.sql",
   "supabase/tests/agent_conversation_state.test.sql",
@@ -167,6 +168,9 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 }, {
   name: "0199_member_profiles", up: "supabase/migrations/0199_member_profiles.sql",
   down: "supabase/migrations/down/0199_member_profiles.down.sql",
+}, {
+  name: "0200_member_profile_commands", up: "supabase/migrations/0200_member_profile_commands.sql",
+  down: "supabase/migrations/down/0200_member_profile_commands.down.sql",
 }];
 // From 0198 on each migration builds on the ones before it, so all later ones are taken back first, newest first.
 ROLLBACK_ROUNDTRIP_MIGRATIONS.filter(({ name }) => name >= "0198").forEach((pair, index, stack) => {

@@ -6368,6 +6368,7 @@ export type Database = {
         }
       }
       cleanup_scan_idempotency: { Args: never; Returns: undefined }
+      close_membership: { Args: { p_operation_key: string }; Returns: Json }
       close_open_bottle: {
         Args: {
           p_actual_remaining_ml: number
@@ -6396,6 +6397,15 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      confirm_member_age: {
+        Args: {
+          p_age_version: string
+          p_country: string
+          p_old_enough: boolean
+          p_operation_key: string
+        }
+        Returns: Json
       }
       count_import_batch_rows: {
         Args: { p_batch_id: string }
@@ -6438,6 +6448,7 @@ export type Database = {
         Args: { p_enrichments: Json; p_restaurant_id: string }
         Returns: number
       }
+      find_members: { Args: { p_handle: string }; Returns: Json }
       find_or_create_wine: {
         Args: {
           p_country?: string
@@ -6986,6 +6997,9 @@ export type Database = {
         }
         Returns: Json
       }
+      public_member_profile: { Args: { p_member_id: string }; Returns: Json }
+      read_member_profile: { Args: { p_member_id: string }; Returns: Json }
+      read_member_records: { Args: never; Returns: Json }
       read_my_membership: { Args: never; Returns: Json }
       reclaim_stuck_invoice_extract_jobs: {
         Args: { p_stuck_after_seconds: number }
@@ -7085,6 +7099,15 @@ export type Database = {
       }
       revert_import_batch: { Args: { p_batch_id: string }; Returns: number }
       revert_import_session: { Args: { p_session_id: string }; Returns: Json }
+      save_member_profile: {
+        Args: {
+          p_audience: string
+          p_display_name: string
+          p_expected_version: number
+          p_operation_key: string
+        }
+        Returns: Json
+      }
       search_wines_fuzzy: {
         Args: {
           p_limit?: number
@@ -7100,6 +7123,14 @@ export type Database = {
       seed_reason_codes: {
         Args: { p_restaurant_id: string }
         Returns: undefined
+      }
+      set_member_consent: {
+        Args: {
+          p_agreed: boolean
+          p_consent_version: string
+          p_operation_key: string
+        }
+        Returns: Json
       }
       set_wine_availability: {
         Args: { p_direction: string; p_note: string; p_wine_id: string }
