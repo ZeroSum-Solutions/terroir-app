@@ -64,7 +64,7 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
     <Moved value={moved}>
       <div className="grid gap-lg" onClickCapture={settledPress}>
         {failed}
-        {standing.moderator ? <Link href={DESK} className="inline-flex min-h-11 items-center justify-self-start text-control font-semibold underline focus-ring">Open the moderation desk</Link> : null}
+        {standing.moderator && !standing.suspension ? <Link href={DESK} className="inline-flex min-h-11 items-center justify-self-start text-control font-semibold underline focus-ring">Open the moderation desk</Link> : null}
         {standing.suspension ? (
           <section className="rounded-card border border-risk-ink bg-risk-wash p-md text-control text-risk-ink">
             <h2 className="font-semibold">{suspensionWords(standing.suspension)}</h2>
@@ -85,7 +85,7 @@ function Reports({ accountId, check }: { accountId: string; check: number }) {
   return (
     <SafetyList
       title="Your reports" about="What you reported, and what came of it." empty="You haven’t reported anything." older="Show earlier reports"
-      list={list} rowKey={(row) => row.reportId}
+      list={list}
     >
       {(row) => (
         <>
@@ -105,7 +105,7 @@ function Notices({ accountId, check }: { accountId: string; check: number }) {
     <SafetyList
       title="Decisions about you" empty="There are none."
       about="If a moderator hides something you wrote, warns you or suspends you, it is listed here. What is decided about a club, an event, a lesson or a page is not."
-      older="Show earlier decisions" list={list} rowKey={(row) => row.decisionId}
+      older="Show earlier decisions" list={list}
     >
       {(row) => (
         <>

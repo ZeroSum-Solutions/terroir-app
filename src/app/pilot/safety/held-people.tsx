@@ -92,7 +92,7 @@ export function HeldPeople({ view, accountId, check }: { view: "blocks" | "mutes
   }
 
   return (
-    <SafetyList title={words.title} about={words.about} empty={words.empty} older={words.older} list={list} rowKey={(row) => row.memberId} heading={heading} status={said.words} change={`${sure} ${problem} ${busy}`}>
+    <SafetyList title={words.title} about={words.about} empty={words.empty} older={words.older} list={list} heading={heading} status={said.words} change={`${sure} ${problem} ${busy}`}>
       {(row) => (
         <Person
           row={row} words={words} busy={busy} working={busy && asked === row.memberId} sure={sure === row.memberId} asking={sure !== null}

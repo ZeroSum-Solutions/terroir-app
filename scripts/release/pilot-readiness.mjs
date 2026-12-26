@@ -61,6 +61,10 @@ export function validateEnvShape(env = process.env) {
     // Unset, every visitor shares one sign-in allowance (src/lib/auth/client-address.ts).
     ["TERROIR_CLIENT_ADDRESS_HEADER", (v) => CLIENT_ADDRESS_HEADERS.has(v.toLowerCase()), true],
     ["NEXT_PUBLIC_SUPABASE_AUTH_COOKIE_NAME", (v) => COOKIE_NAME_RE.test(v), false],
+    // Unset, visitors can't answer the age question and see no wine pages (src/lib/pilot/age-cookie.ts).
+    ["TERROIR_AGE_COOKIE_SECRET", (v) => v.length >= 32, false],
+    // Made-up data has no place on a hosted server, whatever the value (src/lib/pilot/fakes.ts).
+    ["TERROIR_PILOT_FAKES", () => false, false],
   ];
   for (const [name, validate, required] of rules) {
     const raw = env[name];

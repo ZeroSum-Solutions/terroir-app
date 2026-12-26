@@ -4,6 +4,7 @@ import path from "node:path";
 import type { IncomingMessage } from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubAppEnvironment, TOKEN_HASH } from "@/app/api/pilot/session/recovery/recovery.fixtures.test-helper";
+import { createAccountSchema, MEMBER_CONSENT } from "@/domains/pilot/people/port";
 import { AGE_RULE } from "@/lib/pilot/age-contract";
 import { observePilotFailures, REFERENCE_HEADER } from "./failure-observer";
 import { memorySink } from "./failure-report";
@@ -35,11 +36,17 @@ let server: Awaited<ReturnType<typeof serve>>;
 let stop: () => void;
 
 /** What a handler needs before it opens a session; every other one opens it first. */
-const QUERY: Record<string, string> = { "GET team": `?businessId=${ID}`, "GET setup/venue-settings": `?businessId=${ID}&venueId=${ID}` };
+const QUERY: Record<string, string> = {
+  "GET people": "?view=me", "GET team": `?businessId=${ID}`, "GET setup/venue-settings": `?businessId=${ID}&venueId=${ID}`,
+};
 const SESSION = JSON.stringify({ email: "guest@example.test", password: "synthetic" });
 const BODY: Record<string, string> = {
   "POST account/password": JSON.stringify({ accountId: ID, currentPassword: "synthetic-old", newPassword: "synthetic-new", confirmation: "synthetic-new" }),
   "POST age": JSON.stringify({ oldEnough: true, ruleVersion: AGE_RULE.version }),
+  "POST people": JSON.stringify(createAccountSchema.parse({
+    version: 1, kind: "create_account", email: "guest@example.test", password: "synthetic-password", handle: "example_person", displayName: "Example person",
+    age: { oldEnough: true, ruleVersion: AGE_RULE.version, country: "US" }, consent: { agreed: true, version: MEMBER_CONSENT.version },
+  })),
   "POST session/recovery": JSON.stringify({ email: "guest@example.test" }),
   "POST session/recovery/password": JSON.stringify({ tokenHash: TOKEN_HASH, password: "synthetic", confirm: "synthetic" }),
 };

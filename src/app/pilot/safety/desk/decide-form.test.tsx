@@ -605,11 +605,11 @@ describe("a decision", () => {
     expect([page.textContent?.includes("Reading the case again…"), page.textContent?.includes(refused!)]).toEqual([true, true]);
     await act(async () => late.resolve(undefined));
     await settle();
-    expect(page.textContent).toContain("We couldn’t read the case again, so this is how it was before.");
+    expect(page.textContent).toContain("This case may be out of date. We couldn’t load this.");
     expect(page.textContent).toContain(refused);
     expect([...page.querySelectorAll("button")].filter((one) => one.textContent === "Try again")).toHaveLength(1);
     await press("Try again");
-    expect(page.textContent).not.toMatch(/couldn’t read the case|Reading the case again/);
+    expect(page.textContent).not.toMatch(/out of date|Reading the case again/);
     expect(alertText()).toBe("We never got an answer about your last decision. It was not saved when this case was last read.");
   });
 

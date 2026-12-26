@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { announcePilotSessionChange, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { announcePilotSessionChange, requestPilotVisibilityCheck, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { LANE_ENTRIES } from "./shell/lane-entries";
 import { WorkspaceNavigation } from "./workspace-navigation";
 import type { WorkspaceContext } from "@/domains/personas/workspace-context";
@@ -148,6 +150,26 @@ describe("consumer navigation once the lanes are ready", () => {
     expect(links(container, "Workspace sections")).toEqual(["Home", "Cellar", "Discover", "Inbox", "Me"]);
     expect(links(container, "Inside Cellar")).toEqual([LANE_ENTRIES.bottles.label, LANE_ENTRIES.storage.label, LANE_ENTRIES.label.label]);
     expect([...container.querySelectorAll('a[aria-current="page"]')].map((link) => link.textContent)).toEqual(["Cellar", LANE_ENTRIES.storage.label]);
+  });
+  it("keeps the row's room, with nothing in it to see, while the same person's access is checked again, and lets it go when signed out", async () => {
+    route.pathname = "/pilot/storage"; route.query = `tenantId=${personal.tenantId}`;
+    let answer!: (response: Response) => void;
+    stubWorkspaces(Response.json({ contexts: [personal] }), new Promise<Response>((done) => { answer = done; }));
+    const container = await mount();
+    const held = () => container.querySelector<HTMLElement>('nav[aria-label="Inside Cellar"]')?.dataset.held;
+    expect(held()).toBe("false");
+    await act(async () => { requestPilotVisibilityCheck(); });
+    expect([held(), container.querySelector(".shell-tabs")]).toEqual(["true", null]);
+    await act(async () => { answer(new Response(null, { status: 401 })); });
+    expect(held()).toBeUndefined();
+    expect(readFileSync(resolve("src/app/pilot/shell/tab-sections.module.css"), "utf8")).toContain('.sections[data-held="true"] { visibility: hidden; }');
+  });
+  it.each<[string, () => void]>([["someone else may be signed in", () => announcePilotSessionChange()], ["the person goes to a page without a row", () => { route.pathname = "/pilot/account"; requestPilotVisibilityCheck(); }]])("keeps no room when %s", async (_what, change) => {
+    route.pathname = "/pilot/storage"; route.query = `tenantId=${personal.tenantId}`;
+    stubWorkspaces(Response.json({ contexts: [personal] }), new Promise<Response>(() => {}), new Promise<Response>(() => {}));
+    const container = await mount();
+    await act(async () => { change(); });
+    expect(container.querySelector('nav[aria-label="Inside Cellar"]')).toBeNull();
   });
   it("leaves the restaurant's own navigation as it is", async () => {
     stubWorkspaces(Response.json({ contexts: [fullVenue, personal] }));

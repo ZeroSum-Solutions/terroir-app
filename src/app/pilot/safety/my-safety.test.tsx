@@ -416,6 +416,13 @@ it("shows the way to the desk to moderators only", async () => {
   server.safety.moderators.add(bo);
   await comeBack();
   expect(link()?.textContent).toBe("Open the moderation desk");
+  // The desk is closed to a moderator who is suspended.
+  const theirs = { kind: "post" as const, id: uuid(750) };
+  server.safety.put({ ...theirs, writer: member(bo), text: "Theirs" });
+  await run(server.safety, ana, { kind: "report", item: theirs, reason: "hate", note: null });
+  await run(server.safety, mod, { kind: "decide", item: theirs, decision: { action: "suspend", rule: "hate", days: 1 }, note: "Mean.", seen: { reports: 1, decisions: 0, suspensions: 0 } });
+  await comeBack();
+  expect([document.body.textContent?.includes("Your account is suspended"), link()]).toEqual([true, null]);
 });
 
 describe("reports and decisions", () => {

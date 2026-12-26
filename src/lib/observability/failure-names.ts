@@ -17,7 +17,7 @@ const ERROR_NAMES: ReadonlySet<string> = new Set([
   "HandledFailureError", "UpstreamError",
   // The pilot's domains, adapters and routes.
   "AgentContextSourceError", "BottleHistoryUnavailable", "BottleReadUnavailable", "CatalogReadUnavailable", "ConversationRefusal",
-  "ConversationStoreFault", "CustodyContractError", "LastCountError", "OpenBottleAgeError", "PhysicalLedgerError", "PilotBodyError", "PosImportAlreadyMapped",
+  "ConversationStoreFault", "CustodyContractError", "LastCountError", "OpenBottleAgeError", "PeopleUnavailable", "PhysicalLedgerError", "PilotBodyError", "PosImportAlreadyMapped",
   "ProposalAdapterError", "ProposalError", "ProposalOnlyTransportError", "ProviderTransportError",
   "PurchasingHistoryError", "PurchasingReadError",
   "ReceiptCostUnavailable", "ReceiptMismatchError", "ReceivingAdapterError", "ReceivingError", "ReconciliationError", "ReconciliationReadError",

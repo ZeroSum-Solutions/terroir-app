@@ -403,12 +403,24 @@ place in a restaurant. No stored row changes, and nothing calls the new function
   page that reads memberships is running in that moment. Run it again, best at a quiet time.
   A sign-up that waits for the file fails and is tried again.
 
+### Migration 0199 on a database in use
+
+0199 lets a person join, with a profile, an age confirmation, a consent and a personal cellar. It adds three closed tables, one
+private table of operation keys, and one command and one read for signed-in people. No stored row changes.
+
+- **A person's first join holds the grant lock until it commits,** as creating a restaurant does. A delivery, count, till import
+  or move sent in that moment is refused with `40001`, writes nothing and must be sent again.
+- **A change to the age rule or the member terms is a new migration** (`member_internal.rules`), landed together with the app's.
+- **It can't be taken back once somebody joined.** The down file stops with `MEMBER_PROFILES_DOWN_REQUIRES_NO_ROWS`, also for a
+  profile that is closed. Go forward with a new migration. Before that check it takes its
+  locks: it waits for the first one only, and stops with `55P03`, having changed nothing, when somebody is at work. Run it again.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197` and `0198`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198` and `0199`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
