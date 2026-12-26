@@ -83,7 +83,7 @@ export function appEnvironment(status, origin) {
  * stay fixed whatever probe is passed.
  */
 export async function runDevLocal({ argv = process.argv, probe = probeAppPort } = {}) {
-  assertCleanProcessEnvironment();
+  assertCleanProcessEnvironment({ pilotFakes: true });
   if (argv.length !== 2) throw new Error("Candidate app port/host overrides are disabled.");
   const status = verifiedCandidateStatus();
   await probe(3140, "127.0.0.1");

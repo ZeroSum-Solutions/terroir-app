@@ -141,19 +141,37 @@ const legacyApi = [
 ];
 
 /**
- * Consumer routes of docs/plans/2026-12-26-consumer-build.md. Once a lane's writes are live, lane P's slice 11
- * deletes its name here and adds a row for each write method. No test asks for that by itself.
+ * Consumer routes of docs/plans/2026-12-26-consumer-build.md. The pull request that connects one changes its line here,
+ * whichever lane it is. A `GET` that works: "reads". A `POST` that works: delete the line and add one row above for it,
+ * which names every command and everything it writes, with `readInEffect: true` when it writes nothing.
+ * `agent-action-map.test.ts` fails while a line or a row is untrue.
  */
-const CONSUMER = "Consumer route. It answers 503 and writes nothing until its lane connects real data; lane P then moves its writes into the table above (`docs/plans/2026-12-26-consumer-build.md`, slice 11). The assistant has no transport to it.";
-const consumerApi = [
-  "bottles", "clubs", "feed", "inbox", "label", "learn", "market", "media", "people", "producers", "reviews",
-  "safety", "storage", "story", "wines",
-];
+export const consumerRoutes: Readonly<Record<string, "not connected" | "reads">> = {
+  bottles: "not connected",
+  clubs: "not connected",
+  feed: "not connected",
+  inbox: "not connected",
+  label: "not connected",
+  learn: "not connected",
+  market: "not connected",
+  media: "not connected",
+  people: "not connected",
+  producers: "not connected",
+  reviews: "not connected",
+  safety: "not connected",
+  storage: "not connected",
+  story: "not connected",
+  wines: "not connected",
+};
+const CONSUMER = {
+  "not connected": "Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.",
+  reads: "Consumer route. It reads real data; its `POST` answers 503 and writes nothing. The assistant has no transport to it.",
+};
 
 /** Write files that are not pilot actions, or not live yet. Every write file under src/ is a row above or under exactly one of these exclusions. */
 export const outsideTheMap: readonly OutsideEntry[] = [
   ...legacyApi.map((name) => ({ prefix: `src/app/api/${name}/`, reason: LEGACY })),
-  ...consumerApi.map((name) => ({ prefix: `src/app/api/pilot/${name}/`, reason: CONSUMER })),
+  ...Object.entries(consumerRoutes).map(([name, state]) => ({ prefix: `src/app/api/pilot/${name}/`, reason: CONSUMER[state] })),
   { prefix: "src/app/api/pilot/age/", reason: "A visitor's own answer about their age. It sets one signed cookie in that browser, writes no row and changes no account. The assistant has no transport to it." },
   { prefix: "src/app/api/dev-login/", reason: "Development sign-in bypass: it answers 404 in production, `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it." },
   { prefix: "src/app/auth/", reason: "Account state (sign-out route, password reset server action), not a pilot write. `src/proxy.ts` answers 404 for these paths, and the assistant has no transport to them." },

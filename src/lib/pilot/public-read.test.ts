@@ -276,11 +276,12 @@ describe("the age route", () => {
     expect(await standing(cookie)).toEqual({ version: 1, confirmedBy: "browser", account: "joined" });
     replies.set(MINE, () => Response.json({ version: 1, view: "me", state: "not_joined", accountId: alice.id, marked: false }));
     expect(await standing()).toEqual({ version: 1, confirmedBy: null, account: "signed_in" });
-    // Only here, and only until the member tables are on main.
-    replies.set(MINE, noFunction);
-    expect(await standing()).toEqual({ version: 1, confirmedBy: null, account: "signed_in" });
-    replies.set(MINE, refusal(502));
-    expect((await GET(request(""))).status).toBe(503);
+  });
+  it.each<[string, () => Response | Promise<Response>]>([["can't find the function", noFunction], ["is down", refusal(502)]])("is a 503 when the database %s, also with a yes in the browser", async (_what, answer) => {
+    const { cookie } = await yes();
+    await signInAs(alice);
+    replies.set(MINE, answer);
+    for (const given of ["", cookie]) expect((await GET(request(given))).status).toBe(503);
   });
   it("marks the cookie Secure on a secure address", async () => {
     vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.example.test");

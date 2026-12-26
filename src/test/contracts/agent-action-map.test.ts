@@ -1,11 +1,11 @@
 import { existsSync, readFileSync, symlinkSync } from "node:fs";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { PROPOSAL_KINDS } from "@/domains/agents/proposal";
 
 import { CLEARING_CASES, type ClearingCase } from "./agent-action-map.clearing";
-import { actionRows, notCovered, outsideTheMap, proposalTransportUsers, scope, type ActionRow } from "./agent-action-map.data";
+import { actionRows, consumerRoutes, notCovered, outsideTheMap, proposalTransportUsers, scope, type ActionRow } from "./agent-action-map.data";
 import {
   checkKinds, compareTransportUsers, coverageFailures, discoverTransportFiles, discoverWriteFiles, routeMethodFailures,
   TRANSPORT_MARKERS, unsupportedRouterRoots,
@@ -45,6 +45,30 @@ describe("pilot action map (real tree)", () => {
     expect(outsideTheMap.length).toBeGreaterThan(0);
     expect(unsupportedRouterRoots(REAL)).toEqual([]);
     expect(coverageFailures(discoverWriteFiles(REAL), actionRows, outsideTheMap)).toEqual([]);
+  });
+
+  /** A method that answers "not ready" before it does anything else, at least while the fake switch is off. */
+  const isStub = (file: string, method: string) => new RegExp(
+    `^export async function ${method}\\([^)]*\\): Promise<Response> \\{\\s*(?:if \\(!pilotFakesOn\\(\\)\\) )?return notReady\\(\\);`, "mu",
+  ).test(readFileSync(path.join(REAL, file), "utf8"));
+
+  it.each(Object.entries(consumerRoutes))("says the truth about the consumer route %s, which is %s", async (name, state) => {
+    const folder = `src/app/api/pilot/${name}/`, file = `${folder}route.ts`;
+    const wrong = `/api/pilot/${name}: change its line in agent-action-map.data.ts, as rule 13 of the consumer build plan says`;
+    expect({ GET: isStub(file, "GET"), POST: isStub(file, "POST") }, wrong).toEqual({ GET: state === "not connected", POST: true });
+    // The line speaks for the whole folder, so nothing else in it may write.
+    expect(discoverWriteFiles(REAL).map((found) => found.file).filter((found) => found.startsWith(folder)), wrong).toEqual([file]);
+    expect(readFileSync(path.join(REAL, file), "utf8"), wrong).not.toMatch(/\b(?:PUT|PATCH|DELETE)\b/u);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const route = await import(`../../app/api/pilot/${name}/route.ts`) as Record<string, (request: Request) => Promise<Response>>;
+    for (const method of state === "reads" ? ["POST"] : ["GET", "POST"]) {
+      const answer = await route[method](new Request(`http://127.0.0.1:3140/api/pilot/${name}`, { method, ...(method === "POST" ? { body: "{}" } : {}) }));
+      expect([method, answer.status, await answer.json()], wrong).toEqual([method, 503, expect.objectContaining({ code: "not_ready" })]);
+    }
+  });
+
+  it("has no row for a method that is still a stub", () => {
+    expect(actionRows.filter((row) => row.method !== "server action" && isStub(row.handler, row.method)).map((row) => row.handler)).toEqual([]);
   });
 
   it("has a row for each write method of each rowed route file, by the shared route inventory", () => {
