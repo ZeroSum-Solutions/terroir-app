@@ -12,8 +12,8 @@ import { confirmCluster, stackReaders } from "../local/live-stack.mjs";
 import { clusterGuardSql } from "../local/live-verification.mjs";
 import { PGTAP_PRELUDE, parseTap } from "../local/verify-phase.mjs";
 import { acquireStackLock } from "./lock.mjs";
-import { forwardMigrations, transactionControlIn, utf8Text } from "./migrations.mjs";
-import { preflightForwardSuite } from "./sql-suite-plain.mjs";
+import { forwardMigrations } from "./migrations.mjs";
+import { preflightForwardSuite, roundtripFileProblem } from "./sql-suite-plain.mjs";
 import { LEGACY_HISTORY_FLAG, PSQL_TIMEOUT_MS, assertHistoryMatches, assertOwnedStack, candidateStatus, pinnedQuery, redact, requireNetworkId, takeLegacyHistoryFlag } from "./stack.mjs";
 
 export { FORWARD_SUITE_HEADER, plainFileProblem, preflightForwardSuite, sqlStatements } from "./sql-suite-plain.mjs";
@@ -335,25 +335,24 @@ function runForward(history, stack) {
   }
 }
 
-/**
- * The files of one pair as text, in the order they are sent. One with transaction control or a psql meta-command is refused:
- * it could end the runner's transaction, and what the pair cleared and took down would stay that way.
- */
+/** The files of one pair as text, in the order they are sent. One that the check finds unsafe, or can't follow, is refused before anything is sent. */
 function roundtripFiles(pair, root = REPO_ROOT) {
   return [...(pair.unwind ?? []), pair.down, pair.seed, pair.up, pair.check].filter(Boolean).map((file) => {
-    const refuse = (why) => new Error(`REFUSING: ${file} (round trip of ${pair.name}) ${why}. The runner owns the transaction of every round trip (docs/runbooks/sql-suites.md).`);
-    const text = utf8Text(readFileSync(resolve(root, file)));
-    if (text === null) throw refuse("is not valid UTF-8");
-    let found;
-    try { found = transactionControlIn(text); } catch (error) { throw refuse(`cannot be checked: ${error.message}`); }
-    if (found.length) throw refuse(`could end the transaction: ${found.slice(0, 3).join("; ")}`);
-    return text;
+    const bytes = readFileSync(resolve(root, file)), problem = roundtripFileProblem(bytes);
+    if (problem) throw new Error(`REFUSING: ${file} (round trip of ${pair.name}) ${problem}. The runner owns the transaction of every round trip (docs/runbooks/sql-suites.md).`);
+    return bytes.toString("utf8");
   });
 }
 
-/** One pair as sent: its clearing if any, later downs if any, down, its seed if any, up, its check if any, all undone. */
-export function roundtripScript(pair, systemIdentifier, root = REPO_ROOT) {
-  return ["BEGIN;", clusterGuardSql(systemIdentifier), pair.clear ?? "", ...roundtripFiles(pair, root), "ROLLBACK;"].join("\n");
+/** The last line a round trip prints. Without it the script was cut short, whatever psql's exit code says. */
+const ROUND_TRIP_COMPLETE = "ROUND_TRIP_COMPLETE";
+
+/** One pair as sent: its clearing if any, later downs if any, down, its seed if any, up, its check if any, all undone.
+ * The marker set after BEGIN must still hold after the last file, or the round trip fails, as for a forward suite. */
+export function roundtripScript(pair, systemIdentifier, root = REPO_ROOT, marker = randomBytes(16).toString("hex")) {
+  const check = `do $roundtrip_runner$ begin if current_setting('terroir.roundtrip_runner', true) is distinct from '${marker}' then raise exception 'ROUND_TRIP_LEFT_RUNNER_TRANSACTION'; end if; end $roundtrip_runner$;`;
+  return ["BEGIN;", clusterGuardSql(systemIdentifier), `set local terroir.roundtrip_runner = '${marker}';`, pair.clear ?? "", ...roundtripFiles(pair, root),
+    check, `select '${ROUND_TRIP_COMPLETE}';`, "ROLLBACK;"].join("\n");
 }
 
 function runRollback(history, stack, only) {
@@ -365,9 +364,10 @@ function runRollback(history, stack, only) {
   for (const pair of pairs) roundtripFiles(pair);
   const release = stack.lock("db:test:rollback");
   try {
-    const { read, systemIdentifier } = checkedStack(stack, history);
+    const { read, systemIdentifier } = checkedStack(stack, history, forwardPsql());
     for (const pair of pairs) {
-      read.sql(roundtripScript(pair, systemIdentifier));
+      const output = read.sql(roundtripScript(pair, systemIdentifier));
+      if (output.split("\n").at(-1) !== ROUND_TRIP_COMPLETE) throw new Error(`round trip of ${pair.name} did not run to its end`);
       console.log(`rollback down->up ${pair.check ? "check" : "smoke test"} ok (rolled back): ${pair.name}`);
     }
     if (only) console.log(`NOT RUN (only ${only} was asked for): ${ROLLBACK_ROUNDTRIP_MIGRATIONS.length - pairs.length} other round trip(s)`);

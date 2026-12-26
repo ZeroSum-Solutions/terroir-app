@@ -1,10 +1,12 @@
 // Plain file rules of the forward SQL suites: the preflight that refuses a suite, or a file it
-// includes, that the runner cannot follow. Pure text checks; no Docker, no database.
+// includes, that the runner cannot follow; and the same for the files of a down -> up round trip.
+// Pure text checks; no Docker, no database.
 import { readFileSync } from "node:fs";
 import { dirname, relative, resolve, sep } from "node:path";
 
 import { REPO_ROOT } from "../local/candidate-target.mjs";
 import { inlineIncludes } from "../local/verify-phase.mjs";
+import { clientEncodingIn, transactionControlIn, utf8Text } from "./migrations.mjs";
 import { BLANK, lexSql } from "./sql-lexer.mjs";
 
 /**
@@ -126,14 +128,37 @@ function continuesString(text) {
   return false;
 }
 
-/** Why a suite or included file breaks a plain file rule, or null. Checked on its bytes. */
-export function plainFileProblem(bytes) {
-  let text;
-  try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { return "is not valid UTF-8"; }
+/** Why a file is not plain UTF-8 text whose lines end in a line feed, or null. */
+function byteProblem(bytes) {
+  const text = utf8Text(bytes);
+  if (text === null) return "is not valid UTF-8";
   if (text.includes("\r")) return "contains a carriage return";
   const control = CONTROL_BYTE.exec(text);
-  if (control) return `contains a control byte (0x${control[0].charCodeAt(0).toString(16).padStart(2, "0")})`;
-  return continuesString(text) ? "contains a string continuation" : null;
+  return control ? `contains a control byte (0x${control[0].charCodeAt(0).toString(16).padStart(2, "0")})` : null;
+}
+
+/** Why a suite or included file breaks a plain file rule, or null. Checked on its bytes. */
+export function plainFileProblem(bytes) {
+  return byteProblem(bytes) ?? (continuesString(utf8Text(bytes)) ? "contains a string continuation" : null);
+}
+
+/**
+ * Why a file of a down -> up round trip could end the runner's transaction or hide its last lines, or null. Two readings must
+ * both find nothing: the one of the migration runner (transactionControlIn, clientEncodingIn), which also takes a continued
+ * string, and the one of the forward suites (sqlStatements). A COPY is refused: psql reads the lines after it as data.
+ */
+export function roundtripFileProblem(bytes) {
+  const problem = byteProblem(bytes);
+  if (problem) return problem;
+  const text = utf8Text(bytes);
+  try {
+    const found = [...transactionControlIn(text), ...clientEncodingIn(text)];
+    if (found.length) return `could end the transaction: ${found.slice(0, 3).join("; ")}`;
+    const bad = sqlStatements(text).find((s) => s.control || s.meta || s.keyword === "copy");
+    if (bad) return `could end the transaction: ${bad.text.slice(0, 80)}`;
+  } catch (error) { return `cannot be checked: ${error.message}`; }
+  const escape = UNFOLLOWABLE.exec(text);
+  return escape ? `changes how psql reads the file or opens a second session: ${escape[0].slice(0, 40)}` : null;
 }
 
 /** Applies the plain file rules to a suite and every file it includes, as inlineIncludes follows them. */
