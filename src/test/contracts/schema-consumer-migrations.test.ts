@@ -209,6 +209,16 @@ function count(sum: Map<string, number>, { head, text }: Statement): void {
   });
 }
 
+/**
+ * The commands of a migration keep their answers in a table of 0199, whose down file looks for profiles only. So the down
+ * file of each migration deletes the answers of its own commands. A kind in a parameter counts as every kind that its
+ * function lets in with "<parameter> not in (...)".
+ */
+const ANSWERS = "member_internal.requests";
+const answersOf = (made: Made[]) => new Set(made.filter(({ replaces }) => !replaces).flatMap(({ statement }) => statement.bodies).flatMap((body) =>
+  [...body.matchAll(/\bmember_internal\s*\.\s*remember\s*\([^,]*,\s*('\w+'|\w+)/gi)].flatMap(([, kind]) =>
+    kind!.startsWith("'") ? [kind!] : new RegExp(`\\b${kind} not in \\(([^)]*)\\)`).exec(body)?.[1]!.match(/'\w+'/g) ?? [kind!])));
+
 const CHECKS = {
   "uses only the forms that these checks can read": ({ up, down }: Migration) => [
     ...up.filter((statement) => !UP.test(statement.head) && !onlyLooks(statement)),
@@ -234,6 +244,7 @@ const CHECKS = {
   "takes nothing away from older migrations, and its down file drops all it made and nothing else": ({ up, down, made }: Migration) => {
     const sum = new Map<string, number>(), constraints = "alter table (NAME drop constraint \\w+)";
     for (const statement of up) count(sum, statement);
+    for (const kind of answersOf(made)) sum.set(`row kind=${kind} on ${ANSWERS}`, 1);
     const taken = [...sum].filter(([, by]) => by < 0).map(([thing]) => `${thing}: an older migration made it`);
     const inside = down.flatMap(({ bodies }) => bodies.flatMap(statements)).filter(({ head }) => head.startsWith("delete "));
     for (const statement of [...down, ...inside]) count(sum, statement);
@@ -314,6 +325,11 @@ describe.each(consumer)("migration $name", (one) => {
     const guard = one.down.find(isGuard)?.raw;
     if (guard) expect(readFileSync(join(process.cwd(), "supabase/tests", `${one.name}.sql`), "utf8")).toContain(`throws_ok($down$${guard};$down$`);
   });
+
+  it("has a suite that sees its down file delete the answers of its commands", () => {
+    const suite = readFileSync(join(process.cwd(), "supabase/tests", `${one.name}.sql`), "utf8");
+    for (const { raw } of one.down.filter(({ head }) => head.startsWith(`delete from ${ANSWERS} `))) expect(suite).toContain(`\n${raw};\n`);
+  });
 });
 
 it("0198 adds one step at the start of the two functions it replaces, and nothing else", () => {
@@ -375,6 +391,19 @@ notify pgrst,'reload schema';`;
     const loud = (sql: string) => sql.replace(/\b(create|table|function|grant|execute|on|to|drop|lock|revoke|all|from|alter|do|insert|delete)\b/g, (word) => word.toUpperCase())
       .replace(/^/gm, "  /* note; */ ").replace(/$/gm, " -- ' ; $$");
     expect(sample(loud(UP), loud(DOWN))).toEqual([]);
+  });
+
+  it("wants the answers of new commands deleted, and no others", () => {
+    const send = (kind: string, first = "") => swap(UP, "revoke all on public.posts", `create function shop.send(p_kind text) returns jsonb language plpgsql set search_path='' as $$begin ${first}
+      return member_internal.remember(null, ${kind},null,'[]','{}');end $$;\nrevoke all on public.posts`);
+    const gone = (kinds: string) => more(DOWN, `delete from member_internal.requests where kind in (${kinds})`);
+    const LIST = "if p_kind not in ('buy','sell') then raise exception 'NO';end if;", left = (kind: string, how = "not dropped") => `row kind=${kind} on member_internal.requests: ${how}`;
+    expect(sample(send("'buy'"), gone("'buy'"))).toEqual([]);
+    expect(sample(send("'buy'"), DOWN)).toEqual([left("'buy'")]);
+    expect(sample(send("'buy'"), gone("'buy','join'"))).toEqual([left("'join'", "dropped, but not made here")]);
+    expect(sample(send("p_kind", LIST), gone("'buy','sell'"))).toEqual([]);
+    expect(sample(send("p_kind", LIST), gone("'buy'"))).toEqual([left("'sell'")]);
+    expect(sample(send("p_kind"), gone("'buy'"))).toEqual([left("p_kind"), left("'buy'", "dropped, but not made here")]);
   });
 
   it.each<[string, string, string, ...string[]]>([
