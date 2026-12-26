@@ -113,3 +113,9 @@ export function holdAnswers() {
   });
   return async () => { vi.mocked(fetch).mockImplementation(answer); await act(async () => go()); await settle(); };
 }
+/** Whether a link of the app would lead away now. */
+export async function leaves() {
+  const event = new CustomEvent("terroir:workspace-navigation", { cancelable: true, detail: {} });
+  await act(async () => { window.dispatchEvent(event); });
+  return !event.defaultPrevented;
+}
