@@ -6,8 +6,10 @@ import type { BottleCommand, BottleReceipt, BottlesRefusalCode } from "@/domains
 
 import { sendBottle, UNKNOWN, type Refused } from "./bottles-api";
 
-/** The refusals of a claim that come after the search for its key. So after one of these an earlier try of the same claim was not saved either. */
-const KEY_IS_NEW: ReadonlySet<string> = new Set<BottlesRefusalCode>(["BOTTLES_KEY_CONFLICT", "BOTTLES_NOT_FOUND", "BOTTLES_CLAIM_CHANGED", "BOTTLES_CLAIMS_FULL", "BOTTLES_DATE_AHEAD"]);
+/** The refusals that come after the search for the key. So after one of these an earlier try of the same command was not saved either. */
+const KEY_IS_NEW: ReadonlySet<string> = new Set<BottlesRefusalCode>(["BOTTLES_KEY_CONFLICT", "BOTTLES_NOT_FOUND", "BOTTLES_CHANGED", "BOTTLES_CLAIM_CHANGED", "BOTTLES_CLAIMS_FULL", "BOTTLES_DATE_AHEAD"]);
+/** How a command ended, for the page to say. */
+export const savedWords = ({ replayed }: BottleReceipt, words: string) => (replayed ? "This was already saved, so it wasn’t written again." : words);
 
 /** Sends one command at a time. It keeps its key until a receipt comes, also after a refusal: that says nothing about an earlier try. So the same command is done once. After a refusal the page reads again, and that finds out whether somebody else is signed in. */
 export function useBottleCommand(accountId: string) {

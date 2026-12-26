@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { ActionDialog } from "@/components/action-dialog";
 import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
@@ -18,6 +18,7 @@ import { ToCollection } from "./to-collection";
 import { useBottleCommand } from "./use-bottle-command";
 import { useBottlePages } from "./use-bottle-pages";
 import { focusIsFree, useGoOn } from "./use-go-on";
+import { YEAR_DOUBT, YearForm } from "./year-form";
 
 const ALL = "/pilot/bottles";
 
@@ -49,18 +50,18 @@ const nowOf = (rows: readonly HistoryEntry[], entryId: string): ClaimEntry | nul
 function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: string; bottleId: string; check: number; cleared: number; onOpen: (isOpen: boolean) => void }) {
   const { held, task, problem, read } = useBottlePages({ view: "bottle", id: bottleId }, accountId, check);
   const heading = useRef<HTMLHeadingElement>(null), list = useRef<HTMLOListElement>(null), retry = useRef<HTMLButtonElement>(null);
-  const adding = useRef<HTMLButtonElement>(null), refused = useRef<HTMLParagraphElement>(null), unsure = useRef<HTMLParagraphElement>(null);
+  const adding = useRef<HTMLButtonElement>(null), correcting = useRef<HTMLButtonElement>(null), refused = useRef<HTMLParagraphElement>(null), unsure = useRef<HTMLParagraphElement>(null);
   const goOn = useGoOn(list, retry, task !== null);
-  /** The line that is being changed, "new" for one to add, or null when the form is closed. */
-  const [form, setForm] = useState<ClaimEntry | "new" | null>(null);
+  /** The line that is being changed, "new" for one to add, "year" for the vintage, or null when no form is open. */
+  const [form, setForm] = useState<ClaimEntry | "new" | "year" | null>(null);
   /** The line that the person is asked about. */
   const [leaving, setLeaving] = useState<ClaimEntry | null>(null);
   /** How the last question ended, and the line where the reader goes on once it is on screen. */
   const [said, setSaid] = useState<{ words: string; entryId: string | null } | null>(null);
-  const save = useBottleCommand(accountId), back = useBottleCommand(accountId);
+  const save = useBottleCommand(accountId), back = useBottleCommand(accountId), year = useBottleCommand(accountId);
   const isUnsure = back.problem?.code === "unknown";
   /** Also when the form went before its answer came. */
-  const doubt = form === null && save.problem?.code === "unknown" ? DOUBT : null;
+  const doubt = form !== null ? null : save.problem?.code === "unknown" ? DOUBT : year.problem?.code === "unknown" ? YEAR_DOUBT : null;
 
   /** "Try again" goes while the list is read, so the reader waits at the end of it. */
   const beforeRetry = () => ((list.current?.lastElementChild as HTMLElement | null | undefined) ?? heading.current)?.focus({ preventScroll: true });
@@ -87,19 +88,18 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
   }, [leaving, back.problem]);
 
   /** One question at a time, and nothing more about the one before. */
-  function ask(about: { form: ClaimEntry | "new" } | { leaving: ClaimEntry }) {
+  function ask(about: { form: ClaimEntry | "new" | "year" } | { leaving: ClaimEntry }) {
     setSaid(null);
-    save.reset();
-    back.reset();
+    for (const command of [save, back, year]) command.reset();
     if ("form" in about) setForm(about.form); else setLeaving(about.leaving);
   }
   /** What had the focus goes, so the reader goes on at the line that they were on. */
-  function goBackTo(entry: ClaimEntry | "new" | null) {
-    setTimeout(() => { if (document.activeElement === document.body) ((entry && entry !== "new" ? lineOf(list.current, entry.entryId) : null) ?? adding.current)?.focus(); });
+  function goBackTo(entry: typeof form) {
+    setTimeout(() => { if (document.activeElement === document.body) ((entry && typeof entry === "object" ? lineOf(list.current, entry.entryId) : entry === "year" ? correcting.current : null) ?? adding.current)?.focus(); });
   }
   function close() {
     setForm(null);
-    if (save.problem?.code === "unknown") void read("all");
+    if (save.problem?.code === "unknown" || year.problem?.code === "unknown") void read("all");
     goBackTo(form);
   }
   function keep() {
@@ -136,27 +136,29 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
   const head = (
     <header className={held ? undefined : "mb-md"}>
       <h1 ref={heading} tabIndex={-1} className="wrap-anywhere font-serif focus-ring">{held?.last.bottle.wine.wineName ?? "Bottle history"}</h1>
-      {held ? <Facts bottle={held.last.bottle} /> : null}
+      {held ? <Facts bottle={held.last.bottle}>{form === null ? <PressButton ref={correcting} size="sm" onClick={() => ask({ form: "year" })}>Correct the vintage</PressButton> : null}</Facts> : null}
     </header>
   );
   if (refusal === "BOTTLES_NOT_FOUND" || refusal === "not_ready" || refusal === "SETUP_ACTOR_DISABLED") {
     return <>{head}<p role="alert" className="mb-md text-control">{problem?.refused.words}</p><ToCollection words="Go to your collection" /></>;
   }
   if (held === null) return <>{head}{failed ?? <p role="status" className="text-control text-ink-soft">Loading…</p>}</>;
+  const onSaved = (words: string, entryId: string) => { setForm(null); setSaid({ words, entryId }); void read("all"); }, onChanged = () => void read("all");
   const rows = newestLines(held.rows), about = leaving ? `${saidWords(leaving.said)}. ` : "";
   return (
     <>
       {head}
+      {form === "year" ? <div className="mt-md"><YearForm bottle={held.last.bottle} sameWine={held.last.sameWine} command={year} onSaved={onSaved} onRefused={onChanged} onClose={close} /></div> : null}
       <section aria-labelledby="history" className="mt-xl">
         <h2 id="history" className="font-serif text-subheading font-bold">Where it has been</h2>
         <p className="mt-xs text-control text-ink-soft">The oldest line comes first, after any line without a date. What you said about its past has a dashed edge.</p>
         <div className="my-md grid justify-items-start gap-sm">
           <p role="status" className="text-control empty:hidden">{said?.words ?? doubt}</p>
           {back.problem && leaving === null ? <p ref={refused} tabIndex={-1} role="alert" className={`${RISK} focus-ring`}>{back.problem.words}</p> : null}
-          {form === null ? <PressButton ref={adding} tone="primary" onClick={() => ask({ form: "new" })}>Add what you know</PressButton> : (
+          {form === "year" ? null : form === null ? <PressButton ref={adding} tone="primary" onClick={() => ask({ form: "new" })}>Add what you know</PressButton> : (
             <ClaimForm
               key={form === "new" ? "new" : form.entryId} bottleId={bottleId} entry={form === "new" ? null : form} now={form === "new" ? null : nowOf(held.rows, form.entryId)} command={save}
-              onSaved={(words, entryId) => { setForm(null); setSaid({ words, entryId }); void read("all"); }} onChanged={() => void read("all")} onClose={close}
+              onSaved={onSaved} onChanged={onChanged} onClose={close}
             />
           )}
         </div>
@@ -187,11 +189,12 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
 
 const lineOf = (list: HTMLElement | null, entryId: string) => list?.querySelector<HTMLElement>(`[data-entry="${entryId}"]`) ?? null;
 
-function Facts({ bottle }: { bottle: OwnBottle }) {
+function Facts({ bottle, children }: { bottle: OwnBottle; /** What can be done with its vintage. */ children: ReactNode }) {
   const { wine, place, slot, gone } = bottle;
   return (
     <>
       <p className="mt-sm text-body-lg">{wine.producerName}, {vintageWords(wine)}</p>
+      <div className="mt-xs empty:hidden">{children}</div>
       <p className="mt-md text-control font-semibold">{stateWords(bottle)}</p>
       {gone ? null : <p className="text-control">{slot ? `${placeWords(place)}: ${slot.unitName}, ${slot.slotName}` : placeWords(place)}</p>}
       <p className="text-control text-ink-soft">Only you can see this.</p>

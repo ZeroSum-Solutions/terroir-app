@@ -9,12 +9,15 @@ import { CLAIM_CONFIDENCES, CLAIM_KINDS, CLAIM_SOURCES, type BottleCommand, type
 
 import { CARD, INPUT, useLeaveGuardWithWords } from "../setup/setup-api";
 import { checkClaim, CLAIM_FIELDS, type ClaimField, type ClaimProblems } from "./claim-check";
-import type { useBottleCommand } from "./use-bottle-command";
+import { savedWords, type useBottleCommand } from "./use-bottle-command";
 
 /** Words about what went wrong. */
 export const RISK = "rounded-md bg-risk-wash px-sm py-xs text-control text-risk-ink";
 /** For when the request whose answer is unknown can't be sent again, because its form is gone. */
 export const DOUBT = "We don’t know if that was saved. Look for it in the list before you write it again.";
+/** Why a form keeps the person on the page. */
+export const leaveWords = (busy: boolean, unsure: boolean) => (busy ? "This is still being sent. Wait for the answer, then leave."
+  : unsure ? "We don’t know yet if this was saved. Send it again or close it before you leave this page." : "Save this or cancel it before you leave this page.");
 export type ClaimEntry = Extract<HistoryEntry, { kind: "claim" }>;
 const MONTHS = Array.from({ length: 12 }, (_, index) => [String(index + 1).padStart(2, "0"),
   new Intl.DateTimeFormat(undefined, { calendar: "gregory", month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(2020, index, 1)))] as const);
@@ -41,8 +44,7 @@ export function ClaimForm({ bottleId, entry, now, command: { send, busy, problem
   /** The line that is replaced, or null for a new one. */
   const target = useRef(entry?.entryId ?? null);
   const save = useRef<HTMLButtonElement>(null);
-  const held = useLeaveGuardWithWords(typed || busy || unsure, busy ? "This is still being sent. Wait for the answer, then leave."
-    : unsure ? "We don’t know yet if this was saved. Send it again or close it before you leave this page." : "Save this or cancel it before you leave this page.");
+  const held = useLeaveGuardWithWords(typed || busy || unsure, leaveWords(busy, unsure));
   useEffect(() => { title.current?.focus(); }, []);
   // The button is off while it is busy, and that drops the keyboard's place.
   useEffect(() => { if (problem && document.activeElement === document.body) save.current?.focus(); }, [problem]);
@@ -69,7 +71,7 @@ export function ClaimForm({ bottleId, entry, now, command: { send, busy, problem
   async function deliver(command: BottleCommand) {
     setSent(command);
     const receipt = await send(command);
-    if (receipt) onSaved(receipt.replayed ? "This was already saved, so it wasn’t written again." : "Saved.", receipt.entryId);
+    if (receipt) onSaved(savedWords(receipt, "Saved."), receipt.entryId);
     else onChanged();
   }
 
@@ -108,12 +110,12 @@ export function ClaimForm({ bottleId, entry, now, command: { send, busy, problem
   );
 }
 
-const Labelled = ({ label, problem, children }: { label: string; problem?: ReactNode; children: ReactNode }) => <div className="min-w-0"><label className="block text-control">{label}{children}</label>{problem}</div>;
+export const Labelled = ({ label, problem, children }: { label: string; problem?: ReactNode; children: ReactNode }) => <div className="min-w-0"><label className="block text-control">{label}{children}</label>{problem}</div>;
 
-function Choice({ choices, chosen = "", none = "Choose", ...select }: Omit<Parameters<typeof SelectField>[0], "children"> & { choices: readonly (readonly [string, string])[]; chosen?: string; none?: string }) {
+export function Choice({ choices, chosen = "", none = "Choose", ...select }: Omit<Parameters<typeof SelectField>[0], "children"> & { choices: readonly (readonly [string, string])[]; chosen?: string; /** The words for no choice, or null when there is always one. */ none?: string | null }) {
   return (
     <SelectField {...select} defaultValue={chosen}>
-      <option value="">{none}</option>
+      {none === null ? null : <option value="">{none}</option>}
       {choices.map(([value, words]) => <option key={value} value={value}>{words}</option>)}
     </SelectField>
   );
