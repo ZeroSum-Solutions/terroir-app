@@ -11,7 +11,7 @@ import { useSafetyPages, type OwnRow } from "./use-safety-pages";
 
 const WORDS = {
   blocks: {
-    title: "Blocked people", about: "You and they don’t see each other. We don’t tell them.", empty: "You haven’t blocked anyone.", older: "Show earlier blocks",
+    title: "Blocked people", about: "While you’re signed in, you don’t see each other. We don’t tell them.", empty: "You haven’t blocked anyone.", older: "Show earlier blocks",
     since: "Blocked", undo: "Unblock", undoing: "Unblocking…", undone: "Your block has ended.", command: "unblock",
     warning: "This ends your block. A follow that ended with it does not come back.",
   },

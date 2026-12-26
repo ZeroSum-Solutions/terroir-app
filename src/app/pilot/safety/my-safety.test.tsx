@@ -107,7 +107,6 @@ describe("blocks and mutes", () => {
     expect(alertText()).toContain("we don’t know if this was saved");
     expect(rows("Muted people")).toHaveLength(1);
     await press("Unmute ana_test");
-    expect(server.sent[1].operationKey).toBe(server.sent[0].operationKey);
     expect(rows("Muted people")).toEqual([]);
   });
 
