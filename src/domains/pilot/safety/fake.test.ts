@@ -172,7 +172,7 @@ describe("blocks and mutes", () => {
     expect(safety.sees(bo, close)).toBe(false);
   });
 
-  it("lets nobody but the writer into a chat, a map, a tasting note or an enquiry unless told who else", () => {
+  it("lets nobody but the writer into a chat, a map, a tasting note or an enquiry unless told who else", async () => {
     for (const kind of ["storage_unit", "message", "event_note", "listing_enquiry"] as const) {
       const item = safety.put({ kind, id: uuid(750), writer: member(ana), text: "Private", audience: "everyone" });
       expect([ana, bo, null].map((viewer) => safety.sees(viewer, item))).toEqual([true, false, false]);
@@ -180,6 +180,10 @@ describe("blocks and mutes", () => {
     const map = safety.put({ kind: "storage_unit", id: uuid(751), writer: member(ana), text: "Private", audience: "everyone", insiders: [bo] });
     const message = safety.put({ kind: "message", id: uuid(752), writer: member(ana), text: "Private", insiders: [bo] });
     expect([map, message].map((item) => [ana, bo, cy].map((viewer) => safety.sees(viewer, item)))).toEqual([[true, false, false], [true, true, false]]);
+    // Whoever last changed a private club may have left it since.
+    const club = safety.put({ kind: "club", id: uuid(754), writer: member(ana), text: "Private", insiders: [bo] });
+    expect([ana, bo, cy].map((viewer) => safety.sees(viewer, club))).toEqual([false, true, false]);
+    expect(await send(ana, reporting({ kind: "club", id: club.id }))).toBe("SAFETY_NOT_FOUND");
     // Also when it is made from an item of an open kind, and before its writer has joined.
     const copied = safety.put({ ...safety.find(post)!, kind: "message", id: uuid(753), writer: uuid(903) });
     safety.join({ accountId: uuid(6), memberId: uuid(903), handle: "later", displayName: "Later" });
