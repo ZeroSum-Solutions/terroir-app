@@ -88,10 +88,9 @@ export function tellsWords({ item, about }: Told, { actions, shown, later }: { /
 
 /**
  * What is still news of the outcomes that one person's decisions had: the ones that were not saved, or may not have been.
- * `open` is the case on the page: two cases can have the same title. What this person may not open any more gets no title
- * and no link, and nothing does while the desk is `shut` to them.
+ * `open` is the case on the page: two cases can have the same title. What is `closed` to this person gets no title and no link.
  */
-export function newsOf<One extends Outcome>(kept: readonly One[], open: ReportedItem | undefined, shut: boolean): { one: One; words: string; link: boolean }[] {
+export function newsOf<One extends Outcome>(kept: readonly One[], open: ReportedItem | undefined, closed: (item: ReportedItem) => boolean): { one: One; words: string; link: boolean }[] {
   return kept.flatMap((one) => {
     if (one.refused === null) return [];
     const saved = kept.filter(({ on, refused }) => refused === null && sameItem(on.item, one.on.item));
@@ -101,7 +100,7 @@ export function newsOf<One extends Outcome>(kept: readonly One[], open: Reported
     const instead = saved.find(({ on }) => on.seen.decisions === one.on.seen.decisions), earlier = instead !== undefined && instead.order > one.order;
     // They did the same again, or it had been done.
     if (instead && (earlier ? instead.decision.action === one.decision.action : JSON.stringify(instead.decision) === JSON.stringify(one.decision))) return [];
-    const named = !shut && !one.closed;
+    const named = !closed(one.on.item);
     return [{ one, words: unsavedWords(one, open, { settled: instead !== undefined, earlier, named }), link: named && !sameItem(one.on.item, open) }];
   });
 }
@@ -112,5 +111,5 @@ function unsavedWords({ on, decision, refused, doubted }: Outcome, open: Reporte
   const about = sameItem(on.item, open) ? "Your earlier decision about this case" : `Your ${earlier ? "earlier " : ""}decision${which}`;
   if (!settled && refused?.code === "unknown") return `${about} got no answer, so it may have been saved: ${what}.${doubted ? ` ${NEITHER}` : ""}`;
   // Why is left out: it was about the moment of the answer, and this can stand for long.
-  return `${about} was not saved: ${what}.${!settled && doubted ? " We never got an answer about the one before it, so that one may have been saved." : ""}`;
+  return `${about} was not saved: ${what}.${!settled && doubted ? " We never got an answer about an earlier one, so that one may have been saved." : ""}`;
 }

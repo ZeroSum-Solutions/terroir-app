@@ -15,26 +15,26 @@ type Draft = { action: DecisionAction | null; on: string | null; rule: Reason | 
 /** What became of one decision. */
 export type Outcome = {
   on: Pick<Case, "item" | "about" | "seen">; decision: Decision; /** Grows with each decision that is sent. */ order: number; /** Null: it was saved. */ refused: Refused | null;
-  /** Another one before it never got an answer. */ doubted: boolean; /** This person may not have the case open any more. */ closed: boolean;
+  /** An earlier one never got an answer. */ doubted: boolean;
 };
 let order = 0;
 const NO_DRAFT: Draft = { action: null, on: null, rule: "", days: undefined, note: "" };
 
 /** Answers that say this person may not have the case open any more. */
-const CLOSES: readonly string[] = ["SETUP_ACTOR_DISABLED", "PEOPLE_NOT_JOINED", "PEOPLE_AGE_NEEDED", "SAFETY_NOT_MODERATOR", "SAFETY_SUSPENDED", "SAFETY_NOT_FOUND"];
-/** The answer to a read that took down what was on the page, when that is one of these. */
-export const closedBy = ({ value, problem }: Pick<SafetyPages<unknown, unknown>, "value" | "problem">) => (value === null && problem && CLOSES.includes(problem.code) ? problem.code : null);
-/** Tells whether the desk is closed to this person. While that isn't known, the last word holds. Only for a moderator is a case not found. */
-export function useShut(list: Parameters<typeof closedBy>[0], onShut: (shut: boolean) => void) {
-  const code = closedBy(list), shut = list.value === null && code === null ? null : code !== null && code !== "SAFETY_NOT_FOUND";
-  useLayoutEffect(() => { if (shut !== null) onShut(shut); }, [shut, onShut]);
+export const CLOSES: readonly string[] = ["SETUP_ACTOR_DISABLED", "PEOPLE_NOT_JOINED", "PEOPLE_AGE_NEEDED", "SAFETY_NOT_MODERATOR", "SAFETY_SUSPENDED", "SAFETY_NOT_FOUND"];
+/** Tells which of these answers a read got, or null when what was asked for is on the page. While neither is known, the last word holds. */
+export function useClosed({ value, problem }: Pick<SafetyPages<unknown, unknown>, "value" | "problem">, onClosed: (code: string | null) => void) {
+  const code = value === null && problem && CLOSES.includes(problem.code) ? problem.code : null, known = value !== null || code !== null;
+  const tell = useRef(onClosed);
+  useLayoutEffect(() => { tell.current = onClosed; });
+  useLayoutEffect(() => { if (known) tell.current(code); }, [known, code]);
 }
 /** Answers after which the case is not what the page shows. */
 const CHANGED: readonly (string | null)[] = ["SAFETY_CASE_CHANGED", "SAFETY_ACTION_UNAVAILABLE"];
 const NO_ANSWER = "We never got an answer about a decision you made here";
 const LOOK_FIRST = `${NO_ANSWER}. If it was saved, it is under “Decisions so far” now.`;
-const ONE_BEFORE = "We never got an answer about the one before it, so that one may have been saved. Read the case again to see.";
-export const NEITHER = "We never got an answer about the one before it either, so that one may have been saved instead.";
+const ONE_BEFORE = "We never got an answer about an earlier one, so that one may have been saved. Read the case again to see.";
+export const NEITHER = "We never got an answer about an earlier one either, so that one may have been saved instead.";
 const NOT_YET = `${NO_ANSWER}. It was not saved when this case was last read.`;
 
 /**
@@ -42,8 +42,8 @@ const NOT_YET = `${NO_ANSWER}. It was not saved when this case was last read.`;
  * in doubt. It outlasts the case on the page, which can be taken down and read again at any moment. A choice holds only for
  * the version of the case it was made on, so one press never decides about something that nobody has looked at.
  */
-export function useDecision({ found, list, accountId, onSend, onSaved, onOutcome }: {
-  /** The case as it is on the page, or null while there is none to decide on. */ found: Case | null; accountId: string;
+export function useDecision({ found, list, accountId, held, onSend, onSaved, onOutcome }: {
+  /** The case as it is on the page, or null while there is none to decide on. */ found: Case | null; accountId: string; /** Nobody sees the page now. */ held: boolean;
   /** How the case was read. */ list: Pick<SafetyPages<unknown, Case>, "value" | "problem" | "from" | "begun" | "refuse">; onSend: () => void;
   /** `made`: how many decisions the case has with this one. */ onSaved: (action: DecisionAction, made: number) => void;
   /** Of each decision that was saved, and of one that still was not when the case left the page. `late`: the answer came after that. */
@@ -61,15 +61,14 @@ export function useDecision({ found, list, accountId, onSend, onSaved, onOutcome
   /** The last one that was not saved, or may not have been, for as long as the page says so. */
   const unsaved = useRef<Outcome | null>(null);
   const left = useRef(false);
-  const closed = closedBy(list) !== null;
-  const last = useRef({ tell: onOutcome, closed });
-  useEffect(() => { last.current = { tell: onOutcome, closed }; });
+  const tell = useRef(onOutcome);
+  useEffect(() => { tell.current = onOutcome; });
   useEffect(() => {
     left.current = false;
     return () => {
       left.current = true;
       // An answer can come after the press on a link and before the next page is there, so nobody may have read it.
-      if (unsaved.current) last.current.tell({ ...unsaved.current, closed: unsaved.current.closed || last.current.closed }, false);
+      if (unsaved.current) tell.current(unsaved.current, false);
     };
   }, []);
 
@@ -79,8 +78,8 @@ export function useDecision({ found, list, accountId, onSend, onSaved, onOutcome
     const before = doubt?.made === made ? doubt.of : [];
     sent.current = null;
     // The same one sent again is one decision, unless the server has said that the last try was not saved.
-    unsaved.current = { ...mine, refused, doubted: before.some((one) => refused.code !== "unknown" || one !== words), closed: CLOSES.includes(refused.code) };
-    if (left.current) return last.current.tell(unsaved.current, true);
+    unsaved.current = { ...mine, refused, doubted: before.some((one) => refused.code !== "unknown" || one !== words) };
+    if (left.current) return tell.current(unsaved.current, true);
     if (refused.code === "unknown") setDoubt({ made, of: [...before, words] });
     setRefusedAt(list.begun());
     if (CLOSES.includes(refused.code)) list.refuse(refused);
@@ -99,7 +98,7 @@ export function useDecision({ found, list, accountId, onSend, onSaved, onOutcome
     if (doubt?.made !== on.seen.decisions) setDoubt(null);
     onSend();
     if (!await send({ kind: "decide", item: on.item, decision, note, seen: { ...on.seen, reports } })) return;
-    last.current.tell({ ...sent.current, refused: null, doubted: false, closed: false }, left.current);
+    tell.current({ ...sent.current, refused: null, doubted: false }, left.current);
     sent.current = null;
     if (left.current) return;
     setDoubt(null);
@@ -110,7 +109,7 @@ export function useDecision({ found, list, accountId, onSend, onSaved, onOutcome
 
   const later = found !== null && doubt !== null && doubt.made !== found.seen.decisions;
   const seenSince = later || (doubt === null && readSince);
-  useLayoutEffect(() => { if (seenSince) unsaved.current = null; }, [seenSince, found]);
+  useLayoutEffect(() => { if (seenSince && !held) unsaved.current = null; }, [seenSince, found, held]);
   function words(): string | null {
     if (doubt === null) return problem;
     // The same can still be sent again, under its key.

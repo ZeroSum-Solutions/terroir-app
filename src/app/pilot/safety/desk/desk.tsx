@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { reportedItemSchema } from "@/domains/pilot/safety/port";
+import { reportedItemSchema, type ReportedItem } from "@/domains/pilot/safety/port";
 
 import { SafetyList } from "../safety-list";
 import { mayPass } from "../safety-api";
@@ -15,7 +15,7 @@ import { NotRead, SignedInOnly } from "../signed-in-only";
 import { useSafetyPages } from "../use-safety-pages";
 import { CaseView } from "./case-view";
 import { caseTitle, caseUrl, deskUrl, newsOf, reasonsWords, reportsWords, sameItem, STATE, type DeskState } from "./desk-words";
-import { useShut, type Outcome } from "./use-decision";
+import { CLOSES, useClosed, type Outcome } from "./use-decision";
 
 const VIEWS = {
   open: { label: "Open", title: "Open cases", empty: "Nothing waits for you.", older: "Show later cases" },
@@ -23,6 +23,7 @@ const VIEWS = {
 } as const;
 
 type Kept = Outcome & { count: number; accountId: string };
+const keyOf = (accountId: string, { kind, id }: ReportedItem) => `${accountId} ${kind} ${id}`;
 
 /** The list of cases, or the one case that the address names. The server decides who may read either. */
 export function Desk() {
@@ -31,8 +32,13 @@ export function Desk() {
   const state = params.get("state") === "decided" ? "decided" : "open";
   /** What became of the decisions made here. `heard` grows with each answer that came late: what is on the page then may be out of date. */
   const [{ heard, count, kept }, setOutcomes] = useState<{ heard: number; count: number; kept: Kept[] }>({ heard: 0, count: 0, kept: [] });
-  /** The server answers that this person may not open the desk. No name of a case stands above that. */
-  const [shut, setShut] = useState(false);
+  /** The accounts that the desk is closed to, and the cases that are closed to one, by what the server answered last. */
+  const [closed, setClosed] = useState<readonly string[]>([]);
+  function onClosed(code: string | null, accountId: string, item?: ReportedItem) {
+    // Only a moderator is told that a case is not there.
+    const missing = code === "SAFETY_NOT_FOUND", shut = code !== null && !missing, one = item && !shut ? keyOf(accountId, item) : null;
+    setClosed((now) => [...now.filter((key) => key !== accountId && key !== one), ...(shut ? [accountId] : missing && one ? [one] : [])]);
+  }
   const where = params.toString();
   /** How many outcomes there were when this address was opened. */
   const [opened, setOpened] = useState({ where, count: 0 });
@@ -46,22 +52,23 @@ export function Desk() {
   }
   return (
     <SignedInOnly why="Sign in to open the desk.">
-      {(accountId, check) => {
+      {(accountId, check, held) => {
         const own = kept.filter((one) => one.accountId === accountId), here = own.filter((one) => sameItem(one.on.item, item));
         return (
           <div ref={place} tabIndex={-1} className="focus-ring" onClickCapture={settledPress}>
-            <Unsaved news={newsOf(own, item, shut)} moved={moved} onClose={close} />
+            <Unsaved news={newsOf(own, item, (one) => closed.includes(accountId) || closed.includes(keyOf(accountId, one)))} moved={moved} onClose={close} />
             {item ? (
               <CaseView
-                key={`${accountId} ${item.kind} ${item.id}`} item={item} from={state} accountId={accountId} check={check} heard={heard} onShut={setShut}
+                key={keyOf(accountId, item)} item={item} from={state} accountId={accountId} check={check} held={held} heard={heard} onClosed={(code) => onClosed(code, accountId, item)}
                 least={Math.max(0, ...here.map((one) => (one.refused === null ? one.on.seen.decisions + 1 : 0)))}
                 // Whoever sees the case sees how it is. An answer that came after it was asked for may be newer.
                 onShown={() => setOutcomes((now) => ({ ...now, kept: now.kept.filter((one) => one.refused === null || one.count >= opened.count || !here.includes(one)) }))}
-                onOutcome={(outcome, late) => setOutcomes((now) => ({
-                  heard: now.heard + (late ? 1 : 0), count: now.count + 1, kept: [...now.kept, { ...outcome, count: now.count, accountId }],
-                }))}
+                onOutcome={(outcome, late) => {
+                  if (outcome.refused && CLOSES.includes(outcome.refused.code)) onClosed(outcome.refused.code, accountId, item);
+                  setOutcomes((now) => ({ heard: now.heard + (late ? 1 : 0), count: now.count + 1, kept: [...now.kept, { ...outcome, count: now.count, accountId }] }));
+                }}
               />
-            ) : <Cases key={accountId} state={state} accountId={accountId} check={`${check} ${heard}`} onShut={setShut} />}
+            ) : <Cases key={accountId} state={state} accountId={accountId} check={`${check} ${heard}`} onClosed={(code) => onClosed(code, accountId)} />}
           </div>
         );
       }}
@@ -88,9 +95,9 @@ function Unsaved({ news, moved, onClose }: { news: ReturnType<typeof newsOf<Kept
   );
 }
 
-function Cases({ state, accountId, check, onShut }: { state: DeskState; accountId: string; /** Another value when the list may be out of date. */ check: string; onShut: (shut: boolean) => void }) {
+function Cases({ state, accountId, check, onClosed }: { state: DeskState; accountId: string; /** Another value when the list may be out of date. */ check: string; onClosed: Parameters<typeof useClosed>[1] }) {
   const list = useSafetyPages({ view: "desk", state }, accountId, check);
-  useShut(list, onShut);
+  useClosed(list, onClosed);
   const { title, empty, older } = VIEWS[state];
   const { moved, settledPress } = usePressGuard();
   // The page that comes back after a check of the account counts too.

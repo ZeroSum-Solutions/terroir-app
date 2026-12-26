@@ -210,12 +210,30 @@ describe("a decision", () => {
     await save();
     await type(why(), "Be kind, please.");
     await save();
-    expect(alertText()).toBe("This one was not saved, because the case has changed. We never got an answer about the one before it, so that one may have been saved. Read the case again to see.");
+    expect(alertText()).toBe("This one was not saved, because the case has changed. We never got an answer about an earlier one, so that one may have been saved. Read the case again to see.");
     await click(button("Read the case again"));
     await settle();
     expect([alertText(), chosen()]).toEqual([expect.stringContaining("If it was saved, it is under “Decisions so far” now."), 0]);
     await save();
     expect(await rulings()).toEqual(["warn"]);
+  });
+
+  it.each([
+    ["refused too", null, "This one was not saved, because the case has changed. We never got an answer about an earlier one, so that one may have been saved. Read the case again to see."],
+    ["lost too", "lost", "We didn’t get a clear answer, so we don’t know if this was saved. Check the connection and send it again. Nothing is saved twice. We never got an answer about an earlier one either, so that one may have been saved instead."],
+  ] as const)("does not take a refusal for the decision that never got an answer when a third one is %s", async (_what, answer, words) => {
+    server.next = ["saved but lost"];
+    await open();
+    await choose("Hide it");
+    await rule("hate");
+    await type(why(), "Clear.");
+    await save();
+    await warn();
+    await save();
+    server.next = answer === null ? [] : [answer];
+    await choose("Take no action");
+    await save();
+    expect([alertText(), await rulings()]).toEqual([words, ["hide"]]);
   });
 
   it("keeps the doubt about the first try when the next one is refused for another reason", async () => {
@@ -225,7 +243,7 @@ describe("a decision", () => {
     await type(why(), "Fine.");
     await save();
     await save();
-    expect(alertText()).toBe(`${SAFETY_REFUSALS.SAFETY_SLOW_DOWN.message} We never got an answer about the one before it, so that one may have been saved. Read the case again to see.`);
+    expect(alertText()).toBe(`${SAFETY_REFUSALS.SAFETY_SLOW_DOWN.message} We never got an answer about an earlier one, so that one may have been saved. Read the case again to see.`);
     await click(button("Read the case again"));
     await settle();
     expect([alertText(), chosen()]).toEqual(["We never got an answer about a decision you made here. It was not saved when this case was last read.", 1]);
@@ -253,7 +271,7 @@ describe("a decision", () => {
 
   it.each([
     ["a refusal", null, SAFETY_REFUSALS.SAFETY_SLOW_DOWN.message],
-    ["a doubt", "lost", `${SAFETY_REFUSALS.SAFETY_SLOW_DOWN.message} We never got an answer about the one before it, so that one may have been saved. Read the case again to see.`],
+    ["a doubt", "lost", `${SAFETY_REFUSALS.SAFETY_SLOW_DOWN.message} We never got an answer about an earlier one, so that one may have been saved. Read the case again to see.`],
   ] as const)("keeps %s when a read comes in that began before the decision was answered", async (_what, first, words) => {
     await open();
     await warn();

@@ -6,7 +6,7 @@ import { cleanup, click } from "@/test/render";
 
 import { alertText, ana, bo, button, member, post, run, settle, tap, type, uuid } from "../safety-test-helpers";
 import {
-  choose, club, comeBack, decideTests, elsewhere, goTo, later, mod, news, open, press, rule, rulings, save, server, slowDown, warn, why,
+  choose, club, comeBack, decideTests, elsewhere, goTo, justBack, later, mod, news, open, press, rule, rulings, save, server, slowDown, warn, why,
 } from "./decide-test-helpers";
 
 vi.mock("next/navigation", async () => ({ useSearchParams: (await import("../safety-test-helpers")).useTestAddress }));
@@ -197,6 +197,125 @@ describe("a decision whose case was left", () => {
     expect(news()).toEqual([]);
   });
 
+  /** The person joins what the case is about, so that it is not theirs to decide any more. */
+  const joinIt = (team: string[] = [mod]) => { server.safety.find(post)!.team = team; };
+  it.each([
+    ["when it was opened from the news", async () => { const answer = await saveAndLeave(); await answer("lost"); joinIt(); await goTo(post); }],
+    ["while the decision was on its way", async () => {
+      const late = Promise.withResolvers<Late>();
+      server.next = [late.promise];
+      await save();
+      joinIt();
+      await comeBack();
+      await goTo(null);
+      await act(async () => late.resolve("lost"));
+      await settle();
+    }],
+    ["when it was opened again, before the answer came", async () => { const answer = await saveAndLeave(); joinIt(); await goTo(post); await goTo(club); await answer("lost"); }],
+    ["after another decision about it", async () => {
+      await (await saveAndLeave())("lost");
+      await goTo(post);
+      const [first, second] = [Promise.withResolvers<Late>(), Promise.withResolvers<Late>()];
+      server.next = [first.promise, second.promise];
+      await warn("One.");
+      await save();
+      await goTo(null);
+      await goTo(post);
+      await warn("Two.");
+      await save();
+      await goTo(null);
+      await act(async () => first.resolve("lost"));
+      await act(async () => second.resolve(gone()));
+      await settle();
+      await press("Close");
+    }],
+  ] as const)("names no case after the server has said that it is not there: %s", async (_what, refuse) => {
+    const page = await open();
+    await warn();
+    await refuse();
+    await goTo(club);
+    expect([news(), page.querySelector('[role="alert"] a')]).toEqual([[expect.stringMatching(/^Your decision about another case (got|was)/)], null]);
+    await goTo(null);
+    expect([news(), page.querySelector('[role="alert"] a')]).toEqual([[expect.stringMatching(/^Your decision (got|was)/)], null]);
+  });
+
+  const lostNews = "Your decision about “Post by ana_test” got no answer, so it may have been saved: warn the person.";
+
+  it("names a case again once it is back", async () => {
+    await open();
+    await warn();
+    await (await saveAndLeave())("lost");
+    joinIt();
+    await goTo(post);
+    // Also when the desk was closed in between.
+    server.safety.moderators.clear();
+    await comeBack();
+    server.safety.moderators.add(mod);
+    joinIt([]);
+    await goTo(null);
+    expect(news()).toEqual(["Your decision got no answer, so it may have been saved: warn the person."]);
+    await goTo(post);
+    expect(news()).toEqual([]);
+    await warn("Once more.");
+    await (await saveAndLeave())("lost");
+    expect(news()).toEqual([lostNews]);
+  });
+
+  it.each([["the desk", "SAFETY_NOT_MODERATOR"], ["the case", "SAFETY_NOT_FOUND"]] as const)("still names a case to its moderator when %s is closed to somebody else who was here", async (_what, code) => {
+    server.safety.join({ accountId: uuid(4), memberId: member(uuid(4)), handle: "cy_test", displayName: "Cy" });
+    if (code === "SAFETY_NOT_FOUND") server.safety.moderators.add(uuid(4));
+    joinIt([uuid(4)]);
+    const page = await open();
+    await warn();
+    await (await saveAndLeave())("lost");
+    server.signedIn = uuid(4);
+    await comeBack();
+    if (code === "SAFETY_NOT_FOUND") await goTo(post);
+    expect([page.textContent, news()]).toEqual([expect.stringContaining(SAFETY_REFUSALS[code].message), []]);
+    await goTo(null);
+    // Before the list of the one who is back has been read.
+    server.nextRead = [Promise.withResolvers<undefined>().promise];
+    server.signedIn = mod;
+    await comeBack();
+    expect(news()).toEqual([lostNews]);
+  });
+
+  /** The page is hidden while the account is checked, and the case comes in then. The function it gives back ends the check. */
+  async function comesInHidden(ask: () => Promise<void>) {
+    const late = Promise.withResolvers<undefined>(), who = Promise.withResolvers<null>();
+    server.nextRead = [late.promise];
+    await ask();
+    server.account = who.promise;
+    await justBack();
+    await act(async () => late.resolve(undefined));
+    await settle();
+    expect([document.body.textContent?.includes("Warned the person"), why().closest("[hidden]")]).toEqual([true, expect.anything()]);
+    return async () => { server.account = null; await act(async () => who.resolve(null)); await settle(); };
+  }
+  it.each([["left then", true, [lostNews]], ["seen after it", false, []]] as const)("keeps what is said about a case that came in while the page was hidden, unless it was seen: %s", async (_what, leaves, said) => {
+    const page = await open();
+    await warn();
+    await (await saveAndLeave())("saved but lost");
+    const shown = await comesInHidden(() => goTo(post));
+    if (leaves) await goTo(null);
+    await shown();
+    if (!leaves) await goTo(null);
+    expect([page.textContent?.includes("Open cases"), news()]).toEqual([true, said]);
+  });
+
+  it.each([["left then", true, [lostNews]], ["seen after it", false, []]] as const)("keeps a doubt when the case that settles it came in while the page was hidden, unless it was seen: %s", async (_what, leaves, said) => {
+    const page = await open();
+    await warn();
+    server.next = ["saved but lost"];
+    await save();
+    later();
+    const shown = await comesInHidden(() => press("Read the case again"));
+    if (leaves) await goTo(null);
+    await shown();
+    if (!leaves) await goTo(null);
+    expect([page.textContent?.includes("Open cases"), news()]).toEqual([true, said]);
+  });
+
   it("names no case above a desk that is closed to this person", async () => {
     const page = await open();
     await warn();
@@ -213,15 +332,29 @@ describe("a decision whose case was left", () => {
     expect(news()).toEqual(["Your decision about “Post by ana_test” was not saved: warn the person."]);
     server.safety.moderators.clear();
     await goTo(club);
-    expect([news(), page.textContent?.includes("ana_test")]).toEqual([["Your decision about another case was not saved: warn the person."], false]);
+    const unnamed = [["Your decision about another case was not saved: warn the person."], false];
+    expect([news(), page.textContent?.includes("ana_test")]).toEqual(unnamed);
+    // The last answer holds until there is another one.
+    server.nextRead = [Promise.withResolvers<undefined>().promise];
+    await goTo({ kind: "post", id: uuid(799) });
+    expect([news(), page.textContent?.includes("Loading…")]).toEqual([unnamed[0], true]);
   });
 
-  it("still names a case when only another one is gone", async () => {
+  it("still names a case when nothing could be read", async () => {
+    await open();
+    await warn();
+    await (await saveAndLeave())("lost");
+    server.nextRead = [new Response(null, { status: 502 }) as never];
+    await goTo(club);
+    expect([alertText(), news()]).toEqual([expect.anything(), ["Your decision about another case, “Post by ana_test”, got no answer, so it may have been saved: warn the person."]]);
+  });
+
+  it.each([["post", uuid(799)], ["member_profile", post.id]] as const)("still names a case when only another one is gone: %s %s", async (kind, id) => {
     const page = await open();
     await warn();
     const answer = await saveAndLeave();
     await answer(slowDown());
-    await goTo({ kind: "post", id: uuid(799) });
+    await goTo({ kind, id });
     expect(page.textContent).toContain(SAFETY_REFUSALS.SAFETY_NOT_FOUND.message);
     expect([news(), page.querySelectorAll('[role="alert"] a').length]).toEqual([["Your decision about another case, “Post by ana_test”, was not saved: warn the person."], 1]);
   });
@@ -256,7 +389,7 @@ describe("a decision whose case was left", () => {
   });
 
   it.each([
-    ["another decision", hide, " We never got an answer about the one before it either, so that one may have been saved instead."], ["the same one again", warnHate, ""],
+    ["another decision", hide, " We never got an answer about an earlier one either, so that one may have been saved instead."], ["the same one again", warnHate, ""],
   ] as const)("keeps the doubt about both when neither of two got an answer: after %s", async (_what, first, end) => {
     server.next = ["saved but lost", "lost", "lost"];
     await open();
@@ -397,7 +530,7 @@ describe("a decision whose case was left", () => {
     expect(news()).toEqual([]);
     await answer(null);
     expect(await rulings()).toEqual(["warn"]);
-    expect(news()).toEqual(["Your decision about “Post by ana_test” was not saved: warn the person. We never got an answer about the one before it, so that one may have been saved."]);
+    expect(news()).toEqual(["Your decision about “Post by ana_test” was not saved: warn the person. We never got an answer about an earlier one, so that one may have been saved."]);
   });
 
   it("has no doubt left about two tries once something else was saved in their place", async () => {
