@@ -10,7 +10,8 @@ import type { MediaRefusalCode } from "@/domains/pilot/media/port";
 export const JPEG_MAX_PASSES = 50;
 /**
  * A colour profile comes in up to 255 parts, and a photo has a few other notes. The library holds each note in memory, at many times
- * the size of a small one: a file full of them took about 700 MB.
+ * the size of a small one: a file full of them took about 700 MB. A file with more is refused, because without its later notes the
+ * photo could be stored on its side or in wrong colours.
  */
 export const JPEG_MAX_NOTES = 300;
 
@@ -78,8 +79,8 @@ export function jpegParts(source: Uint8Array): Parts {
     }
     const note = JPEG_NOTES[kind];
     const isNote = (kind >= 0xe0 && kind <= 0xef) || kind === 0xfe;
-    const isNeeded = note !== undefined && file.toString("latin1", mark + 4, Math.min(end, mark + 4 + note.length)) === note
-      && (notes += 1) <= JPEG_MAX_NOTES;
+    const isNeeded = note !== undefined && file.toString("latin1", mark + 4, Math.min(end, mark + 4 + note.length)) === note;
+    if (isNeeded && (notes += 1) > JPEG_MAX_NOTES) return { refusal: "MEDIA_FILE_DAMAGED" };
     // A last note without an end mark behind it still tells the decoder that the picture is over.
     if (!isNote || isNeeded || end >= file.length) kept.add(mark, end);
     // What follows the end is another picture, such as the brightness map of an HDR photo, or no picture at all.
@@ -96,20 +97,19 @@ export function jpegParts(source: Uint8Array): Parts {
  */
 export const isMovingWebp = (file: Uint8Array) => view(file).toString("latin1", 12, 16) === "VP8X" && (file[20] & 2) !== 0;
 
-const PNG_PARTS = new Set(["IHDR", "PLTE", "tRNS", "gAMA", "cHRM", "sRGB", "iCCP", "eXIf", "IDAT", "IEND"]);
+const PNG_PARTS = ["IHDR", "PLTE", "tRNS", "gAMA", "cHRM", "sRGB", "iCCP", "eXIf", "IDAT", "IEND"];
 
 export function pngParts(source: Uint8Array): Parts {
   const file = view(source);
   const kept = new Kept(file);
   kept.add(0, 8);
-  const seen = new Set<string>();
+  const wanted = new Set(PNG_PARTS); // only gets smaller: a file can make up hundreds of thousands of other names
   for (let at = 8; at + 12 <= file.length;) {
     const kind = file.toString("latin1", at + 4, at + 8);
     const end = at + 12 + file.readUInt32BE(at);
     if (kind === "acTL") return { refusal: "MEDIA_FILE_MOVING" };
-    // Only the data may come in more than one part.
-    if (PNG_PARTS.has(kind) && (kind === "IDAT" || !seen.has(kind))) kept.add(at, end);
-    seen.add(kind);
+    if (wanted.has(kind)) kept.add(at, end);
+    if (kind !== "IDAT") wanted.delete(kind); // only the data may come in more than one part
     if (kind === "IEND") break;
     at = end;
   }
