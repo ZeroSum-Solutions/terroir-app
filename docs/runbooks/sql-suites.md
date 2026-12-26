@@ -9,7 +9,7 @@ listed file is missing.
 | Command | What it runs | Database | Rows left behind |
 |---|---|---|---|
 | `pnpm db:test:forward` | The pgTAP suites in `FORWARD_SQL_SUITES`, one psql session per suite | Yes, under the host lock | None from a run that passes, unless a suite does something on the [Limits](#limits) list. A run whose marker check fires fails, and keeps the rows written before the suite's commit (see [Scope](#scope)) |
-| `pnpm db:test:rollback` | `downs:check`, then each down -> up pair in `ROLLBACK_ROUNDTRIP_MIGRATIONS` inside one `BEGIN ... ROLLBACK`. A pair with a `seed` and a `check` file sends them after down and after up (0182). `pnpm db:test:rollback 0182` runs one pair: the full list stops at the first down file that refuses because rows exist | Yes, under the host lock | None by design (unchanged by this runbook and not rerun for it) |
+| `pnpm db:test:rollback` | `downs:check`, then each down -> up pair in `ROLLBACK_ROUNDTRIP_MIGRATIONS` inside one `BEGIN ... ROLLBACK`. It checks every file before the first pair (see [Rollback](#rollback-what-the-check-refuses)). A pair with a `seed` and a `check` file sends them after down and after up (0182). A pair of 0198 or later first empties the member tables, inside the same transaction. `pnpm db:test:rollback 0182` runs one pair: the full list stops at the first down file that refuses because rows exist | Yes, under the host lock | None from a run that passes. A run whose marker check fires fails, and keeps what was cleared, taken down and written before the commit |
 | `pnpm db:test:concurrency` | The Python source contracts in `CONCURRENCY_CONTRACT_SUITES` | No | None: they only read files |
 | `node scripts/db/sql-suites.mjs inventory` | The classification check alone | No | None |
 
@@ -145,6 +145,31 @@ block (where `SET LOCAL` has no effect) stops at the `do` block before its first
 
 When a suite fails, the runner prints each `not ok` line with its pgTAP diagnostics under
 the suite's counts.
+
+## Rollback: what the check refuses
+
+Before it takes the lock, the rollback run reads every down, `unwind`, `seed`, up and `check`
+file it will send. It refuses the whole run if one of them:
+
+- is not valid UTF-8, or holds a control byte other than tab and line feed (a carriage return is one),
+- has transaction control or a psql meta-command. Two readings must both find none: the one
+  that [db:migrate](local-migrate.md) uses, and the one of the forward suites. So what either
+  refuses is refused here, also where it does no harm: a quote after a backslash in a plain
+  string (`escape '\'`) and a `BEGIN ATOMIC` function body,
+- has a `COPY` statement. psql reads the lines after `COPY ... FROM STDIN` as data, up to the
+  end of the script if no `\.` stops it,
+- names the client encoding, `standard_conforming_strings`, `dblink`, `postgres_fdw` or
+  `COPY ... PROGRAM`, comments included.
+
+A string that continues over a line break is accepted here: migrations on `main` hold some.
+
+The check is a drift guard, not a proof: like the forward one it can miss dynamic SQL and
+corners of psql's scanner ([Limits](#limits)). Behind it, each round trip sets a random marker
+after its `BEGIN` and tests it after the last file. If the transaction ended on the way, the
+run fails with `ROUND_TRIP_LEFT_RUNNER_TRANSACTION`. Then the script prints
+`ROUND_TRIP_COMPLETE`. A round trip that doesn't end with that line fails too, because its last
+lines never ran. Neither undoes a commit. What came after it is rolled back, because psql runs
+with `AUTOCOMMIT` off. After a commit, rebuild the stack ([local-stack.md](local-stack.md)).
 
 ## Writing a forward suite
 
