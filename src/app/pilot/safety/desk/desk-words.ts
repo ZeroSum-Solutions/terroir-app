@@ -14,7 +14,9 @@ export const caseUrl = ({ kind, id }: ReportedItem) => `${DESK}?${new URLSearchP
 export function caseTitle({ item, about }: Pick<Row, "item" | "about">): string {
   const kind = capital(ITEM_KINDS[item.kind]);
   if ((SHARED_KINDS as readonly ItemKind[]).includes(item.kind)) return kind;
-  return `${kind} ${item.kind === "member_profile" ? "of" : "by"} ${about ? `\u2068${about.displayName}\u2069` : "someone who has left"}`;
+  // The person may be back with a new profile. The desk is not told.
+  if (about === null) return item.kind === "member_profile" ? "Closed profile" : `${kind} from a closed profile`;
+  return `${kind} ${item.kind === "member_profile" ? "of" : "by"} \u2068${about.displayName}\u2069`;
 }
 
 /** "Hate, 2 times. Spam or a scam." */

@@ -16,6 +16,8 @@ export type RowOf<V extends PagedView> = V extends "case" ? SafetyRead<"case">["
   : SafetyRead<Exclude<V, "case">>["rows"][number];
 type Held<Row, Value> = { asked: string; rows: Row[]; next: string | null; pages: number; value: Value };
 type Task = "all" | "older";
+/** How often one read of a case starts over because somebody decided on it in the meantime. */
+const RESTARTS = 3;
 export type SafetyPages<Row, Value = unknown> = {
   /** Null until the first read has answered. */ rows: Row[] | null;
   /** The newest answer as it came. */ value: Value | null;
@@ -24,7 +26,6 @@ export type SafetyPages<Row, Value = unknown> = {
   /** Takes out a row that the server has just let go. */ drop: (gone: (row: Row) => boolean) => void;
 };
 
-/**
 /**
  * Asks again who is signed in when a read's refusal puts that in doubt, once until a read is answered another way. If the
  * server keeps naming the same person, the refusal stays on screen instead of a page that asks for ever.
@@ -67,9 +68,9 @@ export function useSafetyPages<V extends PagedView>(query: PagedQuery<V>, accoun
     const before = kind === "older" && !asked.includes('"item"') ? mine : null;
     const until = kind === "older" ? (mine?.pages ?? 0) + 1 : Math.max(1, mine?.pages ?? 1);
     let [rows, next, pages] = [before?.rows ?? [], before?.next ?? null, before?.pages ?? 0];
-    let value: SafetyRead<V>;
+    let value: SafetyRead<V>, state: string | null = null, restarts = 0;
     try {
-      do {
+      for (;;) {
         const sent = await readSafety({ ...JSON.parse(asked), ...(next === null ? {} : { after: next }) } as SafetyQuery, accountId, stop.signal);
         if (stop.signal.aborted) return null;
         recheck(sent.ok ? null : sent.code);
@@ -82,8 +83,16 @@ export function useSafetyPages<V extends PagedView>(query: PagedQuery<V>, accoun
         }
         value = sent.value as SafetyRead<V>;
         const page = ("copies" in sent.value ? sent.value.reports : sent.value) as { rows: RowOf<V>[]; next: string | null };
+        const now = "copies" in sent.value ? JSON.stringify([sent.value.seen.decisions, sent.value.seen.suspensions]) : null;
+        if (state !== null && now !== state && restarts < RESTARTS) {
+          // The rows of the pages before would show reports as open that the decision has closed.
+          [rows, next, pages, state, restarts] = [[], null, 0, null, restarts + 1];
+          continue;
+        }
+        state = now;
         [rows, next, pages] = [[...rows, ...page.rows], page.next, pages + 1];
-      } while (next !== null && pages < until);
+        if (next === null || pages >= until) break;
+      }
     } catch {
       // Stopped by a newer read, or because the list left the page.
       return null;

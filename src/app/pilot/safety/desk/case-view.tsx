@@ -97,7 +97,7 @@ function Decisions({ decisions }: Pick<Case, "decisions">) {
             <p className="font-medium">{rulingWords(ruling)}</p>
             {ruling.rule === null ? null : <p>{because(ruling.rule)}</p>}
             <p className="mt-xs whitespace-pre-line wrap-anywhere">“{ruling.note}”</p>
-            <p className="text-ink-soft">{ruling.by ? <bdi>{ruling.by.displayName}</bdi> : "A moderator who has left"}, {when(ruling.at)}</p>
+            <p className="text-ink-soft">{ruling.by ? <bdi>{ruling.by.displayName}</bdi> : "A moderator whose profile is closed"}, {when(ruling.at)}</p>
           </li>
         ))}
       </ul>

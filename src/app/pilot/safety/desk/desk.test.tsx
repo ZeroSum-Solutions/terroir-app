@@ -78,13 +78,14 @@ describe("the list of cases", () => {
     const page = await open();
     const link = [...page.querySelectorAll("a")].find((one) => one.textContent === "Decided")!;
     link.focus();
-    await act(async () => {
-      goTo("state=decided");
-      queueMicrotask(() => expect([page.querySelector("h2")?.textContent, rows()]).toEqual(["Decided cases", []]));
-    });
+    const late = Promise.withResolvers<undefined>();
+    server.nextRead = [late.promise];
+    await act(async () => goTo("state=decided"));
+    expect([page.querySelector("h2")?.textContent, rows()]).toEqual(["Decided cases", []]);
+    await act(async () => late.resolve(undefined));
     await settle();
     expect([document.activeElement, link.isConnected, link.getAttribute("aria-current")]).toEqual([link, true, "page"]);
-    expect(page.textContent).toContain("Nothing has been decided yet.");
+    expect(page.textContent).toContain("There are no decided cases here.");
   });
 
   it("shows no case any more once the person is no moderator", async () => {
@@ -138,7 +139,7 @@ describe("a case", () => {
     expect(page.textContent).toContain("This person is suspended until a moderator ends it. Reason: a threat or danger to someone.");
     expect(page.textContent).toMatch(/Decisions so far.*Suspended the person until a moderator ends it.*“Seen and judged\.”Mod Test, today, .*Warned the person.*Reason: spam or a scam\./);
     server.safety.profiles.get(member(ana))!.closed = true;
-    expect((await open(caseOf(post))).querySelector("h2")?.textContent).toBe("Post by someone who has left");
+    expect((await open(caseOf(post))).querySelector("h2")?.textContent).toBe("Post from a closed profile");
   });
 
   it("gives one answer for a case that is not there and one about the moderator", async () => {
@@ -164,6 +165,18 @@ describe("a case", () => {
     expect(document.activeElement?.textContent).toContain("Note 60");
     expect(page.textContent).toContain("Warned the person");
     expect(rows().filter((row) => row.endsWith("Open"))).toEqual([]);
+  });
+
+  it("starts again when somebody decides between two pages, so no closed report is shown as open", async () => {
+    await manyReports();
+    const page = await open(caseOf(post));
+    // After the first page is answered and before the second.
+    server.nextRead = [undefined, async () => { await decide({ action: "warn", rule: "spam" }); return undefined; }];
+    await click(button("Show later reports"));
+    await settle();
+    expect(page.textContent).toContain("Warned the person");
+    expect(rows().filter((row) => /Open$/.test(row))).toEqual([]);
+    expect(rows().filter((row) => /Closed$/.test(row))).toHaveLength(55);
   });
 
   it("offers to try again when it could not load, and reads it again on a return to the tab", async () => {

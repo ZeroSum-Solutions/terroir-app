@@ -14,7 +14,7 @@ import { caseTitle, caseUrl, DESK, reasonsWords, STATE } from "./desk-words";
 
 const VIEWS = {
   open: { href: DESK, label: "Open", title: "Open cases", empty: "Nothing waits for you.", older: "Show later cases" },
-  decided: { href: `${DESK}?state=decided`, label: "Decided", title: "Decided cases", empty: "Nothing has been decided yet.", older: "Show earlier cases" },
+  decided: { href: `${DESK}?state=decided`, label: "Decided", title: "Decided cases", empty: "There are no decided cases here.", older: "Show earlier cases" },
 } as const;
 
 /** The list of cases, or the one case that the address names. The server decides who may read either. */
