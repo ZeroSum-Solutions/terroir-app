@@ -30,26 +30,26 @@ export function JoinClient() {
   }
   const form = { cleared, onJoined: joined, onSomeoneElse: page.someoneElse, onSend: page.unsay };
 
-  if (state.kind === "visitor") return <div className="grid gap-lg"><SaidLine said={said} /><JoinForm account={null} {...form} /></div>;
+  if (state.kind === "visitor") return <JoinForm account={null} {...form} />;
   if (state.kind !== "signed-in") return whileUnknown(page);
   const { me } = state;
+  // What was typed can be cleared only where there is a form.
+  const clear = me.state === "joined" ? undefined : () => setCleared((value) => value + 1);
   return (
-    <div className="grid gap-lg">
-      <SaidLine said={said} />
-      <HeldScreen held={page.held} onRetry={page.checkAgain} onClear={() => setCleared((value) => value + 1)}>
-        {me.state === "joined" ? <Welcome profile={me.profile} arrived={said?.tone === "ok"} /> : (
-          <div className="grid gap-lg">
-            <div className="grid gap-xs text-control">
-              <SignedInAs accountId={me.accountId} />
-              <p>{me.marked
-                ? "Joining isn't finished for this account. Pick a handle and finish here."
-                : "Join with this account. Your restaurant and your access to it stay as they are."}</p>
-            </div>
-            <JoinForm key={me.accountId} account={me.accountId} {...form} />
+    <HeldScreen held={page.held} onRetry={page.checkAgain} onClear={clear}>
+      <div className="grid gap-lg">
+        <SaidLine said={said} />
+        {me.state === "joined" ? <Welcome profile={me.profile} arrived={said?.tone === "ok"} /> : <>
+          <div className="grid gap-xs text-control">
+            <SignedInAs accountId={me.accountId} />
+            <p>{me.marked
+              ? "Joining isn't finished for this account. Pick a handle and finish here."
+              : "Join with this account. Your restaurant and your access to it stay as they are."}</p>
           </div>
-        )}
-      </HeldScreen>
-    </div>
+          <JoinForm key={me.accountId} account={me.accountId} {...form} />
+        </>}
+      </div>
+    </HeldScreen>
   );
 }
 

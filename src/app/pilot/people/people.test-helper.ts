@@ -43,6 +43,8 @@ export function installPeopleServer(): void {
   beforeEach(() => {
     Object.assign(server, { world: createPeopleWorld(), account: null, email: "ada@example.test", sent: [], onRead: passOn, onSend: passOn });
     sessionStorage.clear();
+    // The page still knows whose it was in the test before. Without this, the first read here would count as a change of person.
+    window.dispatchEvent(new Event("terroir:session-changed"));
     vi.stubGlobal("fetch", vi.fn(async (address: string, init?: RequestInit) => {
       const url = new URL(address, "http://local.test");
       if (url.pathname === "/api/pilot/account") return server.account && server.email

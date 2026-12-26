@@ -329,6 +329,16 @@ describe("someone signed in", () => {
     expect([field(page, "handle").value, field(page, "oldEnough").checked]).toEqual(["", false]);
   });
 
+  it("who has joined has typed nothing, so there is nothing to clear", async () => {
+    server.account = await server.world.addAccount({ marked: true });
+    await joinElsewhere(server.account, "cellar_door");
+    const page = await open();
+    server.onRead = async () => { throw new TypeError("offline"); };
+    await backToTab();
+    expect(button(page, "Try again")).toBeTruthy();
+    expect(button(page, "Clear what I typed")).toBeUndefined();
+  });
+
   it("who signs out elsewhere leaves nothing behind", async () => {
     const page = await openSignedIn();
     fill(page);

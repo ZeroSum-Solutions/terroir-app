@@ -71,12 +71,20 @@ describe("what one person typed", () => {
     expect(field(page, "email")).toBeNull();
   });
 
-  it("is gone when someone is signed in already and the check fails", async () => {
-    const page = await open({ signedIn: false });
+  it.each([[false, "PEOPLE_ALREADY_SIGNED_IN"], [true, "ACCOUNT_CHANGED"]] as const)("is gone when someone else is signed in and the check fails, with a way on: %s, %s", async (signedIn, code) => {
+    const page = await open({ signedIn });
     await signIn();
     server.onRead = lost;
     await send(page);
-    expect([field(page, "email").value, field(page, "password").value, typed(page)]).toEqual(["", "", ""]);
+    expect(page.querySelector("form")).toBeNull();
+    expect(visible(page)).not.toContain("Anything you typed is still here");
+    expect(said(page)).toEqual([PEOPLE_REFUSALS[code].message, expect.stringContaining("Check the connection")]);
+    expect(button(page, "Try again")).toBeTruthy();
+    server.onRead = (reply) => reply();
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(typed(page)).toBe("");
+    expect(visible(page)).toContain("Not you? Sign out first");
+    expect(said(page)).toEqual([PEOPLE_REFUSALS[code].message]);
   });
 
   it("does not stay in the tab after a clear answer, after leaving the page, or once it is cleared", async () => {
@@ -123,6 +131,53 @@ describe("what one person was told", () => {
       await cleanup();
       server.account = null;
     }
+  });
+
+  it("is off the screen while it is checked who came back to the tab", async () => {
+    const page = await open({ signedIn: true });
+    await send(page);
+    expect(said(page)).toEqual(["You've joined Terroir."]);
+    const answer = later();
+    server.onRead = async (reply) => { await answer.wait; return reply(); };
+    await backToTab();
+    expect(visible(page)).not.toContain("You've joined Terroir.");
+    await answer.release();
+    expect(said(page)).toEqual(["You've joined Terroir."]);
+  });
+
+  it("goes with the person it was for, and never to a third one", async () => {
+    const page = await open({ signedIn: false });
+    await signIn();
+    await send(page);
+    expect(said(page)).toEqual([PEOPLE_REFUSALS.PEOPLE_ALREADY_SIGNED_IN.message]);
+    await signIn();
+    await sessionChanged();
+    expect(visible(page)).toContain("Joining isn't finished for this account.");
+    expect(said(page)).toEqual([]);
+  });
+
+  it("goes when nobody had read yet who is here, and someone else signs in", async () => {
+    const page = await open({ signedIn: false });
+    await signIn();
+    server.onRead = lost;
+    await send(page);
+    await signIn();
+    await sessionChanged();
+    expect(visible(page)).not.toContain(PEOPLE_REFUSALS.PEOPLE_ALREADY_SIGNED_IN.message);
+    server.onRead = (reply) => reply();
+    await click(button(page, "Try again"));
+    expect(visible(page)).toContain("Joining isn't finished for this account.");
+    expect(said(page)).toEqual([]);
+  });
+
+  it("goes when their account was turned off and someone else signs in", async () => {
+    server.onRead = async () => refusal("SETUP_ACTOR_DISABLED");
+    const page = await open({ signedIn: true });
+    expect(visible(page)).toContain("This account is turned off");
+    server.onRead = () => new Promise(() => {});
+    await signIn();
+    await sessionChanged();
+    expect(visible(page)).not.toContain("This account is turned off");
   });
 
   it("goes when a visitor who was already signed in signs out", async () => {
@@ -200,8 +255,11 @@ describe("a request", () => {
 
   it("offers to try again when someone else signs in and there is no answer about them", async () => {
     const page = await open({ signedIn: true });
+    await send(page);
+    expect(said(page)).toEqual(["You've joined Terroir."]);
     server.onRead = lost;
     await sessionChanged();
     expect(button(page, "Try again")).toBeTruthy();
+    expect(visible(page)).not.toContain("You've joined Terroir.");
   });
 });
