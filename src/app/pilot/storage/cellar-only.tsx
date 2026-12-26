@@ -157,7 +157,7 @@ export function Failed({ words, onRetry, onCancel, verb = "Try again" }: { words
   }
   return (
     <div ref={box} className={`${CARD} grid justify-items-start gap-md`}>
-      <p ref={reason} tabIndex={-1} role="alert" className="w-full rounded-md bg-risk-wash p-sm text-control text-risk-ink outline-none">{words}</p>
+      <p ref={reason} tabIndex={-1} role="alert" data-why="" className="w-full rounded-md bg-risk-wash p-sm text-control text-risk-ink outline-none">{words}</p>
       <div className="flex flex-wrap gap-sm">
         <PressButton onClick={again}>{verb}</PressButton>
         {onCancel ? <PressButton onClick={onCancel}>Cancel</PressButton> : null}

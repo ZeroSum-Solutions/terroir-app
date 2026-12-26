@@ -16,6 +16,7 @@ import { UnitForm } from "../unit-form";
 import { count, filledWords, placeWords, sizeWords, storageHref, whereWords } from "../unit-words";
 import { useStorageCommand, useStorageRead, type Cellar } from "../use-storage";
 import { DeleteUnit } from "./delete-unit";
+import { SlotMap, type Step } from "./slot-map";
 
 const TITLE = "Storage unit";
 
@@ -29,9 +30,14 @@ export function UnitDetail() {
 function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
   const router = useRouter();
   const { value, refused, stale, reload } = useStorageRead({ view: "unit", tenantId: cellar.tenantId, id }, cellar);
+  /** What is sent from the slots. */
+  const command = useStorageCommand(cellar);
+  const [last, setLast] = useState<Step | null>(null);
   const removal = useStorageCommand(cellar);
   const [doing, setDoing] = useState<"change" | "delete" | null>(null);
   const [saved, setSaved] = useState(false);
+  // It says so of what was sent before.
+  if (saved && (command.busy || command.problem !== null)) setSaved(false);
   const [gone, setGone] = useState(false);
   /** The last picture of it, for what is said once it is gone. */
   const [seen, setSeen] = useState(value);
@@ -47,7 +53,7 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
   }, [doing]);
   const page = useRef<HTMLDivElement>(null);
   /** Why nothing can be changed now. It can stand far above the buttons. */
-  const showWhy = () => page.current?.querySelector<HTMLElement>('[role="alert"]')?.focus();
+  const showWhy = () => page.current?.querySelector<HTMLElement>("[data-why]")?.focus();
   // Without a word the person would take what the page shows for what is saved. After a save there is one beside the buttons.
   const unread = stale && refused !== null && !saved;
   useEffect(() => { if (unread && buttons.current?.contains(document.activeElement)) showWhy(); }, [unread]);
@@ -88,12 +94,13 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
   const place = placeWords(unit.place.path);
   /** After a save, or an answer that refused it or never came, what is saved is something else than the page shows. */
   const close = (again: boolean, done = false) => { closed.current = doing; setDoing(null); setSaved(done); if (again) reload(); };
-  /** What is saved comes first. Until it is there the buttons do nothing, and keep the focus. */
+  /** What was sent from the slots, or the newest picture of them, comes first. Meanwhile the buttons do nothing, and keep the focus. */
+  const waiting = command.busy || command.problem !== null || stale;
   const begin = (part: "change" | "delete") => ({
-    "data-for": part, "aria-disabled": stale || undefined, className: OFF,
+    "data-for": part, "aria-disabled": waiting || undefined, className: OFF,
   });
   function start(part: "change" | "delete") {
-    if (stale) return refused ? showWhy() : undefined;
+    if (waiting) return refused || command.problem ? showWhy() : undefined;
     setSaved(false);
     if (part === "delete" && value) setDoomed(value.unit);
     setDoing(part);
@@ -106,7 +113,8 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
         <p>{whereWords(unit)}</p>
       </header>
       <div ref={page} className="grid gap-lg">
-        {refused ? <Failed words={refused.words} onRetry={reload} /> : null}
+        {/* After a change it is said beside the slots, where the person is looking. */}
+        {refused && (doing !== null || !stale) ? <Failed words={refused.words} onRetry={reload} /> : null}
         <section className={`${CARD} grid gap-xs text-control`}>
           <p className="font-medium">{filledWords(unit)}</p>
           <p className="text-ink-soft">{sizeWords(unit.rows)}</p>
@@ -115,8 +123,12 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
           </p>
         </section>
         {doing === "change" ? <UnitForm cellar={cellar} opened={shown} onSaved={() => close(true, true)} onClose={(again) => close(again)} reload={reload} />
-          : doing === "delete" ? <DeleteUnit command={removal} unit={doomed ?? unit} done={gone} onDeleted={deleted} onClose={close} />
-            : unit.photo ? <Photo photo={unit.photo} /> : null}
+          : doing === "delete" ? <DeleteUnit command={removal} unit={doomed ?? unit} done={gone} onDeleted={deleted} onClose={close} /> : (
+            <>
+              <SlotMap cellar={cellar} opened={shown} command={command} last={last} setLast={setLast} stale={stale} refused={refused} reload={reload} />
+              {unit.photo ? <Photo photo={unit.photo} /> : null}
+            </>
+          )}
         {stay}
         <div className="grid gap-sm">
           {/* Always there, so that a screen reader hears the words arrive. */}
