@@ -11,7 +11,7 @@ import { because, when } from "../safety-words";
 import { Failed, Refused } from "../signed-in-only";
 import { useSettledPress } from "../settled-press";
 import { useSafetyPages } from "../use-safety-pages";
-import { DecideForm } from "./decide-form";
+import { DecideForm, NO_DRAFT } from "./decide-form";
 import { caseTitle, DESK, rulingWords, runningWords, STATE } from "./desk-words";
 
 type Case = SafetyRead<"case">;
@@ -22,18 +22,23 @@ export function CaseView({ item, accountId, check }: { item: ReportedItem; accou
   const found = list.value;
   const heading = useRef<HTMLHeadingElement>(null);
   const loaded = found !== null;
-  /** What was saved here last, and the case as it was then. */
-  const [saved, setSaved] = useState<{ count: number; words: string; on: Case | null }>({ count: 0, words: "", on: null });
+  /** What was saved here last, the case as it was then, and how many decisions it has with that one. */
+  const [saved, setSaved] = useState<{ count: number; words: string; on: Case | null; made: number }>({ count: 0, words: "", on: null, made: 0 });
+  /** Kept here, so that it outlasts a case that has to be loaded again. */
+  const [draft, setDraft] = useState(NO_DRAFT);
+  const [toTop, setToTop] = useState(0);
   const newest = useRef(found);
-  const settledPress = useSettledPress(saved);
+  const settledPress = useSettledPress(toTop);
   useEffect(() => { newest.current = found; }, [found]);
 
   function readAgain() {
+    setToTop((count) => count + 1);
     heading.current?.focus();
     void list.read("all");
   }
-  function decided(words: string) {
-    setSaved(({ count }) => ({ count: count + 1, words, on: newest.current }));
+  function decided(words: string, made: number) {
+    setSaved(({ count }) => ({ count: count + 1, words, on: newest.current, made }));
+    setDraft(NO_DRAFT);
     readAgain();
   }
 
@@ -54,15 +59,15 @@ export function CaseView({ item, accountId, check }: { item: ReportedItem; accou
   const old = saved.on === found;
   const reports = list.rows ?? [];
   return (
-    // A decision takes the page to its top, where something else is under the finger.
+    // Reading it again takes the page to its top, where something else is under the finger.
     <div className="grid gap-md" onClickCapture={settledPress}>
       <div>
         {back}
         <h2 ref={heading} tabIndex={-1} className="mt-xs font-serif text-heading-sm wrap-anywhere focus-ring">{caseTitle(found)}</h2>
         <p className="text-control text-ink-soft">{found.about ? `@${found.about.handle}. ` : ""}{old ? "" : STATE[found.itemState]}</p>
-        <p role="status" className="mt-xs text-control font-semibold empty:hidden">{saved.words}</p>
+        <p role="status" className="mt-xs text-control font-semibold empty:hidden">{saved.words}{!old && saved.on !== null && found.seen.decisions > saved.made ? " Something else was decided after it." : ""}</p>
       </div>
-      {found.suspensions.map((running) => (
+      {(old ? [] : found.suspensions).map((running) => (
         <p key={running.at} className="rounded-card border border-risk-ink bg-risk-wash p-md text-control text-risk-ink">{runningWords(running)} {because(running.rule)}</p>
       ))}
       <Copies copies={found.copies} />
@@ -71,15 +76,15 @@ export function CaseView({ item, accountId, check }: { item: ReportedItem; accou
           <>
             <p className="font-medium">{REASONS[row.reason]}</p>
             {row.note === null ? null : <p className="mt-xs whitespace-pre-line wrap-anywhere">“{row.note}”</p>}
-            <p className="text-ink-soft">Reported {when(row.at)}. {row.open ? "Open" : "Closed"}</p>
+            <p className="text-ink-soft">Reported {when(row.at)}.{old ? "" : row.open ? " Open" : " Closed"}</p>
           </>
         )}
       </SafetyList>
       <Decisions decisions={found.decisions} />
       {old ? null : (
         <DecideForm
-          key={saved.count} found={found} accountId={accountId} shown={{ all: reports.length, open: reports.filter((row) => row.open).length }}
-          onAgain={readAgain} onClosed={() => void list.read("all")} onDecided={decided}
+          key={saved.count} found={found} accountId={accountId} shown={{ all: reports.length, open: reports.filter((row) => row.open).length }} changed={list.changed}
+          draft={draft} onDraft={(change) => setDraft((before) => ({ ...before, ...change }))} onAgain={readAgain} onClosed={list.refuse} onDecided={decided}
         />
       )}
     </div>
@@ -125,7 +130,7 @@ function Decisions({ decisions }: Pick<Case, "decisions">) {
             <p className="font-medium">{rulingWords(ruling)}</p>
             {ruling.rule === null ? null : <p>{because(ruling.rule)}</p>}
             <p className="mt-xs whitespace-pre-line wrap-anywhere">“{ruling.note}”</p>
-            <p className="text-ink-soft">{ruling.by ? <bdi>{ruling.by.displayName}</bdi> : "A moderator who has left"}, {when(ruling.at)}</p>
+            <p className="text-ink-soft">{ruling.by ? <bdi>{ruling.by.displayName}</bdi> : "A moderator whose profile is closed"}, {when(ruling.at)}</p>
           </li>
         ))}
       </ul>

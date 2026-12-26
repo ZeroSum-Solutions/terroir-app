@@ -17,7 +17,9 @@ const isShared = (kind: ItemKind) => (SHARED_KINDS as readonly ItemKind[]).inclu
 export function caseTitle({ item, about }: Pick<Row, "item" | "about">): string {
   const kind = capital(ITEM_KINDS[item.kind]);
   if (isShared(item.kind)) return kind;
-  return `${kind} ${item.kind === "member_profile" ? "of" : "by"} ${about ? `\u2068${about.displayName}\u2069` : "someone who has left"}`;
+  // The person may be back with a new profile. The desk is not told.
+  if (about === null) return item.kind === "member_profile" ? "Closed profile" : `${kind} from a closed profile`;
+  return `${kind} ${item.kind === "member_profile" ? "of" : "by"} \u2068${about.displayName}\u2069`;
 }
 
 /** "Hate, 2 times. Spam or a scam." */
@@ -47,18 +49,17 @@ const EFFECTS: Record<DecisionAction, string> = {
   dismiss: "Nothing changes.",
   hide: "Nobody else can see it until a moderator brings it back.",
   restore: "It is no longer hidden.",
-  warn: "Nothing is hidden.",
+  warn: "It changes nothing that others can see.",
   suspend: "They can’t post, write or follow until it ends. They can still read, export their data and leave.",
   lift: "This ends every suspension of this person, from other cases too.",
 };
 type Told = Pick<SafetyRead<"case">, "item" | "about" | "openReports" | "actions">;
-export const effectOf = (action: DecisionAction, { about }: Pick<Told, "about">) => (action === "suspend" && about === null ? "They can’t join again until it ends." : EFFECTS[action]);
+export const effectOf = (action: DecisionAction, { about }: Pick<Told, "about">) => (action === "suspend" && about === null ? "They can’t join again until it ends. If they already have, they can’t post, write or follow." : EFFECTS[action]);
 
 /** Who learns of a decision, and which reports it closes. True of every choice, so that it is read once. `shown` and `later` count the open reports on the page and the ones after them. */
 export function tellsWords({ item, about, openReports, actions }: Told, { shown, later }: { shown: number; later: number }): string[] {
   const told = isShared(item.kind) ? "Nobody gets a notice about it."
-    : about === null ? "This person has left, so no notice reaches them unless they join again."
-      : `${openReports > 0 ? "Unless you take no action, the person" : "The person"} is told what was decided and for which rule, but not who decided or what you write below.`;
+    : `${about === null ? "This profile is closed. If the person has joined again, they are told" : "The person is told"} what was decided and for which rule${openReports > 0 ? ", unless you take no action" : ""}. They are not told who decided or what you write below.`;
   const stay = actions.filter((action) => !(CLOSING_ACTIONS as readonly DecisionAction[]).includes(action)).map((action) => `“${ACTION_LABELS[action]}”`);
   const closes = shown === 0 ? "" : `Every choice closes the open ${shown === 1 ? "report" : "reports"} above${stay.length > 0 ? `, except ${stay.join(" and ")}` : ""}.`;
   const open = later === 0 ? "" : ` ${later} later ${later === 1 ? "report is" : "reports are"} not shown yet and will stay open.`;

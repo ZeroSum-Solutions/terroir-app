@@ -14,17 +14,20 @@ type PagedQuery<V extends PagedView> = { view: V } & (V extends "desk" ? { state
 /** A list is its own page. A case has pages of reports, and the rest of it comes with each. */
 export type RowOf<V extends PagedView> = V extends "case" ? SafetyRead<"case">["reports"]["rows"][number]
   : SafetyRead<Exclude<V, "case">>["rows"][number];
-type Held<Row, Value> = { asked: string; rows: Row[]; next: string | null; pages: number; value: Value };
+type Held<Row, Value> = { asked: string; rows: Row[]; next: string | null; pages: number; value: Value; changed: boolean };
 type Task = "all" | "older";
+/** How often one read of a case starts over because somebody decided on it in the meantime. */
+const RESTARTS = 3;
 export type SafetyPages<Row, Value = unknown> = {
   /** Null until the first read has answered. */ rows: Row[] | null;
   /** The newest answer as it came. */ value: Value | null;
   more: boolean; task: Task | null; problem: { task: Task; code: Refused["code"]; words: string } | null;
   /** Reads it again, or what comes after it, and answers with the first of the new rows. */ read: (task: Task) => Promise<Row | null>;
+  /** Only of a case: the server has another one now than the page shows. */ changed: boolean;
+  /** Takes everything down, after another answer that this person may not read it any more. */ refuse: (refused: Pick<Refused, "code" | "words">) => void;
   /** Takes out a row that the server has just let go. */ drop: (gone: (row: Row) => boolean) => void;
 };
 
-/**
 /**
  * Asks again who is signed in when a read's refusal puts that in doubt, once until a read is answered another way. If the
  * server keeps naming the same person, the refusal stays on screen instead of a page that asks for ever.
@@ -38,9 +41,15 @@ export function useRecheckOnce() {
   }, []);
 }
 
+/** What a decision on a case depends on. */
+const stateOf = (value: object) => ("seen" in value ? JSON.stringify([value.seen, (value as SafetyRead<"case">).itemState, (value as SafetyRead<"case">).actions]) : null);
+
 /**
- * One list, or the reports of one case. It is read again from the start each time `check` changes, as far down as it was
+ * One list, or the reports of one case. A list is read again from the start each time `check` changes, as far down as it was
  * open, and the old rows stay until the new ones are all there. After a refusal they go: this person may not read them now.
+ * A case that is on the page stays as it is until the moderator asks for it again. A decision is sent with what the case
+ * showed, and nobody has seen what came in while they were away. So `check` only asks whether it is still theirs to read,
+ * and whether it has changed.
  */
 export function useSafetyPages<V extends PagedView>(query: PagedQuery<V>, accountId: string, check: unknown): SafetyPages<RowOf<V>, SafetyRead<V>> {
   type Mine = Held<RowOf<V>, SafetyRead<V>>;
@@ -55,6 +64,14 @@ export function useSafetyPages<V extends PagedView>(query: PagedQuery<V>, accoun
 
   const keep = useCallback((next: Mine | null) => { shown.current = next; setHeld(next); }, []);
 
+  const refuse = useCallback(({ code, words }: Pick<Refused, "code" | "words">) => {
+    reading.current?.abort();
+    reading.current = null;
+    keep(null);
+    setProblem({ task: "all", code, words });
+    setTask(null);
+  }, [keep]);
+
   const read = useCallback(async (kind: Task): Promise<RowOf<V> | null> => {
     reading.current?.abort();
     const stop = new AbortController();
@@ -67,42 +84,71 @@ export function useSafetyPages<V extends PagedView>(query: PagedQuery<V>, accoun
     const before = kind === "older" && !asked.includes('"item"') ? mine : null;
     const until = kind === "older" ? (mine?.pages ?? 0) + 1 : Math.max(1, mine?.pages ?? 1);
     let [rows, next, pages] = [before?.rows ?? [], before?.next ?? null, before?.pages ?? 0];
-    let value: SafetyRead<V>;
+    let value: SafetyRead<V>, state: string | null = null, restarts = 0;
     try {
-      do {
+      for (;;) {
         const sent = await readSafety({ ...JSON.parse(asked), ...(next === null ? {} : { after: next }) } as SafetyQuery, accountId, stop.signal);
         if (stop.signal.aborted) return null;
         recheck(sent.ok ? null : sent.code);
         if (!sent.ok) {
-          reading.current = null;
-          if (sent.code !== "unknown") keep(null);
-          setProblem({ task: kind, code: sent.code, words: sent.words });
-          setTask(null);
+          if (sent.code !== "unknown") refuse(sent);
+          else {
+            reading.current = null;
+            setProblem({ task: kind, code: sent.code, words: sent.words });
+            setTask(null);
+          }
           return null;
         }
         value = sent.value as SafetyRead<V>;
         const page = ("copies" in sent.value ? sent.value.reports : sent.value) as { rows: RowOf<V>[]; next: string | null };
+        const now = "copies" in sent.value ? JSON.stringify([sent.value.seen.decisions, sent.value.seen.suspensions]) : null;
+        if (state !== null && now !== state && restarts < RESTARTS) {
+          // The rows of the pages before would show reports as open that the decision has closed.
+          [rows, next, pages, state, restarts] = [[], null, 0, null, restarts + 1];
+          continue;
+        }
+        state = now;
         [rows, next, pages] = [[...rows, ...page.rows], page.next, pages + 1];
-      } while (next !== null && pages < until);
+        if (next === null || pages >= until) break;
+      }
     } catch {
       // Stopped by a newer read, or because the list left the page.
       return null;
     }
     reading.current = null;
-    keep({ asked, rows, next, pages, value });
+    keep({ asked, rows, next, pages, value, changed: false });
     setTask(null);
     return rows[had] ?? null;
-  }, [asked, accountId, keep, recheck]);
+  }, [asked, accountId, keep, recheck, refuse]);
+
+  const look = useCallback(async () => {
+    // What is being read now will tell.
+    if (reading.current) return;
+    const stop = new AbortController();
+    reading.current = stop;
+    const sent = await readSafety(JSON.parse(asked) as SafetyQuery, accountId, stop.signal).catch(() => null);
+    if (sent === null || stop.signal.aborted) return;
+    reading.current = null;
+    recheck(sent.ok ? null : sent.code);
+    const now = shown.current;
+    if (!sent.ok) {
+      if (sent.code !== "unknown") refuse(sent);
+    } else if (now && stateOf(sent.value) !== stateOf(now.value)) keep({ ...now, changed: true });
+  }, [asked, accountId, keep, recheck, refuse]);
 
   useEffect(() => {
     let left = false;
-    queueMicrotask(() => { if (!left) void read("all"); });
-    return () => {
-      left = true;
-      reading.current?.abort();
-      reading.current = null;
-    };
-  }, [read, check]);
+    queueMicrotask(() => {
+      if (left) return;
+      const now = shown.current;
+      void (now?.asked === asked && stateOf(now.value) !== null ? look() : read("all"));
+    });
+    return () => { left = true; };
+  }, [asked, read, look, check]);
+  useEffect(() => () => {
+    reading.current?.abort();
+    reading.current = null;
+  }, [read]);
 
   // A read on its way may still have the row, so that one starts again. So does a list with nothing left of what it had read.
   const drop = useCallback((gone: (row: RowOf<V>) => boolean) => {
@@ -114,5 +160,5 @@ export function useSafetyPages<V extends PagedView>(query: PagedQuery<V>, accoun
 
   // What was read for another query is not an answer to this one.
   const mine = held?.asked === asked ? held : null;
-  return { rows: mine?.rows ?? null, value: mine?.value ?? null, more: mine !== null && mine.next !== null, task, problem, read, drop };
+  return { rows: mine?.rows ?? null, value: mine?.value ?? null, more: mine !== null && mine.next !== null, task, problem, changed: mine?.changed === true, read, refuse, drop };
 }

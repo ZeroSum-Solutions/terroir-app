@@ -80,7 +80,7 @@ describe("a decision", () => {
     // Nothing typed is left for the next decision.
     expect([why().value, document.querySelectorAll("input:checked").length]).toEqual(["", 0]);
     expect([...choices()].map((label) => label.textContent)).toContain("Bring it back");
-    expect(page.textContent).toContain("The person is told what was decided and for which rule, but not who decided");
+    expect(page.textContent).toContain("The person is told what was decided and for which rule. They are not told who decided");
   });
 
   it("asks for each thing that is missing, one at a time, and sends nothing before", async () => {
@@ -130,17 +130,46 @@ describe("a decision", () => {
     expect(alertText()).toBe("Choose what should happen first.");
   });
 
-  it("says so when a report came in while the moderator was away", async () => {
+  it("closes no report that came in while the moderator was away, and says that the case has changed", async () => {
     server.safety.join({ accountId: uuid(4), memberId: member(uuid(4)), handle: "cy_test", displayName: "Cy" });
     const page = await open();
+    await choose("Take no action");
     await type(why(), "Half a thought");
     await run(server.safety, uuid(4), { kind: "report", item: post, reason: "threat", note: "New" });
     await comeBack();
-    expect(page.textContent).toContain("This case changed after you opened it.");
+    expect(page.textContent).toContain("This case has changed since you opened it, and the page does not show how.");
+    expect(page.textContent).not.toContain("“New”");
     expect(why().value).toBe("Half a thought");
+    await save();
+    expect(decisions()).toMatchObject([{ seen: { reports: 1 } }]);
+    expect(page.textContent).toMatch(/“New”Reported [^.]*\. Open/);
+    expect(page.textContent).not.toContain("This case has changed");
   });
 
-  it.each([["at once", async () => {}], ["after the case was read again, with that decision in it", comeBack]] as const)("saves a decision once when it is sent again %s", async (_when, meanwhile) => {
+  it("is refused after another moderator's, also when the tab was left in between", async () => {
+    await open();
+    await choose("Warn the person");
+    await rule("hate");
+    await type(why(), "Be kind.");
+    await elsewhere({ action: "warn", rule: "spam" });
+    await comeBack();
+    await save();
+    expect([alertText(), await rulings()]).toEqual([SAFETY_REFUSALS.SAFETY_CASE_CHANGED.message, ["warn"]]);
+  });
+
+  it("keeps what was written when reading it again finds the sign-in in doubt", async () => {
+    await open();
+    await choose("Take no action");
+    await type(why(), "Fine.");
+    await elsewhere({ action: "warn", rule: "spam" });
+    await save();
+    server.nextRead = [Response.json({ code: "SETUP_AUTH_REQUIRED" }, { status: 401 })];
+    await click(button("Read the case again"));
+    await settle();
+    expect([why().value, alertText()]).toEqual(["Fine.", null]);
+  });
+
+  it.each([["at once", async () => {}], ["after a return to the tab", comeBack]] as const)("saves a decision once when it is sent again %s", async (_when, meanwhile) => {
     server.next = ["saved but lost"];
     await open();
     await choose("Warn the person");
@@ -155,20 +184,53 @@ describe("a decision", () => {
     expect(alertText()).toBeNull();
   });
 
-  it("decides anew, on the case as it is now, when the first try was lost and another decision came first", async () => {
-    server.next = ["lost"];
+  it.each([["saved but lost", ["warn"]], ["lost", []]] as const)("never decides twice when a first try was %s and the words are changed after a return", async (first, before) => {
+    server.next = [first];
     await open();
     await choose("Warn the person");
     await rule("hate");
     await type(why(), "Be kind.");
     await save();
-    await elsewhere({ action: "hide", rule: "hate" });
+    expect(await rulings()).toEqual(before);
+    await comeBack();
+    await type(why(), "Be kind!");
+    await save();
+    expect(await rulings()).toEqual(["warn"]);
+  });
+
+  it("points to the decisions so far when the case was read again after a decision without an answer", async () => {
+    server.next = ["saved but lost"];
+    const page = await open();
+    await choose("Hide it");
+    await rule("hate");
+    await type(why(), "Clear.");
+    await save();
+    await comeBack();
+    expect(alertText()).toContain("we don’t know if this was saved");
+    await click(button("Read the case again"));
+    await settle();
+    expect(alertText()).toContain("If it was saved, it is under “Decisions so far” now.");
+    expect(page.textContent).toContain("Decisions so farHid it");
+    expect([labels().includes("Hide it"), document.querySelectorAll("input:checked").length]).toEqual([false, 0]);
+    await choose("Warn the person");
+    await save();
+    expect([await rulings(), alertText()]).toEqual([["hide", "warn"], null]);
+  });
+
+  it("does not let an old answer pass for how the case is now", async () => {
+    server.next = ["saved but lost"];
+    const page = await open();
+    await choose("Suspend the person");
+    await rule("threat");
+    await choose("7 days");
+    await type(why(), "Threats.");
+    await save();
+    await elsewhere({ action: "lift" });
     await comeBack();
     await save();
-    expect([alertText(), await rulings()]).toEqual([SAFETY_REFUSALS.SAFETY_CASE_CHANGED.message, ["hide"]]);
-    await comeBack();
-    await save();
-    expect(await rulings()).toEqual(["hide", "warn"]);
+    expect(server.sent[1]).toEqual(server.sent[0]);
+    expect([await rulings(), page.textContent?.includes("This person is suspended")]).toEqual([["suspend", "lift"], false]);
+    expect(page.textContent).toContain("Saved: suspend the person. Something else was decided after it.");
   });
 
   it("closes only the reports that were on the page, and says that there are later ones", async () => {
@@ -197,15 +259,38 @@ describe("a decision", () => {
   });
 
   it.each([
-    ["is no moderator any more", () => { server.safety.moderators.clear(); }, SAFETY_REFUSALS.SAFETY_NOT_MODERATOR.message],
-    ["is signed out", () => { server.signedIn = null; }, "You’re signed out"],
-  ])("leaves nothing of the case up when the person %s", async (_who, change, words) => {
+    ["is no moderator any more", "SAFETY_NOT_MODERATOR", () => { server.safety.moderators.clear(); }],
+    ["has no current age answer", "PEOPLE_AGE_NEEDED", () => { server.safety.profiles.get(member(mod))!.ageConfirmed = false; }],
+    ["has left", "PEOPLE_NOT_JOINED", () => { server.safety.profiles.get(member(mod))!.closed = true; }],
+    ["is turned off", "SETUP_ACTOR_DISABLED", () => { server.safety.profiles.get(member(mod))!.disabled = true; }],
+    ["is suspended", "SAFETY_SUSPENDED", async () => {
+      server.safety.join({ accountId: uuid(4), memberId: member(uuid(4)), handle: "cy_test", displayName: "Cy" });
+      server.safety.moderators.add(uuid(4));
+      const item = { kind: "post" as const, id: uuid(720) };
+      server.safety.put({ ...item, writer: member(mod), text: "Mine" });
+      await run(server.safety, bo, { kind: "report", item, reason: "hate", note: null });
+      await run(server.safety, uuid(4), { kind: "decide", item, decision: { action: "suspend", rule: "hate", days: 1 }, note: "Mine.", seen: { reports: 1, decisions: 0, suspensions: 0 } });
+    }],
+    ["may not see this case", "SAFETY_NOT_FOUND", () => { server.safety.find(post)!.writer = member(mod); }],
+  ] as const)("takes the case down at once when the person %s", async (_who, code, change) => {
     const page = await open();
     await choose("Take no action");
     await type(why(), "Fine.");
-    change();
+    await change();
+    server.reads = [];
     await save();
-    expect(page.textContent).toContain(words);
+    expect([alertText(), server.reads]).toEqual([SAFETY_REFUSALS[code].message, []]);
+    expect(page.textContent).not.toMatch(/First words|ana_test/);
+    expect(document.querySelector("form")).toBeNull();
+  });
+
+  it("leaves nothing of the case up when the person is signed out", async () => {
+    const page = await open();
+    await choose("Take no action");
+    await type(why(), "Fine.");
+    server.signedIn = null;
+    await save();
+    expect(page.textContent).toContain("You’re signed out");
     expect(page.textContent).not.toMatch(/First words|ana_test/);
   });
 
@@ -231,7 +316,7 @@ describe("a decision", () => {
     server.nextRead = [new Response(null, { status: 502 })];
     await save();
     expect(page.textContent).toContain("Saved: hide it.");
-    expect(page.textContent).not.toContain("It is not hidden.");
+    expect(page.textContent).not.toMatch(/It is not hidden\.|Open/);
     expect(document.querySelector("form")).toBeNull();
     await click(button("Try again"));
     await settle();
@@ -277,6 +362,26 @@ describe("a decision", () => {
     expect(pressed).toHaveBeenCalledOnce();
   });
 
+  it("opens no photo with the second half of a double tap on the button that reads the case again", async () => {
+    server.safety.find(post)!.photoIds = [uuid(40)];
+    server.safety.join({ accountId: uuid(4), memberId: member(uuid(4)), handle: "cy_test", displayName: "Cy" });
+    await run(server.safety, uuid(4), { kind: "report", item: post, reason: "threat", note: null });
+    const page = await open();
+    const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 500);
+    server.safety.find(post)!.deleted = true;
+    await comeBack();
+    clock.mockReturnValue(performance.now() + 500);
+    await tap(button("Read the case again"));
+    const pressed = vi.fn();
+    const photos = page.querySelector("summary")!;
+    photos.addEventListener("click", pressed);
+    await tap(photos);
+    expect(pressed).not.toHaveBeenCalled();
+    clock.mockReturnValue(performance.now() + 500);
+    await tap(photos);
+    expect(pressed).toHaveBeenCalledOnce();
+  });
+
   it("offers nothing against a person for a club, sends no notice, and says that reporters see the outcome", async () => {
     const page = await open(club);
     expect(labels()).toEqual(["Take no action", "Hide it"]);
@@ -291,11 +396,11 @@ describe("a decision", () => {
     expect(document.querySelector("form")).toBeNull();
   });
 
-  it("promises no notice to someone who has left", async () => {
+  it("says no more about a closed profile than the desk knows", async () => {
     server.safety.profiles.get(member(ana))!.closed = true;
     const page = await open();
-    expect(page.textContent).toContain("This person has left, so no notice reaches them unless they join again.");
-    expect(page.textContent).toContain("They can’t join again until it ends.");
-    expect(page.textContent).not.toMatch(/is told what was decided|They can still read/);
+    expect(page.textContent).toContain("This profile is closed. If the person has joined again, they are told what was decided and for which rule, unless you take no action.");
+    expect(page.textContent).toContain("They can’t join again until it ends. If they already have, they can’t post, write or follow.");
+    expect(page.textContent).not.toMatch(/They can still read|has left/);
   });
 });
