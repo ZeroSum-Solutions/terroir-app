@@ -68,6 +68,7 @@ it("takes back what it made when a later account fails", async () => {
   stack.hooks.createStatus = (n) => (n === 3 ? 500 : 200);
   await expect(createPilotMembers(stack.deps)).rejects.toThrow("Member fixture Auth creation failed");
   expect(left()).toEqual([0, 0, 0]);
+  expect(console.warn).not.toHaveBeenCalledWith(expect.stringContaining("retained")); // The third was never made, so it can't have joined.
 });
 
 /** The statement that removes the accounts. */
@@ -124,6 +125,18 @@ it("never says removed about somebody who joined, also when a test deletes their
   await remove("m2");
   expect(await members.cleanup()).toEqual(said);
   expect(left()).toEqual([0, 0, 0]);
+});
+
+it.each([[true], [false]])("says only what is true in the clean-up after one whose last look failed (somebody joined: %s)", async (joined) => {
+  const members = await createPilotMembers(stack.deps);
+  const { m1 } = members.accounts;
+  if (joined) stack.db.joined.add(m1.id);
+  stack.hooks.query = (sql) => { if (sql.startsWith("SELECT 'actor'")) throw new Error("no database"); };
+  await expect(members.cleanup()).rejects.toThrow(/did not finish .* no database$/);
+  stack.hooks.query = () => undefined;
+  if (joined) await stack.deps.fetch?.(`http://127.0.0.1:58321/auth/v1/admin/users/${m1.id}`, { method: "DELETE" });
+  const said = { kind: "retained", detail: expect.stringMatching(/^FRESH_MEMBERS_RETAINED: of run \S+, m1, whose account was already gone, may have joined; age/) as string };
+  expect(await members.cleanup()).toEqual(joined ? said : { kind: "removed" });
 });
 
 it("waits for a join that has begun, keeps that person, and lets nobody join after it", async () => {

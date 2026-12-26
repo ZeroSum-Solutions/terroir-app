@@ -311,7 +311,7 @@ Each lane has at most one open pull request. At most three protected pull reques
 
 - They may write `port.ts`, `fake.ts`, port tests, domain rules, screens against the fake and demo data. They may not write a migration outside S's queue, a real adapter, a connected route, or anything to a database. A lane asks S for its tables by handing over its port.
 - A lane's first pull request is its port alone, small, with its fake and tests. The ports that other lanes read from go first. The coordinator keeps the order, because the limit of three protected pull requests is for all lanes together.
-- Screens can use P's switch for the fakes, which is on `main`. A lane lands the screens in its own folder itself.
+- Screens can use P's switch for the fakes, which is on `main`. A lane lands its ordinary screens itself. Market, the join, moderation desk and producer team screens, and `src/app/pilot/collection/` stay protected.
 - If a new thread can't install, run tests or run the gates on its machine, that lane stops and tells the owner. The full check of a fresh machine with the database still comes after `member_reads`.
 - No usage credits and no paid services. When the plan's usage limit is reached, open pull requests are finished first: S, P, L1, L2, L3, then the rest.
 

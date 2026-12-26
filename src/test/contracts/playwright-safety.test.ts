@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import type { FullResult, TestCase, TestResult } from "@playwright/test/reporter";
+import ts from "typescript";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import NoSkippedTestsReporter from "../../../e2e/no-skips-reporter";
@@ -85,12 +86,34 @@ describe("Playwright safety contract", () => {
     }
   });
 
+  /** The names that a spec imports, and its code without what it only says: titles, texts and patterns are emptied, and an address keeps its first slash. */
+  const namesAndCode = (text: string) => {
+    const written = codeOnly("spec.ts", text);
+    const names: string[] = [], said: [start: number, end: number, left: string][] = [];
+    const visit = (node: ts.Node): void => {
+      const { parent } = node;
+      if (ts.isRegularExpressionLiteral(node)) said.push([node.getStart(), node.end, '""']);
+      else if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddleOrTemplateTail(node)) {
+        const loads = ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent) || ts.isExternalModuleReference(parent)
+          || (ts.isCallExpression(parent) && /^(import|require)$/.test(parent.expression.getText())) || (ts.isLiteralTypeNode(parent) && ts.isImportTypeNode(parent.parent));
+        if (loads) names.push(node.text);
+        const isKey = ts.isElementAccessExpression(parent) || ts.isComputedPropertyName(parent) || ((ts.isPropertyAssignment(parent) || ts.isBindingElement(parent)) && parent.initializer !== node);
+        const opens = ts.isTemplateHead(node) || ts.isTemplateMiddle(node);
+        if (!isKey) said.push([node.getStart() + 1, node.end - (opens ? 2 : 1), /^\/(?!\/)/.test(node.text) ? "/" : ""]);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(ts.createSourceFile("spec.ts", written, ts.ScriptTarget.Latest, true));
+    return { names, code: said.reduceRight((rest, [start, end, left]) => rest.slice(0, start) + left + rest.slice(end), written) };
+  };
+
   /** What a lane's own spec holds that it may not: a way to the database, to another browser, to a password or to a record of what is typed. */
   const outsideTheLane = (text: string) => {
-    const code = codeOnly("spec.ts", text);
-    const shared = new Set(["@playwright/test", "./two-people", "./sound-page", "./sign-in", "./a11y"]);
+    const { names, code } = namesAndCode(text);
+    // Not ./sign-in: ./two-people signs people in with the recordings off, which a spec's own `test` would leave on.
+    const shared = new Set(["@playwright/test", "./two-people", "./sound-page", "./a11y"]);
     return [
-      ...[...code.matchAll(/(?:\bfrom|\bimport|\b(?:import|require)\()\s*["'`]([^"'`]*)["'`]/gu)].map(([, name]) => name).filter((name) => !shared.has(name)),
+      ...names.filter((name) => !shared.has(name)),
       ...[...code.matchAll(/\bprocess\b|(?<!\.)\bfetch\(|\.browser\(|[{,]\s*(?:browser|playwright|accounts|fixture)\b|\.tracing\b|\.(?:launch|connect)\w*\(|\b(?:channel|trace|video|screenshot)["']?\s*:/gu)].map(([found]) => found),
       // Written out, so that a reader sees where each request goes.
       ...[...code.matchAll(/\b(?:goto|request\.\w+)\((?!\s*["'`]\/(?!\/)).{0,40}/gu)].map(([found]) => found),
@@ -107,12 +130,14 @@ describe("Playwright safety contract", () => {
     ["const other = await page.context().browser()!.newPage();"], ['test("x", async ({ browser: b }) => { await b.newPage(); });'], ['test("x", async ({ page, playwright }) => { await playwright.chromium.launchPersistentContext(""); });'],
     ['test.use({ channel: "chrome" });'], ['test.use({ trace: "on" });'], ['test.use({ "trace": "on" });'], ["await page.context().tracing.start({ snapshots: true });"],
     ['test("x", async ({ people: [one], fixture }) => { await one.page.getByLabel("Name").fill(fixture.actors.a1.password); });'], ['test("x", async ({ accounts }) => { await (await accounts()).cleanup(); });'],
-    ['await page.goto("//elsewhere.example");'],
+    ['await page.goto("//elsewhere.example");'], ['import { test } from "@playwright/test";\nimport { submitSignIn } from "./sign-in";'], ['export * from "pg";'], ['type Db = import("pg").Client;'], ["const { Client } = await import(`pg`);"], ["await page.goto(`${rows}/pilot`);"],
   ])("refuses %s in a lane's spec", (line) => { expect(outsideTheLane(line)).not.toEqual([]); });
   test("lets a lane's spec use pages, tabs, requests to the app and the shared helpers", () => {
     expect(outsideTheLane(`import { expect, test } from "./two-people";
       // Not process.env, and no fetch( either.
-      test("a browser can launch and connect", async ({ people: [one], context }) => {
+      test("a browser can launch, connect( and process a trace: \\"on\\", from 'Rack A'", async ({ people: [one], context }) => {
+        await expect(one.page.getByText('Moved from "Rack A" to "Rack B"')).toBeVisible();
+        await expect(one.page.getByText(/process|fetch\\(/)).toHaveText(\`Page.goto(\${one.accountId}) import "x"\`);
         const tab = await context.newPage();
         await tab.goto(\`/pilot/clubs/club?id=\${one.accountId}\`);
         expect((await one.page.request.post("/api/pilot/clubs", { data: {} })).status()).toBe(503);

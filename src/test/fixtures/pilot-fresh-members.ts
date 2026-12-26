@@ -36,14 +36,15 @@ export type PilotMembers = {
 
 const idList = (accounts: Actor[]) => accounts.map(({ id }) => `${sqlLiteral(id)}::uuid`).join(", ");
 
-/** `made`: accounts that no clean-up has looked at yet. `gone`: those that were gone by then. `joined`: whoever a clean-up saw. */
+/** `made`: accounts that Auth made. `gone`: those of them that somebody else deleted. `joined`: whoever a clean-up saw. */
 type Run = { ops: GuardedOps; runId: string; accounts: Record<MemberName, Actor> } & Record<"made" | "gone" | "joined", Set<MemberName>>;
 
 function removeMembers({ ops, runId, accounts, made, gone, joined }: Run): PilotFreshCleanupOutcome {
   const all = Object.values(accounts), ids = idList(all), emails = all.map(({ email }) => sqlLiteral(email)).join(", ");
   // Deleting an account unlinks its row in actors (0152), so the queries below can't tell whether that person had joined.
-  // Only a deletion that runs at the same moment as this is missed.
-  for (const name of made) if (ops.userState(accounts[name].id, accounts[name].email) === "absent") gone.add(name);
+  // It leaves the announcement, which this clean-up removes together with the account. A deletion at this same moment is missed.
+  const orphans = ops.ownerQuery(`SELECT a.account_id FROM member_internal.accounts a WHERE a.account_id IN (${ids}) AND NOT EXISTS (SELECT 1 FROM auth.users u WHERE u.id = a.account_id)`);
+  for (const name of made) if (orphans.includes(accounts[name].id)) gone.add(name);
   // One transaction, so nobody can join between the look and the delete, whoever sent the join: this fixture, a test's own
   // client or the app. Joining gives an account its row in actors, and that row needs the account. So a join either came
   // first and is waited for here, or finds no account and fails. An account with a restaurant had no announcement when Auth
@@ -54,7 +55,6 @@ DELETE FROM auth.users u WHERE (u.id, u.email) IN (${all.map(({ id, email }) => 
   AND NOT EXISTS (SELECT 1 FROM public.memberships m WHERE m.user_id = u.id);
 DELETE FROM member_internal.accounts a WHERE a.account_id IN (${ids})
   AND NOT EXISTS (SELECT 1 FROM auth.users u WHERE u.id = a.account_id);`);
-  made.clear();
   // The last look. Auth may have finished an account late, or made one under an id of its own, which the sign-up trigger
   // then gave a restaurant (0198). It sees what is committed by now.
   const rows = ops.ownerQuery(`SELECT 'actor', a.auth_user_id FROM public.actors a WHERE a.auth_user_id IN (${ids})
