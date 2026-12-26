@@ -9,10 +9,12 @@ import type { ReportButtonProps } from "../safety/report-button";
 import type { PersonPanelProps } from "../shell/person-panels";
 import PeoplePage from "./page";
 import {
-  as, backToTab, button, follow, installPeopleServer, later, member, said, server, sessionChanged, visible, yes, type Member,
+  as, backToTab, button, follow, installPeopleServer, later, member, refusal, said, server, sessionChanged, visible, yes, type Member,
 } from "./people.test-helper";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
+const router = vi.hoisted(() => ({ replace: vi.fn<(href: string) => void>() }));
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
 const { given, part } = vi.hoisted(() => {
   /** What the other lanes' parts were last given, and null while a part has not been on the page. */
   const given = { follow: null, block: null, report: null, panels: null } as {
@@ -31,7 +33,7 @@ vi.mock("../shell/person-panels", () => ({ PersonPanels: part("panels") }));
 
 installPeopleServer();
 afterEach(async () => {
-  await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks();
+  await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); router.replace.mockReset(); window.history.replaceState(null, "", "/");
   Object.assign(given, { follow: null, block: null, report: null, panels: null });
 });
 
@@ -39,6 +41,23 @@ const show = async (id: string | string[]) => mount(await PeoplePage({ searchPar
 const parts = (page: Element) => [...page.querySelectorAll("[data-part]")].map((one) => one.getAttribute("data-part"));
 const title = (page: Element) => page.querySelector("h1")!.textContent;
 const link = (page: Element, name: string) => [...page.querySelectorAll("a")].find((one) => one.textContent === name)?.getAttribute("href");
+
+/** The route's answer before the browser holds an age answer. */
+const ageFirst = () => Response.json({ code: "age_needed", message: "Confirm your age first." }, { status: 403 });
+/** Only the person's own page is spoiled, and not the question who is here. */
+const onPerson = (answer: () => Response | Promise<Response>) => async (reply: () => Promise<Response>) => {
+  const sent = await reply();
+  return sent.status !== 401 && (await sent.clone().json()).view !== "me" ? answer() : sent;
+};
+/** Setup turned off the account that is signed in here. The route then answers a person's page as it answers a visitor. */
+function turnOff(id: string) {
+  server.onRead = async () => {
+    const address = new URL(String(vi.mocked(fetch).mock.lastCall![0]), "http://local.test");
+    if (address.searchParams.get("view") === "me") return refusal("SETUP_ACTOR_DISABLED");
+    const page = await server.world.reader(null).read({ view: "person", id });
+    return page.ok ? Response.json(page.value) : refusal("PEOPLE_NOT_FOUND");
+  };
+}
 
 /** Ada is signed in and Bo has the page. */
 async function people(audience: (typeof AUDIENCES)[number] = "members") {
@@ -114,6 +133,73 @@ describe("what a reader sees of someone", () => {
     expect(title(page)).toBe("Bo Example");
     expect(parts(page)).toEqual(["panels", "report", "block"]);
     expect(link(page, "Join Terroir")).toBe("/pilot/people/join");
+  });
+});
+
+describe("an account that is turned off", () => {
+  it("sees what a visitor sees, and nothing that it can't use", async () => {
+    const { bo } = await people("everyone");
+    turnOff(bo.memberId);
+    const page = await show(bo.memberId);
+    expect([title(page), parts(page), link(page, "Sign out from Your account")]).toEqual(["Bo Example", ["panels", "report", "block"], "/pilot/account"]);
+    expect(visible(page)).toContain("Your account is turned off, so you see what everyone sees.");
+    for (const one of ["panels", "report", "block"] as const) expect(given[one], one).toMatchObject({ accountId: null });
+  });
+
+  it("is told how to go on when there is nothing to see, and not to sign in", async () => {
+    const { bo } = await people("members");
+    turnOff(bo.memberId);
+    const page = await show(bo.memberId);
+    expect(visible(page)).toContain("We can't find that person");
+    expect([link(page, "Sign out from Your account"), link(page, "Sign in"), link(page, "Join Terroir")]).toEqual(["/pilot/account", undefined, undefined]);
+  });
+
+  it("loses at once what it saw as a member", async () => {
+    const { bo } = await people("members");
+    const page = await show(bo.memberId);
+    expect(title(page)).toBe("Bo Example");
+    turnOff(bo.memberId);
+    await backToTab();
+    expect(visible(page)).not.toContain("Bo Example");
+    expect(parts(page)).toEqual([]);
+  });
+});
+
+describe("before the age answer", () => {
+  it("opens the age page, which comes back to this person", async () => {
+    const { bo } = await people("everyone");
+    server.account = null;
+    window.history.replaceState(null, "", `/pilot/people?id=${bo.memberId}`);
+    server.onRead = async (reply) => { const sent = await reply(); return sent.status === 401 ? sent : ageFirst(); };
+    const page = await show(bo.memberId);
+    expect(router.replace.mock.calls).toEqual([[`/pilot/age?${new URLSearchParams({ next: `/pilot/people?id=${bo.memberId}` })}`]]);
+    expect(said(page)).toEqual(["Loading…"]);
+  });
+
+  it("does so for an account that has not joined, and takes the page away when an answer runs out", async () => {
+    const { bo } = await people("everyone");
+    server.account = await server.world.addAccount({ restaurant: true });
+    const page = await show(bo.memberId);
+    expect(title(page)).toBe("Bo Example");
+    server.onRead = onPerson(ageFirst);
+    await backToTab();
+    expect(router.replace).toHaveBeenCalledTimes(1);
+    expect(visible(page)).not.toContain("Bo Example");
+  });
+
+  it("says why instead while something on the page is not saved", async () => {
+    const { bo } = await people("everyone");
+    server.onRead = onPerson(ageFirst);
+    const hold = (event: Event) => event.preventDefault();
+    window.addEventListener("terroir:workspace-navigation", hold);
+    try {
+      const page = await show(bo.memberId);
+      expect(said(page)).toEqual(["Confirm your age first."]);
+      expect(router.replace).not.toHaveBeenCalled();
+      window.removeEventListener("terroir:workspace-navigation", hold);
+      await click(button(page, "Try again"));
+      expect(router.replace).toHaveBeenCalledTimes(1);
+    } finally { window.removeEventListener("terroir:workspace-navigation", hold); }
   });
 });
 

@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import type { MyMembership, PersonPage } from "@/domains/pilot/people/port";
+import { askForAge } from "@/lib/pilot/age-visit";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { recheckAccount } from "@/lib/pilot/page-account";
 import { FollowButton } from "../feed/follow-button";
@@ -19,14 +21,15 @@ import type { Refused } from "./form-parts";
 import { readPerson, signInTo } from "./people-api";
 import { useMe, whileUnknown } from "./use-me";
 
-const PEOPLE = "/pilot/people", ME = "/pilot/people/me", JOIN = "/pilot/people/join", SAFETY = "/pilot/safety";
-type Reader = Extract<ReturnType<typeof useMe>["state"], { kind: "visitor" | "signed-in" }>;
+const PEOPLE = "/pilot/people", ME = "/pilot/people/me", JOIN = "/pilot/people/join", SAFETY = "/pilot/safety", ACCOUNT = "/pilot/account";
+/** The server answers an account that is turned off as it answers a visitor. */
+type Reader = Extract<ReturnType<typeof useMe>["state"], { kind: "visitor" | "turned-off" | "signed-in" }>;
 
 /** One person's page, for a visitor too. The server decides what the reader gets, and this shows that and no more. A null `id` is a broken link. */
 export function PersonClient({ id }: { id: string | null }) {
   const page = useMe();
   const { state } = page;
-  if (state.kind === "visitor") return <Person key={`visitor ${id}`} id={id} reader={state} />;
+  if (state.kind === "visitor" || state.kind === "turned-off") return <Person key={`${state.kind} ${id}`} id={id} reader={state} />;
   if (state.kind !== "signed-in") return <><Head name="Profile" />{whileUnknown(page)}</>;
   return <HeldScreen held={page.held} onRetry={page.checkAgain}><Person key={`${state.me.accountId} ${id}`} id={id} reader={state} /></HeldScreen>;
 }
@@ -41,6 +44,7 @@ function Person({ id, reader }: { id: string | null; reader: Reader }) {
   const [refused, setRefused] = useState<Refused | null>(null);
   const [blocked, setBlocked] = useState(false);
   const [again, setAgain] = useState(0);
+  const router = useRouter();
   const me: MyMembership | null = reader.kind === "signed-in" ? reader.me : null;
 
   useEffect(() => {
@@ -52,13 +56,14 @@ function Person({ id, reader }: { id: string | null; reader: Reader }) {
       if (sent.status === 401 && reader.kind === "signed-in") { recheckAccount(); return; }
       // No answer keeps what is on screen, and with it anything typed there. A refusal ends it.
       if (!mayPass(sent)) setShown(null);
-      setRefused(sent);
+      // Before the age answer the age page opens, and it comes back here.
+      setRefused(askForAge(sent.code, router) ? null : sent);
     });
     return () => controller.abort();
-  }, [id, reader, again]);
+  }, [id, reader, again, router]);
 
   if (blocked) return <Blocked />;
-  if (id === null || refused?.code === "PEOPLE_NOT_FOUND") return <NotFound id={id} me={me} />;
+  if (id === null || refused?.code === "PEOPLE_NOT_FOUND") return <NotFound id={id} reader={reader} />;
   const failed = refused ? <FailedRead refused={refused} page={`${PEOPLE}?id=${id}`} onRetry={() => setAgain((value) => value + 1)} /> : null;
   if (!shown) return <><Head name="Profile" />{failed ?? <p role="status" className="text-control text-ink-soft">Loading…</p>}</>;
 
@@ -86,6 +91,11 @@ function Person({ id, reader }: { id: string | null; reader: Reader }) {
           <div className="grid justify-items-start gap-xs">
             <p>Join Terroir to follow people.</p>
             <Link href={JOIN} onClick={guarded(JOIN)} className={SECONDARY_LINK}>Join Terroir</Link>
+          </div>
+        ) : reader.kind === "turned-off" ? (
+          <div className="grid justify-items-start gap-xs">
+            <p>Your account is turned off, so you see what everyone sees. To use another account, sign out first.</p>
+            <SignOut className={SECONDARY_LINK} />
           </div>
         ) : <FollowButton target={{ kind: "member_profile", id: person.memberId }} state={relation?.iFollow ?? null} accountId={accountId} onChanged={() => setAgain((value) => value + 1)} />}
         {detail === "full" ? <PersonPanels memberId={person.memberId} isMe={isMe} accountId={accountId} />
@@ -117,16 +127,19 @@ function Blocked() {
   );
 }
 
+const SignOut = ({ className }: { className: string }) => <Link href={ACCOUNT} onClick={guarded(ACCOUNT)} className={className}>Sign out from Your account</Link>;
+
 /** The same words for every reason, because the server never says which one it is. */
-function NotFound({ id, me }: { id: string | null; me: MyMembership | null }) {
+function NotFound({ id, reader }: { id: string | null; reader: Reader }) {
+  const joined = reader.kind === "signed-in" && reader.me.state === "joined";
   return (
     <>
       <Head name="Profile" />
       <section className={CARD}>
         <h2 className="font-serif text-subheading">We can&apos;t find that person</h2>
-        <p role="status" className="mt-xs text-control text-ink-soft">The link may be wrong, or they don&apos;t show their profile to you.{me?.state === "joined" ? "" : " Many people show it only to members."}</p>
-        {me === null ? <a href={signInTo(id === null ? PEOPLE : `${PEOPLE}?id=${id}`)} className={`mt-md ${PRIMARY_LINK}`}>Sign in</a>
-          : me.state === "joined" ? <Link href={PEOPLE} onClick={guarded(PEOPLE)} className={`mt-md ${SECONDARY_LINK}`}>Find people</Link>
+        <p role="status" className="mt-xs text-control text-ink-soft">The link may be wrong, or they don&apos;t show their profile to you.{joined ? "" : " Many people show it only to members."}{reader.kind === "turned-off" ? " Your account is turned off. To use another one, sign out first." : ""}</p>
+        {reader.kind === "turned-off" ? <SignOut className={`mt-md ${PRIMARY_LINK}`} /> : reader.kind === "visitor" ? <a href={signInTo(id === null ? PEOPLE : `${PEOPLE}?id=${id}`)} className={`mt-md ${PRIMARY_LINK}`}>Sign in</a>
+          : joined ? <Link href={PEOPLE} onClick={guarded(PEOPLE)} className={`mt-md ${SECONDARY_LINK}`}>Find people</Link>
             : <Link href={JOIN} onClick={guarded(JOIN)} className={`mt-md ${PRIMARY_LINK}`}>Join Terroir</Link>}
       </section>
     </>
