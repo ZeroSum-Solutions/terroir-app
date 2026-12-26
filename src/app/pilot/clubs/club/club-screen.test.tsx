@@ -4,8 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import { mount } from "@/test/render";
 
 import {
-  alertText, ana, bo, button, buttons, comeBack, eachTest, focused, goTo, holdBack, isCommand, isRead, link, loseAccount, member, noAnswer, press, refusal, router, said, section,
-  settle, signIn, uuid,
+  alertText, ana, bo, button, buttons, comeBack, cy, eachTest, focused, goTo, holdBack, isCommand, isRead, link, loseAccount, member, noAnswer, press, refusal, router, said, section,
+  settle, signIn, stopClock, uuid,
 } from "../clubs-test-helpers";
 import { ClubScreen } from "./club-screen";
 
@@ -461,5 +461,204 @@ describe("the offer to run a club", () => {
     expect([said(), page.textContent?.includes("Porto · Closed · 1 member"), place()]).toEqual(["The club is closed.", true, "You run this clubMembersLeave the club"]);
     await press("Leave the club");
     expect(focused()).toBe("Leave the club? You won’t run it any more. This club is closed. If you leave, you can’t read it any more.");
+  });
+});
+
+describe("when something goes wrong", () => {
+  it("looks again after an answer that never came, and says so", async () => {
+    here.server.next = ["saved but lost"];
+    await open(await here.server.start("public"));
+    const release = holdBack(isRead("club"));
+    await press("Join this club");
+    expect([alertText()?.includes("we don’t know if this was saved"), focused()]).toEqual([true, alertText()]);
+    await release();
+    expect([alertText(), place()]).toEqual(["We didn’t get a clear answer, so we looked again. This page shows how it is now.", `You’re a member${alertText()}MembersLeave the club`]);
+  });
+
+  it("says once that there is no connection, not in two places", async () => {
+    await boIsIn("public").then(open);
+    await press("Leave the club");
+    const real = fetch;
+    vi.stubGlobal("fetch", async () => noAnswer());
+    await press("Leave");
+    expect([document.querySelectorAll('[role="alert"]').length, alertText()?.includes("we don’t know if this was saved")]).toEqual([1, true]);
+    vi.stubGlobal("fetch", real);
+    await press("Leave");
+    expect([said(), place()]).toEqual(["You left the club.", "Join this club"]);
+  });
+
+  it("says why the club can't be read, with the way on, beside a press that had no answer", async () => {
+    await open(await here.server.start("public"));
+    here.server.next = ["lost"];
+    here.server.nextRead = [refusal("PEOPLE_AGE_NEEDED")];
+    await press("Join this club");
+    const alerts = [...document.querySelectorAll('[role="alert"]')].map((one) => one.textContent);
+    expect([alerts, link("Open your profile") !== null]).toEqual([[expect.stringContaining("21 or older"), expect.stringContaining("we don’t know if this was saved")], true]);
+  });
+
+  it.each([["public", "Join this club", "Joining…"], ["request", "Ask to join", "Asking…"]] as const)("says what is on its way: %s", async (access, words, working) => {
+    await open(await here.server.start(access));
+    const release = holdBack(isCommand);
+    await press(words);
+    expect([button(working)?.disabled, button(words)]).toEqual([true, undefined]);
+    await release();
+  });
+
+  it("reports the club, and nothing else", async () => {
+    const clubId = await here.server.start("public"), told: string[] = [];
+    await open(clubId);
+    const real = fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url !== "/api/pilot/safety") return real(url, init);
+      told.push(String(init?.body));
+      return noAnswer();
+    });
+    await press("Report");
+    await act(async () => document.querySelector<HTMLInputElement>('form input[type="radio"]')!.click());
+    await press("Send report");
+    expect(told.map((body) => JSON.parse(body).command)).toEqual([expect.objectContaining({ kind: "report", item: { kind: "club", id: clubId } })]);
+  });
+
+  it("doesn't let Stay hide that nobody knows if somebody left", async () => {
+    const clubId = await boIsIn("public");
+    await open(clubId);
+    await press("Leave the club");
+    here.server.next = ["lost"];
+    here.server.nextRead = [noAnswer()];
+    await press("Leave");
+    await press("Stay");
+    expect(place()).toContain("we don’t know if this was saved");
+  });
+
+  it("drops a refusal that was read when the question closes", async () => {
+    await open(await boIsIn("public"));
+    await press("Leave the club");
+    here.server.next = [refusal("SAFETY_SLOW_DOWN")];
+    await press("Leave");
+    expect(alertText()).toContain("many times");
+    await press("Stay");
+    expect(alertText()).toBeNull();
+  });
+
+  it("keeps the reason when the club is gone after a press", async () => {
+    const clubId = await here.server.start("private");
+    await here.server.run(ana, { kind: "admit_person", clubId, memberId: member(bo), from: "none" });
+    const page = await open(clubId);
+    await here.server.run(ana, { kind: "remove_person", clubId, memberId: member(bo), from: "invited" });
+    await press("Accept the invite");
+    expect(page.textContent).toBe(`Club${NO_CLUB}${WAYS_ON}`);
+  });
+
+  it("says that it looked again when the club is gone after an answer that never came", async () => {
+    const page = await open(await boIsIn("private"));
+    await press("Leave the club");
+    here.server.next = ["saved but lost"];
+    await press("Leave");
+    expect(page.textContent).toBe(`Club${NO_CLUB}We didn’t get a clear answer, so we looked again. This page shows how it is now.${WAYS_ON}`);
+  });
+
+  it("lets somebody whom an organiser put out of a private club report it", async () => {
+    const clubId = await boIsIn("private");
+    await open(clubId);
+    await here.server.run(ana, { kind: "remove_person", clubId, memberId: member(bo), from: "member" });
+    await comeBack();
+    expect([said(), buttons()]).toEqual([NO_CLUB, ["Report"]]);
+  });
+
+  it("says why there is no club right after somebody came in", async () => {
+    const page = await open(await here.server.start("public"));
+    here.server.nextRead = [refusal("CLUBS_NOT_FOUND")];
+    await press("Join this club");
+    expect(page.textContent).toContain("We can't find that club.");
+  });
+
+  it("says no more what was done before a press that was refused", async () => {
+    await open(await here.server.start("public"));
+    await press("Join this club");
+    await press("Leave the club");
+    here.server.next = [refusal("SAFETY_SLOW_DOWN")];
+    await press("Leave");
+    expect([said(), alertText()?.includes("many times")]).toEqual(["", true]);
+  });
+
+  it("shows the port's own words for a refusal, and the way to a profile that has to be renewed", async () => {
+    const clubId = await here.server.start("public");
+    here.server.clubs.members.get(member(bo))!.consent = "outdated";
+    await open(clubId);
+    await press("Join this club");
+    expect([alertText(), link("Open your profile")?.getAttribute("href")]).toEqual(["Agree to the member terms first. Nothing was saved.", "/pilot/people/me"]);
+  });
+
+  it("sends one command for two presses, says that it is on its way, and stops the other buttons", async () => {
+    await open(await boIsIn("public"));
+    await press("Leave the club");
+    const release = holdBack(isCommand);
+    await act(async () => { button("Leave").click(); button("Leave").click(); });
+    expect([...document.querySelectorAll("button")].map((one) => `${one.textContent}${one.disabled ? " off" : ""}`)).toEqual(["Stay off", "Saving… off", "Report"]);
+    await release();
+    expect(kinds()).toEqual(["leave_club"]);
+  });
+
+  it("doesn't take the second half of a double tap for an answer to its question", async () => {
+    const tapAfter = stopClock();
+    await open(await boIsIn("public"));
+    await tapAfter(1000, button("Leave the club"));
+    await tapAfter(200, button("Leave"));
+    expect(kinds()).toEqual([]);
+    await tapAfter(1000, button("Leave"));
+    expect(kinds()).toEqual(["leave_club"]);
+    // The way back in comes where the way out was.
+    await tapAfter(200, button("Join this club"));
+    expect(kinds()).toEqual(["leave_club"]);
+  });
+
+  it.each(["request", "invited"] as const)("doesn't take the second tap on Try again for a yes to what comes up in its place: %s", async (which) => {
+    const tapAfter = stopClock(), clubId = await here.server.start("request");
+    if (which === "invited") await here.server.run(ana, { kind: "admit_person", clubId, memberId: member(bo), from: "none" });
+    await open(clubId);
+    here.server.nextRead = [noAnswer()];
+    await comeBack();
+    await tapAfter(1000, button("Try again"));
+    await tapAfter(200, button(which === "invited" ? "Accept the invite" : "Ask to join"));
+    expect(kinds()).toEqual([]);
+  });
+
+  it("doesn't take a tap right after something moved the buttons: the club as it is now, or a refusal that came late", async () => {
+    const tapAfter = stopClock(), clubId = await here.server.start("public");
+    await open(clubId);
+    await tapAfter(5000, document.querySelector("h1")!);
+    await here.server.run(ana, { kind: "save_club", clubId, expectedVersion: 1, name: "Tuesday Tasters", about: null, area: null, access: "request" });
+    await comeBack();
+    await tapAfter(200, button("Ask to join"));
+    expect(kinds()).toEqual([]);
+    here.server.next = [refusal("SAFETY_SLOW_DOWN")];
+    const release = holdBack(isCommand, 1), read = holdBack(isRead("club"));
+    await tapAfter(1000, button("Ask to join"));
+    await tapAfter(5000, document.querySelector("h1")!);
+    await release();
+    await tapAfter(200, button("Ask to join"));
+    expect(kinds()).toEqual(["join_club"]);
+    await read();
+  });
+
+  it("shows nothing of one person's club to somebody who took over the sign-in without a word of it here", async () => {
+    const clubId = await here.server.start("private");
+    await here.server.run(ana, { kind: "admit_person", clubId, memberId: member(bo), from: "none" });
+    const page = await open(clubId), release = holdBack(isRead("club"));
+    here.server.signedIn = cy;
+    await comeBack();
+    expect(page.textContent).not.toContain("Tuesday");
+    await release();
+    expect(page.textContent).toContain(NO_CLUB);
+  });
+
+  it("shows nothing of one person's club to the next one", async () => {
+    const clubId = await here.server.start("private");
+    await here.server.run(ana, { kind: "admit_person", clubId, memberId: member(bo), from: "none" });
+    const page = await open(clubId), release = holdBack(isRead("club"));
+    await signIn(here.server, cy);
+    expect(page.textContent).not.toContain("Tuesday");
+    await release();
+    expect(page.textContent).toContain("We can't find that club.");
   });
 });

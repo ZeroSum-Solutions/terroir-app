@@ -6,8 +6,7 @@ import { cleanup, mount } from "@/test/render";
 import { sendClubs } from "./clubs-api";
 import { ClubsHome } from "./clubs-home";
 import {
-  alertText, ana, bo, button, buttons, comeBack, cy, eachTest, focused, goTo, holdBack, isRead, link, member, noAnswer, press, refusal, router, said, section, settle, signIn,
-  stopClock, uuid,
+  alertText, ana, bo, button, buttons, comeBack, cy, eachTest, focused, goTo, holdBack, isCommand, isRead, link, member, noAnswer, press, refusal, router, said, section, settle, signIn, stopClock, uuid,
 } from "./clubs-test-helpers";
 
 vi.mock("next/navigation", async () => (await import("./clubs-test-helpers")).navigation);
@@ -451,5 +450,311 @@ describe("somebody whose age answer is missing, for whom no club opens", () => {
     expect(rows("Your clubs")).toEqual(["Porto Pours"]);
     await release();
     expect(rows("Your clubs")).toEqual([]);
+  });
+});
+
+describe("a club that a moderator took down, which has no page any more", () => {
+  const DOWN = "A moderator took this club down. ";
+  /** Bo is in two of them, or asks to be. */
+  const two = async (access: "public" | "request") => {
+    for (const name of ["One", "Two"]) {
+      const clubId = await here.server.start(access, name);
+      await joins(bo)(clubId);
+      here.server.clubs.hide(clubId);
+    }
+    await open();
+  };
+  it("lets a person out, and says that there may be no way back", async () => {
+    const clubId = await here.server.start("public", "Porto Pours");
+    await joins(bo)(clubId);
+    here.server.clubs.hide(clubId);
+    await open();
+    expect(rows("Your clubs")).toEqual([`${DOWN}You’re a member · since December 26, 2026Leave the club`]);
+    await press("Leave the club");
+    expect(focused()).toBe("Leave the club? You may not be able to come back, even when the club is up again.");
+    const release = holdBack(isRead("mine"));
+    await press("Leave");
+    expect(rows("Your clubs")).toEqual([DOWN]);
+    await release();
+    expect([rows("Your clubs"), said().split("|")[0], focused()]).toEqual([[], "You left the club.", "You left the club."]);
+    // By the next check the words may be untrue.
+    await comeBack();
+    expect(section("Your clubs")).toBeUndefined();
+  });
+
+  it("asks before an invite to it is turned down, and says the same words again for the next one", async () => {
+    for (const name of ["One", "Two"]) {
+      const clubId = await here.server.start("private", name);
+      await here.server.run(ana, { kind: "admit_person", clubId, memberId: member(bo), from: "none" });
+      here.server.clubs.hide(clubId);
+    }
+    await open();
+    for (const left of [1, 0]) {
+      await press("Say no");
+      expect([focused(), buttons().slice(0, 2)]).toEqual(["Say no to the invite? You may not be able to come back, even when the club is up again.", ["Keep the invite", "Say no"]]);
+      await press("Say no");
+      expect([rows("Your clubs").length, focused()]).toEqual([left, "You said no to the invite."]);
+    }
+  });
+
+  it("doesn't take the second half of a double tap for a press on the next one", async () => {
+    const tapAfter = stopClock();
+    for (const name of ["One", "Two", "Three"]) {
+      const clubId = await here.server.start("request", name);
+      await joins(bo)(clubId);
+      here.server.clubs.hide(clubId);
+    }
+    await open();
+    // The words are the same after the second one, and only the list is shorter.
+    for (const left of [2, 1]) {
+      await tapAfter(1000, button("Take back your request"));
+      await tapAfter(200, button("Take back your request"));
+      expect([here.server.sent.length, rows("Your clubs").length]).toEqual([3 - left, left]);
+    }
+    here.server.next = [refusal("SAFETY_SLOW_DOWN")];
+    await tapAfter(1000, button("Take back your request"));
+    await tapAfter(200, button("Take back your request"));
+    expect([here.server.sent.length, alertText()?.includes("many times")]).toEqual([3, true]);
+    await tapAfter(1000, button("Take back your request"));
+    expect(rows("Your clubs")).toEqual([]);
+  });
+
+  it("shows a refusal once, beside the club it is about, and drops it with the next visit", async () => {
+    await two("public");
+    await press("Leave the club");
+    here.server.next = [refusal("SAFETY_SLOW_DOWN")];
+    await press("Leave");
+    expect([document.querySelectorAll('[role="alert"]').length, rows("Your clubs").map((row) => row?.includes("many times"))]).toEqual([1, [true, false]]);
+    await comeBack();
+    expect(alertText()).toBeNull();
+  });
+
+  it("keeps the way out of the others while the list is read again after one is left", async () => {
+    await two("request");
+    const release = holdBack(isRead("mine"));
+    await press("Take back your request");
+    expect(rows("Your clubs").map((row) => row?.includes("Take back your request"))).toEqual([false, true]);
+    await press("Take back your request");
+    expect(rows("Your clubs").map((row) => row?.includes("Take back your request"))).toEqual([false, false]);
+    await release();
+    expect(rows("Your clubs")).toEqual([]);
+  });
+
+  it("keeps nothing of what was done before a press that is refused", async () => {
+    await two("request");
+    await press("Take back your request");
+    here.server.next = [refusal("SAFETY_SLOW_DOWN")];
+    await press("Take back your request");
+    expect([said().includes("You took back"), alertText()?.includes("many times")]).toEqual([false, true]);
+  });
+
+  it.each([
+    ["a club that went from the list", async () => {
+      const list = await here.server.clubs.as(bo).read({ view: "mine" });
+      if (list.ok) await here.server.run(bo, { kind: "leave_club", clubId: list.value.rows[0].clubId });
+      await comeBack();
+    }],
+    ["words that the list didn't come", async () => { here.server.nextRead = [noAnswer(), noAnswer()]; await comeBack(); }],
+  ])("doesn't take a tap right after %s moved the buttons", async (_what, happens) => {
+    const tapAfter = stopClock();
+    await two("request");
+    await tapAfter(5000, field());
+    await happens();
+    await tapAfter(200, button("Take back your request"));
+    expect(here.server.sent).toEqual([]);
+    await tapAfter(1000, button("Take back your request"));
+    expect(here.server.sent).toHaveLength(1);
+  });
+
+  it.each([
+    ["another club went", async (clubId: string) => { await here.server.run(bo, { kind: "leave_club", clubId }); }], ["the list didn't come", async () => { here.server.nextRead = [noAnswer()]; }],
+  ])("doesn't take a tap for a yes when the read behind the question moved it: %s", async (_what, happens) => {
+    const tapAfter = stopClock();
+    await two("public");
+    const list = await here.server.clubs.as(bo).read({ view: "mine" });
+    await happens(list.ok ? list.value.rows[0].clubId : "");
+    const release = holdBack(isRead("mine"));
+    await tapAfter(5000, [...document.querySelectorAll("button")].filter((one) => one.textContent === "Leave the club")[1]);
+    await tapAfter(5000, field());
+    await release();
+    await tapAfter(200, button("Leave"));
+    expect(here.server.sent).toEqual([]);
+    await tapAfter(1000, button("Leave"));
+    expect(here.server.sent).toHaveLength(1);
+  });
+
+  it("doesn't take a tap right after a refusal that came late", async () => {
+    const tapAfter = stopClock();
+    await two("request");
+    here.server.next = [refusal("SAFETY_SLOW_DOWN")];
+    const release = holdBack(isCommand, 1), lists = holdBack(isRead("mine"));
+    await tapAfter(5000, button("Take back your request"));
+    await tapAfter(5000, field());
+    await release();
+    await tapAfter(200, button("Take back your request"));
+    expect(here.server.sent).toHaveLength(1);
+    await lists();
+  });
+
+  it("doesn't take a tap for what the clubs have just moved there", async () => {
+    const tapAfter = stopClock(), clubId = await here.server.start("request");
+    await joins(bo)(clubId);
+    here.server.clubs.hide(clubId);
+    await open();
+    here.server.nextRead = [noAnswer(), noAnswer()];
+    await comeBack();
+    await tapAfter(1000, button("Try again"));
+    await tapAfter(200, button("Take back your request"));
+    expect(here.server.sent).toEqual([]);
+  });
+
+  it("leaves nobody at a question that is gone, and doesn't open it again by itself", async () => {
+    here.server.signedIn = ana;
+    const clubId = await here.server.start("private");
+    here.server.clubs.hide(clubId);
+    await open();
+    const reads = here.server.reads.length;
+    await press("Close the club");
+    // It speaks of the club as it is.
+    expect(here.server.reads.slice(reads)).toEqual(["mine"]);
+    await here.server.run(ana, { kind: "close_club", clubId });
+    await comeBack();
+    expect([buttons().slice(0, 1), document.activeElement !== document.body]).toEqual([["Leave the club"], true]);
+    await press("Leave the club");
+    await press("Stay");
+    expect([buttons().slice(0, 1), focused()]).toEqual([["Leave the club"], "Leave the club"]);
+  });
+
+  it("keeps the words true when the list was read while the answer was on its way", async () => {
+    const clubId = await here.server.start("public");
+    await joins(bo)(clubId);
+    here.server.clubs.hide(clubId);
+    await open();
+    await press("Leave the club");
+    const release = holdBack(isCommand);
+    await press("Leave");
+    // It was done, and the page hasn't heard yet.
+    here.server.nextRead = [noAnswer()];
+    await comeBack();
+    here.server.nextRead = [noAnswer()];
+    await release();
+    expect([rows("Your clubs"), said().split("|")[0]]).toEqual([[DOWN], "You left the club."]);
+  });
+
+  it("doesn't call somebody back who went on to the search", async () => {
+    const clubId = await here.server.start("public");
+    await joins(bo)(clubId);
+    here.server.clubs.hide(clubId);
+    await open();
+    await press("Leave the club");
+    const release = holdBack(isCommand);
+    await press("Leave");
+    field().focus();
+    await release();
+    expect([said().split("|")[0], document.activeElement === field()]).toEqual(["You left the club.", true]);
+  });
+
+  it("says of whoever runs it since when they are in it, because they may run it only since later", async () => {
+    const clubId = await here.server.start("public");
+    await joins(bo)(clubId);
+    here.server.time.now += 200 * 86_400_000;
+    for (const by of [ana, bo]) await here.server.run(by, { kind: "set_role", clubId, memberId: member(bo), role: "organiser" });
+    here.server.clubs.hide(clubId);
+    await open();
+    expect(rows("Your clubs")).toEqual([`${DOWN}You run this club · in it since December 26, 2026Leave the club`]);
+  });
+
+  it("reads the rows before again too, when more are asked for after a read that had no answer", async () => {
+    await many(51, joins(bo));
+    const last = await here.server.start("public", "Last");
+    here.server.time.now += 3_600_001;
+    await joins(bo)(last);
+    here.server.clubs.hide(last);
+    await open();
+    await press("Leave the club");
+    const real = fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => (url.includes("view=mine") ? noAnswer() : real(url, init)));
+    await press("Leave");
+    vi.stubGlobal("fetch", real);
+    expect([rows("Your clubs")[0], button("Leave the club")]).toEqual([DOWN, undefined]);
+    // Still no answer, and that is said of the whole list.
+    here.server.nextRead = [noAnswer()];
+    await press("Show more of your clubs");
+    expect([rows("Your clubs").length, document.querySelector('[aria-label="Try again: your clubs"]') !== null, button("Show more of your clubs") !== undefined]).toEqual([50, true, true]);
+    await press("Show more of your clubs");
+    expect([rows("Your clubs").length, rows("Your clubs")[0]?.startsWith("Club 51"), section("Your clubs")?.querySelector("[role=alert]")]).toEqual([51, true, null]);
+  });
+
+  it("says that it looked again once the rows were read again with the next ones", async () => {
+    await many(51, joins(bo));
+    const last = await here.server.start("public", "Last");
+    here.server.time.now += 3_600_001;
+    await joins(bo)(last);
+    here.server.clubs.hide(last);
+    await open();
+    await press("Leave the club");
+    const real = fetch;
+    here.server.next = ["lost"];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => (url.includes("view=mine") ? noAnswer() : real(url, init)));
+    await press("Leave");
+    vi.stubGlobal("fetch", real);
+    const alerts = () => [...section("Your clubs")!.querySelectorAll("[role=alert]")].map((one) => one.textContent);
+    expect(alerts()).toEqual([expect.stringContaining("We couldn’t load this."), expect.stringContaining("we don’t know if this was saved")]);
+    await press("Show more of your clubs");
+    expect([rows("Your clubs").length, alerts()]).toEqual([52, [expect.stringContaining("so we looked again.")]]);
+  });
+
+  it("lets whoever runs it close it", async () => {
+    here.server.signedIn = ana;
+    here.server.clubs.hide(await here.server.start("public", "Porto Pours"));
+    await open();
+    await press("Close the club");
+    expect(focused()).toBe("Close the club? Nobody can join or change the club any more, and it can’t be opened again.");
+    await press("Close it for good");
+    expect([said().split("|")[0], buttons()]).toEqual(["The club is closed.", ["Leave the club", "Search"]]);
+  });
+
+  it("says why a press did nothing, and shows how it is now", async () => {
+    here.server.signedIn = ana;
+    const clubId = await here.server.start("public", "Porto Pours");
+    here.server.clubs.hide(clubId);
+    await open();
+    await press("Close the club");
+    here.server.next = ["saved but lost"];
+    await press("Close it for good");
+    expect([alertText(), buttons()]).toEqual(["We didn’t get a clear answer, so we looked again. This page shows how it is now.", ["Leave the club", "Search"]]);
+    here.server.next = [refusal("SAFETY_SLOW_DOWN")];
+    await press("Leave the club");
+    expect(alertText()).toBeNull();
+    await press("Leave");
+    expect([alertText()?.startsWith("You've done this many times"), rows("Your clubs").length]).toEqual([true, 1]);
+  });
+
+  it("says that it looked again also when the club has left the list by then", async () => {
+    for (const name of ["One", "Two"]) {
+      const clubId = await here.server.start("request", name);
+      await joins(bo)(clubId);
+      here.server.clubs.hide(clubId);
+    }
+    await open();
+    for (const left of [1, 0]) {
+      here.server.next = ["saved but lost"];
+      await press("Take back your request");
+      expect([rows("Your clubs").length, alertText(), focused()]).toEqual([left, "We didn’t get a clear answer, so we looked again. This page shows how it is now.", alertText()]);
+    }
+  });
+
+  it("drops what was said about one with a press on the next", async () => {
+    for (const name of ["One", "Two"]) {
+      const clubId = await here.server.start("public", name);
+      await joins(bo)(clubId);
+      here.server.clubs.hide(clubId);
+    }
+    await open();
+    await press("Leave the club");
+    await press("Leave");
+    expect(said()).toContain("You left the club.");
+    await press("Leave the club");
+    expect(said()).not.toContain("You left the club.");
   });
 });
