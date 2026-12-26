@@ -1,0 +1,68 @@
+import { act } from "react";
+import { vi } from "vitest";
+
+import { createInboxWorld, type InboxWorld, type Joined } from "@/domains/pilot/inbox/fake";
+import { INBOX_REFUSALS, type InboxAnswer, type InboxCommand, type InboxQuery, type InboxRequest, type InboxResult } from "@/domains/pilot/inbox/port";
+
+/** `null`: the port answers after all. */
+type Other = Response | "lost" | "saved but lost" | null;
+type Command<K extends InboxCommand["kind"]> = Extract<InboxCommand, { kind: K }>;
+
+const answered = (answer: InboxAnswer<unknown>) => (answer.ok ? Response.json(answer.value)
+  : Response.json({ code: answer.refusal, message: "From the server." }, { status: INBOX_REFUSALS[answer.refusal].status }));
+
+/**
+ * The account and Inbox routes, answered by the in-memory port for the person who is signed in; null is nobody. `next` answers
+ * one command another way, and `nextRead` one read. Bo is signed in, and Ana is somebody they don't follow.
+ */
+export async function pretendInbox() {
+  // Each thing is a second later than the one before, as people are.
+  let clock = Date.parse("2026-12-26T12:00:00Z");
+  const world = createInboxWorld(() => (clock += 1000));
+  const [ana, bo] = [await world.join({ handle: "ana_test", displayName: "Ana" }), await world.join({ handle: "bo_test", displayName: "Bo" })];
+  const server = {
+    world, ana, bo, signedIn: bo.accountId as string | null, sent: [] as InboxRequest[], reads: [] as string[],
+    next: [] as (Other | Promise<Other>)[], nextRead: [] as (Response | null | Promise<Response | null>)[],
+  };
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
+    if (url === "/api/pilot/account") return server.signedIn === null ? new Response(null, { status: 401 }) : Response.json({ accountId: server.signedIn, email: null });
+    if (init.method === undefined) {
+      const asked = Object.fromEntries(new URL(url, "http://test").searchParams) as InboxQuery;
+      server.reads = [...server.reads, asked.view];
+      return await server.nextRead.shift() ?? answered(await world.reader(server.signedIn).read(asked));
+    }
+    const request = JSON.parse(init.body as string) as InboxRequest;
+    server.sent = [...server.sent, request];
+    const other = await server.next.shift();
+    if (other === "lost") throw new TypeError("Failed to fetch");
+    if (other instanceof Response) return other;
+    const answer = await world.reader(server.signedIn).run(request);
+    if (other === "saved but lost") throw new TypeError("Failed to fetch");
+    return answered(answer);
+  }));
+  return server;
+}
+export type PretendInbox = Awaited<ReturnType<typeof pretendInbox>>;
+
+/** Sends one command as one person, past the screen. */
+export async function run<K extends InboxCommand["kind"]>(world: InboxWorld, { accountId }: Joined, command: Command<K>): Promise<Extract<InboxResult, { kind: K }>> {
+  const answer = await world.reader(accountId).run({ version: 1, accountId, operationKey: crypto.randomUUID(), command });
+  if (!answer.ok) throw new Error(answer.refusal);
+  return answer.value as Extract<InboxResult, { kind: K }>;
+}
+export const write = (world: InboxWorld, from: Joined, to: Joined, text: string, more: Partial<Command<"send">> = {}) =>
+  run(world, from, { kind: "send", to: { kind: "member", memberId: to.memberId }, text, wine: null, photos: [], ...more });
+
+/** The button whose words, or whose name for a screen reader, start like this. */
+export function button(name: string): HTMLButtonElement {
+  const found = [...document.querySelectorAll("button")].find((one) => (one.getAttribute("aria-label") ?? one.textContent ?? "").startsWith(name));
+  if (!found) throw new Error(`No button "${name}"`);
+  return found;
+}
+export const alertText = () => document.querySelector('[role="alert"]')?.textContent ?? null;
+export const statusText = () => document.querySelector('[role="status"]')?.textContent ?? null;
+
+/** Lets every read that is on its way arrive. */
+export async function settle() {
+  for (let i = 0; i < 4; i += 1) await act(async () => { await new Promise((done) => setTimeout(done)); });
+}

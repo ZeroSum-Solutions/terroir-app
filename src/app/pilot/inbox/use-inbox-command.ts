@@ -1,0 +1,40 @@
+"use client";
+
+import { useRef, useState } from "react";
+
+import type { InboxCommand } from "@/domains/pilot/inbox/port";
+import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
+import { recheckAccount } from "@/lib/pilot/page-account";
+
+import { sendInbox, type Refused, type ResultOf, type Sent } from "./inbox-api";
+
+/** The commands that say how things should be. A message is not one of them: sent twice, it would be there twice. */
+export type Settling = Exclude<InboxCommand, { kind: "send" }>;
+
+/**
+ * Sends one command at a time, with a new key for each press: when it is already so, the answer is `unchanged`, and an old key
+ * would bring back an old answer after something was changed on another device.
+ */
+export function useInboxCommand(accountId: string) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<Refused | null>(null);
+  const sending = useRef(false);
+
+  /** Null for a second press that came before the button was drawn as busy. */
+  async function send<C extends Settling>(command: C): Promise<Sent<ResultOf<C>> | null> {
+    if (sending.current) return null;
+    sending.current = true;
+    setBusy(true);
+    setProblem(null);
+    const sent = await sendInbox({ version: 1, accountId, operationKey: crypto.randomUUID(), command });
+    sending.current = false;
+    setBusy(false);
+    if (!sent.ok) {
+      setProblem(sent);
+      if (sent.code === ACCOUNT_CHANGED || sent.code === "SETUP_AUTH_REQUIRED") recheckAccount();
+    }
+    return sent;
+  }
+
+  return { send, busy, problem: problem?.words ?? null, forget: () => setProblem(null) };
+}

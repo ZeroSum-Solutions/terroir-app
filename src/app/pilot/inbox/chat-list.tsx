@@ -1,0 +1,94 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+
+import { PressButton } from "@/components/terroir-ui/press-button";
+
+import { focusIsFree } from "../safety/free-focus";
+import { useSettledPress } from "../safety/settled-press";
+import styles from "./inbox.module.css";
+import { chatHref, countWords, lastLine, nameOf, STATE_WORDS, when, type ChatRow } from "./inbox-words";
+import { RequestCard } from "./request-card";
+import { stops } from "./stopped";
+import { useInboxList, type ListView } from "./use-inbox-list";
+
+const WORDS = {
+  chats: { title: "Chats", empty: "No chats yet. When you write to somebody, or say yes to a request, the chat is here.", older: "Show earlier chats" },
+  requests: { title: "Requests", empty: "No requests. When somebody you don’t follow writes to you, their first message waits here.", older: "Show earlier requests" },
+} as const satisfies Record<ListView, { title: string; empty: string; older: string }>;
+
+/** The reader's chats, or their requests with the answer beside each. */
+export function ChatList({ view, accountId, check, onAnswered }: { view: ListView; accountId: string; check: unknown; /** A request has just left the list. */ onAnswered: () => void }) {
+  const { rows, more, task, problem, read, drop } = useInboxList(view, accountId, check);
+  const [said, setSaid] = useState("");
+  const [target, setTarget] = useState<string | null>(null);
+  const items = useRef<HTMLUListElement>(null);
+  const status = useRef<HTMLParagraphElement>(null);
+  const older = useRef<HTMLButtonElement>(null);
+  // A list that is read again by itself can put another chat under the finger.
+  const settledPress = useSettledPress(`${rows?.map((row) => row.chatId)} ${problem?.words} ${said}`);
+
+  // The button that was pressed may be gone, so the reader goes on at the first row it brought.
+  useEffect(() => {
+    if (target === null) return;
+    if (focusIsFree(older.current)) items.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(target)}"]`)?.focus({ preventScroll: true });
+    queueMicrotask(() => setTarget(null));
+  }, [target]);
+
+  async function readOlder() {
+    const first = await read("older");
+    if (first) setTarget(first.chatId);
+  }
+
+  function answered(chatId: string, words: string) {
+    const stayed = focusIsFree(items.current?.querySelector(`[data-row="${CSS.escape(chatId)}"]`));
+    setSaid(words);
+    drop(chatId);
+    onAnswered();
+    if (stayed) status.current?.focus();
+  }
+
+  // The page says it once, in place of the list.
+  if (stops(problem)) return null;
+  const words = WORDS[view];
+  return (
+    <section aria-label={words.title} onClickCapture={settledPress}>
+      {view === "requests" && rows?.length ? <p className="mb-sm text-control text-ink-soft">These people wrote to you and you don’t follow them. They can’t see if you have read it.</p> : null}
+      <p ref={status} role="status" tabIndex={-1} className="mb-sm text-control focus-ring empty:hidden">{said || (rows === null && task !== null ? "Loading…" : "")}</p>
+      {problem ? (
+        <div className="mb-md grid justify-items-start gap-sm">
+          <p role="alert" className={`${styles.problem} text-control`}>{problem.words}{rows?.length ? " What you see here may be old." : ""}</p>
+          <PressButton onClick={() => void (problem.task === "older" ? readOlder() : read("all"))}>Try again</PressButton>
+        </div>
+      ) : null}
+      {rows?.length ? (
+        <ul ref={items} className={view === "chats" ? styles.chats : styles.requests}>
+          {rows.map((row) => (
+            <li key={row.chatId} data-row={row.chatId} tabIndex={-1} className="focus-ring">
+              {view === "chats" ? <ChatLink row={row} /> : <RequestCard row={row} accountId={accountId} onAnswered={(why) => answered(row.chatId, why)} />}
+            </li>
+          ))}
+        </ul>
+      ) : rows && !more ? <p className="text-control">{words.empty}</p> : null}
+      {more && problem?.task !== "older" ? <PressButton ref={older} className="mt-md" busy={task === "older"} disabled={task !== null} onClick={() => void readOlder()}>{words.older}</PressButton> : null}
+    </section>
+  );
+}
+
+function ChatLink({ row }: { row: ChatRow }) {
+  const state = STATE_WORDS[row.state];
+  return (
+    <Link href={chatHref(row.chatId)} prefetch={false} className={`${styles.chat} focus-ring`}>
+      <span className={styles.chatHead}>
+        <bdi className={styles.name}>{nameOf(row.other)}</bdi>
+        <span className={styles.time}>{when(row.at)}</span>
+      </span>
+      <span className={styles.chatLine}>
+        <bdi className={styles.last} data-unread={row.unread > 0 || undefined}>{lastLine(row)}</bdi>
+        {row.unread > 0 ? <span className={styles.count}>{countWords(row.unread)}<span className="sr-only"> new</span></span> : null}
+      </span>
+      {state ? <span className={styles.state}>{state}</span> : null}
+    </Link>
+  );
+}

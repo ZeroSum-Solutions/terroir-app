@@ -1,0 +1,43 @@
+/* The Inbox lane. The colours and the type are the tokens of DESIGN.md. */
+.views { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 16px; }
+.views a {
+  display: inline-flex; align-items: center; gap: 8px; min-width: 44px; min-height: 44px; padding: 8px 16px; border-radius: 999px;
+  color: var(--t-ink-soft); font-weight: 560; text-decoration: none;
+}
+@media (hover: hover) { .views a:hover { background: var(--t-surface-sunken); color: var(--t-ink); } }
+.views a[aria-current="page"], .views a[aria-current="page"]:hover { background: var(--t-surface-inverse); color: var(--t-on-inverse); }
+@media (forced-colors: active) { .views a[aria-current="page"]:not(:focus-visible) { outline: 2px solid CanvasText; outline-offset: -3px; } }
+.count {
+  flex: none; min-width: 24px; padding: 2px 8px; border-radius: 999px; background: var(--t-surface-inverse); color: var(--t-on-inverse);
+  font-size: 14px; font-weight: 600; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums;
+}
+.views a[aria-current="page"] .count { background: var(--t-surface); color: var(--t-ink); }
+
+.problem { margin: 0; padding: 8px 12px; border: 1px solid var(--t-risk-ink); border-radius: 12px; background: var(--t-risk-wash); color: var(--t-risk-ink); }
+
+.chats { margin: 0; overflow: hidden; border-radius: 24px; background: var(--t-surface); }
+.chats > li + li { border-top: 1px solid var(--t-rule); }
+.chat { display: grid; gap: 4px; min-height: 64px; padding: 14px 16px; color: var(--t-ink); text-decoration: none; }
+/* The list cuts what stands out of it, so the ring is drawn inside. */
+.chat:focus-visible, .chats > li:focus-visible { outline-offset: -3px; }
+@media (hover: hover) { .chat:hover { background: var(--t-surface-raised); } }
+.chatHead, .chatLine { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 12px; min-width: 0; }
+.chatHead { flex-wrap: wrap; }
+.name { min-width: 0; font-size: 17px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.time, .state, .handle { color: var(--t-ink-soft); font-size: 14px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.handle { overflow-wrap: anywhere; }
+.last { display: -webkit-box; min-width: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--t-ink-soft); overflow-wrap: anywhere; }
+.last[data-unread] { color: var(--t-ink); font-weight: 600; }
+
+.requests { display: grid; gap: 16px; margin: 0; }
+.request { display: grid; gap: 12px; padding: 16px; border-radius: 24px; background: var(--t-surface); }
+.person { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-height: 44px; padding-block: 10px; color: var(--t-ink); }
+.words { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.wine {
+  display: inline-flex; align-items: center; width: fit-content; max-width: 100%; min-height: 44px; padding: 8px 16px; border: 1px solid var(--t-rule-strong);
+  border-radius: 14px; color: var(--t-ink); font-weight: 560; overflow-wrap: anywhere;
+}
+.question { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--t-rule); border-radius: 14px; }
+.question p { margin: 0; }
+.actions, .safety { display: flex; flex-wrap: wrap; gap: 8px; }
+.safety { margin-inline: -12px; }

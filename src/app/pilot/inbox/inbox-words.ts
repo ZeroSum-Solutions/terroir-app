@@ -1,0 +1,40 @@
+import type { InboxRead, NamedWine } from "@/domains/pilot/inbox/port";
+import { FORMER_MEMBER, NAME_HIDDEN, type Person } from "@/domains/pilot/people/port";
+import { readingTime } from "@/domains/setup/reading-time";
+
+/** The inbox in plain words. */
+export type ChatRow = InboxRead<"chats">["rows"][number];
+
+export const chatHref = (chatId: string) => `/pilot/inbox/chat?id=${chatId}`;
+export const nameOf = (person: Person) => (person.state === "member" ? person.displayName : person.state === "hidden" ? NAME_HIDDEN : FORMER_MEMBER);
+
+/** A time inside a sentence: "today, 6:42 PM" or "Mar 4, 6:42 PM". */
+export const when = (at: string) => readingTime(at).replace(/^(Today|Yesterday),/, (word) => word.toLowerCase());
+
+/** STAND-IN for the line that lane Wines makes of a wine, until its port is on main. */
+export function wineLine({ producer, name, vintage }: NamedWine): string {
+  return [producer, name, vintage === "non_vintage" ? "non-vintage" : vintage].filter((part) => part !== null).join(" ");
+}
+export const wineHref = ({ wineId, editionId }: NamedWine) => `/pilot/wines?${new URLSearchParams({ id: wineId, ...(editionId ? { edition: editionId } : {}) })}`;
+
+/** What a message holds beside its words, or what is left of it. */
+export function besideWords({ wine, photos }: Pick<Extract<NonNullable<ChatRow["last"]>, { state: "shown" }>, "wine" | "photos">): string | null {
+  const parts = [wine ? wineLine(wine) : null, photos.length > 0 ? `${photos.length} ${photos.length === 1 ? "photo" : "photos"}` : null];
+  return parts.filter((part) => part !== null).join(" and ") || null;
+}
+
+/** The newest message in one line of a list. */
+export function lastLine({ last }: Pick<ChatRow, "last">): string {
+  if (last === null) return "No messages yet";
+  if (last.state === "removed") return "This message was removed";
+  const said = last.text ?? besideWords(last) ?? "This can’t be shown any more";
+  return last.mine ? `You: ${said}` : said;
+}
+
+/** How a chat stands, where the person has to know. */
+export const STATE_WORDS: Record<ChatRow["state"], string | null> = {
+  open: null, request: null, waiting: "Waiting for an answer", closed: "This chat has ended",
+};
+
+/** 100 stands for 100 or more. */
+export const countWords = (count: number) => (count >= 100 ? "99+" : String(count));
