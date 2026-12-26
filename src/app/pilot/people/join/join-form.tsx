@@ -55,9 +55,11 @@ export function JoinForm({ account, cleared, onSend, onJoined, onSomeoneElse }: 
     // Drawn at once, because the browser may freeze the page right after, and show it again to the next person.
     const leave = () => { visit.current += 1; inFlight.current = false; flushSync(() => { empty(); setSending(false); }); };
     const restored = (event: PageTransitionEvent) => { if (event.persisted) leave(); };
-    window.addEventListener("pagehide", leave);
-    window.addEventListener("pageshow", restored);
-    return () => { window.removeEventListener("pagehide", leave); window.removeEventListener("pageshow", restored); forget(); };
+    // A visitor's form stays on screen while a return to the tab is checked. It may be another person who came back.
+    const cover = () => setVisible(false);
+    const events = [["pagehide", leave], ["pageshow", restored], ["terroir:session-changed", cover]] as [string, EventListener][];
+    for (const [name, listener] of events) window.addEventListener(name, listener);
+    return () => { for (const [name, listener] of events) window.removeEventListener(name, listener); forget(); };
   }, [empty, forget]);
 
   const focus = (field: Element | RadioNodeList | null | undefined) => (field as HTMLElement | null | undefined)?.focus();

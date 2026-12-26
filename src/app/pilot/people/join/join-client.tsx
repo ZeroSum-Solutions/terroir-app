@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
-import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
+import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import type { MyProfile } from "@/domains/pilot/people/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { recheckAccount } from "@/lib/pilot/page-account";
@@ -54,13 +55,21 @@ export function JoinClient() {
 
 /** Whose account joins: on a shared device it may be a colleague's, and the handle and the answers stay with it. */
 function SignedInAs({ accountId }: { accountId: string }) {
-  const { state } = useSignedInAccount();
-  if (state.kind === "loading") return <p className="text-ink-soft">Checking which account is signed in…</p>;
+  const { state, reload } = useSignedInAccount();
+  const line = useRef<HTMLParagraphElement>(null);
+  const loading = state.kind === "loading";
   const known = state.kind === "ready" && state.account.accountId === accountId ? state.account : null;
   return (
     <div>
-      <p>{!known ? "We can't show which account is signed in right now." : known.email === null ? "You're signed in to an account without an email address." : <>Signed in as <span className="font-medium wrap-anywhere">{known.email}</span></>}</p>
-      <Link href="/pilot/account" onClick={guarded("/pilot/account")} className="inline-flex min-h-11 items-center underline focus-ring">Not you? Sign out first</Link>
+      <p ref={line} tabIndex={-1} aria-live="polite" className="outline-none">
+        {loading ? "Checking which account is signed in…" : !known ? "We can't show which account is signed in right now."
+          : known.email === null ? "You're signed in to an account without an email address." : <>Signed in as <span className="font-medium wrap-anywhere">{known.email}</span></>}
+      </p>
+      <div className="flex flex-wrap items-center gap-x-md gap-y-xs">
+        <Link href="/pilot/account" onClick={guarded("/pilot/account")} className="inline-flex min-h-11 items-center underline focus-ring">Not you? Sign out first</Link>
+        {/* It goes while the account is read, so the line above takes the focus from it. */}
+        {loading || known ? null : <PressButton onClick={() => { flushSync(reload); line.current?.focus(); }}>Show the account</PressButton>}
+      </div>
     </div>
   );
 }

@@ -40,6 +40,8 @@ describe("a visitor", () => {
   it("makes an account, is not signed in by it, and finds a followers-only profile after signing in", async () => {
     const page = await open();
     expect(headings(page)).toEqual(["Join Terroir", "Your account", "Your profile", "Your age and the terms", "Member terms (test build)"]);
+    const signInLink = () => page.querySelector("a")!.getAttribute("href");
+    expect(signInLink()).toBe("/login?next=%2Fpilot%2Fpeople%2Fjoin");
     fill(page, { email: ` ${EMAIL.toUpperCase()} `, handle: "@Cellar_Door" });
     await send(page);
     expect(server.sent).toEqual([{
@@ -48,7 +50,7 @@ describe("a visitor", () => {
     }]);
     expect(headings(page)).toEqual(["Join Terroir", "Now sign in"]);
     expect(document.activeElement?.textContent).toBe("Now sign in");
-    expect(page.querySelector("a")!.getAttribute("href")).toBe("/login?next=%2Fpilot%2Fpeople%2Fjoin");
+    expect(signInLink()).toBe("/login?next=%2Fpilot%2Fpeople%2Fjoin");
     server.account = await server.world.signIn(EMAIL, PASSWORD);
     expect(await stored()).toMatchObject({ state: "joined", profile: { handle: "cellar_door", audience: NEW_PROFILE_AUDIENCE } });
   });
@@ -235,7 +237,22 @@ describe("someone signed in", () => {
     expect(page.querySelector('a[href="/pilot/account"]')!.textContent).toBe("Not you? Sign out first");
     await cleanup();
     server.email = null;
-    expect(visible(await open())).toContain("We can't show which account is signed in right now.");
+    const unnamed = await open();
+    expect(visible(unnamed)).toContain("We can't show which account is signed in right now.");
+    server.email = EMAIL;
+    await click(button(unnamed, "Show the account"));
+    expect(document.activeElement?.textContent).toBe(`Signed in as ${EMAIL}`);
+  });
+
+  it("is named again by the same Try again that brings back the form", async () => {
+    const page = await openSignedIn();
+    server.onRead = async () => { throw new TypeError("offline"); };
+    server.email = null;
+    await backToTab();
+    server.onRead = (reply) => reply();
+    server.email = EMAIL;
+    await click(button(page, "Try again"));
+    expect(visible(page)).toContain(`Signed in as ${EMAIL}`);
   });
 
   it("whose sign-in ended meanwhile can sign in again from the refusal, and keeps the form", async () => {

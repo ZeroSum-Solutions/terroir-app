@@ -31,6 +31,37 @@ describe("what one person typed", () => {
     await signIn();
     await backToTab();
     expect(typed(page)).toBe("");
+    // The email read has no say in it.
+    fill(page, FILLED);
+    server.email = null;
+    await signIn();
+    await backToTab();
+    expect(typed(page)).toBe("");
+  });
+
+  it("is asked of the next person once: a slower read does not take away what they began to type", async () => {
+    const page = await open({ signedIn: true });
+    const slow = later(), answers = globalThis.fetch;
+    vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => { if (address === "/api/pilot/account") await slow.wait; return answers(address, init); });
+    await signIn();
+    await backToTab();
+    fill(page, { handle: "bee_typed" });
+    act(() => field(page, "handle").focus());
+    await slow.release();
+    expect([field(page, "handle").value, document.activeElement]).toEqual(["bee_typed", field(page, "handle")]);
+  });
+
+  it("covers a password that was shown when someone comes back to the tab, and when the page is left", async () => {
+    const page = await open({ signedIn: false });
+    const shown = () => ["password", "passwordAgain"].map((name) => field(page, name).type);
+    const show = () => click([...page.querySelectorAll("label")].find((one) => one.textContent === "Show passwords")!.querySelector("input")!);
+    server.onRead = () => new Promise(() => {});
+    for (const comesOrGoes of [backToTab, () => act(async () => { window.dispatchEvent(new Event("pagehide")); })]) {
+      await show();
+      expect(shown()).toEqual(["text", "text"]);
+      await comesOrGoes();
+      expect(shown()).toEqual(["password", "password"]);
+    }
   });
 
   it("is off the screen as soon as someone signs in, before the page knows who", async () => {
@@ -115,6 +146,30 @@ describe("what one person was told", () => {
     await answer.release();
     expect(visible(page)).toContain("Joining isn't finished for this account.");
     expect(said(page)).toEqual([]);
+  });
+
+  it.each([["joined", (reply: () => Promise<Response>) => reply()], ["someone else", async () => refusal("ACCOUNT_CHANGED")]])("stays unsaid also while nothing else would take it away: %s", async (_, says) => {
+    const page = await open({ signedIn: true });
+    const answer = later();
+    server.onSend = async (reply) => { const done = await says(reply); await answer.wait; return done; };
+    await send(page);
+    await signIn();
+    await sessionChanged();
+    // The next read would remove the line, so it does not answer.
+    server.onRead = () => new Promise(() => {});
+    await answer.release();
+    expect(visible(page)).toContain("Joining isn't finished for this account.");
+    expect(said(page)).toEqual([]);
+  });
+
+  it("takes the focus once, and not again on each return to the tab", async () => {
+    const page = await open({ signedIn: false });
+    await signIn();
+    await send(page);
+    expect(document.activeElement?.textContent).toBe(PEOPLE_REFUSALS.PEOPLE_ALREADY_SIGNED_IN.message);
+    act(() => field(page, "handle").focus());
+    await backToTab();
+    expect(document.activeElement).toBe(field(page, "handle"));
   });
 });
 

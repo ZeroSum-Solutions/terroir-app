@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { MyMembership } from "@/domains/pilot/people/port";
 import { guarded } from "@/lib/pilot/guarded-link";
-import { recheckAccount } from "@/lib/pilot/page-account";
+import { confirmAccount, recheckAccount, sessionCount } from "@/lib/pilot/page-account";
 import { confirmedAt, failedAt, heldBy, mayPass, type Confirmed, type Held } from "../setup/held-screen";
 import { CARD, clearSetupStorage, PRIMARY_LINK, useSessionRevision } from "../setup/setup-api";
 import { useRetryOnReconnect } from "../shell/connection-notice";
@@ -34,10 +34,14 @@ export function useMe() {
 
   useEffect(() => {
     const controller = new AbortController();
+    const started = sessionCount();
     void (async () => {
       const sent = await readMe(controller.signal);
-      if (controller.signal.aborted) return;
+      // A session change counts at once, and aborts this read only when the page draws again.
+      if (controller.signal.aborted || started !== sessionCount()) return;
       if (sent.ok) {
+        // Someone else than before starts the page over now, and not when a slower read finds out and they have begun to type.
+        if (!confirmAccount(sent.data.accountId)) return;
         // What another account left in this tab goes before anything of this one is shown.
         clearSetupStorage(sent.data.accountId);
         setSaid((previous) => previous?.about && previous.about !== sent.data.accountId ? null : previous);
@@ -63,10 +67,11 @@ export function useMe() {
 
   /** Reads again and leaves the page as it is meanwhile. */
   const refresh = useCallback(() => setAgain((value) => value + 1), []);
+  /** Every part of the page asks again, so one that also got no answer does not stay behind. */
   const checkAgain = useCallback(() => {
-    setLoad((previous) => previous.kind === "signed-in" ? { ...previous, confirmed: { ...previous.confirmed, failed: null } } : { kind: "loading" });
-    refresh();
-  }, [refresh]);
+    setLoad((previous) => previous.kind === "unavailable" ? { kind: "loading" } : previous);
+    recheckAccount();
+  }, []);
   useRetryOnReconnect(load.kind === "unavailable", checkAgain);
 
   const state: Load = "session" in load && load.session !== session.changes ? { kind: "loading" } : load;

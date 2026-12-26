@@ -46,7 +46,7 @@ import { ACCOUNT_CHANGED, NEW_PASSWORD_MAX_BYTES, NEW_PASSWORD_MIN } from "@/lib
  * "Former member" when the same account joins again under a new member id. What must outlast a profile, such as a block or
  * a suspension, holds for the actor behind the member id.
  *
- * JOINING. Take the account lock, then make every check. Take the grant gate last, and only when a grant must be written: it
+ * JOINING. Take the account lock, make every check, then take the grant gate, and only when a grant must be written: it
  * is one lock for all restaurants. In one transaction it makes whatever is missing: the actor, one personal tenant named
  * PERSONAL_WORKSPACE_NAME, one personal grant (label `owner`, `can_service` and `can_manage_collection` on, every other
  * right off), one open profile, one age row, one consent row. An actor with a personal tenant keeps it and its name (the
