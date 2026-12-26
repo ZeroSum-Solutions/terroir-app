@@ -432,12 +432,25 @@ row. Adding the trigger holds writes to `actors` until the migration commits.
 - **It can be taken back at any time.** The down file deletes the stored answers of its own commands, which serve only a request
   that is sent twice. Profiles, age rows and consent rows stay, and 0199's down file still stops while there is a profile.
 
+### Migration 0201 on a database in use
+
+0201 adds blocks and mutes between members, and the switch and the hourly allowance that every write of shared content asks. It
+adds four closed tables and one private one, one command and two reads. No stored row changes.
+
+- **Content is off until somebody turns it on.** Each kind of content gets its row in `surface_switches`, switched off, from the
+  migration that brings its tables. Until then its write commands answer `SAFETY_NOT_OPEN`. Only `member_profile` starts on.
+- **An action without a row in `write_allowances` is refused,** never unlimited.
+- **It can't be taken back while anybody is blocked or muted.** The down file stops with `MEMBER_SAFETY_DOWN_REQUIRES_NO_ROWS`: the
+  older schema would show those people to each other again without telling them.
+- **A command or an account deletion that waits for a down file fails with `42883`** when that file, or the one of another member
+  migration, drops a function it was about to call. Nothing is changed. Send it again.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199` and `0200`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200` and `0201`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.

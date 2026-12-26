@@ -1700,6 +1700,52 @@ export type Database = {
           },
         ]
       }
+      member_blocks: {
+        Row: {
+          blocked_actor_id: string
+          blocker_actor_id: string
+          created_at: string
+          display_name: string | null
+          handle: string | null
+          member_id: string
+        }
+        Insert: {
+          blocked_actor_id: string
+          blocker_actor_id: string
+          created_at?: string
+          display_name?: string | null
+          handle?: string | null
+          member_id: string
+        }
+        Update: {
+          blocked_actor_id?: string
+          blocker_actor_id?: string
+          created_at?: string
+          display_name?: string | null
+          handle?: string | null
+          member_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "member_blocks_blocked_actor_id_fkey"
+            columns: ["blocked_actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "member_blocks_blocker_actor_id_fkey"
+            columns: ["blocker_actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "member_blocks_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
       member_consents: {
         Row: {
           agreed: boolean
@@ -1734,6 +1780,52 @@ export type Database = {
             columns: ["member_id"]
             referencedRelation: "member_profiles"
             referencedColumns: ["member_id"]
+          },
+        ]
+      }
+      member_mutes: {
+        Row: {
+          created_at: string
+          display_name: string | null
+          handle: string | null
+          member_id: string
+          muted_actor_id: string
+          muter_actor_id: string
+        }
+        Insert: {
+          created_at?: string
+          display_name?: string | null
+          handle?: string | null
+          member_id: string
+          muted_actor_id: string
+          muter_actor_id: string
+        }
+        Update: {
+          created_at?: string
+          display_name?: string | null
+          handle?: string | null
+          member_id?: string
+          muted_actor_id?: string
+          muter_actor_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "member_mutes_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "member_mutes_muted_actor_id_fkey"
+            columns: ["muted_actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "member_mutes_muter_actor_id_fkey"
+            columns: ["muter_actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
           },
         ]
       }
@@ -5182,6 +5274,24 @@ export type Database = {
           },
         ]
       }
+      surface_switches: {
+        Row: {
+          changed_at: string
+          is_on: boolean
+          kind: string
+        }
+        Insert: {
+          changed_at?: string
+          is_on?: boolean
+          kind: string
+        }
+        Update: {
+          changed_at?: string
+          is_on?: boolean
+          kind?: string
+        }
+        Relationships: []
+      }
       tenants: {
         Row: {
           archived_at: string | null
@@ -5870,6 +5980,21 @@ export type Database = {
             referencedColumns: ["id", "restaurant_id"]
           },
         ]
+      }
+      write_allowances: {
+        Row: {
+          action: string
+          hourly: number
+        }
+        Insert: {
+          action: string
+          hourly: number
+        }
+        Update: {
+          action?: string
+          hourly?: number
+        }
+        Relationships: []
       }
       xwines_catalog: {
         Row: {
@@ -6998,6 +7123,11 @@ export type Database = {
         Returns: Json
       }
       public_member_profile: { Args: { p_member_id: string }; Returns: Json }
+      read_held_members: {
+        Args: { p_after: string; p_view: string }
+        Returns: Json
+      }
+      read_member_contact: { Args: { p_member_id: string }; Returns: Json }
       read_member_profile: { Args: { p_member_id: string }; Returns: Json }
       read_member_records: { Args: never; Returns: Json }
       read_my_membership: { Args: never; Returns: Json }
@@ -7130,6 +7260,10 @@ export type Database = {
           p_consent_version: string
           p_operation_key: string
         }
+        Returns: Json
+      }
+      set_member_contact: {
+        Args: { p_kind: string; p_member_id: string; p_operation_key: string }
         Returns: Json
       }
       set_wine_availability: {
