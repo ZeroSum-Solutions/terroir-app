@@ -33,7 +33,7 @@ export function MeClient() {
     : { ...read, ageConfirmed: now.age ?? read.ageConfirmed, consent: now.consent ? "given" as const : read.consent };
   const missing = me?.state === "joined" ? missingAnswer(me) : null;
 
-  /** An answer whose reply was lost or is still on its way, and which a read then found stored. That took its card away. */
+  /** An answer that is stored, whether its reply or a read said so first. That took its card away. */
   const [found, setFound] = useState<{ what: Missing } | null>(null);
   if (asked && me?.state === "joined") {
     const theirs = me.profile.memberId === asked.memberId;
@@ -65,9 +65,7 @@ export function MeClient() {
   const shared = { accountId: me.accountId, cleared, onSomeoneElse: page.someoneElse, onRefresh: page.refresh };
   function answered(what: Missing) {
     const upTo = latest.current!;
-    setAsked(null);
     setGiven((last) => ({ ...(last?.read === upTo ? last : null), read: upTo, ...(what === "age" ? { age: true } : { consent: true }) }));
-    done(WORDS[what].done, { takesFocus: true });
     page.refresh();
   }
   return (

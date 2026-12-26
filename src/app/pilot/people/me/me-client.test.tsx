@@ -172,22 +172,169 @@ describe("another device, or no answer", () => {
   });
 
   it("never writes over a change from another device before it has been shown", async () => {
-    for (const early of [false, true]) {
-      const page = await open();
-      await click(level(page, "everyone"));
-      await phone({});
-      const answer = later();
-      if (early) server.onRead = async (reply) => { await answer.wait; return reply(); }; else await backToTab();
-      await send(page);
-      if (early) { await type(page, "Ada of the Cellar"); await answer.release(); server.onRead = passOn; await send(page); }
-      expect(alertOf(page)).toBe(PEOPLE_REFUSALS.PEOPLE_PROFILE_STALE.message);
-      expect(await stored()).toMatchObject({ profile: { audience: "only_me" } });
-      expect(visible(page)).toContain("Saved now: Ada Example, seen by Only me.Your own changes are still above.");
-      await send(page);
-      expect(await stored()).toMatchObject({ profile: { audience: "everyone" } });
-      await cleanup();
-      server.world = createPeopleWorld();
-    }
+    const page = await open();
+    await click(level(page, "everyone"));
+    await phone({});
+    await send(page);
+    expect(alertOf(page)).toBe(PEOPLE_REFUSALS.PEOPLE_PROFILE_STALE.message);
+    expect(await stored()).toMatchObject({ profile: { audience: "only_me" } });
+    expect(visible(page)).toContain("Saved now: Ada Example, seen by Only me.Your own changes are still above.");
+    await send(page);
+    expect(await stored()).toMatchObject({ profile: { audience: "everyone" } });
+  });
+
+  it("shows it beside the changes as soon as it has been read, for as long as they are not saved", async () => {
+    const page = await open();
+    await click(level(page, "everyone"));
+    await phone({});
+    await backToTab();
+    const both = "Saved now: Ada Example, seen by Only me.Your own changes are still above.";
+    expect([picked(page), visible(page).includes(both)]).toEqual([["everyone"], true]);
+    await type(page, "Ada of the Cellar");
+    expect(visible(page)).toContain(both);
+    // It has been shown, so nothing is refused for it.
+    await send(page);
+    expect([said(page), await stored()]).toEqual([["Saved."], expect.objectContaining({ profile: expect.objectContaining({ audience: "everyone", displayName: "Ada of the Cellar" }) as object })]);
+    expect(visible(page)).not.toContain("Saved now");
+  });
+
+  it("shows it also after a refusal whose reason is gone", async () => {
+    const page = await open();
+    await server.world.outdate(server.account!, "consent");
+    await click(level(page, "everyone"));
+    await send(page);
+    field(page, "agreed").checked = true;
+    await send(page, "Read the new terms");
+    await phone({});
+    await backToTab();
+    expect([picked(page), visible(page).includes("Saved now: Ada Example, seen by Only me.")]).toEqual([["everyone"], true]);
+  });
+
+  it("keeps what was chosen when a lost save went through and another device then stored something else", async () => {
+    const page = await open();
+    await click(level(page, "everyone"));
+    Object.assign(server, { onSend: losesAnswers, onRead: offline });
+    await send(page);
+    await phone({ expectedVersion: 2 });
+    Object.assign(server, { onSend: passOn, onRead: passOn });
+    await backToTab();
+    expect(said(page)[0]).toBe("We couldn't confirm that save, and your profile has changed since.");
+    expect(picked(page)).toEqual(["everyone"]);
+    await send(page);
+    expect([said(page), await stored()]).toEqual([["Saved."], expect.objectContaining({ profile: expect.objectContaining({ audience: "everyone" }) as object })]);
+  });
+
+  it("says what happened when the first answer to a save comes after another device stored something else", async () => {
+    const page = await open();
+    await click(level(page, "everyone"));
+    Object.assign(server, { onSend: losesAnswers, onRead: offline });
+    await send(page);
+    await phone({ expectedVersion: 2 });
+    Object.assign(server, { onSend: passOn, onRead: passOn });
+    await send(page);
+    expect([said(page), picked(page)]).toEqual([["Your changes were saved. After that, your profile was changed on another page or device."], ["only_me"]]);
+  });
+
+  it("doesn't take a refusal for the answer to the save before it", async () => {
+    const page = await open();
+    await click(level(page, "everyone"));
+    Object.assign(server, { onSend: losesAnswers, onRead: offline });
+    await send(page);
+    await click(level(page, "followers"));
+    server.onSend = async () => refusal("PEOPLE_TOO_MANY_ATTEMPTS");
+    await send(page);
+    expect(alertOf(page)).toBe(`${PEOPLE_REFUSALS.PEOPLE_TOO_MANY_ATTEMPTS.message} We still don't know if what you sent before that was saved.`);
+    expect([picked(page), canSave(page)]).toEqual([["followers"], true]);
+    await click(level(page, "members"));
+    expect(alertOf(page)).toMatch(/we don't know if this was saved/);
+    server.onRead = passOn;
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(visible(page)).toContain("Saved now: Ada Example, seen by Everyone.");
+  });
+
+  it("shows what is stored also when a refusal, or a save without an answer, is all that is left of the changes", async () => {
+    const page = await open();
+    await click(level(page, "everyone"));
+    await phone({ audience: "everyone" });
+    await send(page);
+    const everyone = "Saved now: Ada Example, seen by Everyone.";
+    expect([alertOf(page), canSave(page), visible(page).includes(everyone), visible(page).includes("Your own changes")]).toEqual([PEOPLE_REFUSALS.PEOPLE_PROFILE_STALE.message, false, true, false]);
+    await click(level(page, "members"));
+    Object.assign(server, { onSend: offline, onRead: offline });
+    await send(page);
+    await click(button(page, "Undo my changes"));
+    Object.assign(server, { onSend: passOn, onRead: passOn });
+    await phone({ expectedVersion: 2, displayName: "Ada from my phone", audience: "everyone" });
+    await backToTab();
+    expect(said(page)).toEqual(["We couldn't confirm that save, and your profile has changed since.", "Saved now: Ada from my phone, seen by Everyone."]);
+  });
+
+  it("says nothing about an earlier save, and nothing of its own, while a save is on its way", async () => {
+    const page = await open();
+    await click(level(page, "everyone"));
+    Object.assign(server, { onSend: losesAnswers, onRead: offline });
+    await send(page);
+    expect(said(page)).toHaveLength(1);
+    const reply = later();
+    server.onSend = async (answer) => { const done = await answer(); await reply.wait; return done; };
+    server.onRead = passOn;
+    await type(page, "Ada of the Cellar");
+    await send(page);
+    expect(said(page)).toEqual([]);
+    // A read sees what this very save stored. That is no change from another device.
+    await backToTab();
+    expect([(await stored()).profile.displayName, said(page)]).toEqual(["Ada of the Cellar", []]);
+    await reply.release();
+    expect(said(page)).toEqual(["Saved."]);
+  });
+
+  it("stops saying Saved, when a read found that out, as soon as something else is typed", async () => {
+    const page = await open();
+    await click(level(page, "everyone"));
+    server.onSend = losesAnswers;
+    await send(page);
+    expect(said(page)).toEqual(["Saved."]);
+    await type(page, "Ada of the Cellar");
+    expect(said(page)).toEqual([]);
+  });
+
+  it("never turns a part that isn't built into a doubt", async () => {
+    const page = await open();
+    await click(level(page, "everyone"));
+    server.onSend = async () => Response.json({ code: "not_ready", message: "Not ready." }, { status: 503 });
+    await send(page);
+    expect(alertOf(page)).toBe("Not ready.");
+    await click(button(page, "Undo my changes"));
+    expect([said(page), canSave(page)]).toEqual([[], false]);
+  });
+
+  it("reads again after a refusal once the connection is back", async () => {
+    const page = await open();
+    await click(level(page, "everyone"));
+    await phone({});
+    server.onRead = offline;
+    await send(page);
+    expect(visible(page)).not.toContain("Saved now");
+    server.onRead = passOn;
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(visible(page)).toContain("Saved now: Ada Example, seen by Only me.");
+  });
+
+  it("follows a new name from another device when only a space was typed behind the old one", async () => {
+    const page = await open();
+    await type(page, "Ada Example ");
+    expect(canSave(page)).toBe(false);
+    await phone({ displayName: "Ada from my phone" });
+    await backToTab();
+    expect([field(page, "displayName").value, canSave(page), visible(page).includes("Saved now")]).toEqual(["Ada from my phone", false, false]);
+    // Nor is the new name with a space, once that name is stored.
+    await type(page, "Ada of the Cellar ");
+    await phone({ expectedVersion: 2, displayName: "Ada of the Cellar" });
+    await backToTab();
+    expect([canSave(page), visible(page).includes("Saved now")]).toEqual([false, false]);
+    await phone({ expectedVersion: 3, displayName: "Ada once more" });
+    await backToTab();
+    expect(field(page, "displayName").value).toBe("Ada once more");
   });
 
   it("keeps saying that it doesn't know, whatever is chosen next, until it has read what is stored", async () => {
@@ -197,7 +344,7 @@ describe("another device, or no answer", () => {
       Object.assign(server, { onSend: losesAnswers, onRead: offline });
       await send(page);
       expect(await leaves()).toBe(false);
-      expect(said(page).join()).toMatch(/We don't know if your changes were saved\. Save them again/);
+      expect(said(page).join()).toMatch(/Save them again to be sure\. If you undo them here and leave, they may still have been saved\./);
       if (next === "choose") await click(level(page, "followers"));
       else {
         await click(button(page, "Undo my changes"));
@@ -259,14 +406,15 @@ describe("another device, or no answer", () => {
     expect(alertOf(page)).toBeNull();
   });
 
-  it("stops saying Saved once another device has stored something else", async () => {
+  it("says that its save was overtaken once another device has stored something else", async () => {
     const page = await open();
     await click(level(page, "everyone"));
     await send(page);
     expect(statusOf(page)).toBe("Saved.");
     await phone({ expectedVersion: 2, displayName: "Ada from my phone" });
     await backToTab();
-    expect([said(page), field(page, "displayName").value, picked(page)]).toEqual([[], "Ada from my phone", ["only_me"]]);
+    const line = "Your changes were saved. After that, your profile was changed on another page or device.";
+    expect([said(page), field(page, "displayName").value, picked(page)]).toEqual([[line], "Ada from my phone", ["only_me"]]);
   });
 
   it("shows what was saved even when it can't be read again", async () => {
@@ -334,6 +482,93 @@ describe("a missing answer", () => {
     field(page, "agreed").checked = true;
     await send(page, "Read the new terms");
     expect([statusOf(page), reds(page)]).toEqual(["You agreed to the member terms.", ["Save my profile"]]);
+  });
+
+  it.each([
+    ["the reply is lost", async (_: Element) => { server.onSend = losesAnswers; return async () => {}; }],
+    ["they return to the tab before the reply", async (page: Element) => {
+      const reply = later();
+      server.onSend = async (answer) => { const done = await answer(); await reply.wait; return done; };
+      return async () => { await backToTab(); expect(said(page)[0]).toBe("Your age is confirmed."); server.onRead = offline; await reply.release(); };
+    }],
+  ])("says that an answer is stored, and goes on to the next, when %s", async (_, start) => {
+    const page = await open(async () => { for (const what of ["age", "consent"] as const) await server.world.outdate(server.account!, what); });
+    const then = await start(page);
+    field(page, "country").value = "ES";
+    field(page, "oldEnough").checked = true;
+    await send(page, "Confirm your age");
+    await then();
+    expect([said(page), reds(page)]).toEqual([["Your age is confirmed."], ["Agree to the terms"]]);
+    expect(document.activeElement?.textContent).toBe("Your age is confirmed.");
+  });
+
+  it("says once that an answer is stored, and not before it is known", async () => {
+    const page = await open(() => server.world.outdate(server.account!, "consent"));
+    const reply = later();
+    server.onSend = async (answer) => { await reply.wait; return answer(); };
+    field(page, "agreed").checked = true;
+    await send(page, "Read the new terms");
+    expect(said(page)).toEqual([]);
+    await reply.release();
+    expect(said(page)).toEqual(["You agreed to the member terms."]);
+    const again = later();
+    await server.world.outdate(server.account!, "consent");
+    await backToTab();
+    server.onSend = async (answer) => { const done = await answer(); await again.wait; return done; };
+    field(page, "agreed").checked = true;
+    await send(page, "Read the new terms");
+    await backToTab();
+    expect(document.activeElement?.textContent).toBe("You agreed to the member terms.");
+    act(() => field(page, "displayName").focus());
+    await again.release();
+    expect(document.activeElement).toBe(field(page, "displayName"));
+  });
+
+  it("tells nobody else that an answer was stored, or that one is open", async () => {
+    for (const their of ["complete", "outdated"] as const) {
+      const page = await open(() => server.world.outdate(server.account!, "age"));
+      field(page, "country").value = "ES";
+      field(page, "oldEnough").checked = true;
+      Object.assign(server, { onSend: losesAnswers, onRead: offline });
+      await send(page, "Confirm your age");
+      Object.assign(server, { onSend: passOn, onRead: passOn, account: await member(`bea_${their}`, "Bea Example") });
+      if (their === "outdated") await server.world.outdate(server.account!, "age");
+      await sessionChanged();
+      expect([visible(page).includes(`@bea_${their}`), said(page)]).toEqual([true, []]);
+      server.account = null;
+      await sessionChanged();
+      expect([visible(page).includes("You're signed out"), said(page)]).toEqual([true, []]);
+      await cleanup();
+      server.world = createPeopleWorld();
+    }
+  });
+
+  it("doesn't ask again for an answer that a read overtook, when the next read fails", async () => {
+    const page = await open(() => server.world.outdate(server.account!, "age"));
+    const reply = later();
+    server.onSend = async (answer) => { await reply.wait; return answer(); };
+    field(page, "country").value = "ES";
+    field(page, "oldEnough").checked = true;
+    await send(page, "Confirm your age");
+    await backToTab();
+    expect(reds(page)).toEqual(["Saving…"]);
+    server.onRead = offline;
+    await reply.release();
+    expect([said(page), reds(page)]).toEqual([["Your age is confirmed."], ["Save my profile"]]);
+  });
+
+  it("doesn't take a refusal for the reply to the answer before it, and reads again when the connection is back", async () => {
+    const page = await open(() => server.world.outdate(server.account!, "age"));
+    field(page, "country").value = "ES";
+    field(page, "oldEnough").checked = true;
+    Object.assign(server, { onSend: losesAnswers, onRead: offline });
+    await send(page, "Confirm your age");
+    server.onSend = async () => refusal("PEOPLE_TOO_MANY_ATTEMPTS");
+    await send(page, "Confirm your age");
+    expect(alertOf(page)).toBe(`${PEOPLE_REFUSALS.PEOPLE_TOO_MANY_ATTEMPTS.message} We still don't know if what you sent before that was saved.`);
+    server.onRead = passOn;
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(said(page)).toEqual(["Your age is confirmed."]);
   });
 
   it("keeps what was filled in when the answer is refused, and says why", async () => {
@@ -442,12 +677,76 @@ describe("whose page it is", () => {
     expect(await stored()).toMatchObject({ profile: { profileVersion: 1 } });
   });
 
+  it("clears also what was filled in for a missing answer", async () => {
+    const page = await open(() => server.world.outdate(server.account!, "age"));
+    await send(page, "Confirm your age");
+    field(page, "country").value = "ES";
+    field(page, "oldEnough").checked = true;
+    server.onRead = offline;
+    await backToTab();
+    await click(button(page, "Clear what I typed"));
+    server.onRead = passOn;
+    await backToTab();
+    expect([field(page, "country").value, field(page, "oldEnough").checked, field(page, "country").getAttribute("aria-invalid")]).toEqual(["", false, null]);
+  });
+
+  it("gives nothing that was typed for a profile to the one they joined with later", async () => {
+    const page = await open();
+    await type(page, "Typed for the first one");
+    const old = (await stored()).profile.memberId;
+    await elsewhere({ kind: "delete_account", currentPassword: "an invented password" });
+    await elsewhere({ kind: "join", handle: "ada_again", displayName: "Ada Again", age, consent });
+    await backToTab();
+    expect((await stored()).profile.memberId).not.toBe(old);
+    expect([field(page, "displayName").value, canSave(page), visible(page).includes("@ada_again")]).toEqual(["Ada Again", false, true]);
+  });
+
+  const ENDED = "The sign-in ended before we knew if the last change was saved. Sign in again to see what is stored.";
+  it.each([["the profile", "Your profile"], ["a missing answer", "Confirm your age"]])("says that a change is open when the sign-in ends while it is saved: %s", async (_, form) => {
+    const page = await open(async () => { if (form !== "Your profile") await server.world.outdate(server.account!, "age"); });
+    if (form === "Your profile") await click(level(page, "everyone"));
+    else { field(page, "country").value = "ES"; field(page, "oldEnough").checked = true; }
+    server.onSend = async (reply) => { await reply(); server.account = null; throw new TypeError("offline"); };
+    await send(page, form);
+    expect([visible(page).includes("You're signed out"), said(page), document.activeElement?.textContent]).toEqual([true, [ENDED], ENDED]);
+    expect(visible(page)).not.toContain("Ada");
+    // Whoever signs in next starts without it.
+    Object.assign(server, { onSend: passOn, account: await member("bea", "Bea Example") });
+    await sessionChanged();
+    server.account = null;
+    await sessionChanged();
+    expect([visible(page).includes("You're signed out"), said(page)]).toEqual([true, []]);
+  });
+
+  it.each([["the profile", "Your profile"], ["a missing answer", "Confirm your age"]])("says it also when the reply is still on its way, and never after a refusal: %s", async (_, form) => {
+    const page = await open(async () => { if (form !== "Your profile") await server.world.outdate(server.account!, "age"); });
+    const answered = async () => {
+      if (form === "Your profile") await click(level(page, "everyone"));
+      else { field(page, "country").value = "ES"; field(page, "oldEnough").checked = true; }
+      await send(page, form);
+    };
+    const who = server.account;
+    server.onSend = async () => refusal("PEOPLE_TOO_MANY_ATTEMPTS");
+    await answered();
+    server.account = null;
+    await backToTab();
+    expect([visible(page).includes("You're signed out"), said(page)]).toEqual([true, []]);
+    server.account = who;
+    server.onSend = () => new Promise(() => {});
+    await backToTab();
+    await answered();
+    server.account = null;
+    await backToTab();
+    expect(said(page)).toEqual([ENDED]);
+  });
+
   it("asks a signed-out person to sign in and to come back here", async () => {
     const page = await open();
     server.account = null;
     await sessionChanged();
     expect(page.querySelector("a")!.getAttribute("href")).toBe("/login?next=%2Fpilot%2Fpeople%2Fme");
     expect(visible(page)).not.toContain("@ada");
+    expect(said(page)).toEqual([]);
   });
 
   it("sends someone who has not joined to the join page", async () => {
