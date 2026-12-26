@@ -89,7 +89,7 @@ export function DecideForm({ found, deciding, shown, changed, check, onAgain }: 
             <div key={key} className="border-b border-rule pb-sm">
               <label className="flex min-h-11 items-center gap-sm font-medium">
                 <input
-                  type="radio" name={`${id}-action`} data-field={index === 0 ? "action" : undefined} checked={action === key} className="size-5" onKeyDown={enterSendsNothing}
+                  type="radio" name={`${id}-action`} data-field={index === 0 ? "action" : undefined} checked={action === key} className="size-5 shrink-0" onKeyDown={enterSendsNothing}
                   aria-describedby={`${id}-${key}-effect`} onChange={() => change({ action: key })}
                 />
                 {ACTION_LABELS[key]}

@@ -17,19 +17,21 @@ import { Failed, NotRead } from "../signed-in-only";
 import { useSafetyPages } from "../use-safety-pages";
 import { DecideForm } from "./decide-form";
 import { ACTION_LABELS, caseTitle, deskUrl, howLong, rulingWords, runningWords, STATE, type DeskState } from "./desk-words";
-import { useDecision } from "./use-decision";
+import { useDecision, useShut } from "./use-decision";
 
 type Case = SafetyRead<"case">;
 /** As many versions as the port sends. */
 const MOST_COPIES = 20;
 
 /** One case: what was reported, why, and what was decided so far. It never says who reported it. */
-export function CaseView({ item, from, accountId, check, heard, onOutcome }: {
+export function CaseView({ item, from, accountId, check, heard, least, onOutcome, onShown, onShut }: {
   item: ReportedItem; /** The list it was opened from. */ from: DeskState; accountId: string; check: number;
   /** Grows with each late answer to a decision. Also one about another case can change this one: it may have suspended the same person. */ heard: number;
-  onOutcome: Parameters<typeof useDecision>[0]["onOutcome"];
+  /** How many decisions it has at least, after those that this person had saved here. */ least: number;
+  onOutcome: Parameters<typeof useDecision>[0]["onOutcome"]; /** The case has come onto the page. */ onShown: () => void; onShut: (shut: boolean) => void;
 }) {
   const list = useSafetyPages({ view: "case", item }, accountId, `${check} ${heard}`);
+  useShut(list, onShut);
   const found = list.value;
   const top = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -49,7 +51,7 @@ export function CaseView({ item, from, accountId, check, heard, onOutcome }: {
   // Until the case with the decision in it is here, nothing is said about its state and no other decision is asked for.
   const old = found !== null && found.seen.decisions < saved.made;
   const deciding = useDecision({
-    found: old ? null : found, accountId, onOutcome, onClosed: list.refuse,
+    found: old ? null : found, list, accountId, onOutcome,
     onSend: () => setSaved((last) => ({ ...last, words: "" })),
     onSaved: (action, made) => {
       setSaved(({ count }) => ({ count: count + 1, words: `Saved: ${ACTION_LABELS[action].toLowerCase()}.`, made }));
@@ -69,6 +71,9 @@ export function CaseView({ item, from, accountId, check, heard, onOutcome }: {
     void list.read("all");
   }
 
+  const shown = useRef(onShown);
+  useEffect(() => { shown.current = onShown; });
+  useEffect(() => { if (loaded) shown.current(); }, [loaded]);
   // The person may have gone to the link while the case was loading.
   useEffect(() => { if (loaded && focusIsFree(null, top.current)) toHeading(); }, [loaded, toHeading]);
   useEffect(() => { if (waits.current) toHeading(); }, [check, toHeading]);
@@ -120,7 +125,7 @@ export function CaseView({ item, from, accountId, check, heard, onOutcome }: {
         {old ? null : (
           <DecideForm
             key={saved.count} found={found} deciding={deciding} shown={{ all: reports.length, open: reports.filter((row) => row.open).length }}
-            changed={list.changed} check={check} onAgain={readAgain}
+            changed={list.changed || found.seen.decisions < least} check={check} onAgain={readAgain}
           />
         )}
       </div>

@@ -6,7 +6,7 @@ import { click } from "@/test/render";
 
 import { alertText, ana, bo, button, member, post, run, settle, tap, type, uuid } from "../safety-test-helpers";
 import {
-  choices, choose, chosen, club, comeBack, decideTests, decisions, elsewhere, heading, justBack, labels, later, manyReports, mod, open, press, rule, rulings, save, server, slowDown, warn, why,
+  choices, choose, chosen, club, comeBack, decideTests, decisions, elsewhere, goTo, heading, justBack, labels, later, manyReports, mod, news, open, press, rule, rulings, save, server, slowDown, warn, why,
 } from "./decide-test-helpers";
 
 vi.mock("next/navigation", async () => ({ useSearchParams: (await import("../safety-test-helpers")).useTestAddress }));
@@ -17,6 +17,8 @@ describe("a decision", () => {
   it("hides an item for a rule and a reason, and shows the case as it is then", async () => {
     const page = await open();
     expect([...choices()].map((label) => label.textContent)).toEqual(["Take no action", "Hide it", "Warn the person", "Suspend the person"]);
+    // Large words beside it make none of them smaller.
+    expect([...choices()].map((label) => label.querySelector("input")!.className)).toEqual(Array(4).fill(expect.stringContaining("shrink-0")));
     await choose("Hide it");
     await rule("hate");
     await type(why(), " Clear\tcase. ");
@@ -226,9 +228,50 @@ describe("a decision", () => {
     expect(alertText()).toBe(`${SAFETY_REFUSALS.SAFETY_SLOW_DOWN.message} We never got an answer about the one before it, so that one may have been saved. Read the case again to see.`);
     await click(button("Read the case again"));
     await settle();
-    expect([alertText(), chosen()]).toEqual(["We never got an answer about your last decision. It was not saved when this case was last read.", 1]);
+    expect([alertText(), chosen()]).toEqual(["We never got an answer about a decision you made here. It was not saved when this case was last read.", 1]);
     await save();
     expect([alertText(), await rulings()]).toEqual([null, ["dismiss"]]);
+  });
+
+  it.each([
+    ["slows down", async () => { server.next = [slowDown()]; }, "SAFETY_SLOW_DOWN", " about “Post by ana_test”"], ["lets this person in no more", async () => { server.safety.moderators.clear(); }, "SAFETY_NOT_MODERATOR", ""],
+  ] as const)("has no doubt left about an earlier decision once the moderator has decided on the case that shows it, and the server %s", async (_what, before, code, about) => {
+    server.next = ["saved but lost"];
+    await open();
+    await warn();
+    await save();
+    await press("Read the case again");
+    expect(alertText()).toContain("If it was saved, it is under “Decisions so far” now.");
+    await choose("Hide it");
+    await before();
+    await save();
+    expect(alertText()).toBe(SAFETY_REFUSALS[code].message);
+    expect(document.body.textContent).not.toContain("never got an answer");
+    await goTo(null);
+    expect(news()).toEqual([`Your decision${about} was not saved: hide it.`]);
+  });
+
+  it.each([
+    ["a refusal", null, SAFETY_REFUSALS.SAFETY_SLOW_DOWN.message],
+    ["a doubt", "lost", `${SAFETY_REFUSALS.SAFETY_SLOW_DOWN.message} We never got an answer about the one before it, so that one may have been saved. Read the case again to see.`],
+  ] as const)("keeps %s when a read comes in that began before the decision was answered", async (_what, first, words) => {
+    await open();
+    await warn();
+    if (first) {
+      server.next = [first];
+      await save();
+    } else {
+      await elsewhere({ action: "warn", rule: "spam" });
+      await comeBack();
+    }
+    const late = Promise.withResolvers<undefined>();
+    server.nextRead = [late.promise];
+    await press("Read the case again");
+    server.next = [slowDown()];
+    await save();
+    await act(async () => late.resolve(undefined));
+    await settle();
+    expect([document.body.textContent?.includes("Reading the case again"), alertText()]).toEqual([false, words]);
   });
 
   it("shows no old refusal when the case comes back after it was taken down", async () => {
@@ -539,7 +582,7 @@ describe("a decision", () => {
     expect([...page.querySelectorAll("button")].filter((one) => one.textContent === "Try again")).toHaveLength(1);
     await press("Try again");
     expect(page.textContent).not.toMatch(/out of date|Reading the case again/);
-    expect(alertText()).toBe("We never got an answer about your last decision. It was not saved when this case was last read.");
+    expect(alertText()).toBe("We never got an answer about a decision you made here. It was not saved when this case was last read.");
   });
 
   it("drops an old refusal with any read of the case, also of later reports", async () => {
@@ -601,7 +644,7 @@ describe("a decision", () => {
     expect(alertText()).toBe(SAFETY_REFUSALS.SAFETY_NOT_MODERATOR.message);
     server.safety.moderators.add(mod);
     await comeBack();
-    expect(alertText()).toBe("We never got an answer about your last decision. It was not saved when this case was last read.");
+    expect(alertText()).toBe("We never got an answer about a decision you made here. It was not saved when this case was last read.");
   });
 
   it("drops the choice also when only the state of what was reported has changed", async () => {
@@ -659,7 +702,7 @@ describe("a decision", () => {
     await comeBack();
     server.nextRead = [];
     await comeBack();
-    expect(page.textContent).toContain("We never got an answer about your last decision, so it may have been saved.");
+    expect(page.textContent).toContain("We never got an answer about a decision you made here, so it may have been saved.");
     expect(page.textContent).not.toContain("First words");
   });
 
@@ -690,7 +733,7 @@ describe("a decision", () => {
     server.safety.find(club)!.deleted = true;
     await press("Read the case again");
     expect(document.body.textContent).toContain("There is nothing left to decide.");
-    expect(alertText()).toBe("We never got an answer about your last decision. If it was saved, it is under “Decisions so far” now.");
+    expect(alertText()).toBe("We never got an answer about a decision you made here. If it was saved, it is under “Decisions so far” now.");
   });
 
   it("says that others can’t see a hidden profile, because its person still can", async () => {
