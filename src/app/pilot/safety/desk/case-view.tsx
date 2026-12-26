@@ -24,14 +24,14 @@ type Case = SafetyRead<"case">;
 const MOST_COPIES = 20;
 
 /** One case: what was reported, why, and what was decided so far. It never says who reported it. */
-export function CaseView({ item, from, accountId, check, held, heard, least, onOutcome, onShown, onClosed }: {
+export function CaseView({ item, from, accountId, check, held, heard, least, onOutcome, onShown, onRead }: {
   item: ReportedItem; /** The list it was opened from. */ from: DeskState; accountId: string; check: number; /** Nobody sees the page, while the account is checked. */ held: boolean;
   /** Grows with each late answer to a decision. Also one about another case can change this one: it may have suspended the same person. */ heard: number;
   /** How many decisions it has at least, after those that this person had saved here. */ least: number;
-  onOutcome: Parameters<typeof useDecision>[0]["onOutcome"]; /** This person can see the case now. */ onShown: () => void; onClosed: Parameters<typeof useClosed>[1];
+  onOutcome: Parameters<typeof useDecision>[0]["onOutcome"]; /** This person can see the case now. */ onShown: () => void; onRead: Parameters<typeof useClosed>[1];
 }) {
   const list = useSafetyPages({ view: "case", item }, accountId, `${check} ${heard}`);
-  useClosed(list, onClosed);
+  useClosed(list, onRead);
   const found = list.value;
   const top = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -73,7 +73,8 @@ export function CaseView({ item, from, accountId, check, held, heard, least, onO
 
   const shown = useRef(onShown);
   useEffect(() => { shown.current = onShown; });
-  useEffect(() => { if (loaded && !held) shown.current(); }, [loaded, held]);
+  // A tab in the background is held as soon as the person is back.
+  useEffect(() => { if (loaded && !held && document.visibilityState === "visible") shown.current(); }, [loaded, held]);
   // The person may have gone to the link while the case was loading.
   useEffect(() => { if (loaded && focusIsFree(null, top.current)) toHeading(); }, [loaded, toHeading]);
   useEffect(() => { if (waits.current) toHeading(); }, [check, toHeading]);

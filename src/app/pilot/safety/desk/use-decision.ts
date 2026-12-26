@@ -23,10 +23,10 @@ const NO_DRAFT: Draft = { action: null, on: null, rule: "", days: undefined, not
 /** Answers that say this person may not have the case open any more. */
 export const CLOSES: readonly string[] = ["SETUP_ACTOR_DISABLED", "PEOPLE_NOT_JOINED", "PEOPLE_AGE_NEEDED", "SAFETY_NOT_MODERATOR", "SAFETY_SUSPENDED", "SAFETY_NOT_FOUND"];
 /** Tells which of these answers a read got, or null when what was asked for is on the page. While neither is known, the last word holds. */
-export function useClosed({ value, problem }: Pick<SafetyPages<unknown, unknown>, "value" | "problem">, onClosed: (code: string | null) => void) {
+export function useClosed({ value, problem }: Pick<SafetyPages<unknown, unknown>, "value" | "problem">, onRead: (code: string | null) => void) {
   const code = value === null && problem && CLOSES.includes(problem.code) ? problem.code : null, known = value !== null || code !== null;
-  const tell = useRef(onClosed);
-  useLayoutEffect(() => { tell.current = onClosed; });
+  const tell = useRef(onRead);
+  useLayoutEffect(() => { tell.current = onRead; });
   useLayoutEffect(() => { if (known) tell.current(code); }, [known, code]);
 }
 /** Answers after which the case is not what the page shows. */
@@ -109,7 +109,7 @@ export function useDecision({ found, list, accountId, held, onSend, onSaved, onO
 
   const later = found !== null && doubt !== null && doubt.made !== found.seen.decisions;
   const seenSince = later || (doubt === null && readSince);
-  useLayoutEffect(() => { if (seenSince && !held) unsaved.current = null; }, [seenSince, found, held]);
+  useLayoutEffect(() => { if (seenSince && !held && document.visibilityState === "visible") unsaved.current = null; }, [seenSince, found, held]);
   function words(): string | null {
     if (doubt === null) return problem;
     // The same can still be sent again, under its key.

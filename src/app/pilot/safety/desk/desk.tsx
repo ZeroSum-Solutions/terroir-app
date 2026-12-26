@@ -34,13 +34,14 @@ export function Desk() {
   const [{ heard, count, kept }, setOutcomes] = useState<{ heard: number; count: number; kept: Kept[] }>({ heard: 0, count: 0, kept: [] });
   /** The accounts that the desk is closed to, and the cases that are closed to one, by what the server answered last. */
   const [closed, setClosed] = useState<readonly string[]>([]);
-  function onClosed(code: string | null, accountId: string, item?: ReportedItem) {
+  /** Only a read opens again what was closed: the answer to a decision can be older than the last read. */
+  function onRead(code: string | null, accountId: string, item?: ReportedItem) {
     // Only a moderator is told that a case is not there.
     const missing = code === "SAFETY_NOT_FOUND", shut = code !== null && !missing, one = item && !shut ? keyOf(accountId, item) : null;
     setClosed((now) => [...now.filter((key) => key !== accountId && key !== one), ...(shut ? [accountId] : missing && one ? [one] : [])]);
   }
-  const where = params.toString();
-  /** How many outcomes there were when this address was opened. */
+  const where = item ? keyOf("", item) : "";
+  /** How many outcomes there were when this case was opened. */
   const [opened, setOpened] = useState({ where, count: 0 });
   if (opened.where !== where) setOpened({ where, count });
   const { moved, settledPress } = usePressGuard();
@@ -59,16 +60,17 @@ export function Desk() {
             <Unsaved news={newsOf(own, item, (one) => closed.includes(accountId) || closed.includes(keyOf(accountId, one)))} moved={moved} onClose={close} />
             {item ? (
               <CaseView
-                key={keyOf(accountId, item)} item={item} from={state} accountId={accountId} check={check} held={held} heard={heard} onClosed={(code) => onClosed(code, accountId, item)}
+                key={keyOf(accountId, item)} item={item} from={state} accountId={accountId} check={check} held={held} heard={heard} onRead={(code) => onRead(code, accountId, item)}
                 least={Math.max(0, ...here.map((one) => (one.refused === null ? one.on.seen.decisions + 1 : 0)))}
                 // Whoever sees the case sees how it is. An answer that came after it was asked for may be newer.
                 onShown={() => setOutcomes((now) => ({ ...now, kept: now.kept.filter((one) => one.refused === null || one.count >= opened.count || !here.includes(one)) }))}
                 onOutcome={(outcome, late) => {
-                  if (outcome.refused && CLOSES.includes(outcome.refused.code)) onClosed(outcome.refused.code, accountId, item);
+                  const code = outcome.refused?.code;
+                  if (code && CLOSES.includes(code)) setClosed((now) => [...now, code === "SAFETY_NOT_FOUND" ? keyOf(accountId, item) : accountId]);
                   setOutcomes((now) => ({ heard: now.heard + (late ? 1 : 0), count: now.count + 1, kept: [...now.kept, { ...outcome, count: now.count, accountId }] }));
                 }}
               />
-            ) : <Cases key={accountId} state={state} accountId={accountId} check={`${check} ${heard}`} onClosed={(code) => onClosed(code, accountId)} />}
+            ) : <Cases key={accountId} state={state} accountId={accountId} check={`${check} ${heard}`} onRead={(code) => onRead(code, accountId)} />}
           </div>
         );
       }}
@@ -95,9 +97,9 @@ function Unsaved({ news, moved, onClose }: { news: ReturnType<typeof newsOf<Kept
   );
 }
 
-function Cases({ state, accountId, check, onClosed }: { state: DeskState; accountId: string; /** Another value when the list may be out of date. */ check: string; onClosed: Parameters<typeof useClosed>[1] }) {
+function Cases({ state, accountId, check, onRead }: { state: DeskState; accountId: string; /** Another value when the list may be out of date. */ check: string; onRead: Parameters<typeof useClosed>[1] }) {
   const list = useSafetyPages({ view: "desk", state }, accountId, check);
-  useClosed(list, onClosed);
+  useClosed(list, onRead);
   const { title, empty, older } = VIEWS[state];
   const { moved, settledPress } = usePressGuard();
   // The page that comes back after a check of the account counts too.
