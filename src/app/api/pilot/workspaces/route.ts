@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
+import { readSetupStatus } from "@/adapters/pilot/setup/onboarding";
 import { workspaceContextSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { listPersonalContexts } from "@/lib/pilot/collection-scope";
 import { createClient } from "@/lib/supabase/server";
@@ -31,8 +32,16 @@ export async function GET(request: Request): Promise<Response> {
   if (new URL(request.url).searchParams.size > 0) return pilotJson("Scope selection is not part of this request.", 400);
   try {
     const client: ReceivingDb = await createClient();
-    const personal = await listPersonalContexts(client);
+    let personal = await listPersonalContexts(client);
     if (personal.kind === "response") return personal.response;
+    if (personal.kind === "member-without-actor") {
+      // Joining makes the actor, so a member who has not finished it has none, and can open nothing yet. Row security also
+      // hides one that was turned off, which keeps its refusal. One that is on was made since the first read: read again.
+      const { actor } = await readSetupStatus(client);
+      if (actor === "none") return Response.json({ accountId: personal.actorUserId, member: true, contexts: [] }, { headers: NO_STORE });
+      if (actor === "active") personal = await listPersonalContexts(client);
+      if (personal.kind !== "listed") return personal.response;
+    }
     const business = await resolvePilotScope(request, client);
     let businessContexts: z.infer<typeof businessContextSchema>[] = [];
     if (business.kind === "resolved") {
@@ -69,7 +78,7 @@ export async function GET(request: Request): Promise<Response> {
     ];
     const parsed = z.array(workspaceContextSchema).safeParse(contexts);
     if (!parsed.success) { noteFailure(parsed.error); return pilotJson("Workspaces are temporarily unavailable.", 503); }
-    return Response.json({ accountId: personal.actorUserId, contexts: parsed.data }, { headers: NO_STORE });
+    return Response.json({ accountId: personal.actorUserId, ...(personal.member ? { member: true } : {}), contexts: parsed.data }, { headers: NO_STORE });
   } catch (error) {
     noteFailure(error);
     return pilotJson("Workspaces are temporarily unavailable.", 503);
