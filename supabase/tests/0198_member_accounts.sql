@@ -70,6 +70,7 @@ reset role;
 -- Auth empties app_metadata when it soft-deletes an account, and an account can be restored.
 select is((select raw_app_meta_data->>'terroir_member' from auth.users where id=pg_temp.account(1)),'true','the account carries the app''s copy of the mark');
 update auth.users set raw_app_meta_data='{}',deleted_at=now() where id=pg_temp.account(1);
+select throws_ok($$select public.open_member_signup(pg_temp.account(1))$$,'23505','MEMBER_ACCOUNT_EXISTS','an account that was made is not announced again, also not while it is deleted');
 update auth.users set deleted_at=null where id=pg_temp.account(1);
 set local role authenticated;
 select pg_temp.as_user(1);

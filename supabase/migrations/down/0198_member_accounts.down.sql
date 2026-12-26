@@ -2,7 +2,8 @@
 -- announced: without the mark it would count as a restaurant account.
 -- Live work takes these locks in both orders: an accepted invite writes its membership and then reads the mark, a sign-up and
 -- an owner's command read the mark first. So only the first lock waits. When another is not free at once, the file stops
--- with 55P03 before it changes anything, and is run again.
+-- with 55P03 before it changes anything, and is run again. The two triggers go with the schema that holds their function:
+-- for a "drop trigger" Supabase also locks its own tables of sign-in and photos, and waits for each of them.
 lock table public.scope_grants in access exclusive mode;
 lock table public.memberships,member_internal.accounts in access exclusive mode nowait;
 do $$begin
@@ -41,8 +42,6 @@ begin
  if auth.uid() is null then raise exception using errcode='42501',message='SETUP_AUTH_REQUIRED';end if;
  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('pilot_setup:'||auth.uid()::text,175));
 end $$;
-drop trigger scope_grants_member_account_trg on public.scope_grants;
-drop trigger memberships_member_account_trg on public.memberships;
 drop function public.open_member_signup(uuid);
 drop schema member_internal cascade;
 notify pgrst,'reload schema';
