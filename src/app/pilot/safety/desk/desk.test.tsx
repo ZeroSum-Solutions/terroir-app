@@ -131,6 +131,33 @@ describe("a case", () => {
     expect(page.textContent).not.toMatch(/bo_test/);
   });
 
+  it("says that a photo is missing, and loads it again when asked", async () => {
+    server.safety.find(post)!.photoIds = [uuid(40), uuid(41)];
+    await run(server.safety, bo, report());
+    const page = await open(caseOf(post));
+    await act(async () => { page.querySelector("img")!.dispatchEvent(new Event("error")); });
+    expect(page.querySelector("details")!.textContent).toContain("Reported photo 1 of 2 can’t be shown right now.");
+    expect([...page.querySelectorAll("img")].map((image) => image.alt)).toEqual(["Reported photo 2 of 2"]);
+    await click(button("Try again"));
+    expect(page.querySelectorAll("img")).toHaveLength(2);
+  });
+
+  it("says when there are more versions than it shows", async () => {
+    const versions = async (from: number, to: number) => {
+      for (let n = from; n < to; n += 1) {
+        server.safety.join({ accountId: uuid(n), memberId: member(uuid(n)), handle: `h${n}`, displayName: `Person ${n}` });
+        server.safety.find(post)!.text = `Version ${n}`;
+        await run(server.safety, uuid(n), report());
+      }
+    };
+    await versions(10, 29);
+    expect((await open(caseOf(post))).textContent).not.toContain("Only the newest");
+    await versions(29, 32);
+    const page = await open(caseOf(post));
+    expect(page.querySelectorAll("blockquote")).toHaveLength(20);
+    expect(page.textContent).toContain("Only the newest 20 versions are shown here.");
+  });
+
   it("shows earlier decisions with their reasons, and a suspension that still runs", async () => {
     await run(server.safety, bo, report());
     await decide({ action: "warn", rule: "spam" });
@@ -151,7 +178,8 @@ describe("a case", () => {
     expect(alertText()).toBe(SAFETY_REFUSALS.SAFETY_NOT_FOUND.message);
   });
 
-  it("lets no press through just after the list comes back from a check of the account", async () => {
+  it("lets no press through just after the list comes back from a check of the account, or changes", async () => {
+    server.safety.put({ ...club, writer: member(ana), text: "Our club" });
     await run(server.safety, bo, report());
     const page = await open();
     /** Whether a tap gets as far as the link of the case. */
@@ -165,16 +193,20 @@ describe("a case", () => {
     };
     const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 500);
     expect(goes()).toBe(true);
-    // The account is known again and the list is still on its way.
-    const late = Promise.withResolvers<undefined>();
-    server.nextRead = [late.promise];
-    await comeBack();
-    expect(goes()).toBe(false);
-    clock.mockReturnValue(performance.now() + 500);
-    expect(goes()).toBe(true);
-    await act(async () => late.resolve(undefined));
-    await settle();
-    expect(goes()).toBe(false);
+    for (const changes of [false, true]) {
+      if (changes) await run(server.safety, bo, report(club));
+      // The account is known again and the list is still on its way.
+      const late = Promise.withResolvers<undefined>();
+      server.nextRead = [late.promise];
+      await comeBack();
+      expect(goes()).toBe(false);
+      clock.mockReturnValue(performance.now() + 500);
+      expect(goes()).toBe(true);
+      // A list that was read again and is the same has moved nothing.
+      await act(async () => late.resolve(undefined));
+      await settle();
+      expect(goes()).toBe(!changes);
+    }
     clock.mockRestore();
   });
 

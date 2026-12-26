@@ -1,18 +1,23 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
+import { PressButton } from "@/components/terroir-ui/press-button";
 import { REASONS, type ReportedItem, type SafetyRead } from "@/domains/pilot/safety/port";
 
+import { photoSource } from "../../media/photo";
 import { CARD } from "../../setup/setup-api";
 import { SafetyList } from "../safety-list";
 import { because, when } from "../safety-words";
+import styles from "../safety.module.css";
 import { Failed, Refused } from "../signed-in-only";
 import { useSafetyPages } from "../use-safety-pages";
 import { caseTitle, DESK, rulingWords, runningWords, STATE } from "./desk-words";
 
 type Case = SafetyRead<"case">;
+/** As many versions as the port sends. */
+const MOST_COPIES = 20;
 
 /** One case: what was reported, why, and what was decided so far. It never says who reported it. */
 export function CaseView({ item, accountId, check }: { item: ReportedItem; accountId: string; check: number }) {
@@ -48,7 +53,7 @@ export function CaseView({ item, accountId, check }: { item: ReportedItem; accou
         {(row) => (
           <>
             <p className="font-medium">{REASONS[row.reason]}</p>
-            {row.note === null ? null : <p className="mt-xs whitespace-pre-line wrap-anywhere">“{row.note}”</p>}
+            {row.note === null ? null : <p className={`${styles.written} mt-xs`}>“{row.note}”</p>}
             <p className="text-ink-soft">Reported {when(row.at)}. {row.open ? "Open" : "Closed"}</p>
           </>
         )}
@@ -67,23 +72,36 @@ function Copies({ copies }: Pick<Case, "copies">) {
         {copies.toReversed().map(({ at, text, photoIds }) => (
           <li key={at} className="mt-sm border-t border-rule pt-sm text-control">
             <p className="text-ink-soft">As it was when it was reported {when(at)}</p>
-            <blockquote className="mt-xs whitespace-pre-line wrap-anywhere">{text}</blockquote>
+            <blockquote className={`${styles.written} mt-xs`}>{text}</blockquote>
             {photoIds.length === 0 ? null : (
               // Closed at first, because a reported photo can be hard to look at.
               <details className="mt-sm">
                 <summary className="min-h-11 cursor-pointer py-sm font-semibold">{photoIds.length === 1 ? "Show the photo" : `Show ${photoIds.length} photos`}</summary>
-                {photoIds.map((id, index) => (
-                  // The bytes are private to this moderator, so they never go through an image service.
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img key={id} src={`/api/pilot/media?id=${id}`} alt={`${index + 1} of ${photoIds.length}, as reported`} loading="lazy" className="mt-sm h-auto max-w-full rounded-card" />
-                ))}
+                {photoIds.map((id, index) => <ReportedPhoto key={id} id={id} name={photoIds.length === 1 ? "The reported photo" : `Reported photo ${index + 1} of ${photoIds.length}`} />)}
               </details>
             )}
           </li>
         ))}
       </ul>
+      {copies.length < MOST_COPIES ? null : <p className="mt-sm border-t border-rule pt-sm text-control text-ink-soft">Only the newest {MOST_COPIES} versions are shown here.</p>}
     </section>
   );
+}
+
+/** What the photo shows stands in the words of its version. */
+function ReportedPhoto({ id, name }: { id: string; name: string }) {
+  const [lost, setLost] = useState(false);
+  if (lost) {
+    return (
+      <div className="mt-sm grid justify-items-start gap-sm rounded-card bg-surface-sunken p-md">
+        <p role="status">{name} can’t be shown right now.</p>
+        <PressButton onClick={() => setLost(false)}>Try again</PressButton>
+      </div>
+    );
+  }
+  // The bytes are private to this moderator, so they never go through an image service.
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={photoSource(id)} alt={name} loading="lazy" referrerPolicy="no-referrer" onError={() => setLost(true)} className="mt-sm h-auto max-w-full rounded-card" />;
 }
 
 function Decisions({ decisions }: Pick<Case, "decisions">) {
@@ -96,7 +114,7 @@ function Decisions({ decisions }: Pick<Case, "decisions">) {
           <li key={ruling.decisionId} className="mt-sm border-t border-rule pt-sm text-control">
             <p className="font-medium">{rulingWords(ruling)}</p>
             {ruling.rule === null ? null : <p>{because(ruling.rule)}</p>}
-            <p className="mt-xs whitespace-pre-line wrap-anywhere">“{ruling.note}”</p>
+            <p className={`${styles.written} mt-xs`}>“{ruling.note}”</p>
             <p className="text-ink-soft">{ruling.by ? <bdi>{ruling.by.displayName}</bdi> : "A moderator whose profile is closed"}, {when(ruling.at)}</p>
           </li>
         ))}
