@@ -54,7 +54,7 @@ export function MessageItem({ message, accountId, name, isSeen, onDeleted }: Mes
       </div>
       {open ? (
         <div ref={about} id={id} className={styles.about}>
-          {mine ? <Delete messageId={message.messageId} accountId={accountId} onDeleted={onDeleted} onClose={() => { setOpen(false); more.current?.focus(); }} />
+          {mine ? <Delete messageId={message.messageId} hasPhotos={photos.length > 0} accountId={accountId} onDeleted={onDeleted} onClose={() => { setOpen(false); more.current?.focus(); }} />
             : <ReportButton item={{ kind: "message", id: message.messageId }} accountId={accountId} />}
         </div>
       ) : null}
@@ -62,7 +62,7 @@ export function MessageItem({ message, accountId, name, isSeen, onDeleted }: Mes
   );
 }
 
-function Delete({ messageId, accountId, onDeleted, onClose }: { messageId: string; accountId: string; onDeleted: (messageId: string) => void; onClose: () => void }) {
+function Delete({ messageId, hasPhotos, accountId, onDeleted, onClose }: { messageId: string; hasPhotos: boolean; accountId: string; onDeleted: (messageId: string) => void; onClose: () => void }) {
   const { send, busy, problem } = useInboxCommand(accountId);
   const question = useRef<HTMLDivElement>(null);
   useEffect(() => { question.current?.focus(); }, []);
@@ -76,8 +76,8 @@ function Delete({ messageId, accountId, onDeleted, onClose }: { messageId: strin
   }
   return (
     <div ref={question} role="group" tabIndex={-1} aria-label="Delete this message?" className={`${styles.question} focus-ring`}>
-      <p>Delete this message? It goes for both of you, and its photos with it. They may have read it.</p>
-      {problem ? <SheetProblem>{problem}</SheetProblem> : null}
+      <p>Delete this message? It goes for both of you{hasPhotos ? ", and its photos with it" : ""}. They may have read it.</p>
+      {problem ? <SheetProblem>{problem.words}</SheetProblem> : null}
       <div className={styles.actions}>
         <PressButton tone="danger" busy={busy} onClick={() => void remove()}>{busy ? "Deleting…" : "Delete"}</PressButton>
         <PressButton disabled={busy} onClick={onClose}>Not now</PressButton>

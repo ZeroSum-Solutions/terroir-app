@@ -2,10 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { readInbox, type Refused } from "../inbox-api";
+import { readInbox, type Refused, type Sent } from "../inbox-api";
 import { useRecheckOnce } from "../use-inbox-list";
 import { usePoll, type Pace } from "../use-poll";
-import { withNewest, withOlder, type HeldChat } from "./held-chat";
+import { withNewest, withOlder, type ChatAnswer, type HeldChat } from "./held-chat";
 
 /** Somebody who is busy on the page sees a message within ten seconds, on a line that answers. After two minutes without a touch it can take half a minute. */
 const CHAT_PACE: Pace = { busyMs: 4_000, idleMs: 30_000 };
@@ -34,6 +34,10 @@ export function useChat(chatId: string, accountId: string, check: unknown, isHel
   const [problem, setProblem] = useState<OpenChat["problem"]>(null);
   const shown = useRef<HeldChat | null>(null);
   const reading = useRef<{ stop: AbortController; kind: Task } | null>(null);
+  /** The whole page is to be read again, and no answer to that was kept yet. Until then every read goes as far back as the page does. */
+  const owes = useRef(false);
+  /** Since the chat went, the server has said that the same person is signed in. */
+  const isSame = useRef(false);
   const recheck = useRecheckOnce();
   const holds = useRef(isHeld);
   useEffect(() => { holds.current = isHeld; });
@@ -48,14 +52,22 @@ export function useChat(chatId: string, accountId: string, check: unknown, isHel
       setTask(kind);
       setProblem(null);
     }
+    if (kind === "all") owes.current = true;
+    const isWhole = owes.current && kind !== "older";
     const before = shown.current;
-    let next: HeldChat | null = kind === "all" ? null : before;
+    let next: HeldChat | null = isWhole ? null : before;
     // As far back as the page went, by the time of its oldest message: some of them may be gone.
-    const from = kind === "all" ? before?.messages.at(0)?.at : undefined;
+    const from = isWhole ? before?.messages.at(0)?.at : undefined;
     try {
       do {
-        const cursor = kind === "older" || (kind === "all" && next !== null) ? next?.next ?? undefined : undefined;
-        const sent = await readInbox({ view: "chat", id: chatId, before: cursor }, accountId, stop.signal);
+        const cursor = kind === "older" || (isWhole && next !== null) ? next?.next ?? undefined : undefined;
+        let sent: Sent<ChatAnswer> = await readInbox({ view: "chat", id: chatId, before: cursor }, accountId, stop.signal);
+        if (!sent.ok && sent.code === "INBOX_NOT_FOUND" && before !== null && !isSame.current) {
+          // That is also what somebody else hears who has signed in since. The counts name whose they are.
+          const who = await readInbox({ view: "counts" }, accountId, stop.signal);
+          isSame.current = who.ok;
+          if (!who.ok) sent = who;
+        }
         if (stop.signal.aborted) return null;
         recheck(sent.ok ? null : sent.code);
         if (!sent.ok) {
@@ -63,22 +75,26 @@ export function useChat(chatId: string, accountId: string, check: unknown, isHel
           const isGone = sent.code === "INBOX_NOT_FOUND" && before !== null;
           if (isGone) setGone(true);
           else if (sent.code !== "unknown") { shown.current = null; setHeld(null); }
-          setProblem(isGone ? null : { ...sent, task: kind });
+          // What the person asked for and didn't get stays said while nothing else is known.
+          const isQuiet = (kind === "quiet" || kind === "newest") && sent.code === "unknown";
+          const failed = { ...sent, task: kind };
+          setProblem((said) => (isGone ? null : isQuiet && said?.task === "older" ? said : failed));
           setTask(null);
           return null;
         }
         next = cursor === undefined || next === null ? withNewest(next, sent.value) : withOlder(next, sent.value);
-      } while (kind === "all" && from !== undefined && next.next !== null && (next.messages.at(0)?.at ?? "") > from);
+      } while (isWhole && from !== undefined && next.next !== null && (next.messages.at(0)?.at ?? "") > from);
     } catch {
       // Stopped by a newer read, or because the page went.
       return null;
     }
     reading.current = null;
     setTask(null);
-    // What the person asked for and didn't get stays said until they ask again.
     setProblem((said) => (kind !== "all" && said?.task === "older" ? said : null));
     // The next read has all of this.
     if (kind !== "older" && holds.current()) return null;
+    if (isWhole) owes.current = false;
+    isSame.current = false;
     setGone(false);
     return next;
   }, [chatId, accountId, recheck]);

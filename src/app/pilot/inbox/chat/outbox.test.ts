@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { answered, asked, behind, carryWords, doubt, keepOutbox, moveOutbox, openOutbox, setOff, toChange, unsentPlaces, type Outgoing } from "./outbox";
+import { answered, asked, behind, carryWords, doubt, keepOutbox, moveOutbox, openOutbox, outcomeOf, setOff, toChange, unsentPlaces, withOutcome, type Answered, type Outgoing } from "./outbox";
 
 const me = crypto.randomUUID();
 const chatId = crypto.randomUUID();
@@ -9,6 +9,11 @@ const REFUSED = { code: "INBOX_CLOSED", words: "Not now." };
 const photo = { mediaId: crypto.randomUUID(), description: null };
 const message = (text: string | null, more: Partial<Outgoing> = {}, photos: Outgoing["command"]["photos"] = []): Outgoing =>
   ({ operationKey: crypto.randomUUID(), command: { kind: "send", to: { kind: "chat", chatId }, text, wine: null, photos }, tried: false, refused: null, sentAs: null, ...more });
+/** The answer that one of them has arrived. */
+const ok = ({ operationKey }: Outgoing): Answered => {
+  const sent = { ok: true, value: { version: 1, operationKey, replayed: false, kind: "send", chatId, messageId: crypto.randomUUID(), at: "2026-07-01T00:00:00.000Z", state: "open" } } as const;
+  return { operationKey, sent, outcome: outcomeOf(sent, false) };
+};
 const texts = (entries: readonly Outgoing[]) => entries.map(({ command }) => command.text);
 
 afterEach(() => sessionStorage.clear());
@@ -56,19 +61,49 @@ describe("what waits in the tab", () => {
     setOff(one.operationKey);
     keepOutbox(me, chat, { draft: "", entries: [one, two] });
     keepOutbox(me, person, { draft: "only a draft", entries: [] });
-    // Its answer is on its way.
+    // Its answer is on its way. The one behind it never went off.
+    expect(unsentPlaces(me)).toEqual([{ place: chat, how: "untried", words: "Two" }]);
+    keepOutbox(me, chat, { draft: "", entries: [message("Older", { tried: true }), two] });
+    expect(unsentPlaces(me)).toEqual([{ place: chat, how: "untried", words: "Older" }]);
+    keepOutbox(me, chat, { draft: "", entries: [one] });
     expect(unsentPlaces(me)).toEqual([]);
     keepOutbox(me, chat, { draft: "typed since", entries: [one, two] });
-    answered(me, chat, one.operationKey, true);
+    answered(me, ok(one));
     expect(openOutbox(me, chat)).toEqual({ draft: "typed since", entries: [two] });
-    expect(unsentPlaces(me)).toEqual([{ place: chat, asks: false }]);
+    expect(unsentPlaces(me)).toEqual([{ place: chat, how: "untried", words: "Two" }]);
     keepOutbox(me, chat, { draft: "", entries: [{ ...two, refused: REFUSED }] });
-    expect(unsentPlaces(me)).toEqual([{ place: chat, asks: true }]);
+    expect(unsentPlaces(me)).toEqual([{ place: chat, how: "asks", words: "Two" }]);
     // A first message is never sent by itself after its page was left.
     keepOutbox(me, chat, { draft: "", entries: [] });
     keepOutbox(me, person, { draft: "", entries: [two] });
-    expect(unsentPlaces(me)).toEqual([{ place: person, asks: true }]);
+    expect(unsentPlaces(me)).toEqual([{ place: person, how: "asks", words: "Two" }]);
     expect(unsentPlaces(crypto.randomUUID())).toEqual([]);
+  });
+
+  it.each([
+    ["no clear answer", "unknown", false, null],
+    ["a sign-in that ended", "SETUP_AUTH_REQUIRED", false, null],
+    ["a refusal", "INBOX_CLOSED", true, "INBOX_CLOSED"],
+    ["a word that isn't ours, to the first try", "refused", false, "refused"],
+    ["a word that isn't ours, after a try without an answer", "refused", true, "doubt"],
+    ["a closed profile, to the first try", "PEOPLE_NOT_JOINED", false, "PEOPLE_NOT_JOINED"],
+    ["a closed profile, after a try without an answer", "PEOPLE_NOT_JOINED", true, "doubt"],
+  ] as const)("knows what an answer proves: %s", (_what, code, wasTried, why) => {
+    const outcome = outcomeOf({ ok: false, code, words: "Words" }, wasTried);
+    expect(outcome?.refused?.code ?? null).toBe(why);
+    // What was refused for good never arrived, so it can be changed and sent anew.
+    if (outcome) expect(outcome.tried).toBe(why === "doubt");
+  });
+
+  it("keeps a refusal that came after the page was left, wherever the message waits by then, and none once it has arrived", () => {
+    const one = message("One", { tried: true });
+    const sent = { ok: false, code: "INBOX_CLOSED", words: "Not now." } as const;
+    const refused = { operationKey: one.operationKey, sent, outcome: outcomeOf(sent, false) };
+    keepOutbox(me, person, { draft: "a draft", entries: [one] });
+    answered(me, refused);
+    expect(openOutbox(me, person)).toEqual({ draft: "a draft", entries: [{ ...one, tried: false, refused: REFUSED }] });
+    const box = { draft: "", entries: [{ ...one, sentAs: crypto.randomUUID() }] };
+    expect(withOutcome(box, one.operationKey, refused.outcome!)).toEqual(box);
   });
 
   it("keeps none that has arrived, whatever else is there", () => {

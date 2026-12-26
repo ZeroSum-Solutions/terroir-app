@@ -12,12 +12,16 @@ import { nameOf } from "../inbox-words";
 import { useInboxCommand } from "../use-inbox-command";
 import styles from "./chat.module.css";
 
-export type AboutChatProps = { chat: Chat; accountId: string; /** The server doesn't show it any more. */ gone: boolean; /** Something that the reader wrote here waits to be sent. */ unsent: boolean; /** The reader is done with it. */ onLeft: () => void };
+export type AboutChatProps = {
+  chat: Chat; accountId: string; /** The server doesn't show it any more. */ gone: boolean; /** Something that the reader wrote here waits to be sent. */ unsent: boolean;
+  /** The reader deleted their first message before an answer. */ isTakenBack: boolean;
+  /** Keeps what waits here from going out. */ rest: () => Promise<void>; /** The reader is done with it. */ onLeft: () => void;
+};
 
 /** Who the chat is with, and the ways out of it. */
-export function AboutChat({ chat: { chatId, other, state }, accountId, gone, unsent, onLeft }: AboutChatProps) {
+export function AboutChat({ chat: { chatId, other, state }, accountId, gone, unsent, isTakenBack, rest, onLeft }: AboutChatProps) {
   const [asked, setAsked] = useState(false);
-  const { send, busy, problem, forget } = useInboxCommand(accountId);
+  const { post, run, busy, problem, forget } = useInboxCommand(accountId);
   const question = useRef<HTMLDivElement>(null);
   const way = useRef<HTMLButtonElement>(null);
   const wasAsked = useRef(asked);
@@ -29,22 +33,26 @@ export function AboutChat({ chat: { chatId, other, state }, accountId, gone, uns
   const name = nameOf(other);
 
   async function leave() {
-    const sent = await send({ kind: "leave", chatId });
+    // The question says that what waits goes with the chat, so none of it may overtake this.
+    const sent = await run(async () => {
+      await rest();
+      return post({ kind: "leave", chatId });
+    });
     if (sent?.ok) onLeft();
   }
 
   return (
     <section aria-label="About this chat" className={styles.head}>
-      <h2 className={styles.name}>
+      <h2 data-heading tabIndex={-1} className={`${styles.name} focus-ring`}>
         {other.state === "member"
           ? <Link href={`/pilot/people?id=${other.memberId}`} prefetch={false} className={`${styles.person} focus-ring`}><bdi>{name}</bdi> <span className={styles.handle}>@{other.handle}</span></Link> : name}
       </h2>
       {asked ? (
         <div ref={question} role="group" tabIndex={-1} aria-label="Leave this chat?" className={`${styles.question} focus-ring`}>
-          <p>{state === "waiting"
+          <p>{isTakenBack ? "It leaves your inbox. We don’t tell them. You can write to them again later." : state === "waiting"
             ? "Your message goes from their inbox too. We don’t tell them. You can write to them again later."
             : `It leaves your inbox and you can’t read it again.${state === "open" ? " They can see that the chat has ended." : ""} If a message here should be reported, report it first.`}{unsent ? " What you wrote here and didn’t send goes with it." : ""}</p>
-          {problem ? <SheetProblem>{problem}</SheetProblem> : null}
+          {problem ? <SheetProblem>{problem.words}</SheetProblem> : null}
           <div className={styles.actions}>
             <PressButton tone="danger" busy={busy} onClick={() => void leave()}>{busy ? "Leaving…" : "Leave chat"}</PressButton>
             <PressButton disabled={busy} onClick={() => { setAsked(false); forget(); }}>Not now</PressButton>

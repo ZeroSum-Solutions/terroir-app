@@ -1,5 +1,7 @@
 import Link from "next/link";
 
+import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
+
 import { CARD, PRIMARY_LINK } from "../setup/setup-api";
 import type { Refused } from "./inbox-api";
 
@@ -11,6 +13,11 @@ const STOPS: Partial<Record<Refused["code"], { href: string; label: string } | n
   not_ready: null,
 };
 export const stops = (refused: Pick<Refused, "code"> | null): boolean => refused !== null && Object.hasOwn(STOPS, refused.code);
+
+/** The way out of a refusal on a page that may still be read, for beside its words. */
+export function WayOn({ code }: { code: string }) {
+  return code === "PEOPLE_CONSENT_NEEDED" ? <Link href="/pilot/people/me" className={`${SECONDARY_LINK} justify-self-start`}>See the member terms</Link> : null;
+}
 
 /** Why this person can't use the inbox now. */
 export function Stopped({ refused }: { refused: Refused }) {

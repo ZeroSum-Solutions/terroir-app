@@ -1,8 +1,9 @@
 import { z } from "zod";
 
-import { inboxCommandSchema, type InboxCommand } from "@/domains/pilot/inbox/port";
+import { inboxCommandSchema, isInboxRefusal, provesNothingDone, type InboxCommand } from "@/domains/pilot/inbox/port";
 
 import { readDraft, saveDraft } from "../../setup/setup-api";
+import type { ResultOf, Sent } from "../inbox-api";
 
 export type SendCommand = Extract<InboxCommand, { kind: "send" }>;
 /** Why a message waits for the person: a refusal of the port, `doubt` when it may have arrived all the same, or `untried`. */
@@ -13,7 +14,7 @@ export type Why = { code: string; words: string };
  */
 export type Outgoing = {
   operationKey: string; command: SendCommand;
-  /** It went off at least once. */ tried: boolean;
+  /** It went off, and may have arrived. */ tried: boolean;
   /** While this stands it is sent no more by itself: the person decides. */ refused: Why | null;
   /** The id it has now, until the page shows it. */ sentAs: string | null;
 };
@@ -93,25 +94,49 @@ export function toChange({ draft, entries }: Outbox, entry: Outgoing): Outbox {
   return { draft: together(...out.map(({ command }) => command.text), draft), entries: entries.filter((one) => !out.includes(one)) };
 }
 
+/**
+ * What an answer means for a message: it arrived, or it waits for the person and why. Null when it may still have arrived and can
+ * go again by itself. `wasTried` is whether it had gone off before without a clear answer: then a word from something in front of
+ * the server proves nothing, and neither does a closed profile, because the keys go with it.
+ */
+export function outcomeOf(sent: Sent<ResultOf<SendCommand>>, wasTried: boolean): Pick<Outgoing, "tried" | "refused" | "sentAs"> | null {
+  if (sent.ok) return { tried: true, refused: null, sentAs: sent.value.messageId };
+  const { code, words } = sent;
+  if (code === "unknown") return null;
+  const isWord = !isInboxRefusal(code) || code === "PEOPLE_NOT_JOINED";
+  if (!isWord && !provesNothingDone(code)) return null;
+  if (isWord && wasTried) return { tried: true, sentAs: null, refused: code === "PEOPLE_NOT_JOINED" ? doubt("Your profile was closed before we got an answer, so this may have arrived already.") : doubt() };
+  return { tried: false, sentAs: null, refused: { code, words } };
+}
+
 /** Whose answer is awaited now, on a page that may have been left since. */
 const underway = new Set<string>();
-const listeners = new Set<() => void>();
-export function onUnsentChange(listener: () => void): () => void {
+export type Answered = { operationKey: string; sent: Sent<ResultOf<SendCommand>>; /** Null when it isn't settled. */ outcome: ReturnType<typeof outcomeOf> };
+const listeners = new Set<(answered: Answered) => void>();
+/** Told of every answer, also to a message whose page was left. */
+export function onUnsentChange(listener: (answered: Answered) => void): () => void {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
 export const setOff = (operationKey: string): void => void underway.add(operationKey);
-/** The answer is in. One that arrived after its page was left goes from here, and nothing else does: there may be a newer draft. */
-export function answered(accountId: string, place: Place, operationKey: string, forget: boolean): void {
+/** The answer is in. What it means is kept with the message, wherever that waits now, and nothing else there changes: there may be a newer draft. */
+export function answered(accountId: string, answer: Answered): void {
+  const { operationKey, outcome } = answer;
   underway.delete(operationKey);
-  if (forget) {
-    const { draft, entries } = openOutbox(accountId, place);
-    keepOutbox(accountId, place, { draft, entries: entries.filter((entry) => entry.operationKey !== operationKey) });
-  }
-  for (const listener of listeners) listener();
+  const at = Object.entries(readAll(accountId)).find(([, { entries }]) => entries.some((entry) => entry.operationKey === operationKey));
+  if (at && outcome) keepOutbox(accountId, at[0] as Place, withOutcome(at[1], operationKey, outcome));
+  for (const listener of listeners) listener(answer);
 }
+/** Once it has arrived, nothing changes that: the answer to an earlier try can come later. */
+export const withOutcome = ({ draft, entries }: Outbox, operationKey: string, outcome: Partial<Outgoing>): Outbox =>
+  ({ draft, entries: entries.map((entry) => (entry.operationKey === operationKey && entry.sentAs === null ? { ...entry, ...outcome } : entry)) });
 
-/** Where a message of this account is not settled, and whether it waits for the person there. One that has just been sent is no news yet. */
-export const unsentPlaces = (accountId: string): { place: string; asks: boolean }[] => Object.entries(readAll(accountId))
-  .filter(([, { entries }]) => entries.length > 0 && !underway.has(entries[0].operationKey))
-  .map(([place, { entries }]) => ({ place, asks: place.startsWith("with=") || entries[0].refused !== null }));
+/** A place with something that is not settled: it waits for the person there, was never sent, or may have arrived. */
+export type Unsettled = { place: string; how: "asks" | "untried" | "doubt"; /** How the first one begins. */ words: string | null };
+/** Where messages of this account are not settled. One that has just been sent is no news yet. What waits behind it is. */
+export const unsentPlaces = (accountId: string): Unsettled[] => Object.entries(readAll(accountId)).flatMap(([place, { entries }]) => {
+  const waiting = entries.filter(({ operationKey }) => !underway.has(operationKey));
+  if (waiting.length === 0) return [];
+  const how = place.startsWith("with=") || entries[0].refused !== null ? "asks" : waiting.some(({ tried }) => !tried) ? "untried" : "doubt";
+  return [{ place, how, words: waiting[0].command.text }];
+});

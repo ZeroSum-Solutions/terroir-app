@@ -74,7 +74,8 @@ export function useInboxList(view: ListView, accountId: string, check: unknown, 
         if (!sent.ok) {
           reading.current = null;
           if (sent.code !== "unknown") keep(null);
-          setProblem({ ...sent, task: kind });
+          // What the person asked for and didn't get stays said while nothing else is known.
+          setProblem((said) => (kind === "quiet" && sent.code === "unknown" && said?.task === "older" ? said : { ...sent, task: kind }));
           setTask(null);
           return null;
         }

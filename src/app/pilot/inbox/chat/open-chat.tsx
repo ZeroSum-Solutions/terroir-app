@@ -2,16 +2,15 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import { chatIdSchema, type Chat } from "@/domains/pilot/inbox/port";
 import { memberIdSchema } from "@/domains/pilot/people/port";
 
-import { focusIsFree } from "../../safety/free-focus";
 import { useSettledPress } from "../../safety/settled-press";
 import { SignedInOnly } from "../../safety/signed-in-only";
-import { readInbox, sendInbox } from "../inbox-api";
+import { readInbox } from "../inbox-api";
 import inbox from "../inbox.module.css";
 import { nameOf, writeHref } from "../inbox-words";
 import { RequestAnswer } from "../request-answer";
@@ -23,9 +22,11 @@ import { Composer } from "./composer";
 import type { HeldChat } from "./held-chat";
 import { MessageList } from "./message-list";
 import { isUnsent } from "./outbox";
-import { OutgoingList } from "./outgoing-list";
+import { KeptHere, OutgoingList } from "./outgoing-list";
 import { useChat } from "./use-chat";
+import { useGoingOn } from "./use-going-on";
 import { useKeptFromLoss, useOutbox, type UseOutbox } from "./use-outbox";
+import { useSeen } from "./use-seen";
 import { WithPerson } from "./with-person";
 
 const LIST = "/pilot/inbox";
@@ -41,94 +42,80 @@ export function ChatScreen() {
   const asked = useSearchParams();
   const id = chatIdSchema.safeParse(asked.get("id")).data;
   const memberId = memberIdSchema.safeParse(asked.get("with")).data;
+  /** The chat that a first message has just made. */
+  const [made, setMade] = useState<string | null>(null);
   if (id === undefined && memberId === undefined) return <NoChat />;
+  const isMade = id !== undefined && id === made;
   return (
-    <SignedInOnly why="Sign in to read and answer your messages.">
-      {(accountId, check) => (id !== undefined ? <Open key={`${accountId} ${id}`} chatId={id} accountId={accountId} check={check} />
-        : <WithPerson key={`${accountId} ${memberId}`} memberId={memberId!} accountId={accountId} check={check} />)}
-    </SignedInOnly>
+    <>
+      {/* The page of the first message goes as soon as it has arrived, and this stays. */}
+      <p role="status" className="sr-only">{isMade ? "Your message was sent" : ""}</p>
+      <SignedInOnly why="Sign in to read and answer your messages.">
+        {(accountId, check) => (id !== undefined ? <Open key={`${accountId} ${id}`} chatId={id} accountId={accountId} check={check} isMade={isMade} />
+          : <WithPerson key={`${accountId} ${memberId}`} memberId={memberId!} accountId={accountId} check={check} onMade={setMade} />)}
+      </SignedInOnly>
+    </>
   );
 }
 
 function NoChat() {
   return (
     <div className="grid justify-items-start gap-md">
-      <p className="text-control">We can’t find that chat. You may have left it, or it isn’t there any more.</p>
+      <p data-heading tabIndex={-1} className="text-control focus-ring">We can’t find that chat. You may have left it, or it isn’t there any more.</p>
       <Link href={LIST} className={SECONDARY_LINK}>Open your inbox</Link>
     </div>
   );
 }
 
-/** Tells the server how far the reader has seen, once the newest message is on the screen of a tab that is shown. */
-function useSeen(held: HeldChat | null, accountId: string, isAtEnd: boolean) {
-  const told = useRef<string | null>(null);
-  const [chatId, unread, newest] = [held?.chat.chatId, held?.chat.unread ?? 0, held?.messages.at(-1)?.messageId];
-  useEffect(() => {
-    if (!isAtEnd || document.hidden || unread === 0 || !chatId || !newest || told.current === newest) return;
-    told.current = newest;
-    const command = { kind: "seen", chatId, messageId: newest } as const;
-    void sendInbox({ version: 1, accountId, operationKey: crypto.randomUUID(), command }).then((sent) => {
-      // Told again with the next read.
-      if (!sent.ok) told.current = null;
-    });
-  }, [held, accountId, isAtEnd, chatId, unread, newest]);
-}
-
 type AskAgain = "yes" | "no" | "unreachable";
+const ASK_AGAIN_MS = 5_000;
 /**
  * Whether the reader may write another first message to this person, once their chat shows none any more. Only the server knows if
- * they took it back or a moderator hid it, and if that person can be written to at all. No until it has answered.
+ * they took it back or a moderator hid it, and if that person can be written to at all. No until it has answered, so it is asked
+ * until it does.
  */
 function useAskAgain(memberId: string | null, accountId: string, check: unknown): AskAgain {
   const [may, setMay] = useState<AskAgain>("no");
+  const [round, setRound] = useState(0);
   useEffect(() => {
     if (memberId === null) return;
     const stop = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     void readInbox({ view: "with", id: memberId }, accountId, stop.signal).then((sent) => {
-      if (!stop.signal.aborted) setMay(sent.ok ? (sent.value.message === "as_request" ? "yes" : "no") : sent.code === "INBOX_NOT_FOUND" ? "unreachable" : "no");
+      if (stop.signal.aborted) return;
+      setMay(sent.ok ? (sent.value.message === "as_request" ? "yes" : "no") : sent.code === "INBOX_NOT_FOUND" ? "unreachable" : "no");
+      if (!sent.ok && sent.code === "unknown") timer = setTimeout(() => setRound((count) => count + 1), ASK_AGAIN_MS);
     }, () => undefined);
-    return () => stop.abort();
-  }, [memberId, accountId, check]);
+    return () => {
+      stop.abort();
+      clearTimeout(timer);
+    };
+  }, [memberId, accountId, check, round]);
   useEffect(() => () => setMay("no"), [memberId]);
   return may;
 }
 
 /**
- * Where the chat shows that a message in doubt has arrived, its key settles that: it can't arrive a second time. Only once, as the
- * page opens. After that it may be the person who has stopped it.
+ * A first message in doubt has arrived where its chat shows the same words: the chat began with it. In a chat that was there
+ * already the same words prove nothing, because many answers are a yes or a thank you. There the person is asked.
  */
-function useSettledOnOpening(held: HeldChat | null, { entries, sendAgain }: UseOutbox) {
-  const isOpened = useRef(false);
+function useSettledFirst(held: HeldChat | null, { entries, takeOut }: UseOutbox) {
   useEffect(() => {
-    if (held === null || isOpened.current) return;
-    isOpened.current = true;
+    if (held === null) return;
     const isThere = (words: string | null) => words !== null && held.messages.some((one) => one.mine && one.state === "shown" && one.text === words);
-    const arrived = entries.find(({ refused, command }) => refused?.code === "doubt" && isThere(command.text));
-    if (arrived) queueMicrotask(() => sendAgain(arrived.operationKey));
-  }, [held, entries, sendAgain]);
+    const arrived = entries.find(({ refused, command }) => refused?.code === "doubt" && command.to.kind === "member" && isThere(command.text));
+    if (arrived) queueMicrotask(() => takeOut(arrived.operationKey));
+  }, [held, entries, takeOut]);
 }
 
-/** Reads the chat again because the reader asked for something, and takes them on from there: the button that they pressed may be gone. */
-function useGoingOn(page: RefObject<HTMLElement | null>, again: () => Promise<void>) {
-  const [came, setCame] = useState<{ to: "field" | "newest" } | null>(null);
-  const retry = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (came === null || !focusIsFree(null)) return;
-    const place = came.to === "field" ? page.current?.querySelector("textarea") : [...page.current?.querySelectorAll<HTMLElement>("[data-message]") ?? []].at(-1);
-    (retry.current ?? place)?.focus({ preventScroll: true });
-  }, [came, page]);
-  return { retry, readFor: (to: "field" | "newest") => void again().then(() => setCame({ to })) };
-}
-
-function Open({ chatId, accountId, check }: { chatId: string; accountId: string; check: unknown }) {
+function Open({ chatId, accountId, check, isMade }: { chatId: string; accountId: string; check: unknown; /** The reader comes here from its first message. */ isMade: boolean }) {
   const page = useRef<HTMLDivElement>(null);
   const { held, gone, task, problem, again, older, newest, removed } = useChat(chatId, accountId, check, () => page.current?.querySelector("dialog[open]") != null);
   const isMissing = gone || (held === null && problem?.code === "INBOX_NOT_FOUND");
   const outbox = useOutbox(accountId, `id=${chatId}`, () => void newest(), isMissing ? "missing" : held ? "there" : "unread");
   const unsent = isUnsent(outbox);
-  // While the page can say what waits here, and offers to throw it away.
-  useKeptFromLoss(unsent && (isMissing || held !== null));
-  const [isAtEnd, setIsAtEnd] = useState(false);
+  // While the page can say that something waits here.
+  useKeptFromLoss(unsent && (held !== null || problem !== null));
   const router = useRouter();
   const whileHere = useWhileHere();
   /** The reader wants no more of this chat or this person, and what they wrote here goes too. */
@@ -138,23 +125,30 @@ function Open({ chatId, accountId, check }: { chatId: string; accountId: string;
   };
   // A chat that is read again by itself can put another button under the finger. The place to write keeps its own place, and a
   // press on Send must not be lost.
-  const settledPress = useSettledPress(`${held?.chat.state} ${held?.messages.at(-1)?.messageId} ${gone} ${problem?.words}`);
-  useSeen(gone ? null : held, accountId, isAtEnd);
   const { shown, entries } = outbox;
-  useEffect(() => { shown(held?.messages.map(({ messageId }) => messageId) ?? []); }, [shown, held, entries]);
-
-  useSettledOnOpening(gone ? null : held, outbox);
-  const { retry, readFor } = useGoingOn(page, again);
+  const settledPress = useSettledPress(`${held?.chat.state} ${held?.messages.at(-1)?.messageId} ${gone} ${problem?.words} ${entries.map(({ operationKey, refused }) => `${operationKey} ${refused?.code}`)}`);
+  const onEnd = useSeen(gone ? null : held, accountId);
+  const { retry, goOn } = useGoingOn(page);
+  const readFor = (to: "field" | "newest") => void again().then(() => goOn(to));
+  useEffect(() => {
+    const wasOnOne = document.activeElement?.closest("[data-outgoing]") != null;
+    if (shown(held?.messages.map(({ messageId }) => messageId) ?? []) && wasOnOne) goOn("newest");
+  }, [shown, held, entries, goOn]);
+  const isRead = held !== null;
+  useEffect(() => { if (isMade && isRead) goOn("newest"); }, [isMade, isRead, goOn]);
+  useSettledFirst(gone ? null : held, outbox);
+  const outgoing = { ...outbox, takeOut: (key: string) => { outbox.takeOut(key); goOn("newest"); }, change: (key: string) => { outbox.change(key); goOn("field"); } };
 
   // Whoever takes back their first message before an answer may write another one.
   const showsNone = held?.chat.state === "waiting" && held.next === null && held.messages.every((message) => !message.mine || message.state === "removed");
   const askAgain = useAskAgain(showsNone && held.chat.other.state !== "former" ? held.chat.other.memberId : null, accountId, check);
 
   if (problem && stops(problem)) return <Stopped refused={problem} />;
-  if (isMissing && held === null) return <div className={styles.chat}><OutgoingList {...outbox} canSend={false} canWrite={false} /><NoChat /></div>;
+  if (isMissing && held === null) return <div ref={page} className={styles.chat} onClickCapture={settledPress}><OutgoingList {...outgoing} canSend={false} canWrite={false} /><NoChat /></div>;
   const failed = problem && (held === null || problem.task !== "older") ? (
     <div className="grid justify-items-start gap-sm">
       <p role="alert" className={`${inbox.problem} text-control`}>{problem.words}{held ? " What you see here may be old." : ""}</p>
+      {held === null && unsent ? <KeptHere /> : null}
       <PressButton ref={retry} onClick={() => readFor("newest")}>Try again</PressButton>
     </div>
   ) : null;
@@ -166,23 +160,26 @@ function Open({ chatId, accountId, check }: { chatId: string; accountId: string;
   const mode = !canWrite ? null : chat.state === "open" ? "at_once" : entries.length > 0 ? null : "as_request";
   const canCarry = chat.state === "closed" && !gone && chat.other.state === "member";
   const stands = gone ? "This chat isn’t there any more. What you see stays until you close the page, so you can still report a message."
-    : showsNone && askAgain === "unreachable" ? "You can’t write to them now." : STANDS[chat.state];
+    : showsNone && askAgain === "unreachable" ? "You can’t write to them now."
+      : chat.state === "closed" && held.messages.length === 0 ? "You can’t write in this chat now." : STANDS[chat.state];
   const foot = (
     <>
       {failed}
       {stands && mode === null ? <p role="status" className="text-control text-ink-soft">{stands}</p> : null}
       {canCarry && chat.other.state === "member" ? <WriteAgain memberId={chat.other.memberId} carryTo={outbox.carryTo} /> : null}
       {chat.state === "request" && !gone
-        ? <div className={styles.answer}><RequestAnswer chatId={chatId} accountId={accountId} name={name} unsent={unsent} onYes={() => readFor("field")} onNo={() => leaveTo(`${LIST}?view=requests`)} onMissing={() => void again()} /></div> : null}
+        ? <div className={styles.answer}><RequestAnswer chatId={chatId} accountId={accountId} name={name} unsent={unsent} rest={outbox.rest}
+            onYes={() => readFor("field")} onNo={() => leaveTo(`${LIST}?view=requests`)} onMissing={() => readFor("newest")} /></div> : null}
     </>
   );
   return (
     <div ref={page} className={styles.chat} onClickCapture={(event) => { if (!(event.target as Element).closest("form")) settledPress(event); }}>
-      <AboutChat chat={chat} accountId={accountId} gone={gone} unsent={unsent} onLeft={() => leaveTo(LIST)} />
+      {mode ? <button type="button" className="shell-skip focus-ring" onClick={() => page.current?.querySelector("textarea")?.focus()}>Go to the place to write</button> : null}
+      <AboutChat chat={chat} accountId={accountId} gone={gone} unsent={unsent} isTakenBack={showsNone} rest={outbox.rest} onLeft={() => leaveTo(LIST)} />
       <MessageList held={held} accountId={accountId} name={name} gone={gone} isReadingOlder={task === "older"} older={older} olderProblem={problem?.task === "older" ? problem.words : null}
-        onDeleted={(messageId) => { removed(messageId); void again(); }} onEnd={setIsAtEnd} onTheirWay={entries.length}
+        onDeleted={(messageId) => { removed(messageId); void again(); }} onEnd={onEnd} onTheirWay={entries.length}
         foot={foot} dock={mode ? <Composer mode={mode} name={name} accountId={accountId} to={{ kind: "chat", chatId }} draft={outbox.draft} write={outbox.write} post={outbox.post} /> : null}>
-        <OutgoingList {...outbox} canSend={canWrite || (chat.state === "request" && !gone)} canWrite={canWrite} takesPhotos={mode === "at_once"} canCarry={canCarry} />
+        <OutgoingList {...outgoing} canSend={canWrite || (chat.state === "request" && !gone)} canWrite={canWrite} takesPhotos={mode === "at_once"} canCarry={canCarry} />
       </MessageList>
     </div>
   );

@@ -27,10 +27,16 @@ export function Composer({ mode, name, accountId, to, draft, write, post }: Comp
   const [problem, setProblem] = useState<string | null>(null);
   const form = useRef<HTMLFormElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLDivElement>(null);
   const id = useId();
   const withPhotos = open && mode === "at_once";
   // With the photos it stands at the end of the chat, which may be far below.
-  useLayoutEffect(() => { if (withPhotos) form.current?.scrollIntoView({ block: "end" }); }, [withPhotos]);
+  useLayoutEffect(() => {
+    if (!withPhotos) return;
+    form.current?.scrollIntoView({ block: "end" });
+    // It opens above the button that was pressed.
+    picker.current?.focus({ preventScroll: true });
+  }, [withPhotos]);
 
   function submit(event?: FormEvent) {
     event?.preventDefault();
@@ -54,17 +60,21 @@ export function Composer({ mode, name, accountId, to, draft, write, post }: Comp
   return (
     <form ref={form} noValidate aria-label={`Write to ${name}`} className={styles.composer} data-tall={withPhotos || undefined} onSubmit={submit}>
       {mode === "as_request" ? <p className="text-control text-ink-soft">This goes as a request: one message, without photos. You can write more once they say yes.</p> : null}
-      {withPhotos ? <PhotoPicker key={round} accountId={accountId} opened={[]} most={MESSAGE_PHOTOS_MAX} onChange={(next) => { setPhotos(next?.photos ?? null); setProblem(null); }} /> : null}
+      {withPhotos ? (
+        <div ref={picker} role="group" tabIndex={-1} aria-label="Photos for this message" className="focus-ring">
+          <PhotoPicker key={round} accountId={accountId} opened={[]} most={MESSAGE_PHOTOS_MAX} onChange={(next) => { setPhotos(next?.photos ?? null); setProblem(null); }} />
+        </div>
+      ) : null}
       <label className={styles.field}>
         <span className="sr-only">Your message to {name}</span>
-        <textarea ref={field} value={draft} rows={1} placeholder="Write a message" className="focus-ring" onKeyDown={keys}
+        <textarea ref={field} dir="auto" value={draft} rows={1} placeholder="Write a message" className="focus-ring" onKeyDown={keys}
           aria-invalid={problem !== null || undefined} aria-describedby={problem !== null ? `${id}-problem` : undefined}
           onChange={(event) => { write(event.target.value); setProblem(null); }} />
       </label>
       {problem !== null ? <p id={`${id}-problem`} role="alert" className={`${inbox.problem} text-control`}>{problem}</p> : null}
       {draft.length > MESSAGE_MAX - 200 ? <p className="text-control text-ink-soft">{draft.length} of {MESSAGE_MAX} characters</p> : null}
       <div className={styles.send}>
-        {mode === "at_once" ? <PressButton aria-expanded={open} onClick={() => { setOpen(!open); setPhotos([]); setRound(round + 1); }}>{open ? "No photos" : "Photos"}</PressButton> : null}
+        {mode === "at_once" ? <PressButton onClick={() => { setOpen(!open); setPhotos([]); setRound(round + 1); }}>{!open ? "Photos" : photos?.length === 0 ? "Close photos" : "Take out the photos"}</PressButton> : null}
         <PressButton type="submit" tone="primary">Send</PressButton>
       </div>
     </form>

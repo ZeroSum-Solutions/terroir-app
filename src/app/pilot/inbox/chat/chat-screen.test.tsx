@@ -1,7 +1,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { INBOX_PAGE } from "@/domains/pilot/inbox/port";
+import { INBOX_PAGE, INBOX_REFUSALS } from "@/domains/pilot/inbox/port";
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, click, mount } from "@/test/render";
 
@@ -13,28 +13,28 @@ vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(r
 
 let server: PretendInbox;
 /** Whether the newest message is on the screen, as the browser would say it. */
-let scroll: (isAtEnd: boolean) => Promise<void>;
+let scroll: (...isAtEnd: boolean[]) => Promise<void>;
 const toEnd = vi.fn<() => void>();
 
 beforeEach(async () => {
   route.replace.mockClear();
   server = await pretendInbox();
-  const watching = new Set<(isAtEnd: boolean) => void>();
+  const watching = new Set<(...isAtEnd: boolean[]) => void>();
   // The links on the page watch themselves as well. Only the mark at the end is a plain part of the page.
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("IntersectionObserver", class {
-    tell: (isAtEnd: boolean) => void = () => undefined;
+    tell: (...isAtEnd: boolean[]) => void = () => undefined;
     constructor(private heard: (entries: { isIntersecting: boolean }[]) => void) {}
     observe(target: Element) {
       if (target.tagName !== "DIV") return;
-      this.tell = (isIntersecting) => this.heard([{ isIntersecting }]);
+      this.tell = (...isAtEnd) => this.heard(isAtEnd.map((isIntersecting) => ({ isIntersecting })));
       watching.add(this.tell);
       this.tell(true);
     }
     unobserve() {}
     disconnect() { watching.delete(this.tell); }
   });
-  scroll = async (isAtEnd) => { await act(async () => watching.forEach((tell) => tell(isAtEnd))); await settle(); };
+  scroll = async (...isAtEnd) => { await act(async () => watching.forEach((tell) => tell(...isAtEnd))); await settle(); };
   toEnd.mockClear();
   vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(toEnd);
 });
@@ -57,6 +57,15 @@ const press = async (name: string) => { await click(button(name)); await settle(
 const buttons = () => [...document.querySelectorAll("button")].map((one) => one.getAttribute("aria-label") ?? one.textContent);
 /** The words of each message, without its time. */
 const messages = () => [...document.querySelectorAll("[data-message]")].map((one) => (one.querySelector("[class*=bubble]") ?? one.firstElementChild!).textContent);
+/** The clock of the page, once it is there. */
+async function openWithClock(id: string) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  route.query = `id=${id}`;
+  await mount(<ChatScreen />);
+  await wait(100);
+  return wait;
+}
 /** The page reads again, as it does by itself. */
 const again = async () => { await act(async () => requestPilotVisibilityCheck()); await settle(); };
 /** A chat that both have said yes to, with nothing in it yet. */
@@ -66,7 +75,7 @@ const say = (chatId: string, by: "ana" | "bo", text: string) =>
 
 const failure = () => new Response("<html>", { status: 502 });
 /** What is said to somebody who can't see the page. */
-const said = () => document.querySelector('[role="status"].sr-only')?.textContent;
+const said = () => [...document.querySelectorAll('[role="status"].sr-only')].map((one) => one.textContent).join("");
 const focused = () => document.activeElement?.closest("[data-message]")?.getAttribute("data-message");
 
 describe("reading a chat", () => {
@@ -122,6 +131,60 @@ describe("reading a chat", () => {
     expect(server.sent).toHaveLength(1);
   });
 
+  it.each([["got no answer", 2], ["was refused", 1]])("tells it again when that %s: %i in all", async (what, times) => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Hello");
+    server.next = [what === "was refused" ? Response.json({ code: "SAFETY_SLOW_DOWN", message: "x" }, { status: INBOX_REFUSALS.SAFETY_SLOW_DOWN.status }) : "lost"];
+    await open(chatId);
+    await again();
+    await again();
+    expect(server.sent).toHaveLength(times);
+  });
+
+  it("tells it also of somebody the reader has muted, who would notice, and never of a request", async () => {
+    const chatId = await talk();
+    const { messageId } = await say(chatId, "ana", "Hello");
+    await server.world.mute(server.bo, server.ana);
+    await open(chatId);
+    await say(chatId, "bo", "Hi");
+    await again();
+    expect(server.sent.map(({ command }) => command)).toEqual([{ kind: "seen", chatId, messageId }]);
+    await cleanup();
+    server.sent = [];
+    await open((await write(server.world, await server.world.join(), server.bo, "May I?")).chatId);
+    expect(server.sent).toEqual([]);
+  });
+
+  it("follows the newest message while the reader is at the end, and goes to their own from further up", async () => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Hello");
+    await open(chatId);
+    toEnd.mockClear();
+    await say(chatId, "ana", "One");
+    await again();
+    expect(toEnd).toHaveBeenCalled();
+    expect(buttons()).not.toContain("1 new message");
+    await scroll(false);
+    toEnd.mockClear();
+    await typeInto(document.querySelector("textarea"), "Mine");
+    expect(toEnd).not.toHaveBeenCalled();
+    await press("Send");
+    expect(toEnd).toHaveBeenCalled();
+  });
+
+  it("knows where the reader is from the last of several reports", async () => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Hello");
+    await open(chatId);
+    await scroll(true, false);
+    toEnd.mockClear();
+    await say(chatId, "ana", "One");
+    await again();
+    expect([toEnd.mock.calls.length, buttons().includes("1 new message")]).toEqual([0, true]);
+    await scroll(false, true);
+    expect(buttons()).not.toContain("1 new message");
+  });
+
   it("leaves a reader who is further up where they are, and says that something new came", async () => {
     const chatId = await talk();
     await say(chatId, "ana", "Hello");
@@ -141,8 +204,8 @@ describe("reading a chat", () => {
   it("puts the keyboard at the first new message, and says each time that one came", async () => {
     const chatId = await talk();
     await say(chatId, "ana", "Hello");
-    const page = await open(chatId);
-    const line = () => page.querySelector('[role="status"].sr-only span')!;
+    await open(chatId);
+    const line = () => document.querySelector('[role="status"].sr-only span')!;
     await scroll(false);
     const { messageId } = await say(chatId, "ana", "One");
     await again();
@@ -189,6 +252,12 @@ describe("reading a chat", () => {
     await say(chatId, "ana", "News");
     await again();
     expect(said()).toBe("New message from Ana");
+    // A name that is hidden now stands nowhere, and is no news when it comes back.
+    for (const nameHidden of [true, false]) {
+      await server.world.set(server.ana.accountId, { nameHidden });
+      await again();
+      expect(said()).toBe("");
+    }
   });
 
   it("leaves a reader who is further up where they are when a message of their own arrives", async () => {
@@ -214,6 +283,16 @@ describe("reading a chat", () => {
     await again();
     expect(toEnd).not.toHaveBeenCalled();
     expect(buttons()).toContain("1 new message");
+    // It is below the screen, so nobody has seen it, and the reader goes on where they were once they are done.
+    expect(server.sent).toEqual([]);
+    await press("Not now");
+    const { messageId } = await say(chatId, "ana", "Bo?");
+    await again();
+    expect(toEnd).not.toHaveBeenCalled();
+    expect(buttons()).toContain("2 new messages");
+    await scroll(false);
+    await scroll(true);
+    expect(server.sent.map(({ command }) => command)).toEqual([{ kind: "seen", chatId, messageId }]);
   });
 
   it("goes on at the newest message after a second try, and at the button when that fails too", async () => {
@@ -236,6 +315,82 @@ describe("reading a chat", () => {
     await open(chatId);
     expect(messages()).toEqual(["Ana: Hello"]);
     expect(server.sent).toEqual([]);
+  });
+
+  it("keeps the place of what is being read when the earlier messages come above it", async () => {
+    const chatId = await talk();
+    for (let index = 0; index < INBOX_PAGE + 3; index += 1) await say(chatId, "ana", `Message ${index}`);
+    await open(chatId);
+    // Each message is 100 high.
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return new DOMRect(0, [...document.querySelectorAll("[data-message]")].indexOf(this) * 100, 300, 100);
+    });
+    const scrollBy = vi.spyOn(window, "scrollBy").mockImplementation(() => undefined);
+    await press("Show earlier messages");
+    expect(scrollBy.mock.calls).toEqual([[{ top: 300, behavior: "instant" }]]);
+  });
+
+  it("takes nobody out of the field when the earlier messages come", async () => {
+    const chatId = await talk();
+    for (let index = 0; index < INBOX_PAGE + 3; index += 1) await say(chatId, "ana", `Message ${index}`);
+    await open(chatId);
+    let arrive = () => {};
+    server.nextRead = [new Promise((done) => { arrive = () => done(null); })];
+    await press("Show earlier messages");
+    document.querySelector("textarea")!.focus();
+    arrive();
+    await settle();
+    expect(messages()).toHaveLength(INBOX_PAGE + 3);
+    expect(document.activeElement).toBe(document.querySelector("textarea"));
+  });
+
+  it("says why the earlier messages didn't come for as long as nothing else is known", async () => {
+    const chatId = await talk();
+    for (let index = 0; index < INBOX_PAGE + 3; index += 1) await say(chatId, "ana", `Message ${index}`);
+    const wait = await openWithClock(chatId);
+    server.nextRead = Array.from({ length: 4 }, failure);
+    await click(button("Show earlier messages"));
+    await wait(9_000);
+    expect(server.nextRead.length).toBeLessThan(3);
+    const alerts = [...document.querySelectorAll('[role="alert"]')];
+    expect(alerts.map((one) => one.textContent)).toEqual(["We couldn’t load this. Check the connection, then try again."]);
+    expect(alerts[0].compareDocumentPosition(document.querySelector("ol")!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it.each(["got no answer", "came while a sheet was open", "was stopped by a press on the earlier messages"])("takes away an old message that was deleted, also when the read of the whole page %s", async (why) => {
+    const chatId = await talk();
+    const { messageId } = await say(chatId, "ana", "Old secret");
+    for (let index = 0; index < 2 * INBOX_PAGE + 3; index += 1) await say(chatId, "ana", `Message ${index}`);
+    const wait = await openWithClock(chatId);
+    for (let count = 0; count < (why.startsWith("was") ? 1 : 2); count += 1) { await click(button("Show earlier messages")); await wait(100); }
+    const old = await server.world.reader(server.bo.accountId).read({ view: "chat", id: chatId });
+    if (!old.ok) throw new Error(old.refusal);
+    const target = why.startsWith("was") ? document.querySelector("[data-message]")!.getAttribute("data-message")! : messageId;
+    const isThere = () => document.querySelector(`[data-message="${target}"]`)?.textContent?.includes("This message was removed") === false;
+    expect(isThere()).toBe(true);
+    await run(server.world, server.ana, { kind: "delete", messageId: target });
+    if (why.startsWith("got")) server.nextRead = [failure()];
+    if (why.startsWith("came")) { await click(button("Block or mute")); await wait(100); }
+    let arrive = () => {};
+    if (why.startsWith("was")) server.nextRead = [new Promise((done) => { arrive = () => done(null); })];
+    await act(async () => requestPilotVisibilityCheck());
+    await wait(100);
+    if (why.startsWith("came")) await act(async () => [...document.querySelectorAll<HTMLElement>("dialog[open] button")].find((one) => one.textContent === "Not now")!.click());
+    if (why.startsWith("was")) { await click(button("Show earlier messages")); arrive(); }
+    await wait(5_000);
+    expect(isThere()).toBe(false);
+    expect(alertText()).toBeNull();
+  });
+
+  it("asks more slowly when nobody touches the page, and still asks", async () => {
+    const chatId = await talk();
+    const wait = await openWithClock(chatId);
+    await wait(150_000);
+    await say(chatId, "ana", "Are you there?");
+    const before = server.reads.length;
+    await wait(31_000);
+    expect(messages()).toEqual(["Ana: Are you there?"]);
+    expect(server.reads.length - before).toBeLessThanOrEqual(2);
   });
 
   it("lets the earlier messages come, however long they take, and says when they didn't", async () => {
@@ -286,18 +441,27 @@ describe("who may read a chat", () => {
   it("takes it off the page as soon as somebody else is signed in, and asks again who that is", async () => {
     const chatId = await talk();
     await say(chatId, "ana", "Only for Bo");
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
-    route.query = `id=${chatId}`;
-    await mount(<ChatScreen />);
-    await wait(100);
+    const wait = await openWithClock(chatId);
     expect(messages()).toEqual(["Ana: Only for Bo"]);
     const asked = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/pilot/account").length;
     const before = asked();
-    server.nextRead = Array.from({ length: 6 }, () => Response.json({ code: "ACCOUNT_CHANGED", message: "x" }, { status: 409 }));
+    // This window doesn't hear of it, and to somebody else the chat was never there.
+    server.signedIn = (await server.world.join()).accountId;
     await wait(5_000);
     expect(messages()).toEqual([]);
     expect(asked()).toBeGreaterThan(before);
+  });
+
+  it("asks once who is signed in when the chat goes, and keeps what the same person was reading", async () => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Abuse");
+    const wait = await openWithClock(chatId);
+    await server.world.block(server.ana, server.bo);
+    server.reads = [];
+    await wait(13_000);
+    expect(messages()).toEqual(["Ana: Abuse"]);
+    expect(server.reads.filter((view) => view === "counts")).toHaveLength(1);
+    expect(server.reads.length).toBeGreaterThan(2);
   });
 
   it("shows a member without a current age answer one way on", async () => {
@@ -325,6 +489,7 @@ describe("what a person can do about a chat", () => {
     await say(chatId, "bo", "Never mind");
     await open(chatId);
     await press("More about your message");
+    expect(document.body.textContent).toContain("Delete this message? It goes for both of you. They may have read it.");
     await press("Not now");
     expect(messages()).toEqual(["You: Never mind"]);
     expect(document.activeElement).toBe(button("More about your message"));
@@ -385,12 +550,8 @@ describe("what a person can do about a chat", () => {
     const chatId = await talk();
     const { messageId } = await say(chatId, "ana", "Abuse");
     if (isOld) for (let index = 0; index < INBOX_PAGE; index += 1) await say(chatId, "ana", `Message ${index}`);
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const wait = await openWithClock(chatId);
     const tap = async (name: string) => { await click(button(name)); await wait(500); };
-    route.query = `id=${chatId}`;
-    await mount(<ChatScreen />);
-    await wait(100);
     if (isOld) await tap("Show earlier messages");
     await click(document.querySelector(`[data-message="${messageId}"] button`)!);
     let arrive = () => {};
@@ -428,7 +589,7 @@ describe("what a person can do about a chat", () => {
     expect(page.textContent).not.toContain("This chat isn’t there any more.");
   });
 
-  it("answers a request in place, with a yes or a no", async () => {
+  it.each([false, true])("answers a request in place, with a yes or a no (the keyboard has gone on: %s)", async (goesOn) => {
     const first = await write(server.world, server.ana, server.bo, "Hello");
     const page = await open(first.chatId);
     expect(page.textContent).toContain("They can’t see if you have read this.");
@@ -438,11 +599,13 @@ describe("what a person can do about a chat", () => {
     await press("Say yes");
     // A no would end the chat for both by now.
     expect([button("Say yes").disabled, button("Say no").disabled]).toEqual([true, true]);
+    // Somebody who went on in the meantime is left where they are.
+    if (goesOn) button("Block or mute").focus();
     arrive();
     await settle();
     expect(page.textContent).not.toContain("They can’t see if you have read this.");
     expect(buttons()).toContain("Leave chat");
-    expect(document.activeElement).toBe(page.querySelector("textarea"));
+    expect(document.activeElement).toBe(goesOn ? button("Block or mute") : page.querySelector("textarea"));
     await cleanup();
     const cy = await server.world.join({ displayName: "Cy" });
     await open((await write(server.world, cy, server.bo, "Hello")).chatId);
@@ -509,5 +672,10 @@ describe("what a person can do about a chat", () => {
     expect((await open(ended)).textContent).toContain("you can’t write in it now");
     expect(messages()).toEqual(["You: Hello", "Former member: Goodbye"]);
     expect(buttons()).not.toContain("Block or mute");
+    await cleanup();
+    const cy = await server.world.join();
+    const empty = await server.world.openChat(cy, server.bo);
+    await run(server.world, cy, { kind: "leave", chatId: empty });
+    expect((await open(empty)).textContent).toMatch(/There is nothing to show here\.You can’t write in this chat now\./);
   });
 });

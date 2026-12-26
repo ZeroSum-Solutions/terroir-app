@@ -33,6 +33,9 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
   // Here and not in the card, which a read may take away while its answer is on the way.
   const whileHere = useWhileHere();
   const [said, setSaid] = useState("");
+  /** A yes without a clear answer. When a later read has no such request any more, that says what became of it. */
+  const [unsure, setUnsure] = useState<string | null>(null);
+  const isSettled = unsure !== null && rows !== null && !rows.some((row) => rowId(row) === unsure);
   /** What the reader asked for is read, with the first row that it brought. */
   const [came, setCame] = useState<{ task: "all" | "older"; first: string | null } | null>(null);
   /** A row has just gone by the reader's own hand. */
@@ -53,6 +56,7 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
   }, [came]);
   // Once the sheet that it went through has closed: nothing behind an open one takes the focus.
   useEffect(() => { if (left !== null) status.current?.focus(); }, [left]);
+  useEffect(() => { if (isSettled && focusIsFree(null)) status.current?.focus(); }, [isSettled]);
 
   async function readOn(asked: "all" | "older") {
     const first = await read(asked);
@@ -65,6 +69,14 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
     drop(chatId);
     onAnswered();
     if (stayed) setLeft({});
+  }
+
+  function opened(chatId: string) {
+    if (!isHeld()) return router.push(chatHref(chatId));
+    // Going there would take away the sheet, and what is typed in it. Its own row stays until it is closed.
+    const words = "You said yes. The chat is with your chats now.";
+    if (items.current?.querySelector(`[data-row="${CSS.escape(chatId)}"] dialog[open]`)) setSaid(words);
+    else answered(chatId, words);
   }
 
   // The counts say the same in place of the whole page, as soon as they are answered.
@@ -81,13 +93,14 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
   return (
     <section aria-label={words.title} onClickCapture={settledPress}>
       {view === "requests" && rows?.length ? <p className="mb-sm text-control text-ink-soft">These people wrote to you and wait for your yes. They can’t see if you have read it.</p> : null}
-      <p ref={status} role="status" tabIndex={-1} className="mb-sm text-control focus-ring empty:mb-0">{said || (rows === null && task !== null ? "Loading…" : "")}</p>
+      <p ref={status} role="status" tabIndex={-1} className="mb-sm text-control focus-ring empty:mb-0">{said || (isSettled ? "That request isn’t waiting any more. If your yes was saved, the chat is with your chats." : rows === null && task !== null ? "Loading…" : "")}</p>
       {isAtFoot ? null : failed}
       {rows?.length ? (
         <ul ref={items} className={view === "requests" ? styles.requests : styles.chats}>
           {rows.map((row) => (
             <li key={rowId(row)} data-row={rowId(row)} tabIndex={-1} className="focus-ring">
-              {"noticeId" in row ? <NoticeLink row={row} isNew={row.isNew || fresh.has(row.noticeId)} /> : view === "chats" ? <ChatLink row={row} /> : <RequestCard row={row} accountId={accountId} onYes={() => whileHere(() => router.push(chatHref(row.chatId)))} onGone={(why) => answered(row.chatId, why)} />}
+              {"noticeId" in row ? <NoticeLink row={row} isNew={row.isNew || fresh.has(row.noticeId)} /> : view === "chats" ? <ChatLink row={row} /> : <RequestCard row={row} accountId={accountId} onYes={() => whileHere(() => opened(row.chatId))}
+                onUnsure={() => setUnsure(row.chatId)} onGone={(why) => answered(row.chatId, why)} />}
             </li>
           ))}
         </ul>
@@ -107,7 +120,7 @@ function ChatLink({ row }: { row: ChatRow }) {
         <span className={styles.time}>{when(row.at)}</span>
       </span>
       <span className={styles.chatLine}>
-        <bdi className={styles.last} data-unread={row.unread > 0 || undefined}>{lastLine(row)}</bdi>
+        <span className={styles.last} data-unread={row.unread > 0 || undefined}>{row.last?.mine && row.last.state === "shown" ? "You: " : null}<bdi>{lastLine(row)}</bdi></span>
         {row.unread > 0 ? <span className={styles.count}>{countWords(row.unread)}<span className="sr-only"> new</span></span> : null}
       </span>
       {state ? <span className={styles.state}>{state}</span> : null}

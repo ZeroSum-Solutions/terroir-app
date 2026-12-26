@@ -1,0 +1,344 @@
+import { act } from "react";
+import { describe, expect, it } from "vitest";
+
+import { INBOX_REFUSALS } from "@/domains/pilot/inbox/port";
+import { cleanup, click } from "@/test/render";
+
+import { alertText, button, run, settle, write } from "../inbox-test-helpers";
+import { addPhoto, again, atAna, buttons, chatsOfAna, field, focused, follow, keysSent, late, messages, online, open, openList, openTab, openWithClock, outgoing, page, press, refusal, requestsOfAna, route, said, send, server, talk, type } from "./writing-test-helpers";
+
+describe("a first message", () => {
+  it("leaves no second field open while it has no answer", async () => {
+    await open(`with=${server.ana.memberId}`);
+    server.next = ["lost"];
+    await send("Hello Ana");
+    expect(outgoing()).toEqual(["You: Hello Ana"]);
+    expect(field()).toBeNull();
+  });
+
+  it("goes along, with its key, when the other person has written first", async () => {
+    await open(`with=${server.ana.memberId}`);
+    server.next = ["lost"];
+    await send("Hello Ana");
+    await write(server.world, server.ana, server.bo, "Hi Bo");
+    await again();
+    await follow();
+    expect(messages()).toEqual(["Ana: Hi Bo", "You: Hello Ana"]);
+    expect(outgoing()).toEqual([]);
+    expect(new Set(keysSent()).size).toBe(1);
+  });
+
+  it("goes along as a draft too, and what is typed until the next page is there", async () => {
+    await server.world.follow(server.ana, server.bo);
+    await open(`with=${server.ana.memberId}`);
+    await type("Hello A");
+    await write(server.world, server.ana, server.bo, "Hi Bo");
+    await again();
+    await type("Hello Ana");
+    await follow();
+    await press("Say yes");
+    expect(field()?.value).toBe("Hello Ana");
+    expect(Object.values({ ...sessionStorage }).join().split("Hello Ana")).toHaveLength(2);
+  });
+
+  it("can be sent again from the request that the other person has sent since", async () => {
+    await open(`with=${server.ana.memberId}`);
+    server.next = ["lost", "lost", refusal("SAFETY_SLOW_DOWN")];
+    await send("Hello Ana");
+    const { chatId } = await write(server.world, server.ana, server.bo, "Hi Bo");
+    await again();
+    await follow();
+    await press("Try now");
+    await press("Send again");
+    expect(await atAna(chatId)).toEqual(["Hi Bo", "Hello Ana"]);
+  });
+
+  it.each([true, false])("stands there once when it had arrived and only its answer was lost (Ana follows: %s)", async (isFollowed) => {
+    if (isFollowed) await server.world.follow(server.ana, server.bo);
+    await open(`with=${server.ana.memberId}`);
+    server.next = ["saved but lost"];
+    await send("Hello Ana");
+    await cleanup();
+    await open(`with=${server.ana.memberId}`);
+    await follow();
+    expect([messages(), outgoing(), alertText()]).toEqual([["You: Hello Ana"], [], null]);
+    expect(await chatsOfAna()).toEqual([`${isFollowed ? "open" : "request"}: Hello Ana`]);
+  });
+
+  it("is taken for the one that the person sent from their phone, and not sent beside it", async () => {
+    await server.world.follow(server.ana, server.bo);
+    await open(`with=${server.ana.memberId}`);
+    server.next = ["lost"];
+    await send("Hello Ana");
+    await cleanup();
+    await write(server.world, server.bo, server.ana, "Hello Ana");
+    await open(`with=${server.ana.memberId}`);
+    await follow();
+    expect([messages(), outgoing(), await chatsOfAna()]).toEqual([["You: Hello Ana"], [], ["open: Hello Ana"]]);
+  });
+
+  it("leads on to its chat when the answer comes after its page was left and opened again", async () => {
+    await open(`with=${server.ana.memberId}`);
+    const answer = late();
+    server.next = [answer.promise];
+    await send("Hello Ana");
+    await cleanup();
+    await open(`with=${server.ana.memberId}`);
+    expect(alertText()).toContain("may have arrived already");
+    await answer.arrive();
+    expect(alertText()).toBeNull();
+    await follow();
+    expect([messages(), outgoing()]).toEqual([["You: Hello Ana"], []]);
+  });
+
+  it("is followed by the keyboard and said to somebody who can't see it, on to the page of its chat", async () => {
+    const turnTo = await openTab();
+    await turnTo(`with=${server.ana.memberId}`);
+    const answer = late();
+    server.next = [answer.promise];
+    field()!.focus();
+    await send("Hello Ana");
+    expect([document.activeElement?.hasAttribute("data-outgoing"), said()]).toEqual([true, ""]);
+    await answer.arrive();
+    await turnTo(route.replace.mock.calls.at(-1)![0].split("?")[1]);
+    expect(said()).toBe("Your message was sent");
+    expect(document.activeElement?.hasAttribute("data-message")).toBe(true);
+    await turnTo(`id=${await server.world.openChat(await server.world.join(), server.bo)}`);
+    expect(said()).toBe("");
+  });
+
+  it("leads the keyboard on when a refused one is changed or thrown away", async () => {
+    await open(`with=${server.ana.memberId}`);
+    const use = async (name: string) => { button(name).focus(); await press(name); };
+    server.next = [refusal("SAFETY_SLOW_DOWN")];
+    await send("Hello Ana");
+    await use("Change it");
+    expect(document.activeElement).toBe(field());
+    server.next = [refusal("SAFETY_SLOW_DOWN")];
+    await press("Send");
+    await use("Throw it away");
+    expect(focused()).toContain("Ana");
+  });
+
+  it("asks about it in a chat that doesn't show whether it arrived", async () => {
+    await server.world.follow(server.ana, server.bo);
+    await open(`with=${server.ana.memberId}`);
+    server.next = ["lost"];
+    await send("Hello Ana");
+    await cleanup();
+    await write(server.world, server.ana, server.bo, "Hi Bo");
+    await run(server.world, server.bo, { kind: "send", to: { kind: "member", memberId: server.ana.memberId }, text: "From my phone", wine: null, photos: [] });
+    await open(`with=${server.ana.memberId}`);
+    await follow();
+    expect([messages(), outgoing()]).toEqual([["Ana: Hi Bo", "You: From my phone"], ["You: Hello Ana"]]);
+    expect(alertText()).toBe("We didn’t get an answer to this, so it may have arrived already.");
+  });
+
+  it.each([true, false])("is not sent by itself from its chat under a new profile (Ana follows: %s)", async (isFollowed) => {
+    if (isFollowed) await server.world.follow(server.ana, server.bo);
+    await open(`with=${server.ana.memberId}`);
+    server.next = ["saved but lost", "lost", "lost", "lost"];
+    await send("Hello Ana");
+    await again();
+    await follow();
+    const chat = route.query;
+    expect(chat).toMatch(/^id=/);
+    await cleanup();
+    await server.world.close(server.bo.accountId);
+    await server.world.join({ accountId: server.bo.accountId, displayName: "Somebody new" });
+    server.next = [];
+    const before = await chatsOfAna();
+    await open(chat);
+    expect(await chatsOfAna()).toEqual(before);
+    expect([outgoing(), buttons()]).toEqual([["You: Hello Ana"], ["Throw it away"]]);
+  });
+
+  it("is not sent any more after a no to that person", async () => {
+    await open(`with=${server.ana.memberId}`);
+    server.next = ["lost", "lost"];
+    await send("Hello Ana");
+    await write(server.world, server.ana, server.bo, "Hi Bo");
+    await again();
+    await follow();
+    await press("Say no");
+    expect(page()).toContain("What you wrote to them and didn’t send goes with it.");
+    await press("Say no");
+    const chat = route.query;
+    await cleanup();
+    expect((await openList()).textContent).not.toContain("Open that chat");
+    await cleanup();
+    await open(chat);
+    await act(async () => window.dispatchEvent(new Event("online")));
+    await settle();
+    expect(await chatsOfAna()).toEqual(["waiting: Hi Bo"]);
+  });
+
+  it.each(["lost", "late"])("is not sent while a no to that person has no answer yet (%s)", async (how) => {
+    await open(`with=${server.ana.memberId}`);
+    server.next = ["lost", "lost"];
+    await send("Hello Ana");
+    await write(server.world, server.ana, server.bo, "Hi Bo");
+    await again();
+    await follow();
+    await press("Say no");
+    const answer = late(how === "lost" ? "saved but lost" : null);
+    server.next = [answer.promise];
+    await press("Say no");
+    await online();
+    await answer.arrive();
+    await online();
+    expect(await chatsOfAna()).toEqual(["waiting: Hi Bo"]);
+  });
+
+  it("opens the chat in place of a no when it arrives just before that", async () => {
+    await open(`with=${server.ana.memberId}`);
+    server.next = ["lost", "lost"];
+    await send("Hello Ana");
+    await write(server.world, server.ana, server.bo, "Hi Bo");
+    await again();
+    await follow();
+    await press("Say no");
+    const answer = late();
+    server.next = [answer.promise];
+    await online();
+    await press("Say no");
+    expect(server.sent.map(({ command }) => command.kind)).not.toContain("leave");
+    await answer.arrive();
+    expect(await chatsOfAna()).toEqual(["open: Hi Bo, Hello Ana"]);
+    expect(messages()).toEqual(["Ana: Hi Bo", "You: Hello Ana"]);
+    expect(route.replace).not.toHaveBeenCalledWith("/pilot/inbox?view=requests");
+  });
+
+  it("can be changed without its photo when that person stopped following, and says so", async () => {
+    await server.world.follow(server.ana, server.bo);
+    await open(`with=${server.ana.memberId}`);
+    await addPhoto();
+    await server.world.follow(server.ana, server.bo, false);
+    await send("Look");
+    expect(alertText()).toBe(INBOX_REFUSALS.INBOX_PHOTOS_LATER.message);
+    expect(page()).toContain("If you change it, it goes without its photos.");
+    expect(buttons()).toEqual(["Change it", "Throw it away"]);
+    await press("Change it");
+    expect(field()?.value).toBe("Look");
+  });
+
+  it("asks before it sends one again that was left without an answer: the profile may be another one since", async () => {
+    await open(`with=${server.ana.memberId}`);
+    server.next = ["lost"];
+    await send("Hello Ana");
+    await cleanup();
+    await server.world.close(server.bo.accountId);
+    await server.world.join({ accountId: server.bo.accountId, displayName: "Somebody new" });
+    await open(`with=${server.ana.memberId}`);
+    expect(await requestsOfAna()).toEqual([]);
+    expect(alertText()).toBe("We didn’t get an answer to this, so it may have arrived already.");
+    await press("Send again");
+    expect(await requestsOfAna()).toEqual(["Hello Ana"]);
+  });
+
+  it("is not sent by itself after the profile was closed", async () => {
+    await open(`with=${server.ana.memberId}`);
+    server.next = ["lost"];
+    await send("Hello Ana");
+    await server.world.close(server.bo.accountId);
+    await act(async () => window.dispatchEvent(new Event("online")));
+    await settle();
+    await server.world.join({ accountId: server.bo.accountId, displayName: "Somebody new" });
+    await act(async () => window.dispatchEvent(new Event("online")));
+    await again();
+    expect(await requestsOfAna()).toEqual([]);
+    expect(alertText()).toContain("Your profile was closed before we got an answer");
+  });
+
+  it("keeps its words on the page when that person can't be written to any more", async () => {
+    const page = await open(`with=${server.ana.memberId}`);
+    await server.world.block(server.ana, server.bo);
+    await send("Hello Ana");
+    expect(page.textContent).toContain("You can’t write to this person.");
+    expect(outgoing()).toEqual(["You: Hello Ana"]);
+    expect(buttons()).toEqual(["Throw it away"]);
+  });
+
+  it("can't be written again when a moderator took it away", async () => {
+    const { chatId, messageId } = await write(server.world, server.bo, server.ana, "Hello");
+    await server.world.hide(messageId);
+    await open(`id=${chatId}`);
+    expect(messages()).toEqual([""]);
+    expect(field()).toBeNull();
+  });
+
+  it("says that it goes as a request, without photos, and leads on to the chat", async () => {
+    const page = await open(`with=${server.ana.memberId}`);
+    expect(page.textContent).toContain("This goes as a request");
+    expect(page.textContent).not.toContain("Photos");
+    await send("Hello Ana");
+    const [[href]] = route.replace.mock.calls;
+    await cleanup();
+    await open(href.split("?")[1]);
+    expect(messages()).toEqual(["You: Hello Ana"]);
+    expect(field()).toBeNull();
+  });
+
+  it("goes at once, with photos, to somebody who follows the writer", async () => {
+    await server.world.follow(server.ana, server.bo);
+    const page = await open(`with=${server.ana.memberId}`);
+    expect(page.textContent).not.toMatch(/this goes as a request/i);
+    await addPhoto();
+    server.next = [refusal("SAFETY_SLOW_DOWN")];
+    await send("Look");
+    expect(page.textContent).toContain("If you change it, add its photos again.");
+  });
+
+  it("opens the chat when there is one", async () => {
+    const { chatId } = await write(server.world, server.ana, server.bo, "Hello");
+    await open(`with=${server.ana.memberId}`);
+    expect(route.replace).toHaveBeenCalledWith(`/pilot/inbox/chat?id=${chatId}`);
+  });
+
+  it("can take the place of one that the writer deleted before an answer", async () => {
+    const { chatId } = await write(server.world, server.bo, server.ana, "Helo");
+    await open(`id=${chatId}`);
+    expect(field()).toBeNull();
+    await press("More about your message");
+    await press("Delete");
+    server.next = ["lost"];
+    await send("Hello");
+    // One message until they answer, also while this one has no answer yet, or is there and not read.
+    expect([outgoing(), field()]).toEqual([["You: Hello"], null]);
+    server.nextRead = [new Response("<html>", { status: 502 })];
+    await press("Try now");
+    expect([outgoing(), field()]).toEqual([["You: Hello"], null]);
+    await again();
+    expect(await atAna(chatId)).toEqual(["removed", "Hello"]);
+    expect([messages().at(-1), field()]).toEqual(["You: Hello", null]);
+  });
+
+  it("can take its place also when the first answer to whether it may is lost, and says what leaving means then", async () => {
+    const { chatId } = await write(server.world, server.bo, server.ana, "Helo");
+    const wait = await openWithClock(`id=${chatId}`);
+    await click(button("More about your message"));
+    // The chat is read again, and then whether there may be another first message.
+    server.nextRead = [null, new Response("<html>", { status: 502 })];
+    await click(button("Delete"));
+    await wait(100);
+    expect([server.nextRead, field()]).toEqual([[], null]);
+    await wait(6_000);
+    expect(field()).not.toBeNull();
+    await click(button("Leave chat"));
+    expect(page()).toContain("It leaves your inbox. We don’t tell them.");
+  });
+
+  it("says in one way that a person can't be written to, whatever the reason", async () => {
+    await server.world.block(server.ana, server.bo);
+    const blocked = (await open(`with=${server.ana.memberId}`)).textContent;
+    await cleanup();
+    expect((await open(`with=${crypto.randomUUID()}`)).textContent).toBe(blocked);
+  });
+
+  it("comes after a chat that has ended", async () => {
+    const chatId = await talk();
+    await run(server.world, server.ana, { kind: "leave", chatId });
+    const page = await open(`id=${chatId}`);
+    expect(page.querySelector(`a[href="/pilot/inbox/chat?with=${server.ana.memberId}"]`)?.textContent).toBe("Write to them again");
+  });
+});

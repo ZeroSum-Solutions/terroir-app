@@ -5,18 +5,25 @@ import { useEffect, useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 
 import { SheetProblem } from "../safety/safety-sheet";
+import { readInbox, type Refused } from "./inbox-api";
 import styles from "./inbox.module.css";
+import { WayOn } from "./stopped";
 import { useInboxCommand } from "./use-inbox-command";
 
 export type RequestAnswerProps = {
   chatId: string; accountId: string; /** Who wrote. */ name: string; /** Something of the reader's own waits there to be sent. */ unsent?: boolean;
-  onYes: () => void; onNo: (words: string) => void;
+  /** Keeps that from going out. */ rest?: () => Promise<void>;
+  onYes: () => void; onNo: (words: string) => void; /** A yes that may have been saved. */ onUnsure?: () => void;
   /** Answered on another device, or one of the two has blocked the other since. */ onMissing: (words: string) => void;
 };
 
+const OPEN_ALREADY: Refused = { ok: false, code: "INBOX_NOT_FOUND", words: "That chat is open already, so nothing was changed. It is with your chats." };
+
+const NOT_REACHED: Refused = { ok: false, code: "unknown", words: "We couldn’t reach Terroir, so nothing was changed. Check the connection, then try again." };
+
 /** A yes or a no to somebody's first message. The no is asked twice. */
-export function RequestAnswer({ chatId, accountId, name, unsent = false, onYes, onNo, onMissing }: RequestAnswerProps) {
-  const { send, busy, problem, forget } = useInboxCommand(accountId);
+export function RequestAnswer({ chatId, accountId, name, unsent = false, rest, onYes, onNo, onUnsure, onMissing }: RequestAnswerProps) {
+  const { post, run, busy, problem, forget } = useInboxCommand(accountId);
   const [sure, setSure] = useState(false);
   /** It is saved, and what it leads to is on its way. Nothing is asked any more: a no would end the chat for both. */
   const [saidYes, setSaidYes] = useState(false);
@@ -30,30 +37,50 @@ export function RequestAnswer({ chatId, accountId, name, unsent = false, onYes, 
     wasSure.current = sure;
   }, [sure]);
 
-  async function answer(kind: "accept" | "leave") {
-    const sent = await send({ kind, chatId });
-    if (sent?.ok && kind === "accept") {
+  const read = () => readInbox({ view: "chat", id: chatId }, accountId, new AbortController().signal);
+
+  async function sayYes() {
+    const sent = await run(async () => {
+      const said = await post({ kind: "accept", chatId });
+      if (said.ok || said.code !== "unknown") return said;
+      // The chat itself may tell what the lost answer would have.
+      const now = await read();
+      return now.ok && now.value.chat.state === "open" ? now : said;
+    });
+    if (sent?.ok) {
       setSaidYes(true);
       return onYes();
     }
-    if (sent?.ok) return onNo("That request is gone. We didn’t tell them.");
     if (sent?.code === "INBOX_NOT_FOUND") onMissing("That request isn’t there any more.");
+    if (sent?.code === "unknown") onUnsure?.();
+  }
+
+  async function sayNo() {
+    const sent = await run(async () => {
+      await rest?.();
+      // Said yes on another device, or here without an answer: a no would end a chat that is open for both.
+      const now = await read();
+      if (!now.ok) return now.code === "unknown" ? NOT_REACHED : now;
+      return now.value.chat.state === "open" ? OPEN_ALREADY : post({ kind: "leave", chatId });
+    });
+    if (sent?.ok) return onNo("That request is gone. We didn’t tell them.");
+    if (sent?.code === "INBOX_NOT_FOUND") onMissing(sent === OPEN_ALREADY ? sent.words : "That request isn’t there any more.");
   }
 
   return (
     <>
-      {problem ? <SheetProblem>{problem}</SheetProblem> : null}
+      {problem ? <><SheetProblem>{problem.words}</SheetProblem><WayOn code={problem.code} /></> : null}
       {sure ? (
         <div ref={question} role="group" tabIndex={-1} aria-label={`Say no to ${name}?`} className={`${styles.question} focus-ring`}>
           <p>This message leaves your inbox. We don’t tell them, and you won’t see it if they write again, unless you write to them first.{unsent ? " What you wrote to them and didn’t send goes with it." : ""}</p>
           <div className={styles.actions}>
-            <PressButton tone="danger" busy={busy} onClick={() => void answer("leave")}>{busy ? "Saying no…" : "Say no"}</PressButton>
+            <PressButton tone="danger" busy={busy} onClick={() => void sayNo()}>{busy ? "Saying no…" : "Say no"}</PressButton>
             <PressButton disabled={busy} onClick={() => { setSure(false); forget(); }}>Not now</PressButton>
           </div>
         </div>
       ) : (
         <div className={styles.actions}>
-          <PressButton busy={busy || saidYes} aria-label={`Say yes to ${name}`} onClick={() => void answer("accept")}>{busy || saidYes ? "Saying yes…" : "Say yes"}</PressButton>
+          <PressButton busy={busy || saidYes} aria-label={`Say yes to ${name}`} onClick={() => void sayYes()}>{busy || saidYes ? "Saying yes…" : "Say yes"}</PressButton>
           <PressButton ref={no} disabled={busy || saidYes} aria-label={`Say no to ${name}`} onClick={() => { forget(); setSure(true); }}>Say no</PressButton>
         </div>
       )}

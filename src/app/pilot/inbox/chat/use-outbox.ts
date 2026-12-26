@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { isInboxRefusal, provesNothingDone } from "@/domains/pilot/inbox/port";
-
 import { useLeaveGuard } from "../../setup/setup-api";
 import { sendInbox, type ResultOf } from "../inbox-api";
 import { useRecheckOnce } from "../use-inbox-list";
-import { answered, asked, carryWords, doubt, EMPTY, keepOutbox, moveOutbox, openOutbox, setOff, toChange, type Outbox, type Outgoing, type Place, type SendCommand } from "./outbox";
+import {
+  answered, asked, carryWords, doubt, EMPTY, keepOutbox, moveOutbox, onUnsentChange, openOutbox, outcomeOf, setOff, toChange, withOutcome, type Outbox, type Outgoing, type Place,
+  type SendCommand,
+} from "./outbox";
 
 /** How long to wait after the first, second and every later try without an answer. */
 const AGAIN_AFTER_MS = [2_000, 5_000, 15_000, 30_000];
@@ -17,17 +18,21 @@ export type UseOutbox = {
   write: (draft: string) => void;
   /** Sends what the person wrote, after whatever is still waiting. */ post: (command: SendCommand) => void;
   /** Tries the first one again now. */ tryNow: () => void; /** Leaves the first one to the person. */ stop: () => void;
+  /** Leaves them all to the person, and waits for the answer to the one that has just gone off. */ rest: () => Promise<void>;
   /** Sends one that waits for the person's word. Its key is still good: a refusal keeps none. */ sendAgain: (operationKey: string) => void;
   /** Takes one out, and those behind it go on. */ takeOut: (operationKey: string) => void;
   /** Takes one back to the field, with those behind it. */ change: (operationKey: string) => void;
   /** Throws everything away. */ clear: () => void;
-  /** Lets go of those that the page shows now. */ shown: (messageIds: readonly string[]) => void;
+  /** Lets go of those that the page shows now, and answers if there were any. */ shown: (messageIds: readonly string[]) => boolean;
   /** Takes everything along to the page of another place. */ moveTo: (place: Place) => void;
   /** Takes along only the words that can't go out from here. */ carryTo: (place: Place) => void;
 };
 
 const staysInTheTab = () => false;
-/** Signing out and closing the tab throw away what waits to be sent, so both are held. A link is not: it loses nothing. */
+/**
+ * Signing out and closing the tab throw away what waits to be sent, so both are held while a page says that something does. A
+ * link is not: it loses nothing. A draft is held only where it is written, because the list says nothing of it.
+ */
 export const useKeptFromLoss = (waits: boolean) => useLeaveGuard(waits, staysInTheTab);
 
 /** A first message that was left here without an answer is not sent by itself: it could be a second one, under a new profile. */
@@ -52,6 +57,8 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
   /** The page as it is mounted now. What an earlier one started touches nothing any more. */
   const page = useRef<object | null>(null);
   const running = useRef(false);
+  /** The answer that is awaited now. */
+  const awaited = useRef<Promise<unknown> | null>(null);
   const stands = useRef(chat);
   const tries = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -64,8 +71,13 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
     keepOutbox(accountId, where.current, current.current);
     setBox(current.current);
   }, [accountId]);
-  const mark = useCallback((operationKey: string, patch: Partial<Outgoing>) => change(({ draft, entries }) =>
-    ({ draft, entries: entries.map((entry) => (entry.operationKey === operationKey ? { ...entry, ...patch } : entry)) })), [change]);
+  const mark = useCallback((operationKey: string, patch: Partial<Outgoing>) => change((now) => withOutcome(now, operationKey, patch)), [change]);
+  // Every answer is heard here, also the one to a message that went off before its page was left and opened again.
+  useEffect(() => onUnsentChange(({ operationKey, sent, outcome }) => {
+    if (outcome === null || !current.current.entries.some((entry) => entry.operationKey === operationKey)) return;
+    mark(operationKey, outcome);
+    told.current(sent.ok ? sent.value : null);
+  }), [mark]);
 
   const flush = useCallback(async () => {
     const mine = page.current;
@@ -76,29 +88,23 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
       const first = current.current.entries.find(({ sentAs }) => sentAs === null);
       if (!first || first.refused !== null || stands.current !== "there") break;
       const { operationKey, command } = first;
-      if (!first.tried) mark(operationKey, { tried: true });
+      const wasTried = first.tried;
+      if (!wasTried) mark(operationKey, { tried: true });
       setOff(operationKey);
-      const sent = await sendInbox({ version: 1, accountId, operationKey, command });
-      const isLeft = page.current !== mine;
-      answered(accountId, where.current, operationKey, isLeft && sent.ok);
-      // Without an answer it stays in the tab's storage, and the next page sends it again with the same key.
-      if (isLeft) return;
+      const answer = sendInbox({ version: 1, accountId, operationKey, command });
+      awaited.current = answer;
+      const sent = await answer;
+      const outcome = outcomeOf(sent, wasTried);
+      // Without a clear answer it stays in the tab's storage, and the next page sends it again with the same key.
+      answered(accountId, { operationKey, sent, outcome });
+      if (page.current !== mine) return;
       recheck(sent.ok ? null : sent.code);
-      // The keys go with a profile. After that the same message could arrive a second time, from a new one.
-      const isClosed = !sent.ok && sent.code === "PEOPLE_NOT_JOINED";
-      const isOpen = !sent.ok && !isClosed && (sent.code === "unknown" || (isInboxRefusal(sent.code) && !provesNothingDone(sent.code)));
-      setIsStuck(isOpen);
-      if (sent.ok) {
-        tries.current = 0;
-        mark(operationKey, { sentAs: sent.value.messageId, refused: null });
-        told.current(sent.value);
-      } else if (isOpen) {
+      setIsStuck(outcome === null);
+      if (sent.ok) tries.current = 0;
+      if (outcome === null) {
         timer.current = setTimeout(() => void flushLater.current(), AGAIN_AFTER_MS[Math.min(tries.current, AGAIN_AFTER_MS.length - 1)]);
         tries.current += 1;
         break;
-      } else {
-        mark(operationKey, { refused: isClosed ? doubt("Your profile was closed before we got an answer, so this may have arrived already.") : { code: sent.code, words: sent.words } });
-        told.current(null);
       }
     }
     running.current = false;
@@ -123,7 +129,6 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
     queueMicrotask(() => { if (chat === "missing") change(asked); else void flush(); });
   }, [chat, change, flush]);
 
-  const entry = (operationKey: string) => current.current.entries.find((one) => one.operationKey === operationKey);
   return {
     ...box, isStuck,
     write: (draft) => change(({ entries }) => ({ draft, entries })),
@@ -136,6 +141,10 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
       const first = current.current.entries.find(({ sentAs }) => sentAs === null);
       if (first) mark(first.operationKey, { refused: doubt() });
     },
+    rest: async () => {
+      change(asked);
+      await awaited.current;
+    },
     sendAgain: (operationKey) => {
       mark(operationKey, { refused: null });
       void flush();
@@ -145,14 +154,15 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
       void flush();
     },
     change: (operationKey) => {
-      const one = entry(operationKey);
+      const one = current.current.entries.find((entry) => entry.operationKey === operationKey);
       if (one) change((now) => toChange(now, one));
     },
     clear: () => change(() => EMPTY),
     shown: useCallback((messageIds) => {
-      if (current.current.entries.some(({ sentAs }) => sentAs !== null && messageIds.includes(sentAs))) {
-        change(({ draft, entries }) => ({ draft, entries: entries.filter(({ sentAs }) => sentAs === null || !messageIds.includes(sentAs)) }));
-      }
+      const isShown = ({ sentAs }: Outgoing) => sentAs !== null && messageIds.includes(sentAs);
+      if (!current.current.entries.some(isShown)) return false;
+      change(({ draft, entries }) => ({ draft, entries: entries.filter((one) => !isShown(one)) }));
+      return true;
     }, [change]),
     moveTo: useCallback((to) => {
       if (where.current === to) return;

@@ -9,7 +9,7 @@ import { GONE_WORDS, nameOf, when, wineHref, wineLine, type ChatRow } from "./in
 import { RequestAnswer } from "./request-answer";
 
 /** Somebody's first message, with a yes or a no to it. */
-export function RequestCard({ row, accountId, onYes, onGone }: { row: ChatRow; accountId: string; onYes: () => void; /** It is no request any more, and why. */ onGone: (words: string) => void }) {
+export function RequestCard({ row, accountId, onYes, onUnsure, onGone }: { row: ChatRow; accountId: string; onYes: () => void; /** A yes that may have been saved. */ onUnsure: () => void; /** It is no request any more, and why. */ onGone: (words: string) => void }) {
   const { chatId, other, last, at } = row;
   const name = nameOf(other);
   return (
@@ -25,7 +25,7 @@ export function RequestCard({ row, accountId, onYes, onGone }: { row: ChatRow; a
       {last?.state === "shown" && last.text !== null ? <p className={styles.words} dir="auto">{last.text}</p> : null}
       {last?.state === "shown" && last.wine ? <Link href={wineHref(last.wine)} prefetch={false} className={`${styles.wine} focus-ring`}>{wineLine(last.wine)}</Link> : null}
       {last?.state === "shown" && last.text === null && last.wine === null ? <p className="text-ink-soft">{GONE_WORDS}</p> : null}
-      <RequestAnswer chatId={chatId} accountId={accountId} name={name} onYes={onYes} onNo={onGone} onMissing={onGone} />
+      <RequestAnswer chatId={chatId} accountId={accountId} name={name} onYes={onYes} onUnsure={onUnsure} onNo={onGone} onMissing={onGone} />
       <div className={styles.safety}>
         {last ? <ReportButton item={{ kind: "message", id: last.messageId }} accountId={accountId} /> : null}
         {other.state === "former" ? null

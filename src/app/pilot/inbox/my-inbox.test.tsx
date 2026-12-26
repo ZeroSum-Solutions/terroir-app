@@ -32,6 +32,13 @@ async function open(view: "chats" | "requests" = "chats") {
   await settle();
   return page;
 }
+/** Whose row has the focus. A day may follow the name without a space, in some languages with a number first. */
+const focusedName = () => document.activeElement?.querySelector("bdi")?.textContent;
+/** How the chat stands for Ana. */
+async function atAna() {
+  const rowsOf = async (view: "chats" | "requests") => { const answer = await server.world.reader(server.ana.accountId).read({ view }); return answer.ok ? answer.value.rows : []; };
+  return [...await rowsOf("chats"), ...await rowsOf("requests")].map(({ state }) => state);
+}
 const press = async (name: string) => { await click(button(name)); await settle(); };
 const rows = () => [...document.querySelectorAll("li")].map((row) => row.textContent ?? "");
 const tab = (label: string) => [...document.querySelectorAll("nav a")].find((one) => one.textContent?.startsWith(label))!;
@@ -157,13 +164,21 @@ describe("chats", () => {
     expect(rows()[0]).toMatch(/This message was removed$/);
   });
 
+  it("shows what the reader wrote in the direction of its own words, with who wrote it before that", async () => {
+    await friends();
+    await write(server.world, server.bo, server.ana, "\u05E9\u05DC\u05D5\u05DD?");
+    await open();
+    expect([...document.querySelectorAll("li bdi")].map((one) => one.textContent)).toEqual(["Ana", "\u05E9\u05DC\u05D5\u05DD?"]);
+    expect(rows()[0]).toContain("You: \u05E9");
+  });
+
   it("reads further down, says who came first there, and keeps no chat twice", async () => {
     await people(INBOX_PAGE + 2);
     await open();
     expect(rows()).toHaveLength(INBOX_PAGE);
     await press("Show earlier chats");
     expect(rows()).toHaveLength(INBOX_PAGE + 2);
-    expect(document.activeElement?.textContent).toMatch(/^Person 1\D/);
+    expect(focusedName()).toBe("Person 1");
     expect(new Set(rows()).size).toBe(INBOX_PAGE + 2);
     await comeBack();
     expect(rows()).toHaveLength(INBOX_PAGE + 2);
@@ -191,7 +206,18 @@ describe("chats", () => {
     expect(document.activeElement).toBe(button("Try again"));
     await press("Try again");
     expect(rows()).toHaveLength(INBOX_PAGE + 2);
-    expect(document.activeElement?.textContent).toMatch(/^Person 1\D/);
+    expect(focusedName()).toBe("Person 1");
+  });
+
+  it("keeps saying at the end of the list why no more came while the connection is down", async () => {
+    await people(INBOX_PAGE + 2);
+    const wait = await openWithClock();
+    server.nextRead = Array.from({ length: 5 }, failure);
+    await click(button("Show earlier chats"));
+    await wait(11_000);
+    expect(server.nextRead.length).toBeLessThan(4);
+    expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    expect(document.querySelector("ul")!.compareDocumentPosition(document.querySelector('[role="alert"]')!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it("keeps the list when it can't be read again, says so, and tries again", async () => {
@@ -222,6 +248,9 @@ describe("chats", () => {
     const before = server.reads.length;
     await wait(50_000);
     expect(server.reads.length - before).toBeLessThanOrEqual(2);
+    await write(server.world, server.ana, server.bo, "Still there?");
+    await wait(61_000);
+    expect(rows()[0]).toContain("Still there?");
     // Whoever touches the page again is back.
     const rested = server.reads.length;
     await act(async () => { window.dispatchEvent(new Event("pointerdown")); });
@@ -292,12 +321,87 @@ describe("requests", () => {
 
   it("keeps the request and says what is unknown when the answer is lost, and the same press settles it", async () => {
     await open("requests");
-    server.next = ["saved but lost"];
+    server.next = ["lost"];
     await press("Say yes to Ana");
     expect(alertText()).toMatch(/don’t know if this was saved/);
     expect(route.push).not.toHaveBeenCalled();
     await press("Say yes to Ana");
     expect(route.push).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes on after a yes whose answer was lost when the chat itself shows that it was saved", async () => {
+    await open("requests");
+    server.next = ["saved but lost"];
+    await press("Say yes to Ana");
+    expect(alertText()).toBeNull();
+    expect(route.push).toHaveBeenCalledTimes(1);
+  });
+
+  it("says what became of a yes without an answer when the request is gone from the list by itself", async () => {
+    const wait = await openWithClock("requests");
+    server.next = ["saved but lost"];
+    server.nextRead = [failure()];
+    button("Say yes to Ana").focus();
+    await click(button("Say yes to Ana"));
+    await wait(100);
+    expect(alertText()).toMatch(/don’t know if this was saved/);
+    await wait(11_000);
+    expect([rows(), alertText()]).toEqual([[], null]);
+    expect(statusText()).toBe("That request isn’t waiting any more. If your yes was saved, the chat is with your chats.");
+    expect(document.activeElement?.getAttribute("role")).toBe("status");
+  });
+
+  it.each(["on another device", "here, without an answer"])("ends no chat with a no when the yes was already given: %s", async (where) => {
+    await open("requests");
+    if (where.startsWith("here")) {
+      server.next = ["saved but lost"];
+      server.nextRead = [failure()];
+      await press("Say yes to Ana");
+    } else {
+      const answer = await server.world.reader(server.bo.accountId).read({ view: "requests" });
+      if (answer.ok) await run(server.world, server.bo, { kind: "accept", chatId: answer.value.rows[0].chatId });
+    }
+    await press("Say no to Ana");
+    await press("Say no");
+    expect(await atAna()).toEqual(["open"]);
+    expect(rows()).toEqual([]);
+    expect(statusText()).toBe("That chat is open already, so nothing was changed. It is with your chats.");
+  });
+
+  it("says no to nothing while it can't tell how the request stands", async () => {
+    await open("requests");
+    await press("Say no to Ana");
+    server.nextRead = [failure()];
+    await press("Say no");
+    expect(server.sent).toEqual([]);
+    expect(alertText()).toBe("We couldn’t reach Terroir, so nothing was changed. Check the connection, then try again.");
+    await press("Say no");
+    expect(statusText()).toBe("That request is gone. We didn’t tell them.");
+  });
+
+  it("shows where to agree to the member terms when a yes needs that", async () => {
+    await server.world.set(server.bo.accountId, { consent: "outdated" });
+    await open("requests");
+    await press("Say yes to Ana");
+    expect(alertText()).toBe("Agree to the member terms first. Nothing was saved.");
+    expect(document.querySelector('a[href="/pilot/people/me"]')?.textContent).toBe("See the member terms");
+  });
+
+  it.each(["another request", "the same request"])("takes nobody away from a report on %s when a yes is answered", async (which) => {
+    await write(server.world, await server.world.join({ displayName: "Cai" }), server.bo, "Me too");
+    await open("requests");
+    const card = (name: string) => [...document.querySelectorAll("li")].find((row) => row.textContent?.startsWith(name))!;
+    let arrive = () => {};
+    server.next = [new Promise((done) => { arrive = () => done(null); })];
+    await press("Say yes to Ana");
+    await click([...card(which.startsWith("another") ? "Cai" : "Ana").querySelectorAll("button")].find((one) => one.textContent === "Report")!);
+    await settle();
+    arrive();
+    await settle();
+    expect(document.querySelectorAll("dialog[open]")).toHaveLength(1);
+    expect(route.push).not.toHaveBeenCalled();
+    expect(rows()).toHaveLength(which.startsWith("another") ? 1 : 2);
+    expect(statusText()).toBe("You said yes. The chat is with your chats now.");
   });
 
   it("takes away a request that is gone", async () => {
@@ -426,6 +530,7 @@ describe("requests", () => {
 
   it("does nothing for a press right after the list has moved", async () => {
     await open("requests");
+    vi.spyOn(performance, "now").mockReturnValue(10_000);
     await write(server.world, await server.world.join({ displayName: "Cai" }), server.bo, "Me too");
     await comeBack();
     await act(async () => { button("Say yes").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })); });

@@ -30,13 +30,14 @@ export function useInboxCommand(accountId: string) {
   const [problem, setProblem] = useState<Refused | null>(null);
   const sending = useRef(false);
 
-  /** Null for a second press that came before the button was drawn as busy. */
-  async function send<C extends Settling>(command: C): Promise<Sent<ResultOf<C>> | null> {
+  const post = <C extends Settling>(command: C): Promise<Sent<ResultOf<C>>> => sendInbox({ version: 1, accountId, operationKey: crypto.randomUUID(), command });
+  /** For a command that goes with something else before or after it. Null for a second press that came before the button was drawn as busy. */
+  async function run<T>(task: () => Promise<Sent<T>>): Promise<Sent<T> | null> {
     if (sending.current) return null;
     sending.current = true;
     setBusy(true);
     setProblem(null);
-    const sent = await sendInbox({ version: 1, accountId, operationKey: crypto.randomUUID(), command });
+    const sent = await task();
     sending.current = false;
     setBusy(false);
     if (!sent.ok) {
@@ -46,5 +47,5 @@ export function useInboxCommand(accountId: string) {
     return sent;
   }
 
-  return { send, busy, problem: problem?.words ?? null, forget: () => setProblem(null) };
+  return { post, run, send: <C extends Settling>(command: C) => run(() => post(command)), busy, problem, forget: () => setProblem(null) };
 }

@@ -33,6 +33,7 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
   const list = useRef<HTMLOListElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const earlier = useRef<HTMLButtonElement>(null);
+  const above = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const newest = messages.at(-1);
   /** When the newest one that was ever here was written. */
@@ -40,7 +41,9 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
   const drawn = useRef(false);
   /** What came while the reader was further up: the first of them, and how many. */
   const [unseen, setUnseen] = useState<{ first: string; count: number } | null>(null);
-  const [said, setSaid] = useState({ words: "", about: "" });
+  const [said, setSaid] = useState({ words: "", about: "", name });
+  // A name that was hidden since goes from here too, for good: when it comes back, that is no new message.
+  if (said.name !== name) setSaid({ words: "", about: "", name });
 
   // All of it, with what stands below: the newest message alone would lie behind the dock.
   const toEnd = useCallback(() => thread.current?.scrollIntoView({ block: "end" }), []);
@@ -50,10 +53,12 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
   useEffect(() => {
     const mark = end.current;
     if (!mark) return;
-    const watch = new IntersectionObserver(([entry]) => {
-      atEnd.current = entry.isIntersecting;
-      if (entry.isIntersecting) setUnseen(null);
-      onEnd(entry.isIntersecting);
+    const watch = new IntersectionObserver((entries) => {
+      // The last one is how it is now. A busy page hears of several at once.
+      const isIn = entries.at(-1)?.isIntersecting === true;
+      atEnd.current = isIn;
+      if (isIn) setUnseen(null);
+      onEnd(isIn);
     });
     watch.observe(mark);
     return () => watch.disconnect();
@@ -70,13 +75,18 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
     if (atEnd.current && !busy) toEnd();
     // Where nothing moved, what came may be on the screen all the same.
     const isShown = atEnd.current && (!busy || (end.current?.getBoundingClientRect().top ?? 0) <= window.innerHeight);
+    // Said here because the browser says it only after this is drawn, and by then the message would count as seen.
+    if (!isShown && atEnd.current) {
+      atEnd.current = false;
+      onEnd(false);
+    }
     if (isFirst) return;
     const came = theirs.length === 0 ? [] : [theirs.length === 1 ? `New message from ${name}` : `${theirs.length} new messages from ${name}`];
     queueMicrotask(() => {
       if (!isShown && theirs.length > 0) setUnseen((now) => ({ first: now?.first ?? theirs[0].messageId, count: (now?.count ?? 0) + theirs.length }));
-      setSaid({ words: [...came, ...(newest.mine ? ["Your message was sent"] : [])].join(". "), about: newest.messageId });
+      setSaid({ words: [...came, ...(newest.mine ? ["Your message was sent"] : [])].join(". "), about: newest.messageId, name });
     });
-  }, [messages, newest, name, toEnd, isBusy]);
+  }, [messages, newest, name, toEnd, isBusy, onEnd]);
 
   // A reader at the end stays there when the messages or the place to write grow, unless they are busy with one message. What
   // is above them may still be loading when the page opens, so until the reader does something the same goes for the whole page.
@@ -121,7 +131,7 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
     flushSync(put);
     window.scrollBy({ top: first.getBoundingClientRect().top - top, behavior: "instant" });
     // The button is above the older messages now, or gone.
-    if (focusIsFree(list.current?.parentElement)) first.focus({ preventScroll: true });
+    if (focusIsFree(above.current, list.current)) first.focus({ preventScroll: true });
   }
 
   /** Goes to what came, and on from there: the button goes. When not all of it fits on the screen, the first one stands at the top. */
@@ -136,7 +146,7 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
   return (
     <div ref={thread} className={styles.thread}>
       {next !== null && !gone ? (
-        <div className={styles.older}>
+        <div ref={above} className={styles.older}>
           {olderProblem ? <p role="alert" className={`${inbox.problem} text-control`}>{olderProblem}</p> : null}
           <PressButton ref={earlier} busy={isReadingOlder} onClick={() => void showOlder()}>Show earlier messages</PressButton>
         </div>
