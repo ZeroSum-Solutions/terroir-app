@@ -108,14 +108,16 @@ describe("handles and names", () => {
     expect([isReservedHandle("admin"), isReservedHandle("terroir_help"), isReservedHandle("vera_01")]).toEqual([true, true, false]);
   });
 
-  it.each(["Vera", "Vera Ñandú", "李 娜", "नेहा", "V", "é".repeat(DISPLAY_NAME_MAX), "Vera 🍷", "Domaine du Terroir"])("takes the name %s", (name) => {
+  it.each(["Vera", "Vera Ñandú", "李 娜", "नेहा", "V", "é".repeat(DISPLAY_NAME_MAX), "Vera 🍷", "Domaine du Terroir", "शर्मा क्\u200dष", "Vera 👩\u200d🌾"])("takes the name %s", (name) => {
     expect(displayNameSchema.parse(` ${name} `)).toBe(name);
   });
   it.each<[string, string]>([
     ["nothing", "  "], ["a line break", "Vera\nAdmin"], ["text turned round", "Vera\u202eadmin"], ["a hidden space", "Ve\u200bra"],
     ["a blank letter", "\u3164"], ["half a character", "Vera\ud83c"], ["no letter or digit", "🍷"], ["too much", "é".repeat(DISPLAY_NAME_MAX + 1)],
     ["our label for a closed profile", "Former\u00a0 member"], ["our label for a hidden name", "NAME hid\u200dden"],
-    ["our own name in front", "Terroir Support"], ["a handle that may be another person's", "Vera @vera_02"],
+    ["a joiner and a space before our name", "\u200c Terroir Support"], ["a space and a joiner after our label", "Former member \u200d"],
+    ["an unseen mark in our label", "Former\u034f member"], ["an unseen mark in our name", "T\u034ferroir Support"],
+    ["an unseen emoji mark after our label", "Name hidden\ufe0f"], ["our own name in front", "Terroir Support"], ["a handle that may be another person's", "Vera @vera_02"],
   ])("refuses a name with %s", (_why, name) => {
     expect(displayNameSchema.safeParse(name).success).toBe(false);
   });

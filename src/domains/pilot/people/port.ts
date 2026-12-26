@@ -21,17 +21,26 @@ import { ACCOUNT_CHANGED, NEW_PASSWORD_MAX_BYTES, NEW_PASSWORD_MIN } from "@/lib
  *            or PEOPLE_CONSENT_NEEDED, in that order, before its own checks. Lanes that share content reuse these three.
  *
  * PEOPLE FUNCTIONS. To `authenticated`, who is read from the verified token and never from an argument. Each returns its
- * answer schema below exactly, `accountId` included. Only `close_membership` differs: see `delete_account`.
+ * answer schema below exactly, `accountId` included. `open_member_signup` and `close_membership` (`delete_account`) differ.
  *   join_terroir (join), confirm_member_age (confirm_age), save_member_profile (save_profile), set_member_consent
  *   (set_consent), close_membership (delete_account), read_my_membership, read_member_profile, find_members,
- *   read_member_records. For the server's own client only: public_member_profile, the signed-out read of one profile.
- *   Internal, by member id: one that names a person (`personSchema`), and one that gives a standing: joined, age
- *   confirmed, consent given, consent withdrawn. Withdrawn means the latest consent row says no, whatever its version.
- *   `can_see` hides what that profile shared while it is true. An old version is not a withdrawal and hides nothing.
+ *   read_member_records. For the server's own client only: open_member_signup, and public_member_profile (signed out).
+ *   Internal, by actor: the standing, which is joined, age confirmed and consent given. `assert_can_act` asks it first, for
+ *   any actor. One with no open profile has not joined.
+ *   Internal, by member id: one that names a person (`personSchema`), and one that says whether consent is withdrawn: that
+ *   profile's latest consent row says no, whatever its version, also when the profile has closed since. `can_see` asks it
+ *   of whoever shared the item, and hides it from everyone else while it is true. An old version hides nothing.
  * SAFETY MIGRATION: follow, unfollow, answer_follow, remove_follower and the three lists. It also replaces the People
  *   functions that must know follows, blocks, hidden names, suspension or rate: join_terroir (not while suspended),
  *   save_member_profile, close_membership, read_member_profile, public_member_profile, find_members and the naming one.
  *   Until then a "followers" profile is `name_only` and `relation` is no/no.
+ *
+ * MAKING AN ACCOUNT. The server calls `open_member_signup(p_account_id uuid)`, and commits it, before Auth makes the account
+ * under that id. It adds one row, the id and the time, and returns nothing. The sign-up trigger makes no restaurant for an
+ * announced id. It can't ask for the mark, which Auth writes just after it adds the account. So the row is the mark that the
+ * database reads, wherever this file says "marked", and nothing deletes it, also when making the account fails. A row without
+ * an account gives nobody anything: the server may try that id again, or a new one. An id that already has an account is
+ * refused with MEMBER_ACCOUNT_EXISTS, a fault and not an answer for the person.
  *
  * WHICH ID. Content, follows, age and consent rows hold the member id, never the actor id, so a closed profile stays
  * "Former member" when the same account joins again under a new member id. What must outlast a profile, such as a block or
@@ -111,9 +120,12 @@ export const DISPLAY_NAME_MAX = 60;
 /** Control characters, line separators, blank letters and marks that turn text round. They hide or fake a name. */
 export const NAME_FORBIDDEN =
   /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0]/;
-/** Reads as one of our own labels, or fakes a handle. */
+/**
+ * Reads as one of our own labels, or fakes a handle. NFKC first, then without any Default_Ignorable_Code_Point (the database
+ * has no such class, so it lists the ranges), then the spaces. A name may still hold a joiner: some scripts and emoji need it.
+ */
 export function isReservedName(name: string): boolean {
-  const plain = name.normalize("NFKC").replace(/[\u200c\u200d]/g, "").replace(/\s+/g, " ").toLowerCase();
+  const plain = name.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "").replace(/\s+/g, " ").trim().toLowerCase();
   return plain.includes("@") || plain.startsWith("terroir") || plain === FORMER_MEMBER.toLowerCase() || plain === NAME_HIDDEN.toLowerCase();
 }
 /** Needs a letter or a digit. Trimmed here, so a stray space is not a refusal. The database refuses an untrimmed name. */
@@ -197,8 +209,9 @@ export const memberCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ ...signedIn, kind: z.literal("delete_account"), currentPassword: z.string().min(1).max(1024) }),
   /**
    * Follows a profile open to everyone or members at once. One that is "followers" gets a request and waits for a yes, or
-   * the setting would protect nothing. Anyone whose page answers PEOPLE_NOT_FOUND answers it here too. Goes through
-   * `assert_can_act`, whose own refusals (suspended, too many) the safety port names.
+   * the setting would protect nothing. A second `follow` while the request waits changes nothing, unless the profile has opened
+   * to everyone or members since: then the request becomes a "yes". Anyone whose page answers PEOPLE_NOT_FOUND answers it here.
+   * Goes through `assert_can_act`, whose own refusals (suspended, too many) the safety port names.
    */
   z.strictObject({ ...towards, kind: z.literal("follow") }),
   /**
@@ -361,14 +374,18 @@ export function isPeopleRefusal(code: string): code is PeopleRefusalCode {
 
 /* ---------------------------------------------------------------- What the fake and the real adapter both provide */
 
-export type PeopleResult<T, Code extends PeopleRefusalCode = PeopleRefusalCode> = { ok: true; value: T } | { ok: false; code: Code };
+export type PeopleResult<T, Code extends string = PeopleRefusalCode> = { ok: true; value: T } | { ok: false; code: Code };
 type Page<V extends PeopleQuery["view"]> =
   V extends "me" ? MyMembership : V extends "person" ? PersonPage : V extends "find" ? z.infer<typeof foundPeopleSchema>
     : V extends "records" ? MemberRecords : FollowList;
 
 /** Made for one reader: the caller never says who is asking. A fault that is not a refusal is thrown. */
 export interface PeoplePort {
-  run<K extends MemberCommand["kind"]>(command: Extract<MemberCommand, { kind: K }>): Promise<PeopleResult<Extract<MemberAnswer, { kind: K }>>>;
+  /**
+   * `code` is one from above, or one that the Safety lane names: join, save_profile, follow and answer_follow can also get
+   * SAFETY_SUSPENDED, SAFETY_NOT_OPEN or SAFETY_SLOW_DOWN. Those keep that lane's status and words.
+   */
+  run<K extends MemberCommand["kind"]>(command: Extract<MemberCommand, { kind: K }>): Promise<PeopleResult<Extract<MemberAnswer, { kind: K }>, string>>;
   read<V extends PeopleQuery["view"]>(query: Extract<PeopleQuery, { view: V }>): Promise<PeopleResult<Page<V>>>;
 }
 /**
