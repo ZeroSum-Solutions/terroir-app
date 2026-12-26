@@ -29,7 +29,8 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
   const [again, setAgain] = useState(0);
   const recheck = useRecheckOnce();
   const { moved, settledPress } = usePressGuard();
-  useLayoutEffect(() => { moved(); }, [moved, standing, refused]);
+  // The page that comes back after a check of the account counts too.
+  useLayoutEffect(() => { moved(); }, [moved, standing, refused, check]);
 
   // First, so that a person who can't use this part yet reads that once and not once for each list.
   useEffect(() => {

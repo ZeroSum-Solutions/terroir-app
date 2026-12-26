@@ -15,14 +15,16 @@ import { useSafetyPages, type OwnRow } from "./use-safety-pages";
 const WORDS = {
   blocks: {
     title: "Blocked people", about: "While you’re signed in, you don’t see each other. We don’t tell them.", empty: "You haven’t blocked anyone.", older: "Show earlier blocks",
-    since: "Blocked", undo: "Unblock", undoing: "Unblocking…", undone: "Your block has ended.", gone: "Your block had already ended. You can block them again on their profile.", command: "unblock",
+    since: "Blocked", undo: "Unblock", undoing: "Unblocking…", undone: "Your block has ended.", noun: "block", command: "unblock", state: "blocked",
     warning: "This ends your block. A follow that ended with it does not come back.",
   },
   mutes: {
     title: "Muted people", about: "They are out of your lists. They can’t tell.", empty: "You haven’t muted anyone.", older: "Show earlier mutes",
-    since: "Muted", undo: "Unmute", undoing: "Unmuting…", undone: "Your mute has ended.", gone: "", command: "unmute", warning: null,
+    since: "Muted", undo: "Unmute", undoing: "Unmuting…", undone: "Your mute has ended.", noun: "mute", command: "unmute", state: "muted", warning: null,
   },
 } as const;
+
+const CHECKING = "Checking if your block still stands…";
 
 /** The people this person blocked or muted, and the way to undo it. */
 export function HeldPeople({ view, accountId, check }: { view: "blocks" | "mutes"; accountId: string; check: unknown }) {
@@ -35,41 +37,56 @@ export function HeldPeople({ view, accountId, check }: { view: "blocks" | "mutes
   const [status, setStatus] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
 
+  const rowOf = (memberId: string) => heading.current?.closest("section")?.querySelector(`[data-row="${CSS.escape(memberId)}"]`) ?? null;
+
   async function undo(memberId: string) {
+    // Somebody on the list whose last answer never came. What is said about it goes with this press.
+    const unsure = code === "unknown" ? list.rows?.find((row) => row.memberId === asked) : undefined;
     setAsked(memberId);
     setStatus("");
-    if (await send({ kind: words.command, memberId })) ended(memberId, words.undone);
+    const done = await send({ kind: words.command, memberId });
+    if (done) ended(memberId, words.undone);
+    if (unsure && !(done && unsure.memberId === memberId)) await findOut(unsure);
   }
 
   /** Takes the row away, says why, and goes on at the next person, whose row takes its place. */
   function ended(memberId: string, why: string) {
-    const row = heading.current?.closest("section")?.querySelector(`[data-row="${CSS.escape(memberId)}"]`);
+    const row = rowOf(memberId);
     const next = (row?.nextElementSibling ?? row?.previousElementSibling ?? heading.current) as HTMLElement | null;
     const stayed = focusIsFree(row);
-    setSure(null);
+    setSure((now) => (now === memberId ? null : now));
     setStatus(why);
     list.drop((one) => one.memberId === memberId);
     if (stayed) next?.focus({ preventScroll: true });
   }
 
-  async function keep(memberId: string) {
+  /** After an answer that never came: asks whether the block still stands, and takes the row away when it does not. */
+  async function findOut({ memberId, name }: OwnRow<"blocks">) {
+    const now = await readSafety({ view: "relation", memberId }, accountId, new AbortController().signal);
+    const over = `Your ${words.noun}${name ? ` of \u2068${name.displayName}\u2069` : ""} had already ended. You can ${words.noun} them again on their profile.`;
+    if (now.ok && !now.value[words.state] && rowOf(memberId)) return ended(memberId, over);
+    setStatus((said) => (said !== CHECKING ? said : !now.ok ? "" : now.value[words.state] ? "Your block still stands." : over));
+    if (!now.ok) void list.read("all");
+  }
+
+  function keep(row: OwnRow<"blocks">) {
     setSure(null);
+    // A problem with somebody else stays with them.
+    if (asked !== row.memberId) return;
     reset();
     if (code !== "unknown") return;
-    // The answer was lost, so the block may have ended all the same.
-    const now = await readSafety({ view: "relation", memberId }, accountId, new AbortController().signal);
-    if (!now.ok) void list.read("all");
-    else if (!now.value.blocked) ended(memberId, words.gone);
+    setStatus(CHECKING);
+    void findOut(row);
   }
 
   return (
-    <SafetyList title={words.title} about={words.about} empty={words.empty} older={words.older} list={list} rowKey={(row) => row.memberId} heading={heading} status={status} change={`${sure} ${problem}`}>
+    <SafetyList title={words.title} about={words.about} empty={words.empty} older={words.older} list={list} rowKey={(row) => row.memberId} heading={heading} status={status} change={`${sure} ${problem} ${busy}`}>
       {(row) => (
         <Person
           row={row} words={words} busy={busy} working={busy && asked === row.memberId} sure={sure === row.memberId} asking={sure !== null}
           problem={asked === row.memberId ? problem : null}
           onAsk={() => (words.warning === null ? void undo(row.memberId) : setSure(row.memberId))}
-          onUndo={() => void undo(row.memberId)} onKeep={() => void keep(row.memberId)}
+          onUndo={() => void undo(row.memberId)} onKeep={() => keep(row)}
         />
       )}
     </SafetyList>
