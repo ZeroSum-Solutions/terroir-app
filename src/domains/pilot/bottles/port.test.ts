@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   bottleReceiptSchema, bottleRequestSchema, BOTTLES_PAGE_LIMIT, BOTTLES_REFUSALS, bottlesQuerySchema, bottlesViewAnswerSchema, claimDateSchema,
   CLAIM_CONFIDENCES, CLAIM_KINDS, claimSchema, CLAIM_SOURCES, CLAIM_WORDS_MAX, claimCommandSchema, CLAIMS_MAX, ENTRY_SOURCES, entryKindSchema,
-  historyEntrySchema, isBottlesRefusal, isStockCommand, matchBottleReceipt, ownBottleSchema, preservationSchema, stockCommandSchema, WASTE_REASONS,
+  historyEntrySchema, isBottlesRefusal, isStockCommand, matchBottleReceipt, OUT_REASONS, ownBottleSchema, preservationSchema, stockCommandSchema, WASTE_REASONS,
   type BottleReceipt, type BottleRequest,
 } from "./port";
 
@@ -18,9 +18,12 @@ const COMMANDS: Record<string, unknown>[] = [
   { kind: "waste", ...drawn, reason: "corked" },
   { kind: "close", ...seen },
   { kind: "undo", ...drawn, undoesKey: id(7), sameBottleHere: true },
+  { kind: "take_out", ...seen, reason: "sold", note: "To a friend's friend" },
+  { kind: "put_back", ...seen, undoesKey: id(7), sameBottleHere: true },
   { kind: "add_claim", bottleId: id(1), claim },
   { kind: "correct_claim", bottleId: id(1), entryId: id(6), claim },
   { kind: "take_back_claim", bottleId: id(1), entryId: id(6) },
+  { kind: "correct_year", bottleId: id(1), vintageKind: "year", vintageYear: 2016, seen: { vintageKind: "unknown", vintageYear: null } },
 ];
 const place = { locationId: id(20), path: ["Home", "Basement"] };
 const slot = { unitId: id(21), unitName: "Hall rack", slotName: "Row 2, column 4" };
@@ -35,11 +38,14 @@ const ENTRIES: Record<string, unknown>[] = [
   { kind: "close", ...step },
   { kind: "count", ...step, remainingMl: 500 },
   { kind: "move", ...step, from: place, to: { ...place, locationId: id(22) } },
+  { kind: "take_out", ...step, operationKey: id(7), undone: false, reason: "sold", note: null },
+  { kind: "put_back", ...step, undoes: id(6) },
   { kind: "placed", ...step, ...slot },
   { kind: "left", ...step, ...slot, reason: "moved" },
   { kind: "claim", ...row, said: claim, takenBackAt: null, earlier: [{ ...row, said: { ...claim, words: null } }] },
+  { kind: "year", ...row, before: { vintageKind: "unknown", vintageYear: null }, after: { vintageKind: "year", vintageYear: 2016 } },
 ];
-const LEFT = ENTRIES[ENTRIES.length - 2];
+const [LEFT, TOLD] = ENTRIES.slice(-3);
 const bottle = {
   bottleId: id(1), wine: { producerName: "Casa Verde", wineName: "Tinto", vintageKind: "year", vintageYear: 2016 }, capacityMl: 750,
   state: { status: "sealed", remainingMl: 750, version: 0 }, gone: false, canService: true, place, slot, page: { wineId: id(30), editionId: null },
@@ -65,7 +71,7 @@ const kinds = (schema: { options: readonly { shape: { kind: { value: string } } 
 
 describe("commands", () => {
   it("has a valid example of every command", () => {
-    expect(COMMANDS.map(({ kind }) => kind)).toEqual([...kinds(stockCommandSchema), ...kinds(claimCommandSchema)]);
+    expect(COMMANDS.map(({ kind }) => kind)).toEqual([...kinds(stockCommandSchema), ...kinds(claimCommandSchema), "correct_year"]);
     for (const command of COMMANDS) expect(ok(bottleRequestSchema, request(command)), String(command.kind)).toBe(true);
   });
 
@@ -93,6 +99,24 @@ describe("commands", () => {
     }
     expect(ok(stockCommandSchema, { ...undo, sameBottleHere: false })).toBe(false);
     expect(ok(stockCommandSchema, { ...waste, reason: "sold" })).toBe(false);
+  });
+
+  it("takes a sealed bottle out for a reason, with a note for another one, and needs the person's word to put it back", () => {
+    const [out, back] = COMMANDS.slice(5, 7);
+    for (const reason of Object.keys(OUT_REASONS)) expect(ok(bottleRequestSchema, request({ ...out, reason, note: null })), reason).toBe(reason !== "other");
+    expect(ok(bottleRequestSchema, request({ ...out, reason: "other" }))).toBe(true);
+    for (const bad of [{ reason: "drunk" }, { note: "" }, { note: " " }, { note: "a\tb" }, { note: "a".repeat(CLAIM_WORDS_MAX + 1) }]) expect(ok(bottleRequestSchema, request({ ...out, ...bad })), JSON.stringify(bad)).toBe(false);
+    expect(ok(bottleRequestSchema, request({ ...back, sameBottleHere: false }))).toBe(false);
+  });
+
+  it("corrects a vintage to another one that can be: a year goes with a year and with nothing else", () => {
+    const year = COMMANDS[COMMANDS.length - 1];
+    const to = (vintageKind: string, vintageYear: number | null, from = year.seen) => ok(bottleRequestSchema, request({ ...year, vintageKind, vintageYear, seen: from }));
+    const [none, old] = [{ vintageKind: "non_vintage", vintageYear: null }, { vintageKind: "year", vintageYear: 2015 }];
+    expect([to("year", 1800), to("year", 2200), to("non_vintage", null), to("unknown", null, old), to("year", 2016, old), to("year", 2016, none)]).toEqual(Array(6).fill(true));
+    expect([to("year", 1799), to("year", 2201), to("year", 2016.5), to("year", null), to("non_vintage", 2016), to("unknown", 2016), to("soon", null)]).toEqual(Array(7).fill(false));
+    // The same again corrects nothing.
+    expect([to("unknown", null), to("year", 2015, old), to("non_vintage", null, none)]).toEqual([false, false, false]);
   });
 
   it("takes an id in one form only", () => {
@@ -126,8 +150,9 @@ describe("what the owner says about the past", () => {
   });
 
   it("offers every choice in plain words", () => {
-    const words = [CLAIM_KINDS, CLAIM_SOURCES, CLAIM_CONFIDENCES, WASTE_REASONS].flatMap((choices) => Object.values(choices));
-    expect(new Set(words).size).toBe(words.length);
+    const lists = [CLAIM_KINDS, CLAIM_SOURCES, CLAIM_CONFIDENCES, WASTE_REASONS, OUT_REASONS].map((choices) => Object.values(choices));
+    for (const list of lists) expect(new Set(list).size).toBe(list.length);
+    const words = lists.flat();
     for (const word of words) expect(word).toMatch(/^[A-Z][A-Za-z' ]+$/);
   });
 
@@ -135,6 +160,7 @@ describe("what the owner says about the past", () => {
     expect([...[CLAIM_KINDS, CLAIM_SOURCES, CLAIM_CONFIDENCES].map((choices) => Object.keys(choices)), preservationSchema.options].map((words) => [...words].sort().join())).toEqual([
       "bought,gift,inherited,inspected,other,stored", "bottle,memory,paper,seller,someone,unknown", "likely,sure,unsure", "argon,coravin,none,vacuum",
     ]);
+    expect(Object.keys(OUT_REASONS)).toEqual(["sold", "given_away", "broken", "lost", "mistake", "other"]);
     expect([CLAIM_WORDS_MAX, CLAIMS_MAX, BOTTLES_PAGE_LIMIT]).toEqual([500, 100, 100]);
   });
 });
@@ -163,9 +189,15 @@ describe("receipts", () => {
     for (const nothing of [null, undefined, "", { ok: true }]) expect(matchBottleReceipt(sent, nothing)).toBeNull();
   });
 
-  it("shows the bottle after a stock command and never after a claim", () => {
+  it("shows the bottle after a stock command and never after another, and how many bottles only for a corrected year", () => {
     for (const command of COMMANDS) {
       const stock = kinds(stockCommandSchema).includes(String(command.kind));
+      const counted = { ...receipt, command, state: stock ? receipt.state : null, bottles: 6 };
+      expect(ok(bottleReceiptSchema, counted), String(command.kind)).toBe(command.kind === "correct_year");
+      if (command.kind === "correct_year") {
+        expect([ok(bottleReceiptSchema, { ...counted, bottles: 0 }), ok(bottleReceiptSchema, { ...counted, bottles: undefined }), ok(bottleReceiptSchema, { ...counted, state: receipt.state })]).toEqual([false, false, false]);
+        continue;
+      }
       expect(isStockCommand(bottleRequestSchema.parse(request(command)).command)).toBe(stock);
       expect(ok(bottleReceiptSchema, { ...receipt, command }), String(command.kind)).toBe(stock);
       expect(ok(bottleReceiptSchema, { ...receipt, command, state: null }), String(command.kind)).toBe(!stock);
@@ -178,7 +210,8 @@ describe("reads", () => {
     expect(ENTRIES.map(({ kind }) => kind)).toEqual(kinds(historyEntrySchema));
     expect([...entryKindSchema.options].sort()).toEqual(kinds(historyEntrySchema).sort());
     expect(ENTRY_SOURCES).toEqual({
-      added: "receipt", open: "ledger", pour: "ledger", waste: "ledger", undo: "ledger", close: "ledger", count: "ledger", move: "ledger", placed: "storage", left: "storage", claim: "owner",
+      added: "receipt", open: "ledger", pour: "ledger", waste: "ledger", undo: "ledger", close: "ledger", count: "ledger", move: "ledger", take_out: "ledger", put_back: "ledger",
+      placed: "storage", left: "storage", claim: "owner", year: "owner",
     });
     for (const entry of ENTRIES) {
       expect(ok(historyEntrySchema, entry), String(entry.kind)).toBe(true);
@@ -196,10 +229,9 @@ describe("reads", () => {
   it("reads odd stored words, so one row can't close a page", () => {
     const odd = "tab\tand blank ";
     const [added, , , waste] = ENTRIES;
-    const told = ENTRIES[ENTRIES.length - 1];
     for (const entry of [
-      { ...added, note: odd }, { ...waste, reason: "" }, { ...told, said: { ...claim, words: odd } }, { ...told, said: { ...claim, kind: "other", words: null } }, { ...LEFT, reason: null },
-      { ...ENTRIES[6], remainingMl: 0 }, { ...told, earlier: Array(CLAIMS_MAX - 1).fill({ ...row, said: claim }) },
+      { ...added, note: odd }, { ...waste, reason: "" }, { ...TOLD, said: { ...claim, words: odd } }, { ...TOLD, said: { ...claim, kind: "other", words: null } }, { ...LEFT, reason: null },
+      { ...ENTRIES[8], reason: "old", note: odd }, { ...ENTRIES[6], remainingMl: 0 }, { ...TOLD, earlier: Array(CLAIMS_MAX - 1).fill({ ...row, said: claim }) },
     ]) {
       expect(ok(historyEntrySchema, entry)).toBe(true);
     }
@@ -220,10 +252,10 @@ describe("reads", () => {
   it("answers each view for one account, with at most a page of rows", () => {
     const counts = { sealed: 1, open: 0, closed: 0 };
     const bodies = {
-      bottle: { bottle, rows: ENTRIES, next: null }, wine: { counts, rows: [bottle], next: "a" },
+      bottle: { bottle, sameWine: 6, rows: ENTRIES, next: null }, wine: { counts, rows: [bottle], next: "a" }, gone: { rows: [bottle], next: null },
       records: { rows: ENTRIES.map((entry) => ({ bottleId: id(1), wine: bottle.wine, capacityMl: 750, gone: false, entry })), next: null },
     };
-    for (const view of ["bottle", "wine", "records"] as const) {
+    for (const view of ["bottle", "wine", "gone", "records"] as const) {
       const [answer, body] = [{ version: 1, accountId: id(9), view }, bodies[view]];
       expect(ok(bottlesViewAnswerSchema(view), { ...answer, body }), view).toBe(true);
       expect([...loose(bottlesViewAnswerSchema(view), { ...answer, body }), ...lacking(bottlesViewAnswerSchema(view), { ...answer, body })]).toEqual([]);
@@ -234,7 +266,7 @@ describe("reads", () => {
   });
 
   it("asks for a bottle, a wine or everything, and never for a person", () => {
-    const queries = [{ view: "bottle", id: id(1) }, { view: "wine", wineId: id(30) }, { view: "wine", wineId: id(30), editionId: id(31) }, { view: "records" }];
+    const queries = [{ view: "bottle", id: id(1) }, { view: "wine", wineId: id(30) }, { view: "wine", wineId: id(30), editionId: id(31) }, { view: "gone" }, { view: "records" }];
     for (const query of queries) {
       expect(ok(bottlesQuerySchema, { ...query, after: "a".repeat(200) })).toBe(true);
       for (const extra of [{ accountId: id(9) }, { tenantId: id(9) }, { after: "" }, { after: "a".repeat(201) }]) expect(ok(bottlesQuerySchema, { ...query, ...extra })).toBe(false);

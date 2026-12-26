@@ -3,7 +3,7 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import {
   BOTTLES_PAGE_LIMIT, bottleRequestSchema, bottlesQuerySchema, claimIsAhead, CLAIMS_MAX, isStockCommand, orderHistory, stateAfter,
   type BottleReceipt, type BottleRequest, type BottlesAnswer, type BottlesPort, type BottlesQuery, type BottlesRead, type ClaimCommand,
-  type HistoryEntry, type OwnBottle, type StockCommand,
+  type HistoryEntry, type OwnBottle, type StockCommand, type YearCommand,
 } from "./port";
 
 /**
@@ -25,13 +25,14 @@ type Place = OwnBottle["place"];
 type Slot = NonNullable<OwnBottle["slot"]>;
 /** The rows of one claim, oldest first. Each one replaces the one before. */
 type Told = { rows: Entry<"claim">["earlier"]; takenBackAt: string | null };
-type Bottle = Omit<OwnBottle, "canService"> & { owner: string; recorded: Exclude<HistoryEntry, { kind: "claim" }>[]; claims: Told[] };
+/** `typed`: what the wine was called when it was first added, which stands for its id. */
+type Bottle = Omit<OwnBottle, "canService"> & { owner: string; typed: string; recorded: Exclude<HistoryEntry, { kind: "claim" }>[]; claims: Told[] };
 export type NewBottles = Pick<OwnBottle, "wine" | "place"> & { capacityMl?: number; count?: number; note?: string; page?: OwnBottle["page"] };
 
 export type FakeBottles = {
   /** The port for one signed-in account, or for a visitor. */
   as(accountId: string | null): BottlesPort;
-  /** Adds bottles together, as the collection page does. Answers their ids. */
+  /** Adds bottles together, as the collection page does. Answers their ids. The same words and size stand for the same saved wine, which keeps the year as it was corrected. In the ledger the same words typed anew are another wine. */
   add(actorId: string, bottles: NewBottles): string[];
   /** Moves a sealed bottle, as the collection page does. */
   move(bottleId: string, to: Place): void;
@@ -88,28 +89,37 @@ export function createFakeBottles({ accounts, now = () => Date.now() }: { accoun
     const step = { ...row(), version: state.version };
     if (command.kind === "open") return { kind: "open", ...step, preservation: command.preservation };
     if (command.kind === "close") return { kind: "close", ...step };
+    if (command.kind === "take_out") return { kind: "take_out", ...step, operationKey, undone: false, reason: command.reason, note: command.note };
+    if (command.kind === "put_back") return { kind: "put_back", ...step, undoes };
     const drawn = { ...step, amountMl: command.amountMl, remainingMl: state.remainingMl };
     if (command.kind === "undo") return { kind: "undo", ...drawn, undoes };
     return command.kind === "pour" ? { kind: "pour", ...drawn, operationKey, undone: false }
       : { kind: "waste", ...drawn, operationKey, undone: false, reason: command.reason };
   }
 
-  /** `pilot_commit_physical_service`, in the order in which it checks. */
+  /** `pilot_commit_physical_service` and `take_out_personal_bottle`, in the order in which they check. */
   function commitStock(bottle: Bottle, operationKey: string, command: StockCommand): BottlesAnswer<BottleReceipt> {
     const { state } = bottle;
     const seen = command.expectedVersion === state.version && (!("remainingMl" in command) || command.remainingMl === state.remainingMl);
-    if (bottle.gone || !seen) return refuse("BOTTLES_CHANGED");
+    if (bottle.gone !== (command.kind === "put_back") || !seen) return refuse("BOTTLES_CHANGED");
     const drawn = bottle.recorded.find((entry): entry is Entry<"pour" | "waste"> => (entry.kind === "pour" || entry.kind === "waste")
       && command.kind === "undo" && entry.operationKey === command.undoesKey);
     if (command.kind === "undo" && state.status === "open" && (!drawn || drawn.undone || drawn.amountMl !== command.amountMl)) {
       return refuse("BOTTLES_UNDO_UNAVAILABLE");
     }
+    // While a bottle is gone, no event comes after its last one.
+    const out = bottle.recorded.find((entry): entry is Entry<"take_out"> => entry.kind === "take_out" && command.kind === "put_back"
+      && entry.operationKey === command.undoesKey && entry.version === state.version);
+    if (command.kind === "put_back" && !out) return refuse("BOTTLES_UNDO_UNAVAILABLE");
     const after = stateAfter(bottle, command);
     if (!after) return refuse("BOTTLES_CHANGED");
-    if (drawn) drawn.undone = true;
-    const entry = entryOf(command, after, operationKey, drawn?.entryId ?? "");
+    const undone = drawn ?? out;
+    if (undone) undone.undone = true;
+    const entry = entryOf(command, after, operationKey, undone?.entryId ?? "");
     bottle.recorded = [...bottle.recorded, entry];
     bottle.state = after;
+    bottle.gone = command.kind === "take_out";
+    if (bottle.gone) leave(bottle, "retired");
     if (after.status !== state.status) leave(bottle, after.status === "open" ? "opened" : "finished");
     return give({ version: 1, operationKey, replayed: false, command, entryId: entry.entryId, state: after });
   }
@@ -130,17 +140,36 @@ export function createFakeBottles({ accounts, now = () => Date.now() }: { accoun
     return give({ version: 1, operationKey, replayed: false, command, entryId: written.entryId, state: null });
   }
 
+  const sameWine = (bottle: Bottle) => [...bottles.values()].filter(({ owner, typed }) => owner === bottle.owner && typed === bottle.typed);
+
+  /** `correct_personal_wine_year`, after the key and the bottle were found. */
+  function correctYear(bottle: Bottle, operationKey: string, command: YearCommand): BottlesAnswer<BottleReceipt> {
+    const { vintageKind, vintageYear, seen } = command;
+    const before = { vintageKind: bottle.wine.vintageKind, vintageYear: bottle.wine.vintageYear };
+    if (seen.vintageKind !== before.vintageKind || seen.vintageYear !== before.vintageYear) return refuse("BOTTLES_CHANGED");
+    if (claimIsAhead(vintageYear === null ? null : String(vintageYear), new Date(now()))) return refuse("BOTTLES_DATE_AHEAD");
+    const after = { vintageKind, vintageYear }, written = row(), all = sameWine(bottle);
+    for (const one of all) {
+      one.wine = { ...one.wine, ...after };
+      one.recorded = [...one.recorded, { kind: "year", ...written, before, after }];
+      // The fake knows no vintages of a page, so it only lets go of the old one.
+      if (one.page) one.page = { ...one.page, editionId: null };
+    }
+    return give({ version: 1, operationKey, replayed: false, command, entryId: written.entryId, state: null, bottles: all.length });
+  }
+
   function run({ actorId, canService }: FakeAccount, { operationKey, command }: BottleRequest): BottlesAnswer<BottleReceipt> {
-    const stock = isStockCommand(command);
-    const key = `${actorId}/${stock ? "stock" : "claim"}/${operationKey}`;
+    const stock = isStockCommand(command), isYear = command.kind === "correct_year";
+    const key = `${actorId}/${stock || isYear ? "ledger" : "claim"}/${operationKey}`;
     const known = receipts.get(key);
     const bottle = ownBottle(actorId, command.bottleId);
     // The ledger looks at its own keys only after the bottle and the grant.
-    if (stock && !bottle) return refuse("BOTTLES_NOT_FOUND");
-    if (stock && canService === false) return refuse("BOTTLES_SERVICE_OFF");
+    const isLedgers = stock && command.kind !== "take_out" && command.kind !== "put_back";
+    if (isLedgers && !bottle) return refuse("BOTTLES_NOT_FOUND");
+    if (isLedgers && canService === false) return refuse("BOTTLES_SERVICE_OFF");
     if (known) return JSON.stringify(known.command) === JSON.stringify(command) ? give({ ...known, replayed: true }) : refuse("BOTTLES_KEY_CONFLICT");
     if (!bottle) return refuse("BOTTLES_NOT_FOUND");
-    const answer = stock ? commitStock(bottle, operationKey, command) : recordClaim(bottle, operationKey, command);
+    const answer = stock ? commitStock(bottle, operationKey, command) : isYear ? correctYear(bottle, operationKey, command) : recordClaim(bottle, operationKey, command);
     if (answer.ok) receipts.set(key, structuredClone(answer.value));
     return answer;
   }
@@ -170,7 +199,7 @@ export function createFakeBottles({ accounts, now = () => Date.now() }: { accoun
     if (query.view === "bottle") {
       const bottle = ownBottle(actorId, query.id);
       if (!bottle) return refuse("BOTTLES_NOT_FOUND");
-      return answer({ bottle: shown(bottle) }, page(read, historyOf(bottle), ({ entryId }) => entryId, orderHistory, after));
+      return answer({ bottle: shown(bottle), sameWine: sameWine(bottle).length }, page(read, historyOf(bottle), ({ entryId }) => entryId, orderHistory, after));
     }
     const mine = [...bottles.values()].filter(({ owner }) => owner === actorId).sort(byId);
     if (query.view === "wine") {
@@ -181,6 +210,7 @@ export function createFakeBottles({ accounts, now = () => Date.now() }: { accoun
       return answer({ counts: { sealed: count("sealed"), open: count("open"), closed: count("closed") } },
         page(read, ofWine, ({ bottleId }) => bottleId, (rows) => rows.sort((one, other) => place(one) - place(other) || byId(one, other)), after));
     }
+    if (query.view === "gone") return answer(null, page(read, mine.filter(({ gone }) => gone).map(shown), ({ bottleId }) => bottleId, (rows) => rows.sort(byId), after));
     type Row = BottlesRead<"records">["rows"][number];
     const records = mine.flatMap((bottle) => historyOf(bottle).map((entry): Row => ({ bottleId: bottle.bottleId, wine: bottle.wine, capacityMl: bottle.capacityMl, gone: bottle.gone, entry })));
     const order = (rows: Row[]) => [...Map.groupBy(rows.sort(byId), ({ bottleId }) => bottleId).values()].flatMap((own) =>
@@ -213,10 +243,12 @@ export function createFakeBottles({ accounts, now = () => Date.now() }: { accoun
     as,
     add(owner, { wine, place, capacityMl = 750, count = 1, note = "Added by hand", page: linked = null }) {
       const added = { kind: "added", ...row(), count, place, note } as const;
+      const typed = JSON.stringify([wine.producerName, wine.wineName, wine.vintageKind, wine.vintageYear, capacityMl]);
+      const known = [...bottles.values()].find((one) => one.owner === owner && one.typed === typed);
       return Array.from({ length: count }, () => {
         const bottleId = crypto.randomUUID();
         bottles.set(bottleId, structuredClone({
-          bottleId, owner, wine, capacityMl, place, slot: null, page: linked, gone: false, recorded: [added], claims: [],
+          bottleId, owner, typed, wine: known?.wine ?? wine, capacityMl, place, slot: null, page: linked, gone: false, recorded: [added], claims: [],
           state: { status: "sealed", remainingMl: capacityMl, version: 0 },
         }));
         return bottleId;

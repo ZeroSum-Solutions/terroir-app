@@ -16,9 +16,9 @@ export function HistoryLine({ entry, onChange, onTakeBack }: { entry: HistoryEnt
   const { title, date, details } = useMemo(() => entryWords(entry), [entry]);
   const before = useMemo(() => (entry.kind === "claim" ? entry.earlier.map((one) => ({ entryId: one.entryId, words: earlierWords(one) })) : []), [entry]);
   const said = entry.kind === "claim";
-  const over = (said && entry.takenBackAt !== null) || ((entry.kind === "pour" || entry.kind === "waste") && entry.undone);
+  const over = (said && entry.takenBackAt !== null) || ("undone" in entry && entry.undone);
   return (
-    <li tabIndex={-1} data-entry={entry.entryId} data-over={over || undefined} className={`${styles.line} ${said ? styles.said : ""} focus-ring`}>
+    <li tabIndex={-1} data-entry={entry.entryId} data-over={over || undefined} className={`${styles.line} ${ENTRY_SOURCES[entry.kind] === "owner" ? styles.said : ""} focus-ring`}>
       <p className="text-ledger text-ink-soft"><bdi>{said ? date : <time dateTime={entry.at}>{date}</time>}</bdi> · <span data-source>{SOURCE_WORDS[ENTRY_SOURCES[entry.kind]]}</span></p>
       <h3 className={`${styles.title} text-body-lg font-semibold`}>{title}</h3>
       {details.map((words, index) => <p key={index} className="whitespace-pre-line text-control">{words}</p>)}
