@@ -451,6 +451,14 @@ describe("changing the photos of an item", () => {
     expect(drawn).toBeLessThan(5);
   });
 
+  it("tells the newest onChange, for a screen that writes a new one on each draw", async () => {
+    const told: string[] = [];
+    const picker = await mount({ opened, onChange: () => { told.push("first"); } });
+    await picker.show({ onChange: () => { told.push("newest"); } });
+    await picker.press("Remove photo 1");
+    expect(told).toEqual(["first", "newest"]);
+  });
+
   it("keeps the focus in the list when a photo is removed or sent again", async () => {
     between = () => Promise.reject(new TypeError("offline"));
     const picker = await mount({ opened, most: 2 });
