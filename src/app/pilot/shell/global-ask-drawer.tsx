@@ -4,10 +4,11 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ChevronRight, Sparkles, X } from "lucide-react";
 
 import { PilotAssistantSheet } from "@/components/pilot-assistant";
-import { selectedWorkspace, workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
+import { workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { useAssistantEntity, type PublishedEntity } from "@/lib/pilot/assistant-entity";
 import { onOpenAssistant } from "@/lib/pilot/assistant-events";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
+import { shownWorkspace } from "./consumer-tabs";
 import styles from "./global-ask.module.css";
 
 type BusinessWorkspaceContext = Extract<WorkspaceContext, { kind: "business" }>;
@@ -117,7 +118,7 @@ export function GlobalAskDrawer({
   /** The sheet lasts while the page keeps its workspace. A venue picked only for Ask lasts while the page itself stays. */
   function leavingLoses(destination: string): boolean {
     if (!destination.startsWith("/")) return false;
-    const next = new URL(destination, window.location.origin), workspace = selectedWorkspace(contexts, next.searchParams);
+    const next = new URL(destination, window.location.origin), workspace = shownWorkspace(next.pathname, contexts, next.searchParams);
     return isExcludedPath(next.pathname) || (workspace ? workspaceKey(workspace) : "none") !== currentKey
       || (current?.kind !== "business" && next.pathname !== pathname);
   }

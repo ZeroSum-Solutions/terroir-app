@@ -8,6 +8,12 @@ const CANDIDATE_PAGES = new Set([
   "/pilot", "/pilot/receiving", "/pilot/start",
   "/pilot/service", "/pilot/count", "/pilot/collection", "/pilot/discovery",
   "/pilot/today", "/pilot/cellar", "/pilot/tour", "/pilot/setup", "/pilot/setup/venue", "/pilot/team", "/pilot/purchasing", "/pilot/account",
+  // Consumer side: exact pages, with ids in the query. Signed-out people reach these too, so each page decides what it shows.
+  "/pilot/age", "/pilot/bottles", "/pilot/clubs", "/pilot/clubs/club", "/pilot/clubs/event",
+  "/pilot/feed", "/pilot/feed/post", "/pilot/inbox", "/pilot/inbox/chat", "/pilot/label",
+  "/pilot/learn", "/pilot/learn/lesson", "/pilot/market", "/pilot/market/listing",
+  "/pilot/people", "/pilot/people/join", "/pilot/people/me", "/pilot/producers", "/pilot/producers/manage",
+  "/pilot/safety", "/pilot/safety/desk", "/pilot/storage", "/pilot/storage/unit", "/pilot/story", "/pilot/wines",
 ]);
 
 /** Pages served as whole documents only: GET, never HEAD, a router fetch or an action. */
