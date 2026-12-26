@@ -92,11 +92,11 @@ Today a collector's wine gets its own private random identity. So restaurant and
 
 | Id | Name | Owned paths | Migrations needed | Protected | Can start |
 |---|---|---|---|---|---|
-| P | Platform | `src/proxy.ts`, `src/lib/pilot/`, `src/lib/security/`, `src/lib/supabase/`, `src/lib/api-route-inventory/`, `src/lib/observability/`, `src/app/api/pilot/workspaces/`, `src/domains/personas/`, `src/app/pilot/{layout.tsx,page.tsx,pilot-client.tsx,workspace-navigation.tsx,shell,home,start,age}`, `src/app/api/pilot/age/`, `src/test/contracts/` except S's files, `src/test/fixtures/`, API ledgers in `docs/`, `docs/agent/`, `AGENTS.md`, `NOTICE.md`, `package.json`, the lockfile, `next.config.ts`, `playwright.config.ts`, shared helpers in `e2e/`, CI, `scripts/` except S's files | none | yes | Wave 0 |
+| P | Platform | `src/proxy.ts`, `src/lib/pilot/` except L3's folder, `src/lib/security/`, `src/lib/supabase/`, `src/lib/api-route-inventory/`, `src/lib/observability/`, `src/app/api/pilot/workspaces/`, `src/domains/personas/`, `src/app/pilot/{layout.tsx,page.tsx,pilot-client.tsx,workspace-navigation.tsx,shell,home,start,age}`, `src/app/api/pilot/age/`, `src/test/contracts/` except S's files, `src/test/fixtures/`, API ledgers in `docs/`, `docs/agent/`, `AGENTS.md`, `NOTICE.md`, `package.json`, the lockfile, `next.config.ts`, `playwright.config.ts`, shared helpers in `e2e/`, CI, `scripts/` except S's files | none | yes | Wave 0 |
 | S | Schema | `supabase/`, `scripts/db/`, `scripts/{check-migration-manifest,check-down-migrations,build-schema-snapshot}*`, the manifest file (`docs/plans/2026-08-24-visual-wine-platform-spec-list.md`), `src/types/database.ts`, `docs/runbooks/`, `src/test/contracts/*-migration.test.ts`, `src/test/contracts/schema-*.test.ts` | writes all | yes | Wave 0 |
 | L1 | People | set `people`; `src/app/login/`, `src/lib/auth/` | `member_accounts`, `member_profiles`, `member_profile_commands`, `member_follows` | yes | Wave 0 |
 | L2 | Safety | set `safety` | `member_safety`, `member_reports`, `member_moderation`, `member_reads` | yes | Wave 0 |
-| L3 | Media | set `media` | `member_media`, `member_reads` | yes | Wave 0 |
+| L3 | Media | set `media`; `src/lib/pilot/photo/`, the photo clean-up that L7 uses too | `member_media`, `member_reads` | yes | Wave 0 |
 | L4 | Wines | set `wines` | `wine_pages` | no | Wave 1 |
 | L5 | Storage | set `storage` | `storage_maps` | yes (stock) | Wave 1 |
 | L6 | Bottles | set `bottles`; set `collection`; `src/adapters/pilot/collection-*` | `personal_bottle_history` | yes (stock) | Wave 1 |
@@ -336,7 +336,7 @@ Any lane may build in Wave 1, but no write adapter for shared content merges unt
 3. **Panels, not edits.** To appear on a wine or person page, a lane fills its own `wine-panel.tsx` or `person-panel.tsx`. It never edits the host page.
 4. **A new route after the skeleton is a request to P.** Generated files are regenerated, never merged by hand.
 5. **Do not touch `docs/feature-ledger.json` or `docs/product-contract-conformance.json`.** The checks fix the ledger at 269 old requirements.
-6. **Lanes import only another lane's `port.ts` or shared component.** Never its adapter or tables.
+6. **Lanes import only another lane's `port.ts` or shared component,** and `src/lib/pilot/`. Never its adapter or tables.
 7. **Security headers belong to P.** Camera, sockets, outside images and WebAssembly are all blocked today. Each opening is its own protected PR with a reason.
 8. **A dependency is its own PR, by P,** with the licence in `NOTICE.md`.
 9. **Styles stay in a lane's CSS module,** with `DESIGN.md` tokens. `globals.css` and `shell.css` are frozen.
