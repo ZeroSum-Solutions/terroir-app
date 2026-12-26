@@ -179,7 +179,7 @@ describe("what other people can read", () => {
     ["my own page with a follow of myself", { detail: "full", isMe: true }, false],
     ["the page of a former member", { person: { state: "former" } }, false],
     ["a page for someone else's hidden name", { person: { state: "hidden", memberId: id(5) } }, false],
-    ["my own page while my name is hidden", { person: { state: "hidden", memberId: id(5) }, detail: "full", isMe: true, relation: null }, true],
+    ["my own page without my name", { person: { state: "hidden", memberId: id(5) }, detail: "full", isMe: true, relation: null }, false],
     ["a visitor given only a name", { relation: null }, false],
     ["only a name for a follower who was accepted", { relation: { iFollow: "yes", followsMe: "no" } }, false],
   ])("reads a person page: %s", (_what, change, good) => {

@@ -5,9 +5,10 @@ import { SETUP_REFUSALS } from "@/domains/setup/onboarding-contract";
 import { ACCOUNT_CHANGED, NEW_PASSWORD_MAX_BYTES, NEW_PASSWORD_MIN } from "@/lib/pilot/account-contract";
 
 /**
- * People port: joining, age, consent, profiles and who follows whom. It is the schema request for migration 0198, and
- * for the `follows` part of 0199. The database checks everything here again. Section 2 of the consumer build plan
- * holds the rules for every table and function; this file adds only what is special to people.
+ * People port: joining, age, consent, profiles and who follows whom. It is the schema request for the People migrations
+ * (0198 and the number after it), and for the `follows` part of the safety migration that comes next. The database checks
+ * everything here again. Section 2 of the consumer build plan holds the rules for every table and function; this file adds
+ * only what is special to people.
  *
  * THREE FACTS THAT ARE NEVER THE SAME THING
  *   marked   the server made this account for a member: `app_metadata[MEMBER_MARK] = true`, which a person can't edit.
@@ -16,10 +17,10 @@ import { ACCOUNT_CHANGED, NEW_PASSWORD_MAX_BYTES, NEW_PASSWORD_MIN } from "@/lib
  *   joined   the account's actor has an open row in `member_profiles`. A restaurant account can join too. It is not
  *            marked, and keeps its restaurant.
  *   ready    joined, and the profile's latest age confirmation and latest consent count under today's versions. Every
- *            write of shared content needs it: `assert_can_act` (0199) refuses with PEOPLE_NOT_JOINED, PEOPLE_AGE_NEEDED
+ *            write of shared content needs it: `assert_can_act` (safety) refuses with PEOPLE_NOT_JOINED, PEOPLE_AGE_NEEDED
  *            or PEOPLE_CONSENT_NEEDED, in that order, before its own checks. Lanes that share content reuse these three.
  *
- * FUNCTIONS FOR 0198. To `authenticated`, who is read from the verified token and never from an argument. Each returns its
+ * PEOPLE FUNCTIONS. To `authenticated`, who is read from the verified token and never from an argument. Each returns its
  * answer schema below exactly, `accountId` included. Only `close_membership` differs: see `delete_account`.
  *   join_terroir (join), confirm_member_age (confirm_age), save_member_profile (save_profile), set_member_consent
  *   (set_consent), close_membership (delete_account), read_my_membership, read_member_profile, find_members,
@@ -27,7 +28,7 @@ import { ACCOUNT_CHANGED, NEW_PASSWORD_MAX_BYTES, NEW_PASSWORD_MIN } from "@/lib
  *   Internal, by member id: one that names a person (`personSchema`), and one that gives a standing: joined, age
  *   confirmed, consent given, consent withdrawn. Withdrawn means the latest consent row says no, whatever its version.
  *   `can_see` hides what that profile shared while it is true. An old version is not a withdrawal and hides nothing.
- * FUNCTIONS FOR 0199: follow, unfollow, answer_follow, remove_follower and the three lists. It also replaces the 0198
+ * SAFETY MIGRATION: follow, unfollow, answer_follow, remove_follower and the three lists. It also replaces the People
  *   functions that must know follows, blocks, hidden names, suspension or rate: join_terroir (not while suspended),
  *   save_member_profile, close_membership, read_member_profile, public_member_profile, find_members and the naming one.
  *   Until then a "followers" profile is `name_only` and `relation` is no/no.
@@ -124,7 +125,7 @@ const memberPerson = z.strictObject({ state: z.literal("member"), ...named });
 
 /**
  * How any answer names a person. It travels with content the reader may see, whatever that person's profile audience.
- *   hidden  the person withdrew consent, or a moderator hid the name (0199 adds the second). Shown as "Name hidden".
+ *   hidden  the person withdrew consent, or a moderator hid the name (safety adds the second). Shown as "Name hidden".
  *   former  the profile is closed or the account is gone. No id, so nobody can tell which remarks were one person's.
  */
 export const personSchema = z.discriminatedUnion("state", [
@@ -151,7 +152,7 @@ export const newPasswordSchema = z.string().max(1024).refine((password) =>
 
 /**
  * Sent signed out, by the join page. The server checks the form (age, consent and a reserved handle included) and the
- * attempt limit. Then it announces the account id (`open_member_signup`, 0198), makes the marked account under that id,
+ * attempt limit. Then it announces the account id (`open_member_signup`), makes the marked account under that id,
  * joins it in a session that it hands to nobody, and signs nobody in. After the checks the answer never varies: not for an
  * email in use, not for a handle that is taken. A person whose joining did not finish signs in and sends `join`.
  * The answer alone can't hide a used email: whoever then signs in with the password they chose learns it. Only an emailed
@@ -166,29 +167,32 @@ const signedIn = { version: one, accountId: uuid, operationKey: uuid };
 const towards = { ...signedIn, memberId: memberIdSchema };
 
 export const memberCommandSchema = z.discriminatedUnion("kind", [
+  /** Checked in this order: already joined, the versions, the two answers, the handle. */
   z.strictObject({ ...signedIn, kind: z.literal("join"), ...joinDetails }),
   /** When the age rule changed after the last answer. */
   z.strictObject({ ...signedIn, kind: z.literal("confirm_age"), age: ageAnswerSchema }),
   /**
-   * Others see the name and the audience, so this needs a ready member, and 0199 adds suspension and rate. One change is
+   * Others see the name and the audience, so this needs a ready member, and safety adds suspension and rate. One change is
    * never refused for any of that: the same name with a narrower audience (later in AUDIENCES). No change of audience, wider
    * or narrower, ends a follow or answers a waiting request. A name hidden by a moderator stays hidden, whatever is saved.
    */
   z.strictObject({ ...signedIn, kind: z.literal("save_profile"), expectedVersion: rowVersion, displayName: displayNameSchema, audience: audienceSchema }),
   /**
-   * `agreed: false` withdraws, whatever version was agreed to or is named here: PEOPLE_RULES_CHANGED stops only a yes. From
-   * then on nobody else sees what this person shared (but moderators do, for something reported), and they can share nothing
-   * new. They still read, keep bottles, export and delete. Agreeing again brings it all back.
+   * `agreed: false` withdraws, whatever version is named here: PEOPLE_RULES_CHANGED stops only a yes. It stores and answers
+   * the version last agreed to. From then on nobody else sees what this person shared (but moderators do, for something
+   * reported), and they can share nothing new. They still read, keep bottles, export and delete. Agreeing again brings it
+   * all back.
    */
   z.strictObject({ ...signedIn, kind: z.literal("set_consent"), consent: consentAnswerSchema }),
   /**
-   * `close_membership` closes the profile, also for a marked account that never finished joining: the name is wiped, the
-   * handle is kept only so that nobody gets it, follows end, and the stored answers of the person's other keys go. It answers
-   * `{ version, kind, deleteAccount, replayed }`: true for a marked account with no restaurant access. Only then does the
-   * server soft-delete the account (0182 turns the actor off; past work may point at the row, so a hard delete can be
-   * refused). If that fails, the same command tries again. An account that stays keeps its cellar: no grant is touched.
-   * Never refused for age, consent or suspension. The server checks the password and passes it to nothing else.
-   * Bottles, age and consent rows are kept, for nobody else to read, until the owner decides on retention.
+   * `close_membership` closes the profile. A marked account that never joined may use it too; an unmarked one that never
+   * joined gets PEOPLE_NOT_JOINED. The name is wiped, the handle is kept only so that nobody gets it, follows end, and the
+   * stored answers of the person's other keys go. It answers `{ version, kind, deleteAccount, replayed }`: true for a
+   * marked account with no restaurant access. Only then does the server soft-delete the account (0182 turns the actor off;
+   * past work may point at the row, so a hard delete can be refused). If that fails, the same command tries again. An
+   * account that stays keeps its cellar: no grant is touched.
+   * Never refused for age, consent or suspension. The server checks the password and passes it to nothing else. Bottles,
+   * age and consent rows are kept, for nobody else to read, until the owner decides on retention.
    */
   z.strictObject({ ...signedIn, kind: z.literal("delete_account"), currentPassword: z.string().min(1).max(1024) }),
   /**
@@ -251,7 +255,7 @@ export const PAGE_LIMIT = 50;
 /**
  * For a joined reader with a current age answer. A whole handle finds anyone but "only_me". The start of one (`starts_with`, because `_` is a wildcard
  * in LIKE) finds only profiles open to everyone or members, so nobody can list the people who chose followers.
- * Blocked either way, closed, hidden or consent withdrawn: not found.
+ * Blocked either way, closed, hidden or consent withdrawn: not found. The reader finds their own profile by the same rules.
  */
 export const findTextSchema = z.string().trim().toLowerCase().transform((text) => text.replace(/^@/, ""))
   .pipe(z.string().min(HANDLE_MIN).max(HANDLE_MAX).regex(/^[a-z][a-z0-9_]*$/));
@@ -287,7 +291,8 @@ export type MyMembership = z.infer<typeof myMembershipSchema>;
 
 /**
  * One person's page.
- *   full       the reader is in the audience, or is this person: the other lanes' panels may load.
+ *   full       the reader is in the audience, or is this person (who always sees their own name): the other lanes' panels
+ *              may load.
  *   name_only  a joined reader and a "followers" profile that is not theirs to see: the name and the follow button.
  * Everyone else gets PEOPLE_NOT_FOUND: "only_me", blocked either way, consent withdrawn, a name hidden by a moderator, closed,
  * or no such id. `read_member_profile` first answers PEOPLE_NOT_JOINED, or PEOPLE_AGE_NEEDED for anyone's page but the
@@ -296,9 +301,9 @@ export type MyMembership = z.infer<typeof myMembershipSchema>;
  */
 export const personPageSchema = z.strictObject({
   version: one, view: z.literal("person"), detail: z.enum(["full", "name_only"]),
-  person: personSchema, isMe: z.boolean(), relation: relationSchema.nullable(),
-}).refine(({ person, isMe, detail, relation }) => isMe ? person.state !== "former" && detail === "full" && relation === null
-  : person.state === "member" && (detail === "full" || (relation !== null && relation.iFollow !== "yes")));
+  person: memberPerson, isMe: z.boolean(), relation: relationSchema.nullable(),
+}).refine(({ isMe, detail, relation }) => isMe ? detail === "full" && relation === null
+  : detail === "full" || (relation !== null && relation.iFollow !== "yes"));
 export type PersonPage = z.infer<typeof personPageSchema>;
 
 export const foundPeopleSchema = z.strictObject({ version: one, view: z.literal("find"), people: z.array(memberPerson).max(FIND_LIMIT) });
@@ -310,7 +315,7 @@ export const followListSchema = z.strictObject({
 });
 export type FollowList = z.infer<typeof followListSchema>;
 
-/** Everything 0198 holds about the reader, closed profiles too, oldest first. Each other lane exports its own content. */
+/** Everything the People tables hold about the reader, closed profiles too, oldest first. Each other lane exports its own content. */
 export const memberRecordsSchema = z.strictObject({
   version: one, view: z.literal("records"), readAt: moment, membership: myMembershipSchema,
   /** The name is gone. The handle is still held, so it is told. */
@@ -326,7 +331,7 @@ export type MemberRecords = z.infer<typeof memberRecordsSchema>;
 
 /**
  * The refusals of this port, with their status and words. The database raises the code as its message; PEOPLE_PROFILE_STALE
- * uses SQLSTATE PT409. The last four are the route's own. A busy or unreachable database is a 503 and not a refusal.
+ * and PEOPLE_RULES_CHANGED use SQLSTATE PT409. The last four are the route's own. A busy or unreachable database is a 503 and not a refusal.
  */
 export const PEOPLE_REFUSALS = {
   SETUP_AUTH_REQUIRED: SETUP_REFUSALS.SETUP_AUTH_REQUIRED,
