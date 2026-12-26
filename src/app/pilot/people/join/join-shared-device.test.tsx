@@ -17,6 +17,7 @@ afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMoc
 
 const PASSWORD = "an invented password";
 const FILLED = { email: "ada@example.test", password: PASSWORD, passwordAgain: PASSWORD, handle: "cellar_door", displayName: "Ada Example", country: "PT", oldEnough: true, agreed: true };
+const NOT_SAVED = "What was last sent from this page was not saved, because the account on this device changed.";
 /** Someone who has not finished joining signs in, on this device but not on this page. */
 const signIn = async () => { server.account = await server.world.addAccount({ marked: true }); };
 async function open({ signedIn }: { signedIn: boolean }) {
@@ -167,7 +168,8 @@ describe("what one person was told", () => {
       const age = { oldEnough: true, ruleVersion: "age-1", country: "PT" }, consent = { agreed: true, version: "membership-test-1" };
       await server.world.reader(server.account).run({ version: 1, kind: "join", accountId: server.account!, operationKey: crypto.randomUUID(), handle: "another_tab", displayName: "Ada Example", age, consent });
     }, (reply: () => Promise<Response>) => reply()],
-    ["someone else is signed in", PEOPLE_REFUSALS.ACCOUNT_CHANGED.message, async () => {}, async () => refusal("ACCOUNT_CHANGED")],
+    // Nobody knows who comes back to the tab, so it doesn't speak to the one who sent the form.
+    ["someone else is signed in", NOT_SAVED, async () => {}, async () => refusal("ACCOUNT_CHANGED")],
   ])("is still there for them when it was said while they were in another tab: %s", async (_, line, before, reply) => {
     const page = await open({ signedIn: true });
     await before();
@@ -228,7 +230,7 @@ describe("what one person was told", () => {
     await answer.release();
     await read.release();
     expect(visible(page)).toContain("Joining isn't finished for this account.");
-    expect(said(page)).toEqual(["What was last sent from this page was not saved, because the account on this device changed."]);
+    expect(said(page)).toEqual([NOT_SAVED]);
   });
 
   it("is kept until the page can be read when it could not be known who came back", async () => {
@@ -359,6 +361,35 @@ describe("what one person was told", () => {
     await act(async () => { window.dispatchEvent(new Event("online")); });
     expect(document.activeElement).toBe(other);
     other.remove();
+  });
+
+  it("is there, with the focus, while the page asks who is here now, and goes with the one who read it", async () => {
+    const page = await open({ signedIn: true });
+    await signIn();
+    server.onRead = () => new Promise(() => {});
+    await send(page);
+    expect(said(page)).toEqual([PEOPLE_REFUSALS.ACCOUNT_CHANGED.message, "Checking who is signed in…"]);
+    expect(document.activeElement?.textContent).toBe(PEOPLE_REFUSALS.ACCOUNT_CHANGED.message);
+    server.onRead = (reply) => reply();
+    await backToTab();
+    expect(visible(page)).toContain("Joining isn't finished for this account.");
+    expect(said(page)).toEqual([]);
+  });
+
+  it("keeps the focus while the page asks again because the connection is back", async () => {
+    const page = await open({ signedIn: true });
+    await signIn();
+    server.onRead = lost;
+    await send(page);
+    const line = document.activeElement;
+    expect(line?.textContent).toBe(PEOPLE_REFUSALS.ACCOUNT_CHANGED.message);
+    const read = later();
+    server.onRead = async (reply) => { await read.wait; return reply(); };
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect([said(page).at(-1), document.activeElement]).toEqual(["Checking who is signed in…", line]);
+    await read.release();
+    expect(visible(page)).toContain("Joining isn't finished for this account.");
+    expect(document.activeElement).toBe(line);
   });
 
   it("takes the focus once, and not again on each return to the tab", async () => {

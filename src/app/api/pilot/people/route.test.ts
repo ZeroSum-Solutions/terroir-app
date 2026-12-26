@@ -105,16 +105,27 @@ describe("before the database can close a profile again", () => {
     expect(asked()).toEqual([OPEN, OPEN]);
   });
 
-  it.each<[string, () => Response]>([["no answer", () => { throw new TypeError("fetch failed"); }], ["a fault", raise("schema cache", "PGRST002", 503)]])("lets the call itself say what is wrong, and asks again: %s", async (_, reply) => {
-    replies.set(OPEN, reply);
+  it.each<[string, () => Response]>([
+    ["no answer", () => { throw new TypeError("fetch failed"); }], ["a fault", raise("schema cache", "PGRST002", 503)],
+    ["a fault that names a function", raise("function does not exist", "42883", 404)], ["an answer nobody may have", says([])],
+  ])("makes no account and joins nobody while nobody can tell, and asks again: %s", async (_, reply) => {
     const route = await fresh();
     replies.delete(SIGN_IN); await signInAs(alice);
-    replies.set(ME, raise("schema cache", "PGRST002", 503));
-    for (let time = 0; time < 2; time += 1) expect(await told(await look(route))).toEqual({ status: 503, message: "We can't show this right now. Try again in a moment." });
-    expect(asked().filter((what) => what === OPEN)).toHaveLength(2);
+    for (const [send, message] of [
+      [() => sendTo(route, form), "Terroir can't answer right now, so nothing was saved. Try again in a moment."],
+      [() => sendTo(route, command), "Terroir can't answer right now, so nothing was saved. Try again in a moment."],
+      [() => look(route), "We can't show this right now. Try again in a moment."],
+    ] as const) {
+      // Only the first question fails: what comes after it would work.
+      replies.set(OPEN, [reply, raise("permission denied for function read_member_records", "42501", 401)]);
+      calls.length = 0;
+      expect(await told(await send())).toEqual({ status: 503, code: "PEOPLE_UNAVAILABLE", message });
+      expect(asked()).toEqual([OPEN]);
+    }
+    expect((await look(route)).status).toBe(200);
   });
 
-  it("answers as usual when the server has no address for the database", async () => {
+  it("says the same when the server has no address for the database", async () => {
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "");
     const route = await fresh();
     expect(await told(await look(route))).toMatchObject({ status: 503, message: "We can't show this right now. Try again in a moment." });
@@ -157,6 +168,8 @@ describe("making an account", () => {
       ["an email in use", () => replies.set(MAKE, refusal(422, "email_exists")), [ANNOUNCE, MAKE], []],
       ["two forms at once", lostAnswer(refusal(404, "user_not_found")), [ANNOUNCE, MAKE, MAKE, LOOK], []],
       ["an account whose first answer was lost", lostAnswer(() => Response.json({ id: lastBody(ANNOUNCE).p_account_id })), [ANNOUNCE, MAKE, MAKE, LOOK, SIGN_IN, JOIN, SIGN_OUT], []],
+      ["an account that Auth gives another id", lostAnswer(says({ id: victim.id })), [ANNOUNCE, MAKE, MAKE, LOOK], []],
+      ["an account that Auth gives no id", lostAnswer(says({})), [ANNOUNCE, MAKE, MAKE, LOOK], []],
       ["nobody can tell whose email it is", lostAnswer(refusal(500, "unexpected_failure")), [ANNOUNCE, MAKE, MAKE, LOOK], ["UNEXPECTED_FAILURE"]],
       ["a taken handle", () => replies.set(JOIN, raise("PEOPLE_HANDLE_TAKEN", "23505", 409)), all, []],
       ["a sign-in that fails", () => replies.set(SIGN_IN, refusal(429, "over_request_rate_limit")), [ANNOUNCE, MAKE, SIGN_IN], ["OVER_REQUEST_RATE_LIMIT"]],

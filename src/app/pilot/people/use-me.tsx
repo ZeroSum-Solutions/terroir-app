@@ -33,7 +33,7 @@ type Said = {
   fresh: boolean;
 };
 const looking = () => document.visibilityState !== "hidden";
-/** For a refusal that arrives when it is not known who reads it: true for who sent it, and for who came after. */
+/** For a refusal that arrives when it is not known who reads it, or while nobody does: true for who sent it, and for who came after. */
 const NOT_SAVED = "What was last sent from this page was not saved, because the account on this device changed.";
 
 /**
@@ -130,7 +130,7 @@ export function useMe() {
     unsay: () => setSaid(null),
     /** Someone else is here now, or this person signed in elsewhere. The page starts over for them, and tells them why. */
     someoneElse: (message: string) => {
-      const text = unsure.current ? NOT_SAVED : message;
+      const text = unsure.current || !looking() ? NOT_SAVED : message;
       // The whole page learns it now. The first read that names them would otherwise do that, and take the line away.
       if (confirmedAccountId() === null) recheckAccount(); else announcePilotSessionChange();
       setLoad({ kind: "loading" });
@@ -150,7 +150,13 @@ export function SaidLine({ said }: { said: Pick<Said, "tone" | "text" | "takesFo
 
 /** The page while it is not known who is here, or this part is not built. Null once it is known. */
 export function whileUnknown({ state, said, checkAgain }: Me): ReactNode {
-  if (state.kind === "loading") return <p role="status" className="text-control text-ink-soft">Checking who is signed in…</p>;
+  // The line stays in one place while the page asks, so it is read, and keeps the focus.
+  if (state.kind === "loading") return (
+    <div className="grid justify-items-start gap-md">
+      <SaidLine said={said} />
+      <p role="status" className="text-control text-ink-soft">Checking who is signed in…</p>
+    </div>
+  );
   if (state.kind === "turned-off") return (
     <div className="grid gap-lg">
       <SaidLine said={said} />
