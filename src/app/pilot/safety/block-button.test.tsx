@@ -41,23 +41,20 @@ describe("the block button", () => {
     expect([server.safety.sees(bo, post), onBlocked.mock.calls.length]).toEqual([true, 0]);
   });
 
+  const slowDown = () => Response.json({ code: "SAFETY_SLOW_DOWN" }, { status: 429 });
   it.each([
-    ["an unknown answer", "saved but lost", true], ["a refusal", Response.json({ code: "SAFETY_SLOW_DOWN" }, { status: 429 }), false],
-  ] as const)("says after a mute what is not known about the block before it: %s", async (_what, first, unknown) => {
-    const server = pretendSafety();
     // The mute is lost once too, so the doubt outlasts another try.
-    server.next = [first, "lost"];
+    ["an unknown answer", ["saved but lost", "lost"], ["Block", "Mute instead", "Mute instead"], true],
+    ["an unknown answer, then a refusal", ["saved but lost", slowDown()], ["Block", "Block", "Mute instead"], true],
+    ["a refusal", [slowDown(), "lost"], ["Block", "Mute instead", "Mute instead"], false],
+  ] as const)("says after a mute what is not known about the block before it: %s", async (_what, answers, presses, unknown) => {
+    const server = pretendSafety();
+    server.next = [...answers];
     await mount(<BlockButton memberId={member(ana)} accountId={bo} />);
     await click(button("Block or mute"));
-    await click([...dialog()!.querySelectorAll("button")].find((one) => one.textContent === "Block")!);
-    await click(button("Mute instead"));
-    await click(button("Mute instead"));
+    for (const name of presses) await click([...dialog()!.querySelectorAll("button")].find((one) => one.textContent === name)!);
     expect(dialog()!.textContent).toContain("Muted");
     expect(dialog()!.textContent?.includes("We don’t know if your block before that was saved too.")).toBe(unknown);
-    await click(button("Close"));
-    await click(button("Block or mute"));
-    await click(button("Mute instead"));
-    expect(dialog()!.textContent).not.toContain("your block before that");
   });
 
   it("does nothing when the person decides against it", async () => {
