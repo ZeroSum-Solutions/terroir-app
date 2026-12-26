@@ -176,7 +176,7 @@ export function createPeopleWorld(): PeopleWorld {
   function saveProfile(profile: Profile, { expectedVersion, displayName, audience }: Command<"save_profile">): MemberAnswer {
     if (expectedVersion !== profile.version) refuse("PEOPLE_PROFILE_STALE");
     const sameName = displayName === profile.displayName;
-    if (!sameName || AUDIENCES.indexOf(audience) <= AUDIENCES.indexOf(profile.audience)) assertReady(profile);
+    if (!sameName || AUDIENCES.indexOf(audience) < AUDIENCES.indexOf(profile.audience)) assertReady(profile);
     const unchanged = sameName && audience === profile.audience;
     if (!unchanged) Object.assign(profile, { displayName, audience, version: profile.version + 1 });
     return { version: 1, kind: "save_profile", replayed: false, outcome: unchanged ? "unchanged" : "saved", profile: mine(profile) };

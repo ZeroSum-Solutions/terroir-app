@@ -1,0 +1,176 @@
+// @vitest-environment node
+import { NextResponse } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { AGE_RULE, MEMBER_CONSENT, PEOPLE_REFUSALS } from "@/domains/pilot/people/port";
+import { alice, calls, jar, replies, resetFakeAuth, signInAs } from "@/lib/auth/fake-auth.test-helper";
+import { setAgeCookie } from "@/lib/pilot/age-cookie";
+import { GET, POST } from "./route";
+
+vi.mock("next/headers", () => ({ cookies: async () => jar }));
+
+const ORIGIN = "http://127.0.0.1:3100";
+const SERVER_KEY = "synthetic-server-key";
+const rpc = (name: string) => `POST /rest/v1/rpc/${name}`;
+const [OPEN, ME, OWN, ANYONE, FIND] = ["read_member_records", "read_my_membership", "read_member_profile", "public_member_profile", "find_members"].map(rpc);
+const [memberId, other, operationKey, tenantId] = ["c1", "c2", "e1", "d1"].map((end) => `00000000-0000-4000-8000-0000000000${end}`);
+const AT = "2030-01-01T00:00:00.000000Z";
+
+const profile = { memberId, handle: "invented_person", displayName: "Invented Person", audience: "members", profileVersion: 2 };
+const me = { version: 1, view: "me", state: "joined", accountId: alice.id, marked: true, tenantId, profile, ageConfirmed: true, consent: "given" };
+const page = (id: string, isMe = false, relation: object | null = { iFollow: "no", followsMe: "no" }) => ({
+  version: 1, view: "person", detail: "full", isMe, relation, person: { state: "member", memberId: id, handle: "someone_else", displayName: "Someone Else" },
+});
+const found = { version: 1, view: "find", people: [page(other).person] };
+const records = {
+  version: 1, view: "records", readAt: AT, membership: me, closedProfiles: [],
+  ageConfirmations: [{ ruleVersion: AGE_RULE.version, country: "ES", confirmedAt: AT, dataRegion: "test" }], consents: [],
+};
+
+const raise = (message: string, code = "42501", status = 403) => () => Response.json({ code, message, details: null, hint: null }, { status });
+const says = (value: unknown) => () => Response.json(value);
+const asked = () => calls.map(({ what }) => what);
+const told = async (response: Response) => {
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  return { status: response.status, ...await response.json() as object };
+};
+const get = async (query: string, cookie = "") => told(await GET(new Request(`${ORIGIN}/api/pilot/people${query}`, { headers: cookie ? { cookie } : {} })));
+const post = async (command: object) => told(await POST(new Request(`${ORIGIN}/api/pilot/people`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ version: 1, accountId: alice.id, operationKey, ...command }) })));
+const signIn = async () => (await signInAs(alice)).access;
+/** What a browser sends back after its person said yes on the age page. */
+function saidYes(): string {
+  const response = NextResponse.json({});
+  expect(setAgeCookie(response)).toBe(true);
+  return response.headers.getSetCookie()[0].split(";")[0];
+}
+
+beforeEach(async () => {
+  resetFakeAuth();
+  vi.stubEnv("NEXT_PUBLIC_APP_URL", ORIGIN);
+  vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", SERVER_KEY);
+  vi.stubEnv("TERROIR_AGE_COOKIE_SECRET", "a synthetic secret of enough length");
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  replies.set(ME, says(me));
+  // The database is ready, which the route asks once.
+  replies.set(OPEN, raise("permission denied for function read_member_records"));
+  await GET(new Request(`${ORIGIN}/api/pilot/people?view=me`));
+  replies.set(OPEN, says(records));
+  calls.length = 0;
+});
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+describe("what a member changes", () => {
+  const age = { oldEnough: true, ruleVersion: AGE_RULE.version, country: "ES" }, consent = { agreed: false, version: MEMBER_CONSENT.version };
+  const done = { version: 1, replayed: false };
+  it.each([
+    [{ kind: "confirm_age", age }, "confirm_member_age", { p_old_enough: true, p_age_version: AGE_RULE.version, p_country: "ES" }, { ...done, ruleVersion: AGE_RULE.version, country: "ES", confirmedAt: AT }],
+    [{ kind: "save_profile", expectedVersion: 2, displayName: "Another Name", audience: "only_me" }, "save_member_profile",
+      { p_expected_version: 2, p_display_name: "Another Name", p_audience: "only_me" }, { ...done, outcome: "saved", profile }],
+    [{ kind: "set_consent", consent }, "set_member_consent", { p_agreed: false, p_consent_version: MEMBER_CONSENT.version }, { ...done, outcome: "saved", consent }],
+  ])("goes to its own function, with their token and their key: $kind", async (command, name, args, answer) => {
+    const token = await signIn();
+    replies.set(rpc(name), says({ ...answer, kind: command.kind }));
+    expect(await post(command)).toEqual({ status: 200, ...answer, kind: command.kind });
+    expect(calls.map((call) => [call.what, call.token])).toEqual([["GET user", token], [rpc(name), token]]);
+    expect(calls[1].body).toEqual({ p_operation_key: operationKey, ...args });
+    // An answer to something else is no answer.
+    replies.set(rpc(name), says({ ...answer, kind: command.kind === "set_consent" ? "confirm_age" : "set_consent" }));
+    expect(await post(command)).toMatchObject({ status: 503, code: "PEOPLE_UNAVAILABLE", message: expect.stringMatching(/^We don't know if this was saved\./u) as string });
+  });
+
+  it("keeps the words of a refusal, also of one that another lane names", async () => {
+    await signIn();
+    for (const [code, status] of [["PEOPLE_PROFILE_STALE", 409], ["PEOPLE_CONSENT_NEEDED", 403], ["PEOPLE_NOT_JOINED", 403], ["SAFETY_SUSPENDED", 403]] as const) {
+      replies.set(rpc("save_member_profile"), raise(code));
+      expect(await post({ kind: "save_profile", expectedVersion: 2, displayName: "Another Name", audience: "members" })).toEqual({ status, code, message: expect.any(String) as string });
+    }
+  });
+
+  it("changes nothing yet with what has no tables, or takes more than one step", async () => {
+    await signIn();
+    for (const command of [
+      { kind: "follow", memberId: other }, { kind: "unfollow", memberId: other }, { kind: "answer_follow", memberId: other, accept: true },
+      { kind: "remove_follower", memberId: other }, { kind: "delete_account", currentPassword: "an invented password" },
+    ]) expect(await post(command), command.kind).toMatchObject({ status: 503, code: "not_ready" });
+    for (const view of ["followers", "following", "requests"]) expect(await get(`?view=${view}`), view).toMatchObject({ status: 503, code: "not_ready" });
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("what a member reads for themselves", () => {
+  it.each([["?view=records", OPEN, {}, records], ["?view=find&handle=some", FIND, { p_handle: "some" }, found]])("comes from their own function: %s", async (query, what, args, answer) => {
+    expect(await get(query)).toMatchObject({ status: 401 });
+    expect(calls).toEqual([]);
+    const token = await signIn();
+    replies.set(what, says(answer));
+    expect(await get(query)).toEqual({ status: 200, ...answer });
+    expect(calls.map((call) => [call.what, call.token, call.body])).toEqual([["GET user", token, null], [what, token, args]]);
+  });
+
+  it("needs a current age answer to find people, and says nothing about saving", async () => {
+    await signIn();
+    replies.set(FIND, raise("PEOPLE_AGE_NEEDED"));
+    expect(await get("?view=find&handle=some")).toEqual({ status: 403, code: "PEOPLE_AGE_NEEDED", message: expect.not.stringContaining("saved") as string });
+  });
+});
+
+describe("one person's page", () => {
+  it("comes from the member's own function, which knows who blocked them", async () => {
+    const token = await signIn();
+    replies.set(OWN, says(page(other)));
+    expect(await get(`?view=person&id=${other}`, saidYes())).toEqual({ status: 200, ...page(other) });
+    expect(calls.at(-1)).toMatchObject({ what: OWN, token, body: { p_member_id: other } });
+    replies.set(OWN, raise("PEOPLE_NOT_FOUND"));
+    replies.set(ANYONE, says(page(other, false, null)));
+    expect(await get(`?view=person&id=${other}`, saidYes())).toEqual({ status: 404, code: "PEOPLE_NOT_FOUND", message: PEOPLE_REFUSALS.PEOPLE_NOT_FOUND.message });
+    expect(asked()).not.toContain(ANYONE);
+  });
+
+  it("is their own without an age answer, and nobody else's", async () => {
+    await signIn();
+    replies.set(OWN, says(page(memberId, true, null)));
+    expect(await get(`?view=person&id=${memberId}`)).toMatchObject({ status: 200, isMe: true });
+    replies.set(OWN, raise("PEOPLE_AGE_NEEDED"));
+    expect(await get(`?view=person&id=${other}`, saidYes())).toMatchObject({ status: 403, code: "PEOPLE_AGE_NEEDED", message: expect.not.stringContaining("saved") as string });
+    expect(asked()).not.toContain(ANYONE);
+  });
+
+  it("opens for a visitor who confirmed their age, and is read with the server's own key", async () => {
+    replies.set(ANYONE, says(page(other, false, null)));
+    expect(await get(`?view=person&id=${other}`)).toMatchObject({ status: 403, code: "age_needed" });
+    expect(calls).toEqual([]);
+    expect(await get(`?view=person&id=${other}`, saidYes())).toEqual({ status: 200, ...page(other, false, null) });
+    expect(calls).toEqual([{ what: ANYONE, token: SERVER_KEY, apikey: SERVER_KEY, body: { p_member_id: other } }]);
+    replies.set(ANYONE, raise("PEOPLE_NOT_FOUND"));
+    expect(await get(`?view=person&id=${other}`, saidYes())).toMatchObject({ status: 404, code: "PEOPLE_NOT_FOUND" });
+  });
+
+  it.each([["has not joined", "PEOPLE_NOT_JOINED", says({ version: 1, view: "me", state: "not_joined", accountId: alice.id, marked: false })], ["is turned off", "SETUP_ACTOR_DISABLED", raise("SETUP_ACTOR_DISABLED")]])("is a visitor's page for an account that %s", async (_, code, standing) => {
+    await signIn();
+    for (const what of [OWN, ME]) replies.set(what, what === ME ? standing : raise(code));
+    replies.set(ANYONE, says(page(other, false, null)));
+    expect(await get(`?view=person&id=${other}`)).toMatchObject({ status: 403, code: "age_needed" });
+    expect(asked()).not.toContain(ANYONE);
+    expect(await get(`?view=person&id=${other}`, saidYes())).toEqual({ status: 200, ...page(other, false, null) });
+  });
+
+  it("is not shown while nobody can tell who is asking", async () => {
+    await signIn();
+    replies.set(OWN, raise("relation secret_table does not exist", "42P01", 404));
+    replies.set(ANYONE, says(page(other, false, null)));
+    expect(await get(`?view=person&id=${other}`, saidYes())).toEqual({ status: 503, message: "We can't show this right now. Try again in a moment." });
+    expect(asked()).not.toContain(ANYONE);
+  });
+});
+
+describe("before the database can close a profile again", () => {
+  it("shows and changes nothing", async () => {
+    vi.resetModules();
+    const fresh = await import("./route");
+    replies.set(OPEN, raise("Could not find the function public.read_member_records", "PGRST202", 404));
+    for (const query of ["?view=me", "?view=records", "?view=find&handle=some", `?view=person&id=${other}`]) {
+      expect(await told(await fresh.GET(new Request(`${ORIGIN}/api/pilot/people${query}`, { headers: { cookie: saidYes() } }))), query).toMatchObject({ status: 503, code: "not_ready" });
+    }
+    expect(new Set(asked())).toEqual(new Set([OPEN]));
+  });
+});

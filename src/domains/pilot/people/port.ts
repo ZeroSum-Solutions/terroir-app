@@ -184,9 +184,10 @@ export const memberCommandSchema = z.discriminatedUnion("kind", [
   /** When the age rule changed after the last answer. */
   z.strictObject({ ...signedIn, kind: z.literal("confirm_age"), age: ageAnswerSchema }),
   /**
-   * Others see the name and the audience, so this needs a ready member, and safety adds suspension and rate. One change is
-   * never refused for any of that: the same name with a narrower audience (later in AUDIENCES). No change of audience, wider
-   * or narrower, ends a follow or answers a waiting request. A name hidden by a moderator stays hidden, whatever is saved.
+   * Others see the name and the audience, so this needs a ready member, and safety adds suspension and rate. Two things are
+   * never refused for any of that: the same name with a narrower audience (later in AUDIENCES), and what is stored already,
+   * which answers `unchanged`. No change of audience, wider or narrower, ends a follow or answers a waiting request. A name
+   * hidden by a moderator stays hidden, whatever is saved.
    */
   z.strictObject({ ...signedIn, kind: z.literal("save_profile"), expectedVersion: rowVersion, displayName: displayNameSchema, audience: audienceSchema }),
   /**

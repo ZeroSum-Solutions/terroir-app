@@ -10,7 +10,7 @@ import { classifyAuthError } from "@/lib/auth/session-http";
 import { createStatelessAuthClient } from "@/lib/auth/stateless-client";
 import { reportFailure } from "@/lib/observability/failure-report";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
-import { joinWith } from "./member";
+import { createMember } from "./member";
 import { callsAs, callsWith } from "./people-calls";
 import { callPeople, pause, PeopleUnavailable } from "./people-rpc";
 
@@ -70,8 +70,10 @@ async function joinOnce(id: string, form: Form): Promise<void> {
   if (error) throw error;
   const { access_token: accessToken } = data.session;
   try {
-    if (data.user.id !== id) throw new PeopleUnavailable("signed in as someone else");
-    const joined = await joinWith(callsAs(accessToken), randomUUID(), form);
+    const { handle, displayName, age, consent } = form;
+    // Refused, and nothing sent, if this is not the account that was just made.
+    const joined = await createMember({ accountId: data.user.id, rpc: callsAs(accessToken) })
+      .run({ version: 1, kind: "join", accountId: id, operationKey: randomUUID(), handle, displayName, age, consent });
     // A handle that is taken is the person's to change once they sign in. The answer keeps it to itself.
     if (!joined.ok && joined.code !== "PEOPLE_HANDLE_TAKEN") throw new PeopleUnavailable("joining was refused");
   } finally {
