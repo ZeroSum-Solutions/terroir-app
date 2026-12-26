@@ -48,6 +48,8 @@ export const canSave = (page: Element) => !button(page, "Save my profile").disab
 export const offline = async () => { throw new TypeError("offline"); };
 export const losesAnswers = async (reply: () => Promise<Response>) => { await reply(); throw new TypeError("offline"); };
 export const passOn = (reply: () => Promise<Response>) => reply();
+/** A browser takes the focus from a button that is switched off. jsdom leaves it there, and refuses to take it away. */
+export const dropFocus = () => { const away = document.body.appendChild(document.createElement("button")); away.focus(); away.remove(); };
 export async function leaves() {
   let left = true;
   await act(async () => { left = window.dispatchEvent(new CustomEvent("terroir:workspace-navigation", { cancelable: true, detail: { destination: "/pilot" } })); });
