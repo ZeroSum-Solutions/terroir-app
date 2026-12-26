@@ -140,9 +140,20 @@ const legacyApi = [
   "team", "wine-list-items", "wine-list-sections", "wine-lists", "wines",
 ];
 
-/** Write files that are not pilot actions. Every write file under src/ is a row above or under exactly one of these exclusions. */
+/**
+ * Consumer routes of docs/plans/2026-12-26-consumer-build.md. Once a lane's writes are live, lane P's slice 11
+ * deletes its name here and adds a row for each write method. No test asks for that by itself.
+ */
+const CONSUMER = "Consumer route. It answers 503 and writes nothing until its lane connects real data; lane P then moves its writes into the table above (`docs/plans/2026-12-26-consumer-build.md`, slice 11). The assistant has no transport to it.";
+const consumerApi = [
+  "age", "bottles", "clubs", "feed", "inbox", "label", "learn", "market", "media", "people", "producers", "reviews",
+  "safety", "storage", "story", "wines",
+];
+
+/** Write files that are not pilot actions, or not live yet. Every write file under src/ is a row above or under exactly one of these exclusions. */
 export const outsideTheMap: readonly OutsideEntry[] = [
   ...legacyApi.map((name) => ({ prefix: `src/app/api/${name}/`, reason: LEGACY })),
+  ...consumerApi.map((name) => ({ prefix: `src/app/api/pilot/${name}/`, reason: CONSUMER })),
   { prefix: "src/app/api/dev-login/", reason: "Development sign-in bypass: it answers 404 in production, `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it." },
   { prefix: "src/app/auth/", reason: "Account state (sign-out route, password reset server action), not a pilot write. `src/proxy.ts` answers 404 for these paths, and the assistant has no transport to them." },
   { prefix: "src/app/login/", reason: "Sign-in server actions. `src/proxy.ts` answers 404 to a server action post to `/login`; pilot sign-in is the `Sign in` row. The assistant has no transport to them." },
