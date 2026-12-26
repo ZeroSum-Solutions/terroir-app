@@ -12,3 +12,4 @@ export function placeWords({ region, country }: Pick<ProducerCard, "region" | "c
 export function TeamBadge() {
   return <span className="inline-flex shrink-0 items-center rounded-pill border border-edge px-xs py-3xs text-ledger text-ink">Team (test)</span>;
 }
+export const producerHref = (pageId: string) => `/pilot/producers?id=${pageId}`;
