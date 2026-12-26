@@ -10,6 +10,7 @@ import { SaidLine } from "../people/use-me";
 import { SafetySheet, SheetProblem } from "../safety/safety-sheet";
 import { SignedInOnly } from "../safety/signed-in-only";
 import { CARD } from "../setup/setup-api";
+import { LeaveSheet } from "./leave-team";
 import { OwnProblem } from "./own-problem";
 import { ProducerList } from "./producer-list";
 import { CLAIM_WORDS, LABEL_WORDS, manageHref, PersonName, producerHref, ROLE_WORDS, when } from "./producer-words";
@@ -21,6 +22,7 @@ import { useSaid } from "./use-said";
 import { WayOn } from "./way-on";
 
 type Invite = ProducerRead<"mine">["invites"][number];
+type Team = ProducerRead<"mine">["teams"][number];
 type PageName = Invite["page"];
 const nameOf = (page: PageName) => (page.state === "page" ? page.name : "A page that a moderator hid");
 
@@ -36,6 +38,7 @@ export function YourProducers() {
 function Own({ accountId, check }: { accountId: string; check: number }) {
   const { value: mine, refused, refresh, again } = useOwnRead<"mine">({ view: "mine" }, accountId, check);
   const [answering, setAnswering] = useState<Invite | null>(null);
+  const [leaving, setLeaving] = useState<Team | null>(null);
   const { said, say, unsay } = useSaid();
   const done = (text: string) => { say(text); refresh(); };
   const teams = useRef<HTMLHeadingElement>(null);
@@ -67,13 +70,16 @@ function Own({ accountId, check }: { accountId: string; check: number }) {
         <h2 id="own-teams" ref={teams} tabIndex={-1} className="font-serif text-subheading outline-none">Your teams</h2>
         {mine.teams.length === 0 ? <p className="mt-xs text-control text-ink-soft">You don’t run a producer page yet. Open a producer to claim it.</p> : (
           <ul className="mt-sm divide-y divide-rule">
-            {mine.teams.map(({ pageId, name, role, hiddenFor }) => {
+            {mine.teams.map((team) => {
+              const { pageId, name, role, hiddenFor } = team;
               return (
                 <li key={pageId} className="flex flex-wrap items-center justify-between gap-x-md gap-y-xs py-sm">
                   <Link href={manageHref(pageId)} onClick={guarded(manageHref(pageId))} className="grid min-h-14 min-w-0 flex-1 basis-48 content-center rounded-card focus-ring hover:bg-surface-raised">
                     <span className="text-body-lg font-semibold wrap-anywhere">{name}</span>
                     <span className="text-control text-ink-soft">You are {ROLE_WORDS[role].a}.{hiddenFor ? " A moderator hid this page." : ""}</span>
                   </Link>
+                  {/* Here too, because the team's own page is refused to somebody whose age answer ran out. */}
+                  <PressButton aria-label={`Leave the team of ${name}`} onClick={() => { unsay(); setLeaving(team); }}>Leave the team</PressButton>
                 </li>
               );
             })}
@@ -82,6 +88,12 @@ function Own({ accountId, check }: { accountId: string; check: number }) {
         <Link href="/pilot/producers" onClick={guarded("/pilot/producers")} className={`mt-md ${SECONDARY_LINK}`}>All producers</Link>
       </section>
       <Claims accountId={accountId} check={`${check} ${again}`} onDone={done} onStale={refresh} />
+      {leaving ? (
+        <LeaveSheet
+          key={leaving.pageId} opened={leaving} now={mine.teams.find(({ pageId }) => pageId === leaving.pageId) ?? null} accountId={accountId} onStale={refresh}
+          onClose={() => setLeaving(null)} onLeft={() => { setLeaving(null); done(`You left the team of ${leaving.name}.`); }}
+        />
+      ) : null}
       {answering ? (
         <AnswerSheet
           key={answering.page.pageId} opened={answering} now={mine.invites.find(({ page }) => page.pageId === answering.page.pageId) ?? null}
