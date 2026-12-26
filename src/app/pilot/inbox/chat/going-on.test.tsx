@@ -1,3 +1,4 @@
+import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { click } from "@/test/render";
@@ -58,6 +59,8 @@ describe("where the keyboard goes when a button goes", () => {
       return answers(url, init);
     });
     await again();
+    // A browser takes the focus from what it doesn't show.
+    act(() => button("Try now").blur());
     await online();
     expect([messages(), focused()]).toEqual([["You: One"], null]);
     await account.arrive();

@@ -43,8 +43,9 @@ export function useGoingOn() {
   const around = {
     ref: page,
     onFocus: ({ target }: FocusEvent) => { on.current = { control: target, message: target.closest("[data-message], [data-outgoing]") }; },
-    // Another window takes nothing away from here: the page goes on where it was. React says nothing of what it takes out itself.
-    onBlur: ({ target }: FocusEvent) => { if (document.activeElement !== target) on.current = null; },
+    // Another window takes nothing away from here: the page goes on where it was. Nor does hiding the page while the account is
+    // checked. React says nothing of what it takes out itself.
+    onBlur: ({ target }: FocusEvent) => { if (document.activeElement !== target && !target.closest("[inert]")) on.current = null; },
   };
   return {
     page, around, retry,

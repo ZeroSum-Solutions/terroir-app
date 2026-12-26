@@ -69,16 +69,20 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
     setCame({ task: asked, first: first && rowId(first) });
   }
 
-  /** It is no request any more. A sheet that was opened on it since stays, with what is typed in it: the next read after that takes the row. */
-  function answered(chatId: string, words: string, isClosing = false) {
+  /** It is no request any more. A sheet that was opened on it since stays, with what is typed in it, and the row goes once that has closed. */
+  function answered(chatId: string, words: string) {
     const row = items.current?.querySelector(`[data-row="${CSS.escape(chatId)}"]`);
-    const stayed = focusIsFree(row);
+    const sheet = row?.querySelector("dialog[open]");
+    const go = () => {
+      const stayed = focusIsFree(row);
+      drop(chatId);
+      if (stayed) setLeft({});
+    };
     setSaid(words);
     setUnsure((now) => (now?.chatId === chatId ? null : now));
     onAnswered();
-    if (!isClosing && row?.querySelector("dialog[open]")) return;
-    drop(chatId);
-    if (stayed) setLeft({});
+    if (sheet) sheet.addEventListener("close", go, { once: true });
+    else go();
   }
 
   function opened(chatId: string) {
@@ -109,7 +113,7 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
             <li key={rowId(row)} data-row={rowId(row)} tabIndex={-1} className="focus-ring">
               {"noticeId" in row ? <NoticeLink row={row} isNew={row.isNew || fresh.has(row.noticeId)} /> : view === "chats" ? <ChatLink row={row} /> : <RequestCard row={row} accountId={accountId} onYes={() => whileHere(() => opened(row.chatId))}
                 onUnsure={(answer) => setUnsure({ chatId: row.chatId, answer })} onGone={(why) => answered(row.chatId, why)}
-                onBlocked={() => answered(row.chatId, "They are blocked, and their message is out of your inbox.", true)} />}
+                onBlocked={() => answered(row.chatId, "They are blocked, and their message is out of your inbox.")} />}
             </li>
           ))}
         </ul>

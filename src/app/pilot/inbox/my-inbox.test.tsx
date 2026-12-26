@@ -407,9 +407,24 @@ describe("requests", () => {
     expect([document.querySelectorAll("dialog[open]").length, rows().length]).toEqual([1, 1]);
     expect(statusText()).toBe(what === "a no" ? "That request is gone. We didn’t tell them." : "That request isn’t there any more.");
     if (what === "a no") expect(button("Saying no…").disabled).toBe(true);
+    // The row goes with the sheet, and not only with the next read.
     await click([...document.querySelectorAll<HTMLElement>("dialog[open] button")].find((one) => one.textContent === "Not now")!);
-    await wait(11_000);
-    expect(rows()).toEqual([]);
+    await wait(100);
+    expect([rows(), document.activeElement?.getAttribute("role")]).toEqual([[], "status"]);
+  });
+
+  it("leaves the focus where somebody went on while their no was on its way", async () => {
+    await write(server.world, await server.world.join({ displayName: "Cai" }), server.bo, "Me too");
+    await open("requests");
+    let arrive = () => {};
+    server.next = [new Promise((done) => { arrive = () => done(null); })];
+    await press("Say no to Cai");
+    await press("Say no");
+    button("Say yes to Ana").focus();
+    arrive();
+    await settle();
+    expect([rows().length, statusText()]).toEqual([1, "That request is gone. We didn’t tell them."]);
+    expect(document.activeElement).toBe(button("Say yes to Ana"));
   });
 
   it.each(["on another device", "here, without an answer"])("ends no chat with a no when the yes was already given: %s", async (where) => {
