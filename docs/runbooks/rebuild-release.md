@@ -445,12 +445,24 @@ adds four closed tables and one private one, one command and two reads. No store
 - **A command or an account deletion that waits for a down file fails with `42883`** when that file, or the one of another member
   migration, drops a function it was about to call. Nothing is changed. Send it again.
 
+### Migration 0202 on a database in use
+
+0202 adds follows between members: one closed table, four commands and one read. No stored row changes. A profile
+for followers now opens to whoever has a yes: somebody its owner accepted, or somebody who followed while it was open to members
+or everyone. From here on the version of a profile made by joining
+again goes on from the closed one's, so a page left open on the old profile can't save over the new one.
+
+- **It can't be taken back while anybody follows anyone** or waits for an answer. The down file stops with
+  `MEMBER_FOLLOWS_DOWN_REQUIRES_NO_ROWS`.
+- **A follow that waits for the down file can also be refused with `SAFETY_SLOW_DOWN` or `42P01`,** because its allowance or its
+  table is gone. Nothing is changed. The same holds for the actions of later migrations.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200` and `0201`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201` and `0202`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
