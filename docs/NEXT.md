@@ -18,8 +18,8 @@ words or fewer, large rows split by rules, phone first.
 - Install and check with the commands in AGENTS.md, "Run and check". Source tests, the type
   check, lint and the build need no database.
 - The database stack needs Docker and the Supabase CLI. `pnpm db:bootstrap` builds it from empty;
-  [local-stack.md](runbooks/local-stack.md) has the steps. This has not been tried on Linux or in
-  a cloud session.
+  [local-stack.md](runbooks/local-stack.md) has the steps. It works in a cloud session on x86-64
+  Linux, in about two minutes, once `dockerd` runs.
 - `pnpm db:types` runs one pinned generator image. Its digest covers arm64 and x86-64, and the
   refusal prints the pull command. Change that pin on purpose, in its own commit.
 - A fresh machine has no accounts and no wine. `pnpm demo:restaurant provision` adds a made-up
