@@ -86,10 +86,12 @@ describe("who can act", () => {
 });
 
 describe("who can decide a case", () => {
-  const facts = { moderator: true, suspended: false, reported: true, party: false };
+  const facts = { joined: true, ageConfirmed: true, moderator: true, suspended: false, reported: true, party: false };
 
-  it("needs a working moderator and a reported item", () => {
+  it("needs a joined moderator with a current age answer who is not suspended, and a reported item", () => {
     expect(reviewRefusal(facts)).toBeNull();
+    expect(reviewRefusal({ ...facts, joined: false, ageConfirmed: false })).toBe("PEOPLE_NOT_JOINED");
+    expect(reviewRefusal({ ...facts, ageConfirmed: false })).toBe("PEOPLE_AGE_NEEDED");
     expect(reviewRefusal({ ...facts, moderator: false })).toBe("SAFETY_NOT_MODERATOR");
     expect(reviewRefusal({ ...facts, suspended: true })).toBe("SAFETY_SUSPENDED");
     // Whether an item was reported is not told to anyone else.
