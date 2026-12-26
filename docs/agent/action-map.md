@@ -1,6 +1,6 @@
 # Pilot action map
 
-Assistant can propose: 2 of 33 write actions.
+Assistant can propose: 2 of the write actions below.
 
 Each row of the table below is marked "assistant can propose: yes" or "no". This file is generated from
 `src/test/contracts/agent-action-map.data.ts` by `src/test/contracts/agent-action-map.render.ts`,
@@ -25,7 +25,7 @@ dynamic and catch-all segments, parallel-route slots and `node_modules` folders 
   (a comment counts); `export`, optional white space and `*`; `export`, optional white space, an optional `type`, a
   `{ ... }` list and `from`; a backslash and `u` followed by a hex digit or `{` (`\u`); or `module.exports`, `exports`
   followed by `.` or `[`, or `require(`, with optional white space around the `.` of `module.exports` and before the `.`, the `[` or the `(` of the others.
-  Three `POST` routes (`match`, `advice` and `recheck`) are read in effect but are listed, because method alone cannot tell.
+  A `POST` that is a read in effect is listed too, because method alone cannot tell. Its note says so.
 - Server actions: a file under `src/`, of any extension, is a server action file when its text holds the words
   use server, with one space between them and a quote character directly on each side: a double quote, a single quote
   or a backtick, and the two need not match. A comment or a string counts, not only a directive.

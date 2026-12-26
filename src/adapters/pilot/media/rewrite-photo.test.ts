@@ -32,12 +32,13 @@ const near = (colour: number[], wanted: number[], most: number) => colour.every(
 const noise = (width: number, height: number) =>
   sharp({ create: { width, height, channels: 3, background: "#000", noise: { type: "gaussian", mean: 128, sigma: 60 } } });
 /** A small PNG whose header names another size, depth and kind of colour. */
-function claiming(width: number, height: number, depth = 8, colours = 2) {
+function claiming(width: number, height: number, depth = 8, colours = 2, interlaced = 0) {
   const file = Buffer.from(png);
   file.writeUInt32BE(width, 16);
   file.writeUInt32BE(height, 20);
   file[24] = depth;
   file[25] = colours;
+  file[28] = interlaced;
   file.writeUInt32BE(crc32(file.subarray(12, 29)), 29);
   return file;
 }
@@ -49,7 +50,13 @@ beforeAll(async () => {
 
 describe("a photo that can be stored", () => {
   it("comes out as WebP from each type a person may choose", async () => {
-    for (const file of [jpeg, png, webp]) {
+    // The two other kinds of still WebP: one with a profile, camera data and transparency, and one without any loss.
+    const others = await Promise.all([
+      flat(60, 40).ensureAlpha(0.5).withIccProfile("p3").withMetadata({ orientation: 1 }).webp().toBuffer(), flat(60, 40).webp({ lossless: true }).toBuffer(),
+    ]);
+    expect(others[0][20] & 0b111100).toBe(0b111000); // alpha, profile and camera data, and no XMP
+    expect(others.map((file) => file.toString("latin1", 12, 16))).toEqual(["VP8X", "VP8L"]);
+    for (const file of [jpeg, png, webp, ...others]) {
       const { bytes, ...size } = await rewritten(file);
       expect(size).toEqual({ width: 60, height: 40 });
       expect(await sharp(bytes).metadata()).toMatchObject({ format: "webp", ...size });
@@ -155,6 +162,9 @@ describe("a file that is refused", () => {
   it("moves", async () => {
     const frames = await sharp([png, await flat(60, 40).tint("#00ff00").png().toBuffer()], { join: { animated: true } }).webp().toBuffer();
     expect(await refusal(frames)).toBe("MEDIA_FILE_MOVING");
+    // It is asked before the library opens it, which could take minutes: here the frames can't even be read.
+    expect([frames.toString("latin1", 12, 16), frames[20] & 2]).toEqual(["VP8X", 2]);
+    expect(await refusal(frames.subarray(0, 24))).toBe("MEDIA_FILE_MOVING");
     const control = Buffer.alloc(20); // an `acTL` chunk after the 33 bytes of the signature and the header
     control.writeUInt32BE(8, 0);
     control.write("acTL", 4, "ascii");
@@ -179,7 +189,7 @@ describe("a file that is refused", () => {
     const hidden = Buffer.concat([full.subarray(0, 2), Buffer.from([0xff, 0xff, 0xfe, 0, 2, 0xfe, 0, 6, 0xff, 0xc2, 0, 2]), full.subarray(2)]);
     expect(await refusal(hidden)).toBe("MEDIA_FILE_DAMAGED");
     // Just below each limit the header is fine, and only then the rest of the file is looked at.
-    for (const file of [claiming(8000, 8000), claiming(SOURCE_MAX_SIDE, 1), claiming(4890, 4890, 16, 6), claiming(6920, 6920, 8, 6)]) {
+    for (const file of [claiming(8000, 8000), claiming(8000, 8000, 8, 2, 1), claiming(SOURCE_MAX_SIDE, 1), claiming(4890, 4890, 16, 6), claiming(6920, 6920, 8, 6)]) {
       expect(await refusal(file)).toBe("MEDIA_FILE_DAMAGED");
     }
     expect(await refusal(await flat(5700, 5700).jpeg({ chromaSubsampling: "4:4:4" }).toBuffer())).toBeNull(); // one pass, so a few rows at a time
@@ -190,6 +200,9 @@ describe("a file that is refused", () => {
       expect(await refusal(file.subarray(0, Math.floor(file.length / 2)))).toBe("MEDIA_FILE_DAMAGED");
       expect(await refusal(file.subarray(0, 24))).toBe("MEDIA_FILE_DAMAGED");
     }
+    // Without its end mark, but with a note there: the whole picture has come.
+    const note = Buffer.from([0xff, 0xfe, 0, 6, 1, 2, 3, 4]);
+    for (const end of [6, 8]) expect(await refusal(Buffer.concat([jpeg.subarray(0, -2), note.subarray(0, end)]))).toBeNull();
     const whole = await noise(400, 300).jpeg().toBuffer(); // cut inside the picture, where a decoder can fill in the rest
     expect(await refusal(whole)).toBeNull();
     expect(await refusal(whole.subarray(0, Math.floor(whole.length * 0.9)))).toBe("MEDIA_FILE_DAMAGED");

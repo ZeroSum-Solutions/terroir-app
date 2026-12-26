@@ -1,7 +1,7 @@
 import sharp, { type Metadata } from "sharp";
 
 import type { MediaAnswer, MediaRefusalCode } from "@/domains/pilot/media/port";
-import { jpegParts, pngParts } from "./picture-parts";
+import { isMovingWebp, jpegParts, pngParts } from "./picture-parts";
 
 /**
  * Writes an uploaded photo again as WebP, so the stored file holds the picture and nothing else: no location, camera
@@ -57,6 +57,7 @@ export async function rewritePhoto(file: Uint8Array): Promise<MediaAnswer<Rewrit
   const kind = kindOf(file);
   if (kind === null) return refuse("MEDIA_FILE_NOT_PHOTO");
   if (kind === "heic") return refuse("MEDIA_FILE_HEIC");
+  if (kind === "webp" && isMovingWebp(file)) return refuse("MEDIA_FILE_MOVING");
   if (open >= AT_ONCE) return refuse("MEDIA_BUSY");
   open += 1;
   try {

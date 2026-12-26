@@ -8,6 +8,11 @@ import type { MediaRefusalCode } from "@/domains/pilot/media/port";
 
 /** Cameras and editors write up to about 20 passes. Each pass goes over the whole picture again. */
 export const JPEG_MAX_PASSES = 50;
+/**
+ * A colour profile comes in up to 255 parts, and a photo has a few other notes. The library holds each note in memory, at many times
+ * the size of a small one: a file full of them took about 700 MB.
+ */
+export const JPEG_MAX_NOTES = 300;
 
 /** `valuesPerPixel` is how many values a JPEG holds for each pixel: 3 with every colour at full size, 1.5 for most photos. */
 type Parts = { bytes: Uint8Array; valuesPerPixel?: number } | { refusal: MediaRefusalCode };
@@ -49,6 +54,7 @@ export function jpegParts(source: Uint8Array): Parts {
   const kept = new Kept(file);
   kept.add(0, 2);
   let passes = 0;
+  let notes = 0;
   let valuesPerPixel: number | undefined;
   let inData = false;
   for (let at = 2; at < file.length;) {
@@ -62,9 +68,8 @@ export function jpegParts(source: Uint8Array): Parts {
     }
     if (mark + 1 >= file.length) break;
     const kind = file[mark + 1];
-    // A part that is cut off goes to the end of the file. The decoder says whether enough is left.
     const length = kind === END || isBare(kind) ? 0 : mark + 4 > file.length ? 2 : Math.max(2, file.readUInt16BE(mark + 2));
-    const end = Math.min(mark + 2 + length, file.length);
+    const end = mark + 2 + length;
     if (kind === PASS && (passes += 1) > JPEG_MAX_PASSES) return { refusal: "MEDIA_FILE_DAMAGED" };
     if (isFrame(kind) && valuesPerPixel === undefined) { // the decoder refuses a second one
       const values = frameValues(file.subarray(mark, end));
@@ -73,7 +78,10 @@ export function jpegParts(source: Uint8Array): Parts {
     }
     const note = JPEG_NOTES[kind];
     const isNote = (kind >= 0xe0 && kind <= 0xef) || kind === 0xfe;
-    if (!isNote || (note !== undefined && file.toString("latin1", mark + 4, mark + 4 + note.length) === note)) kept.add(mark, end);
+    const isNeeded = note !== undefined && file.toString("latin1", mark + 4, Math.min(end, mark + 4 + note.length)) === note
+      && (notes += 1) <= JPEG_MAX_NOTES;
+    // A last note without an end mark behind it still tells the decoder that the picture is over.
+    if (!isNote || isNeeded || end >= file.length) kept.add(mark, end);
     // What follows the end is another picture, such as the brightness map of an HDR photo, or no picture at all.
     if (kind === END) break;
     if (!isBare(kind)) inData = kind === PASS;
@@ -81,6 +89,12 @@ export function jpegParts(source: Uint8Array): Parts {
   }
   return valuesPerPixel === undefined ? { refusal: "MEDIA_FILE_DAMAGED" } : { bytes: kept.bytes(), valuesPerPixel };
 }
+
+/**
+ * Whether a WebP says at its start that it moves. The library would first go through all its frames, and that takes minutes for a small
+ * file with very many. A moving picture with a single frame is refused too.
+ */
+export const isMovingWebp = (file: Uint8Array) => view(file).toString("latin1", 12, 16) === "VP8X" && (file[20] & 2) !== 0;
 
 const PNG_PARTS = new Set(["IHDR", "PLTE", "tRNS", "gAMA", "cHRM", "sRGB", "iCCP", "eXIf", "IDAT", "IEND"]);
 

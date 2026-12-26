@@ -3,7 +3,7 @@ import { crc32, deflateSync } from "node:zlib";
 import sharp from "sharp";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { JPEG_MAX_PASSES, jpegParts, pngParts } from "./picture-parts";
+import { JPEG_MAX_NOTES, JPEG_MAX_PASSES, jpegParts, pngParts } from "./picture-parts";
 
 const text = (words: string) => Buffer.from(words, "latin1");
 const flat = (width: number, height: number) => sharp({ create: { width, height, channels: 3, background: "#800020" } });
@@ -37,6 +37,15 @@ describe("a JPEG", () => {
     }
     const profile = put(plain, 2, ...[1, 2, 3].map((n) => part(0xe2, text(`ICC_PROFILE\0${String.fromCharCode(n)}\x03words ${n}`)))); // a long one comes in several parts
     expect(cleaned(jpegParts(profile))).toEqual(profile);
+  });
+
+  it("keeps as many notes as a real photo has, and not a million", () => {
+    const profile = Array.from({ length: 255 }, (_, index) => part(0xe2, Buffer.concat([text("ICC_PROFILE\0"), Buffer.from([index + 1, 255])])));
+    const real = [part(0xe0, text("JFIF\0")), part(0xe1, text("Exif\0\0II")), ...profile, part(0xee, text("Adobe"))];
+    expect(cleaned(jpegParts(put(plain, 2, ...real)))).toEqual(put(plain, 2, ...real));
+    const exif = (count: number) => put(plain, 2, ...Array<Buffer>(count).fill(part(0xe1, text("Exif\0\0"))));
+    expect(cleaned(jpegParts(exif(100_000)))).toEqual(exif(JPEG_MAX_NOTES));
+    expect(JPEG_MAX_NOTES).toBeLessThan(1000); // each takes about 500 bytes
   });
 
   it("loses comments, notes of other programs and whatever comes after its end, such as a second picture", () => {
@@ -108,7 +117,7 @@ describe("a JPEG", () => {
   });
 
   it("has the same marks for the decoder as it had here, whatever it is made of", () => {
-    /** Every mark with what belongs to it, found the way the decoder's `next_marker` and its readers do. */
+    /** Every mark that counts with what belongs to it, found the way the decoder's `next_marker` and its readers do. */
     const marks = (file: Buffer) => {
       const found: string[] = [];
       for (let at = 2; ;) {
@@ -120,7 +129,8 @@ describe("a JPEG", () => {
         if (mark === 0) continue;
         const isAlone = mark < 0xc0 || (mark >= 0xd0 && mark <= 0xd9);
         if (!isAlone) at += Math.max(2, (file[at] ?? 0) * 256 + (file[at + 1] ?? 0));
-        found.push(file.toString("hex", from, at));
+        const isDropped = /^(fe|ed|e1(?!....457869660000))/.test(file.toString("hex", from, at));
+        if (!isDropped || at >= file.length) found.push(file.toString("hex", from, at));
         if (mark === 0xd9) return found;
       }
     };
@@ -130,17 +140,17 @@ describe("a JPEG", () => {
     const counts = new Map([[0x11, 2], [0x22, 1.25]].map(([sizes, count]) => [frame(sizes).toString("hex", 1), count]));
     const loose = [
       [0xff], [0xff, 0xff], [0], [0xfe], [0xda], [0xc2], [0, 2], [0, 6], [7], [0xff, 0], [0xff, 5], [0xff, 1], [0xff, 0xd0], [0xff, 0xd8],
-      [0xff, 0xfe, 0, 0], [0xff, 0xda, 0, 1], [0xff, 0xc4, 0, 0], [0xff, 0xd9],
+      [0xff, 0xfe, 0, 0], [0xff, 0xda, 0, 1], [0xff, 0xc4, 0, 0], [0xff, 0xd9], [0xff, 0xe1, 0, 2],
     ];
     const pieces = [
       ...loose.map((bytes) => Buffer.from(bytes)), pass, frame(0x11), frame(0x22), frame(0x50), part(0xfe, Buffer.alloc(0)), part(0xfe, text("a comment")),
-      part(0xed, Buffer.from([0xff, 0xda])), part(0xe1, text("Exif\0\0II")), part(0xc4, Buffer.from([0xff, 0xff])),
+      part(0xed, Buffer.from([0xff, 0xda])), part(0xe1, text("Exif\0\0II")), text("Exif\0\0"), part(0xc4, Buffer.from([0xff, 0xff])),
     ];
     let taken = 0;
     for (let round = 0; round < 10_000; round += 1) {
       const some = Array.from({ length: 2 + random(14) }, () => pieces[random(pieces.length)]);
       const file = Buffer.concat([Buffer.from([0xff, 0xd8]), ...some]).subarray(0, round % 3 === 0 ? 3 + random(60) : undefined);
-      const wanted = marks(file).filter((mark) => !/^(fe|ed|e1(?!....457869660000))/.test(mark));
+      const wanted = marks(file);
       const count = counts.get(wanted.find((mark) => mark.startsWith("c2")) ?? "");
       const answer = jpegParts(file);
       const about = file.toString("hex");

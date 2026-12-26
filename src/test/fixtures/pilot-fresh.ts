@@ -105,8 +105,6 @@
 // record and its checks) and this file (the fixture factory + public API). Every
 // export the tests import is re-exported from here.
 
-import { randomBytes } from "node:crypto";
-
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { forgetUndo, journalTimestamp, recordUndo } from "../../../scripts/local/live-journal.mjs";
@@ -120,6 +118,8 @@ import {
   freshId,
   isDisjointFromReserved,
   loadFreshRuntimeEnv,
+  newPassword,
+  newRunId,
   parseFreshRuntimeEnv,
   provisioningIds,
   type Actor,
@@ -131,11 +131,14 @@ import { signupRestaurantName, type PilotFreshCleanupOutcome } from "./pilot-fre
 import { guardedOps, type PilotFreshDeps } from "./pilot-fresh-guarded";
 import type { PilotFreshRunRecord } from "./pilot-fresh-record";
 import { buildProvisioningSql, buildRevokeSql, grantActiveSql, revokedGrantId, type ProvisioningIds } from "./pilot-fresh-sql";
-import { cleanupRun, message, rollbackSetup, throwIfRefused } from "./pilot-fresh-teardown";
+import { cleanupRun, message, rollbackSetup, signInWithPassword, throwIfRefused } from "./pilot-fresh-teardown";
 
 export {
   checkPendingPilotFreshRun, checkPilotFreshRun, cleanupPendingPilotFreshRun, cleanupPilotFreshRun, type PendingRun,
 } from "./pilot-fresh-teardown";
+
+// Exported here because a live suite must import this file (scripts/local/live-suite-admission.mjs).
+export { createPilotMembers, type MemberName, type PilotMembers } from "./pilot-fresh-members";
 
 export {
   FRESH_CANDIDATE,
@@ -194,7 +197,7 @@ export type PilotFreshFixture = {
 export async function createPilotFreshFixture(deps: PilotFreshDeps = {}): Promise<PilotFreshFixture> {
   const ops = guardedOps(deps);
   const { runtime } = ops;
-  const runId = `${Date.now().toString(36)}-${randomBytes(6).toString("hex")}`;
+  const runId = newRunId();
   const actors = {} as Record<PilotFreshActorName, Actor>;
   const restaurants: Partial<Record<PilotFreshActorName, string>> = {};
   let ids: ProvisioningIds;
@@ -203,7 +206,7 @@ export async function createPilotFreshFixture(deps: PilotFreshDeps = {}): Promis
     await ops.withWitness(async () => {
       for (const name of NAMES) {
         const email = fixtureEmail(runId, name);
-        const password = `Terroir1-${randomBytes(24).toString("base64url")}!`;
+        const password = newPassword();
         const { data, error } = await ops.admin().createUser({
           email, password, email_confirm: true, user_metadata: { restaurant_name: signupRestaurantName(runId, name) },
         });
@@ -254,19 +257,7 @@ export async function createPilotFreshFixture(deps: PilotFreshDeps = {}): Promis
     verification: () => runtime.verification,
     createAnonymousClient: () => ops.anon(),
     async createJwtClient(actorName) {
-      const actor = actors[actorName];
-      const loginClient = ops.anon();
-      const { data, error } = await loginClient.auth.signInWithPassword({ email: actor.email, password: actor.password });
-      throwIfRefused(ops);
-      if (error || !data.session?.access_token || data.user.id !== actor.id) {
-        throw new Error("Fresh pilot fixture password sign-in failed.");
-      }
-      const accessToken = data.session.access_token;
-      const verified = await loginClient.auth.getUser(accessToken);
-      if (verified.error || verified.data.user.id !== actor.id) {
-        throw new Error("Fresh pilot fixture Auth actor verification failed.");
-      }
-      return { accessToken, client: ops.jwt(accessToken) };
+      return signInWithPassword(ops, actors[actorName]);
     },
     async revoke(actorName) {
       const grantId = revokedGrantId(runId);
