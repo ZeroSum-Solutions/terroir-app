@@ -8,7 +8,8 @@ import { REASONS, type ReportedItem, type SafetyRead } from "@/domains/pilot/saf
 import { CARD } from "../../setup/setup-api";
 import { SafetyList } from "../safety-list";
 import { because, when } from "../safety-words";
-import { Failed } from "../signed-in-only";
+import { Failed, Refused } from "../signed-in-only";
+import { useSettledPress } from "../settled-press";
 import { useSafetyPages } from "../use-safety-pages";
 import { DecideForm } from "./decide-form";
 import { caseTitle, DESK, rulingWords, runningWords, STATE } from "./desk-words";
@@ -21,14 +22,19 @@ export function CaseView({ item, accountId, check }: { item: ReportedItem; accou
   const found = list.value;
   const heading = useRef<HTMLHeadingElement>(null);
   const loaded = found !== null;
-  const [saved, setSaved] = useState({ count: 0, words: "" });
+  /** What was saved here last, and the case as it was then. */
+  const [saved, setSaved] = useState<{ count: number; words: string; on: Case | null }>({ count: 0, words: "", on: null });
+  const newest = useRef(found);
+  const settledPress = useSettledPress(saved);
+  useEffect(() => { newest.current = found; }, [found]);
 
-  /** The form starts over once the case with its decision in it is here. */
-  async function decided(words: string) {
-    setSaved(({ count }) => ({ count, words }));
+  function readAgain() {
     heading.current?.focus();
-    await list.read("all");
-    setSaved(({ count }) => ({ count: count + 1, words }));
+    void list.read("all");
+  }
+  function decided(words: string) {
+    setSaved(({ count }) => ({ count: count + 1, words, on: newest.current }));
+    readAgain();
   }
 
   useEffect(() => { if (loaded) heading.current?.focus(); }, [loaded]);
@@ -40,16 +46,20 @@ export function CaseView({ item, accountId, check }: { item: ReportedItem; accou
         {back}
         {list.problem === null ? <p role="status" className="text-control text-ink-soft">Loading…</p>
           : list.problem.code === "unknown" ? <Failed words={list.problem.words} onRetry={() => void list.read("all")} />
-            : <p role="alert" className="text-control">{list.problem.words}</p>}
+            : <Refused words={list.problem.words} />}
       </div>
     );
   }
+  // Until the case with the decision in it is here, nothing is said about its state and no other decision is asked for.
+  const old = saved.on === found;
+  const reports = list.rows ?? [];
   return (
-    <div className="grid gap-md">
+    // A decision takes the page to its top, where something else is under the finger.
+    <div className="grid gap-md" onClickCapture={settledPress}>
       <div>
         {back}
         <h2 ref={heading} tabIndex={-1} className="mt-xs font-serif text-heading-sm wrap-anywhere focus-ring">{caseTitle(found)}</h2>
-        <p className="text-control text-ink-soft">{found.about ? `@${found.about.handle}. ` : ""}{STATE[found.itemState]}</p>
+        <p className="text-control text-ink-soft">{found.about ? `@${found.about.handle}. ` : ""}{old ? "" : STATE[found.itemState]}</p>
         <p role="status" className="mt-xs text-control font-semibold empty:hidden">{saved.words}</p>
       </div>
       {found.suspensions.map((running) => (
@@ -66,7 +76,12 @@ export function CaseView({ item, accountId, check }: { item: ReportedItem; accou
         )}
       </SafetyList>
       <Decisions decisions={found.decisions} />
-      <DecideForm key={saved.count} found={found} accountId={accountId} reading={list.task !== null} onAgain={() => void list.read("all")} onDecided={(words) => void decided(words)} />
+      {old ? null : (
+        <DecideForm
+          key={saved.count} found={found} accountId={accountId} shown={{ all: reports.length, open: reports.filter((row) => row.open).length }}
+          onAgain={readAgain} onClosed={() => void list.read("all")} onDecided={decided}
+        />
+      )}
     </div>
   );
 }
@@ -110,7 +125,7 @@ function Decisions({ decisions }: Pick<Case, "decisions">) {
             <p className="font-medium">{rulingWords(ruling)}</p>
             {ruling.rule === null ? null : <p>{because(ruling.rule)}</p>}
             <p className="mt-xs whitespace-pre-line wrap-anywhere">“{ruling.note}”</p>
-            <p className="text-ink-soft">{ruling.by ? ruling.by.displayName : "A moderator who has left"}, {when(ruling.at)}</p>
+            <p className="text-ink-soft">{ruling.by ? <bdi>{ruling.by.displayName}</bdi> : "A moderator who has left"}, {when(ruling.at)}</p>
           </li>
         ))}
       </ul>

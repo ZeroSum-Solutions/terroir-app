@@ -7,6 +7,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { heldAccount, useSignedInAccount } from "../account/use-signed-in-account";
 import { HeldScreen } from "../setup/held-screen";
 import { CARD, PRIMARY_LINK } from "../setup/setup-api";
+import styles from "./safety.module.css";
 
 /**
  * Shows its content for the account the server names, and hides it while that is asked again. `check` grows each time the
@@ -33,10 +34,13 @@ export function SignedInOnly({ why, children }: { /** What signing in gives. */ 
   return <HeldScreen held={state.kind === "loading" ? { message: null } : null} onRetry={reload}>{children(known.accountId, checked.count)}</HeldScreen>;
 }
 
+/** An answer about this person, so trying again would not change it. */
+export const Refused = ({ words }: { words: string }) => <p role="alert" className={`${styles.problem} text-control`}>{words}</p>;
+
 export function Failed({ words, onRetry }: { words: string; onRetry: () => void }) {
   return (
     <div className={`${CARD} grid justify-items-start gap-md`}>
-      <p role="alert" className="text-control">{words}</p>
+      <p role="alert" className={`${styles.problem} text-control`}>{words}</p>
       <PressButton onClick={onRetry}>Try again</PressButton>
     </div>
   );
