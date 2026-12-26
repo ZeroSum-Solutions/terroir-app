@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createFakeMedia, type FakeAccount, type FakeMedia } from "./fake";
 import {
   matchMediaReceipt, MEDIA_HOURLY_ALLOWANCE, MEDIA_MAX_BYTES, MEDIA_MAX_PER_ITEM, MEDIA_PAGE_LIMIT, MEDIA_RIGHTS_VERSION, ownPhotosSchema,
-  shownPhotosSchema, type DeleteRequest, type UploadRequest,
+  shownPhotosSchema, type AttachedPhotos, type DeleteRequest, type UploadRequest,
 } from "./port";
 
 const id = (n: number) => `b0000000-0000-4000-8000-${n.toString().padStart(12, "0")}`;
@@ -41,6 +41,9 @@ function uploadOf(who: FakeAccount, bytes: Uint8Array, operationKey = id(1000 + 
 const deleteOf = (who: FakeAccount, mediaId: string): DeleteRequest =>
   ({ version: 1, accountId: who.accountId, operationKey: id(1000 + (keys += 1)), command: { kind: "delete", mediaId } });
 const send = (who: FakeAccount, request: UploadRequest, bytes: Uint8Array | null) => media.as(who.accountId).upload(request, bytes);
+/** Saves this list on an item for a person who sees what is there now, unless `shown` says what they saw. */
+const attach = (who: FakeAccount, item: Parameters<FakeMedia["attach"]>[1], photos: AttachedPhotos["photos"], shown?: string[]) =>
+  media.attach(actor(who), item, { photos, shown: shown ?? media.itemPhotos(actor(who), item).map(({ mediaId }) => mediaId) });
 /** Uploads a photo and gives its id. */
 async function add(who: FakeAccount, n = 1): Promise<string> {
   const request = uploadOf(who, file(n));
@@ -171,7 +174,7 @@ describe("uploading", () => {
 describe("who can load a photo", () => {
   it("answers the same for a private photo and one that never existed", async () => {
     const photo = await add(ann);
-    media.attach(actor(ann), RACK, [plain(photo)]);
+    attach(ann, RACK, [plain(photo)]);
     for (const who of [ben, null]) {
       expect(await media.as(who?.accountId ?? null).read(photo)).toEqual(NOT_FOUND);
       expect(await media.as(who?.accountId ?? null).read(id(77))).toEqual(NOT_FOUND);
@@ -180,8 +183,8 @@ describe("who can load a photo", () => {
 
   it("follows the items that use it", async () => {
     const photo = await add(ann);
-    media.attach(actor(ann), RACK, [plain(photo)]);
-    media.attach(actor(ann), POST, [plain(photo)]);
+    attach(ann, RACK, [plain(photo)]);
+    attach(ann, POST, [plain(photo)]);
     show(actor(ben), POST);
     expect([await canLoad(ben, photo), await canLoad(null, photo), await canLoad(ann, photo)]).toEqual([true, false, true]);
     seen.clear(); // the post was hidden, or Ben was blocked
@@ -190,7 +193,7 @@ describe("who can load a photo", () => {
 
   it("reads as a visitor only for an account that has not joined", async () => {
     const photo = await add(ann);
-    media.attach(actor(ann), POST, [plain(photo)]);
+    attach(ann, POST, [plain(photo)]);
     show("visitor", POST);
     expect(await canLoad(ben, photo)).toBe(false); // blocked: the visitor's answer would be yes
     ben.joined = false;
@@ -210,8 +213,8 @@ describe("who can load a photo", () => {
 
   it("hides a person's photos from everyone else while their consent is withdrawn, on a club page and after they leave it too", async () => {
     const [photo, other] = [await add(ann, 1), await add(ben, 2)];
-    media.attach(actor(ann), CLUB, [plain(photo)]);
-    media.attach(actor(ben), CLUB, [plain(photo), plain(other)]);
+    attach(ann, CLUB, [plain(photo)]);
+    attach(ben, CLUB, [plain(photo), plain(other)]);
     for (const who of [ann, ben, mo].map(actor).concat("visitor")) show(who, CLUB);
     const listed = (reader: string | null) => media.itemPhotos(reader, CLUB).map(({ mediaId }) => mediaId);
     for (const joined of [true, false]) {
@@ -232,7 +235,7 @@ describe("who can load a photo", () => {
 describe("deleting", () => {
   it("takes the photo from everyone at once and off every item", async () => {
     const photo = await add(ann);
-    media.attach(actor(ann), POST, [plain(photo)]);
+    attach(ann, POST, [plain(photo)]);
     show(actor(ben), POST);
     expect(await canLoad(ben, photo)).toBe(true);
     const request = deleteOf(ann, photo);
@@ -285,7 +288,7 @@ describe("deleting", () => {
 
   it("takes everything of a person who leaves, also a photo in use and one that is being written", async () => {
     const [photo, bens] = [await add(ann), await add(ben)];
-    media.attach(actor(ann), CLUB, [plain(photo)]);
+    attach(ann, CLUB, [plain(photo)]);
     show(actor(ben), CLUB);
     whilePreparing = () => media.removeMember(actor(ann));
     expect(await send(ann, uploadOf(ann, file(2)), file(2))).toEqual(NOT_FOUND);
@@ -303,7 +306,7 @@ describe("my own photos", () => {
       all.push(await add(ann, (n % 200) + 1));
     }
     await add(ben);
-    media.attach(actor(ann), RACK, [plain(all[0])]);
+    attach(ann, RACK, [plain(all[0])]);
     const pages = [];
     for (let after: string | null = null; pages.length === 0 || after !== null;) {
       const answer = await media.as(ann.accountId).mine(after);
@@ -322,7 +325,7 @@ describe("my own photos", () => {
     whilePreparing = () => later(1);
     const stored = await send(ann, request, file(1));
     const mediaId = stored.ok ? stored.value.photo.mediaId : "";
-    for (const item of [CLUB, RACK]) media.attach(actor(ann), item, [plain(mediaId)]);
+    for (const item of [CLUB, RACK]) attach(ann, item, [plain(mediaId)]);
     expect(await media.as(ann.accountId).mine(null)).toEqual({ ok: true, value: {
       version: 1, view: "mine", accountId: ann.accountId, next: null, photos: [{
         mediaId, width: 800, height: 600, storedBytes: 6, rights: "has_permission", rightsVersion: "older-text",
@@ -341,26 +344,26 @@ describe("my own photos", () => {
 describe("photos on an item", () => {
   it("takes only my own stored photos, and changes nothing when one is refused", async () => {
     const [mine, theirs] = [await add(ann, 1), await add(ben, 2)];
-    media.attach(actor(ann), POST, [plain(mine)]);
-    media.attach(actor(ben), CLUB, [plain(theirs)]); // seeing it there lets nobody post it again
-    for (const list of [[theirs], [mine, theirs], [id(77)]]) expect(media.attach(actor(ann), POST, list.map(plain))).toEqual(NOT_FOUND);
+    attach(ann, POST, [plain(mine)]);
+    attach(ben, CLUB, [plain(theirs)]); // seeing it there lets nobody post it again
+    for (const list of [[theirs], [mine, theirs], [id(77)]]) expect(attach(ann, POST, list.map(plain))).toEqual(NOT_FOUND);
     expect(media.itemPhotos(null, POST).map((photo) => photo.mediaId)).toEqual([mine]);
   });
 
   it("lets a second organiser keep, move and describe the first one's photo", async () => {
     const [first, second] = [await add(ann, 1), await add(ben, 2)];
-    media.attach(actor(ann), CLUB, [plain(first)]);
+    attach(ann, CLUB, [plain(first)]);
     const list = [plain(second), { mediaId: first, description: "Six glasses" }];
-    expect(media.attach(actor(ben), CLUB, list).ok).toBe(true);
+    expect(attach(ben, CLUB, list).ok).toBe(true);
     expect(shownPhotosSchema.parse(media.itemPhotos(null, CLUB))).toEqual(list.map((photo) => ({ ...photo, width: 800, height: 600 })));
-    media.attach(actor(ben), CLUB, [plain(second)]);
+    attach(ben, CLUB, [plain(second)]);
     expect([await canLoad(ann, first), await canLoad(ben, second)]).toEqual([false, true]);
   });
 
   it("changes one item alone, whatever its kind and id", async () => {
     const photos = await Promise.all([POST, OTHER_POST, CLUB, POST_LIKE_CLUB].map(async (item, n) => {
       const photo = await add(ann, n + 1);
-      media.attach(actor(ann), item, [plain(photo)]);
+      attach(ann, item, [plain(photo)]);
       return { item, photo };
     }));
     for (const { item, photo } of photos) expect(media.itemPhotos(null, item).map(({ mediaId }) => mediaId)).toEqual([photo]);
@@ -368,43 +371,57 @@ describe("photos on an item", () => {
 
   it("deletes a photo that loses its last use, and keeps one that another item uses", async () => {
     const [once, twice] = [await add(ann, 1), await add(ann, 2)];
-    media.attach(actor(ann), POST, [plain(once), plain(twice)]);
-    media.attach(actor(ann), RACK, [plain(twice)]);
-    media.attach(actor(ann), POST, []);
+    attach(ann, POST, [plain(once), plain(twice)]);
+    attach(ann, RACK, [plain(twice)]);
+    attach(ann, POST, []);
     expect([await canLoad(ann, once), await canLoad(ann, twice)]).toEqual([false, true]);
-    expect(media.attach(actor(ann), POST, [plain(once)])).toEqual(NOT_FOUND);
+    expect(attach(ann, POST, [plain(once)])).toEqual(NOT_FOUND);
   });
 
   it("keeps a photo that the person was not shown, until the item is deleted", async () => {
-    const [hidden, bens] = [await add(ann, 1), await add(ben, 2)];
-    const full = await Promise.all(Array.from({ length: MEDIA_MAX_PER_ITEM - 1 }, (_, n) => add(ben, n + 10)));
-    media.attach(actor(ann), CLUB, [plain(hidden)]);
+    const [hidden, late, bens] = [await add(ann, 1), await add(ann, 2), await add(ben, 3)];
+    const described = { mediaId: hidden, description: "Six glasses" };
+    attach(ann, CLUB, [described]);
     ann.consent = "withdrawn";
+    const shown = media.itemPhotos(actor(ben), CLUB).map(({ mediaId }) => mediaId);
+    ann.consent = "given"; // while Ben has the page open, Ann agrees again and adds a photo
+    attach(ann, CLUB, [plain(late), described]);
+    attach(ben, CLUB, [plain(bens)], shown);
+    expect(media.itemPhotos(null, CLUB).map(({ mediaId, description }) => ({ mediaId, description }))).toEqual([plain(bens), plain(late), described]);
+    media.detach(CLUB);
+    expect([media.itemPhotosForReport(CLUB), await canLoad(ann, late), await canLoad(ann, hidden)]).toEqual([[], false, false]);
+  });
+
+  it("makes room with photos that the person can't see, and never with one they could", async () => {
+    const [first, second, mos] = [await add(ann, 1), await add(ann, 2), await add(mo, 3)];
+    const bens = await Promise.all(Array.from({ length: MEDIA_MAX_PER_ITEM }, (_, n) => add(ben, n + 10)));
+    attach(ann, CLUB, [plain(first), plain(second)]);
+    attach(mo, CLUB, [plain(first), plain(second), plain(mos)]);
     const all = () => media.itemPhotosForReport(CLUB).map(({ mediaId }) => mediaId);
-    media.attach(actor(ben), CLUB, [plain(bens)]);
-    expect(all()).toEqual([bens, hidden]);
-    expect(media.attach(actor(ben), CLUB, [bens, ...full].map(plain))).toEqual({ ok: false, refusal: "MEDIA_ITEM_FULL" });
-    expect(media.attach(actor(ben), CLUB, full.map(plain)).ok).toBe(true);
-    media.attach(actor(ben), CLUB, []);
-    expect([all(), await canLoad(ann, hidden)]).toEqual([[hidden], true]);
-    media.attach(actor(ben), CLUB, null);
-    expect([all(), await canLoad(ann, hidden)]).toEqual([[], false]);
+    const save = (count: number) => attach(ben, CLUB, bens.slice(0, count).map(plain), []);
+    expect(save(8)).toEqual({ ok: false, refusal: "MEDIA_ITEM_FULL" }); // Ben has not seen the three that are there
+    ann.consent = "withdrawn";
+    expect(save(10)).toEqual({ ok: false, refusal: "MEDIA_ITEM_FULL" });
+    expect(all()).toEqual([first, second, mos]);
+    expect(save(8).ok).toBe(true);
+    expect([all(), await canLoad(ann, second)]).toEqual([[...bens.slice(0, 8), first, mos], false]);
   });
 
   it("refuses too many, the same one twice, and a description that nobody trimmed", async () => {
     const photo = await add(ann);
     const many = Array.from({ length: MEDIA_MAX_PER_ITEM + 1 }, (_, n) => plain(id(n)));
-    expect(media.attach(actor(ann), POST, many)).toEqual({ ok: false, refusal: "MEDIA_ITEM_FULL" });
+    expect(attach(ann, POST, many)).toEqual({ ok: false, refusal: "MEDIA_ITEM_FULL" });
     for (const list of [[plain(photo), plain(photo)], [{ mediaId: photo, description: " Six glasses" }]]) {
-      expect(media.attach(actor(ann), POST, list)).toEqual({ ok: false, refusal: "MEDIA_REQUEST_INVALID" });
+      expect(attach(ann, POST, list)).toEqual({ ok: false, refusal: "MEDIA_REQUEST_INVALID" });
     }
+    expect(media.attach(actor(ann), POST, null as never)).toEqual({ ok: false, refusal: "MEDIA_REQUEST_INVALID" });
   });
 });
 
 describe("cleaning up", () => {
   it("deletes what nothing used for a day after it was last asked for, and leaves the rest", async () => {
     const used = await add(ann, 2);
-    media.attach(actor(ann), RACK, [plain(used)]);
+    attach(ann, RACK, [plain(used)]);
     const request = uploadOf(ann, file(1));
     const stored = await send(ann, request, file(1));
     const unused = stored.ok ? stored.value.photo.mediaId : "";

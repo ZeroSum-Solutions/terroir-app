@@ -45,8 +45,10 @@ export type FakeMediaOptions = {
 export type FakeMedia = {
   /** The port for one signed-in account, or for a visitor who has passed the age check. */
   as(accountId: string | null): MediaPort;
-  /** `attach_media`. The caller has locked the item and checked that this person may change it. Null when the item is deleted. */
-  attach(actorId: string, item: Item, photos: AttachedPhotos | null): MediaAnswer<null>;
+  /** `attach_media`. The caller has locked the item and checked that this person may change it. */
+  attach(actorId: string, item: Item, wanted: AttachedPhotos): MediaAnswer<null>;
+  /** `detach_media`, for an item that is being deleted. */
+  detach(item: Item): void;
   /** `item_photos`. The caller has asked `can_see` for the same reader. */
   itemPhotos(reader: string | null, item: Item): ShownPhotos;
   /** `item_photos_for_report`. */
@@ -262,24 +264,39 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
   }
   const itemPhotos = (reader: string | null, item: Item) => itemPhotosForReport(item).filter(({ mediaId }) => !withheld(reader, mediaId));
 
-  function attach(actorId: string, { kind, itemId }: Item, wanted: AttachedPhotos | null): MediaAnswer<null> {
-    const parsed = attachedPhotosSchema.safeParse(wanted ?? []);
-    const before = uses.filter(isOn({ kind, itemId }));
-    // What the person was not shown can't be in their list, so it stays, unless the item is deleted.
-    const kept = wanted === null ? [] : before.filter(({ mediaId }) => withheld(actorId, mediaId) && !wanted.some((photo) => photo.mediaId === mediaId));
-    if (wanted && wanted.length + kept.length > MEDIA_MAX_PER_ITEM) return refuse("MEDIA_ITEM_FULL");
-    // The schema trims a description, but the database refuses one that wasn't trimmed before.
-    if (!parsed.success || parsed.data.some(({ description }, index) => description !== wanted?.[index].description)) return refuse("MEDIA_REQUEST_INVALID");
-    const allowed = parsed.data.every(({ mediaId }) => {
-      const photo = photos.get(mediaId);
-      return live(photo) && (before.some((use) => use.mediaId === mediaId) || photo.owner === actorId);
-    });
-    if (!allowed) return refuse("MEDIA_NOT_FOUND");
-    uses = [...uses.filter((use) => !before.includes(use)), ...parsed.data.map((photo) => ({ kind, itemId, ...photo })), ...kept];
+  /** Gives the item these uses instead of the ones it has. A photo that loses its last use is deleted. */
+  function setUses(item: Item, after: Use[]): void {
+    const before = uses.filter(isOn(item));
+    uses = [...uses.filter((use) => !before.includes(use)), ...after];
     for (const { mediaId } of before) {
       const photo = photos.get(mediaId);
       if (photo && usesOf(mediaId).length === 0) drop(photo);
     }
+  }
+
+  function attach(actorId: string, { kind, itemId }: Item, wanted: AttachedPhotos): MediaAnswer<null> {
+    if (wanted?.photos?.length > MEDIA_MAX_PER_ITEM) return refuse("MEDIA_ITEM_FULL");
+    const parsed = attachedPhotosSchema.safeParse(wanted);
+    // The schema trims a description, but the database refuses one that wasn't trimmed before.
+    if (!parsed.success || parsed.data.photos.some(({ description }, index) => description !== wanted.photos[index].description)) {
+      return refuse("MEDIA_REQUEST_INVALID");
+    }
+    const { shown } = parsed.data;
+    const before = uses.filter(isOn({ kind, itemId }));
+    const listed = parsed.data.photos.map((photo): Use => ({ kind, itemId, ...photo }));
+    const among = (list: Use[], mediaId: string) => list.some((use) => use.mediaId === mediaId);
+    const allowed = listed.every(({ mediaId }) => {
+      const photo = photos.get(mediaId);
+      return live(photo) && (among(before, mediaId) || photo.owner === actorId);
+    });
+    if (!allowed) return refuse("MEDIA_NOT_FOUND");
+    const after = [...listed, ...before.filter(({ mediaId }) => !among(listed, mediaId) && !shown.includes(mediaId))];
+    // Photos that this person still can't see make room first, the last one before the others.
+    for (let index = after.length - 1; index >= listed.length && after.length > MEDIA_MAX_PER_ITEM; index -= 1) {
+      if (withheld(actorId, after[index].mediaId)) after.splice(index, 1);
+    }
+    if (after.length > MEDIA_MAX_PER_ITEM) return refuse("MEDIA_ITEM_FULL");
+    setUses({ kind, itemId }, after);
     return { ok: true, value: null };
   }
 
@@ -287,5 +304,5 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
     for (const photo of photos.values()) if (photo.owner === actorId && photo.deletedAt === null) drop(photo);
   }
 
-  return { as, attach, itemPhotos, itemPhotosForReport, removeMember, sweep };
+  return { as, attach, detach: (item) => setUses(item, []), itemPhotos, itemPhotosForReport, removeMember, sweep };
 }
