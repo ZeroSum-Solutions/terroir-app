@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { createPeopleWorld, type PeopleWorld } from "./fake";
 import {
-  AGE_RULE, FIND_LIMIT, MEMBER_CONSENT, MEMBER_DATA_REGION, NEW_PROFILE_AUDIENCE, PERSONAL_WORKSPACE_NAME,
+  AGE_RULE, FIND_LIMIT, MEMBER_CONSENT, MEMBER_DATA_REGION, NEW_PROFILE_AUDIENCE, PAGE_LIMIT, PERSONAL_WORKSPACE_NAME,
   accountCreatedSchema, followListSchema, foundPeopleSchema, memberAnswerSchema, memberRecordsSchema, myMembershipSchema, personPageSchema,
-  type Audience, type MemberAnswer, type MemberCommand, type PeopleQuery, type PeopleRefusalCode,
+  type Audience, type FollowList, type MemberAnswer, type MemberCommand, type PeopleQuery, type PeopleRefusalCode,
 } from "./port";
 
 type Kind = MemberCommand["kind"];
@@ -80,6 +80,10 @@ function stage(createWorld: () => PeopleWorld | Promise<PeopleWorld>) {
     found: async (by: Hands, handle: string) => (await by.read({ view: "find", handle: own(handle) })).people.map((person) => plain(person.handle)),
     withdraw: (by: Hands) => by.run({ kind: "set_consent", consent: disagrees }),
     close: (by: Hands) => by.run({ kind: "delete_account", currentPassword: PASSWORD }),
+    follow: (from: Hands, to: { memberId: string }) => from.run({ kind: "follow", memberId: to.memberId }),
+    answer: (by: Hands, from: { memberId: string }, accept: boolean) => by.run({ kind: "answer_follow", memberId: from.memberId, accept }),
+    names: async (by: Hands, view: FollowList["view"]) =>
+      (await by.read({ view })).people.map(({ person }) => (person.state === "member" ? plain(person.handle) : person.state)),
   };
 }
 
@@ -451,11 +455,277 @@ function membershipRules(createWorld: () => PeopleWorld | Promise<PeopleWorld>) 
   });
 }
 
+/** The rules that also need the safety migration: follows, blocks and hidden names. */
+function followRules(createWorld: () => PeopleWorld | Promise<PeopleWorld>) {
+  const { world, own, details, someone, member, save, visitor, page, found, withdraw, close, follow, answer, names } = stage(createWorld);
+  const none = { iFollow: "no", followsMe: "no" };
+
+  describe("following", () => {
+    it("follows an open profile at once, and asks a followers-only one", async () => {
+      const [vera, ben, cleo] = [await member("vera"), await member("ben", "members"), await member("cleo")];
+      expect(await follow(vera, ben)).toMatchObject({ memberId: ben.memberId, relation: { iFollow: "yes", followsMe: "no" } });
+      expect(await follow(ben, vera)).toMatchObject({ memberId: vera.memberId, relation: { iFollow: "requested", followsMe: "yes" } });
+      await follow(ben, vera);
+      await follow(cleo, vera);
+      // Asking back answers nothing: each still waits for the other's yes.
+      expect(await follow(vera, cleo)).toMatchObject({ relation: { iFollow: "requested", followsMe: "requested" } });
+      expect(await page(ben, vera)).toMatchObject({ detail: "name_only", relation: { iFollow: "requested" } });
+      expect([await names(vera, "requests"), await names(vera, "followers"), await names(ben, "following"), await names(ben, "requests")]).toEqual([["cleo", "ben"], [], [], []]);
+      expect(await answer(vera, ben, true)).toMatchObject({ memberId: ben.memberId, relation: { iFollow: "yes", followsMe: "yes" } });
+      expect(await answer(vera, cleo, false)).toMatchObject({ relation: { iFollow: "requested", followsMe: "no" } });
+      for (const [person, yes] of [[ben, true], [ben, false], [cleo, true], [vera, false], [{ memberId: nobody }, true]] as const) {
+        await refused(answer(vera, person, yes), "PEOPLE_REQUEST_GONE");
+      }
+      expect(await page(ben, vera)).toMatchObject({ detail: "full" });
+      expect(await page(cleo, vera)).toMatchObject({ detail: "name_only", relation: { iFollow: "no" } });
+      await refused(follow(vera, vera), "PEOPLE_SELF");
+    });
+
+    it("answers a repeated command as the first time and does it once", async () => {
+      const [vera, ben, open] = [await member("vera"), await member("ben"), await member("open", "everyone")];
+      await follow(ben, vera);
+      const to = (kind: "follow" | "unfollow" | "remove_follower", { memberId }: Member) => ({ kind, memberId });
+      const yes = { kind: "answer_follow" as const, memberId: ben.memberId, accept: true };
+      await repeats([
+        [vera, yes, { ...yes, accept: false }], [vera, to("follow", open), to("unfollow", open)],
+        [vera, to("unfollow", open), to("unfollow", ben)], [vera, to("remove_follower", ben), to("remove_follower", open)],
+      ]);
+      expect([await names(vera, "following"), await names(vera, "followers")]).toEqual([[], []]);
+    });
+
+    it("shows everything to a follower but an only-me profile, and only on that person's page", async () => {
+      const [vera, ben, cleo] = [await member("vera", "everyone"), await member("ben"), await member("cleo")];
+      await follow(ben, vera);
+      for (const audience of ["everyone", "members", "followers"] as const) {
+        await save(vera, { audience });
+        expect(await page(ben, vera), audience).toMatchObject({ detail: "full", relation: { iFollow: "yes", followsMe: "no" } });
+      }
+      expect(await page(cleo, vera)).toMatchObject({ detail: "name_only" });
+      expect(await page(ben, cleo)).toMatchObject({ detail: "name_only", relation: none });
+      await save(vera, { audience: "only_me" });
+      await refused(page(ben, vera), "PEOPLE_NOT_FOUND");
+      // The follow is still there, and a list names a person whatever their audience.
+      expect([await names(vera, "followers"), await names(ben, "following")]).toEqual([["ben"], ["vera"]]);
+    });
+
+    it("keeps waiting requests and every follow through any change of audience", async () => {
+      const [vera, ben, cleo, dora, eva] = [await member("vera"), await member("ben"), await member("cleo"), await member("dora"), await member("eva", "members")];
+      await follow(vera, eva);
+      await follow(ben, vera);
+      await follow(dora, vera);
+      await save(vera, { audience: "everyone" });
+      expect(await names(vera, "requests")).toEqual(["dora", "ben"]);
+      await follow(cleo, vera);
+      // Someone who asked before the profile opened asks again and is let in.
+      expect(await follow(dora, vera)).toMatchObject({ relation: { iFollow: "yes" } });
+      for (const audience of ["followers", "only_me"] as const) {
+        await save(vera, { audience });
+        expect([await names(vera, "requests"), await names(vera, "followers"), await names(vera, "following")]).toEqual([["ben"], ["dora", "cleo"], ["eva"]]);
+      }
+      expect(await answer(vera, ben, true)).toMatchObject({ relation: { followsMe: "yes" } });
+      // Following again changes nothing, the time included.
+      await save(vera, { audience: "followers" });
+      const before = await vera.read({ view: "followers" });
+      expect(await follow(cleo, vera)).toMatchObject({ relation: { iFollow: "yes" } });
+      expect(await vera.read({ view: "followers" })).toEqual(before);
+    });
+
+    it("needs a ready person to follow or say yes: the age answer first, then consent", async () => {
+      const [vera, ben, open] = [await member("vera"), await member("ben"), await member("open", "members")];
+      await follow(ben, vera);
+      await world().outdate(vera.accountId, "age");
+      await withdraw(vera);
+      for (const work of [() => follow(vera, open), () => answer(vera, ben, true)]) await refused(work(), "PEOPLE_AGE_NEEDED");
+      await vera.run({ kind: "confirm_age", age });
+      for (const work of [() => follow(vera, open), () => answer(vera, ben, true)]) await refused(work(), "PEOPLE_CONSENT_NEEDED");
+      expect(await page(vera, ben)).toMatchObject({ relation: { iFollow: "no", followsMe: "requested" } });
+    });
+
+    it("lets anyone take back a follow, say no and remove a follower, whatever their standing", async () => {
+      const [vera, ben, cleo, dora] = [await member("vera"), await member("ben", "members"), await member("cleo"), await member("dora")];
+      for (const one of [vera, dora]) await follow(one, ben);
+      for (const one of [ben, cleo, dora]) await follow(one, vera);
+      await answer(vera, ben, true);
+      await world().outdate(vera.accountId, "age");
+      await save(ben, { audience: "only_me" });
+      for (const one of [vera, ben, cleo]) await withdraw(one);
+      expect(await vera.run({ kind: "unfollow", memberId: ben.memberId })).toMatchObject({ relation: { iFollow: "no", followsMe: "yes" } });
+      expect(await vera.run({ kind: "remove_follower", memberId: ben.memberId })).toMatchObject({ relation: none });
+      expect(await answer(vera, cleo, false)).toMatchObject({ relation: none });
+      expect(await dora.run({ kind: "unfollow", memberId: vera.memberId })).toMatchObject({ relation: none });
+      expect([await names(vera, "requests"), await names(vera, "followers"), await names(vera, "following")]).toEqual([[], [], []]);
+      expect(await names(dora, "following")).toEqual(["hidden"]);
+      for (const kind of ["unfollow", "remove_follower"] as const) for (const memberId of [cleo.memberId, vera.memberId, nobody]) {
+        expect(await vera.run({ kind, memberId })).toEqual({ version: 1, kind, replayed: false, memberId, relation: none });
+      }
+    });
+
+    it("removes a follower and keeps the reader's own follow", async () => {
+      const [vera, ben] = [await member("vera", "members"), await member("ben", "members")];
+      await follow(vera, ben);
+      await follow(ben, vera);
+      expect(await vera.run({ kind: "remove_follower", memberId: ben.memberId })).toMatchObject({ relation: { iFollow: "yes", followsMe: "no" } });
+    });
+
+    it("refuses everyone who is signed out, and a follow or a list for someone who has not joined", async () => {
+      const [vera, stranger] = [await member("vera", "everyone"), await someone()];
+      const { memberId } = vera;
+      for (const kind of ["follow", "unfollow", "remove_follower"] as const) await refused(visitor().run({ kind, memberId }), "SETUP_AUTH_REQUIRED");
+      await refused(answer(visitor(), vera, false), "SETUP_AUTH_REQUIRED");
+      await refused(follow(stranger, vera), "PEOPLE_NOT_JOINED");
+      for (const view of ["followers", "following", "requests"] as const) {
+        await refused(names(visitor(), view), "SETUP_AUTH_REQUIRED");
+        await refused(names(stranger, view), "PEOPLE_NOT_JOINED");
+      }
+    });
+  });
+
+  describe("lists", () => {
+    // One person follows at most 51 times here, because the safety migration limits follows and yeses by the hour.
+    it("pages all three lists, newest first, and loses nobody when someone leaves a page", async () => {
+      const [vera, open] = [await member("vera"), await member("open", "members")];
+      const fans: Member[] = [];
+      for (let n = 0; n <= PAGE_LIMIT; n += 1) {
+        fans.push(await member(`fan${n}`, "members"));
+        await follow(fans[n], vera);
+        await follow(vera, fans[n]);
+        await follow(fans[n], open);
+      }
+      const pages = async (by: Hands, view: FollowList["view"], between?: () => Promise<unknown>) => {
+        const first = await by.read({ view });
+        expect(first).toMatchObject({ view, accountId: by.accountId });
+        expect(first.people).toHaveLength(PAGE_LIMIT);
+        await between?.();
+        const second = await by.read({ view, cursor: first.nextCursor ?? "" });
+        expect(second.nextCursor).toBeNull();
+        return [...first.people, ...second.people].map(({ person }) => person.state !== "former" && person.memberId);
+      };
+      const newest = fans.map((fan) => fan.memberId).reverse();
+      const last = { memberId: fans[PAGE_LIMIT].memberId };
+      expect(await pages(vera, "requests")).toEqual(newest);
+      expect(await pages(vera, "following", () => vera.run({ kind: "unfollow", ...last }))).toEqual(newest);
+      expect(await pages(open, "followers", () => open.run({ kind: "remove_follower", ...last }))).toEqual(newest);
+    }, 120_000);
+
+    it("dates a request from the question, and a follow from the yes, for both people", async () => {
+      const [vera, ben, cleo] = [await member("vera"), await member("ben"), await member("cleo")];
+      const dates = async (by: Hands, view: FollowList["view"]) => (await by.read({ view })).people.map(({ since }) => since);
+      for (const one of [ben, cleo]) await follow(one, vera);
+      const asked = await dates(vera, "requests");
+      expect(await dates(vera, "requests")).toEqual(asked);
+      for (const one of [cleo, ben]) await answer(vera, one, true);
+      const [bens, cleos] = await dates(vera, "followers");
+      expect([asked[1] < asked[0], asked[0] < cleos, cleos < bens]).toEqual([true, true, true]);
+      expect([await dates(ben, "following"), await dates(cleo, "following")]).toEqual([[bens], [cleos]]);
+      expect(await names(vera, "followers")).toEqual(["ben", "cleo"]);
+    });
+
+    it("hides a name in every list while consent is withdrawn or a moderator hides it", async () => {
+      const [vera, ben, cleo, dora] = [await member("vera"), await member("ben", "members"), await member("cleo", "members"), await member("dora", "members")];
+      for (const one of [ben, cleo]) await follow(vera, one);
+      for (const one of [ben, cleo, dora]) await follow(one, vera);
+      for (const one of [ben, cleo]) await answer(vera, one, true);
+      await withdraw(ben);
+      await world().hideName(cleo.accountId);
+      expect(await vera.read({ view: "following" })).toMatchObject({ people: [cleo, ben].map(({ memberId }) => ({ person: { state: "hidden", memberId } })) });
+      expect(await names(vera, "followers")).toEqual(["hidden", "hidden"]);
+      const agree = (by: Hands) => by.run({ kind: "set_consent", consent });
+      await withdraw(dora);
+      expect(await names(vera, "requests")).toEqual(["hidden"]);
+      await agree(dora);
+      expect(await names(vera, "requests")).toEqual(["dora"]);
+      await world().hideName(dora.accountId);
+      expect(await names(vera, "requests")).toEqual(["hidden"]);
+      // Agreeing again brings the name back, with every follow, but not a name that a moderator hid.
+      await withdraw(cleo);
+      for (const one of [ben, cleo]) await agree(one);
+      expect(await names(vera, "following")).toEqual(["hidden", "ben"]);
+      expect(await page(vera, ben)).toMatchObject({ detail: "full", relation: { iFollow: "yes", followsMe: "yes" } });
+      // Old answers hide nobody.
+      await world().outdate(ben.accountId, "age");
+      await world().outdate(ben.accountId, "consent");
+      expect(await names(vera, "following")).toEqual(["hidden", "ben"]);
+    });
+  });
+
+  describe("blocks and hidden names", () => {
+    it("answers a follow, a page and a search the same for everyone who can't be found", async () => {
+      const ben = await member("ben");
+      const secret = await member("secret", "only_me");
+      const [blocked, blocks] = [await member("blocked", "everyone"), await member("blocks", "everyone")];
+      const [nameless, withdrawn, closed] = [await member("nameless", "everyone"), await member("withdrawn", "everyone"), await member("closed", "everyone")];
+      await world().block(ben.accountId, blocked.accountId);
+      await world().block(blocks.accountId, ben.accountId);
+      await world().hideName(nameless.accountId);
+      await withdraw(withdrawn);
+      await close(closed);
+      for (const person of [secret, blocked, blocks, nameless, withdrawn, closed, { ...ben, memberId: nobody, handle: "nobody" }]) {
+        await refused(page(ben, person), "PEOPLE_NOT_FOUND");
+        await refused(follow(ben, person), "PEOPLE_NOT_FOUND");
+        expect(await found(ben, person.handle), person.handle).toEqual([]);
+      }
+      await refused(page(visitor(), nameless), "PEOPLE_NOT_FOUND");
+      // Someone whose name a moderator hid still sees it, and a new one stays hidden from the others.
+      await save(nameless, { displayName: "New" });
+      expect(await page(nameless, nameless)).toMatchObject({ person: { state: "member", displayName: "New" } });
+      await refused(page(ben, nameless), "PEOPLE_NOT_FOUND");
+      expect(await found(nameless, "nameless")).toEqual([]);
+    });
+
+    it("ends follows and requests both ways with a block, and an unblock brings none back", async () => {
+      const [vera, ben, cleo] = [await member("vera", "members"), await member("ben"), await member("cleo")];
+      for (const one of [ben, cleo]) await follow(one, vera);
+      await follow(vera, ben);
+      await world().block(vera.accountId, ben.accountId);
+      expect([await names(vera, "followers"), await names(ben, "requests")]).toEqual([["cleo"], []]);
+      await world().block(ben.accountId, vera.accountId);
+      // One block is enough to keep both apart.
+      await world().unblock(vera.accountId, ben.accountId);
+      for (const [reader, person] of [[ben, vera], [vera, ben]] as const) await refused(page(reader, person), "PEOPLE_NOT_FOUND");
+      await world().unblock(ben.accountId, vera.accountId);
+      expect(await page(ben, vera)).toMatchObject({ detail: "full", relation: none });
+    });
+
+    it("ends every follow of someone who leaves, and no other", async () => {
+      const [vera, ben, cleo, dora] = [await member("vera", "everyone"), await member("ben", "everyone"), await member("cleo"), await member("dora")];
+      await follow(vera, ben);
+      for (const one of [ben, cleo]) await follow(one, vera);
+      await follow(cleo, ben);
+      await follow(vera, cleo);
+      await save(vera, { audience: "followers" });
+      await follow(dora, vera);
+      const { memberId } = vera;
+      await close(vera);
+      // The question that Dora asked is gone too. Only an answer that goes by the follow row alone can show it.
+      expect(await dora.run({ kind: "remove_follower", memberId })).toMatchObject({ relation: none });
+      expect(await names(cleo, "requests")).toEqual([]);
+      expect([await names(ben, "followers"), await names(ben, "following"), await names(cleo, "following")]).toEqual([["cleo"], [], ["ben"]]);
+      await vera.run({ kind: "join", ...details("vera_2") });
+      expect([await names(vera, "followers"), await names(vera, "following")]).toEqual([[], []]);
+    });
+
+    it("keeps a block when either of the two leaves and joins again", async () => {
+      const [vera, ben] = [await member("vera", "everyone"), await member("ben")];
+      await world().block(ben.accountId, vera.accountId);
+      await close(vera);
+      const { profile } = await vera.run({ kind: "join", ...details("vera_2") });
+      await save(vera, { audience: "everyone" });
+      expect(profile.handle).toBe(own("vera_2"));
+      await refused(page(ben, profile), "PEOPLE_NOT_FOUND");
+      expect(await found(ben, "vera_2")).toEqual([]);
+      await close(ben);
+      await ben.run({ kind: "join", ...details("ben_2") });
+      await refused(page(ben, profile), "PEOPLE_NOT_FOUND");
+    });
+  });
+}
+
 describe("people in memory", () => {
   membershipRules(createPeopleWorld);
+  followRules(createPeopleWorld);
 
   describe("what the port leaves to others", () => {
-    const { world, own, someone, member, details, page } = stage(createPeopleWorld);
+    const { world, own, someone, member, details, page, follow, names } = stage(createPeopleWorld);
 
     it("answers the two refusals that the route owns, so that a screen can show them", async () => {
       const [vera, ben] = [await member("vera"), await member("ben")];
@@ -467,6 +737,13 @@ describe("people in memory", () => {
 
     it("tells an account that has not joined to join, and leaves the visitor's page to the route", async () => {
       await refused(page(await someone(), await member("vera", "everyone")), "PEOPLE_NOT_JOINED");
+    });
+
+    it("refuses a place in a list that it did not hand out, and keeps a request at the time it was first asked", async () => {
+      const [vera, ben, cleo] = [await member("vera"), await member("ben"), await member("cleo")];
+      for (const cursor of ["made-up", "x y", `2026-01-01 ${nobody}`]) await refused(vera.read({ view: "followers", cursor }), "PEOPLE_REQUEST_INVALID");
+      for (const one of [ben, cleo, ben]) await follow(one, vera);
+      expect(await names(vera, "requests")).toEqual(["cleo", "ben"]);
     });
 
     it("never hands out what it stores", async () => {
