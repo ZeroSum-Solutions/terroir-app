@@ -11,6 +11,25 @@ export const nameOf = (person: Person) => (person.state === "member" ? person.di
 /** A time inside a sentence: "today, 6:42 PM" or "Mar 4, 6:42 PM". */
 export const when = (at: string) => readingTime(at).replace(/^(Today|Yesterday),/, (word) => word.toLowerCase());
 
+type DayAndTime = { day: string; time: string };
+/** What was worked out today. It is slow, and a chat is drawn again for each letter that is typed and after each read. */
+const known = { today: "", words: new Map<string, DayAndTime>() };
+
+/** The day and the time of a message, for a heading and the line under it. A time has no comma in it, and a day may. */
+export function dayAndTime(at: string): DayAndTime {
+  const today = new Date().toDateString();
+  if (known.today !== today) Object.assign(known, { today, words: new Map() });
+  // Another time zone shows another time.
+  const key = `${at} ${new Date(at).getTimezoneOffset()}`;
+  const before = known.words.get(key);
+  if (before) return before;
+  const said = readingTime(at);
+  const comma = said.lastIndexOf(", ");
+  const words = { day: said.slice(0, comma), time: said.slice(comma + 2) };
+  known.words.set(key, words);
+  return words;
+}
+
 /** STAND-IN for the line that lane Wines makes of a wine, until its port is on main. */
 export function wineLine({ producer, name, vintage }: NamedWine): string {
   return [producer, name, vintage === "non_vintage" ? "non-vintage" : vintage].filter((part) => part !== null).join(" ");

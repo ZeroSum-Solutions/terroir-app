@@ -1,0 +1,443 @@
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { INBOX_PAGE } from "@/domains/pilot/inbox/port";
+import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
+import { cleanup, click, mount } from "@/test/render";
+
+import { alertText, button, pretendInbox, run, settle, write, type PretendInbox } from "../inbox-test-helpers";
+import { ChatScreen } from "./open-chat";
+
+const route = vi.hoisted(() => ({ query: "" }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(route.query) }));
+
+let server: PretendInbox;
+/** Whether the newest message is on the screen, as the browser would say it. */
+let scroll: (...isAtEnd: boolean[]) => Promise<void>;
+const toEnd = vi.fn<() => void>();
+
+beforeEach(async () => {
+  server = await pretendInbox();
+  const watching = new Set<(...isAtEnd: boolean[]) => void>();
+  // The links on the page watch themselves as well. Only the mark at the end is a plain part of the page.
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("IntersectionObserver", class {
+    tell: (...isAtEnd: boolean[]) => void = () => undefined;
+    constructor(private heard: (entries: { isIntersecting: boolean }[]) => void) {}
+    observe(target: Element) {
+      if (target.tagName !== "DIV") return;
+      this.tell = (...isAtEnd) => this.heard(isAtEnd.map((isIntersecting) => ({ isIntersecting })));
+      watching.add(this.tell);
+      this.tell(true);
+    }
+    unobserve() {}
+    disconnect() { watching.delete(this.tell); }
+  });
+  scroll = async (...isAtEnd) => { await act(async () => watching.forEach((tell) => tell(...isAtEnd))); await settle(); };
+  toEnd.mockClear();
+  vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(toEnd);
+});
+afterEach(async () => {
+  await cleanup();
+  vi.useRealTimers();
+  // The page remembers whose it was.
+  window.dispatchEvent(new Event("terroir:session-changed"));
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+async function open(id: string) {
+  route.query = `id=${id}`;
+  const page = await mount(<ChatScreen />);
+  await settle();
+  return page;
+}
+const press = async (name: string) => { await click(button(name)); await settle(); };
+const buttons = () => [...document.querySelectorAll("button")].map((one) => one.getAttribute("aria-label") ?? one.textContent);
+/** The words of each message, without its time. */
+const messages = () => [...document.querySelectorAll("[data-message]")].map((one) => (one.querySelector("[class*=bubble]") ?? one.firstElementChild!).textContent);
+/** The clock of the page, once it is there. */
+async function openWithClock(id: string) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  route.query = `id=${id}`;
+  await mount(<ChatScreen />);
+  await wait(100);
+  return wait;
+}
+/** The page reads again, as it does by itself. */
+const again = async () => { await act(async () => requestPilotVisibilityCheck()); await settle(); };
+/** A chat that both have said yes to, with nothing in it yet. */
+const talk = () => server.world.openChat(server.ana, server.bo);
+const say = (chatId: string, by: "ana" | "bo", text: string) =>
+  run(server.world, server[by], { kind: "send", to: { kind: "chat", chatId }, text, wine: null, photos: [] });
+
+const failure = () => new Response("<html>", { status: 502 });
+/** What is said to somebody who can't see the page. */
+const said = () => [...document.querySelectorAll('[role="status"].sr-only')].map((one) => one.textContent).join("");
+const focused = () => document.activeElement?.closest("[data-message]")?.getAttribute("data-message");
+
+describe("reading a chat", () => {
+  it("shows who wrote what, oldest first, with the wine and the photos, and says what the other has seen", async () => {
+    const chatId = await talk();
+    const wine = await server.world.addWine({ producer: "Clos Exemple", name: "Les Terrasses", vintage: 2019 });
+    const photos = [{ mediaId: await server.world.addPhoto(server.ana.accountId), description: "The label" }];
+    await run(server.world, server.ana, { kind: "send", to: { kind: "chat", chatId }, text: "Taste this", wine, photos });
+    const mine = await say(chatId, "bo", "I will");
+    const page = await open(chatId);
+    expect(messages()).toEqual(["Ana: Taste thisClos Exemple Les Terrasses 2019", "You: I will"]);
+    expect(page.querySelector("img")?.getAttribute("alt")).toBe("The label");
+    expect(page.querySelector(`a[href="/pilot/wines?id=${wine.wineId}&edition=${wine.editionId}"]`)).not.toBeNull();
+    expect(page.querySelector("h2 a")?.getAttribute("href")).toBe(`/pilot/people?id=${server.ana.memberId}`);
+    expect(page.textContent).not.toContain("Seen");
+    await run(server.world, server.ana, { kind: "seen", chatId, messageId: mine.messageId });
+    await again();
+    expect(page.querySelector(`[data-message="${mine.messageId}"]`)?.textContent).toContain("Seen");
+    expect(toEnd).toHaveBeenCalled();
+  });
+
+  it("works out a time once, and again on the next day and in another time zone", async () => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Hello");
+    const wait = await openWithClock(chatId);
+    const day = () => document.querySelector("ol li")?.textContent;
+    vi.setSystemTime("2026-12-26T14:00:00Z");
+    await wait(5_000);
+    expect(day()).toBe("Today");
+    const [real, reads] = [Intl.DateTimeFormat, server.reads.length];
+    const made = vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function (...how) { return new real(...how); });
+    await wait(5_000);
+    expect(server.reads.length).toBeGreaterThan(reads);
+    expect(made).not.toHaveBeenCalled();
+    // In another time zone it is another time.
+    vi.spyOn(Date.prototype, "getTimezoneOffset").mockReturnValue(new Date().getTimezoneOffset() - 60);
+    await wait(5_000);
+    expect(made).toHaveBeenCalled();
+    vi.setSystemTime("2026-12-27T14:00:00Z");
+    await wait(5_000);
+    expect(day()).toBe("Yesterday");
+  });
+
+  it("reads further back on demand, and as far back again when it is read anew", async () => {
+    const chatId = await talk();
+    const said = Array.from({ length: INBOX_PAGE + 3 }, (_, index) => `Ana: Message ${index}`);
+    for (const text of said) await say(chatId, "ana", text.slice(5));
+    await open(chatId);
+    expect(messages()).toEqual(said.slice(3));
+    const [{ messageId }] = (await server.world.reader(server.bo.accountId).read({ view: "chat", id: chatId }).then((answer) => (answer.ok ? answer.value.messages : [])));
+    await press("Show earlier messages");
+    expect(messages()).toEqual(said);
+    expect(buttons()).not.toContain("Show earlier messages");
+    expect(document.activeElement?.getAttribute("data-message")).toBe(messageId);
+    await again();
+    expect(messages()).toEqual(said);
+  });
+
+  it("follows the newest message while the reader is at the end", async () => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Hello");
+    await open(chatId);
+    toEnd.mockClear();
+    await say(chatId, "ana", "One");
+    await again();
+    expect(toEnd).toHaveBeenCalled();
+    expect(buttons()).not.toContain("1 new message");
+  });
+
+  it("knows where the reader is from the last of several reports", async () => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Hello");
+    await open(chatId);
+    await scroll(true, false);
+    toEnd.mockClear();
+    await say(chatId, "ana", "One");
+    await again();
+    expect([toEnd.mock.calls.length, buttons().includes("1 new message")]).toEqual([0, true]);
+    await scroll(false, true);
+    expect(buttons()).not.toContain("1 new message");
+  });
+
+  it("leaves a reader who is further up where they are, and says that something new came", async () => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Hello");
+    const page = await open(chatId);
+    await scroll(false);
+    toEnd.mockClear();
+    await say(chatId, "ana", "Are you there?");
+    await again();
+    expect(toEnd).not.toHaveBeenCalled();
+    expect(page.textContent).toContain("New message from Ana");
+    await press("1 new message");
+    expect(toEnd).toHaveBeenCalledTimes(1);
+    await scroll(true);
+    expect(buttons()).not.toContain("1 new message");
+  });
+
+  it("puts the keyboard at the first new message, and says each time that one came", async () => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Hello");
+    await open(chatId);
+    const line = () => document.querySelector('[role="status"].sr-only span')!;
+    await scroll(false);
+    const { messageId } = await say(chatId, "ana", "One");
+    await again();
+    const before = line();
+    await say(chatId, "ana", "Two");
+    await again();
+    // The same words in the same place would be said only once.
+    expect(line().textContent).toBe(before.textContent);
+    expect(line()).not.toBe(before);
+    await press("2 new messages");
+    expect(focused()).toBe(messageId);
+    expect(buttons()).not.toContain("2 new messages");
+  });
+
+  it("begins at the first of the new messages when they don't all fit on the screen", async () => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Hello");
+    await open(chatId);
+    await scroll(false);
+    const { messageId } = await say(chatId, "ana", "One");
+    await say(chatId, "ana", "Two");
+    await again();
+    const places: (string | null)[] = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) { places.push(this.getAttribute("data-message")); });
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, -900, 300, 1200));
+    await press("2 new messages");
+    expect(places).toEqual([null, messageId]);
+  });
+
+  it("says and moves nothing when messages leave the page, or come back to it", async () => {
+    const chatId = await talk();
+    await say(chatId, "bo", "Mine");
+    await say(chatId, "ana", "Hers");
+    await open(chatId);
+    await scroll(false);
+    toEnd.mockClear();
+    await server.world.set(server.ana.accountId, { consent: "withdrawn" });
+    await again();
+    expect(messages()).toEqual(["You: Mine"]);
+    await server.world.set(server.ana.accountId, { consent: "given" });
+    await again();
+    expect(messages()).toEqual(["You: Mine", "Ana: Hers"]);
+    expect([said(), toEnd.mock.calls.length, buttons().filter((words) => words?.includes("new message"))]).toEqual(["", 0, []]);
+    // One that was taken back before it was read here is none either, whoever wrote it.
+    for (const by of ["ana", "bo"] as const) {
+      const { messageId } = await say(chatId, by, "Oops");
+      await run(server.world, server[by], { kind: "delete", messageId });
+      await again();
+      expect([said(), buttons().filter((words) => words?.includes("new message"))]).toEqual(["", []]);
+    }
+    expect(messages()).toHaveLength(4);
+    await say(chatId, "ana", "News");
+    await again();
+    expect(said()).toBe("New message from Ana");
+    // A name that is hidden now stands nowhere, and is no news when it comes back.
+    for (const nameHidden of [true, false]) {
+      await server.world.set(server.ana.accountId, { nameHidden });
+      await again();
+      expect(said()).toBe("");
+    }
+  });
+
+  it("leaves a reader who is further up where they are when a message of their own arrives", async () => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Hello");
+    await open(chatId);
+    await scroll(false);
+    toEnd.mockClear();
+    await say(chatId, "bo", "From my phone");
+    await again();
+    expect([said(), toEnd.mock.calls.length]).toEqual(["Your message was sent", 0]);
+    expect(buttons().join()).not.toContain("new message");
+  });
+
+  it("keeps the place of what is being read when the earlier messages come above it", async () => {
+    const chatId = await talk();
+    for (let index = 0; index < INBOX_PAGE + 3; index += 1) await say(chatId, "ana", `Message ${index}`);
+    await open(chatId);
+    // Each message is 100 high.
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return new DOMRect(0, [...document.querySelectorAll("[data-message]")].indexOf(this) * 100, 300, 100);
+    });
+    const scrollBy = vi.spyOn(window, "scrollBy").mockImplementation(() => undefined);
+    await press("Show earlier messages");
+    expect(scrollBy.mock.calls).toEqual([[{ top: 300, behavior: "instant" }]]);
+  });
+
+  it("takes nobody away from where they went when the earlier messages come", async () => {
+    const chatId = await talk();
+    for (let index = 0; index < INBOX_PAGE + 3; index += 1) await say(chatId, "ana", `Message ${index}`);
+    await open(chatId);
+    let arrive = () => {};
+    server.nextRead = [new Promise((done) => { arrive = () => done(null); })];
+    await press("Show earlier messages");
+    const elsewhere = document.querySelector<HTMLElement>("h2 a")!;
+    elsewhere.focus();
+    arrive();
+    await settle();
+    expect(messages()).toHaveLength(INBOX_PAGE + 3);
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it("says why the earlier messages didn't come for as long as nothing else is known", async () => {
+    const chatId = await talk();
+    for (let index = 0; index < INBOX_PAGE + 3; index += 1) await say(chatId, "ana", `Message ${index}`);
+    const wait = await openWithClock(chatId);
+    server.nextRead = Array.from({ length: 4 }, failure);
+    await click(button("Show earlier messages"));
+    await wait(9_000);
+    expect(server.nextRead.length).toBeLessThan(3);
+    const alerts = [...document.querySelectorAll('[role="alert"]')];
+    expect(alerts.map((one) => one.textContent)).toEqual(["We couldn’t load this. Check the connection, then try again."]);
+    expect(alerts[0].compareDocumentPosition(document.querySelector("ol")!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it.each(["got no answer", "was stopped by a press on the earlier messages"])("takes away an old message that was deleted, also when the read of the whole page %s", async (why) => {
+    const chatId = await talk();
+    const { messageId } = await say(chatId, "ana", "Old secret");
+    for (let index = 0; index < 2 * INBOX_PAGE + 3; index += 1) await say(chatId, "ana", `Message ${index}`);
+    const wait = await openWithClock(chatId);
+    for (let count = 0; count < (why.startsWith("was") ? 1 : 2); count += 1) { await click(button("Show earlier messages")); await wait(100); }
+    const old = await server.world.reader(server.bo.accountId).read({ view: "chat", id: chatId });
+    if (!old.ok) throw new Error(old.refusal);
+    const target = why.startsWith("was") ? document.querySelector("[data-message]")!.getAttribute("data-message")! : messageId;
+    const isThere = () => document.querySelector(`[data-message="${target}"]`)?.textContent?.includes("This message was removed") === false;
+    expect(isThere()).toBe(true);
+    await run(server.world, server.ana, { kind: "delete", messageId: target });
+    if (why.startsWith("got")) server.nextRead = [failure()];
+    let arrive = () => {};
+    if (why.startsWith("was")) server.nextRead = [new Promise((done) => { arrive = () => done(null); })];
+    await act(async () => requestPilotVisibilityCheck());
+    await wait(100);
+    if (why.startsWith("was")) { await click(button("Show earlier messages")); arrive(); }
+    await wait(5_000);
+    expect(isThere()).toBe(false);
+    expect(alertText()).toBeNull();
+  });
+
+  it("asks more slowly when nobody touches the page, and still asks", async () => {
+    const chatId = await talk();
+    const wait = await openWithClock(chatId);
+    await wait(150_000);
+    await say(chatId, "ana", "Are you there?");
+    const before = server.reads.length;
+    await wait(31_000);
+    expect(messages()).toEqual(["Ana: Are you there?"]);
+    expect(server.reads.length - before).toBeLessThanOrEqual(2);
+  });
+
+  it("lets the earlier messages come, however long they take, and says when they didn't", async () => {
+    const chatId = await talk();
+    for (let index = 0; index < INBOX_PAGE + 3; index += 1) await say(chatId, "ana", `Message ${index}`);
+    await open(chatId);
+    server.nextRead = [failure()];
+    await press("Show earlier messages");
+    expect(document.activeElement).toBe(button("Show earlier messages"));
+    await run(server.world, server.ana, { kind: "send", to: { kind: "chat", chatId }, text: "One more", wine: null, photos: [] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await wait(5_000);
+    expect(alertText()).toBe("We couldn’t load this. Check the connection, then try again.");
+    let arrive = () => {};
+    server.nextRead = [new Promise((done) => { arrive = () => done(null); })];
+    await click(button("Show earlier messages"));
+    await wait(9_000);
+    arrive();
+    await wait(100);
+    expect(messages()).toHaveLength(INBOX_PAGE + 4);
+    expect(alertText()).toBeNull();
+  });
+
+  it("keeps what it shows when an answer doesn't come, and says so", async () => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Hello");
+    await open(chatId);
+    server.nextRead = [failure()];
+    await again();
+    expect(messages()).toEqual(["Ana: Hello"]);
+    expect(alertText()).toBe("We couldn’t load this. Check the connection, then try again. What you see here may be old.");
+    await press("Try again");
+    expect(alertText()).toBeNull();
+  });
+
+  it.each(["", "id=7", `id=${crypto.randomUUID()}`])("has one way on when there is no such chat (%s)", async (query) => {
+    route.query = query;
+    const page = await mount(<ChatScreen />);
+    await settle();
+    expect(page.textContent).toContain("We can’t find that chat");
+    expect([...page.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual(["/pilot/inbox"]);
+  });
+});
+
+describe("who may read a chat", () => {
+  it("takes it off the page as soon as somebody else is signed in, and asks again who that is", async () => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Only for Bo");
+    const wait = await openWithClock(chatId);
+    expect(messages()).toEqual(["Ana: Only for Bo"]);
+    const asked = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/pilot/account").length;
+    const before = asked();
+    // This window doesn't hear of it, and to somebody else the chat was never there.
+    server.signedIn = (await server.world.join()).accountId;
+    await wait(5_000);
+    expect(messages()).toEqual([]);
+    expect(asked()).toBeGreaterThan(before);
+  });
+
+  it("asks once who is signed in when the chat goes, and keeps what the same person was reading", async () => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Abuse");
+    const wait = await openWithClock(chatId);
+    await server.world.block(server.ana, server.bo);
+    server.reads = [];
+    await wait(13_000);
+    expect(messages()).toEqual(["Ana: Abuse"]);
+    expect(server.reads.filter((view) => view === "counts")).toHaveLength(1);
+    expect(server.reads.length).toBeGreaterThan(2);
+  });
+
+  it("says that the chat is gone, keeps what was read, and goes on by itself once it is back", async () => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Hello");
+    const page = await open(chatId);
+    await server.world.block(server.ana, server.bo);
+    await again();
+    expect(messages()).toEqual(["Ana: Hello"]);
+    expect(page.textContent).toContain("This chat isn’t there any more. What you see stays until you close the page");
+    await server.world.block(server.ana, server.bo, false);
+    await again();
+    expect(page.textContent).not.toContain("This chat isn’t there any more.");
+  });
+
+  it("shows a member without a current age answer one way on", async () => {
+    const chatId = await talk();
+    await server.world.set(server.bo.accountId, { ageConfirmed: false });
+    const page = await open(chatId);
+    expect([...page.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual(["/pilot/people/me"]);
+  });
+});
+
+describe("how a chat stands", () => {
+  it("says how a chat stands that waits or has ended", async () => {
+    const { chatId } = await write(server.world, server.bo, server.ana, "Hello");
+    const page = await open(chatId);
+    expect(page.textContent).toContain("They haven’t answered yet.");
+    // A no reads the same.
+    await run(server.world, server.ana, { kind: "leave", chatId });
+    await again();
+    expect(page.textContent).toContain("They haven’t answered yet.");
+    await cleanup();
+    const ended = await server.world.openChat(server.ana, server.bo);
+    await say(ended, "ana", "Goodbye");
+    await server.world.close(server.ana.accountId);
+    expect((await open(ended)).textContent).toContain("you can’t write in it now");
+    expect(messages()).toEqual(["You: Hello", "Former member: Goodbye"]);
+    await cleanup();
+    const cy = await server.world.join();
+    const empty = await server.world.openChat(cy, server.bo);
+    await run(server.world, cy, { kind: "leave", chatId: empty });
+    expect((await open(empty)).textContent).toMatch(/There is nothing to show here\.You can’t write in this chat now\./);
+  });
+});
