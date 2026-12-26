@@ -1,7 +1,5 @@
 "use client";
 
-import type { MouseEvent } from "react";
-
 import { PressButton } from "@/components/terroir-ui/press-button";
 
 import inbox from "../inbox.module.css";
@@ -28,11 +26,8 @@ function whatIsLost(entries: Outgoing[], entry: Outgoing, takesPhotos: boolean):
   return !hasPhotos ? null : takesPhotos ? "If you change it, add its photos again." : "If you change it, it goes without its photos.";
 }
 
-/** The button goes, and the message that it was about stays. */
-const stay = ({ currentTarget }: MouseEvent<HTMLElement>) => currentTarget.closest("li")?.focus({ preventScroll: true });
-
 /** Where nothing can be shown yet, so that nobody takes it for lost. */
-export const KeptHere = () => <p className="text-control">What you wrote here and didn’t send is kept. You see it once this has loaded.</p>;
+export const KeptHere = () => <p className="text-control">What you wrote here is kept. You see what became of it once this has loaded.</p>;
 
 /** The reader's own messages that the chat doesn't show yet, with what became of each, and the words that have no place to be written in. */
 export function OutgoingList({ draft, write, entries, isStuck, tryNow, stop, sendAgain, takeOut, change, canSend, canWrite, takesPhotos = false, canCarry = false }: OutgoingListProps) {
@@ -61,7 +56,7 @@ export function OutgoingList({ draft, write, entries, isStuck, tryNow, stop, sen
                       <WayOn code={refused.code} />
                       {lost ? <p className="text-control text-ink-soft">{lost}</p> : null}
                       <div className={styles.actions}>
-                        {canSend && !NOT_AGAIN.includes(refused.code) ? <PressButton size="sm" onClick={(event) => { stay(event); sendAgain(operationKey); }}>Send again</PressButton> : null}
+                        {canSend && !NOT_AGAIN.includes(refused.code) ? <PressButton size="sm" onClick={() => sendAgain(operationKey)}>Send again</PressButton> : null}
                         {canWrite && text !== null ? <PressButton size="sm" onClick={() => change(operationKey)}>Change it</PressButton> : null}
                         <PressButton size="sm" onClick={() => takeOut(operationKey)}>Throw it away</PressButton>
                       </div>
@@ -72,7 +67,7 @@ export function OutgoingList({ draft, write, entries, isStuck, tryNow, stop, sen
                       <p role="status" className="text-control text-ink-soft">No answer yet, so we can’t tell if this arrived. Keep this chat open: we keep trying, and it arrives only once.</p>
                       <div className={styles.actions}>
                         <PressButton size="sm" onClick={tryNow}>Try now</PressButton>
-                        <PressButton size="sm" onClick={(event) => { stay(event); stop(); }}>Stop trying</PressButton>
+                        <PressButton size="sm" onClick={stop}>Stop trying</PressButton>
                       </div>
                     </div>
                   ) : <p className={styles.time}>{sentAs !== null ? "Sent" : isFirst ? "Sending…" : "Waits for the one before it"}</p>}

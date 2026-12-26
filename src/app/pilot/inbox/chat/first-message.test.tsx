@@ -5,7 +5,7 @@ import { INBOX_REFUSALS } from "@/domains/pilot/inbox/port";
 import { cleanup, click } from "@/test/render";
 
 import { alertText, button, run, settle, write } from "../inbox-test-helpers";
-import { addPhoto, again, atAna, buttons, chatsOfAna, field, focused, follow, keysSent, late, messages, online, open, openList, openTab, openWithClock, outgoing, page, press, refusal, requestsOfAna, route, said, send, server, talk, type } from "./writing-test-helpers";
+import { addPhoto, again, atAna, buttons, chatsOfAna, field, focused, follow, keysSent, late, messages, online, onItsWay, open, openList, openTab, openWithClock, outgoing, page, press, refusal, requestsOfAna, route, said, send, server, talk, type, use } from "./writing-test-helpers";
 
 describe("a first message", () => {
   it("leaves no second field open while it has no answer", async () => {
@@ -109,7 +109,6 @@ describe("a first message", () => {
 
   it("leads the keyboard on when a refused one is changed or thrown away", async () => {
     await open(`with=${server.ana.memberId}`);
-    const use = async (name: string) => { button(name).focus(); await press(name); };
     server.next = [refusal("SAFETY_SLOW_DOWN")];
     await send("Hello Ana");
     await use("Change it");
@@ -117,6 +116,57 @@ describe("a first message", () => {
     server.next = [refusal("SAFETY_SLOW_DOWN")];
     await press("Send");
     await use("Throw it away");
+    expect(focused()).toContain("Ana");
+  });
+
+  it.each(["changed", "thrown away"])("leads on to its chat when it has arrived all the same, though it was %s", async (what) => {
+    await server.world.follow(server.ana, server.bo);
+    const turnTo = await openTab();
+    await turnTo(`with=${server.ana.memberId}`);
+    const answer = late();
+    server.next = ["lost", answer.promise];
+    await send("Hello Ana");
+    await press("Try now");
+    await press("Stop trying");
+    await press(what === "changed" ? "Change it" : "Throw it away");
+    await answer.arrive();
+    await turnTo(route.replace.mock.calls.at(-1)![0].split("?")[1]);
+    expect([messages(), said(), field()?.value]).toEqual([["You: Hello Ana"], "Your message was sent", what === "changed" ? "Hello Ana" : ""]);
+  });
+
+  it.each([true, false])("leads the keyboard to its chat when a read finds that first, and says that it arrived only if it did (%s)", async (hasArrived) => {
+    const turnTo = await openTab();
+    await turnTo(`with=${server.ana.memberId}`);
+    server.next = [hasArrived ? "saved but lost" : "lost"];
+    await send("Hello Ana");
+    if (!hasArrived) await write(server.world, server.ana, server.bo, "Hi Bo");
+    await use("Stop trying");
+    await again();
+    await turnTo(route.replace.mock.calls.at(-1)![0].split("?")[1]);
+    expect(said()).toBe(hasArrived ? "Your message was sent" : "");
+    expect(focused()).toBe(hasArrived ? "You: Hello Ana" : onItsWay());
+  });
+
+  it("says once that it was refused when that person is gone, and keeps the keyboard with it", async () => {
+    await open(`with=${server.ana.memberId}`);
+    const alerts: string[] = [];
+    const watch = new MutationObserver((changes) => {
+      for (const node of changes.flatMap(({ addedNodes }) => [...addedNodes])) if (node instanceof Element) alerts.push(...[...node.querySelectorAll('[role="alert"]')].map((one) => one.textContent));
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+    await server.world.block(server.ana, server.bo);
+    field()!.focus();
+    await send("Hello Ana");
+    watch.disconnect();
+    expect(page()).toContain("You can’t write to this person.");
+    expect(alerts).toEqual([INBOX_REFUSALS.INBOX_NOT_FOUND.message]);
+    expect(focused()).toBe(onItsWay());
+  });
+
+  it("goes on at that person's name when the page has loaded after a second try", async () => {
+    server.nextRead = [new Response("<html>", { status: 502 })];
+    await open(`with=${server.ana.memberId}`);
+    await use("Try again");
     expect(focused()).toContain("Ana");
   });
 
@@ -171,6 +221,50 @@ describe("a first message", () => {
     await act(async () => window.dispatchEvent(new Event("online")));
     await settle();
     expect(await chatsOfAna()).toEqual(["waiting: Hi Bo"]);
+  });
+
+  it.each(["says no there", "says no in the list", "leaves the chat"])("comes before a no or a goodbye when its page was left while it was on its way: the person %s", async (how) => {
+    await open(`with=${server.ana.memberId}`);
+    const answer = late();
+    server.next = [answer.promise];
+    await send("Hello Ana");
+    await cleanup();
+    const { chatId } = await write(server.world, server.ana, server.bo, "Hi Bo");
+    if (how.startsWith("leaves")) await run(server.world, server.bo, { kind: "accept", chatId });
+    await (how.includes("list") ? openList("requests") : open(`id=${chatId}`));
+    const words = how.startsWith("leaves") ? "Leave chat" : "Say no";
+    await press(words);
+    await press(words);
+    expect(server.sent.map(({ command }) => command.kind)).not.toContain("leave");
+    await answer.arrive();
+    // It took back the no, or it is in the chat that ends.
+    expect(await chatsOfAna()).toEqual([how.startsWith("leaves") ? "closed: Hi Bo, Hello Ana" : "open: Hi Bo, Hello Ana"]);
+    if (how.includes("list")) expect(page()).toContain("That chat is open already");
+  });
+
+  it("is thrown away with a no in the list, which says so first", async () => {
+    await open(`with=${server.ana.memberId}`);
+    server.next = ["lost", "lost"];
+    await send("Hello Ana");
+    await write(server.world, server.ana, server.bo, "Hi Bo");
+    await again();
+    await follow();
+    await cleanup();
+    await openList("requests");
+    expect(page()).toContain("We can’t tell yet if a message of yours arrived.");
+    await press("Say no");
+    expect(page()).toContain("What you wrote to them and didn’t send goes with it.");
+    server.next = ["lost"];
+    await press("Say no");
+    // The no may not have arrived, so the message is still there. It asks now.
+    expect(page()).toContain("A message of yours waits for you.");
+    await press("Say no");
+    expect(page()).not.toContain("of yours");
+    await cleanup();
+    await open(`with=${server.ana.memberId}`);
+    await send("Sorry, that was a slip");
+    await follow();
+    expect(await chatsOfAna()).toEqual(["open: Hi Bo, Sorry, that was a slip"]);
   });
 
   it.each(["lost", "late"])("is not sent while a no to that person has no answer yet (%s)", async (how) => {
@@ -311,6 +405,24 @@ describe("a first message", () => {
     await again();
     expect(await atAna(chatId)).toEqual(["removed", "Hello"]);
     expect([messages().at(-1), field()]).toEqual(["You: Hello", null]);
+  });
+
+  it("keeps the keyboard with the one that takes its place, and doesn't speak of an answer to the old one", async () => {
+    const { chatId } = await write(server.world, server.bo, server.ana, "Helo");
+    await open(`id=${chatId}`);
+    await press("More about your message");
+    await press("Delete");
+    field()!.focus();
+    const answer = late(refusal("SAFETY_SLOW_DOWN"));
+    server.next = [answer.promise];
+    await send("Hello");
+    expect(focused()).toBe(onItsWay());
+    await answer.arrive();
+    expect(focused()).toBe(onItsWay());
+    expect(page()).not.toContain("They haven’t answered yet");
+    await use("Send again");
+    expect(focused()).toBe("You: Hello");
+    expect(page()).toContain("They haven’t answered yet");
   });
 
   it("can take its place also when the first answer to whether it may is lost, and says what leaving means then", async () => {

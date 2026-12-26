@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { cleanup } from "@/test/render";
 
 import { settle } from "../inbox-test-helpers";
-import { again, atAna, follows, goesOut, late, open, openList, outgoing, page, refusal, send, server, talk } from "./writing-test-helpers";
+import { again, atAna, follows, goesOut, late, open, openList, outgoing, page, press, refusal, send, server, talk } from "./writing-test-helpers";
 
 describe("the way back from the inbox", () => {
   const line = () => [...document.querySelectorAll("p")].map((one) => one.textContent ?? "").find((words) => /of yours|your messages|Messages in/.test(words)) ?? null;
@@ -71,6 +71,20 @@ describe("the way back from the inbox", () => {
     await openList();
     expect(line()).toBe("Messages in 2 chats are not settled. Open each to see why.");
     await answer.arrive();
+  });
+
+  it("doesn't say of one that waits for the person's word that it goes out by itself, when the one before it does", async () => {
+    await open(`id=${await talk()}`);
+    server.next = ["lost", "lost", "lost"];
+    await send("One");
+    await send("Two");
+    await press("Leave chat");
+    await press("Leave chat");
+    await press("Not now");
+    await press("Send again");
+    await cleanup();
+    await openList();
+    expect(line()).toBe("A message of yours waits for you. Open its chat to see why.");
   });
 
   it("promises nothing for one that waits for the person's word", async () => {

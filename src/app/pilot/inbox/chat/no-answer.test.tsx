@@ -6,7 +6,7 @@ import { cleanup, click } from "@/test/render";
 
 import { clearSetupStorage } from "../../setup/setup-api";
 import { alertText, button, run, settle, write } from "../inbox-test-helpers";
-import { addPhoto, again, atAna, buttons, chatsOfAna, field, focused, follows, goesOut, keysSent, late, messages, online, onItsWay, open, openList, outgoing, page, press, refusal, route, send, server, talk, tap, type } from "./writing-test-helpers";
+import { addPhoto, again, atAna, buttons, chatsOfAna, field, focused, follows, goesOut, keysSent, late, messages, online, onItsWay, open, openList, outgoing, page, press, refusal, route, send, server, talk, tap, type, use } from "./writing-test-helpers";
 
 describe("a connection that drops", () => {
   it("loses and doubles nothing: the same message goes again until there is an answer, and the next one waits for it", async () => {
@@ -60,6 +60,64 @@ describe("a connection that drops", () => {
     expect(page.textContent).toContain("Sending…");
     await answer.arrive();
     expect(await atAna(chatId)).toEqual(["One", "Two"]);
+  });
+
+  it.each(["the one before it was thrown away", "the one before it arrived late, after its page was left"])("never says of one that didn't go off that it may have arrived: %s", async (why) => {
+    const chatId = await talk();
+    await open(`id=${chatId}`);
+    const first = late();
+    const second = late("lost");
+    if (why.includes("thrown")) {
+      server.next = ["lost", second.promise];
+      await send("One");
+      await send("Two");
+      await press("Try now");
+      await press("Stop trying");
+      await press("Throw it away");
+      await second.arrive();
+      expect(page()).not.toContain("No answer yet");
+      await online();
+      expect(await atAna(chatId)).toEqual(["Two"]);
+      return;
+    }
+    server.next = [first.promise, "lost"];
+    await send("One");
+    await send("Two");
+    await cleanup();
+    await open(`id=${chatId}`);
+    expect(page()).toContain("No answer yet");
+    await first.arrive();
+    // It goes at once, and not when the one before it would have been tried again.
+    expect(await atAna(chatId)).toEqual(["One", "Two"]);
+  });
+
+  it("says of one that is stopped before it went off that it wasn't sent", async () => {
+    const chatId = await talk();
+    await open(`id=${chatId}`);
+    const answer = late("lost");
+    server.next = [answer.promise];
+    await send("One");
+    await send("Two");
+    await press("Leave chat");
+    server.next = ["lost"];
+    await press("Leave chat");
+    await answer.arrive();
+    await press("Not now");
+    expect([...document.querySelectorAll('[data-outgoing] [role="alert"]')].map((one) => one.textContent))
+      .toEqual(["We didn’t get an answer to this, so it may have arrived already.", "This wasn’t sent."]);
+  });
+
+  it.each(["changed", "thrown away"])("shows at once that one has arrived all the same, though it was %s", async (what) => {
+    const chatId = await talk();
+    await open(`id=${chatId}`);
+    const answer = late();
+    server.next = ["lost", answer.promise];
+    await send("One");
+    await press("Try now");
+    await press("Stop trying");
+    await press(what === "changed" ? "Change it" : "Throw it away");
+    await answer.arrive();
+    expect(messages()).toEqual(["You: One"]);
   });
 
   it("gives up waiting for one answer after a time, so that a request that hangs is no end", async () => {
@@ -134,7 +192,6 @@ describe("a connection that drops", () => {
   it("goes to the field with words that are taken back, and stays at the message or goes on to the newest one", async () => {
     const chatId = await talk();
     await open(`id=${chatId}`);
-    const use = async (name: string) => { button(name).focus(); await press(name); };
     server.next = [refusal("SAFETY_SLOW_DOWN")];
     await send("Zero");
     await use("Throw it away");
@@ -179,6 +236,26 @@ describe("a connection that drops", () => {
     expect(document.querySelector('a[href="/pilot/people/me"]')?.textContent).toBe("See the member terms");
   });
 
+  it.each([
+    ["was turned off", () => server.world.set(server.bo.accountId, { turnedOff: true })],
+    ["has no current age answer", () => server.world.set(server.bo.accountId, { ageConfirmed: false })],
+    ["is no member any more", () => server.world.close(server.bo.accountId)],
+  ])("lets somebody out of an account that %s, where the page can't show what waits", async (_what, change) => {
+    const queries = [`id=${await talk()}`, `with=${(await server.world.join()).memberId}`];
+    for (const query of queries) {
+      await open(query);
+      await type("Half a message");
+      expect(goesOut()).toBe(false);
+      await cleanup();
+    }
+    await change();
+    for (const query of queries) {
+      await open(query);
+      expect([field(), page()?.includes("Half a message"), goesOut()]).toEqual([null, false, true]);
+      await cleanup();
+    }
+  });
+
   it.each(["id", "with"])("says that something is kept while its page can't be loaded, and holds the way out (%s)", async (by) => {
     const query = by === "id" ? `id=${await talk()}` : `with=${server.ana.memberId}`;
     await open(query);
@@ -186,7 +263,7 @@ describe("a connection that drops", () => {
     await cleanup();
     server.nextRead = [new Response("<html>", { status: 502 })];
     await open(query);
-    expect(page()).toContain("What you wrote here and didn’t send is kept.");
+    expect(page()).toContain("What you wrote here is kept.");
     expect(goesOut()).toBe(false);
     await press("Try again");
     expect(field()?.value).toBe("Half a message");
@@ -400,7 +477,7 @@ describe("a connection that drops", () => {
     expect(page()).toContain("and a draft");
     // The second half of a double tap lands on what has just moved up.
     vi.spyOn(performance, "now").mockReturnValue(10_000);
-    await press("Throw it away");
+    await use("Throw it away");
     await tap("Throw it away");
     expect([outgoing(), buttons()]).toEqual([[], ["Throw it away"]]);
     expect(focused()).toContain("We can’t find that chat");

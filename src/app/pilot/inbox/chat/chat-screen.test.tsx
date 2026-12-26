@@ -382,6 +382,20 @@ describe("reading a chat", () => {
     expect(alertText()).toBeNull();
   });
 
+  it("reads no more than the newest messages while a sheet is open, whatever it owes", async () => {
+    const chatId = await talk();
+    for (let index = 0; index < INBOX_PAGE + 3; index += 1) await say(chatId, "ana", `Message ${index}`);
+    const wait = await openWithClock(chatId);
+    await click(button("Show earlier messages"));
+    await wait(100);
+    await click(button("Block or mute"));
+    await act(async () => requestPilotVisibilityCheck());
+    await wait(100);
+    const before = server.reads.length;
+    await wait(9_000);
+    expect(server.reads.length - before).toBe(2);
+  });
+
   it("asks more slowly when nobody touches the page, and still asks", async () => {
     const chatId = await talk();
     const wait = await openWithClock(chatId);
@@ -612,6 +626,24 @@ describe("what a person can do about a chat", () => {
     await press("Say no");
     await press("Say no");
     expect(route.replace).toHaveBeenCalledWith("/pilot/inbox?view=requests");
+  });
+
+  it.each([["Say no", "/pilot/inbox?view=requests"], ["Leave chat", "/pilot/inbox"]])("goes back after a slow \"%s\" only once a report that was started since is closed", async (name, list) => {
+    const { chatId } = await write(server.world, server.ana, server.bo, "Hello");
+    if (name === "Leave chat") await run(server.world, server.bo, { kind: "accept", chatId });
+    await open(chatId);
+    let arrive = () => {};
+    server.next = [new Promise((done) => { arrive = () => done(null); })];
+    await press(name);
+    await press(name);
+    await click(document.querySelector("[data-message] button")!);
+    await press("Report this message");
+    arrive();
+    await settle();
+    await again();
+    expect([document.querySelectorAll("dialog[open]").length, route.replace.mock.calls]).toEqual([1, []]);
+    await pressInSheet("Not now");
+    expect(route.replace.mock.calls).toEqual([[list]]);
   });
 
   it("leaves after a second yes, with the report offered first, and goes back to the list", async () => {

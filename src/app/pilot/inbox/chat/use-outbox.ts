@@ -6,8 +6,8 @@ import { useLeaveGuard } from "../../setup/setup-api";
 import { sendInbox, type ResultOf } from "../inbox-api";
 import { useRecheckOnce } from "../use-inbox-list";
 import {
-  answered, asked, carryWords, doubt, EMPTY, keepOutbox, moveOutbox, onUnsentChange, openOutbox, outcomeOf, setOff, toChange, withOutcome, type Outbox, type Outgoing, type Place,
-  type SendCommand,
+  answered, asked, carryWords, EMPTY, keepOutbox, moveOutbox, onUnsentChange, openOutbox, outcomeOf, setOff, settled, stopped, toChange, withOutcome, type Outbox, type Outgoing,
+  type Place, type SendCommand,
 } from "./outbox";
 
 /** How long to wait after the first, second and every later try without an answer. */
@@ -18,12 +18,12 @@ export type UseOutbox = {
   write: (draft: string) => void;
   /** Sends what the person wrote, after whatever is still waiting. */ post: (command: SendCommand) => void;
   /** Tries the first one again now. */ tryNow: () => void; /** Leaves the first one to the person. */ stop: () => void;
-  /** Leaves them all to the person, and waits for the answer to the one that has just gone off. */ rest: () => Promise<void>;
+  /** Leaves them all to the person, and waits for the answer to any that is on its way. */ rest: () => Promise<void>;
   /** Sends one that waits for the person's word. Its key is still good: a refusal keeps none. */ sendAgain: (operationKey: string) => void;
   /** Takes one out, and those behind it go on. */ takeOut: (operationKey: string) => void;
   /** Takes one back to the field, with those behind it. */ change: (operationKey: string) => void;
   /** Throws everything away. */ clear: () => void;
-  /** Lets go of those that the page shows now, and answers if there were any. */ shown: (messageIds: readonly string[]) => boolean;
+  /** Lets go of those that the page shows now. */ shown: (messageIds: readonly string[]) => void;
   /** Takes everything along to the page of another place. */ moveTo: (place: Place) => void;
   /** Takes along only the words that can't go out from here. */ carryTo: (place: Place) => void;
 };
@@ -50,15 +50,14 @@ function reopen(accountId: string, place: Place): Outbox {
  */
 export function useOutbox(accountId: string, place: Place, onSettled: (sent: ResultOf<SendCommand> | null) => void, chat: "unread" | "there" | "missing" = "there"): UseOutbox {
   const [box, setBox] = useState(() => reopen(accountId, place));
-  const [isStuck, setIsStuck] = useState(false);
+  /** The key of the last one that got no answer. */
+  const [stuck, setStuck] = useState<string | null>(null);
   const current = useRef(box);
   /** Where it is kept. Another place once the page is on its way there. */
   const where = useRef(place);
   /** The page as it is mounted now. What an earlier one started touches nothing any more. */
   const page = useRef<object | null>(null);
   const running = useRef(false);
-  /** The answer that is awaited now. */
-  const awaited = useRef<Promise<unknown> | null>(null);
   const stands = useRef(chat);
   const tries = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -72,13 +71,6 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
     setBox(current.current);
   }, [accountId]);
   const mark = useCallback((operationKey: string, patch: Partial<Outgoing>) => change((now) => withOutcome(now, operationKey, patch)), [change]);
-  // Every answer is heard here, also the one to a message that went off before its page was left and opened again.
-  useEffect(() => onUnsentChange(({ operationKey, sent, outcome }) => {
-    if (outcome === null || !current.current.entries.some((entry) => entry.operationKey === operationKey)) return;
-    mark(operationKey, outcome);
-    told.current(sent.ok ? sent.value : null);
-  }), [mark]);
-
   const flush = useCallback(async () => {
     const mine = page.current;
     if (mine === null || running.current) return;
@@ -90,16 +82,15 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
       const { operationKey, command } = first;
       const wasTried = first.tried;
       if (!wasTried) mark(operationKey, { tried: true });
-      setOff(operationKey);
       const answer = sendInbox({ version: 1, accountId, operationKey, command });
-      awaited.current = answer;
+      setOff(operationKey, answer);
       const sent = await answer;
       const outcome = outcomeOf(sent, wasTried);
       // Without a clear answer it stays in the tab's storage, and the next page sends it again with the same key.
-      answered(accountId, { operationKey, sent, outcome });
+      answered(accountId, { operationKey, command, sent, outcome });
       if (page.current !== mine) return;
       recheck(sent.ok ? null : sent.code);
-      setIsStuck(outcome === null);
+      setStuck(outcome === null ? operationKey : null);
       if (sent.ok) tries.current = 0;
       if (outcome === null) {
         timer.current = setTimeout(() => void flushLater.current(), AGAIN_AFTER_MS[Math.min(tries.current, AGAIN_AFTER_MS.length - 1)]);
@@ -111,6 +102,19 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
   }, [accountId, mark, recheck]);
   const flushLater = useRef(flush);
   useEffect(() => { flushLater.current = flush; }, [flush]);
+
+  // Every answer is heard here, also the one to a message that went off before its page was left and opened again.
+  useEffect(() => onUnsentChange((answer) => {
+    if (answer === null) return;
+    const { operationKey, command, sent, outcome } = answer;
+    const isKept = current.current.entries.some((entry) => entry.operationKey === operationKey);
+    // One that the person has taken out since has arrived all the same, and the page has to show it.
+    const isFromHere = sent.ok && (where.current === `id=${sent.value.chatId}` || (command.to.kind === "member" && where.current === `with=${command.to.memberId}`));
+    if (outcome !== null && isKept) mark(operationKey, outcome);
+    if (outcome !== null && (isKept || isFromHere)) told.current(sent.ok ? sent.value : null);
+    // What waits behind it can go now.
+    if (outcome !== null) void flush();
+  }), [mark, flush]);
 
   useEffect(() => {
     page.current = {};
@@ -130,7 +134,7 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
   }, [chat, change, flush]);
 
   return {
-    ...box, isStuck,
+    ...box, isStuck: stuck !== null && stuck === box.entries.find(({ sentAs }) => sentAs === null)?.operationKey,
     write: (draft) => change(({ entries }) => ({ draft, entries })),
     post: (command) => {
       change(({ entries }) => ({ draft: "", entries: [...entries, { operationKey: crypto.randomUUID(), command, tried: false, refused: null, sentAs: null }] }));
@@ -139,11 +143,11 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
     tryNow: () => void flush(),
     stop: () => {
       const first = current.current.entries.find(({ sentAs }) => sentAs === null);
-      if (first) mark(first.operationKey, { refused: doubt() });
+      if (first) mark(first.operationKey, { refused: stopped(first) });
     },
     rest: async () => {
       change(asked);
-      await awaited.current;
+      await settled();
     },
     sendAgain: (operationKey) => {
       mark(operationKey, { refused: null });
@@ -160,9 +164,7 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
     clear: () => change(() => EMPTY),
     shown: useCallback((messageIds) => {
       const isShown = ({ sentAs }: Outgoing) => sentAs !== null && messageIds.includes(sentAs);
-      if (!current.current.entries.some(isShown)) return false;
-      change(({ draft, entries }) => ({ draft, entries: entries.filter((one) => !isShown(one)) }));
-      return true;
+      if (current.current.entries.some(isShown)) change(({ draft, entries }) => ({ draft, entries: entries.filter((one) => !isShown(one)) }));
     }, [change]),
     moveTo: useCallback((to) => {
       if (where.current === to) return;

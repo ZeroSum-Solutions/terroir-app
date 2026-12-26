@@ -54,6 +54,8 @@ export async function openWithClock(query: string) {
 /** What is said to somebody who can't see the page. */
 export const said = () => [...document.querySelectorAll('[role="status"].sr-only')].map((one) => one.textContent).join("");
 export const press = async (name: string) => { await click(button(name)); await settle(); };
+/** A press by the keyboard. */
+export const use = async (name: string) => { button(name).focus(); await press(name); };
 export const field = () => document.querySelector("textarea");
 export const type = (words: string) => typeInto(field(), words);
 export const send = async (words: string) => { await type(words); await press("Send"); };
@@ -116,8 +118,8 @@ export async function follows(words: string, held: MouseEventInit = {}): Promise
   await cleanup();
   await open(link.getAttribute("href")!.split("?")[1]);
 }
-export async function openList() {
-  route.query = "";
+export async function openList(view: "chats" | "requests" = "chats") {
+  route.query = view === "requests" ? "view=requests" : "";
   const page = await mount(<MyInbox />);
   await settle();
   return page;

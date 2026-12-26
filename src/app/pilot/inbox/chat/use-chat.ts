@@ -34,7 +34,7 @@ export function useChat(chatId: string, accountId: string, check: unknown, isHel
   const [problem, setProblem] = useState<OpenChat["problem"]>(null);
   const shown = useRef<HeldChat | null>(null);
   const reading = useRef<{ stop: AbortController; kind: Task } | null>(null);
-  /** The whole page is to be read again, and no answer to that was kept yet. Until then every read goes as far back as the page does. */
+  /** The whole page is to be read again, and no answer to that was kept yet. Until then every read that can be kept goes as far back as the page does. */
   const owes = useRef(false);
   /** Since the chat went, the server has said that the same person is signed in. */
   const isSame = useRef(false);
@@ -53,7 +53,7 @@ export function useChat(chatId: string, accountId: string, check: unknown, isHel
       setProblem(null);
     }
     if (kind === "all") owes.current = true;
-    const isWhole = owes.current && kind !== "older";
+    const isWhole = owes.current && (kind === "all" || (kind !== "older" && !holds.current()));
     const before = shown.current;
     let next: HeldChat | null = isWhole ? null : before;
     // As far back as the page went, by the time of its oldest message: some of them may be gone.

@@ -351,6 +351,53 @@ describe("requests", () => {
     expect(document.activeElement?.getAttribute("role")).toBe("status");
   });
 
+  it.each(["before", "after"])("speaks of that yes and not of a no to somebody else that came %s it", async (when) => {
+    await write(server.world, await server.world.join({ displayName: "Cai" }), server.bo, "Me too");
+    const wait = await openWithClock("requests");
+    const no = async () => { for (const name of ["Say no to Cai", "Say no"]) { await click(button(name)); await wait(100); } };
+    if (when === "before") await no();
+    server.next = ["saved but lost"];
+    server.nextRead = [failure()];
+    await click(button("Say yes to Ana"));
+    await wait(100);
+    if (when === "after") await no();
+    expect(statusText()).toBe("That request is gone. We didn’t tell them.");
+    (document.activeElement as HTMLElement).blur();
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    await wait(11_000);
+    expect(rows()).toEqual([]);
+    expect(statusText()).toBe("That request isn’t waiting any more. If your yes was saved, the chat is with your chats.");
+    // Somebody further down is not taken to the top.
+    expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+  });
+
+  it("speaks of the last answer when neither the yes nor the no after it got one", async () => {
+    const wait = await openWithClock("requests");
+    server.next = ["lost", "saved but lost"];
+    for (const name of ["Say yes to Ana", "Say no to Ana", "Say no"]) { await click(button(name)); await wait(100); }
+    expect(alertText()).toMatch(/don’t know if this was saved/);
+    await wait(11_000);
+    expect([rows(), statusText()]).toEqual([[], "That request isn’t waiting any more."]);
+  });
+
+  it.each(["a no", "a yes to somebody who has gone"])("keeps a report open that was started while %s was on its way", async (what) => {
+    const wait = await openWithClock("requests");
+    let arrive = () => {};
+    server.next = [new Promise((done) => { arrive = () => done(null); })];
+    for (const name of what === "a no" ? ["Say no to Ana", "Say no"] : ["Say yes to Ana"]) { await click(button(name)); await wait(100); }
+    if (what !== "a no") await server.world.block(server.ana, server.bo);
+    await click(button("Report"));
+    await wait(100);
+    arrive();
+    await wait(11_000);
+    expect([document.querySelectorAll("dialog[open]").length, rows().length]).toEqual([1, 1]);
+    expect(statusText()).toBe(what === "a no" ? "That request is gone. We didn’t tell them." : "That request isn’t there any more.");
+    if (what === "a no") expect(button("Saying no…").disabled).toBe(true);
+    await click([...document.querySelectorAll<HTMLElement>("dialog[open] button")].find((one) => one.textContent === "Not now")!);
+    await wait(11_000);
+    expect(rows()).toEqual([]);
+  });
+
   it.each(["on another device", "here, without an answer"])("ends no chat with a no when the yes was already given: %s", async (where) => {
     await open("requests");
     if (where.startsWith("here")) {
@@ -374,7 +421,7 @@ describe("requests", () => {
     server.nextRead = [failure()];
     await press("Say no");
     expect(server.sent).toEqual([]);
-    expect(alertText()).toBe("We couldn’t reach Terroir, so nothing was changed. Check the connection, then try again.");
+    expect(alertText()).toBe("We couldn’t reach Terroir, so we didn’t send your no. Check the connection, then try again.");
     await press("Say no");
     expect(statusText()).toBe("That request is gone. We didn’t tell them.");
   });

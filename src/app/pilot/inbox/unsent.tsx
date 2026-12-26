@@ -8,7 +8,7 @@ import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import { onUnsentChange, unsentPlaces } from "./chat/outbox";
 import { useKeptFromLoss } from "./chat/use-outbox";
 
-const SHOWN = 40;
+const SHOWN = 24;
 function shortened(words: string): string {
   const letters = [...words.replace(/\s+/g, " ")];
   return letters.length > SHOWN ? `${letters.slice(0, SHOWN).join("").trimEnd()}…` : letters.join("");
@@ -34,7 +34,7 @@ export function Unsent({ accountId }: { accountId: string }) {
       {places.map(({ place, words: own }) => (
         <Link key={place} href={`/pilot/inbox/chat?${place}`} className={SECONDARY_LINK}>
           {/* Their own words tell the chats apart. A name may be hidden since. */}
-          {isOne ? "Open that chat" : own === null ? "Open the chat with your photos" : <>Open the chat with “<bdi>{shortened(own)}</bdi>”</>}
+          {isOne ? "Open that chat" : own === null ? "Open the chat with your photos" : <span>Open the chat with “<bdi>{shortened(own)}</bdi>”</span>}
         </Link>
       ))}
     </div>

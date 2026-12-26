@@ -1,24 +1,58 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type FocusEvent } from "react";
 
 import { focusIsFree } from "../../safety/free-focus";
 
-/** `newest` is the newest message, or one on its way while there is no other, or the heading. */
+/** `newest` is the last message, on its way or arrived, or the heading where there is none. */
 type Goal = "field" | "newest";
 
+function find(page: HTMLElement | null, goal: Goal): HTMLElement | null {
+  const last = (which: string) => [...page?.querySelectorAll<HTMLElement>(which) ?? []].at(-1) ?? null;
+  return goal === "field" ? last("textarea") : last("[data-message], [data-outgoing]") ?? last("[data-heading]");
+}
+
 /**
- * Takes the reader on from a button that went with what it did. The focus moves only while nothing else has it. `retry` is for a
- * button that stands there when something went wrong: it goes first.
+ * Keeps somebody who uses the keyboard on the page. What has the focus often goes with what it did, or with what a read brings:
+ * then they go on at the message that it was in, or at the newest one. The focus moves only while nothing else has it. `around`
+ * belongs on the page itself, and `retry` on the button that stands there when it can't be read.
  */
-export function useGoingOn(page: RefObject<HTMLElement | null>) {
-  const [came, setCame] = useState<{ to: Goal } | null>(null);
+export function useGoingOn() {
+  const page = useRef<HTMLDivElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
+  const [came, setCame] = useState<{ to: Goal; orRetry: boolean } | null>(null);
+  /** What has the focus, and the message that it is in. */
+  const on = useRef<{ control: Element; message: Element | null } | null>(null);
+  /** What the person asked for is on its way, and says itself where they go on. */
+  const waits = useRef(false);
+
   useEffect(() => {
     if (came === null || !focusIsFree(null)) return;
-    const last = (which: string) => [...page.current?.querySelectorAll<HTMLElement>(which) ?? []].at(-1);
-    const place = came.to === "field" ? last("textarea") : last("[data-message]") ?? last("[data-outgoing]") ?? last("[data-heading]");
-    (retry.current ?? place)?.focus({ preventScroll: true });
-  }, [came, page]);
-  return { retry, goOn: useCallback((to: Goal) => setCame({ to }), []) };
+    (came.orRetry && retry.current ? retry.current : find(page.current, came.to))?.focus({ preventScroll: true });
+  }, [came]);
+  // After each draw, because each can take away what has the focus. A button that is only busy is still there.
+  useEffect(() => {
+    if (on.current === null || on.current.control.isConnected || waits.current) return;
+    const { message } = on.current;
+    on.current = null;
+    if (focusIsFree(null)) (message instanceof HTMLElement && message.isConnected ? message : find(page.current, "newest"))?.focus({ preventScroll: true });
+  });
+
+  const around = {
+    ref: page,
+    onFocus: ({ target }: FocusEvent) => { on.current = { control: target, message: target.closest("[data-message], [data-outgoing]") }; },
+    // Another window takes nothing away from here: the page goes on where it was. React says nothing of what it takes out itself.
+    onBlur: ({ target }: FocusEvent) => { if (document.activeElement !== target) on.current = null; },
+  };
+  return {
+    page, around, retry,
+    goOn: useCallback((to: Goal) => setCame({ to, orRetry: false }), []),
+    /** For a press that needs an answer: goes on once that is there, or at `retry` when there was none. */
+    goOnAfter: useCallback(async (answer: Promise<void>, to: Goal) => {
+      waits.current = true;
+      await answer;
+      waits.current = false;
+      setCame({ to, orRetry: true });
+    }, []),
+  };
 }

@@ -10,9 +10,9 @@ const photo = { mediaId: crypto.randomUUID(), description: null };
 const message = (text: string | null, more: Partial<Outgoing> = {}, photos: Outgoing["command"]["photos"] = []): Outgoing =>
   ({ operationKey: crypto.randomUUID(), command: { kind: "send", to: { kind: "chat", chatId }, text, wine: null, photos }, tried: false, refused: null, sentAs: null, ...more });
 /** The answer that one of them has arrived. */
-const ok = ({ operationKey }: Outgoing): Answered => {
+const ok = ({ operationKey, command }: Outgoing): Answered => {
   const sent = { ok: true, value: { version: 1, operationKey, replayed: false, kind: "send", chatId, messageId: crypto.randomUUID(), at: "2026-07-01T00:00:00.000Z", state: "open" } } as const;
-  return { operationKey, sent, outcome: outcomeOf(sent, false) };
+  return { operationKey, command, sent, outcome: outcomeOf(sent, false) };
 };
 const texts = (entries: readonly Outgoing[]) => entries.map(({ command }) => command.text);
 
@@ -58,7 +58,7 @@ describe("what waits in the tab", () => {
 
   it("says where something waits, and lets go of one that arrived late without touching the rest", () => {
     const [one, two] = [message("One", { tried: true }), message("Two")];
-    setOff(one.operationKey);
+    setOff(one.operationKey, Promise.resolve());
     keepOutbox(me, chat, { draft: "", entries: [one, two] });
     keepOutbox(me, person, { draft: "only a draft", entries: [] });
     // Its answer is on its way. The one behind it never went off.
@@ -98,7 +98,7 @@ describe("what waits in the tab", () => {
   it("keeps a refusal that came after the page was left, wherever the message waits by then, and none once it has arrived", () => {
     const one = message("One", { tried: true });
     const sent = { ok: false, code: "INBOX_CLOSED", words: "Not now." } as const;
-    const refused = { operationKey: one.operationKey, sent, outcome: outcomeOf(sent, false) };
+    const refused = { ...one, sent, outcome: outcomeOf(sent, false) };
     keepOutbox(me, person, { draft: "a draft", entries: [one] });
     answered(me, refused);
     expect(openOutbox(me, person)).toEqual({ draft: "a draft", entries: [{ ...one, tried: false, refused: REFUSED }] });
