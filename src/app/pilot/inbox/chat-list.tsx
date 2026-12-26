@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
@@ -10,29 +11,53 @@ import { useSettledPress } from "../safety/settled-press";
 import styles from "./inbox.module.css";
 import { chatHref, countWords, lastLine, nameOf, STATE_WORDS, when, type ChatRow } from "./inbox-words";
 import { noticeWords, type NoticeRow } from "./notice-words";
+import { onceClosed } from "./once-closed";
+import { RequestCard } from "./request-card";
 import { stops, Stopped } from "./stopped";
 import { useFocusKept } from "./use-focus-kept";
+import { useWhileHere } from "./use-inbox-command";
 import { rowId, useInboxList, type ListView } from "./use-inbox-list";
 import { useNoticesSeen } from "./use-notices-seen";
 
 const WORDS = {
   chats: { title: "Chats", empty: "No chats yet. When you write to somebody, or say yes to a request, the chat is here.", older: "Show earlier chats" },
+  requests: { title: "Requests", empty: "No requests. When somebody you don’t follow writes to you, their first message waits here.", older: "Show earlier requests" },
   notices: { title: "Notices", empty: "No notices. When somebody follows you, answers you or invites you, it says so here.", older: "Show earlier notices" },
 } as const satisfies Record<ListView, { title: string; empty: string; older: string }>;
 
-/** The reader's chats or their notices. */
-export function ChatList({ view, accountId, check, onSeen }: { view: ListView; accountId: string; check: unknown; /** They have seen what was new here. */ onSeen: () => void }) {
+/** The reader's chats, their requests with the answer beside each, or their notices. */
+export function ChatList({ view, accountId, check, onAnswered }: { view: ListView; accountId: string; check: unknown; /** Something here waits no more. */ onAnswered: () => void }) {
   const page = useRef<HTMLElement>(null);
   const items = useRef<HTMLUListElement>(null);
-  const { rows, more, task, problem, read } = useInboxList(view, accountId, check);
-  const fresh = useNoticesSeen(rows, accountId, onSeen);
+  const isHeld = () => items.current?.querySelector("dialog[open]") != null;
+  const { rows, more, task, problem, read, drop } = useInboxList(view, accountId, check, isHeld);
+  const fresh = useNoticesSeen(rows, accountId, onAnswered);
+  const router = useRouter();
+  // Here and not in the card, which a read may take away while its answer is on the way.
+  const whileHere = useWhileHere();
+  /** `gone` is the request that these words are about, when it left the list by itself. */
+  const [{ words: said, gone }, setSaid] = useState<{ words: string; gone?: string }>({ words: "" });
+  // It can come back by itself too.
+  if (gone !== undefined && rows?.some((row) => rowId(row) === gone)) setSaid({ words: "" });
+  /** The last answer that may not have been saved. When a later read has no such request any more, that says what became of it. */
+  const [unsure, setUnsure] = useState<{ chatId: string; at: string; answer: "yes" | "no" } | null>(null);
+  const [settled, setSettled] = useState<object | null>(null);
+  /** Of a request that has left the list. One that is older than all of these may wait on the next page. */
+  const goneWords = (at: string) => (more && !rows?.some((row) => row.at < at) ? "That request isn’t on this page any more." : "That request isn’t waiting any more.");
+  if (unsure !== null && rows !== null && !rows.some((row) => rowId(row) === unsure.chatId)) {
+    setSaid({ words: `${goneWords(unsure.at)}${unsure.answer === "yes" ? " If your yes was saved, the chat is with your chats." : ""}`, gone: unsure.chatId });
+    setUnsure(null);
+    setSettled({});
+  }
   /** What the reader asked for is read, with the first row that it brought. */
   const [came, setCame] = useState<{ task: "all" | "older"; first: string | null } | null>(null);
+  /** A row has just gone by the reader's own hand. */
+  const [left, setLeft] = useState<object | null>(null);
   const retry = useRef<HTMLButtonElement>(null);
   const status = useRef<HTMLParagraphElement>(null);
   const older = useRef<HTMLButtonElement>(null);
   // A list that is read again by itself can put another chat under the finger.
-  const settledPress = useSettledPress(`${rows?.map(rowId)} ${problem?.words}`);
+  const settledPress = useSettledPress(`${rows?.map(rowId)} ${problem?.words} ${said}`);
 
   // The button that was pressed may be gone, so the reader goes on at the first row it brought, or at what they can press now.
   useEffect(() => {
@@ -42,16 +67,51 @@ export function ChatList({ view, accountId, check, onSeen }: { view: ListView; a
     // The way to try again stands below its problem, which may be lower than the button was.
     place?.focus({ preventScroll: place !== retry.current });
   }, [came]);
+  // Once the sheet that it went through has closed: nothing behind an open one takes the focus.
+  useEffect(() => { if (left !== null) status.current?.focus(); }, [left]);
+  // A read did this, and not the reader, who may be further down.
+  useEffect(() => { if (settled !== null && focusIsFree(null)) status.current?.focus({ preventScroll: true }); }, [settled]);
   // What has the focus can also go with a read that nobody asked for: a problem that has passed, or the row itself.
   const { around, asked } = useFocusKept(page, "[data-row], [data-foot]", (part) => {
+    // Only something in it has gone, as a name does that is hidden now.
+    if (part?.matches("[data-row]") && part.isConnected) return part.focus({ preventScroll: true });
+    // A request can go by itself while the reader is busy with it. After a refusal all of them go, and may be back soon.
+    if (view === "requests" && rows !== null && part?.matches("[data-row]")) {
+      setSaid({ words: goneWords(part.dataset.at ?? ""), gone: part.dataset.row });
+      return status.current?.focus({ preventScroll: true });
+    }
     const all = items.current?.querySelectorAll<HTMLElement>("[data-row]");
     // The button for more rests while the whole list is read, and takes no focus then.
     const foot = part?.matches("[data-foot]") ? (older.current?.disabled ? null : older.current) ?? all?.[all.length - 1] : null;
     (foot ?? all?.[0] ?? retry.current ?? status.current)?.focus({ preventScroll: true });
   });
+
   async function readOn(task: "all" | "older") {
+    setSaid({ words: "" });
     const first = await asked(read(task));
     setCame({ task, first: first && rowId(first) });
+  }
+
+  /** It is no request any more. A sheet that was opened on it since stays, with what is typed in it, and the row goes once that has closed. */
+  function answered(chatId: string, words: string) {
+    const row = items.current?.querySelector(`[data-row="${CSS.escape(chatId)}"]`);
+    const sheet = row?.querySelector<HTMLDialogElement>("dialog[open]");
+    const go = () => {
+      const stayed = focusIsFree(row);
+      drop(chatId);
+      if (stayed) setLeft({});
+    };
+    setSaid({ words });
+    setUnsure((now) => (now?.chatId === chatId ? null : now));
+    onAnswered();
+    if (sheet) onceClosed(sheet, go);
+    else go();
+  }
+
+  function opened(chatId: string) {
+    // Going there would take away a sheet that is open on any of them.
+    if (isHeld()) answered(chatId, "You said yes. The chat is with your chats now.");
+    else router.push(chatHref(chatId));
   }
 
   // The counts say the same in place of the whole page, as soon as they are answered.
@@ -67,13 +127,16 @@ export function ChatList({ view, accountId, check, onSeen }: { view: ListView; a
   ) : null;
   return (
     <section {...around} aria-label={words.title} onClickCapture={settledPress}>
-      <p ref={status} role="status" tabIndex={-1} className="mb-sm text-control focus-ring empty:mb-0">{rows === null && task !== null ? "Loading…" : ""}</p>
+      {view === "requests" && rows?.length ? <p className="mb-sm text-control text-ink-soft">These people wrote to you and wait for your yes. They can’t see if you have read it.</p> : null}
+      <p ref={status} role="status" tabIndex={-1} className="mb-sm text-control focus-ring empty:mb-0">{said || (rows === null && task !== null ? "Loading…" : "")}</p>
       {isAtFoot ? null : failed}
       {rows?.length ? (
-        <ul ref={items} className={styles.chats}>
+        <ul ref={items} className={view === "requests" ? styles.requests : styles.chats}>
           {rows.map((row) => (
-            <li key={rowId(row)} data-row={rowId(row)} tabIndex={-1} className="focus-ring">
-              {"noticeId" in row ? <NoticeLink row={row} isNew={row.isNew || fresh.has(row.noticeId)} /> : <ChatLink row={row} />}
+            <li key={rowId(row)} data-row={rowId(row)} data-at={row.at} tabIndex={-1} className="focus-ring">
+              {"noticeId" in row ? <NoticeLink row={row} isNew={row.isNew || fresh.has(row.noticeId)} /> : view === "chats" ? <ChatLink row={row} /> : <RequestCard row={row} accountId={accountId} onYes={() => whileHere(() => opened(row.chatId))}
+                onUnsure={(answer) => setUnsure({ chatId: row.chatId, at: row.at, answer })} onGone={(why) => answered(row.chatId, why)}
+                onBlocked={() => answered(row.chatId, "They are blocked, and their message is out of your inbox.")} />}
             </li>
           ))}
         </ul>

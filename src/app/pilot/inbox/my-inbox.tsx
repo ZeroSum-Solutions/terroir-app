@@ -13,10 +13,11 @@ import type { ListView } from "./use-inbox-list";
 
 const VIEWS = [
   { view: "chats", label: "Chats", href: "/pilot/inbox", waiting: "with new messages" },
+  { view: "requests", label: "Requests", href: "/pilot/inbox?view=requests", waiting: "waiting for you" },
   { view: "notices", label: "Notices", href: "/pilot/inbox?view=notices", waiting: "new" },
 ] as const;
 
-/** The signed-in person's chats and notices. */
+/** The signed-in person's chats, the requests that wait for their yes or no, and their notices. */
 export function MyInbox() {
   return (
     <SignedInOnly why="Sign in to read and answer your messages.">
@@ -41,7 +42,7 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
           </Link>
         ))}
       </nav>
-      <ChatList key={open} view={open} accountId={accountId} check={check} onSeen={() => void refresh()} />
+      <ChatList key={open} view={open} accountId={accountId} check={check} onAnswered={() => void refresh()} />
     </>
   );
 }

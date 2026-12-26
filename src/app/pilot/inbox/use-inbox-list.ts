@@ -9,7 +9,7 @@ import { recheckAccount } from "@/lib/pilot/page-account";
 import { readInbox, type Refused } from "./inbox-api";
 import { LIST_PACE, usePoll } from "./use-poll";
 
-export type ListView = "chats" | "notices";
+export type ListView = "chats" | "requests" | "notices";
 export type Row = InboxRead<ListView>["rows"][number];
 export const rowId = (row: Row) => ("chatId" in row ? row.chatId : row.noticeId);
 type Held = { rows: Row[]; next: string | null; pages: number };
@@ -19,6 +19,7 @@ export type InboxList = {
   /** Null until the first read has answered. */ rows: Row[] | null;
   more: boolean; task: Exclude<Task, "quiet"> | null; problem: (Refused & { task: Task }) | null;
   /** Reads the list again, or what comes after it, and answers with the first of the older rows. */ read: (task: "all" | "older") => Promise<Row | null>;
+  /** Takes out what has just left this list. */ drop: (id: string) => void;
 };
 
 /**
@@ -35,17 +36,20 @@ export function useRecheckOnce() {
 }
 
 /**
- * The reader's chats or notices. The list is read again from the start each time `check` changes and every few seconds after
+ * The reader's chats, requests or notices. The list is read again from the start each time `check` changes and every few seconds after
  * that, as far down as it was open, and the old rows stay until the new ones are all there. After a refusal they go: this
- * person may not read them now. After no answer they stay, with the problem beside them.
+ * person may not read them now. After no answer they stay, with the problem beside them. While `isHeld` says so, the rows stay
+ * too: a sheet that is open on a row would go with the row, and what is typed in it too.
  */
-export function useInboxList(view: ListView, accountId: string, check: unknown): InboxList {
+export function useInboxList(view: ListView, accountId: string, check: unknown, isHeld: () => boolean): InboxList {
   const [held, setHeld] = useState<Held | null>(null);
   const [task, setTask] = useState<InboxList["task"]>("all");
   const [problem, setProblem] = useState<InboxList["problem"]>(null);
   const shown = useRef<Held | null>(null);
   const reading = useRef<AbortController | null>(null);
   const recheck = useRecheckOnce();
+  const holds = useRef(isHeld);
+  useEffect(() => { holds.current = isHeld; });
 
   const keep = useCallback((next: Held | null) => { shown.current = next; setHeld(next); }, []);
 
@@ -84,6 +88,11 @@ export function useInboxList(view: ListView, accountId: string, check: unknown):
       return null;
     }
     reading.current = null;
+    // The next read has all of this.
+    if (kind !== "older" && holds.current()) {
+      setTask(null);
+      return null;
+    }
     keep({ rows, next, pages });
     setTask(null);
     setProblem(null);
@@ -101,5 +110,13 @@ export function useInboxList(view: ListView, accountId: string, check: unknown):
   }, [read, check]);
   usePoll(useCallback(() => read("quiet"), [read]), LIST_PACE);
 
-  return { rows: held?.rows ?? null, more: held !== null && held.next !== null, task, problem, read };
+  // A read on its way may still have the chat, so that one starts again. So does a list with nothing left of what it had read.
+  const drop = useCallback((id: string) => {
+    const now = shown.current;
+    const rows = now?.rows.filter((row) => rowId(row) !== id) ?? [];
+    if (now) keep({ ...now, rows });
+    if (reading.current || (rows.length === 0 && now?.next)) void read("all");
+  }, [keep, read]);
+
+  return { rows: held?.rows ?? null, more: held !== null && held.next !== null, task, problem, read, drop };
 }

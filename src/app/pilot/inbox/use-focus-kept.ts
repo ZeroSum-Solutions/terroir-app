@@ -21,7 +21,9 @@ export function useFocusKept<E extends HTMLElement>(page: RefObject<E | null>, p
     // Nothing on it takes the focus while the account is checked. The page is drawn again after that.
     if (page.current?.closest("[inert]")) return;
     const { part } = on.current;
-    on.current = null;
+    // A sheet gives the focus back while the page is being drawn, and React says nothing of that.
+    const active = document.activeElement;
+    on.current = active !== null && page.current?.contains(active) ? placeOf(active) : null;
     if (focusIsFree(null)) lost(part);
   });
 

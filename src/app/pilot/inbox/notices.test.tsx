@@ -10,7 +10,7 @@ import { button, pretendInbox, settle, type PretendInbox } from "./inbox-test-he
 import { MyInbox } from "./my-inbox";
 import { noticeWords } from "./notice-words";
 
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams("view=notices") }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams("view=notices"), useRouter: () => ({}) }));
 
 let server: PretendInbox;
 beforeEach(async () => { server = await pretendInbox(); });

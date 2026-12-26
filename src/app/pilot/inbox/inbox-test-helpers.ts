@@ -2,6 +2,7 @@ import { act } from "react";
 import { vi } from "vitest";
 
 import { createInboxWorld, type InboxWorld, type Joined } from "@/domains/pilot/inbox/fake";
+import type { SafetyRequest } from "@/domains/pilot/safety/port";
 import { INBOX_REFUSALS, type InboxAnswer, type InboxCommand, type InboxQuery, type InboxRequest, type InboxResult } from "@/domains/pilot/inbox/port";
 
 /** `null`: the port answers after all. */
@@ -13,7 +14,8 @@ const answered = (answer: InboxAnswer<unknown>) => (answer.ok ? Response.json(an
 
 /**
  * The account and Inbox routes, answered by the in-memory port for the person who is signed in; null is nobody. `next` answers
- * one command another way, and `nextRead` one read. Bo is signed in, and Ana is somebody they don't follow.
+ * one command another way, and `nextRead` one read. Bo is signed in, and Ana is somebody they don't follow. A report, a block or a
+ * mute is only noted in `safety`, with an answer that says it was done.
  */
 export async function pretendInbox() {
   // Each thing is a second later than the one before, as people are.
@@ -21,11 +23,16 @@ export async function pretendInbox() {
   const world = createInboxWorld(() => (clock += 1000));
   const [ana, bo] = [await world.join({ handle: "ana_test", displayName: "Ana" }), await world.join({ handle: "bo_test", displayName: "Bo" })];
   const server = {
-    world, ana, bo, signedIn: bo.accountId as string | null, sent: [] as InboxRequest[], reads: [] as string[],
+    world, ana, bo, signedIn: bo.accountId as string | null, sent: [] as InboxRequest[], reads: [] as string[], safety: [] as SafetyRequest["command"][],
     next: [] as (Other | Promise<Other>)[], nextRead: [] as (Response | null | Promise<Response | null>)[],
   };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
     if (url === "/api/pilot/account") return server.signedIn === null ? new Response(null, { status: 401 }) : Response.json({ accountId: server.signedIn, email: null });
+    if (url === "/api/pilot/safety") {
+      const { operationKey, command } = JSON.parse(init.body as string) as SafetyRequest;
+      server.safety = [...server.safety, command];
+      return Response.json({ version: 1, operationKey, replayed: false, outcome: "done", kind: command.kind, ..."item" in command ? { item: command.item, reportId: crypto.randomUUID() } : { memberId: command.memberId } });
+    }
     if (init.method === undefined) {
       const asked = Object.fromEntries(new URL(url, "http://test").searchParams) as InboxQuery;
       server.reads = [...server.reads, asked.view];
@@ -53,6 +60,31 @@ export async function run<K extends InboxCommand["kind"]>(world: InboxWorld, { a
 export const write = (world: InboxWorld, from: Joined, to: Joined, text: string, more: Partial<Command<"send">> = {}) =>
   run(world, from, { kind: "send", to: { kind: "member", memberId: to.memberId }, text, wine: null, photos: [], ...more });
 
+/** One press on a button of the sheet that is open. */
+export async function pressInSheet(words: string) {
+  const found = [...document.querySelectorAll<HTMLElement>("dialog[open] button")].find((one) => one.textContent === words);
+  if (!found) throw new Error(`No button "${words}" in a sheet`);
+  await act(async () => found.click());
+  await settle();
+}
+/** Sends the report on the open sheet, and leaves its answer to the test. */
+export async function sendReportSlowly() {
+  const answers = vi.mocked(fetch).getMockImplementation()!;
+  let arrive = () => {};
+  const isHere = new Promise<void>((done) => { arrive = done; });
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    if (url === "/api/pilot/safety") await isHere;
+    return answers(url, init);
+  });
+  await act(async () => document.querySelector<HTMLElement>("dialog[open] input[type=radio]")!.click());
+  await pressInSheet("Send report");
+  return async () => { arrive(); await settle(); };
+}
+/** A few presses of Escape, one after the other: the browser closes the sheet then, whatever the page says. */
+export async function escapeForSure() {
+  await act(async () => document.querySelector<HTMLDialogElement>("dialog[open]")!.close());
+  await settle();
+}
 /** The button whose words, or whose name for a screen reader, start like this. */
 export function button(name: string): HTMLButtonElement {
   const found = [...document.querySelectorAll("button")].find((one) => (one.getAttribute("aria-label") ?? one.textContent ?? "").startsWith(name));
@@ -60,6 +92,8 @@ export function button(name: string): HTMLButtonElement {
   return found;
 }
 export const alertText = () => document.querySelector('[role="alert"]')?.textContent ?? null;
+export const statusText = () => document.querySelector('[role="status"]')?.textContent ?? null;
+
 /** Lets every read that is on its way arrive. */
 export async function settle() {
   for (let i = 0; i < 4; i += 1) await act(async () => { await new Promise((done) => setTimeout(done)); });

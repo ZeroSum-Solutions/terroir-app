@@ -5,15 +5,16 @@ import { INBOX_PAGE, INBOX_REFUSALS } from "@/domains/pilot/inbox/port";
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, click, mount } from "@/test/render";
 
-import { alertText, button, pretendInbox, run, settle, write, type PretendInbox } from "./inbox-test-helpers";
+import { alertText, button, escapeForSure, pressInSheet, pretendInbox, run, sendReportSlowly, settle, statusText, write, type PretendInbox } from "./inbox-test-helpers";
 import { MyInbox } from "./my-inbox";
 
-const route = vi.hoisted(() => ({ query: "" }));
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(route.query) }));
+const route = vi.hoisted(() => ({ query: "", push: vi.fn() }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(route.query), useRouter: () => ({ push: route.push }) }));
 
 let server: PretendInbox;
 beforeEach(async () => {
   route.query = "";
+  route.push.mockClear();
   server = await pretendInbox();
 });
 afterEach(async () => {
@@ -25,23 +26,31 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-async function open() {
+async function open(view: "chats" | "requests" = "chats") {
+  route.query = view === "requests" ? "view=requests" : "";
   const page = await mount(<MyInbox />);
   await settle();
   return page;
 }
 /** Whose row has the focus. A day may follow the name without a space, in some languages with a number first. */
 const focusedName = () => document.activeElement?.querySelector("bdi")?.textContent;
+/** How the chat stands for Ana. */
+async function atAna() {
+  const rowsOf = async (view: "chats" | "requests") => { const answer = await server.world.reader(server.ana.accountId).read({ view }); return answer.ok ? answer.value.rows : []; };
+  return [...await rowsOf("chats"), ...await rowsOf("requests")].map(({ state }) => state);
+}
 const press = async (name: string) => { await click(button(name)); await settle(); };
 const rows = () => [...document.querySelectorAll("li")].map((row) => row.textContent ?? "");
 const tab = (label: string) => [...document.querySelectorAll("nav a")].find((one) => one.textContent?.startsWith(label))!;
+const page = () => document.body.textContent ?? "";
 const comeBack = async () => { await act(async () => requestPilotVisibilityCheck()); await settle(); };
 const failure = () => new Response("<html>", { status: 502 });
 /** Ana and Bo follow each other, so what they write is no request. */
 const friends = async () => { await server.world.follow(server.ana, server.bo); await server.world.follow(server.bo, server.ana); };
 
 /** The clock of the page, once it is there. */
-async function openWithClock() {
+async function openWithClock(view: "chats" | "requests" = "chats") {
+  route.query = view === "requests" ? "view=requests" : "";
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
   await mount(<MyInbox />);
@@ -391,5 +400,415 @@ describe("chats", () => {
     arrive();
     await wait(120_000);
     expect(server.reads).toHaveLength(left);
+  });
+});
+
+describe("requests", () => {
+  beforeEach(async () => { await write(server.world, server.ana, server.bo, "May I ask you\nsomething?"); });
+
+  it("keeps a request out of the chats, and counts it", async () => {
+    expect((await open()).textContent).toContain("No chats yet");
+    expect(tab("Requests").textContent).toBe("Requests1 waiting for you");
+  });
+
+  it("shows the whole message with its wine, who wrote it, and leads to them", async () => {
+    const cai = await server.world.join({ handle: "cai_test", displayName: "Cai" });
+    const wine = await server.world.addWine();
+    await write(server.world, cai, server.bo, "This one", { wine });
+    const page = await open("requests");
+    expect(rows()[0]).toMatch(/^Cai @cai_test.*This one.*Les Terrasses 2019/);
+    expect(rows()[1]).toContain("May I ask you\nsomething?");
+    expect([...page.querySelectorAll("li:first-child a")].map((link) => link.getAttribute("href")))
+      .toEqual([`/pilot/people?id=${cai.memberId}`, `/pilot/wines?id=${wine.wineId}&edition=${wine.editionId}`]);
+  });
+
+  it("goes to the chat after a yes, and asks nothing more until it is there", async () => {
+    await open("requests");
+    await press("Say yes to Ana");
+    expect([button("Say yes").disabled, button("Say no").disabled]).toEqual([true, true]);
+    const { command } = server.sent[0];
+    expect(command).toEqual({ kind: "accept", chatId: expect.any(String) });
+    expect(route.push).toHaveBeenCalledWith(`/pilot/inbox/chat?id=${"chatId" in command ? command.chatId : ""}`);
+  });
+
+  it("asks before a no, and takes the request away after it", async () => {
+    await open("requests");
+    await press("Say no to Ana");
+    expect(server.sent).toEqual([]);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Say no to Ana?");
+    await press("Not now");
+    expect(document.activeElement).toBe(button("Say no to Ana"));
+    await press("Say no to Ana");
+    await press("Say no");
+    expect(server.sent.map(({ command }) => command.kind)).toEqual(["leave"]);
+    expect(rows()).toEqual([]);
+    expect(document.activeElement?.textContent).toBe("That request is gone. We didn’t tell them.");
+    expect(tab("Requests").textContent).toBe("Requests");
+  });
+
+  it("keeps the request and says what is unknown when the answer is lost, and the same press settles it", async () => {
+    await open("requests");
+    server.next = ["lost"];
+    await press("Say yes to Ana");
+    expect(alertText()).toMatch(/don’t know if this was saved/);
+    expect(route.push).not.toHaveBeenCalled();
+    await press("Say yes to Ana");
+    expect(route.push).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes on after a yes whose answer was lost when the chat itself shows that it was saved", async () => {
+    await open("requests");
+    server.next = ["saved but lost"];
+    await press("Say yes to Ana");
+    expect(alertText()).toBeNull();
+    expect(route.push).toHaveBeenCalledTimes(1);
+  });
+
+  it("says what became of a yes without an answer when the request is gone from the list by itself", async () => {
+    const wait = await openWithClock("requests");
+    server.next = ["saved but lost"];
+    server.nextRead = [failure()];
+    button("Say yes to Ana").focus();
+    await click(button("Say yes to Ana"));
+    await wait(100);
+    expect(alertText()).toMatch(/don’t know if this was saved/);
+    await wait(11_000);
+    expect([rows(), alertText()]).toEqual([[], null]);
+    expect(statusText()).toBe("That request isn’t waiting any more. If your yes was saved, the chat is with your chats.");
+    expect(document.activeElement?.getAttribute("role")).toBe("status");
+  });
+
+  it.each(["before", "after"])("speaks of that yes and not of a no to somebody else that came %s it", async (when) => {
+    await write(server.world, await server.world.join({ displayName: "Cai" }), server.bo, "Me too");
+    const wait = await openWithClock("requests");
+    const no = async () => { for (const name of ["Say no to Cai", "Say no"]) { await click(button(name)); await wait(100); } };
+    if (when === "before") await no();
+    server.next = ["saved but lost"];
+    server.nextRead = [failure()];
+    await click(button("Say yes to Ana"));
+    await wait(100);
+    if (when === "after") await no();
+    expect(statusText()).toBe("That request is gone. We didn’t tell them.");
+    (document.activeElement as HTMLElement).blur();
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    await wait(11_000);
+    expect(rows()).toEqual([]);
+    expect(statusText()).toBe("That request isn’t waiting any more. If your yes was saved, the chat is with your chats.");
+    // Somebody further down is not taken to the top.
+    expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+  });
+
+  it("speaks of the last answer when neither the yes nor the no after it got one", async () => {
+    const wait = await openWithClock("requests");
+    server.next = ["lost", "saved but lost"];
+    for (const name of ["Say yes to Ana", "Say no to Ana", "Say no"]) { await click(button(name)); await wait(100); }
+    expect(alertText()).toMatch(/don’t know if this was saved/);
+    // Somebody who has gone on with something else is left there.
+    (tab("Chats") as HTMLElement).focus();
+    await wait(11_000);
+    expect([rows(), statusText()]).toEqual([[], "That request isn’t waiting any more."]);
+    expect(document.activeElement).toBe(tab("Chats"));
+  });
+
+  it("speaks of the yes when the no after it never went off", async () => {
+    const wait = await openWithClock("requests");
+    server.next = ["saved but lost"];
+    server.nextRead = [failure()];
+    for (const name of ["Say yes to Ana", "Say no to Ana"]) { await click(button(name)); await wait(100); }
+    server.nextRead = [failure()];
+    await click(button("Say no"));
+    await wait(11_000);
+    expect([rows(), statusText()]).toEqual([[], "That request isn’t waiting any more. If your yes was saved, the chat is with your chats."]);
+  });
+
+  it.each(["a no", "a yes to somebody who has gone"])("keeps a report open that was started while %s was on its way", async (what) => {
+    const wait = await openWithClock("requests");
+    let arrive = () => {};
+    server.next = [new Promise((done) => { arrive = () => done(null); })];
+    for (const name of what === "a no" ? ["Say no to Ana", "Say no"] : ["Say yes to Ana"]) { await click(button(name)); await wait(100); }
+    if (what !== "a no") await server.world.block(server.ana, server.bo);
+    await click(button("Report"));
+    await wait(100);
+    arrive();
+    await wait(11_000);
+    expect([document.querySelectorAll("dialog[open]").length, rows().length]).toEqual([1, 1]);
+    expect(statusText()).toBe(what === "a no" ? "That request is gone. We didn’t tell them." : "That request isn’t there any more.");
+    if (what === "a no") expect(button("Saying no…").disabled).toBe(true);
+    // The row goes with the sheet, and not only with the next read.
+    await click([...document.querySelectorAll<HTMLElement>("dialog[open] button")].find((one) => one.textContent === "Not now")!);
+    await wait(100);
+    expect([rows(), document.activeElement?.getAttribute("role")]).toEqual([[], "status"]);
+  });
+
+  it("leaves the focus where somebody went on while their no was on its way", async () => {
+    await write(server.world, await server.world.join({ displayName: "Cai" }), server.bo, "Me too");
+    await open("requests");
+    let arrive = () => {};
+    server.next = [new Promise((done) => { arrive = () => done(null); })];
+    await press("Say no to Cai");
+    await press("Say no");
+    button("Say yes to Ana").focus();
+    arrive();
+    await settle();
+    expect([rows().length, statusText()]).toEqual([1, "That request is gone. We didn’t tell them."]);
+    expect(document.activeElement).toBe(button("Say yes to Ana"));
+  });
+
+  it("keeps a report open that is being sent when a no is answered, also after a few presses of Escape", async () => {
+    await open("requests");
+    let arrive = () => {};
+    server.next = [new Promise((done) => { arrive = () => done(null); })];
+    await press("Say no to Ana");
+    await press("Say no");
+    await press("Report");
+    const answerReport = await sendReportSlowly();
+    arrive();
+    await settle();
+    await escapeForSure();
+    expect([rows().length, document.querySelector("dialog[open]")?.textContent?.includes("Sending…")]).toEqual([1, true]);
+    await answerReport();
+    await pressInSheet("Close");
+    expect([rows(), statusText()]).toEqual([[], "That request is gone. We didn’t tell them."]);
+  });
+
+  it.each(["on another device", "here, without an answer"])("ends no chat with a no when the yes was already given: %s", async (where) => {
+    await open("requests");
+    if (where.startsWith("here")) {
+      server.next = ["saved but lost"];
+      server.nextRead = [failure()];
+      await press("Say yes to Ana");
+    } else {
+      const answer = await server.world.reader(server.bo.accountId).read({ view: "requests" });
+      if (answer.ok) await run(server.world, server.bo, { kind: "accept", chatId: answer.value.rows[0].chatId });
+    }
+    await press("Say no to Ana");
+    await press("Say no");
+    expect(await atAna()).toEqual(["open"]);
+    expect(rows()).toEqual([]);
+    expect(statusText()).toBe("That chat is open already, so nothing was changed. It is with your chats.");
+  });
+
+  it("says no to nothing while it can't tell how the request stands", async () => {
+    await open("requests");
+    await press("Say no to Ana");
+    server.nextRead = [failure()];
+    await press("Say no");
+    expect(server.sent).toEqual([]);
+    expect(alertText()).toBe("We couldn’t reach Terroir, so we didn’t send your no. Check the connection, then try again.");
+    await press("Say no");
+    expect(statusText()).toBe("That request is gone. We didn’t tell them.");
+  });
+
+  it("shows where to agree to the member terms when a yes needs that", async () => {
+    await server.world.set(server.bo.accountId, { consent: "outdated" });
+    await open("requests");
+    await press("Say yes to Ana");
+    expect(alertText()).toBe("Agree to the member terms first. Nothing was saved.");
+    expect(document.querySelector('a[href="/pilot/people/me"]')?.textContent).toBe("See the member terms");
+  });
+
+  it.each(["another request", "the same request"])("takes nobody away from a report on %s when a yes is answered", async (which) => {
+    await write(server.world, await server.world.join({ displayName: "Cai" }), server.bo, "Me too");
+    await open("requests");
+    const card = (name: string) => [...document.querySelectorAll("li")].find((row) => row.textContent?.startsWith(name))!;
+    let arrive = () => {};
+    server.next = [new Promise((done) => { arrive = () => done(null); })];
+    await press("Say yes to Ana");
+    await click([...card(which.startsWith("another") ? "Cai" : "Ana").querySelectorAll("button")].find((one) => one.textContent === "Report")!);
+    await settle();
+    arrive();
+    await settle();
+    expect(document.querySelectorAll("dialog[open]")).toHaveLength(1);
+    expect(route.push).not.toHaveBeenCalled();
+    expect(rows()).toHaveLength(which.startsWith("another") ? 1 : 2);
+    expect(statusText()).toBe("You said yes. The chat is with your chats now.");
+  });
+
+  it("takes away a request that is gone", async () => {
+    await open("requests");
+    await server.world.block(server.ana, server.bo);
+    await press("Say yes to Ana");
+    expect(rows()).toEqual([]);
+    expect(statusText()).toBe("That request isn’t there any more.");
+    expect(route.push).not.toHaveBeenCalled();
+  });
+
+  it("keeps a request that is gone for as long as a sheet is open on it", async () => {
+    await open("requests");
+    await server.world.close(server.ana.accountId);
+    const sheet = document.createElement("dialog");
+    sheet.setAttribute("open", "");
+    document.querySelector("li")!.append(sheet);
+    await comeBack();
+    expect(rows()).toHaveLength(1);
+    sheet.remove();
+    await comeBack();
+    expect(rows()).toEqual([]);
+  });
+
+  it.each(["opened before the read", "opened while the read was on its way"])("keeps a report that somebody writes when its request goes, %s", async (when) => {
+    const wait = await openWithClock("requests");
+    const report = async () => { await click(button("Report")); await wait(500); };
+    let arrive = () => {};
+    if (when.endsWith("way")) server.nextRead = [0, 1].map(() => new Promise((done) => { arrive = ((before) => () => { before(); done(null); })(arrive); }));
+    else await report();
+    await wait(10_000);
+    if (when.endsWith("way")) await report();
+    await server.world.close(server.ana.accountId);
+    arrive();
+    await wait(25_000);
+    expect([rows().length, document.querySelectorAll("dialog[open]").length]).toEqual([1, 1]);
+    await act(async () => [...document.querySelectorAll<HTMLElement>("dialog[open] button")].find((one) => one.textContent === "Not now")!.click());
+    await wait(11_000);
+    expect(rows()).toEqual([]);
+  });
+
+  it("brings no answered request back from a read that was on its way", async () => {
+    const wait = await openWithClock("requests");
+    const old = await server.world.reader(server.bo.accountId).read({ view: "requests" });
+    if (!old.ok) throw new Error(old.refusal);
+    let arrive = () => {};
+    const late = new Promise<Response>((done) => { arrive = () => done(Response.json(old.value)); });
+    server.nextRead = [late.then((answer) => answer.clone()), late.then((answer) => answer.clone())];
+    await wait(10_000);
+    await click(button("Say no to Ana"));
+    await wait(500);
+    await click(button("Say no"));
+    await wait(100);
+    expect(rows()).toEqual([]);
+    arrive();
+    await wait(100);
+    expect(rows()).toEqual([]);
+  });
+
+  it("says that a request has gone by itself to somebody who was about to answer it", async () => {
+    await write(server.world, await server.world.join({ displayName: "Cai" }), server.bo, "Me too");
+    await open("requests");
+    const asked = [...document.querySelectorAll("li")].find((row) => row.textContent?.startsWith("Ana"))!;
+    await click([...asked.querySelectorAll("button")].find((one) => one.textContent === "Say no")!);
+    await settle();
+    expect(asked.contains(document.activeElement)).toBe(true);
+    await server.world.block(server.ana, server.bo);
+    await comeBack();
+    expect(rows()).toHaveLength(1);
+    expect(document.activeElement?.getAttribute("role")).toBe("status");
+    expect(document.activeElement?.textContent).toBe("That request isn’t waiting any more.");
+  });
+
+  it("stays at a request when only the name in it goes", async () => {
+    await write(server.world, await server.world.join({ displayName: "Cai" }), server.bo, "Me too");
+    await open("requests");
+    const asked = [...document.querySelectorAll("li")].find((row) => row.textContent?.startsWith("Ana"))!;
+    asked.querySelector("a")!.focus();
+    await server.world.set(server.ana.accountId, { nameHidden: true });
+    await comeBack();
+    expect([rows().length, asked.querySelector("a")]).toEqual([2, null]);
+    expect(document.activeElement).toBe(asked);
+  });
+
+  it.each(["is about to say no", "has said yes and got no answer"])("says of a request that has moved to the next page only that it isn't on this one: the reader %s", async (what) => {
+    for (let n = 1; n < INBOX_PAGE; n += 1) await write(server.world, await server.world.join({ displayName: `Person ${n}` }), server.bo, "Hello");
+    await open("requests");
+    if (what.startsWith("has")) [server.next, server.nextRead] = [["lost"], [failure()]];
+    await press(`${what.startsWith("has") ? "Say yes" : "Say no"} to Ana`);
+    const newest = await server.world.join({ displayName: "Cai" });
+    await write(server.world, newest, server.bo, "Me too");
+    await comeBack();
+    expect(rows().join()).not.toContain("Ana");
+    expect(statusText()).toMatch(what.startsWith("has") ? /^That request isn’t on this page any more. If your yes was saved/ : /^That request isn’t on this page any more.$/);
+    expect(document.activeElement?.getAttribute("role")).toBe("status");
+    // The one that took its place goes, and it is back.
+    const cai = [...document.querySelectorAll("li")].find((row) => row.textContent?.startsWith("Cai"))!;
+    if (what.startsWith("is")) {
+      await click([...cai.querySelectorAll("button")].find((one) => one.textContent === "Say no")!);
+      await server.world.set(newest.accountId, { consent: "withdrawn" });
+      await comeBack();
+      // Older ones are still here, so this one is over.
+      expect(document.activeElement?.textContent).toBe("That request isn’t waiting any more.");
+      expect(rows().at(-1)).toMatch(/^Ana/);
+      await server.world.set(newest.accountId, { consent: "given" });
+      await comeBack();
+      expect([rows()[0].startsWith("Cai"), statusText()]).toEqual([true, ""]);
+    }
+    await press("Show earlier requests");
+    expect([rows().at(-1)?.startsWith("Ana"), statusText()]).toEqual([true, ""]);
+  });
+
+  it("says nothing of a request that is gone only for as long as the list is refused", async () => {
+    const wait = await openWithClock("requests");
+    await click(button("Say no to Ana"));
+    server.nextRead = [Response.json({ code: "SAFETY_SLOW_DOWN", message: "x" }, { status: INBOX_REFUSALS.SAFETY_SLOW_DOWN.status })];
+    await wait(11_000);
+    expect(rows()).toEqual([]);
+    expect(document.activeElement).toBe(button("Try again"));
+    await wait(11_000);
+    expect([rows().length, page()]).toEqual([1, expect.not.stringContaining("any more")]);
+  });
+
+  it("goes on to the requests behind the first page once all of that are answered", async () => {
+    for (let n = 0; n < INBOX_PAGE; n += 1) await write(server.world, await server.world.join({ displayName: `Person ${n}` }), server.bo, "Hello");
+    await open("requests");
+    expect(rows()).toHaveLength(INBOX_PAGE);
+    for (let n = INBOX_PAGE - 1; n >= 0; n -= 1) {
+      await click(button("Say no to"));
+      await press("Say no");
+    }
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toMatch(/^Ana/);
+  });
+
+  it("shows no chat with a yes and a no while the requests are not read yet", async () => {
+    await friends();
+    await write(server.world, server.bo, await server.world.join({ displayName: "Cai" }), "Hello");
+    const requests = await server.world.reader(server.bo.accountId).read({ view: "requests" });
+    const turnTo = await openWithTabs();
+    expect(rows()).toHaveLength(1);
+    let arrive = () => {};
+    server.nextRead = [new Promise((done) => { arrive = () => done(Response.json(requests.ok ? requests.value : null)); })];
+    await turnTo("Requests");
+    expect(rows()).toEqual([]);
+    arrive();
+    await settle();
+    expect(rows()[0]).toMatch(/^Ana/);
+  });
+
+  it("takes nobody to a chat who went somewhere else before the answer", async () => {
+    await open("requests");
+    let arrive = () => {};
+    server.next = [new Promise((done) => { arrive = () => done(null); })];
+    await press("Say yes to Ana");
+    await cleanup();
+    arrive();
+    await settle();
+    expect(server.sent).toHaveLength(1);
+    expect(route.push).not.toHaveBeenCalled();
+  });
+
+  it("reports the message itself, and takes the request away with a block of its writer", async () => {
+    await open("requests");
+    const answer = await server.world.reader(server.bo.accountId).read({ view: "requests" });
+    await press("Report");
+    await click(document.querySelector("dialog[open] input[type=radio]")!);
+    await pressInSheet("Send report");
+    expect(server.safety).toMatchObject([{ kind: "report", item: { kind: "message", id: answer.ok && answer.value.rows[0].last?.messageId } }]);
+    await pressInSheet("Close");
+    await press("Block or mute");
+    await pressInSheet("Block");
+    await server.world.block(server.bo, server.ana);
+    expect(rows()).toHaveLength(1);
+    await pressInSheet("Close");
+    expect(server.safety.at(-1)).toEqual({ kind: "block", memberId: server.ana.memberId });
+    expect(rows()).toEqual([]);
+    expect(document.activeElement?.textContent).toBe("They are blocked, and their message is out of your inbox.");
+    expect(tab("Requests").textContent).toBe("Requests");
+  });
+
+  it("does nothing for a press right after the list has moved", async () => {
+    await open("requests");
+    vi.spyOn(performance, "now").mockReturnValue(10_000);
+    await write(server.world, await server.world.join({ displayName: "Cai" }), server.bo, "Me too");
+    await comeBack();
+    await act(async () => { button("Say yes").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })); });
+    expect(server.sent).toEqual([]);
   });
 });
