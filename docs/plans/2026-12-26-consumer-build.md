@@ -151,7 +151,7 @@ No lane owns `src/domains/custody/`, `src/domains/wine-knowledge/` or the restau
 - **Screens and routes:** `/pilot/people/join`, `/pilot/people/me`, `/pilot/people?id=`; `/api/pilot/people`.
 - **Edge cases:** a restaurant user joins; handle taken or reserved; email already used (same neutral answer, and nobody is signed in by joining; they sign in next); join interrupted; a deleted account shows "Former member".
 - **Acceptance checks:** a new account has one actor, one personal tenant and no restaurant; two joins at once still give one of each; a member can't create a restaurant; a write without an age answer is refused; a new profile is followers only.
-- **PR slices:** 1. Port, fake, rules. 2. Join screen. 3. Profile and privacy screen. 4. Join adapter. 5. Profile adapter. 6. Link from login. 7. Find people by handle; followers and following. 8. Withdraw consent, export my data, delete my account, each with its effect on other lanes' content tested.
+- **PR slices:** 1. Port, fake, rules. 2. Join screen. 3. Profile and privacy screen. 4. Join adapter. 5. Profile adapter. 6. Link from login: once a lane is on, `/login` links to `/pilot`, where a visitor can join or look around, and its field says "Email" instead of "Work email". 7. Find people by handle; followers and following. 8. Withdraw consent, export my data, delete my account, each with its effect on other lanes' content tested.
 - **Out of scope:** social login; identity documents; email.
 
 ### L2. Safety

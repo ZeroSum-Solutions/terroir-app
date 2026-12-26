@@ -9,6 +9,7 @@ import { signOutOfPilot } from "@/lib/pilot/sign-out";
 import { failureMessage } from "../login/password-form";
 import { useAnswerGuard } from "./setup/setup-api";
 import { useRetryOnReconnect } from "./shell/connection-notice";
+import { joiningIsOpen, LookAround } from "./home/look-around";
 import { WorkspaceHome } from "./home/workspace-home";
 import { PressButton } from "@/components/terroir-ui/press-button";
 
@@ -127,9 +128,9 @@ export function PilotClient() {
   if (state.kind === "loading") return <HomeLoading />;
   if (state.kind === "signed-out") {
     return (
-      <section className={CARD}>
+      <><section className={CARD}>
         <h1 className="font-serif text-heading-sm focus-ring" ref={headingRef} tabIndex={-1}>Sign in to Terroir</h1>
-        <p className="mt-xs text-control text-ink-soft">Use the email and password you were given.</p>
+        <p className="mt-xs text-control text-ink-soft">{joiningIsOpen() ? "Use your email and password, or the ones you were given." : "Use the email and password you were given."}</p>
         <form method="post" className="mt-lg space-y-md" onSubmit={signIn}>
           <label className="block text-body-sm font-medium text-ink" htmlFor="pilot-email">
             Email
@@ -148,7 +149,7 @@ export function PilotClient() {
             Sign in
           </PressButton>
         </form>
-      </section>
+      </section><LookAround /></>
     );
   }
   if (state.kind === "sign-out-unfinished") {

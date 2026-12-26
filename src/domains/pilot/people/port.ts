@@ -3,6 +3,7 @@ import { z } from "zod";
 import { hasLoneSurrogate } from "@/domains/pilot/receiving/text-rules";
 import { SETUP_REFUSALS } from "@/domains/setup/onboarding-contract";
 import { ACCOUNT_CHANGED, NEW_PASSWORD_MAX_BYTES, NEW_PASSWORD_MIN } from "@/lib/pilot/account-contract";
+import { AGE_RULE } from "./age-rule";
 
 /**
  * People port: joining, age, consent, profiles and who follows whom. It is the schema request for the People migrations
@@ -60,8 +61,7 @@ export const MEMBER_MARK = "terroir_member";
 export const PERSONAL_WORKSPACE_NAME = "My cellar";
 /** The only region a row may name while every row is invented. */
 export const MEMBER_DATA_REGION = "local-synthetic";
-/** One rule for every country until the owner sets a table. The visitor's age screen uses the same rule. */
-export const AGE_RULE = { version: "age-1", minimumAge: 21 } as const;
+export { AGE_RULE };
 /** What a member agrees to. The text is marked "test build" until the owner supplies the real one. */
 export const MEMBER_CONSENT = { purpose: "membership", version: "membership-test-1" } as const;
 

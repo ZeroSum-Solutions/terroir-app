@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AGE_RULE } from "@/domains/pilot/people/port";
+import { AGE_RULE } from "@/domains/pilot/people/age-rule";
 
 /** One rule for visitors and members. A new version ends every visitor's answer. */
 export { AGE_RULE };
