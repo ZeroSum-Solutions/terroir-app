@@ -1,5 +1,15 @@
-import type { ComponentType } from "react";
-import type { ReportedItem } from "@/domains/pilot/safety/port";
+"use client";
+
+import { useId, useRef, useState, type FormEvent } from "react";
+import { Flag } from "lucide-react";
+
+import { PressButton } from "@/components/terroir-ui/press-button";
+import { ITEM_KINDS, REASONS, type Reason, type ReportedItem } from "@/domains/pilot/safety/port";
+
+import { tidyNote } from "./safety-api";
+import { FieldProblem, SafetySheet, SheetProblem } from "./safety-sheet";
+import styles from "./safety.module.css";
+import { useSafetyCommand } from "./use-safety-command";
 
 export type ReportButtonProps = {
   /** What would be reported: its kind and its own id. For a person, `member_profile` and the member id. */
@@ -8,5 +18,99 @@ export type ReportButtonProps = {
   accountId: string | null;
 };
 
-/** Reports any item a reader can see. Shows nothing until this lane builds it. */
-export const ReportButton: ComponentType<ReportButtonProps> = () => null;
+const NOTE_MAX = 1000;
+const SENT = {
+  done: { title: "Report sent", text: "A moderator will look at it. Nobody is told who reported it." },
+  unchanged: { title: "You already reported this", text: "Your earlier report still waits for a moderator. Nothing new was sent." },
+} as const;
+
+/** Reports any item to the moderators. Shows nothing to a visitor. */
+export function ReportButton({ item, accountId }: ReportButtonProps) {
+  if (accountId === null) return null;
+  // The note is private to who typed it and about one item, so another account or item starts empty.
+  return <Report key={`${accountId} ${item.kind} ${item.id}`} item={item} accountId={accountId} />;
+}
+
+function Report({ item, accountId }: { item: ReportedItem; accountId: string }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState<Reason | null>(null);
+  const [note, setNote] = useState("");
+  const [missing, setMissing] = useState<"reason" | "note" | null>(null);
+  const [tries, setTries] = useState(0);
+  const [sent, setSent] = useState<"done" | "unchanged" | null>(null);
+  const { send, busy, problem, reset } = useSafetyCommand(accountId);
+  const firstReason = useRef<HTMLInputElement>(null);
+  const noteField = useRef<HTMLTextAreaElement>(null);
+  const id = useId();
+  const what = ITEM_KINDS[item.kind];
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const words = tidyNote(note);
+    const lacks = reason === null ? "reason" : reason === "other" && words === null ? "note" : null;
+    setMissing(lacks);
+    setTries((count) => count + 1);
+    if (reason === null) return firstReason.current?.focus();
+    if (lacks === "note") return noteField.current?.focus();
+    const result = await send({ kind: "report", item: { kind: item.kind, id: item.id }, reason, note: words });
+    if (result?.kind === "report") setSent(result.outcome);
+  }
+
+  /** What was typed stays until it is sent, so a sheet closed by mistake loses nothing. */
+  function close() {
+    setOpen(false);
+    setMissing(null);
+    reset();
+    if (sent === null) return;
+    setSent(null);
+    setReason(null);
+    setNote("");
+  }
+
+  return (
+    <>
+      <button type="button" className={`${styles.trigger} focus-ring`} aria-label={`Report this ${what}`} onClick={() => setOpen(true)}>
+        <Flag size={18} aria-hidden="true" />Report
+      </button>
+      {open ? (
+        <SafetySheet title={sent === null ? `Report this ${what}` : SENT[sent].title} notice={missing ? `${missing} ${tries}` : problem} busy={busy} onClose={close}>
+          {sent !== null ? (
+            <>
+              <p className={styles.text}>{SENT[sent].text}</p>
+              <div className={styles.actions}><PressButton onClick={close}>Close</PressButton></div>
+            </>
+          ) : (
+            <form noValidate onSubmit={submit} className={styles.form}>
+              <p className={styles.text}>Moderators get a copy of it as it is now. They see what you write here, but not who you are.</p>
+              <fieldset disabled={busy} className={styles.reasons} aria-describedby={missing === "reason" ? `${id}-reason` : undefined}>
+                <legend className={styles.label}>What is wrong with it?</legend>
+                {missing === "reason" ? <FieldProblem key={tries} id={`${id}-reason`}>Choose what is wrong first.</FieldProblem> : null}
+                {(Object.keys(REASONS) as Reason[]).map((key, index) => (
+                  <label key={key} className={styles.reason}>
+                    <input ref={index === 0 ? firstReason : undefined} type="radio" name={`${id}-reasons`} checked={reason === key} onChange={() => { setReason(key); setMissing(null); }} />
+                    {REASONS[key]}
+                  </label>
+                ))}
+              </fieldset>
+              <label className={styles.label}>
+                {reason === "other" ? "Say what is wrong" : "Anything to add? (optional)"}
+                <textarea
+                  ref={noteField} value={note} maxLength={NOTE_MAX} rows={3} disabled={busy} className={`${styles.note} focus-ring`}
+                  aria-invalid={missing === "note" || undefined} aria-describedby={missing === "note" ? `${id}-note` : undefined}
+                  onChange={(event) => { setNote(event.target.value); setMissing(null); }}
+                />
+              </label>
+              {missing === "note" ? <FieldProblem key={tries} id={`${id}-note`}>Say what is wrong first.</FieldProblem> : null}
+              {note.length > NOTE_MAX - 100 ? <p className={styles.text}>{note.length} of {NOTE_MAX} characters</p> : null}
+              {problem ? <SheetProblem>{problem}</SheetProblem> : null}
+              <div className={styles.actions}>
+                <PressButton type="submit" tone="primary" busy={busy}>{busy ? "Sending…" : "Send report"}</PressButton>
+                <PressButton disabled={busy} onClick={close}>Not now</PressButton>
+              </div>
+            </form>
+          )}
+        </SafetySheet>
+      ) : null}
+    </>
+  );
+}

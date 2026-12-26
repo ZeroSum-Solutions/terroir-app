@@ -1,0 +1,125 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { SAFETY_REFUSALS } from "@/domains/pilot/safety/port";
+import { cleanup, click, mount } from "@/test/render";
+
+import { BlockButton } from "./block-button";
+import { alertText, ana, bo, button, dialog, member, post, pretendSafety, tap, uuid } from "./safety-test-helpers";
+
+afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+describe("the block button", () => {
+  it("shows nothing to a visitor", async () => {
+    expect((await mount(<BlockButton memberId={member(ana)} accountId={null} />)).innerHTML).toBe("");
+  });
+
+  it("asks before it blocks, and tells the page once the answer has been read", async () => {
+    const server = pretendSafety();
+    const onBlocked = vi.fn();
+    await mount(<BlockButton memberId={member(ana)} accountId={bo} onBlocked={onBlocked} />);
+    await click(button("Block or mute"));
+    expect(server.sent).toEqual([]);
+    expect(document.activeElement?.textContent).toBe("Block this person?");
+    await click([...dialog()!.querySelectorAll("button")].find((one) => one.textContent === "Block")!);
+    expect(dialog()!.textContent).toContain("Blocked");
+    expect(server.safety.sees(bo, post)).toBe(false);
+    expect(onBlocked).not.toHaveBeenCalled();
+    await click(button("Close"));
+    expect(onBlocked).toHaveBeenCalledOnce();
+    expect(dialog()).toBeNull();
+  });
+
+  it("mutes instead, which closes nothing and does not count as a block", async () => {
+    const server = pretendSafety();
+    const onBlocked = vi.fn();
+    await mount(<BlockButton memberId={member(ana)} accountId={bo} onBlocked={onBlocked} />);
+    await click(button("Block or mute"));
+    await click(button("Mute instead"));
+    expect(server.sent).toMatchObject([{ command: { kind: "mute", memberId: member(ana) } }]);
+    expect(dialog()!.textContent).toContain("Muted");
+    await click(button("Close"));
+    expect([server.safety.sees(bo, post), onBlocked.mock.calls.length]).toEqual([true, 0]);
+  });
+
+  it.each([
+    ["an unknown answer", "saved but lost", true], ["a refusal", Response.json({ code: "SAFETY_SLOW_DOWN" }, { status: 429 }), false],
+  ] as const)("says after a mute what is not known about the block before it: %s", async (_what, first, unknown) => {
+    const server = pretendSafety();
+    // The mute is lost once too, so the doubt outlasts another try.
+    server.next = [first, "lost"];
+    await mount(<BlockButton memberId={member(ana)} accountId={bo} />);
+    await click(button("Block or mute"));
+    await click([...dialog()!.querySelectorAll("button")].find((one) => one.textContent === "Block")!);
+    await click(button("Mute instead"));
+    await click(button("Mute instead"));
+    expect(dialog()!.textContent).toContain("Muted");
+    expect(dialog()!.textContent?.includes("We don’t know if your block before that was saved too.")).toBe(unknown);
+    await click(button("Close"));
+    await click(button("Block or mute"));
+    await click(button("Mute instead"));
+    expect(dialog()!.textContent).not.toContain("your block before that");
+  });
+
+  it("does nothing when the person decides against it", async () => {
+    const server = pretendSafety();
+    const onBlocked = vi.fn();
+    await mount(<BlockButton memberId={member(ana)} accountId={bo} onBlocked={onBlocked} />);
+    await click(button("Block or mute"));
+    await click(button("Not now"));
+    expect([dialog(), server.sent, onBlocked.mock.calls.length]).toEqual([null, [], 0]);
+  });
+
+  it("asks again after a lost answer, and never takes an old answer for today's", async () => {
+    const server = pretendSafety();
+    server.next = ["saved but lost"];
+    await mount(<BlockButton memberId={member(ana)} accountId={bo} />);
+    const press = async () => click([...dialog()!.querySelectorAll("button")].find((one) => one.textContent === "Block")!);
+    await click(button("Block or mute"));
+    await press();
+    expect(alertText()).toContain("we don’t know if this was saved");
+    // Undone on another device in the meantime.
+    await server.safety.as(bo).run({ version: 1, accountId: bo, operationKey: uuid(60), command: { kind: "unblock", memberId: member(ana) } });
+    await press();
+    expect(dialog()!.querySelector("h2")!.textContent).toBe("Blocked");
+    expect(server.safety.sees(bo, post)).toBe(false);
+  });
+
+  it("takes no choice from the second half of a double tap", async () => {
+    const server = pretendSafety();
+    await mount(<BlockButton memberId={member(ana)} accountId={bo} />);
+    await click(button("Block or mute"));
+    await tap(button("Mute instead"));
+    await tap(dialog()!);
+    expect([server.sent.length, dialog() === null]).toEqual([0, false]);
+    const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 500);
+    server.next = ["lost"];
+    await tap(button("Mute instead"));
+    expect(alertText()).toContain("we don’t know");
+    // The problem moved the buttons.
+    await tap(button("Not now"));
+    expect([server.sent.length, alertText()]).toEqual([1, expect.any(String)]);
+    clock.mockReturnValue(performance.now() + 500);
+    await tap(button("Mute instead"));
+    await tap(button("Close"));
+    expect([server.sent.length, dialog()?.querySelector("h2")!.textContent]).toEqual([2, "Muted"]);
+  });
+
+  it("starts afresh when it is opened again", async () => {
+    pretendSafety().next = ["lost"];
+    await mount(<BlockButton memberId={member(ana)} accountId={bo} />);
+    await click(button("Block or mute"));
+    await click(button("Mute instead"));
+    await click(button("Not now"));
+    await click(button("Block or mute"));
+    expect([dialog()!.querySelector("h2")!.textContent, alertText()]).toEqual(["Block this person?", null]);
+  });
+
+  it("says why it did not work, and never that the person is blocked", async () => {
+    pretendSafety();
+    await mount(<BlockButton memberId={uuid(999)} accountId={bo} />);
+    await click(button("Block or mute"));
+    await click(button("Mute instead"));
+    expect(alertText()).toBe(SAFETY_REFUSALS.SAFETY_NOT_FOUND.message);
+    expect(dialog()!.querySelector("h2")!.textContent).toBe("Block this person?");
+  });
+});

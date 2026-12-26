@@ -1,0 +1,36 @@
+/* Shared parts of the Safety lane. They stand on other lanes' pages, so they set what a page around them could change. */
+.trigger {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 44px; min-height: 44px; padding: 0 12px;
+  border: 0; border-radius: 999px; background: transparent; color: var(--t-ink-soft); font: 500 14px/1.45 var(--font-sans); white-space: nowrap;
+  cursor: pointer; touch-action: manipulation;
+}
+.trigger:hover { background: var(--t-surface-raised); color: var(--t-ink); }
+
+.sheet {
+  width: 100%; max-width: 480px; max-height: none; margin: auto auto 0; padding: 0; border: 0; border-radius: 24px 24px 0 0;
+  background: var(--t-surface); color: var(--t-ink); font: 400 16px/1.5 var(--font-sans); text-align: start; white-space: normal;
+}
+.sheet::backdrop { background: var(--t-scrim, rgb(0 0 0 / 0.6)); }
+.body { display: grid; gap: 16px; max-height: 88dvh; overflow-y: auto; overscroll-behavior: contain; padding: 24px 16px calc(24px + var(--safe-bottom)); }
+.title { margin: 0; font-size: 24px; font-weight: 800; line-height: 1.15; overflow-wrap: anywhere; }
+.form { display: grid; gap: 16px; }
+.text { margin: 0; color: var(--t-ink-soft); }
+.label { display: block; padding: 0; font-weight: 600; }
+.reasons { min-width: 0; margin: 0; padding: 0; border: 0; }
+.reason { display: flex; align-items: center; gap: 12px; min-height: 44px; border-bottom: 1px solid var(--t-rule); }
+.reason input { flex: none; width: 20px; height: 20px; accent-color: var(--t-mark); }
+.note {
+  display: block; width: 100%; min-height: 96px; margin-top: 8px; padding: 8px 12px; border: 1px solid var(--t-edge); border-radius: 14px;
+  background: var(--t-surface); color: var(--t-ink); font: 400 16px/1.5 var(--font-sans); resize: vertical;
+}
+.problem { margin: 0; padding: 8px 12px; border: 1px solid var(--t-risk-ink); border-radius: 12px; background: var(--t-risk-wash); color: var(--t-risk-ink); }
+.reasons .problem { margin: 8px 0; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+@media (min-width: 640px) {
+  .sheet { margin: auto; border-radius: 24px; }
+  .body { padding: 24px; }
+}
+@media (max-width: 480px) {
+  .actions > * { flex: 1 1 100%; }
+}
