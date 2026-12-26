@@ -19,3 +19,13 @@ export function ChangeLesson({ lessonId, accountId, onChange, onRemoval }: { les
     </section>
   );
 }
+
+/** For someone who left words for a lesson in this tab and can't change it now. `gone`: they can't any more. */
+export function WordsOnly({ gone, onSee }: { gone: boolean; onSee: () => void }) {
+  return (
+    <section className={CARD} aria-label="What you wrote">
+      <p className="text-control">{gone ? "You can’t change this lesson any more. " : ""}What you wrote for it is still in this tab.</p>
+      <PressButton className="mt-sm" onClick={onSee}>See what you wrote</PressButton>
+    </section>
+  );
+}

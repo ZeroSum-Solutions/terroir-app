@@ -146,6 +146,14 @@ describe("a change whose answer was lost", () => {
     expect(page.querySelector("h1")?.textContent).toBe("Mine");
   });
 
+  it("may be out also when the lesson is gone since, and then there is no lesson to look at", async () => {
+    const page = await loseOne();
+    server.learn.hidden.add(id);
+    await comeBack();
+    await press(page, "Close and keep my words");
+    expect(document.activeElement?.textContent).toBe("What you typed is kept in this tab until you close it or sign out. It may have been published all the same.");
+  });
+
   it("isn't called published when the lesson was hidden meanwhile", async () => {
     const page = await loseOne();
     server.learn.hidden.add(id);
@@ -280,7 +288,220 @@ describe("a wine whose page was merged into another", () => {
   });
 });
 
+describe("words for a lesson that the writer can't change any more", () => {
+  const SEE = "See what you wrote";
+  async function closeWithWords() {
+    const page = await open();
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    await press(page, "Close and keep my words");
+    return page;
+  }
+  /** What a person can see: a browser draws nothing of a part that is hidden or can't be used. */
+  const seen = (page: Element) => [...page.querySelectorAll("input")].filter((one) => one.closest("[inert]") === null).map(({ value }) => value);
+
+  it("can be read and thrown away while the lesson is there", async () => {
+    expect(button(await closeWithWords(), SEE)).toBeUndefined();
+    await cleanup();
+    server.learn.members.get(mo)!.moderator = false;
+    const page = await open();
+    expect(button(page, "Go on with your changes")).toBeUndefined();
+    await press(page, SEE);
+    expect(seen(page)[0]).toBe("Mine");
+    expect(button(page, "Publish this version")).toBeUndefined();
+    expect(page.textContent).toContain("You can’t change this lesson any more. Copy what you want to keep.");
+    await press(page, "Throw away");
+    await press(page, "Throw it away");
+    expect(button(page, SEE)).toBeUndefined();
+  });
+
+  it("can be read and thrown away when the lesson is gone, also after a reload", async () => {
+    id = await publish(server.learn, { wines: [{ wineId: wine, editionId: v2019 }] });
+    await closeWithWords();
+    server.learn.hidden.add(id);
+    await cleanup();
+    const page = await open();
+    expect(page.textContent).toContain("We can't find that lesson.");
+    await press(page, SEE);
+    expect(page.querySelector("h1")?.textContent).toBe("Lesson");
+    expect(seen(page)[0]).toBe("Mine");
+    expect(page.querySelector("form li")?.textContent).toBe("Example Estate, Slope, 2019Take off");
+    await press(page, "Close and keep my words");
+    expect(document.activeElement?.textContent).toBe("What you typed is kept in this tab until you close it or sign out.");
+    await press(page, SEE);
+    await press(page, "Throw away");
+    await press(page, "Throw it away");
+    expect(document.activeElement?.textContent).toBe("What you typed is thrown away.");
+    expect(button(page, SEE)).toBeUndefined();
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("are shown to nobody before the server says who is here, once the lesson is gone", async () => {
+    const page = await open();
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    for (const gone of [true, false, true]) {
+      server.learn.hidden[gone ? "add" : "delete"](id);
+      await comeBack();
+      expect(seen(page)[0]).toBe("Mine");
+      if (!gone) expect(page.textContent).not.toContain("We can't find that lesson.");
+    }
+    server.learn.hidden.delete(id);
+    await comeBack();
+    // Someone else signed in elsewhere, and this tab was not told. It hears that the lesson is gone before it hears who is here.
+    server.learn.hidden.add(id);
+    server.signedIn = ana;
+    const answer = gate(), { fetch } = globalThis;
+    vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
+      if (address.includes("authoring")) await answer.shut;
+      return fetch(address, init);
+    });
+    await comeBack();
+    expect(page.textContent).toContain("We can't find that lesson.");
+    expect(seen(page)).toEqual([]);
+    await answer.open();
+    expect(seen(page)).toEqual([]);
+    expect(page.textContent).not.toContain("still in this tab");
+    expect(button(page, SEE)).toBeUndefined();
+  });
+
+  it("stay in an open form when this device can't keep them", async () => {
+    vi.stubGlobal("sessionStorage", { length: 0, key: () => null, getItem: () => null, setItem: () => { throw new Error("Full."); }, removeItem: () => undefined, clear: () => undefined });
+    const page = await open();
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    server.learn.hidden.add(id);
+    await comeBack();
+    expect(seen(page)[0]).toBe("Mine");
+  });
+
+  it("are named to a writer who was signed out while the lesson went", async () => {
+    const page = await open();
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    server.learn.hidden.add(id);
+    server.signedIn = null;
+    await comeBack();
+    expect(seen(page)).toEqual([]);
+    expect(page.querySelector('[role="alert"]')?.textContent).toContain("The lesson you were writing is still in this tab.");
+    expect(button(page, SEE)).toBeUndefined();
+  });
+
+  it("are kept, and called neither lost nor unpublishable for good, while the age answer is missing", async () => {
+    const page = await open();
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    server.learn.members.get(mo)!.ageConfirmed = false;
+    await comeBack();
+    expect(seen(page)[0]).toBe("Mine");
+    expect(page.querySelector("form")?.textContent).toContain("You can’t publish this right now.");
+    await press(page, "Close and keep my words");
+    expect(page.textContent).toContain("What you wrote for it is still in this tab.");
+    expect(page.textContent).not.toContain("any more");
+    server.learn.members.get(mo)!.ageConfirmed = true;
+    await comeBack();
+    expect(button(page, "Go on with your changes")).toBeDefined();
+  });
+
+  it("are named, with a way to try again, when it can't be read who is here once the lesson is gone", async () => {
+    const page = await open();
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    server.learn.hidden.add(id);
+    const alerts = () => [...page.querySelectorAll("[role=alert]")].filter((one) => one.closest("[inert]") === null).length;
+    server.lost = ["lessons"];
+    await comeBack();
+    expect(seen(page)).toEqual([]);
+    expect(page.textContent).toContain("The lesson you are writing is still here.");
+    expect(alerts()).toBe(2);
+    server.lost = ["lesson", "lessons"];
+    await comeBack();
+    expect(alerts()).toBe(1);
+    server.lost = [];
+    await press(page, "Try again");
+    expect(seen(page)[0]).toBe("Mine");
+  });
+
+  it("can be read by a writer whose account was turned off when the lesson went", async () => {
+    await closeWithWords();
+    await cleanup();
+    server.learn.hidden.add(id);
+    server.learn.members.get(mo)!.turnedOff = true;
+    const page = await open();
+    await press(page, SEE);
+    expect(seen(page)[0]).toBe("Mine");
+  });
+
+  it("are named as lost on a device that keeps nothing, also when the answers take a moment", async () => {
+    vi.stubGlobal("sessionStorage", { length: 0, key: () => null, getItem: () => null, setItem: () => { throw new Error("Full."); }, removeItem: () => undefined, clear: () => undefined });
+    const page = await open(), { fetch } = globalThis;
+    vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => { await new Promise((done) => setTimeout(done, 5)); return fetch(address, init); });
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    server.learn.hidden.add(id);
+    server.signedIn = null;
+    await comeBack();
+    for (let n = 0; n < 50 && !page.textContent.includes("You’re signed out."); n += 1) await settle();
+    expect(page.textContent).toContain("This device couldn’t keep the lesson you were writing, so it is gone.");
+  });
+
+  it("go with the lesson also when the writer opened the form while it was being removed", async () => {
+    const page = await open(), answer = gate();
+    await press(page, "Remove this lesson");
+    server.hold = answer.shut;
+    await press(page, "Remove for good");
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    await answer.open();
+    expect(page.textContent).toBe("All lessonsLessonThe lesson is removed.");
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("go with the lesson also when it was read as gone before the answer to the removal came", async () => {
+    const page = await open(), answer = gate();
+    await press(page, "Remove this lesson");
+    server.hold = answer.shut;
+    await press(page, "Remove for good");
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    await comeBack();
+    expect(readable(page)).toContain("You can’t change this lesson any more.");
+    await answer.open();
+    expect(readable(page)).toBe("All lessonsLessonThe lesson is removed.We can't find that lesson. It may have been removed.See all lessons");
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("go with the lesson when the writer removes it", async () => {
+    const page = await closeWithWords();
+    await press(page, "Remove this lesson");
+    server.learn.members.get(mo)!.suspended = true;
+    await press(page, "Remove for good");
+    expect(button(page, "Go on with your changes")).toBeDefined();
+    expect(sessionStorage.length).toBe(1);
+    server.learn.members.get(mo)!.suspended = false;
+    await press(page, "Remove for good");
+    expect(page.textContent).toBe("All lessonsLessonThe lesson is removed.");
+    expect(sessionStorage.length).toBe(0);
+  });
+});
+
 describe("a change that is open when the writer comes back to the tab", () => {
+  it("stays with its words when a moderator hid the lesson, and is gone for someone else", async () => {
+    const page = await open();
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    server.learn.hidden.add(id);
+    await comeBack();
+    expect(fields(page, "Title")[0].closest("[inert]") === null).toBe(true);
+    expect(fields(page, "Title")[0].value).toBe("Mine");
+    expect(page.textContent).toContain("We can't find that lesson.");
+    expect(page.textContent).toContain("You can’t change this lesson any more. Copy what you want to keep.");
+    server.signedIn = ana;
+    await act(async () => { window.dispatchEvent(new Event("terroir:session-changed")); });
+    await settle();
+    expect(fields(page, "Title")).toEqual([]);
+  });
+
   it("says why a link is held while the form can't be seen", async () => {
     const page = await open(), answer = gate();
     await press(page, "Change it");
@@ -399,6 +620,27 @@ describe("without a connection", () => {
     drop();
     await comeBack();
     expect(readable(page)).not.toMatch(/What you typed|know yet/);
+  });
+
+  it("a writer still reads that their words for a lesson that is gone are kept", async () => {
+    const page = await open();
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    await press(page, "Close and keep my words");
+    server.learn.hidden.add(id);
+    await comeBack();
+    expect(readable(page)).toContain("What you wrote for it is still in this tab.");
+    const see = button(page, "See what you wrote"), answer = gate();
+    see.focus();
+    server.nextRead = [1, 2].map(() => answer.shut.then(() => null));
+    await comeBack();
+    expect(see.closest("[inert]:not([hidden])")).not.toBeNull();
+    await answer.open();
+    expect(document.activeElement).toBe(see);
+    drop();
+    await comeBack();
+    expect(readable(page)).toContain("What you typed is kept in this tab.");
+    expect(readable(page)).not.toContain("What you wrote");
   });
 
   it("a writer still reads that the lesson may be removed", async () => {
