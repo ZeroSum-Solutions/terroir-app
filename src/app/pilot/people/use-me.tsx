@@ -85,10 +85,10 @@ export function useMe() {
         setLoad({ kind: "signed-in", me: sent.data, confirmed: confirmedAt(session.checks), session: session.changes });
         return;
       }
+      // The page has nothing of anyone's now, so nothing is said that was for one person. What was not saved is still true.
+      if (sent.status === 401 || sent.code === "SETUP_ACTOR_DISABLED" || sent.code === NOT_READY) setSaid((last) => last && !last.theirs ? { ...last, text: NOT_SAVED } : null);
       if (sent.status === 401) {
         unsure.current = false;
-        // Nobody is signed in now, so nothing is said to someone who is. What was not saved is still true.
-        setSaid((last) => last && !last.theirs ? { ...last, text: NOT_SAVED } : null);
         setLoad({ kind: "visitor", session: session.changes });
         return;
       }
@@ -108,11 +108,12 @@ export function useMe() {
   /** Every part of the page asks again, so one that also got no answer does not stay behind. */
   const checkAgain = useCallback(() => {
     setLoad((previous) => previous.kind === "unavailable" ? { kind: "loading" } : previous);
-    hadFocus.current = document.activeElement !== document.body;
+    // A page that only waits for the answer stays, and with it the focus.
+    hadFocus.current = load.kind === "unavailable" && document.activeElement !== document.body;
     asking.current = true;
     recheckAccount();
     asking.current = false;
-  }, []);
+  }, [load.kind]);
   useRetryOnReconnect(load.kind === "unavailable", checkAgain);
 
   /**

@@ -108,6 +108,7 @@ describe("before the database can close a profile again", () => {
   it.each<[string, () => Response]>([
     ["no answer", () => { throw new TypeError("fetch failed"); }], ["a fault", raise("schema cache", "PGRST002", 503)],
     ["a fault that names a function", raise("function does not exist", "42883", 404)], ["an answer nobody may have", says([])],
+    ["a lost right on something else", raise("permission denied for schema public", "42501", 401)],
   ])("makes no account and joins nobody while nobody can tell, and asks again: %s", async (_, reply) => {
     const route = await fresh();
     replies.delete(SIGN_IN); await signInAs(alice);

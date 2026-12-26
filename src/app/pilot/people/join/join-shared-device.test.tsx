@@ -199,7 +199,7 @@ describe("what one person was told", () => {
   });
 
   /** A page that a visitor can read too, such as someone's profile. */
-  function Anyone() { const me = useMe(); return <><SaidLine said={me.said} /><button onClick={() => me.done("Done.")}>Do it</button></>; }
+  function Anyone() { const me = useMe(); return <><SaidLine said={me.said} /><button onClick={() => me.done("Done.", { takesFocus: true })}>Do it</button></>; }
   it("is not told to a visitor after its person signed out", async () => {
     await signIn();
     const page = await mount(<Anyone />);
@@ -252,7 +252,18 @@ describe("what one person was told", () => {
     await signIn();
     server.onRead = async () => refusal("SETUP_ACTOR_DISABLED");
     await send(page);
-    expect(said(page)).toEqual([PEOPLE_REFUSALS.ACCOUNT_CHANGED.message, expect.stringContaining("You can't join")]);
+    expect(said(page)).toEqual([NOT_SAVED, expect.stringContaining("You can't join")]);
+  });
+
+  it.each([
+    ["the account that is here now is turned off", () => refusal("SETUP_ACTOR_DISABLED"), "This account is turned off"],
+    ["the part is not built", () => Response.json({ code: "not_ready", message: "Not ready." }, { status: 503 }), "Not ready."],
+  ])("is not told that they joined when %s", async (_, answers, there) => {
+    const page = await open({ signedIn: true });
+    server.onRead = async () => answers();
+    await send(page);
+    expect(visible(page)).toContain(there);
+    expect(visible(page)).not.toContain("You've joined Terroir.");
   });
 
   it("is told to the person who joined, also when the page can't be read again", async () => {
@@ -403,7 +414,7 @@ describe("what one person was told", () => {
     await send(page);
     await read.release();
     expect(visible(page)).toContain(there);
-    expect(said(page)).toEqual([there === "Email" ? NOT_SAVED : PEOPLE_REFUSALS.ACCOUNT_CHANGED.message]);
+    expect(said(page)).toEqual([NOT_SAVED]);
     expect(document.activeElement?.textContent).toBe(said(page)[0]);
   });
 
@@ -449,14 +460,29 @@ describe("what one person was told", () => {
     content.remove();
   });
 
-  it("takes the focus once, and not again on each return to the tab", async () => {
-    const page = await open({ signedIn: false });
-    await signIn();
-    await send(page);
-    expect(document.activeElement?.textContent).toBe(PEOPLE_REFUSALS.PEOPLE_ALREADY_SIGNED_IN.message);
-    act(() => field(page, "handle").focus());
+  it("leaves the focus alone later when Try again was pressed on a page that stayed", async () => {
+    const content = document.body.appendChild(Object.assign(document.createElement("div"), { id: "pilot-content", tabIndex: -1 }));
+    const page = await open({ signedIn: true });
+    server.onRead = lost;
     await backToTab();
-    expect(document.activeElement).toBe(field(page, "handle"));
+    act(() => button(page, "Try again").focus());
+    server.onRead = (reply) => reply();
+    await click(button(page, "Try again"));
+    expect(field(page, "handle").value).toBe(FILLED.handle);
+    act(() => (document.activeElement as HTMLElement).blur());
+    await sessionChanged();
+    expect([field(page, "handle") !== null, document.activeElement]).toEqual([true, document.body]);
+    content.remove();
+  });
+
+  it("takes the focus once, and not again on each return to the tab", async () => {
+    await signIn();
+    const page = await mount(<Anyone />);
+    await click(button(page, "Do it"));
+    expect(document.activeElement?.textContent).toBe("Done.");
+    act(() => button(page, "Do it").focus());
+    await backToTab();
+    expect([said(page), document.activeElement]).toEqual([["Done."], button(page, "Do it")]);
   });
 });
 
