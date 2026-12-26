@@ -7,7 +7,7 @@ import { cleanup, click, mount } from "@/test/render";
 import { ReportButton } from "./report-button";
 import { alertText, ana, bo, button, dialog, member, post, pretendSafety, type } from "./safety-test-helpers";
 
-afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); });
+afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const note = () => document.querySelector("textarea")!;
 const choose = (reason: string) => click([...document.querySelectorAll("label")].find((label) => label.textContent === reason)!.querySelector("input")!);
@@ -44,6 +44,8 @@ describe("the report button", () => {
 
   it("asks for a reason first, and for words when the reason is something else", async () => {
     const server = pretendSafety();
+    // As newer browsers do.
+    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => Promise.resolve() as unknown as void);
     await open();
     await send();
     expect([alertText(), document.activeElement]).toEqual(["Choose what is wrong first.", document.querySelector("input")]);
@@ -51,6 +53,7 @@ describe("the report button", () => {
     await type(note(), "   ");
     await send();
     expect([alertText(), document.activeElement]).toEqual(["Say what is wrong first.", note()]);
+    expect(scrolled).toHaveBeenCalledTimes(2);
     expect(server.sent).toEqual([]);
   });
 
