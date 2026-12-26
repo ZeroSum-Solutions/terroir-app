@@ -46,11 +46,11 @@ import { ACCOUNT_CHANGED, NEW_PASSWORD_MAX_BYTES, NEW_PASSWORD_MIN } from "@/lib
  * "Former member" when the same account joins again under a new member id. What must outlast a profile, such as a block or
  * a suspension, holds for the actor behind the member id.
  *
- * JOINING. Take the account lock, then the grant gate, then check. In one transaction it makes whatever is missing: the
- * actor, one personal tenant named PERSONAL_WORKSPACE_NAME, one personal grant (label `owner`, `can_service` and
- * `can_manage_collection` on, every other right off), one open profile, one age row, one consent row. An actor that
- * already owns a personal tenant keeps it and its name (the oldest, if it owns more), and its active grant gains the two
- * rights. An actor has at most one open profile. Age and consent rows are append-only.
+ * JOINING. Take the account lock, then make every check. Take the grant gate last, and only when a grant must be written: it
+ * is one lock for all restaurants. In one transaction it makes whatever is missing: the actor, one personal tenant named
+ * PERSONAL_WORKSPACE_NAME, one personal grant (label `owner`, `can_service` and `can_manage_collection` on, every other
+ * right off), one open profile, one age row, one consent row. An actor with a personal tenant keeps it and its name (the
+ * oldest, if it owns more), and its active grant gains the two rights. Never two open profiles. Age and consent only gain rows.
  *
  * KEYS. The same key with the same command gives the first answer again with `replayed: true`. The same key with another
  * command is PEOPLE_KEY_CONFLICT. No password is ever stored or sent to a database function of ours.
@@ -119,7 +119,7 @@ export const NAME_HIDDEN = "Name hidden";
 export const DISPLAY_NAME_MAX = 60;
 /** Control characters, line separators, blank letters and marks that turn text round. They hide or fake a name. */
 export const NAME_FORBIDDEN =
-  /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0]/;
+  /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff9-\ufffb]/;
 /**
  * Reads as one of our own labels, or fakes a handle. NFKC first, then without any Default_Ignorable_Code_Point (the database
  * has no such class, so it lists the ranges), then the spaces. A name may still hold a joiner: some scripts and emoji need it.
@@ -138,7 +138,7 @@ const memberPerson = z.strictObject({ state: z.literal("member"), ...named });
 /**
  * How any answer names a person. It travels with content the reader may see, whatever that person's profile audience.
  *   hidden  the person withdrew consent, or a moderator hid the name (safety adds the second). Shown as "Name hidden".
- *   former  the profile is closed or the account is gone. No id, so nobody can tell which remarks were one person's.
+ *   former  the profile is closed, hidden before or not, or the account is gone. No id, so its remarks can't be linked.
  */
 export const personSchema = z.discriminatedUnion("state", [
   memberPerson,
