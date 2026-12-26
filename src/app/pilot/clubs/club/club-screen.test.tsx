@@ -113,6 +113,17 @@ describe("what the page shows", () => {
     expect([title(), focused()]).toEqual(["Tuesday Tasters", "Tuesday Tasters"]);
   });
 
+  it.each([["people", "Members"], ["edit", "Change the club"]])("keeps the keyboard on the page when Try again brings another part of it: %s", async (show, name) => {
+    here.server.signedIn = ana;
+    const found = loseAccount();
+    goTo(`/pilot/clubs/club?id=${await here.server.start("public")}&show=${show}`);
+    await mount(<main><ClubScreen /></main>);
+    await settle();
+    found();
+    await press("Try again");
+    expect([title(), focused()?.startsWith(name)]).toEqual([name, true]);
+  });
+
   it("moves nobody to the title at the next sign-in who tried again before", async () => {
     here.server.signedIn = null;
     goTo(`/pilot/clubs/club?id=${await here.server.start("public")}`);
@@ -563,6 +574,18 @@ describe("when something goes wrong", () => {
     await here.server.run(ana, { kind: "remove_person", clubId, memberId: member(bo), from: "member" });
     await comeBack();
     expect([said(), buttons()]).toEqual([NO_CLUB, ["Report"]]);
+  });
+
+  it("drops a refusal that may be untrue by now: after a return to the tab, and after a look at the members", async () => {
+    const clubId = await here.server.start("public");
+    await open(clubId);
+    for (const way of [comeBack, async () => { for (const show of ["&show=people", ""]) { await act(async () => goTo(`/pilot/clubs/club?id=${clubId}${show}`)); await settle(); } }]) {
+      here.server.next = [refusal("SAFETY_SLOW_DOWN")];
+      await press("Join this club");
+      expect(alertText()).toContain("many times");
+      await way();
+      expect([alertText(), title()]).toEqual([null, "Tuesday Tasters"]);
+    }
   });
 
   it("says why there is no club right after somebody came in", async () => {

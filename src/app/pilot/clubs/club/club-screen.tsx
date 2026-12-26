@@ -22,12 +22,13 @@ import styles from "../clubs.module.css";
 import { useClubsCommand } from "../use-clubs-command";
 import { useClubsRead, type ClubsReading } from "../use-clubs-read";
 import { useLastDone } from "../use-last-done";
+import { ClubPeople } from "./club-people";
 import { keptWords } from "./kept-words";
 import { PersonName } from "./person-name";
 import { EditClub, StartClub } from "./write-club";
 import { YourPlace } from "./your-place";
 
-/** One club, by the `id` in the address, with `show=edit` its form. Without an id: a form for a new club. */
+/** One club, by the `id` in the address, with `show=edit` its form and with `show=people` who is in it. Without an id: a form for a new club. */
 export function ClubScreen() {
   const params = useSearchParams(), clubId = params?.get("id") ?? null, show = params?.get("show");
   if (clubId === null) return <ClubsReader isForm>{(accountId, check) => <StartClub key={accountId} accountId={accountId} check={check} />}</ClubsReader>;
@@ -74,7 +75,8 @@ function Club({ clubId, accountId, check, show }: { clubId: string; accountId: s
             if (isHere()) router.replace(clubHref(clubId));
           }}
         />
-      ) : <ClubPage clubId={clubId} accountId={accountId} check={check} reading={reading} lastDone={lastDone} />}
+      ) : show === "people" && club && accountId !== null ? <ClubPeople club={club} problem={problem} accountId={accountId} check={check} onRead={read} />
+        : <ClubPage clubId={clubId} accountId={accountId} check={check} reading={reading} lastDone={lastDone} />}
     </div>
   );
 }
@@ -96,6 +98,9 @@ function ClubPage({ clubId, accountId, check, reading: { value: club, problem, b
   const settledPress = useSettledPress(JSON.stringify([club, said, now, problem?.words, sender.problem?.words]));
   // The button that was pressed goes, so the reader goes on at what it did.
   useEffect(() => { if (last && focusIsFree(null, line.current)) line.current?.focus(); }, [last]);
+  // It took the place of another part of this page, because the club went, and the focus with it.
+  const [cameGone] = useState(isGone);
+  useEffect(() => { if (cameGone && focusIsFree(null, line.current)) line.current?.focus(); }, [cameGone]);
   const trail = useFocusTrail();
   // Sending again finds it out and reads the club too, so one notice says that there was no answer.
   const isUnread = problem !== null && !isGone && !(problem.code === "unknown" && sender.problem?.code === "unknown");
