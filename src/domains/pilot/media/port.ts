@@ -168,6 +168,7 @@ export type OwnPhotos = z.infer<typeof ownPhotosSchema>;
  * The refusals of this port, with the status and the plain message a route answers. The database raises the first six, with
  * the code as the message. The others come from the server's own checks.
  * An upload can also get any refusal of `assert_can_act`, and a read PEOPLE_AGE_NEEDED. Those keep their own lane's words.
+ * For where an account stands, a read gives the shared reader's words, which say nothing about saving, and its 401 has no code.
  */
 export const MEDIA_REFUSALS = {
   SETUP_AUTH_REQUIRED: SETUP_REFUSALS.SETUP_AUTH_REQUIRED,
