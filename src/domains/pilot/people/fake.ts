@@ -156,7 +156,8 @@ export function createPeopleWorld(): PeopleWorld {
     account.tenantId ??= crypto.randomUUID();
     const now = moment();
     const profile = already ?? {
-      memberId: crypto.randomUUID(), handle: details.handle, displayName: details.displayName, audience: NEW_PROFILE_AUDIENCE, version: 1,
+      memberId: crypto.randomUUID(), handle: details.handle, displayName: details.displayName, audience: NEW_PROFILE_AUDIENCE,
+      version: Math.max(0, ...account.profiles.map((old) => old.version)) + 1,
       closedAt: null, nameHidden: false,
       ages: [{ ruleVersion: details.age.ruleVersion, country: details.age.country, confirmedAt: now }],
       consents: [{ version: details.consent.version, agreed: true, recordedAt: now }],
@@ -195,7 +196,7 @@ export function createPeopleWorld(): PeopleWorld {
     const profile = openProfile(account);
     if (!profile && !account.marked) refuse("PEOPLE_NOT_JOINED");
     if (profile) {
-      Object.assign(profile, { closedAt: moment(), displayName: "" });
+      Object.assign(profile, { closedAt: moment(), displayName: "", version: profile.version + 1 });
       follows = follows.filter((row) => row.from !== profile.memberId && row.to !== profile.memberId);
     }
     account.answers.clear();
