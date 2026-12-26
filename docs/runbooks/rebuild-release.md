@@ -457,12 +457,20 @@ again goes on from the closed one's, so a page left open on the old profile can'
 - **A follow that waits for the down file can also be refused with `SAFETY_SLOW_DOWN` or `42P01`,** because its allowance or its
   table is gone. Nothing is changed. The same holds for the actions of later migrations.
 
+### Migration 0203 on a database in use
+
+0203 adds reports: one closed table and one command. No stored row changes, and a report changes nothing that anybody sees.
+Nobody can read a report until the moderation desk's reads land.
+
+- **It can't be taken back while there is a report.** The down file stops with `MEMBER_REPORTS_DOWN_REQUIRES_NO_ROWS`.
+  Somebody asked for help, and the copy is the only evidence.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201` and `0202`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202` and `0203`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
