@@ -59,6 +59,8 @@ export function useSafetyPages<V extends PagedView>(query: PagedQuery<V>, accoun
   const shown = useRef<Mine | null>(null);
   const reading = useRef<AbortController | null>(null);
   const looking = useRef<AbortController | null>(null);
+  /** A look that had to wait for a read. */
+  const missed = useRef(false);
   // A caller may write the query out on every draw.
   const asked = JSON.stringify(query);
   const recheck = useRecheckOnce();
@@ -69,6 +71,7 @@ export function useSafetyPages<V extends PagedView>(query: PagedQuery<V>, accoun
     reading.current?.abort();
     looking.current?.abort();
     reading.current = looking.current = null;
+    missed.current = false;
   }, []);
 
   const refuse = useCallback(({ code, words }: Pick<Refused, "code" | "words">) => {
@@ -77,6 +80,22 @@ export function useSafetyPages<V extends PagedView>(query: PagedQuery<V>, accoun
     setProblem({ task: "all", code, words });
     setTask(null);
   }, [keep, stopAll]);
+
+  const look = useCallback(async () => {
+    // What is being read now may have been answered before the person went away, so this comes after it.
+    missed.current = reading.current !== null;
+    if (missed.current) return;
+    looking.current?.abort();
+    const stop = new AbortController();
+    looking.current = stop;
+    const sent = await readSafety(JSON.parse(asked) as SafetyQuery, accountId, stop.signal).catch(() => null);
+    if (sent === null || stop.signal.aborted) return;
+    recheck(sent.ok ? null : sent.code);
+    const now = shown.current;
+    if (!sent.ok) {
+      if (sent.code !== "unknown") refuse(sent);
+    } else if (now && stateOf(sent.value) !== stateOf(now.value)) keep({ ...now, changed: true });
+  }, [asked, accountId, keep, recheck, refuse]);
 
   const read = useCallback(async (kind: Task): Promise<RowOf<V> | null> => {
     stopAll();
@@ -102,6 +121,7 @@ export function useSafetyPages<V extends PagedView>(query: PagedQuery<V>, accoun
             reading.current = null;
             setProblem({ task: kind, code: sent.code, words: sent.words });
             setTask(null);
+            if (missed.current) void look();
           }
           return null;
         }
@@ -124,23 +144,9 @@ export function useSafetyPages<V extends PagedView>(query: PagedQuery<V>, accoun
     reading.current = null;
     keep({ asked, rows, next, pages, value, changed: false });
     setTask(null);
+    if (missed.current) void look();
     return rows[had] ?? null;
-  }, [asked, accountId, keep, recheck, refuse, stopAll]);
-
-  const look = useCallback(async () => {
-    // What is being read now will tell. An earlier look may not: it began before the person went away again.
-    if (reading.current) return;
-    looking.current?.abort();
-    const stop = new AbortController();
-    looking.current = stop;
-    const sent = await readSafety(JSON.parse(asked) as SafetyQuery, accountId, stop.signal).catch(() => null);
-    if (sent === null || stop.signal.aborted) return;
-    recheck(sent.ok ? null : sent.code);
-    const now = shown.current;
-    if (!sent.ok) {
-      if (sent.code !== "unknown") refuse(sent);
-    } else if (now && stateOf(sent.value) !== stateOf(now.value)) keep({ ...now, changed: true });
-  }, [asked, accountId, keep, recheck, refuse]);
+  }, [asked, accountId, keep, look, recheck, refuse, stopAll]);
 
   useEffect(() => {
     let left = false;

@@ -23,27 +23,28 @@ type Case = SafetyRead<"case">;
 const MOST_COPIES = 20;
 
 /** One case: what was reported, why, and what was decided so far. It never says who reported it. */
-export function CaseView({ item, accountId, check }: { item: ReportedItem; accountId: string; check: number }) {
+export function CaseView({ item, accountId, check, onLeft }: {
+  item: ReportedItem; accountId: string; check: number; onLeft: Parameters<typeof useDecision>[0]["onLeft"];
+}) {
   const list = useSafetyPages({ view: "case", item }, accountId, check);
   const found = list.value;
   const heading = useRef<HTMLHeadingElement>(null);
   const loaded = found !== null;
-  /** What was saved here last, the case as it was then, and how many decisions it has with that one. */
-  const [saved, setSaved] = useState<{ count: number; words: string; on: Case | null; made: number }>({ count: 0, words: "", on: null, made: 0 });
+  /** What was saved here last, and how many decisions the case has with that one. The words go when another one is sent. */
+  const [saved, setSaved] = useState({ count: 0, words: "", made: 0 });
   const [toTop, setToTop] = useState(0);
-  const newest = useRef(found);
   const waits = useRef(false);
   const { moved, settledPress } = usePressGuard();
   // Each of these brings something else under the finger, also the page that comes back after a check of the account.
   useLayoutEffect(() => { moved(); }, [moved, found, toTop, check]);
-  useEffect(() => { newest.current = found; }, [found]);
 
   // Until the case with the decision in it is here, nothing is said about its state and no other decision is asked for.
-  const old = saved.on === found;
+  const old = found !== null && found.seen.decisions < saved.made;
   const deciding = useDecision({
-    found: old ? null : found, accountId, onClosed: list.refuse,
+    found: old ? null : found, accountId, onLeft, onClosed: list.refuse,
+    onSend: () => setSaved((last) => ({ ...last, words: "" })),
     onSaved: (action, made) => {
-      setSaved(({ count }) => ({ count: count + 1, words: `Saved: ${ACTION_LABELS[action].toLowerCase()}.`, on: newest.current, made }));
+      setSaved(({ count }) => ({ count: count + 1, words: `Saved: ${ACTION_LABELS[action].toLowerCase()}.`, made }));
       readAgain();
     },
   });
@@ -67,7 +68,7 @@ export function CaseView({ item, accountId, check }: { item: ReportedItem; accou
     return (
       <div className="grid justify-items-start gap-md">
         {back}
-        <p role="status" className="text-control font-semibold empty:hidden">{saved.words}</p>
+        <p role="status" className="text-control font-semibold empty:hidden">{deciding.doubted ?? saved.words}</p>
         {list.problem === null ? <p role="status" className="text-control text-ink-soft">Loading…</p>
           : list.problem.code === "unknown" ? <Failed words={list.problem.words} onRetry={() => void list.read("all")} />
             : <Refused words={list.problem.words} />}
@@ -75,6 +76,8 @@ export function CaseView({ item, accountId, check }: { item: ReportedItem; accou
     );
   }
   const reports = list.rows ?? [];
+  // Said at the top, where the reader is sent, and not among the reports.
+  const unread = list.problem?.task === "all";
   return (
     <Moved value={moved}>
       <div className="grid gap-md" onClickCapture={settledPress}>
@@ -82,13 +85,15 @@ export function CaseView({ item, accountId, check }: { item: ReportedItem; accou
           {back}
           <h2 ref={heading} tabIndex={-1} className="mt-xs font-serif text-heading-sm wrap-anywhere focus-ring">{caseTitle(found)}</h2>
           <p className="text-control text-ink-soft">{found.about ? `@${found.about.handle}. ` : ""}{old ? "" : STATE[found.itemState]}</p>
-          <p role="status" className="mt-xs text-control font-semibold empty:hidden">{saved.words}{!old && saved.count > 0 && found.seen.decisions > saved.made ? " Something else was decided after it." : ""}</p>
+          <p role="status" className="mt-xs text-control font-semibold empty:hidden">{saved.words}{!old && saved.words && found.seen.decisions > saved.made ? " Something else was decided after it." : ""}</p>
+          <p role="status" className="mt-xs text-control text-ink-soft empty:hidden">{list.task === "all" ? "Reading the case again…" : ""}</p>
+          {unread ? <div className="mt-sm"><Failed words="We couldn’t read the case again, so this is how it was before. Check the connection, then try again." onRetry={readAgain} /></div> : null}
         </div>
         {(old ? [] : found.suspensions).map((running) => (
           <p key={running.at} className="rounded-card border border-risk-ink bg-risk-wash p-md text-control text-risk-ink">{runningWords(running)} {because(running.rule)}</p>
         ))}
         <Copies copies={found.copies} />
-        <SafetyList title="Reports" empty="There are none." older="Show later reports" list={list} rowKey={(row) => row.reportId}>
+        <SafetyList title="Reports" empty="There are none." older="Show later reports" list={unread ? { ...list, problem: null } : list} rowKey={(row) => row.reportId}>
           {(row) => (
             <>
               <p className="font-medium">{REASONS[row.reason]}</p>
@@ -101,7 +106,7 @@ export function CaseView({ item, accountId, check }: { item: ReportedItem; accou
         {old ? null : (
           <DecideForm
             key={saved.count} found={found} deciding={deciding} shown={{ all: reports.length, open: reports.filter((row) => row.open).length }}
-            changed={list.changed} onAgain={() => { deciding.settle(); readAgain(); }}
+            changed={list.changed} check={check} onAgain={readAgain}
           />
         )}
       </div>

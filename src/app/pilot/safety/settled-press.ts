@@ -28,5 +28,20 @@ export function usePressGuard() {
   return { moved, settledPress };
 }
 
+/**
+ * Whether `change` got another value a moment ago. For a press that can't be taken back, and for every press: the focus comes
+ * back with the page, so the second Enter on "Try again" would press what had it before.
+ */
+export function useJustChanged(change: unknown) {
+  const last = useRef(change);
+  const changedAt = useRef(-Infinity);
+  useLayoutEffect(() => {
+    if (last.current === change) return;
+    last.current = change;
+    changedAt.current = performance.now();
+  }, [change]);
+  return useCallback(() => performance.now() - changedAt.current <= DOUBLE_TAP_MS, []);
+}
+
 /** `moved` of the guard around the page, for the lists on it. */
 export const Moved = createContext<() => void>(() => undefined);

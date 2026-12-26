@@ -1,14 +1,15 @@
 "use client";
 
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
-import { reportedItemSchema } from "@/domains/pilot/safety/port";
+import { reportedItemSchema, type ReportedItem } from "@/domains/pilot/safety/port";
 
 import { SafetyList } from "../safety-list";
 import { when } from "../safety-words";
-import { Moved, usePressGuard } from "../settled-press";
+import styles from "../safety.module.css";
+import { Moved, usePressGuard, useSettledPress } from "../settled-press";
 import { Refused, SignedInOnly } from "../signed-in-only";
 import { useSafetyPages } from "../use-safety-pages";
 import { CaseView } from "./case-view";
@@ -24,16 +25,43 @@ export function Desk() {
   const params = useSearchParams();
   const item = reportedItemSchema.safeParse({ kind: params.get("kind"), id: params.get("id") }).data;
   const state = params.get("state") === "decided" ? "decided" : "open";
+  /** What became of a decision whose case was left before the answer came. It goes with the next step. */
+  const [late, setLate] = useState<{ count: number; about: { accountId: string; item: ReportedItem; words: string; saved: boolean } | null }>({ count: 0, about: null });
+  const where = params.toString();
+  const [shownAt, setShownAt] = useState(where);
+  if (shownAt !== where) {
+    setShownAt(where);
+    setLate({ ...late, about: null });
+  }
+  const settledPress = useSettledPress(late.about);
   return (
     <SignedInOnly why="Sign in to open the desk.">
-      {(accountId, check) => (item
-        ? <CaseView key={`${accountId} ${item.kind} ${item.id}`} item={item} accountId={accountId} check={check} />
-        : <Cases key={accountId} state={state} accountId={accountId} check={check} />)}
+      {(accountId, check) => (
+        <div onClickCapture={settledPress}>
+          {late.about?.accountId === accountId ? <Late {...late.about} /> : null}
+          {item ? (
+            <CaseView
+              key={`${accountId} ${item.kind} ${item.id}`} item={item} accountId={accountId} check={check}
+              onLeft={(on, words, saved) => setLate(({ count }) => ({ count: count + 1, about: { accountId, item: on.item, words, saved } }))}
+            />
+          ) : <Cases key={accountId} state={state} accountId={accountId} check={`${check} ${late.count}`} />}
+        </div>
+      )}
     </SignedInOnly>
   );
 }
 
-function Cases({ state, accountId, check }: { state: keyof typeof VIEWS; accountId: string; check: number }) {
+function Late({ item, words, saved }: { item: ReportedItem; words: string; saved: boolean }) {
+  if (saved) return <p role="status" className="mb-md text-control font-semibold">{words}</p>;
+  return (
+    <div role="alert" className={`${styles.problem} mb-md text-control`}>
+      <p>{words}</p>
+      <Link href={caseUrl(item)} className="inline-flex min-h-11 items-center font-semibold underline focus-ring">Open the case</Link>
+    </div>
+  );
+}
+
+function Cases({ state, accountId, check }: { state: keyof typeof VIEWS; accountId: string; /** Another value when the list may be out of date. */ check: string }) {
   const list = useSafetyPages({ view: "desk", state }, accountId, check);
   const { title, empty, older } = VIEWS[state];
   const { moved, settledPress } = usePressGuard();

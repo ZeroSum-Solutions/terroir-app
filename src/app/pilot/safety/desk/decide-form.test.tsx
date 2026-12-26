@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SAFETY_REFUSALS, type Decision, type ReportedItem } from "@/domains/pilot/safety/port";
@@ -9,13 +9,28 @@ import { alertText, ana, bo, button, member, post, pretendSafety, run, settle, t
 import { Desk } from "./desk";
 
 let address = "";
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(address) }));
+let goTo: (item: ReportedItem | null) => Promise<void>;
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => {
+    const [where, setWhere] = useState(address);
+    goTo = async (item) => {
+      await act(async () => setWhere(item ? `kind=${item.kind}&id=${item.id}` : ""));
+      await settle();
+    };
+    return new URLSearchParams(where);
+  },
+}));
 
 const mod = uuid(3);
 const club = { kind: "club" as const, id: uuid(710) };
 let server: ReturnType<typeof pretendSafety>;
+/** How far this clock is ahead of the real one. */
+let ahead = 0;
 
 beforeEach(async () => {
+  ahead = 0;
+  const real = performance.now.bind(performance);
+  vi.spyOn(performance, "now").mockImplementation(() => real() + ahead);
   server = pretendSafety(mod);
   server.safety.join({ accountId: mod, memberId: member(mod), handle: "mod_test", displayName: "Mod Test" });
   server.safety.moderators.add(mod);
@@ -47,12 +62,21 @@ const save = async () => {
   await act(async () => { document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
   await settle();
 };
-const comeBack = async () => { await act(async () => requestPilotVisibilityCheck()); await settle(); };
+const justBack = async () => { await act(async () => requestPilotVisibilityCheck()); await settle(); };
+const comeBack = async () => { await justBack(); ahead += 500; };
+const press = async (label: string) => { await click(button(label)); await settle(); };
 /** What another moderator decides in the meantime. */
 async function elsewhere(decision: Decision, item: ReportedItem = post) {
   const read = await server.safety.as(mod).read({ view: "case", item });
   if (!read.ok) throw new Error(read.refusal);
   await run(server.safety, mod, { kind: "decide", item, decision, note: "First.", seen: read.value.seen });
+}
+/** Fifty-five more people report the post, which is more than one page. */
+async function manyReports() {
+  for (let n = 10; n < 65; n += 1) {
+    server.safety.join({ accountId: uuid(n), memberId: member(uuid(n)), handle: `h${n}`, displayName: `Person ${n}` });
+    await run(server.safety, uuid(n), { kind: "report", item: post, reason: "threat", note: `Note ${n}` });
+  }
 }
 const rulings = async () => {
   const read = await server.safety.as(mod).read({ view: "case", item: post });
@@ -75,12 +99,12 @@ describe("a decision", () => {
     }]);
     expect(page.textContent).toContain("It is hidden now.");
     expect(page.textContent).toContain("Saved: hide it.");
-    expect(page.textContent).not.toContain("This case changed");
+    expect(page.textContent).not.toContain("This case has changed");
     expect(document.activeElement).toBe(heading());
     // Nothing typed is left for the next decision.
     expect([why().value, document.querySelectorAll("input:checked").length]).toEqual(["", 0]);
     expect([...choices()].map((label) => label.textContent)).toContain("Bring it back");
-    expect(page.textContent).toContain("The person is told what was decided and for which rule. They are not told who decided");
+    expect(page.textContent).toContain("The person is told what was decided and, if there is one, the rule. They are not told who decided");
   });
 
   it("asks for each thing that is missing, one at a time, and sends nothing before", async () => {
@@ -122,7 +146,7 @@ describe("a decision", () => {
     await settle();
     expect(document.activeElement).toBe(heading());
     expect([alertText(), why().value]).toEqual([null, "Fine."]);
-    expect(page.textContent).toContain("This case changed after you opened it.");
+    expect(page.textContent).toContain("This case has changed since you first opened it.");
     expect(page.textContent).toContain("Warned the person");
     // Nothing waits any more, so there is nothing to dismiss.
     expect([...choices()].map((label) => label.textContent)).not.toContain("Take no action");
@@ -212,7 +236,7 @@ describe("a decision", () => {
     if (how === "button") await click(button("Read the case again"));
     await settle();
     expect([chosen(), why().value]).toEqual([0, "Be kind."]);
-    expect(page.textContent).toContain("This case changed after you opened it. Look at it again, then choose what should happen.");
+    expect(page.textContent).toContain("This case has changed since you first opened it. See what is new above, then choose what should happen.");
     await save();
     expect([alertText(), await rulings()]).toEqual(["Choose what should happen first.", ["warn"]]);
   });
@@ -276,9 +300,9 @@ describe("a decision", () => {
     expect(alertText()).toBe(`${SAFETY_REFUSALS.SAFETY_SLOW_DOWN.message} We never got an answer about the one before it, so that one may have been saved. Read the case again to see.`);
     await click(button("Read the case again"));
     await settle();
-    expect([alertText(), chosen()]).toEqual([null, 1]);
+    expect([alertText(), chosen()]).toEqual(["We never got an answer about your last decision. It was not saved when this case was last read.", 1]);
     await save();
-    expect(await rulings()).toEqual(["dismiss"]);
+    expect([alertText(), await rulings()]).toEqual([null, ["dismiss"]]);
   });
 
   it("shows no old refusal when the case comes back after it was taken down", async () => {
@@ -377,10 +401,7 @@ describe("a decision", () => {
   });
 
   it("closes only the reports that were on the page, and says that there are later ones", async () => {
-    for (let n = 10; n < 65; n += 1) {
-      server.safety.join({ accountId: uuid(n), memberId: member(uuid(n)), handle: `h${n}`, displayName: `Person ${n}` });
-      await run(server.safety, uuid(n), { kind: "report", item: post, reason: "threat", note: `Note ${n}` });
-    }
+    await manyReports();
     const page = await open();
     expect(page.textContent).toContain("Every choice closes the open reports above. 6 later reports are not shown yet and will stay open.");
     await choose("Take no action");
@@ -464,7 +485,7 @@ describe("a decision", () => {
     await click(button("Try again"));
     await settle();
     expect(page.textContent).toContain("It is hidden now.");
-    expect(page.textContent).not.toContain("This case changed");
+    expect(page.textContent).not.toContain("This case has changed");
     expect([why().value, labels().includes("Bring it back")]).toEqual(["", true]);
   });
 
@@ -547,6 +568,226 @@ describe("a decision", () => {
     expect(pressed).toHaveBeenCalledOnce();
   });
 
+  const warn = async (note = "Be kind.") => {
+    await choose("Warn the person");
+    await rule("hate");
+    await type(why(), note);
+  };
+
+  it("keeps no word of an earlier decision once another one is sent", async () => {
+    const page = await open();
+    await warn();
+    await save();
+    expect(page.textContent).toContain("Saved: warn the person.");
+    server.next = ["lost"];
+    await choose("Hide it");
+    await rule("hate");
+    await type(why(), "Clear.");
+    await save();
+    expect(alertText()).toContain("we don’t know if this was saved");
+    expect(page.textContent).not.toContain("Saved:");
+    await elsewhere({ action: "warn", rule: "spam" });
+    await press("Read the case again");
+    expect(page.textContent).not.toContain("Something else was decided");
+  });
+
+  it("keeps the refusal and the doubt while the case can’t be read again, and says so at the top", async () => {
+    server.next = ["lost", Response.json({ code: "SAFETY_SLOW_DOWN" }, { status: 429 })];
+    const page = await open();
+    await warn();
+    await save();
+    await save();
+    const refused = alertText();
+    expect(refused).toContain(SAFETY_REFUSALS.SAFETY_SLOW_DOWN.message);
+    const late = Promise.withResolvers<undefined>();
+    server.nextRead = [late.promise.then(() => new Response(null, { status: 502 }) as never)];
+    await press("Read the case again");
+    expect([page.textContent?.includes("Reading the case again…"), page.textContent?.includes(refused!)]).toEqual([true, true]);
+    await act(async () => late.resolve(undefined));
+    await settle();
+    expect(page.textContent).toContain("We couldn’t read the case again, so this is how it was before.");
+    expect(page.textContent).toContain(refused);
+    expect([...page.querySelectorAll("button")].filter((one) => one.textContent === "Try again")).toHaveLength(1);
+    await press("Try again");
+    expect(page.textContent).not.toMatch(/couldn’t read the case|Reading the case again/);
+    expect(alertText()).toBe("We never got an answer about your last decision. It was not saved when this case was last read.");
+  });
+
+  it("drops an old refusal with any read of the case, also of later reports", async () => {
+    await manyReports();
+    await open();
+    await warn();
+    await run(server.safety, bo, { kind: "report", item: post, reason: "spam", note: "Again" });
+    server.next = [Response.json({ code: "SAFETY_CASE_CHANGED" }, { status: 409 })];
+    await save();
+    expect(alertText()).toBe(SAFETY_REFUSALS.SAFETY_CASE_CHANGED.message);
+    await press("Show later reports");
+    expect([alertText(), document.body.textContent?.includes("Read the case again")]).toEqual([null, false]);
+  });
+
+  it("looks again after a read that was on its way when the moderator came back", async () => {
+    const page = await open();
+    const late = Promise.withResolvers<undefined>();
+    await elsewhere({ action: "warn", rule: "spam" });
+    await comeBack();
+    // This read is answered as the case was before the person was turned away.
+    server.nextRead = [late.promise];
+    await press("Read the case again");
+    await comeBack();
+    server.nextRead = [async () => { server.safety.moderators.clear(); return undefined; }];
+    await act(async () => late.resolve(undefined));
+    await settle();
+    expect([alertText(), page.textContent?.includes("First words")]).toEqual([SAFETY_REFUSALS.SAFETY_NOT_MODERATOR.message, false]);
+  });
+
+  it("saves nothing with a key that was pressed for something else", async () => {
+    await open();
+    await warn();
+    // The focus comes back with the page. A second Enter on "Try again" is one on the button that saves.
+    await justBack();
+    await save();
+    expect(server.sent).toEqual([]);
+    const held = (target: Element, repeat: boolean) => {
+      const event = new KeyboardEvent("keydown", { key: "Enter", repeat, bubbles: true, cancelable: true });
+      return target.dispatchEvent(event);
+    };
+    const submit = document.querySelector('button[type="submit"]')!;
+    expect([held(submit, true), held(submit, false)]).toEqual([false, true]);
+    // Enter on a choice would send what was typed for another one.
+    await choose("Suspend the person");
+    expect([...document.querySelectorAll('input[type="radio"]')].map((one) => held(one, false))).toEqual(Array(8).fill(false));
+    await warn();
+    ahead += 500;
+    await save();
+    expect(server.sent).toHaveLength(1);
+  });
+
+  it.each([
+    ["saved", null, "Your decision about “Post by \u2068ana_test\u2069” was saved: warn the person."],
+    ["lost", "saved but lost", "Your decision about “Post by \u2068ana_test\u2069” got no answer, so it may have been saved."],
+    ["refused", Response.json({ code: "SAFETY_CASE_CHANGED" }, { status: 409 }), `Your decision about “Post by \u2068ana_test\u2069” was not saved. ${SAFETY_REFUSALS.SAFETY_CASE_CHANGED.message}`],
+  ] as const)("tells a moderator who has gone on to another case that a decision was %s", async (_what, answer, words) => {
+    for (const next of [club, null]) {
+      server.next = [];
+      const page = await open();
+      await warn(next ? "To a case." : "To the list.");
+      const late = Promise.withResolvers<typeof answer>();
+      server.next = [late.promise];
+      await save();
+      await goTo(next);
+      server.reads = [];
+      await act(async () => late.resolve(answer instanceof Response ? answer.clone() as never : answer));
+      await settle();
+      expect(page.textContent).toContain(words);
+      expect([alertText()?.includes(words) ?? false, page.querySelector('[role="alert"] a')?.getAttribute("href") ?? null])
+        .toEqual(answer === null ? [false, null] : [true, `/pilot/safety/desk?kind=post&id=${post.id}`]);
+      // The list still had the case as it was before.
+      expect(server.reads).toEqual(next ? [] : ["desk"]);
+      await goTo(next ? null : club);
+      expect(page.textContent).not.toContain("Your decision about");
+      await cleanup();
+    }
+  });
+
+  it("tells nobody else about a decision of the person who was here before", async () => {
+    const page = await open();
+    await warn();
+    const late = Promise.withResolvers<null>();
+    server.next = [late.promise];
+    await save();
+    server.safety.join({ accountId: uuid(4), memberId: member(uuid(4)), handle: "cy_test", displayName: "Cy" });
+    server.safety.moderators.add(uuid(4));
+    server.signedIn = uuid(4);
+    await comeBack();
+    server.signedIn = mod;
+    await act(async () => late.resolve(null));
+    server.signedIn = uuid(4);
+    await settle();
+    expect(page.textContent).toContain("ana_test");
+    expect(page.textContent).not.toMatch(/Your decision about|Saved/);
+  });
+
+  it("says that a decision may have been saved when its case can’t be shown", async () => {
+    server.next = ["lost"];
+    const page = await open();
+    await warn();
+    await save();
+    server.nextRead = [Response.json({ code: "SETUP_UNAVAILABLE" }, { status: 503 })];
+    server.safety.moderators.clear();
+    await comeBack();
+    server.nextRead = [];
+    await comeBack();
+    expect(page.textContent).toContain("We never got an answer about your last decision, so it may have been saved.");
+    expect(page.textContent).not.toContain("First words");
+  });
+
+  it("names a choice that is gone, and says nothing that is not so any more", async () => {
+    const page = await open();
+    expect(page.textContent).toContain("Nobody can see it until a moderator brings it back, not even the person who wrote it.");
+    await choose("Hide it");
+    server.safety.find(post)!.deleted = true;
+    await comeBack();
+    await press("Read the case again");
+    expect(page.textContent).toContain("“Hide it” can’t be chosen for this case any more. Choose again.");
+    await choose("Warn the person");
+    expect(page.textContent).not.toContain("can’t be chosen");
+    await type(why(), "Fine.");
+    await choose("Take no action");
+    await save();
+    // Nothing can be left as it is now, so there is no such exception.
+    expect(page.textContent).toContain("The person is told what was decided and, if there is one, the rule. They are not told who decided");
+  });
+
+  it("does not tell a moderator to look and decide again when nothing is left to decide", async () => {
+    await run(server.safety, bo, { kind: "report", item: club, reason: "spam", note: "Again" });
+    server.next = ["saved but lost"];
+    await open(club);
+    await choose("Take no action");
+    await type(why(), "Fine.");
+    await save();
+    server.safety.find(club)!.deleted = true;
+    await press("Read the case again");
+    expect(document.body.textContent).toContain("There is nothing left to decide.");
+    expect(alertText()).toBe("We never got an answer about your last decision. If it was saved, it is under “Decisions so far” now.");
+  });
+
+  it("says that others can’t see a hidden profile, because its person still can", async () => {
+    const profile = { kind: "member_profile" as const, id: member(ana) };
+    await run(server.safety, bo, { kind: "report", item: profile, reason: "hate", note: null });
+    expect((await open(profile)).textContent).toContain("Nobody else can see it until a moderator brings it back.");
+  });
+
+  it("opens nothing with the second half of a double tap when the news about a decision comes in", async () => {
+    await open();
+    await warn();
+    const late = Promise.withResolvers<Response>();
+    server.next = [late.promise];
+    await save();
+    await goTo(null);
+    ahead += 500;
+    await act(async () => late.resolve(Response.json({ code: "SAFETY_SLOW_DOWN" }, { status: 429 })));
+    await settle();
+    const link = document.querySelector("li a")!, pressed = vi.fn((event: Event) => event.preventDefault());
+    link.addEventListener("click", pressed);
+    await tap(link);
+    expect(pressed).not.toHaveBeenCalled();
+    ahead += 500;
+    await tap(link);
+    expect(pressed).toHaveBeenCalledOnce();
+  });
+
+  it("does not ask for two things at once about a case that has changed", async () => {
+    const page = await open();
+    await elsewhere({ action: "warn", rule: "spam" });
+    await comeBack();
+    await press("Read the case again");
+    expect(page.textContent).toContain("This case has changed since you first opened it.");
+    await elsewhere({ action: "warn", rule: "hate" });
+    await comeBack();
+    expect(page.textContent).toContain("Read it again before you decide.");
+    expect(page.textContent).not.toContain("then choose what should happen");
+  });
+
   it("offers nothing against a person for a club, sends no notice, and says that reporters see the outcome", async () => {
     const page = await open(club);
     expect(labels()).toEqual(["Take no action", "Hide it"]);
@@ -564,7 +805,7 @@ describe("a decision", () => {
   it("says no more about a closed profile than the desk knows", async () => {
     server.safety.profiles.get(member(ana))!.closed = true;
     const page = await open();
-    expect(page.textContent).toContain("This profile is closed. If the person has joined again, they are told what was decided and for which rule, unless you take no action.");
+    expect(page.textContent).toContain("This profile is closed. If the person has joined again, they are told what was decided and, if there is one, the rule, unless you take no action.");
     expect(page.textContent).toContain("They can’t join again until it ends. If they already have, they can’t post, write or follow.");
     expect(page.textContent).not.toMatch(/They can still read|has left/);
   });

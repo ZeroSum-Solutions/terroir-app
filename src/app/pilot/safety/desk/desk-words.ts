@@ -2,6 +2,7 @@ import {
   CLOSING_ACTIONS, ITEM_KINDS, REASONS, SHARED_KINDS, type DecisionAction, type ItemKind, type ReportedItem, type SafetyRead,
 } from "@/domains/pilot/safety/port";
 
+import type { Refused } from "../safety-api";
 import { capital, when } from "../safety-words";
 
 /** The desk in plain words. */
@@ -46,22 +47,36 @@ export const ACTION_LABELS: Record<DecisionAction, string> = {
   dismiss: "Take no action", hide: "Hide it", restore: "Bring it back", warn: "Warn the person", suspend: "Suspend the person", lift: "End the suspension",
 };
 const EFFECTS: Record<DecisionAction, string> = {
-  dismiss: "Nothing changes.",
-  hide: "Nobody else can see it until a moderator brings it back.",
+  dismiss: "What others see stays as it is.",
+  hide: "Nobody can see it until a moderator brings it back.",
   restore: "It is no longer hidden.",
   warn: "It changes nothing that others can see.",
   suspend: "They can’t post, write or follow until it ends. They can still read, export their data and leave.",
   lift: "This ends every suspension of this person, from other cases too.",
 };
-type Told = Pick<SafetyRead<"case">, "item" | "about" | "openReports" | "actions">;
-export const effectOf = (action: DecisionAction, { about }: Pick<Told, "about">) => (action === "suspend" && about === null ? "They can’t join again until it ends. If they already have, they can’t post, write or follow." : EFFECTS[action]);
+type Told = Pick<SafetyRead<"case">, "item" | "about">;
+export function effectOf(action: DecisionAction, { item, about }: Told): string {
+  if (action === "suspend" && about === null) return "They can’t join again until it ends. If they already have, they can’t post, write or follow.";
+  // A person can still open their own profile. Anything else is closed to its writer too.
+  if (action === "hide" && item.kind === "member_profile") return "Nobody else can see it until a moderator brings it back.";
+  if (action === "hide" && !isShared(item.kind)) return "Nobody can see it until a moderator brings it back, not even the person who wrote it.";
+  return EFFECTS[action];
+}
 
-/** Who learns of a decision, and which reports it closes. True of every choice, so that it is read once. `shown` and `later` count the open reports on the page and the ones after them. */
-export function tellsWords({ item, about, openReports, actions }: Told, { shown, later }: { shown: number; later: number }): string[] {
+/** Who learns of a decision, and which reports it closes. True of every one of `actions`, so that it is read once. `shown` and `later` count the open reports on the page and the ones after them. */
+export function tellsWords({ item, about }: Told, { actions, shown, later }: { /** What can be chosen now. */ actions: readonly DecisionAction[]; shown: number; later: number }): string[] {
   const told = isShared(item.kind) ? "Nobody gets a notice about it."
-    : `${about === null ? "This profile is closed. If the person has joined again, they are told" : "The person is told"} what was decided and for which rule${openReports > 0 ? ", unless you take no action" : ""}. They are not told who decided or what you write below.`;
+    : `${about === null ? "This profile is closed. If the person has joined again, they are told" : "The person is told"} what was decided and, if there is one, the rule${actions.includes("dismiss") ? ", unless you take no action" : ""}. They are not told who decided or what you write below.`;
   const stay = actions.filter((action) => !(CLOSING_ACTIONS as readonly DecisionAction[]).includes(action)).map((action) => `“${ACTION_LABELS[action]}”`);
   const closes = shown === 0 ? "" : `Every choice closes the open ${shown === 1 ? "report" : "reports"} above${stay.length > 0 ? `, except ${stay.join(" and ")}` : ""}.`;
   const open = later === 0 ? "" : ` ${later} later ${later === 1 ? "report is" : "reports are"} not shown yet and will stay open.`;
   return [`${told} Whoever reported it can see whether a moderator acted, and nothing more.`, `${closes}${open}`.trim()].filter(Boolean);
+}
+
+/** What became of a decision whose case had left the page before the answer came. Null: it was saved. */
+export function leftWords(on: Pick<Row, "item" | "about">, action: DecisionAction, refused: Pick<Refused, "code" | "words"> | null): string {
+  const what = `Your decision about “${caseTitle(on)}”`;
+  if (refused === null) return `${what} was saved: ${ACTION_LABELS[action].toLowerCase()}.`;
+  if (refused.code === "unknown") return `${what} got no answer, so it may have been saved.`;
+  return `${what} was not saved. ${refused.words}`;
 }
