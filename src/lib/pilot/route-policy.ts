@@ -8,6 +8,12 @@ const CANDIDATE_PAGES = new Set([
   "/pilot", "/pilot/receiving", "/pilot/start",
   "/pilot/service", "/pilot/count", "/pilot/collection", "/pilot/discovery",
   "/pilot/today", "/pilot/cellar", "/pilot/tour", "/pilot/setup", "/pilot/setup/venue", "/pilot/team", "/pilot/purchasing", "/pilot/account",
+  // Consumer side: exact pages, with ids in the query. Signed-out people reach these too, so each page decides what it shows.
+  "/pilot/age", "/pilot/bottles", "/pilot/clubs", "/pilot/clubs/club", "/pilot/clubs/event",
+  "/pilot/feed", "/pilot/feed/post", "/pilot/inbox", "/pilot/inbox/chat", "/pilot/label",
+  "/pilot/learn", "/pilot/learn/lesson", "/pilot/market", "/pilot/market/listing",
+  "/pilot/people", "/pilot/people/join", "/pilot/people/me", "/pilot/producers", "/pilot/producers/manage",
+  "/pilot/safety", "/pilot/safety/desk", "/pilot/storage", "/pilot/storage/unit", "/pilot/story", "/pilot/wines",
 ]);
 
 /** Pages served as whole documents only: GET, never HEAD, a router fetch or an action. */
@@ -74,6 +80,24 @@ const CANDIDATE_API_METHODS = new Map<string, ReadonlySet<string>>([
   ["/api/pilot/setup/venue-settings", new Set(["GET", "POST"])],
   ["/api/pilot/team", new Set(["GET", "POST"])],
   ["/api/pilot/team/revoke", new Set(["POST"])],
+  // Consumer side, one route per lane: GET reads and POST takes every command. The proxy checks
+  // the origin of a POST and cannot tell who is signed in, so each handler decides who may read or write.
+  ["/api/pilot/age", new Set(["GET", "POST"])],
+  ["/api/pilot/bottles", new Set(["GET", "POST"])],
+  ["/api/pilot/clubs", new Set(["GET", "POST"])],
+  ["/api/pilot/feed", new Set(["GET", "POST"])],
+  ["/api/pilot/inbox", new Set(["GET", "POST"])],
+  ["/api/pilot/label", new Set(["GET", "POST"])],
+  ["/api/pilot/learn", new Set(["GET", "POST"])],
+  ["/api/pilot/market", new Set(["GET", "POST"])],
+  ["/api/pilot/media", new Set(["GET", "POST"])],
+  ["/api/pilot/people", new Set(["GET", "POST"])],
+  ["/api/pilot/producers", new Set(["GET", "POST"])],
+  ["/api/pilot/reviews", new Set(["GET", "POST"])],
+  ["/api/pilot/safety", new Set(["GET", "POST"])],
+  ["/api/pilot/storage", new Set(["GET", "POST"])],
+  ["/api/pilot/story", new Set(["GET", "POST"])],
+  ["/api/pilot/wines", new Set(["GET", "POST"])],
 ]);
 
 const REQUIRED_ASSETS = new Set([

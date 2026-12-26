@@ -1,17 +1,18 @@
 // Local types from the bootstrapped candidate schema (`pnpm db:types`).
 //
 // The committed src/types/database.ts body comes from the repo-pinned
-// postgres-meta v0.96.6 (docs/contracts/next-ten-type-generation.md). The
-// installed Supabase CLI ships a newer generator whose output differs in shape
-// (quoted keys, NonNullable<Json> columns) and breaks tsc, so this runs the
-// pinned image directly, by image id, with no pull, on the candidate's own
-// loopback network. The header comes from scripts/generate-supabase-types.mjs.
+// postgres-meta v0.96.6. The installed Supabase CLI ships a newer generator
+// whose output differs in shape (quoted keys, NonNullable<Json> columns) and
+// breaks tsc, so this runs the pinned image directly, by image id, with no
+// pull, on the candidate's own loopback network. The header comes from
+// scripts/generate-supabase-types.mjs.
 //
 //   pnpm db:types           write src/types/database.ts (atomically)
 //   pnpm db:types --check   compare with the committed file; exit 1 on a difference, write nothing
 //
-// The pinned image id is the linux/arm64 build (this laptop). On another
-// architecture the id check refuses; update the pin deliberately, not silently.
+// The pinned id is the digest of the image's index, which lists one linux/arm64
+// and one linux/amd64 image. So one pin fixes both processors, and Docker runs
+// the one that fits. Update the pin deliberately, not silently.
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -49,7 +50,8 @@ export function assertPinnedImage() {
     // fall through to the refusal below
   }
   if (id !== PGMETA_IMAGE_ID) {
-    throw new Error(`REFUSING: the pinned generator image is not cached. Pull it once with \`docker pull ${PGMETA_IMAGE}\` and check its id is ${PGMETA_IMAGE_ID}.`);
+    const pull = `docker pull ${PGMETA_IMAGE.split(":")[0]}@${PGMETA_IMAGE_ID}`;
+    throw new Error(`REFUSING: the pinned generator image is not cached (or Docker did not answer). Pull it once with \`${pull}\`. ghcr.io/supabase/postgres-meta serves the same digest. Docker must keep images in its containerd store, or the id differs.`);
   }
 }
 
