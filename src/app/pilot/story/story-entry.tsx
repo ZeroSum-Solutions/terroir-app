@@ -17,7 +17,7 @@ export function StoryEntryView({ entry, accountId }: { entry: StoryEntry; accoun
     <>
       <p className={styles.facts}>
         {entry.isNew ? <span className={styles.new}>New</span> : null}
-        <span className={styles.date}>{entry.date === null ? entryDate(entry) : <time dateTime={entry.date}>{entryDate(entry)}</time>}</span>
+        <span className={styles.date}>{entry.date === null ? entryDate(entry) : <time dir="auto" dateTime={entry.date}>{entryDate(entry)}</time>}</span>
         <span>{KINDS[entry.kind]}{vintages && `, ${vintages}`}</span>
       </p>
       <Source line={sourceLine(entry.source)} />

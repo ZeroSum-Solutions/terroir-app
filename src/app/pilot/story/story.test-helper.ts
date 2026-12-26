@@ -3,7 +3,7 @@ import { vi } from "vitest";
 
 import { FakeStory, type FakeItem } from "@/domains/pilot/story/fake";
 import { STORY_REFUSALS, type StoryAnswer, type StoryQuery } from "@/domains/pilot/story/port";
-import { mount } from "@/test/render";
+import { click, mount } from "@/test/render";
 
 import { WinePanel } from "./wine-panel";
 
@@ -53,6 +53,13 @@ export function pretendStory(signedIn: string | null = ana) {
   return server;
 }
 
+/** Something that stays on its way until `go` is called: `next = [late.held]`. */
+export function heldBack() {
+  let go = () => {};
+  const held = new Promise<void>((done) => { go = done; });
+  return { held, go: async () => { await act(async () => { go(); }); await settle(); } };
+}
+
 /** Lets every read that is on its way arrive. */
 export async function settle() {
   for (let i = 0; i < 4; i += 1) await act(async () => { await new Promise((done) => setTimeout(done)); });
@@ -70,3 +77,12 @@ export async function openPanel(accountId: string | null = ana, editionId: strin
   await settle();
   return { page, choose: (next: string | null) => act(async () => { choose(next); }) };
 }
+
+export const button = (words: string) => [...document.querySelectorAll("button")].find((one) => one.textContent === words);
+export const press = async (words: string) => { await click(button(words)!); await settle(); };
+/** Another field on the page, where the reader has gone on. */
+export const otherField = () => document.querySelector("textarea") ?? document.body.appendChild(document.createElement("textarea"));
+/** A browser takes the focus from a button that is disabled. This DOM leaves it there, and its `blur` does nothing then. */
+export const loseFocus = () => { otherField().focus(); otherField().blur(); };
+/** Safari gives the focus of a press on a button to the block around it that can have it, as the page's layout has one. */
+export const focusAround = () => { const around = document.querySelector<HTMLElement>("body > div")!; around.tabIndex = -1; around.focus(); };

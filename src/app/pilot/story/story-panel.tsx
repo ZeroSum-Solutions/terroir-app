@@ -3,7 +3,9 @@
 import { useEffect, useId, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
+import type { StoryEntry } from "@/domains/pilot/story/port";
 
+import { focusIsFree } from "../safety/free-focus";
 import type { WinePanelProps } from "../shell/wine-panels";
 import { StoryEntryView } from "./story-entry";
 import styles from "./story.module.css";
@@ -18,20 +20,21 @@ export function StoryPanel({ wineId, editionId, accountId }: WinePanelProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLOListElement>(null);
   const button = useRef<HTMLButtonElement>(null);
-  const [target, setTarget] = useState<string | null>(null);
+  const retry = useRef<HTMLButtonElement>(null);
+  /** The last answer about older entries, with the first one it brought. */
+  const [answered, setAnswered] = useState<{ first: StoryEntry | null } | null>(null);
   const { rows, more, task, problem, read } = useStory({ wineId, editionId, accountId });
 
-  // The button that was pressed moves down or goes, so the reader goes on at the first entry it brought.
+  // The button that was pressed moves down or goes, so the reader goes on at the first entry it brought, or can try again.
   useEffect(() => {
-    if (target === null) return;
-    const active = document.activeElement;
-    if (active === null || active === document.body || active === button.current) list.current?.querySelector<HTMLElement>(`[data-entry="${CSS.escape(target)}"]`)?.focus({ preventScroll: true });
-    queueMicrotask(() => setTarget(null));
-  }, [target]);
+    if (answered === null || !focusIsFree(button.current, heading.current)) return;
+    const first = answered.first && list.current?.querySelector<HTMLElement>(`[data-entry="${CSS.escape(entryKey(answered.first))}"]`);
+    (first ?? retry.current ?? button.current)?.focus({ preventScroll: true });
+  }, [answered]);
 
   async function readOlder() {
-    const first = await read("older");
-    if (first) setTarget(entryKey(first));
+    const answer = await read("older");
+    if (answer) setAnswered(answer);
   }
 
   if (problem && SAID_BY_THE_PAGE.has(problem.why.code)) return null;
@@ -50,6 +53,7 @@ export function StoryPanel({ wineId, editionId, accountId }: WinePanelProps) {
         <div className={styles.problem}>
           <p role="alert">{problem.why.words}</p>
           <PressButton
+            ref={retry}
             onClick={() => {
               // Once the entries are gone, the older ones can only follow from the top again.
               if (problem.task === "older" && rows !== null) return void readOlder();

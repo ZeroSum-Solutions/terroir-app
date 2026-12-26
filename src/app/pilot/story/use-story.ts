@@ -22,8 +22,8 @@ export function useStory({ wineId, editionId, accountId }: { wineId: string; edi
   const reading = useRef<AbortController | null>(null);
   const rechecked = useRef(false);
 
-  /** Answers with the first of the older entries, or null. */
-  const read = useCallback(async (kind: Task): Promise<StoryEntry | null> => {
+  /** Answers with the first of the older entries that it brought, or null when a newer read or leaving stopped it. */
+  const read = useCallback(async (kind: Task): Promise<{ first: StoryEntry | null } | null> => {
     reading.current?.abort();
     const stop = new AbortController();
     reading.current = stop;
@@ -31,7 +31,6 @@ export function useStory({ wineId, editionId, accountId }: { wineId: string; edi
     setTask(kind);
     setRefused(null);
     const got = await readStory({ view: "story", wineId, editionId: editionId ?? undefined, after: before?.next ?? undefined }, accountId, stop.signal).catch(() => null);
-    // Stopped by a newer read, or because the panel left the page.
     if (got === null || stop.signal.aborted) return null;
     setTask(null);
     if (!got.ok) {
@@ -42,7 +41,7 @@ export function useStory({ wineId, editionId, accountId }: { wineId: string; edi
         recheckAccount();
       }
       if (got.code !== "unknown") { shown.current = null; setHeld(null); }
-      return null;
+      return { first: null };
     }
     rechecked.current = false;
     // An entry whose own date was changed meanwhile can come a second time.
@@ -52,7 +51,7 @@ export function useStory({ wineId, editionId, accountId }: { wineId: string; edi
     const next = { about, rows: [...(before?.rows ?? []), ...older], next: got.value.next, watch: before ? before.watch : got.value.watch };
     shown.current = next;
     setHeld(next);
-    return before ? older[0] ?? null : null;
+    return { first: before && (older[0] ?? null) };
   }, [about, wineId, editionId, accountId]);
 
   useEffect(() => {

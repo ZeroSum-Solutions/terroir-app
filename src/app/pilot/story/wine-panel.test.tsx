@@ -1,16 +1,14 @@
-import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { STORY_PAGE } from "@/domains/pilot/story/port";
-import { cleanup, click, mount } from "@/test/render";
+import { cleanup, mount } from "@/test/render";
 
-import { ana, barolo, bo, member, openPanel as open, pretendStory, settle, uuid, y2015, y2016 } from "./story.test-helper";
+import { ana, barolo, bo, button, focusAround, heldBack, loseFocus, member, openPanel as open, otherField, press, pretendStory, uuid, y2015, y2016 } from "./story.test-helper";
 import { WinePanel } from "./wine-panel";
 
-afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); otherField().remove(); });
 
 const entries = () => [...document.querySelectorAll("li")];
-const button = (words: string) => [...document.querySelectorAll("button")].find((one) => one.textContent === words);
 const reports = () => document.querySelectorAll('button[aria-label^="Report"]');
 
 describe("the story on a wine page", () => {
@@ -59,10 +57,13 @@ describe("the story on a wine page", () => {
     expect([entries().length, reports().length]).toEqual([6, 0]);
   });
 
-  it("says when a review comes from the wine's own producer", async () => {
-    pretendStory().review({ shows: { kind: "wine_review", halfStars: 10, text: null, editedAt: null, byProducer: true } });
+  it("says when a review comes from the wine's own producer or was edited, and shows a post's photo", async () => {
+    const server = pretendStory();
+    server.review({ shows: { kind: "wine_review", halfStars: 10, text: null, editedAt: "2026-12-26T12:00:00.000000Z", byProducer: true } });
+    server.post(bo, { shows: { kind: "post", text: null, photo: { mediaId: uuid(70), description: "Full crates", width: 800, height: 600 } } });
     await open();
-    expect(entries()[0].textContent).toContain("by someone from this producer");
+    expect(entries()[1].textContent).toContain("by someone from this producer, edited");
+    expect(entries()[0].querySelector("img")!.alt).toBe("Full crates");
   });
 
   it("shows words as text, and says when they go on", async () => {
@@ -75,13 +76,14 @@ describe("the story on a wine page", () => {
 
   it("reads older entries on request and goes on at the first of them", async () => {
     const server = pretendStory();
-    for (let n = 0; n < STORY_PAGE + 2; n += 1) server.post();
+    const posts = Array.from({ length: STORY_PAGE + 2 }, () => server.post());
     await open();
     expect(entries()).toHaveLength(STORY_PAGE);
+    // It comes again further down, and still stands there once.
+    posts.at(-1)!.date = "1990";
     button("Show older entries")!.focus();
-    await click(button("Show older entries")!);
-    await settle();
-    expect(new Set(entries().map((entry) => entry.dataset.entry)).size).toBe(STORY_PAGE + 2);
+    await press("Show older entries");
+    expect(entries()).toHaveLength(STORY_PAGE + 2);
     expect(document.activeElement).toBe(entries()[STORY_PAGE]);
     expect(button("Show older entries")).toBeUndefined();
   });
@@ -90,14 +92,31 @@ describe("the story on a wine page", () => {
     const server = pretendStory();
     for (let n = 0; n < STORY_PAGE + 1; n += 1) server.post();
     await open();
-    server.next = ["lost"];
-    await click(button("Show older entries")!);
-    await settle();
+    server.next = ["lost", "lost"];
+    button("Show older entries")!.focus();
+    await press("Show older entries");
     expect(entries()).toHaveLength(STORY_PAGE);
     expect(document.querySelector('[role="alert"]')!.textContent).toContain("couldn’t load");
-    await click(button("Try again")!);
-    await settle();
-    expect(entries()).toHaveLength(STORY_PAGE + 1);
+    expect(document.activeElement).toBe(button("Try again"));
+    await press("Try again");
+    expect(document.activeElement).toBe(button("Try again"));
+    await press("Try again");
+    expect([entries().length, document.activeElement]).toEqual([STORY_PAGE + 1, entries()[STORY_PAGE]]);
+  });
+
+  it("goes on at the older entries unless the reader is somewhere else by then", async () => {
+    const server = pretendStory();
+    for (let n = 0; n < 3 * STORY_PAGE + 1; n += 1) server.post();
+    await open();
+    for (const [n, go] of [loseFocus, () => otherField().focus(), focusAround].entries()) {
+      const late = heldBack();
+      server.next = [late.held];
+      button("Show older entries")!.focus();
+      await press("Show older entries");
+      go();
+      await late.go();
+      expect(document.activeElement).toBe(n === 1 ? otherField() : entries()[(n + 1) * STORY_PAGE]);
+    }
   });
 
   it("shows nothing of one vintage under another, and says when that has nothing", async () => {
@@ -105,12 +124,11 @@ describe("the story on a wine page", () => {
     server.review();
     const { choose } = await open(ana, y2015);
     expect(entries()).toHaveLength(1);
-    let go = () => {};
-    server.next = [new Promise<void>((done) => { go = done; })];
+    const late = heldBack();
+    server.next = [late.held];
     await choose(y2016);
     expect([entries().length, document.querySelector("section")!.textContent]).toEqual([0, expect.stringContaining("Loading the story…")]);
-    await act(async () => { go(); });
-    await settle();
+    await late.go();
     expect(document.body.textContent).toContain("There is nothing to read about this vintage yet.");
     expect(server.reads.map((read) => read.editionId)).toEqual([y2015, y2016]);
   });
@@ -134,11 +152,9 @@ describe("the story on a wine page", () => {
     window.addEventListener("terroir:session-changed", rechecks);
     await open();
     server.signedIn = bo;
-    await click(button("Show older entries")!);
-    await settle();
+    await press("Show older entries");
     expect(entries()).toHaveLength(0);
-    await click(button("Try again")!);
-    await settle();
+    await press("Try again");
     expect([entries().length, rechecks.mock.calls.length]).toEqual([0, 1]);
     window.removeEventListener("terroir:session-changed", rechecks);
   });
@@ -155,18 +171,17 @@ describe("the story on a wine page", () => {
   it("says that it is loading, and offers another try after a fault", async () => {
     const server = pretendStory();
     server.post();
-    let go = () => {};
-    server.next = [new Promise<void>((done) => { go = done; })];
+    const late = heldBack();
+    server.next = [late.held];
     await mount(<WinePanel wineId={barolo} editionId={null} accountId={ana} />);
     expect(document.querySelector('[role="status"]')!.textContent).toBe("Loading the story…");
-    await act(async () => { go(); });
-    await settle();
+    await late.go();
     expect(entries()).toHaveLength(1);
     await cleanup();
     server.next = [new Response("<html>", { status: 502 })];
     await open();
-    await click(button("Try again")!);
-    await settle();
-    expect(entries()).toHaveLength(1);
+    button("Try again")!.focus();
+    await press("Try again");
+    expect([entries().length, document.activeElement]).toEqual([1, document.querySelector("h2")]);
   });
 });
