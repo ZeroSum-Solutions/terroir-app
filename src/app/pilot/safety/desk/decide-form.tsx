@@ -62,10 +62,16 @@ export function DecideForm({ found, accountId, reading, onAgain, onDecided }: {
           <legend className={styles.label}>What should happen?</legend>
           {problemOf("action", "Choose what should happen first.")}
           {found.actions.map((key, index) => (
-            <label key={key} className={`${styles.reason} py-xs`}>
-              <input type="radio" name={`${id}-action`} data-field={index === 0 ? "action" : undefined} checked={action === key} onChange={() => { setChosen(key); setMissing(null); }} />
-              <span><span className="block font-medium">{ACTION_LABELS[key]}</span><span className="block text-ink-soft">{effectWords(key, found)}</span></span>
-            </label>
+            <div key={key} className="border-b border-rule pb-sm">
+              <label className="flex min-h-11 items-center gap-sm font-medium">
+                <input
+                  type="radio" name={`${id}-action`} data-field={index === 0 ? "action" : undefined} checked={action === key} className="size-5"
+                  aria-describedby={`${id}-${key}-effect`} onChange={() => { setChosen(key); setMissing(null); }}
+                />
+                {ACTION_LABELS[key]}
+              </label>
+              <p id={`${id}-${key}-effect`} className="text-ink-soft">{effectWords(key, found)}</p>
+            </div>
           ))}
         </fieldset>
         {needsRule ? (
