@@ -847,8 +847,10 @@ describe("a missing answer", () => {
     const press = button(page, "Agree to the terms");
     act(() => press.focus());
     await send(page, "Read the new terms");
-    // A browser takes the focus from a button that is switched off.
-    act(() => press.blur());
+    // A browser takes the focus from a button that is switched off, and happy-dom doesn't.
+    const elsewhereOnPage = document.body.appendChild(document.createElement("button"));
+    act(() => { elsewhereOnPage.focus(); elsewhereOnPage.remove(); });
+    expect(document.activeElement).toBe(document.body);
     await slow.release();
     expect(document.activeElement).toBe(press);
   });
