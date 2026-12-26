@@ -14,6 +14,9 @@ vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, u
 installPeopleServer();
 afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+/** What the route's shared reader answers when the sign-in has ended. */
+const signInAgain = () => Response.json({ message: "Sign in again to continue." }, { status: 401 });
+
 describe("finding someone", () => {
   it("finds a whole handle, and by its start only profiles that are open to members", async () => {
     const { page } = await open(async () => {
@@ -209,18 +212,18 @@ describe("whose page it is", () => {
     expect(visible(page)).toContain("Join with this account to find people and follow them.");
   });
 
-  it.each(["SETUP_AUTH_REQUIRED", "another account"] as const)("asks once who is here when a list is refused for that, and then says so: %s", async (why) => {
+  it.each(["SETUP_AUTH_REQUIRED", "words and no code", "another account"] as const)("asks once who is here when a list is refused for that, and then says so: %s", async (why) => {
     let lists = 0;
     const refuses = async (reply: () => Promise<Response>) => {
       const answer = await reply(), body = await answer.clone().json();
       if (!("people" in body)) return answer;
       lists += 1;
-      return why === "another account" ? Response.json({ ...body, accountId: "00000000-0000-4000-8000-000000000099" }) : refusal(why);
+      return why === "another account" ? Response.json({ ...body, accountId: "00000000-0000-4000-8000-000000000099" }) : why === "words and no code" ? signInAgain() : refusal(why);
     };
     server.onRead = refuses;
     const { page } = await open(everyList);
     await act(async () => {});
-    expect([lists, said(page)[0], names(page, "Requests")]).toEqual([2, expect.stringContaining(PEOPLE_REFUSALS.SETUP_AUTH_REQUIRED.message), []]);
+    expect([lists, said(page)[0], names(page, "Requests")]).toEqual([2, `${PEOPLE_REFUSALS.SETUP_AUTH_REQUIRED.message}Sign in`, []]);
     server.onRead = passOn;
     await press(page, "Try again");
     expect(names(page, "Requests")).toEqual(["Cy Example"]);
@@ -252,7 +255,7 @@ describe("whose page it is", () => {
 
   it("reads who is here again when the sign-in ended before a list was read", async () => {
     let reads = 0;
-    server.onRead = async (reply) => { reads += 1; if (reads === 2) server.account = null; return reads === 2 ? refusal("SETUP_AUTH_REQUIRED") : reply(); };
+    server.onRead = async (reply) => { reads += 1; if (reads === 2) server.account = null; return reads === 2 ? signInAgain() : reply(); };
     const { page } = await open();
     await act(async () => {});
     expect(visible(page)).toContain("You're signed out");

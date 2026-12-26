@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import {
-  accountCreatedSchema, followListSchema, foundPeopleSchema, memberAnswerSchema, myMembershipSchema, type FollowList, type MemberAnswer, type PeopleCommand,
+  accountCreatedSchema, followListSchema, foundPeopleSchema, memberAnswerSchema, myMembershipSchema, PEOPLE_REFUSALS, type FollowList, type MemberAnswer, type PeopleCommand,
 } from "@/domains/pilot/people/port";
 import { gateRefusalSchema, NOT_ALLOWED } from "@/lib/pilot/account-contract";
 import { sendSetup, type Sent } from "../setup/setup-api";
@@ -23,7 +23,9 @@ export const signInTo = (page: string) => `/login?next=${encodeURIComponent(page
 /** Never throws. */
 async function read<T>(query: Record<string, string>, schema: z.ZodType<T>, signal?: AbortSignal): Promise<Sent<T>> {
   const sent = await sendSetup(`${API}?${new URLSearchParams(query)}`, schema, { signal });
-  return !sent.ok && sent.code.startsWith("HTTP_") ? { ...sent, message: READ_FAILED } : sent;
+  if (sent.ok || !sent.code.startsWith("HTTP_")) return sent;
+  // The route's shared reader asks for a sign-in with a status and words, and no code.
+  return sent.status === 401 ? { ...sent, code: "SETUP_AUTH_REQUIRED", message: PEOPLE_REFUSALS.SETUP_AUTH_REQUIRED.message } : { ...sent, message: READ_FAILED };
 }
 /** Who is asking and where they stand. */
 export const readMe = (signal?: AbortSignal) => read({ view: "me" }, myMembershipSchema, signal);
