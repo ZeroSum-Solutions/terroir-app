@@ -45,13 +45,13 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   lock each report gets the item's next number, from 1.
  * Decisions. Append-only: no update or delete, for any role. `seen.decisions` must equal the number made on this item so
  *   far. For every action `seen.reports` can't be more than were made, or a report that lands just then would be closed
- *   unseen. For a suspend or a lift `seen.suspensions` must match too. A case that changed is `SAFETY_CASE_CHANGED`,
- *   asked before whether the action is available. An action in `CLOSING_ACTIONS` closes the open reports numbered 1 to
- *   `seen.reports`; a later one stays open. The latest hide or restore says whether an item is hidden. A person is
- *   suspended while any suspend made after their latest lift, in any case, still runs, so one lift ends them all.
- *   `standing` shows the one that ends last, a case shows every one that runs. A suspension ends by itself when `until`
- *   passes. Warn, suspend and lift act on the item's writer. A kind in `SHARED_KINDS` never offers them and sends no
- *   notice: who changed it last may not have written what was reported.
+ *   unseen. For a suspend or a lift `seen.suspensions` must match too. Whichever of these three fails, the answer is
+ *   `SAFETY_CASE_CHANGED`, given before any about whether the action is available. An action in `CLOSING_ACTIONS` closes
+ *   the open reports numbered 1 to `seen.reports`; a later one stays open. The latest hide or restore says whether an
+ *   item is hidden. A person is suspended while any suspend made after their latest lift, in any case, still runs, so one
+ *   lift ends them all. `standing` shows the one that ends last, a case shows every one that runs. A suspension ends by
+ *   itself when `until` passes. Warn, suspend and lift act on the item's writer. A kind in `SHARED_KINDS` never offers
+ *   them and sends no notice: who changed it last may not have written what was reported.
  * Moderators. `moderator_grants` is written by a local script, never by a function the app can call. The desk, a case and
  *   a decision all need a joined moderator with a current age answer (`reviewRefusal`).
  * Allowances. `write_allowances` holds a limit per action. Each use is its own row (person, action, time), so undoing a
