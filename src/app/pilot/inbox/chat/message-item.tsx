@@ -2,7 +2,7 @@
 
 import { Ellipsis } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useId, useRef, useState } from "react";
+import { memo, useEffect, useId, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { Message } from "@/domains/pilot/inbox/port";
@@ -21,8 +21,8 @@ export type MessageItemProps = {
   onDeleted: (messageId: string) => void;
 };
 
-/** One message, with what can be done about it behind a button of its own. */
-export function MessageItem({ message, time, accountId, name, isSeen, onDeleted }: MessageItemProps) {
+/** One message, with what can be done about it behind a button of its own. A letter that is typed below them doesn't draw them all again. */
+export const MessageItem = memo(function MessageItem({ message, time, accountId, name, isSeen, onDeleted }: MessageItemProps) {
   const [open, setOpen] = useState(false);
   const more = useRef<HTMLButtonElement>(null);
   const about = useRef<HTMLDivElement>(null);
@@ -59,7 +59,7 @@ export function MessageItem({ message, time, accountId, name, isSeen, onDeleted 
       ) : null}
     </div>
   );
-}
+});
 
 function Delete({ messageId, hasPhotos, accountId, onDeleted, onClose }: { messageId: string; hasPhotos: boolean; accountId: string; onDeleted: (messageId: string) => void; onClose: () => void }) {
   const { send, busy, problem } = useInboxCommand(accountId);

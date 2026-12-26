@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import { chatIdSchema, type Chat } from "@/domains/pilot/inbox/port";
@@ -139,6 +139,7 @@ function Open({ chatId, accountId, check, isLed, onMade }: OpenProps) {
   const { shown, entries } = outbox;
   const settledPress = useSettledPress(`${held?.chat.state} ${held?.messages.at(-1)?.messageId} ${gone} ${problem?.words} ${entries.map(({ operationKey, refused }) => `${operationKey} ${refused?.code}`)}`);
   const onEnd = useSeen(gone ? null : held, accountId);
+  const onDeleted = useCallback((messageId: string) => { removed(messageId); void again(); }, [removed, again]);
   const readFor = (to: "field" | "newest") => void goOnAfter(again(), to);
   useEffect(() => shown(held?.messages.map(({ messageId }) => messageId) ?? []), [shown, held, entries]);
   const isRead = held !== null;
@@ -185,7 +186,7 @@ function Open({ chatId, accountId, check, isLed, onMade }: OpenProps) {
       {mode ? <button type="button" className="shell-skip focus-ring" onClick={() => page.current?.querySelector("textarea")?.focus()}>Go to the place to write</button> : null}
       <AboutChat chat={chat} accountId={accountId} gone={gone} unsent={unsent} isTakenBack={showsNone} rest={outbox.rest} onLeft={() => answeredSo(LIST)} onBlocked={() => leaveTo(LIST)} />
       <MessageList held={held} accountId={accountId} name={name} gone={gone} isReadingOlder={task === "older"} older={older} olderProblem={problem?.task === "older" ? problem.words : null}
-        onDeleted={(messageId) => { removed(messageId); void again(); }} onEnd={onEnd} onTheirWay={entries.length}
+        onDeleted={onDeleted} onEnd={onEnd} onTheirWay={entries.length}
         foot={foot} dock={mode ? <Composer mode={mode} name={name} accountId={accountId} to={{ kind: "chat", chatId }} draft={outbox.draft} write={outbox.write} post={outbox.post} /> : null}>
         <OutgoingList {...outgoing} canSend={canWrite || (chat.state === "request" && !gone)} canWrite={canWrite} takesPhotos={mode === "at_once"} canCarry={canCarry} />
       </MessageList>
