@@ -71,6 +71,10 @@ describe("headers a client receives from a production build", () => {
     expect(response.headers.get("content-security-policy")).toBe(NON_PAGE_CSP);
   });
 
+  it("ignores the lane fakes switch, although this server was built and started with it on", async () => {
+    expect(await (await get("/api/pilot/wines")).json()).toEqual({ fakes: false, asked: "on" });
+  });
+
   it("covers a CSV export", async () => {
     const response = await get("/api/pilot/receiving/export", { Cookie: SESSION_COOKIE });
     expect([response.status, response.headers.get("content-type")]).toEqual([200, "text/csv; charset=utf-8"]);

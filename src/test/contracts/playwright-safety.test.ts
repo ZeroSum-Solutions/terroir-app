@@ -38,9 +38,9 @@ describe("Playwright safety contract", () => {
     }
   });
 
-  test("workers refuse ambient legacy database, provider and proxy variables", async () => {
+  test("workers refuse ambient legacy database, provider, proxy and lane fakes variables", async () => {
     vi.stubEnv("AUTH_E2E_ENABLED", "0");
-    for (const [key, value] of [["NEXT_PUBLIC_SUPABASE_URL", "http://127.0.0.1:57321"], ["OPENROUTER_API_KEY", "synthetic"], ["SENTRY_DSN", "synthetic"], ["HTTP_PROXY", "http://foreign.invalid"]]) {
+    for (const [key, value] of [["NEXT_PUBLIC_SUPABASE_URL", "http://127.0.0.1:57321"], ["OPENROUTER_API_KEY", "synthetic"], ["SENTRY_DSN", "synthetic"], ["HTTP_PROXY", "http://foreign.invalid"], ["TERROIR_PILOT_FAKES", "on"]]) {
       vi.resetModules();
       vi.stubEnv(key, value);
       await expect(import("../../../playwright.config")).rejects.toThrow(/candidate/i);

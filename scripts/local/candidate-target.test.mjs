@@ -195,6 +195,38 @@ test("assertCleanProcessEnvironment accepts CI only as presence value 1", () => 
   assert.equal(run("true"), 1);
 });
 
+test("the lane fakes switch passes only as \"on\", only to the development server, and never in CI", () => {
+  const base = { HOME: process.env.HOME, PATH: process.env.PATH };
+  const guard = (env, options = "") => spawnSync(process.execPath, ["-e",
+    `import("./scripts/local/candidate-target.mjs").then((m) => m.assertCleanProcessEnvironment(${options}))`],
+    { cwd: REPO_ROOT, env: { ...base, ...env }, encoding: "utf8", timeout: 10_000 }).status;
+  assert.equal(guard({ TERROIR_PILOT_FAKES: "on" }, "{ pilotFakes: true }"), 0);
+  assert.equal(guard({ TERROIR_PILOT_FAKES: "on" }), 1);
+  assert.equal(guard({ TERROIR_PILOT_FAKES: "on", CI: "1" }, "{ pilotFakes: true }"), 1);
+  for (const value of ["1", "true", "ON", "on "]) assert.equal(guard({ TERROIR_PILOT_FAKES: value }, "{ pilotFakes: true }"), 1, value);
+
+  // A stand-in node says what the development server would get, and starts nothing.
+  const bin = mkdtempSync(join(tmpdir(), "candidate-env-fakes-"));
+  try {
+    writeFileSync(join(bin, "node"), `#!/bin/bash\ncase "$1" in *candidate-target.mjs) exec "${process.execPath}" "$@";; esac\necho "$1 fakes=\${TERROIR_PILOT_FAKES:-}"\n`, { mode: 0o755 });
+    const wrapped = (env, command = ["node", "scripts/local/dev-local.mjs"]) => {
+      const run = spawnSync("bash", ["scripts/local/candidate-env.sh", ...command],
+        { cwd: REPO_ROOT, env: { HOME: base.HOME, PATH: `${bin}:/usr/bin:/bin`, ...env }, encoding: "utf8", timeout: 10_000 });
+      return [run.status, run.stdout.trim() || /REFUSING: TERROIR_PILOT_FAKES/.exec(run.stderr)?.[0]];
+    };
+    const refused = [1, "REFUSING: TERROIR_PILOT_FAKES"];
+    assert.deepEqual(wrapped({ TERROIR_PILOT_FAKES: "on" }), [0, "scripts/local/dev-local.mjs fakes=on"]);
+    assert.deepEqual(wrapped({ TERROIR_PILOT_FAKES: "on", CI: "" }), [0, "scripts/local/dev-local.mjs fakes=on"]);
+    assert.deepEqual(wrapped({ TERROIR_PILOT_FAKES: "1" }), [0, "scripts/local/dev-local.mjs fakes="]);
+    for (const CI of ["true", "1", "false", "0"]) assert.deepEqual(wrapped({ TERROIR_PILOT_FAKES: "on", CI }), refused, `CI=${CI}`);
+    for (const command of [["pnpm", "dev"], ["node", "other.mjs"], ["node", "scripts/local/dev-local.mjs", "--port", "4000"]]) {
+      assert.deepEqual(wrapped({ TERROIR_PILOT_FAKES: "on" }, command), refused, command.join(" "));
+    }
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
+});
+
 // A mise shim node must lose to the real node, but an earlier PATH entry (a test's
 // stand-in pnpm) must keep its place, and a pnpm installed apart from node must
 // still be found. In the first case the real node directory also holds a pnpm, so
