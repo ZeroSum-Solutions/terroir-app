@@ -58,6 +58,13 @@ export function pretendReviews(signedIn: string | null = ana) {
 }
 export type Server = ReturnType<typeof pretendReviews>;
 
+/** Keeps the answer to the next command back until the test lets it go. */
+export function hold(server: Server) {
+  let letGo!: (answer: Answer) => void;
+  server.next = [new Promise<Answer>((done) => { letGo = done; })];
+  return async (answer?: Answer) => { letGo(answer); await settle(); };
+}
+
 type Save = Extract<ReviewCommand, { kind: "save" }>;
 /** Sends one command as one person, past the screen. */
 export async function run<C extends ReviewCommand>({ reviews }: Server, accountId: string, command: C): Promise<Extract<ReviewResult, { kind: C["kind"] }>> {
