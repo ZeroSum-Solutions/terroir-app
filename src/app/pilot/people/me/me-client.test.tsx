@@ -366,6 +366,21 @@ describe("another device, or no answer", () => {
     }
   });
 
+  it("knows what the first save did also when a read says so while the second is on its way", async () => {
+    const page = await open();
+    await click(level(page, "everyone"));
+    Object.assign(server, { onSend: losesAnswers, onRead: offline });
+    await send(page);
+    await click(level(page, "only_me"));
+    const reply = later();
+    Object.assign(server, { onSend: async () => { await reply.wait; return refusal("PEOPLE_TOO_MANY_ATTEMPTS"); }, onRead: passOn });
+    await send(page);
+    await backToTab();
+    expect(said(page)).toEqual(["Saved now: Ada Example, seen by Everyone.Your own changes are still above. Check them before you save."]);
+    await reply.release();
+    expect([said(page)[0], picked(page)]).toEqual([FIRST_ONLY, ["only_me"]]);
+  });
+
   it("doesn't deny the first save either when someone else is signed in by the second", async () => {
     const page = await open();
     await click(level(page, "everyone"));
@@ -419,12 +434,11 @@ describe("another device, or no answer", () => {
     expect([said(page), document.activeElement]).toEqual([["Saved."], field(page, "country")]);
     field(page, "country").value = "ES";
     field(page, "oldEnough").checked = true;
-    server.onSend = passOn;
-    const read = later();
-    server.onRead = async (answer) => { await read.wait; return answer(); };
+    const second = later();
+    server.onSend = async (answer) => { await second.wait; return answer(); };
     await send(page, "Confirm your age");
     act(() => field(page, "displayName").focus());
-    await read.release();
+    await second.release();
     expect([said(page).includes("Your age is confirmed."), document.activeElement]).toEqual([true, field(page, "displayName")]);
   });
 
@@ -447,6 +461,12 @@ describe("another device, or no answer", () => {
     await backToTab();
     expect(alertOf(page)).toBe("We couldn't confirm that save, and your profile has changed since.");
     expect(visible(page)).toContain("Saved now: Ada from my phone, seen by Only me.");
+    // Nor when only the name differs from what was sent.
+    await click(level(page, "members"));
+    await send(page);
+    await phone({ expectedVersion: 2, displayName: "Ada once more", audience: "members" });
+    await backToTab();
+    expect(alertOf(page)).toBe("We couldn't confirm that save, and your profile has changed since.");
   });
 
   it("shows what a save that arrived late has stored, beside what is chosen now", async () => {
@@ -815,6 +835,10 @@ describe("whose page it is", () => {
     server.account = await server.world.addAccount();
     await backToTab();
     expect([visible(page).includes("Join with this account to get a profile."), said(page)]).toEqual([true, []]);
+    // Nor when they get one on another device.
+    await elsewhere({ kind: "join", handle: "bea", displayName: "Bea Example", age, consent });
+    await backToTab();
+    expect([visible(page).includes("@bea"), said(page)]).toEqual([true, []]);
   });
 
   const ENDED = "The sign-in ended before we knew if the last change was saved. Sign in again to see what is stored.";

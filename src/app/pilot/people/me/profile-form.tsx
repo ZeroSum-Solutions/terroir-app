@@ -166,7 +166,7 @@ export function ProfileForm({ accountId, profile, missing, cleared, onSaved, onR
       </fieldset>
       <p className="text-control text-ink-soft">Whatever you choose, your profile never shows your email address, your country, your bottles or where you keep them. People who follow you already keep following you.</p>
       {said ? <p ref={line} tabIndex={-1} role={said.ok ? "status" : "alert"} className={`${said.ok ? OK_NOTICE : RISK_NOTICE} outline-none`}>{said.text}</p> : null}
-      {showStored && !sending ? <StoredNow profile={profile} changed={changed} /> : null}
+      {showStored ? <StoredNow profile={profile} changed={changed} /> : null}
       {held}
       <div className="flex flex-wrap gap-sm">
         <PressButton type="submit" tone={ready ? "primary" : "secondary"} busy={sending} disabled={!changed && !unsure}>{sending ? "Saving…" : "Save my profile"}</PressButton>
