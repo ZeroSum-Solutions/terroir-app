@@ -24734,14 +24734,16 @@ create trigger member_profiles_end_follows_trg after update of closed_at on publ
  for each row when (old.closed_at is null and new.closed_at is not null) execute function member_internal.end_follows();
 
 -- A page is saved under the number of the version it was opened on, and names no profile. So a new profile goes on counting
--- where the closed ones of that person stopped, or a page left open on an older one could save over it.
+-- where the closed ones of that person stopped, or a page left open on an older one could save over it. A higher number that
+-- the row brings along stays, and a closed row is stored as it is, so a restore changes no version.
 create function member_internal.next_version() returns trigger
 language plpgsql security definer set search_path='' as $$
 begin
- new.version:=coalesce((select max(p.version)+1 from public.member_profiles p where p.actor_id=new.actor_id),1);
+ new.version:=greatest(new.version,(select max(p.version)+1 from public.member_profiles p where p.actor_id=new.actor_id and p.closed_at is not null));
  return new;
 end $$;
-create trigger member_profiles_next_version_trg before insert on public.member_profiles for each row execute function member_internal.next_version();
+create trigger member_profiles_next_version_trg before insert on public.member_profiles
+ for each row when (new.closed_at is null) execute function member_internal.next_version();
 
 create or replace function member_internal.relation(p_viewer uuid,p_member_id uuid) returns jsonb
 language sql stable security definer set search_path='' as $$
@@ -24771,10 +24773,10 @@ begin
  mine:=member_internal.writer_profile();
  prior:=member_internal.replay('PEOPLE',mine.actor_id,p_kind,p_key,req);
  if prior is not null then return prior;end if;
- if p_kind='follow' and p_member_id=mine.member_id then raise exception using errcode='22023',message='PEOPLE_SELF';end if;
  perform member_internal.lock_pair(mine.actor_id,p_member_id);
  if p_kind='follow' or p_accept then perform member_internal.assert_can_act(mine.actor_id,p_kind,null);end if;
  if p_kind='follow' then
+  if p_member_id=mine.member_id then raise exception using errcode='22023',message='PEOPLE_SELF';end if;
   access:=member_internal.profile_access(mine.actor_id,p_member_id);
   if access is null then raise exception using errcode='42501',message='PEOPLE_NOT_FOUND';end if;
   select p.audience into open_to from public.member_profiles p where p.member_id=p_member_id;

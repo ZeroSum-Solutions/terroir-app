@@ -139,6 +139,7 @@ select is(pg_temp.does(2,40+n,c,pg_temp.key(99)),'no no',c||' for an id that doe
 select pg_temp.as_user(3);
 select public.set_member_consent(pg_temp.key(50),false,'membership-test-1');
 select throws_ok($$select pg_temp.does(3,51,'follow',pg_temp.member(1))$$,'42501','PEOPLE_CONSENT_NEEDED','no consent: no follow');
+select throws_ok($$select pg_temp.does(3,51,'follow',pg_temp.member(3))$$,'42501','PEOPLE_CONSENT_NEEDED','which is said first, also to somebody who follows themselves');
 select throws_ok($$select pg_temp.does(1,52,'follow',pg_temp.member(3))$$,'42501','PEOPLE_NOT_FOUND','and nobody follows them');
 select is(pg_temp.list(2,'following'),'ana hidden','a list does not name somebody who withdrew consent');
 select is(pg_temp.does(3,53,'remove',pg_temp.member(2)),'no no','but they can remove a follower');
@@ -205,12 +206,19 @@ select is(pg_temp.does(2,88,'no',pg_temp.member(3)),'no no','a no is never slowe
 
 -- Pages of 50, newest first and then by id, that repeat and lose nobody.
 reset role;
-insert into member_internal.accounts(account_id) select pg_temp.account(1000+i) from generate_series(1,52) i;
-insert into auth.users(id,aud,role,email,created_at,updated_at) select pg_temp.account(1000+i),'authenticated','authenticated','fan-202-'||i||'@example.test',now(),now() from generate_series(1,52) i;
-insert into public.actors(id,auth_user_id) select pg_temp.key(1000+i),pg_temp.account(1000+i) from generate_series(1,52) i;
-insert into public.tenants(id,kind,name) select pg_temp.key(2000+i),'personal','Cellar' from generate_series(1,52) i;
-insert into public.personal_contexts(id,owner_actor_id) select pg_temp.key(2000+i),pg_temp.key(1000+i) from generate_series(1,52) i;
-insert into public.member_profiles(member_id,actor_id,personal_tenant_id,handle,display_name) select pg_temp.key(3000+i),pg_temp.key(1000+i),pg_temp.key(2000+i),'fan'||i,'Fan '||i from generate_series(1,52) i;
+insert into member_internal.accounts(account_id) select pg_temp.account(1000+i) from generate_series(1,60) i;
+insert into auth.users(id,aud,role,email,created_at,updated_at) select pg_temp.account(1000+i),'authenticated','authenticated','fan-202-'||i||'@example.test',now(),now() from generate_series(1,60) i;
+insert into public.actors(id,auth_user_id) select pg_temp.key(1000+i),pg_temp.account(1000+i) from generate_series(1,60) i;
+insert into public.tenants(id,kind,name) select pg_temp.key(2000+i),'personal','Cellar' from generate_series(1,60) i;
+insert into public.personal_contexts(id,owner_actor_id) select pg_temp.key(2000+i),pg_temp.key(1000+i) from generate_series(1,60) i;
+-- A row that is written with its version, as a restore does: a closed one keeps it, and an open one is above every closed one.
+insert into public.member_profiles(member_id,actor_id,personal_tenant_id,handle,version,joined_at,closed_at)
+ select pg_temp.key(4000+i*10+v),pg_temp.key(1000+i),pg_temp.key(2000+i),'old'||i||'_'||v,v,now()-interval '2 days',now()-interval '1 day' from generate_series(1,3) i,unnest(array[5,2]) v;
+insert into public.member_profiles(member_id,actor_id,personal_tenant_id,handle,display_name,version)
+ select pg_temp.key(3000+i),pg_temp.key(1000+i),pg_temp.key(2000+i),'fan'||i,'Fan '||i,v from (values(1,1),(2,4),(3,9)) x(i,v);
+select is((select string_agg(v,', ' order by v) from (select string_agg(p.version::text,' ' order by p.closed_at,p.version) v from public.member_profiles p where p.actor_id in (select pg_temp.key(1000+i) from generate_series(1,3) i) group by p.actor_id) x),
+ '2 5 6, 2 5 6, 2 5 9','2 and 5 stay as they were written, 1 and 4 become 6, and 9 stays');
+insert into public.member_profiles(member_id,actor_id,personal_tenant_id,handle,display_name) select pg_temp.key(3000+i),pg_temp.key(1000+i),pg_temp.key(2000+i),'fan'||i,'Fan '||i from generate_series(4,60) i;
 insert into public.member_follows(follower_id,followed_id,state,since) select pg_temp.key(3000+i),pg_temp.member(1),'yes','2026-01-01Z'::timestamptz+(i/2)*interval '1 second' from generate_series(1,52) i;
 set local role authenticated;
 select pg_temp.as_user(1);
@@ -221,7 +229,7 @@ select is((select string_agg(x->>'since',' ') from s_page,jsonb_array_elements(p
 select is((select public.read_my_follows('followers',j->>'nextCursor')->'nextCursor' from s_page),'null'::jsonb,'and then no more');
 reset role;
 -- All three lists, read to the end, hold what the table holds in the same order.
-insert into public.member_follows(follower_id,followed_id,state,since) select pg_temp.member(1),pg_temp.key(3000+i),'yes','2026-01-02Z'::timestamptz+(i/3)*interval '1 second' from generate_series(1,52) i;
+insert into public.member_follows(follower_id,followed_id,state,since) select pg_temp.member(1),pg_temp.key(3000+i),'yes','2026-01-02Z'::timestamptz+(i/3)*interval '1 second' from generate_series(1,60) i;
 insert into public.member_follows(follower_id,followed_id,state,since) select pg_temp.key(3000+i),pg_temp.member(3),'requested','2026-01-03Z'::timestamptz+(i/4)*interval '1 second' from generate_series(1,52) i;
 create function pg_temp.walk(which text) returns uuid[] language plpgsql as $$
 declare j jsonb;ids uuid[]:='{}';
@@ -244,7 +252,11 @@ update auth.users u set deleted_at=now() from public.member_profiles p join publ
 update public.actors set disabled_at=now() where id=pg_temp.key(1001);
 select is((select concat_ws(' ',jsonb_array_length(j->'people'),j->'nextCursor',j::text ~ (select id::text from s_gone),j::text ~ pg_temp.key(3001)::text) from public.read_my_follows('followers',null) j),
  '50 null f f','a deleted account and one that is turned off are not in the list, nor their ids in the place to go on from');
-select is((select count(*)||' '||count(*) filter(where x in (pg_temp.key(3001),(select id from s_gone))) from unnest(pg_temp.walk('following')) x),'51 0','nor in the list of whom they follow');
+select is((select count(*)||' '||count(*) filter(where x in (pg_temp.key(3001),(select id from s_gone))) from unnest(pg_temp.walk('following')) x),'59 0','nor in the list of whom they follow');
+create temporary table s_mark as select split_part(public.read_my_follows('following',null)->>'nextCursor','_',2)::uuid id;
+update public.actors set disabled_at=now() where id=(select p.actor_id from public.member_profiles p join s_mark m on m.id=p.member_id);
+select is((select concat_ws(' ',jsonb_array_length(j->'people'),split_part(j->>'nextCursor','_',2)=j->'people'->49->'person'->>'memberId',j::text ~ (select id::text from s_mark),cardinality(pg_temp.walk('following')))
+ from public.read_my_follows('following',null) j),'50 t f 58','whoever stood at the end of a page and is turned off is not in the place to go on from: that is somebody on the page');
 -- Going down stops while any of this is there. Word for word the check of the down file.
 select throws_ok($down$do $$begin
  if exists(select 1 from public.member_follows) then raise exception using errcode='55000',message='MEMBER_FOLLOWS_DOWN_REQUIRES_NO_ROWS';end if;
