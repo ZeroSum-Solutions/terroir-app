@@ -1,7 +1,7 @@
 import { commandPeople } from "./people-http";
 import { readPeople } from "./people-reads";
 
-/** People: joining, the profile, finding people and follows. Deleting an account is not connected yet and answers "not ready". */
+/** People: joining, the profile, finding people, follows and leaving. */
 export async function GET(request: Request): Promise<Response> {
   return readPeople(request);
 }

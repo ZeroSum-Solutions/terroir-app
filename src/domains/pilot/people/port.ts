@@ -364,7 +364,7 @@ export const PEOPLE_REFUSALS = {
   PEOPLE_REQUEST_GONE: { status: 409, message: "That follow request is no longer there. Reload the list." },
   [ACCOUNT_CHANGED]: { status: 409, message: "Someone else is signed in on this device now, so nothing was saved." },
   PEOPLE_TOO_MANY_ATTEMPTS: { status: 429, message: "Too many attempts, so nothing was saved. Wait a minute, then try again." },
-  PEOPLE_PASSWORD_WRONG: { status: 403, message: "That isn't your current password. Nothing was deleted." },
+  PEOPLE_PASSWORD_WRONG: { status: 403, message: "That isn't your current password, so this try did nothing." },
   PEOPLE_ALREADY_SIGNED_IN: { status: 409, message: "You're already signed in. Finish joining with this account, or sign out first." },
 } as const satisfies Record<string, { status: number; message: string }>;
 export type PeopleRefusalCode = keyof typeof PEOPLE_REFUSALS;

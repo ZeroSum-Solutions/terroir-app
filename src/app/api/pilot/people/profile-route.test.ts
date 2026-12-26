@@ -108,12 +108,6 @@ describe("what a member changes", () => {
       expect(await post({ kind: "save_profile", expectedVersion: 2, displayName: "Another Name", audience: "members" })).toEqual({ status, code, message: expect.any(String) as string });
     }
   });
-
-  it("deletes no account yet, which takes more than one step", async () => {
-    await signIn();
-    expect(await post({ kind: "delete_account", currentPassword: "an invented password" })).toMatchObject({ status: 503, code: "not_ready" });
-    expect(calls).toEqual([]);
-  });
 });
 
 describe("what a member reads for themselves", () => {

@@ -1,16 +1,16 @@
 import { after } from "next/server";
 
 import { createDoor } from "@/adapters/pilot/people/new-account";
-import { createMember, isConnected } from "@/adapters/pilot/people/member";
+import { createMember } from "@/adapters/pilot/people/member";
 import { callsAs } from "@/lib/pilot/member-calls";
 import { MemberCallFailed } from "@/lib/pilot/member-rpc";
 import { peopleCommandSchema, type PeopleCommand, type PeopleResult } from "@/domains/pilot/people/port";
 import { consumeAuthAttempt } from "@/lib/auth/attempt-rate-limit";
 import { pinSession, type NoSession, type PinnedSession } from "@/lib/auth/pinned-session";
 import { isSameOrigin } from "@/lib/auth/session-http";
-import { notReady } from "@/lib/pilot/not-ready";
 import { PilotBodyError, readPilotJson } from "@/lib/pilot/request-body";
 import { NO_STORE } from "@/lib/pilot/scope-context";
+import { deleteAccount, MAYBE_DELETED, NOT_TRIED, signedOut } from "./delete-account";
 import { closed, refuse, unavailable, words } from "./people-answers";
 
 const BODY_LIMIT = 16384;
@@ -25,22 +25,23 @@ export async function commandPeople(request: Request): Promise<Response> {
   if (!isSameOrigin(request)) return words("NOT_ALLOWED", "Request not allowed.", 403);
   const command = await readCommand(request);
   if (command instanceof Response) return command;
-  if (command.kind !== "create_account" && !isConnected(command)) return notReady();
-  const early = await closed(NOTHING_SAVED);
+  const [nothingDone, maybeDone] = command.kind === "delete_account" ? [NOT_TRIED, MAYBE_DELETED]
+    : [NOTHING_SAVED, command.kind === "create_account" ? MAYBE_MADE : MAYBE_SAVED];
+  const early = await closed(nothingDone);
   if (early) return early;
   let session: PinnedSession | NoSession;
   try {
     session = await pinSession();
   } catch (error) {
-    return unavailable(error, NOTHING_SAVED);
+    return unavailable(error, nothingDone);
   }
   try {
     if (command.kind === "create_account") return await createAccount(request, command, session);
-    if (!("user" in session)) return session.ended ? refuse("SETUP_AUTH_REQUIRED") : unavailable(session.error, NOTHING_SAVED);
+    if (!("user" in session)) return !session.ended ? unavailable(session.error, nothingDone) : command.kind === "delete_account" ? signedOut() : refuse("SETUP_AUTH_REQUIRED");
+    if (command.kind === "delete_account") return await deleteAccount(command, session);
     return answer(await createMember({ accountId: session.user.id, rpc: callsAs(session.accessToken) }).run(command));
   } catch (error) {
-    if (error instanceof MemberCallFailed && error.nothingDone) return unavailable(error, NOTHING_SAVED);
-    return unavailable(error, command.kind === "create_account" ? MAYBE_MADE : MAYBE_SAVED);
+    return unavailable(error, error instanceof MemberCallFailed && error.nothingDone ? nothingDone : maybeDone);
   }
 }
 
