@@ -21,24 +21,39 @@ export type NoSession = { ended: boolean; error: AuthFailure | null };
  *
  * Only a swapped session is written back, at once, because its old refresh token no longer works. A failure writes
  * nothing: the caller decides what becomes of the cookie. A cookie that can't be read holds no sign-in.
+ *
+ * The client also calls a session missing when Auth answers a renewal with nothing in it, or fails with a word that
+ * sounds like it. So a sign-in counts as over only when Auth itself refused, or when there was nothing to ask it about.
  */
 export async function pinSession(): Promise<PinnedSession | NoSession> {
-  const { client, persistSessionCookies } = await createVerifiedSessionClient();
-  const pin = async (reading: Promise<{ data: { session: { access_token: string } | null }; error: AuthFailure | null }>): Promise<PinnedSession | (NoSession & { tokenRefused?: boolean })> => {
-    // The client returns every failure of Auth's. It throws only for a cookie it can't decode or renew from.
-    const read = await reading.catch((error: AuthFailure) => ({ unreadable: error }));
-    if ("unreadable" in read) return { ended: true, error: read.unreadable };
-    if (read.error) return { ended: isSessionEnded(read.error), error: read.error };
+  /** The status of Auth's last answer to the step under way, or null when it was not asked. */
+  let status: number | null = null;
+  const send: typeof fetch = async (input, init) => {
+    const response = await fetch(input, init);
+    status = response.status;
+    return response;
+  };
+  const isOver = (error: AuthFailure) =>
+    isSessionEnded(error) && (status === null || (status >= 400 && status < 500 && status !== 408 && status !== 429));
+  const { client, persistSessionCookies } = await createVerifiedSessionClient(send);
+  const pin = async (reading: () => Promise<{ data: { session: { access_token: string } | null }; error: AuthFailure | null }>): Promise<PinnedSession | (NoSession & { tokenRefused?: boolean })> => {
+    // The client returns every failure of Auth's that it can read. It throws for a cookie it can't decode or renew from,
+    // which it finds out without asking, and for an answer that is not an object.
+    status = null;
+    const read = await reading().catch((error: AuthFailure) => ({ unreadable: error }));
+    if ("unreadable" in read) return { ended: status === null, error: read.unreadable };
+    if (read.error) return { ended: isOver(read.error), error: read.error };
     if (!read.data.session) return { ended: true, error: null };
     persistSessionCookies();
 
     const accessToken = read.data.session.access_token;
-    const owner = await createStatelessAuthClient().auth.getUser(accessToken);
-    if (owner.error) return { ended: isSessionEnded(owner.error), error: owner.error, tokenRefused: owner.error.code === "bad_jwt" };
+    status = null;
+    const owner = await createStatelessAuthClient(send).auth.getUser(accessToken);
+    if (owner.error) return { ended: isOver(owner.error), error: owner.error, tokenRefused: owner.error.code === "bad_jwt" };
     return { user: owner.data.user, accessToken };
   };
-  const session = await pin(client.auth.getSession());
-  return "tokenRefused" in session && session.tokenRefused ? pin(client.auth.refreshSession()) : session;
+  const session = await pin(() => client.auth.getSession());
+  return "tokenRefused" in session && session.tokenRefused ? pin(() => client.auth.refreshSession()) : session;
 }
 
 /**
