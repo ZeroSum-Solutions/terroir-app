@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -18,6 +18,14 @@ test("every real migration has its down file and a version of its own", () => {
   expect(result.stderr).toBe("");
   expect(result.status).toBe(0);
   expect(result.stdout).toMatch(/^All \d{3,} forward migration\(s\) from 0011 onward have a paired down/);
+});
+
+test("the migrations folder holds nothing that the checks would skip", () => {
+  // The checker and the snapshot builder read only *.sql, so another name would never be applied or noticed.
+  const migrations = join(process.cwd(), "supabase", "migrations");
+  const skipped = (folder: string, name: RegExp) => readdirSync(folder).filter((entry) => !name.test(entry));
+  expect(skipped(migrations, /^(\d{4}_[a-z0-9_]+\.sql|down)$/)).toEqual([]);
+  expect(skipped(join(migrations, "down"), /^(\d{4}_[a-z0-9_]+\.down\.sql|README\.md)$/)).toEqual([]);
 });
 
 test("the checker names a migration that has no down file", () => {
