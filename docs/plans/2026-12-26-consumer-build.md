@@ -130,7 +130,8 @@ No lane owns `src/domains/custody/`, `src/domains/wine-knowledge/` or the restau
   8. The workspaces answer says whether the account carries the member mark. A marked account that has not finished joining goes to `/pilot/people/join`. An unmarked account still goes to `/pilot/setup`, and those tests do not change.
   9. Consumer home. The age page sends a visitor with no page to return to `/pilot`, so the signed-out home must give them a public place to open.
   10. Invented data runner that loads each lane's `demo.ts`.
-  11. Check that every connected consumer write has its row in the action map (section 5, rule 13).
+  11. Check that every connected consumer write has its row in the action map (section 5, rule 13). Done with slice 2, in `agent-action-map.test.ts`. It fails when a write route has no row, or when a route's "not connected" or "reads" line is no longer true. What a row says about its write, a person checks.
+  12. Give live tests members. `createPilotMembers` in the shared fixture makes three accounts the way `open_member_signup` asks, signed up and not joined. `join` joins one through the real `join_terroir`, so no lane's test needs People's adapter for it. What joining writes can't be deleted, so the clean-up then answers `retained`, as after a committed receipt. Join only where a journey needs it. A browser test gets two members signed in side by side once slices 7 and 8 are in.
 - **Out of scope:** feature logic; a second workflow; hosting.
 
 ### S. Schema
@@ -340,7 +341,7 @@ Any lane may build in Wave 1, but no write adapter for shared content merges unt
     Read `readPublic` off the reader each time, as in `reader.readPublic("public_…")`. A contract test refuses the name anywhere else, and refuses a People or Media adapter that hands the server's database client to another file.
 
     Before the age answer a visitor gets a 403 with code `age_needed`. A page's main read passes the code and its router to `askForAge` from `src/lib/pilot/age-visit.ts`; a panel shows nothing. A member whose account holds no current answer gets PEOPLE_AGE_NEEDED instead, even where the browser holds a visitor's yes, and the page links to `/pilot/people/me`. Wine content comes only from the API, never from the page file or its metadata.
-13. **Connecting a route.** The pull request that connects a lane's `GET` or `POST` also changes that route's line in `src/test/contracts/agent-action-map.data.ts` and regenerates `docs/agent/action-map.md`. These are the only two of P's files a lane changes. A `GET` that works: change the line to "reads". A `POST` that works: delete the line and add one row for it, which names every command and everything it writes. A `POST` that only reads gets a row too, with `readInEffect: true`. A test fails while a line or a row is untrue.
+13. **Connecting a route.** The pull request that connects a lane's `GET` or `POST` also changes that route's line in `src/test/contracts/agent-action-map.data.ts` and regenerates `docs/agent/action-map.md`. These are the only two of P's files a lane changes. A `GET` that works: change the line to "reads". A `POST` that works: delete the line and add one row for it, which names every command and everything it writes. A `POST` that only reads gets a row too, whose note begins "Read in effect". A test fails while a line is untrue or a row is missing.
 
 ## 6. Risks and what you would cut first
 

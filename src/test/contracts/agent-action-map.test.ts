@@ -88,7 +88,7 @@ describe("pilot action map (real tree)", () => {
   });
 
   it("states the count in the header", () => {
-    expect(renderActionMap(data)).toContain(`Assistant can propose: 2 of ${actionRows.length} write actions.`);
+    expect(renderActionMap(data)).toContain("Assistant can propose: 2 of the write actions below.");
   });
 });
 
@@ -119,7 +119,7 @@ describe("render", () => {
       "## Not covered",
       "## Files that name a proposal transport marker",
     ]);
-    expect(text).toContain("Assistant can propose: 1 of 2 write actions.");
+    expect(text).toContain("Assistant can propose: 1 of the write actions below.");
     expect(text).toContain("| A \\| B | `src/app/api/pilot/x/route.ts` | POST | stock, money | f | none | no |  |  |");
     expect(text).toContain("| yes | `receive.commit` |");
     expect(text).toContain("- nc one");
@@ -138,18 +138,7 @@ describe("render", () => {
     const withAction = make([row(), row({ handler: "src/app/pilot/x/actions.ts", method: "server action" })]);
     expect(withAction).not.toContain("No row in the table has method `server action`");
     expect(withAction).toContain("1 such row is in the table.");
-    expect(withAction).toContain("Assistant can propose: 0 of 2 write actions.");
-  });
-
-  it("computes the read-in-effect sentence from the rows", () => {
-    expect(make([row()])).toContain("No listed route is read in effect.");
-    const one = make([row({ handler: "src/app/api/pilot/zz/advice/route.ts", readInEffect: true })]);
-    expect(one).toContain("One `POST` route (`advice`) is read in effect but is listed, because method alone cannot tell.");
-    const two = make([
-      row({ handler: "src/app/api/pilot/zz/advice/route.ts", readInEffect: true }),
-      row({ handler: "src/app/api/pilot/zz/recheck/route.ts", method: "PUT", readInEffect: true }),
-    ]);
-    expect(two).toContain("Two routes (`advice` `POST` and `recheck` `PUT`) are read in effect but are listed, because method alone cannot tell.");
+    expect(withAction).toContain("Assistant can propose: 0 of the write actions below.");
   });
 
   it("states no clearing rule as prose: it points to the clearing cases and prints them as a table", () => {
