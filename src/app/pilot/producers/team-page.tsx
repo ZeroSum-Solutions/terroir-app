@@ -12,6 +12,8 @@ import { SaidLine } from "../people/use-me";
 import { SafetySheet, SheetProblem } from "../safety/safety-sheet";
 import { SignedInOnly } from "../safety/signed-in-only";
 import { CARD } from "../setup/setup-api";
+import { InvitePerson } from "./invite-person";
+import { LeaveSheet, type Leaving } from "./leave-team";
 import { MISSING, OwnProblem } from "./own-problem";
 import { MANAGE, PersonName, producerHref, ROLE_WORDS, when } from "./producer-words";
 import { TeamHistory } from "./team-history";
@@ -41,17 +43,34 @@ const YoursLink = () => <Link href={MANAGE} onClick={guarded(MANAGE)} className=
 function Own({ id, accountId, check }: { id: string; accountId: string; check: number }) {
   const { value: team, refused, refresh, again } = useOwnRead<"team">({ view: "team", id }, accountId, check);
   const { said, say } = useSaid();
+  const [leaving, setLeaving] = useState<Leaving | null>(null);
+  const [left, setLeft] = useState(false);
   const done = (text: string) => { say(text); refresh(); };
+  const mine: Leaving | null = team && { pageId: id, name: team.page.name, role: team.role, onlyManager: team.role === "manager" && managersOf(team) === 1 };
   const problem = refused ? <OwnProblem refused={refused} onRetry={refresh} back={BACK} /> : null;
-  if (team === null) return problem ?? <p role="status" className="text-control text-ink-soft">Loading…</p>;
   return (
-    <article className="grid gap-lg">
-      <Top team={team} />
-      {problem}
-      <SaidLine said={said} />
-      <Members team={team} accountId={accountId} onDone={done} onStale={refresh} />
-      <TeamHistory pageId={id} accountId={accountId} check={`${check} ${again}`} />
-    </article>
+    <>
+      {/* The team is closed to somebody who left, so the page says that it worked and leads on. */}
+      {left ? <div className="grid justify-items-start gap-md"><SaidLine said={said} /><YoursLink /></div>
+        : team === null ? problem ?? <p role="status" className="text-control text-ink-soft">Loading…</p>
+          : (
+            <article className="grid gap-lg">
+              <Top team={team} />
+              {problem}
+              <SaidLine said={said} />
+              <Members team={team} accountId={accountId} onDone={done} onStale={refresh} />
+              {team.role === "manager" && !team.hiddenFor ? <InvitePerson pageId={id} accountId={accountId} onDone={done} onStale={refresh} /> : null}
+              <TeamHistory pageId={id} accountId={accountId} check={`${check} ${again}`} />
+              <div><PressButton onClick={() => setLeaving(mine)}>Leave the team</PressButton></div>
+            </article>
+          )}
+      {leaving ? (
+        <LeaveSheet
+          opened={leaving} now={refused?.code === "PRODUCER_NOT_ON_TEAM" ? null : mine ?? leaving} accountId={accountId} onStale={refresh} onClose={() => setLeaving(null)}
+          onLeft={() => { say(`You left the team of ${leaving.name}.`); setLeaving(null); setLeft(true); }}
+        />
+      ) : null}
+    </>
   );
 }
 

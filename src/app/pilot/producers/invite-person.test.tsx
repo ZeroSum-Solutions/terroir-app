@@ -1,0 +1,88 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { click } from "@/test/render";
+
+import { NOT_A_HANDLE } from "./find-people";
+import { accept, button, comeBack, dialog, endTest, press, pressLabelled, pretendProducers, run, show, status, submit, text, type, type Who } from "./producers-test-helpers";
+import { TeamPage } from "./team-page";
+
+let server: ReturnType<typeof pretendProducers>;
+let ana: Who, bo: Who, pageId: string;
+beforeEach(async () => {
+  vi.useFakeTimers();
+  server = pretendProducers();
+  [ana, bo] = [await server.world.join("ana_test"), await server.world.join("bo_test")];
+  pageId = (await run(server.world, ana.accountId, { kind: "add_page", name: "Bodega Ejemplo", country: "ES" })).pageId;
+  await accept(server.world, ana.accountId, pageId);
+});
+afterEach(endTest);
+
+const open = (element: Parameters<typeof show>[1], who: Who = ana) => show(server, element, who);
+const section = (id: string) => [...document.querySelectorAll(`section[aria-labelledby="${id}"] li`)].map((row) => row.textContent);
+const field = (name: string) => document.querySelector<HTMLInputElement>(`[name="${name}"]`)!;
+
+describe("inviting somebody", () => {
+  it("finds somebody by handle and invites them in the role that was chosen", async () => {
+    await open(<TeamPage id={pageId} />);
+    await type(field("handle"), "b!");
+    await submit();
+    expect([text(), document.activeElement, status()]).toEqual([expect.stringContaining(NOT_A_HANDLE), field("handle"), ["Nobody was looked up. Check the handle."]]);
+    await type(field("handle"), "nobody");
+    await submit();
+    expect(status()).toEqual([expect.stringContaining("We can’t find anybody with that handle.")]);
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) => (String(url).startsWith("/api/pilot/people") ? new Response("<html>", { status: 502 }) : answer(url, init)));
+    await submit();
+    expect([status(), text(), document.activeElement]).toEqual([["We couldn’t look this up. Check the connection, then try again."], expect.not.stringContaining(NOT_A_HANDLE), field("handle")]);
+    vi.mocked(fetch).mockImplementation(answer);
+    server.found = [{ ...bo, handle: "bo_test" }];
+    await type(field("handle"), "@bo_t");
+    button("Find")!.focus();
+    await submit();
+    expect([status(), document.activeElement?.getAttribute("aria-label")]).toEqual([["1 person found"], "People found"]);
+    await pressLabelled("Invite @bo_test");
+    await click(document.querySelectorAll('dialog input[type="radio"]')[1]);
+    await press("Send invitation");
+    expect(server.sent.at(-1)?.command).toEqual({ kind: "invite", pageId, memberId: bo.memberId, role: "manager" });
+    expect(section("team-history")[0]).toContain("invited Name of bo_test @bo_test as a manager");
+    expect([status(), dialog(), field("handle").value]).toEqual([["You invited @bo_test."], null, ""]);
+    await pressLabelled("Take back the invitation of @bo_test");
+    await press("Take it back");
+    expect([status(), section("team-people").length, document.activeElement?.textContent]).toEqual([["You took the invitation back."], 1, "You took the invitation back."]);
+  });
+
+  it("doesn't say that somebody was invited who was already", async () => {
+    await open(<TeamPage id={pageId} />);
+    server.found = [{ ...bo, handle: "bo_test" }];
+    await type(field("handle"), "bo_t");
+    await submit();
+    await pressLabelled("Invite @bo_test");
+    await run(server.world, ana.accountId, { kind: "invite", pageId, memberId: bo.memberId, role: "writer" });
+    await press("Send invitation");
+    expect(status()).toEqual(["@bo_test is already on the team or invited."]);
+  });
+
+  it("shows an invitation whose answer was lost, and leaves alone who goes on typing", async () => {
+    await open(<TeamPage id={pageId} />);
+    server.found = [{ ...bo, handle: "bo_test" }];
+    await type(field("handle"), "bo_t");
+    await submit();
+    await pressLabelled("Invite @bo_test");
+    server.nextSend = ["lostAfter"];
+    await press("Send invitation");
+    await press("Not now");
+    expect(section("team-people")).toHaveLength(2);
+    await pressLabelled("Take back the invitation of @bo_test");
+    await press("Take it back");
+    expect(document.activeElement?.textContent).toBe("You took the invitation back.");
+    field("handle").focus();
+    await comeBack();
+    expect([status(), document.activeElement]).toEqual([expect.arrayContaining(["You took the invitation back."]), field("handle")]);
+  });
+
+  it("isn't there while the page is hidden", async () => {
+    await server.world.setHidden(pageId, true);
+    await open(<TeamPage id={pageId} />);
+    expect(field("handle")).toBeNull();
+  });
+});

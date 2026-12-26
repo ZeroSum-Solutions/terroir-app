@@ -20,10 +20,14 @@ export function pretendProducers() {
     world, signedIn: null as string | null, /** Every read is answered for this account instead. */ readsAs: null as string | null, reads: [] as string[], sent: [] as ProducerRequest[],
     /** Answers one read another way, or when it settles; undefined lets the port answer after all. */ nextRead: [] as (Answer | Promise<Answer>)[],
     /** The same for what is sent. `lostAfter`: the port carries it out, and the answer gets lost. */ nextSend: [] as (Answer | "lostAfter")[],
+    /** Whom People finds by handle. */ found: [] as { memberId: string; handle: string }[],
   };
   const refused = (code: ProducerRefusalCode) => refusal(code, PRODUCER_REFUSALS[code].status, PRODUCER_REFUSALS[code].message);
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
     if (url === "/api/pilot/account") return server.signedIn === null ? new Response(null, { status: 401 }) : Response.json({ accountId: server.signedIn, email: null });
+    if (url.startsWith("/api/pilot/people?view=find&")) {
+      return Response.json({ version: 1, view: "find", people: server.found.map(({ memberId, handle }) => ({ state: "member", memberId, handle, displayName: `Name of ${handle}` })) });
+    }
     if (url === "/api/pilot/producers" && init.method === "POST") {
       const request = producerRequestSchema.parse(JSON.parse(String(init.body)));
       server.sent = [...server.sent, request];
