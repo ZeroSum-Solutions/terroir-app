@@ -6,7 +6,8 @@ import { cleanup } from "@/test/render";
 
 import ProducersPage from "./page";
 import { ProducerPage } from "./producer-page";
-import { accept, alertText, button, comeBack, endTest, lost, press, pretendProducers, run, settle, show, type Who } from "./producers-test-helpers";
+import { accept, alertText, button, comeBack, endTest, lost, press, pretendProducers, refusal, run, settle, show, type Who } from "./producers-test-helpers";
+import { WinePanel } from "./wine-panel";
 
 const router = vi.hoisted(() => ({ replace: vi.fn() }));
 vi.mock("next/navigation", async (original) => ({ ...await original<typeof import("next/navigation")>(), useRouter: () => router }));
@@ -33,9 +34,11 @@ function holdNextRead() {
 describe("a producer's page", () => {
   it("shows a visitor what everybody may read, and nothing to press", async () => {
     const pageId = await add("Bodega Ejemplo");
+    const wineId = await server.world.addWine("BODEGA EJEMPLO", "Tinto");
     const page = await open(<ProducerPage id={pageId} />);
     expect([page.querySelector("h1")?.textContent, document.activeElement?.tagName]).toEqual(["Bodega Ejemplo", "H1"]);
     expect(page.textContent).toContain("Nobody from this producer runs this page now.");
+    expect(page.querySelector("li a")?.getAttribute("href")).toBe(`/pilot/wines?id=${wineId}`);
     expect(document.querySelectorAll("button")).toHaveLength(0);
   });
 
@@ -63,7 +66,7 @@ describe("a producer's page", () => {
     expect([alertText(), document.querySelector("a")?.getAttribute("href")]).toEqual([PRODUCER_REFUSALS.PRODUCER_NOT_FOUND.message, "/pilot/producers"]);
     await cleanup();
     expect((await open(<ProducerPage id={pageId} />, ana)).textContent).toContain("A moderator hid this page. The reason: Pretending to be someone else.");
-    expect([alertText(), button("Report")]).toEqual([null, undefined]);
+    expect([alertText(), document.querySelector("#producer-wines"), button("Report")]).toEqual([null, null, undefined]);
     await cleanup();
     server.reads = [];
     await open(await ProducersPage({ searchParams: Promise.resolve({ id: "not-an-id" }) }));
@@ -140,5 +143,29 @@ describe("a producer's page", () => {
     await open(<ProducerPage id={pageId} />, ana);
     expect(document.querySelector("a")?.getAttribute("href")).toBe("/pilot/people/me");
     expect(router.replace).not.toHaveBeenCalled();
+  });
+});
+
+describe("the panel on a wine's page", () => {
+  const rows = () => [...document.querySelectorAll("li")].map((row) => row.textContent);
+  const panel = (wineId: string) => <WinePanel wineId={wineId} editionId={null} accountId={null} />;
+
+  it("names the producer, or every producer with that name, and nothing without one", async () => {
+    const pageId = await add("Bodega Ejemplo");
+    const wineId = await server.world.addWine("Bodega Ejemplo", "Tinto");
+    const page = await open(panel(wineId));
+    expect([page.querySelector("h2")?.textContent, page.querySelector("a")?.getAttribute("href")]).toEqual(["Producer with this name", `/pilot/producers?id=${pageId}`]);
+    await cleanup();
+    await add("Bodega Ejemplo", "AR");
+    await open(panel(wineId));
+    expect(document.querySelector("h2")?.textContent).toBe("Producers with this name");
+    expect(rows().sort()).toEqual(["Bodega EjemploArgentina", "Bodega EjemploSpain"]);
+    await cleanup();
+    expect((await open(panel(await server.world.addWine("Somebody Else", "Tinto")))).innerHTML).toBe("");
+  });
+
+  it("stays away when it can't be read", async () => {
+    server.nextRead = [refusal("not_ready", 503)];
+    expect((await open(panel(ana.memberId))).innerHTML).toBe("");
   });
 });

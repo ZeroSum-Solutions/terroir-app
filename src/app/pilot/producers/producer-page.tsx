@@ -1,11 +1,13 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { ProducerRead } from "@/domains/pilot/producers/port";
 import { REASONS } from "@/domains/pilot/safety/port";
 import { askForAge } from "@/lib/pilot/age-visit";
+import { guarded } from "@/lib/pilot/guarded-link";
 import { confirmAccount } from "@/lib/pilot/page-account";
 import { FollowButton } from "../feed/follow-button";
 import { Photo } from "../media/photo";
@@ -13,11 +15,13 @@ import { RISK_NOTICE } from "../people/form-parts";
 import { focusIsFree } from "../safety/free-focus";
 import { ReportButton } from "../safety/report-button";
 import pilot from "../service/pilot-flow.module.css";
-import { useSessionRevision } from "../setup/setup-api";
+import { CARD, useSessionRevision } from "../setup/setup-api";
 import { useRetryOnReconnect } from "../shell/connection-notice";
 import { MISSING, OwnProblem } from "./own-problem";
+import { ProducerList } from "./producer-list";
 import { placeWords, TeamBadge } from "./producer-words";
 import { readProducers, type Refused } from "./producers-api";
+import { useProducerList } from "./use-producer-list";
 
 const BACK: [string, string] = ["/pilot/producers", "All producers"];
 type Shown = { answer: ProducerRead<"page">; accountId: string | null; /** The session change it was read in. */ session: number };
@@ -97,6 +101,24 @@ function Producer({ id }: { id: string }) {
       <p className="text-control text-ink-soft">
         {page.claimed ? "A moderator accepted the team behind this page. This is a test: nobody has checked their papers." : "Nobody from this producer runs this page now."}
       </p>
+      {/* While the page is hidden, what is for everyone can't be read, and the team's own page says why. */}
+      {me?.hiddenFor ? null : <Wines id={id} />}
     </article>
+  );
+}
+
+function Wines({ id }: { id: string }) {
+  const { rows, ...list } = useProducerList<"wines">({ view: "wines", id });
+  return (
+    <section aria-labelledby="producer-wines" className={CARD}>
+      <h2 id="producer-wines" className="font-serif text-subheading">Wines</h2>
+      <p className="mt-xs mb-md text-control text-ink-soft">Every wine here that names this producer.</p>
+      <ProducerList rows={rows} list={list} rowKey={(wine) => wine.wineId} empty={<p className="text-control">No wine names it yet.</p>}>
+        {({ wineId, name }) => {
+          const href = `/pilot/wines?id=${wineId}`;
+          return <Link href={href} onClick={guarded(href)} className="flex min-h-14 items-center px-md py-sm text-body-lg font-semibold wrap-anywhere focus-ring rounded-card hover:bg-surface-raised">{name}</Link>;
+        }}
+      </ProducerList>
+    </section>
   );
 }

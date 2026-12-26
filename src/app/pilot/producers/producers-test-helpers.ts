@@ -10,6 +10,8 @@ import { cleanup, click, mount } from "@/test/render";
 
 export type Who = { accountId: string; memberId: string };
 type Answer = Response | undefined;
+/** These answer the same to everyone, so the route names no account with them. */
+const FOR_ALL = ["directory", "wines", "of_wine"];
 
 /** The producers route and the account route, answered by the in-memory port for the person who is signed in; null is a visitor. */
 export function pretendProducers() {
@@ -29,7 +31,7 @@ export function pretendProducers() {
     const reader = server.signedIn;
     const answer = await world.as(reader).read(asked);
     if (!answer.ok) return refused(answer.refusal);
-    return Response.json({ version: 1, accountId: reader, view: asked.view, body: answer.value });
+    return Response.json({ version: 1, accountId: FOR_ALL.includes(asked.view) ? null : reader, view: asked.view, body: answer.value });
   }));
   return server;
 }
@@ -73,8 +75,16 @@ export async function endTest() {
 export async function settle(ms = 0) {
   await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 }
+export async function type(field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, text: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, text);
+    field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
+  });
+}
 export const button = (words: string) => [...document.querySelectorAll("button")].find((one) => one.textContent === words);
 export const alertText = () => document.querySelector('[role="alert"]')?.textContent ?? null;
+export const status = () => [...document.querySelectorAll('[role="status"]')].map((line) => line.textContent).filter(Boolean);
 export const press = async (words: string) => { await click(button(words)!); await settle(); };
+export const submit = async () => { await act(async () => document.querySelector("form")!.requestSubmit()); await settle(); };
 /** The person returns to the tab, and everything is asked again. */
 export const comeBack = async () => { await act(async () => requestPilotVisibilityCheck()); await settle(); };
