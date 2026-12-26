@@ -27,7 +27,8 @@
 .time, .state, .handle { color: var(--t-ink-soft); font-size: 14px; line-height: 1.4; font-variant-numeric: tabular-nums; }
 .handle { overflow-wrap: anywhere; }
 .last { display: -webkit-box; min-width: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--t-ink-soft); overflow-wrap: anywhere; }
-.last[data-unread] { color: var(--t-ink); font-weight: 600; }
+.notice { min-width: 0; overflow-wrap: anywhere; }
+.last[data-unread], .notice[data-unread] { color: var(--t-ink); font-weight: 600; }
 
 .requests { display: grid; gap: 16px; margin: 0; }
 .request { display: grid; gap: 12px; padding: 16px; border-radius: 24px; background: var(--t-surface); }

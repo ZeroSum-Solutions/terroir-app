@@ -10,21 +10,25 @@ import { focusIsFree } from "../safety/free-focus";
 import { useSettledPress } from "../safety/settled-press";
 import styles from "./inbox.module.css";
 import { chatHref, countWords, lastLine, nameOf, STATE_WORDS, when, type ChatRow } from "./inbox-words";
+import { noticeWords, type NoticeRow } from "./notice-words";
 import { RequestCard } from "./request-card";
 import { stops, Stopped } from "./stopped";
 import { useWhileHere } from "./use-inbox-command";
-import { useInboxList, type ListView } from "./use-inbox-list";
+import { rowId, useInboxList, type ListView } from "./use-inbox-list";
+import { useNoticesSeen } from "./use-notices-seen";
 
 const WORDS = {
   chats: { title: "Chats", empty: "No chats yet. When you write to somebody, or say yes to a request, the chat is here.", older: "Show earlier chats" },
   requests: { title: "Requests", empty: "No requests. When somebody you don’t follow writes to you, their first message waits here.", older: "Show earlier requests" },
+  notices: { title: "Notices", empty: "No notices. When somebody follows you, answers you or invites you, it says so here.", older: "Show earlier notices" },
 } as const satisfies Record<ListView, { title: string; empty: string; older: string }>;
 
-/** The reader's chats, or their requests with the answer beside each. */
-export function ChatList({ view, accountId, check, onAnswered }: { view: ListView; accountId: string; check: unknown; /** A request has just left the list. */ onAnswered: () => void }) {
+/** The reader's chats, their requests with the answer beside each, or their notices. */
+export function ChatList({ view, accountId, check, onAnswered }: { view: ListView; accountId: string; check: unknown; /** Something here waits no more. */ onAnswered: () => void }) {
   const items = useRef<HTMLUListElement>(null);
   const isHeld = () => items.current?.querySelector("dialog[open]") != null;
   const { rows, more, task, problem, read, drop } = useInboxList(view, accountId, check, isHeld);
+  const fresh = useNoticesSeen(rows, accountId, onAnswered);
   const router = useRouter();
   // Here and not in the card, which a read may take away while its answer is on the way.
   const whileHere = useWhileHere();
@@ -33,7 +37,7 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
   const status = useRef<HTMLParagraphElement>(null);
   const older = useRef<HTMLButtonElement>(null);
   // A list that is read again by itself can put another chat under the finger.
-  const settledPress = useSettledPress(`${rows?.map((row) => row.chatId)} ${problem?.words} ${said}`);
+  const settledPress = useSettledPress(`${rows?.map(rowId)} ${problem?.words} ${said}`);
 
   // The button that was pressed may be gone, so the reader goes on at the first row it brought.
   useEffect(() => {
@@ -44,7 +48,7 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
 
   async function readOlder() {
     const first = await read("older");
-    if (first) setTarget(first.chatId);
+    if (first) setTarget(rowId(first));
   }
 
   function answered(chatId: string, words: string) {
@@ -69,10 +73,10 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
         </div>
       ) : null}
       {rows?.length ? (
-        <ul ref={items} className={view === "chats" ? styles.chats : styles.requests}>
+        <ul ref={items} className={view === "requests" ? styles.requests : styles.chats}>
           {rows.map((row) => (
-            <li key={row.chatId} data-row={row.chatId} tabIndex={-1} className="focus-ring">
-              {view === "chats" ? <ChatLink row={row} /> : <RequestCard row={row} accountId={accountId} onYes={() => whileHere(() => router.push(chatHref(row.chatId)))} onGone={(why) => answered(row.chatId, why)} />}
+            <li key={rowId(row)} data-row={rowId(row)} tabIndex={-1} className="focus-ring">
+              {"noticeId" in row ? <NoticeLink row={row} isNew={row.isNew || fresh.has(row.noticeId)} /> : view === "chats" ? <ChatLink row={row} /> : <RequestCard row={row} accountId={accountId} onYes={() => whileHere(() => router.push(chatHref(row.chatId)))} onGone={(why) => answered(row.chatId, why)} />}
             </li>
           ))}
         </ul>
@@ -95,6 +99,16 @@ function ChatLink({ row }: { row: ChatRow }) {
         {row.unread > 0 ? <span className={styles.count}>{countWords(row.unread)}<span className="sr-only"> new</span></span> : null}
       </span>
       {state ? <span className={styles.state}>{state}</span> : null}
+    </Link>
+  );
+}
+
+function NoticeLink({ row, isNew }: { row: NoticeRow; isNew: boolean }) {
+  const { name, words, href } = noticeWords(row);
+  return (
+    <Link href={href} prefetch={false} className={`${styles.chat} focus-ring`}>
+      <span className={styles.notice} data-unread={isNew || undefined}>{isNew ? <span className="sr-only">New: </span> : null}{name !== null ? <><bdi>{name}</bdi> {words}</> : words}</span>
+      <span className={styles.time}>{when(row.at)}</span>
     </Link>
   );
 }

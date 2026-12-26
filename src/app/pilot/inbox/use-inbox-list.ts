@@ -2,22 +2,24 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import type { InboxRead } from "@/domains/pilot/inbox/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { recheckAccount } from "@/lib/pilot/page-account";
 
 import { readInbox, type Refused } from "./inbox-api";
-import type { ChatRow } from "./inbox-words";
 import { LIST_PACE, usePoll } from "./use-poll";
 
-export type ListView = "chats" | "requests";
-type Held = { rows: ChatRow[]; next: string | null; pages: number };
+export type ListView = "chats" | "requests" | "notices";
+export type Row = InboxRead<ListView>["rows"][number];
+export const rowId = (row: Row) => ("chatId" in row ? row.chatId : row.noticeId);
+type Held = { rows: Row[]; next: string | null; pages: number };
 /** `quiet` is a read that nobody asked for. */
 type Task = "all" | "older" | "quiet";
 export type InboxList = {
-  /** Null until the first read has answered. */ rows: ChatRow[] | null;
+  /** Null until the first read has answered. */ rows: Row[] | null;
   more: boolean; task: Exclude<Task, "quiet"> | null; problem: (Refused & { task: Task }) | null;
-  /** Reads the list again, or what comes after it, and answers with the first of the older rows. */ read: (task: "all" | "older") => Promise<ChatRow | null>;
-  /** Takes out a chat that has just left this list. */ drop: (chatId: string) => void;
+  /** Reads the list again, or what comes after it, and answers with the first of the older rows. */ read: (task: "all" | "older") => Promise<Row | null>;
+  /** Takes out what has just left this list. */ drop: (id: string) => void;
 };
 
 /**
@@ -34,7 +36,7 @@ export function useRecheckOnce() {
 }
 
 /**
- * The reader's chats or requests. The list is read again from the start each time `check` changes and every few seconds after
+ * The reader's chats, requests or notices. The list is read again from the start each time `check` changes and every few seconds after
  * that, as far down as it was open, and the old rows stay until the new ones are all there. After a refusal they go: this
  * person may not read them now. After no answer they stay, with the problem beside them. While `isHeld` says so, nothing is read
  * that nobody asked for: a sheet that is open on a row would go with the row, and what is typed in it too.
@@ -51,7 +53,7 @@ export function useInboxList(view: ListView, accountId: string, check: unknown, 
 
   const keep = useCallback((next: Held | null) => { shown.current = next; setHeld(next); }, []);
 
-  const read = useCallback(async (kind: Task): Promise<ChatRow | null> => {
+  const read = useCallback(async (kind: Task): Promise<Row | null> => {
     // One that the person waits for is on its way already.
     if (kind === "quiet" && (reading.current || holds.current())) return null;
     reading.current?.abort();
@@ -63,7 +65,7 @@ export function useInboxList(view: ListView, accountId: string, check: unknown, 
     }
     const before = kind === "older" ? shown.current : null;
     const until = kind === "older" ? (before?.pages ?? 0) + 1 : Math.max(1, shown.current?.pages ?? 1);
-    let [rows, next, pages] = [before?.rows ?? [], before?.next ?? null, before?.pages ?? 0];
+    let [rows, next, pages]: [Row[], string | null, number] = [before?.rows ?? [], before?.next ?? null, before?.pages ?? 0];
     try {
       do {
         const sent = await readInbox({ view, ...(next === null ? {} : { after: next }) }, accountId, stop.signal);
@@ -76,9 +78,9 @@ export function useInboxList(view: ListView, accountId: string, check: unknown, 
           setTask(null);
           return null;
         }
-        // A chat that got a new message in between is on two pages, and belongs where it was read first.
-        const known = new Set(rows.map((row) => row.chatId));
-        [rows, next, pages] = [[...rows, ...sent.value.rows.filter((row) => !known.has(row.chatId))], sent.value.next, pages + 1];
+        // What moved up in between is on two pages, and belongs where it was read first.
+        const known = new Set(rows.map(rowId));
+        [rows, next, pages] = [[...rows, ...sent.value.rows.filter((row: Row) => !known.has(rowId(row)))], sent.value.next, pages + 1];
       } while (next !== null && pages < until);
     } catch {
       // Stopped by a newer read, or because the list left the page.
@@ -103,9 +105,9 @@ export function useInboxList(view: ListView, accountId: string, check: unknown, 
   usePoll(useCallback(() => read("quiet"), [read]), LIST_PACE);
 
   // A read on its way may still have the chat, so that one starts again. So does a list with nothing left of what it had read.
-  const drop = useCallback((chatId: string) => {
+  const drop = useCallback((id: string) => {
     const now = shown.current;
-    const rows = now?.rows.filter((row) => row.chatId !== chatId) ?? [];
+    const rows = now?.rows.filter((row) => rowId(row) !== id) ?? [];
     if (now) keep({ ...now, rows });
     if (reading.current || (rows.length === 0 && now?.next)) void read("all");
   }, [keep, read]);
