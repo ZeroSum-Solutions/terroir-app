@@ -40,6 +40,15 @@ async function addSecond() {
 /** Leaving the tab and coming back. */
 const comeBack = async () => { await act(async () => requestPilotVisibilityCheck()); await settle(); };
 
+describe("the picture of a unit", () => {
+  it("is its photo, or its rows as long as it has none", async () => {
+    await addUnit("Plain");
+    await addUnit("With a photo", { photo: { mediaId: await server.world.addPhoto(server.cellar.accountId), description: null, corners: null } });
+    const shown = await open();
+    expect([...shown.querySelectorAll("li")].map((card) => [card.textContent!.includes("Plain"), card.querySelectorAll("[style*='--columns']").length, card.querySelectorAll("img").length])).toEqual([[true, 2, 0], [false, 0, 1]]);
+  });
+});
+
 describe("whose storage it is", () => {
   it("asks a visitor to sign in, and reads nothing", async () => {
     server.signedIn = null;
@@ -145,7 +154,7 @@ describe("the list", () => {
     await addUnit("Rack with a gap", { rows: [{ ...plainRow, missing: [2, 3] }] });
     await command(server, { kind: "arrange", unitId: rack, expectedVersion: 1, moves: [{ bottleId, from: null, to: { row: 1, column: 1, place: 1 } }] });
     const shown = await open();
-    const cards = [...shown.querySelectorAll("li a")].map((card) => [...card.querySelectorAll("span span")].map((one) => one.textContent));
+    const cards = [...shown.querySelectorAll("li a")].map((card) => [...card.querySelectorAll("span > span")].filter((one) => !one.closest("[aria-hidden]")).map((one) => one.textContent));
     expect(cards).toEqual([
       ["Test rack", "Rack in Test kitchen", "2 rows, 4 across", "1 of 8 slots filled"],
       ["Test bin", "Diamond bins in Test kitchen / Test shelf", "1 row, 1 across, up to 12 bottles in each opening", "0 of 12 slots filled"],

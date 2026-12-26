@@ -12,6 +12,7 @@ import { CARD } from "../setup/setup-api";
 import { CellarOnly, Failed, OFF } from "./cellar-only";
 import { FindBottle } from "./find-bottle";
 import { forgetWords, wordsFor } from "./parting-words";
+import { RackModel } from "./rack-model";
 import { UnitForm } from "./unit-form";
 import { filledWords, sizeWords, unitHref, whereWords } from "./unit-words";
 import { useStorageRead, type Cellar } from "./use-storage";
@@ -106,7 +107,7 @@ function UnitCard({ unit, href }: { unit: StorageUnit; href: string }) {
   return (
     <Link href={href} onClick={guarded(href)} className={`${CARD} flex min-h-11 items-start gap-md focus-ring`}>
       {/* The unit's own page says what the photo shows. Here it is small, and the words beside it name the unit. */}
-      {unit.photo ? <span aria-hidden="true" className="block w-20 shrink-0"><Photo photo={{ ...unit.photo, description: null }} /></span> : null}
+      <span aria-hidden="true" className="block w-20 shrink-0">{unit.photo ? <Photo photo={{ ...unit.photo, description: null }} /> : <RackModel rows={unit.rows} />}</span>
       <span className="grid min-w-0 gap-2xs">
         <span className="wrap-anywhere font-serif text-subheading font-semibold underline">{unit.name}</span>
         <span className="wrap-anywhere text-control text-ink-soft">{whereWords(unit)}</span>
