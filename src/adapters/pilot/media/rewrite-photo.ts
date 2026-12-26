@@ -1,4 +1,4 @@
-import sharp from "sharp";
+import sharp, { type Metadata } from "sharp";
 
 import type { MediaAnswer, MediaRefusalCode } from "@/domains/pilot/media/port";
 import { jpegParts, pngParts } from "./picture-parts";
@@ -19,7 +19,7 @@ export const SOURCE_MAX_SIDE = 16_384;
  * plain photo takes. A small file can ask for far more, with transparency, 16 bits a colour or a progressive JPEG.
  */
 export const SOURCE_MAX_MEMORY = SOURCE_MAX_PIXELS * 3;
-/** How many photos one server process opens at the same time. The memory that each can take sets this number. */
+/** How many photos one server process opens at the same time. Each can take about 240 MB, and that sets this number. */
 export const AT_ONCE = 2;
 
 export type RewrittenPhoto = { bytes: Uint8Array; width: number; height: number };
@@ -41,9 +41,8 @@ function kindOf(file: Uint8Array): "jpeg" | "png" | "webp" | "heic" | null {
   return !brands.includes("avif") && !brands.includes("avis") && brands.some((brand) => HEIF_BRANDS.includes(brand)) ? "heic" : null;
 }
 
-/** Whether opening this photo would take too much, by its header alone. */
-async function isTooLarge(picture: Uint8Array): Promise<boolean> {
-  const { width, height, channels, depth, format, isProgressive } = await sharp(picture, { limitInputPixels: false }).metadata();
+/** Whether opening this photo would take too much, by its header. */
+function isTooLarge({ width, height, channels, depth, format, isProgressive }: Metadata): boolean {
   const bytesEach = channels * (depth === "ushort" || (format === "jpeg" && isProgressive) ? 2 : 1);
   return Math.max(width, height) > SOURCE_MAX_SIDE || width * height > SOURCE_MAX_PIXELS || width * height * bytesEach > SOURCE_MAX_MEMORY;
 }
@@ -59,8 +58,9 @@ export async function rewritePhoto(file: Uint8Array): Promise<MediaAnswer<Rewrit
   try {
     const picture = kind === "jpeg" ? jpegParts(file) : kind === "png" ? pngParts(file) : file;
     if ("refusal" in picture) return refuse(picture.refusal);
-    if (await isTooLarge(picture)) return refuse("MEDIA_FILE_TOO_MANY_PIXELS");
-    if (((await sharp(picture).metadata()).pages ?? 1) > 1) return refuse("MEDIA_FILE_MOVING");
+    const header = await sharp(picture, { limitInputPixels: false }).metadata(); // opens nothing yet
+    if (isTooLarge(header)) return refuse("MEDIA_FILE_TOO_MANY_PIXELS");
+    if ((header.pages ?? 1) > 1) return refuse("MEDIA_FILE_MOVING");
     // Some phones write files that only cause a warning. A file that is cut off is an error.
     const { data, info } = await sharp(picture, { limitInputPixels: SOURCE_MAX_PIXELS, failOn: "error" })
       .timeout({ seconds: 10 }) // Doesn't count the time to open or turn a photo. The limits above bound that.

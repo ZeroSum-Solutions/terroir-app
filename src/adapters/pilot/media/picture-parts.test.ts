@@ -84,7 +84,7 @@ describe("a PNG", () => {
     const pale = await sharp({ create: { width: 9, height: 9, channels: 4, background: { r: 1, g: 2, b: 3, alpha: 0.5 } } }).png({ palette: true }).toBuffer();
     expect(pale.includes("PLTE") && pale.includes("tRNS")).toBe(true);
     for (const file of [tagged, pale]) {
-      const kept = cleaned(pngParts(file));
+      const kept = Buffer.from(pngParts(file) as Uint8Array);
       const about = async (one: Buffer) => { const { width, height, orientation, icc } = await sharp(one).metadata(); return { width, height, orientation, icc }; };
       expect(await about(kept)).toEqual(await about(file));
       expect(await sharp(kept).raw().toBuffer()).toEqual(await sharp(file).raw().toBuffer());
@@ -94,7 +94,7 @@ describe("a PNG", () => {
   });
 
   it("keeps the parts that say how to show the picture", () => {
-    const base = cleaned(pngParts(plain)) as Buffer;
+    const base = Buffer.from(pngParts(plain) as Uint8Array);
     for (const kind of ["PLTE", "tRNS", "gAMA", "cHRM", "sRGB", "iCCP", "eXIf"]) {
       const note = part(kind, Buffer.from([1, 2, 3]));
       expect(cleaned(pngParts(put(base, HEADER_END, note)))).toEqual(put(base, HEADER_END, note));
@@ -113,7 +113,7 @@ describe("a PNG", () => {
   it("keeps all its data, however many parts it comes in", () => {
     const at = plain.indexOf("IDAT") - 4;
     const many = put(plain, at, ...Array<Buffer>(50_000).fill(part("IDAT", Buffer.alloc(0))));
-    expect(cleaned(pngParts(many)).length).toBe(cleaned(pngParts(plain)).length + 50_000 * 12);
+    expect(cleaned(pngParts(many))).toHaveLength(cleaned(pngParts(plain)).length + 50_000 * 12);
   });
 
   it("is refused when it moves", () => {
