@@ -212,7 +212,8 @@ describe("whose page it is", () => {
     // Another device gives both answers. The one to the age didn't come from here, so its line leaves the focus alone.
     await elsewhere({ kind: "confirm_age", age });
     await backToTab();
-    expect([said(page), document.activeElement]).toEqual([["Your age is confirmed."], document.body]);
+    // The question that comes back still has its words, because nobody knows yet what became of its answer.
+    expect([said(page), document.activeElement]).toEqual([["Your age is confirmed.", expect.stringContaining("we don't know if this was saved")], document.body]);
     await elsewhere({ kind: "set_consent", consent });
     await backToTab();
     server.account = null;
