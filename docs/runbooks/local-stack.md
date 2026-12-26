@@ -216,16 +216,14 @@ verification marker that names the cluster id, the network, both containers and 
 data volume, and replays the undo journal under `~/.cache/terroir-rebuild/live-journal/`
 for that cluster, then hands the suite the canonical IPv4 URLs with the marker.
 
-Browser specs run through the same command, one exact list and nothing else:
+Browser specs run through the same command, for example:
 
 ```
 pnpm verify:phase e2e/pilot-scope.test.ts
-pnpm verify:phase e2e/pilot-receiving.test.ts
-pnpm verify:phase e2e/pilot-proposal-receiving.test.ts
 ```
 
-The list is `BROWSER_SPECS` in [browser-run.mjs](../../scripts/local/browser-run.mjs), and
-`playwright.config.ts` matches the same three. Name a spec exactly as above: another e2e
+The full list is `BROWSER_SPECS` in [browser-run.mjs](../../scripts/local/browser-run.mjs), and
+`playwright.config.ts` matches the same specs. Name one exactly as it stands there: another e2e
 file, a directory, `./` or a path with `..` is refused, and so is a browser spec next to a
 live suite in one command. SQL and unit paths may join it.
 
