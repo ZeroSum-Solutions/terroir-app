@@ -70,9 +70,11 @@ other program holds its 583xx ports: the volumes are deleted before the start ca
 busy port.
 
 After a schema change, `pnpm db:types` writes `src/types/database.ts` from the running stack
-and `pnpm db:types --check` only compares. Both need the pinned generator image; the refusal
-names it. Do not use the older `types:gen` and `types:check:local` scripts for this file:
-the installed CLI writes a different shape that fails the type check.
+and `pnpm db:types --check` only compares. Both need the pinned generator image, which the
+bootstrap does not pull. The refusal prints the pull command, and one digest covers arm64
+and x86-64. If the registry answers "Data limit exceeded", pull the same digest from
+`ghcr.io/supabase/postgres-meta`. Do not use the older `types:gen` and `types:check:local`
+scripts for this file: the installed CLI writes a different shape that fails the type check.
 
 ### Start the app
 
