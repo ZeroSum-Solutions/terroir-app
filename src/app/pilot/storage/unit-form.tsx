@@ -8,12 +8,13 @@ import { SelectField } from "@/components/terroir-ui/select-field";
 import type { AttachedPhotos } from "@/domains/pilot/media/port";
 import {
   STORAGE_COLUMNS_MAX, STORAGE_LOOKS, STORAGE_NAME_MAX, STORAGE_PILE_MAX, STORAGE_ROWS_MAX, STORAGE_SLOTS_MAX, storageCommandSchema,
-  type StorageCommand, type StorageLook,
+  type StorageCommand, type StorageLook, type StorageUnit,
 } from "@/domains/pilot/storage/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { PhotoPicker } from "../media/photo-picker";
 import { CARD, INPUT, PRIMARY_LINK, useLeaveGuard } from "../setup/setup-api";
 import { Failed, useTyping } from "./cellar-only";
+import { asBefore } from "./row-edits";
 import { collectionHref, count, OPENINGS, placeWords, wayOut } from "./unit-words";
 import { usePlaces, useStorageCommand, type Cellar } from "./use-storage";
 
@@ -38,31 +39,39 @@ function sizeProblems(draft: Draft): Problems {
 }
 const tooMany = (slots: number) => `That makes ${count(slots, "slot", "slots")}. A rack can have up to ${STORAGE_SLOTS_MAX.toLocaleString("en")} here, so add it as two.`;
 
-/** The command for what was typed, or what is wrong with it. A new unit has all rows the same. Single ones are changed afterwards. */
-function checked(draft: Draft, photos: AttachedPhotos | null): { command: StorageCommand } | { problems: Problems } {
+/** The command for what was typed, or what is wrong with it. A new unit has all rows the same, and a changed one keeps its rows. */
+function checked(draft: Draft, photos: AttachedPhotos | null, unit: StorageUnit | null): { command: StorageCommand } | { problems: Problems } {
   const problems: Problems = {
     ...(draft.name.trim() === "" && { name: "Give it a name, such as “Kitchen rack”." }),
     ...(draft.placeId === "" && { placeId: "Choose where it stands." }),
-    ...sizeProblems(draft),
+    ...(unit ? {} : sizeProblems(draft)),
     ...(photos === null && { photo: "The photo isn’t ready. Wait for it, or do what it says beside it." }),
   };
   if (Object.keys(problems).length > 0) return { problems };
   const photo = photos?.photos[0];
+  // The corners of the grid belong to one photo, so another one starts without them.
+  const corners = photo && photo.mediaId === unit?.photo?.mediaId ? unit.photo.corners : null;
+  const said = { name: draft.name, look: draft.look, placeId: draft.placeId, photo: photo ? { ...photo, corners } : null };
   const { rows, columns, holds } = sizeOf(draft);
-  const command = storageCommandSchema.safeParse({
-    kind: "create_unit", name: draft.name, look: draft.look, placeId: draft.placeId, photo: photo ? { ...photo, corners: null } : null,
-    rows: Array.from({ length: rows! }, () => ({ columns, holds, pile: draft.holds === "pile", missing: [], height: 10 })),
-  });
+  const command = storageCommandSchema.safeParse(unit
+    ? { kind: "change_unit", unitId: unit.unitId, expectedVersion: unit.unitVersion, ...said, rows: asBefore(unit.rows), takesOut: 0 }
+    : { kind: "create_unit", ...said, rows: Array.from({ length: rows! }, () => ({ columns, holds, pile: draft.holds === "pile", missing: [], height: 10 })) });
   return command.success ? { command: command.data } : { problems: { name: "Some characters in this name can’t be saved. Type it again." } };
 }
 
 /**
- * Adds a rack, a fridge or a bin: what it is, where it stands, its photo and its size. `onClose` comes when the person stops,
+ * Adds a rack, a fridge or a bin, or changes `opened`: what it is, where it stands and its photo. `onClose` comes when the person stops,
  * with whether something was sent: then the page can show something else than what is saved, and has to read it again.
  */
-export function UnitForm({ cellar, onSaved, onClose }: { cellar: Cellar; onSaved: (unitId: string) => void; onClose: (again: boolean) => void }) {
-  const [draft, setDraft] = useState<Draft>(EMPTY);
-  const [photos, setPhotos] = useState<AttachedPhotos | null>({ photos: [], shown: [] });
+export function UnitForm({ cellar, opened = null, onSaved, onClose }: { cellar: Cellar; opened?: StorageUnit | null; onSaved: (unitId: string) => void; onClose: (again: boolean) => void }) {
+  /** A read that comes while the form is open can bring another version. What the person changes is the one that they saw. */
+  const [unit] = useState(opened);
+  const [start] = useState(() => ({
+    draft: unit ? { ...EMPTY, name: unit.name, look: unit.look, placeId: unit.place.placeId } : EMPTY,
+    photos: unit?.photo ? [{ mediaId: unit.photo.mediaId, description: unit.photo.description, width: unit.photo.width, height: unit.photo.height }] : [],
+  }));
+  const [draft, setDraft] = useState<Draft>(start.draft);
+  const [photos, setPhotos] = useState<AttachedPhotos | null>({ photos: start.photos.map(({ mediaId, description }) => ({ mediaId, description })), shown: [] });
   /** What was wrong when the person last pressed the button. What is right by now goes, and a new mistake waits for the next press. */
   const [missed, setMissed] = useState<{ names: string[]; turn: number }>({ names: [], turn: 0 });
   /** How often a link on the page was turned away since the person last typed or sent. */
@@ -76,7 +85,8 @@ export function UnitForm({ cellar, onSaved, onClose }: { cellar: Cellar; onSaved
   const answer = useRef<HTMLDivElement>(null);
   const id = useId();
 
-  const dirty = JSON.stringify(draft) !== JSON.stringify(EMPTY) || photos === null || photos.photos.length > 0;
+  const pictures = photos && JSON.stringify(photos.photos.map(({ mediaId, description }) => [mediaId, description]));
+  const dirty = JSON.stringify(draft) !== JSON.stringify(start.draft) || pictures !== JSON.stringify(start.photos.map(({ mediaId, description }) => [mediaId, description]));
   useLeaveGuard(!done && (dirty || busy), () => { setHeld((times) => times + 1); return true; });
   useTyping(dirty && !busy && !done, () => onClose(problem !== null));
   // The button that opened this is gone.
@@ -110,7 +120,7 @@ export function UnitForm({ cellar, onSaved, onClose }: { cellar: Cellar; onSaved
   /** With one place there is nothing to choose. */
   const full = { ...draft, placeId: draft.placeId || (places.length === 1 ? places[0].placeId : "") };
   const { slots } = sizeOf(draft);
-  const result = missed.names.length > 0 ? checked(full, photos) : null;
+  const result = missed.names.length > 0 ? checked(full, photos, unit) : null;
   const problems: Problems = result && "problems" in result ? Object.fromEntries(Object.entries(result.problems).filter(([name]) => missed.names.includes(name))) : {};
   const set = (patch: Partial<Draft>) => { setDraft((last) => ({ ...last, ...patch })); setHeld(0); };
   const field = (name: keyof Draft) => ({
@@ -122,7 +132,7 @@ export function UnitForm({ cellar, onSaved, onClose }: { cellar: Cellar; onSaved
     setHeld(0);
     // While nobody knows whether it was saved, only exactly the same is sent, whatever the page has read since.
     if (unsure) return finish(await resend());
-    const ready = checked(full, photos);
+    const ready = checked(full, photos, unit);
     const names = "problems" in ready ? Object.keys(ready.problems) : [];
     setMissed(({ turn }) => ({ names, turn: turn + 1 }));
     if ("command" in ready) finish(await send(ready.command));
@@ -134,14 +144,16 @@ export function UnitForm({ cellar, onSaved, onClose }: { cellar: Cellar; onSaved
     onSaved(saved.unitId);
   }
   const link = problem ? wayOut(problem.code) : null;
+  const [verb, sending] = unit ? ["Save", "Saving…"] : ["Add it", "Adding…"];
   const off = busy || unsure || done;
   /** Why a link on the page was turned away. */
   const staying = busy ? "This is still being sent. Wait for the answer before you leave."
-    : unsure ? "We don’t know if this was saved. Send it again, or press See what is saved, before you leave." : "This isn’t saved yet. Add it, or cancel, before you leave.";
+    : problem?.code === "STORAGE_UNIT_STALE" ? "This was changed after you opened it, so it can’t be saved. Press See what is saved before you leave."
+    : unsure ? "We don’t know if this was saved. Send it again, or press See what is saved, before you leave." : `This isn’t saved yet. ${unit ? "Save" : "Add"} it, or cancel, before you leave.`;
 
   return (
     <form ref={form} noValidate onSubmit={submit} className={`${CARD} grid gap-lg`} aria-labelledby={`${id}-title`}>
-      <h2 ref={title} tabIndex={-1} id={`${id}-title`} className="font-serif text-subheading outline-none">Add a rack, fridge or bin</h2>
+      <h2 ref={title} tabIndex={-1} id={`${id}-title`} className="wrap-anywhere font-serif text-subheading outline-none">{unit ? `Change ${unit.name}` : "Add a rack, fridge or bin"}</h2>
       {/* While it isn't known whether it was saved, only the same thing can be sent again. Anything else could add a second one. */}
       <fieldset disabled={off} className="grid min-w-0 gap-md">
         <Field label="Name" {...field("name")}>{(tied) => <input {...tied} type="text" maxLength={STORAGE_NAME_MAX} autoComplete="off" className={INPUT} />}</Field>
@@ -156,18 +168,22 @@ export function UnitForm({ cellar, onSaved, onClose }: { cellar: Cellar; onSaved
             </SelectField>
           )}
         </Field>
-        <div className="grid grid-cols-2 gap-md">
-          <Field label="Rows" {...field("rows")}>{(tied) => <input {...tied} type="text" inputMode="numeric" maxLength={4} autoComplete="off" className={INPUT} />}</Field>
-          <Field label="Openings in a row" {...field("columns")}>{(tied) => <input {...tied} type="text" inputMode="numeric" maxLength={4} autoComplete="off" className={INPUT} />}</Field>
-        </div>
-        <Field label="In each opening" {...field("holds")}>
-          {(tied) => <SelectField {...tied} className={INPUT}>{(["1", "2", "3", "pile"] as const).map((key) => <option key={key} value={key}>{OPENINGS[key]}</option>)}</SelectField>}
-        </Field>
-        {draft.holds === "pile" ? (
-          <Field label="Most bottles in one pile" {...field("pile")}>{(tied) => <input {...tied} type="text" inputMode="numeric" maxLength={4} autoComplete="off" className={INPUT} />}</Field>
-        ) : null}
-        <p role="status" className="text-control text-ink-soft">{slots === null ? "Count the rows and the openings as you face it." : `That makes ${count(slots, "slot", "slots")}.`}</p>
-        <PhotoPicker accountId={cellar.accountId} opened={[]} most={1} onChange={setPhotos} disabled={off} />
+        {unit ? null : (
+          <>
+            <div className="grid grid-cols-2 gap-md">
+              <Field label="Rows" {...field("rows")}>{(tied) => <input {...tied} type="text" inputMode="numeric" maxLength={4} autoComplete="off" className={INPUT} />}</Field>
+              <Field label="Openings in a row" {...field("columns")}>{(tied) => <input {...tied} type="text" inputMode="numeric" maxLength={4} autoComplete="off" className={INPUT} />}</Field>
+            </div>
+            <Field label="In each opening" {...field("holds")}>
+              {(tied) => <SelectField {...tied} className={INPUT}>{(["1", "2", "3", "pile"] as const).map((key) => <option key={key} value={key}>{OPENINGS[key]}</option>)}</SelectField>}
+            </Field>
+            {draft.holds === "pile" ? (
+              <Field label="Most bottles in one pile" {...field("pile")}>{(tied) => <input {...tied} type="text" inputMode="numeric" maxLength={4} autoComplete="off" className={INPUT} />}</Field>
+            ) : null}
+            <p role="status" className="text-control text-ink-soft">{slots === null ? "Count the rows and the openings as you face it." : `That makes ${count(slots, "slot", "slots")}.`}</p>
+          </>
+        )}
+        <PhotoPicker accountId={cellar.accountId} opened={start.photos} most={1} onChange={setPhotos} disabled={off} />
         {problems.photo ? <Wrong>{problems.photo}</Wrong> : null}
       </fieldset>
       {problem || held > 0 ? (
@@ -177,8 +193,8 @@ export function UnitForm({ cellar, onSaved, onClose }: { cellar: Cellar; onSaved
         </div>
       ) : null}
       <div className="flex flex-wrap gap-sm">
-        <PressButton tone="primary" type="submit" busy={busy || done}>{done ? "Added. Opening it…" : busy ? "Adding…" : unsure ? "Send again" : "Add it"}</PressButton>
-        <PressButton disabled={busy || done} onClick={() => onClose(problem !== null)}>{unsure ? "See what is saved" : "Cancel"}</PressButton>
+        <PressButton tone="primary" type="submit" busy={busy || done}>{done ? (unit ? "Saved" : "Added. Opening it…") : busy ? sending : unsure ? "Send again" : verb}</PressButton>
+        <PressButton disabled={busy || done} onClick={() => onClose(problem !== null)}>{unsure || problem?.code === "STORAGE_UNIT_STALE" ? "See what is saved" : "Cancel"}</PressButton>
       </div>
     </form>
   );

@@ -35,9 +35,10 @@ export function useTyping(typing: boolean, drop: () => void) {
 
 /**
  * Shows its content for one personal cellar of the signed-in person: the one in the address, or the only one there is. With
- * several and none named, the person picks. Each return to the tab hides the page until the same account is confirmed.
+ * several and none named, the person picks. Each return to the tab hides the page until the same account is confirmed. `title` is for a
+ * page whose heading comes with its content.
  */
-export function CellarOnly({ children }: { children: (cellar: Cellar) => ReactNode }) {
+export function CellarOnly({ title, children }: { title?: string; children: (cellar: Cellar) => ReactNode }) {
   const session = useSessionRevision();
   const params = useSearchParams();
   const pathname = usePathname();
@@ -78,19 +79,20 @@ export function CellarOnly({ children }: { children: (cellar: Cellar) => ReactNo
   }, []);
   useRetryOnReconnect(load.kind === "unavailable", retry);
 
+  const named = (content: ReactNode) => (title ? <Named title={title}>{content}</Named> : content);
   if (load.kind === "signed-out") {
-    return (
+    return named(
       <section className={CARD}>
         <h2 className="font-serif text-subheading">You’re signed out</h2>
         <p className="mt-xs text-control text-ink-soft">Sign in to see where your bottles are.</p>
         {/* Plain link: /login is a document-only entrance. */}
         <a href="/login" className={`mt-md ${PRIMARY_LINK}`}>Sign in</a>
-      </section>
+      </section>,
     );
   }
-  if (load.kind === "no-cellar") return <NoCellar />;
-  if (load.kind === "unavailable") return <Failed words={load.message} onRetry={retry} />;
-  if (load.kind === "loading" || load.session !== session.changes) return <p role="status" className="text-control text-ink-soft">Checking who is signed in…</p>;
+  if (load.kind === "no-cellar") return named(<NoCellar />);
+  if (load.kind === "unavailable") return named(<Failed words={load.message} onRetry={retry} />);
+  if (load.kind === "loading" || load.session !== session.changes) return named(<p role="status" className="text-control text-ink-soft">Checking who is signed in…</p>);
 
   const { accountId, cellars, confirmed, count } = load;
   const asked = params.getAll("tenantId").length > 0;
@@ -102,24 +104,30 @@ export function CellarOnly({ children }: { children: (cellar: Cellar) => ReactNo
     next.set("tenantId", tenantId);
     return `${pathname}?${next}`;
   }
+  const held = heldBy(confirmed, session.checks);
+  const heading = title && (held || !cellar);
   return (
-    <HeldScreen held={heldBy(confirmed, session.checks)} onRetry={retry} onClear={drop ?? undefined}>
-      {cellar ? (
-        <Typing value={setDrop}>
-          <Fragment key={`${accountId}/${cellar.tenantId}`}>{children({ accountId, tenantId: cellar.tenantId, check: count })}</Fragment>
-        </Typing>
-      ) : cellars.length === 0 ? <NoCellar /> : (
-        <section className={CARD}>
-          <h2 className="font-serif text-subheading">Choose a cellar</h2>
-          <div className="mt-md flex flex-wrap gap-sm">
-            {cellars.map(({ tenantId, tenantName }) => {
-              const href = hrefFor(tenantId);
-              return <Link key={tenantId} href={href} onClick={guarded(href)} className={`${SECONDARY_LINK} wrap-anywhere`}>{tenantName}</Link>;
-            })}
-          </div>
-        </section>
-      )}
-    </HeldScreen>
+    // Always here, so that the content stays the same one, with what is typed in it.
+    <div className={heading ? "grid gap-md" : undefined}>
+      {heading ? <h1 className="font-serif">{title}</h1> : null}
+      <HeldScreen held={held} onRetry={retry} onClear={drop ?? undefined}>
+        {cellar ? (
+          <Typing value={setDrop}>
+            <Fragment key={`${accountId}/${cellar.tenantId}`}>{children({ accountId, tenantId: cellar.tenantId, check: count })}</Fragment>
+          </Typing>
+        ) : cellars.length === 0 ? <NoCellar /> : (
+          <section className={CARD}>
+            <h2 className="font-serif text-subheading">Choose a cellar</h2>
+            <div className="mt-md flex flex-wrap gap-sm">
+              {cellars.map(({ tenantId, tenantName }) => {
+                const href = hrefFor(tenantId);
+                return <Link key={tenantId} href={href} onClick={guarded(href)} className={`${SECONDARY_LINK} wrap-anywhere`}>{tenantName}</Link>;
+              })}
+            </div>
+          </section>
+        )}
+      </HeldScreen>
+    </div>
   );
 }
 
@@ -130,8 +138,11 @@ const NoCellar = () => (
   </section>
 );
 
-/** What could not be shown, and the way to ask again. With `onCancel` it stands in for something the person opened, so it takes the focus and has a way back. */
-export function Failed({ words, onRetry, onCancel }: { words: string; onRetry: () => void; onCancel?: () => void }) {
+/** A heading, for as long as the page has no other. */
+export const Named = ({ title, children }: { title: string; children: ReactNode }) => <div className="grid gap-md"><h1 className="font-serif">{title}</h1>{children}</div>;
+
+/** What could not be shown, or is not known, and the way to ask again. With `onCancel` it stands in for something the person opened, so it takes the focus and has a way back. */
+export function Failed({ words, onRetry, onCancel, verb = "Try again" }: { words: string; onRetry: () => void; onCancel?: () => void; verb?: string }) {
   const box = useRef<HTMLDivElement>(null);
   const reason = useRef<HTMLParagraphElement>(null);
   const opened = onCancel !== undefined;
@@ -145,7 +156,7 @@ export function Failed({ words, onRetry, onCancel }: { words: string; onRetry: (
     <div ref={box} className={`${CARD} grid justify-items-start gap-md`}>
       <p ref={reason} tabIndex={-1} role="alert" className="w-full rounded-md bg-risk-wash p-sm text-control text-risk-ink outline-none">{words}</p>
       <div className="flex flex-wrap gap-sm">
-        <PressButton onClick={again}>Try again</PressButton>
+        <PressButton onClick={again}>{verb}</PressButton>
         {onCancel ? <PressButton onClick={onCancel}>Cancel</PressButton> : null}
       </div>
     </div>

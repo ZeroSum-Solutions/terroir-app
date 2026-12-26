@@ -10,6 +10,7 @@ import { guarded } from "@/lib/pilot/guarded-link";
 import { Photo } from "../media/photo";
 import { CARD } from "../setup/setup-api";
 import { CellarOnly, Failed } from "./cellar-only";
+import { forgetWords, wordsFor } from "./parting-words";
 import { UnitForm } from "./unit-form";
 import { filledWords, sizeWords, unitHref, whereWords } from "./unit-words";
 import { useStorageRead, type Cellar } from "./use-storage";
@@ -26,8 +27,11 @@ function Units({ cellar }: { cellar: Cellar }) {
   const router = useRouter();
   const { value, refused, stale, reload } = useStorageRead({ view: "units", tenantId: cellar.tenantId }, cellar);
   const [adding, setAdding] = useState(false);
+  /** What the page before had to say, until something is added. */
+  const [words, setWords] = useState(() => wordsFor(cellar));
   const closed = useRef(false);
   const add = useRef<HTMLButtonElement>(null);
+  const said = useRef<HTMLParagraphElement>(null);
   const page = useRef<HTMLDivElement>(null);
   // The form that had the focus is gone.
   useEffect(() => { if (!adding && closed.current) add.current?.focus(); }, [adding]);
@@ -36,6 +40,12 @@ function Units({ cellar }: { cellar: Cellar }) {
   // Without a word the person would take the old list for what is saved.
   const unread = stale && refused !== null;
   useEffect(() => { if (unread && document.activeElement === add.current) showWhy(); }, [unread]);
+  const loaded = value !== null;
+  useEffect(() => {
+    if (!loaded) return;
+    forgetWords();
+    said.current?.focus();
+  }, [loaded]);
 
   if (adding) {
     const close = (again: boolean) => { closed.current = true; setAdding(false); if (again) reload(); };
@@ -45,11 +55,13 @@ function Units({ cellar }: { cellar: Cellar }) {
   if (!value) return refused ? <Failed words={refused.words} onRetry={reload} /> : <p role="status" className="text-control text-ink-soft">Loading your storage…</p>;
   function begin() {
     if (stale) return showWhy();
+    setWords(null);
     setAdding(true);
   }
   return (
     <div ref={page} className="grid gap-lg">
       {refused ? <Failed words={refused.words} onRetry={reload} /> : null}
+      {words ? <p ref={said} tabIndex={-1} className="wrap-anywhere text-control font-medium outline-none">{words}</p> : null}
       {/* What is saved can be something else than this list: a rack may have been added although no answer came. */}
       <p role="status" className={stale && !refused ? "text-control text-ink-soft" : "sr-only"}>{stale && !refused ? "Loading what is saved…" : ""}</p>
       {value.units.length === 0
