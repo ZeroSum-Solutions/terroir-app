@@ -73,9 +73,27 @@ describe("what a member changes", () => {
     expect(await post(command)).toEqual({ status: 200, ...answer, kind: command.kind });
     expect(calls.map((call) => [call.what, call.token])).toEqual([["GET user", token], [rpc(name), token]]);
     expect(calls[1].body).toEqual({ p_operation_key: operationKey, ...args });
-    // An answer to something else is no answer.
-    replies.set(rpc(name), says({ ...answer, kind: command.kind === "set_consent" ? "confirm_age" : "set_consent" }));
+    // A whole and valid answer to something else is no answer.
+    replies.set(rpc(name), says({ ...done, kind: "delete_account", outcome: "membership_closed" }));
     expect(await post(command)).toMatchObject({ status: 503, code: "PEOPLE_UNAVAILABLE", message: expect.stringMatching(/^We don't know if this was saved\./u) as string });
+    // Someone else signed in since the page was opened: nothing of theirs is touched.
+    calls.length = 0;
+    expect(await post({ ...command, accountId: other })).toMatchObject({ status: 409, code: "ACCOUNT_CHANGED" });
+    expect(asked()).toEqual(["GET user"]);
+  });
+
+  it("sends the yes or no that the person gave", async () => {
+    await signIn();
+    const no = { oldEnough: false, ruleVersion: AGE_RULE.version, country: "ES" }, yes = { agreed: true, version: MEMBER_CONSENT.version };
+    const joins = { kind: "join", handle: "invented_person", displayName: "Invented Person" };
+    for (const [command, name, sent] of [
+      [{ kind: "confirm_age", age: no }, "confirm_member_age", { p_old_enough: false }], [{ kind: "set_consent", consent: yes }, "set_member_consent", { p_agreed: true }],
+      [{ ...joins, age: no, consent: yes }, "join_terroir", { p_old_enough: false, p_agreed: true }], [{ ...joins, age, consent }, "join_terroir", { p_old_enough: true, p_agreed: false }],
+    ] as const) {
+      replies.set(rpc(name), raise("PEOPLE_AGE_NEEDED"));
+      expect(await post(command)).toMatchObject({ status: 403, code: "PEOPLE_AGE_NEEDED" });
+      expect(calls.at(-1)).toMatchObject({ what: rpc(name), body: sent });
+    }
   });
 
   it("keeps the words of a refusal, also of one that another lane names", async () => {
@@ -105,6 +123,12 @@ describe("what a member reads for themselves", () => {
     replies.set(what, says(answer));
     expect(await get(query)).toEqual({ status: 200, ...answer });
     expect(calls.map((call) => [call.what, call.token, call.body])).toEqual([["GET user", token, null], [what, token, args]]);
+  });
+
+  it.each([["?view=me", ME], ["?view=records", OPEN], ["?view=find&handle=some", FIND]])("asks them to sign in when the database no longer knows them: %s", async (query, what) => {
+    await signIn();
+    replies.set(what, raise("SETUP_AUTH_REQUIRED", "28000"));
+    expect(await get(query)).toEqual({ status: 401, code: "SETUP_AUTH_REQUIRED", message: PEOPLE_REFUSALS.SETUP_AUTH_REQUIRED.message });
   });
 
   it("needs a current age answer to find people, and says nothing about saving", async () => {
