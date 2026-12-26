@@ -103,12 +103,23 @@ export async function deletePhoto(session: PinnedSession, sent: DeleteRequest): 
 /** The bytes of a photo that `read_media` or `public_read_media` has just said yes to, for this reader. */
 export const photoBytes = (mediaId: string): Promise<Blob> => download(serverClient(), mediaId);
 
-/** Removes the files of photos that were deleted a while ago. One that can't be removed now is claimed again later. */
+/**
+ * Removes the files of photos that were deleted a while ago. One that can't be removed now is claimed again later. Throws every
+ * fault, a refusal too: nobody waits for an answer here, so the caller has to record it.
+ */
 export async function removeDeletedFiles(): Promise<void> {
   const server = serverClient();
-  const claimed = await answerOf(server.rpc("claim_media_removals", { p_limit: REMOVALS_AT_ONCE }), mediaRemovalsSchema);
-  if (!claimed.ok || claimed.value.length === 0) return;
-  const { error } = await server.storage.from(MEDIA_BUCKET).remove(claimed.value.map(mediaObjectName));
-  if (error) throw error;
-  await answerOf(server.rpc("confirm_media_removed", { p_media_ids: claimed.value }), mediaRemovalsSchema);
+  const ask = async (name: "claim_media_removals" | "confirm_media_removed", args: object) => {
+    const { data, error } = await server.rpc(name, args);
+    if (error) throw error;
+    return mediaRemovalsSchema.parse(data);
+  };
+  const remove = async (mediaIds: string[]) => (await server.storage.from(MEDIA_BUCKET).remove(mediaIds.map(mediaObjectName))).error;
+  const claimed = await ask("claim_media_removals", { p_limit: REMOVALS_AT_ONCE });
+  if (claimed.length === 0) return;
+  const failure = await remove(claimed);
+  // Then each on its own, so that one bad file holds up no other.
+  const gone = failure === null ? claimed : (await Promise.all(claimed.map(async (mediaId) => await remove([mediaId]) === null ? [mediaId] : []))).flat();
+  if (gone.length > 0) await ask("confirm_media_removed", { p_media_ids: gone });
+  if (failure !== null) throw failure;
 }

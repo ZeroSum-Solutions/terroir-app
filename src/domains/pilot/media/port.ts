@@ -266,8 +266,7 @@ export const mediaRemovalsSchema = z.array(id).max(MEDIA_REMOVALS_MAX);
  *     - The photo is the reader's own, stored and not deleted.
  *     - An item that uses it now passes `can_see`, and the owner's consent isn't withdrawn.
  *     - The reader is signed in, and an item of a kind in Safety's `REPORTABLE_KINDS` that uses it now passes `can_review`.
- *       For any other kind, such as a storage map, `can_review` raises an error, so it isn't asked: that error would also
- *       refuse the photo to somebody who may see it on a post.
+ *       It isn't asked about any other kind, such as a storage map: nobody can report one.
  *     - The reader is signed in, and `can_review_photo` says yes, also after the photo was deleted or taken off the item.
  *   attach_media(p_actor, p_kind, p_item_id, p_photos) answers nothing. `p_actor` is the person who changes the item, and
  *     `p_photos` is an `attachedPhotosSchema`: see there. Null, or anything else that the schema refuses, is
@@ -282,8 +281,9 @@ export const mediaRemovalsSchema = z.array(id).max(MEDIA_REMOVALS_MAX);
  *   remove_member_media(p_actor) deletes all photos of a person, started ones too. `close_membership` calls it when the
  *     account goes as well. When the account stays, its cellar stays, and so do its rack photos.
  *
- * LOCKS. Every function that changes a photo or its uses first locks the photo, in order of id, and only then, in a new
- * statement, reads its state and its uses. So a photo can't be used and deleted at the same moment.
+ * LOCKS. Every function that changes a photo or its uses first locks the photo, in order of id. It reads the photo's state with
+ * the lock or after it, and its uses after it, in a new statement. So a photo can't be used and deleted at the same moment.
+ * Only `claim_media_removals` has another order, and it skips a photo that is locked.
  */
 export const MEDIA_BUCKET = "member-media";
 export const mediaObjectName = (mediaId: string) => `${mediaIdSchema.parse(mediaId)}.webp`;
