@@ -33,6 +33,7 @@ for (const [key, value] of Object.entries(process.env)) {
     throw new Error("Candidate Playwright requires candidate-env.sh; provider/proxy variables are forbidden.");
   }
 }
+if (process.env.TERROIR_PILOT_FAKES) throw new Error("Candidate Playwright proves the real routes; lane fakes are refused.");
 // Overrides are checked, but never authorize reusing an unknown server.
 const externalBaseURL = process.env.PLAYWRIGHT_BASE_URL;
 const failOnSkippedTests = process.env.FAIL_ON_SKIPPED_TESTS === "1";

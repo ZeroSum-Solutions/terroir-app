@@ -173,7 +173,8 @@ export function assertNoRuntimeDotenv(root = REPO_ROOT, readDirectory = readdirS
   }
 }
 
-export function assertCleanProcessEnvironment() {
+/** `pilotFakes`: only the development server may start with the lane fakes on. Every other command refuses them. */
+export function assertCleanProcessEnvironment({ pilotFakes = false } = {}) {
   assertNoRuntimeDotenv();
   // macOS inserts its text-encoding hint even after env -i.
   const allowed = new Set(["HOME", "PATH", "PWD", "SHLVL", "_", "TMPDIR", "LANG", "__CF_USER_TEXT_ENCODING", "NEXT_TELEMETRY_DISABLED", "DO_NOT_TRACK", "PUPPETEER_SKIP_DOWNLOAD"]);
@@ -183,6 +184,7 @@ export function assertCleanProcessEnvironment() {
   if (process.env.TERROIR_AGENT_MODEL === "guided-demo") allowed.add("TERROIR_AGENT_MODEL");
   // And the password reset switch only as its exact opt-in value.
   if (process.env.TERROIR_PASSWORD_RESET === "on") allowed.add("TERROIR_PASSWORD_RESET");
+  if (pilotFakes && process.env.TERROIR_PILOT_FAKES === "on" && process.env.CI === undefined) allowed.add("TERROIR_PILOT_FAKES");
   if (Object.keys(process.env).some((key) => !allowed.has(key))) {
     throw new Error("REFUSING: launch through candidate-env.sh with a clean process environment.");
   }

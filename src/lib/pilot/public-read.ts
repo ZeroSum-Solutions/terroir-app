@@ -88,7 +88,7 @@ const accountReader = ({ user, accessToken }: { user: { id: string }; accessToke
  * and the database says whether that person has joined. A visitor without one costs neither call. When Auth or the
  * database can't say, the answer is 503 and never "a visitor", because that would let a blocked member read as one.
  */
-async function whoReads(request: Request, { beforeMembers = false } = {}): Promise<Standing | Response> {
+async function whoReads(request: Request): Promise<Standing | Response> {
   try {
     const browser = hasAgeCookie(request) ? "browser" as const : null;
     const session = await pinSession();
@@ -96,7 +96,7 @@ async function whoReads(request: Request, { beforeMembers = false } = {}): Promi
     const account = accountReader(session);
     const own: ReceivingDb = createStatelessAuthClient();
     const { data, error } = await own.rpc("read_my_membership").setHeader("Authorization", `Bearer ${session.accessToken}`);
-    if (error && (error.message.trim() === "SETUP_ACTOR_DISABLED" || (beforeMembers && error.code === "PGRST202"))) return { account, member: null, confirmedBy: browser };
+    if (error?.message.trim() === "SETUP_ACTOR_DISABLED") return { account, member: null, confirmedBy: browser };
     if (error) return unavailable(error);
     const mine = myMembershipSchema.safeParse(data);
     if (!mine.success || mine.data.accountId !== account.accountId) return unavailable(mine.error ?? null, "DATA_SHAPE_INVALID");
@@ -107,13 +107,9 @@ async function whoReads(request: Request, { beforeMembers = false } = {}): Promi
   }
 }
 
-/**
- * For `GET /api/pilot/age` alone, which shows nothing that anyone wrote. Until the member tables are there, a database without
- * `read_my_membership` means that nobody has joined. Every other caller answers 503 to that, because a database that has
- * only lost sight of the function for a moment would make a blocked member a visitor. Goes with the first slice after 0198.
- */
+/** For `GET /api/pilot/age` alone, which shows nothing that anyone wrote. It answers before the age check, because it says whether one is needed. */
 export async function ageStanding(request: Request): Promise<Standing | Response> {
-  return whoReads(request, { beforeMembers: true });
+  return whoReads(request);
 }
 
 /**

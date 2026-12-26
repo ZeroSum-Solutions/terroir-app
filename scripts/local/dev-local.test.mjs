@@ -33,7 +33,8 @@ function launch(f, args = []) {
 // The same clean wrapper and launcher, with only the port probe replaced, so a
 // launch that must succeed does not depend on whether another process on this
 // machine holds the real application port. The probe records what it was asked.
-function launchWithFreePort(f, module = "dev-local.mjs", call = "runDevLocal", options = "") {
+// With `bare`, the launcher runs without the wrapper and gets exactly that environment.
+function launchWithFreePort(f, module = "dev-local.mjs", call = "runDevLocal", options = "", bare = null) {
   const harness = join(f.dir, "harness.mjs");
   const probes = join(f.dir, "probes.json");
   const launcher = pathToFileURL(join(REPO_ROOT, "scripts/local", module)).href;
@@ -43,7 +44,8 @@ const seen = [];
 await ${call}({ ${options}probe: async (port, host) => { seen.push([port, host]); } });
 writeFileSync(${JSON.stringify(probes)}, JSON.stringify(seen));
 `);
-  const result = spawnSync("bash", ["scripts/local/candidate-env.sh", "node", harness], { cwd: REPO_ROOT, env: f.env, encoding: "utf8", timeout: 5000 });
+  const [command, args] = bare ? [process.execPath, [harness]] : ["bash", ["scripts/local/candidate-env.sh", "node", harness]];
+  const result = spawnSync(command, args, { cwd: REPO_ROOT, env: bare ?? f.env, encoding: "utf8", timeout: 5000 });
   return { ...result, probes: existsSync(probes) ? JSON.parse(readFileSync(probes, "utf8")) : null };
 }
 // Holds the real application port for the callback. When another process already
@@ -90,6 +92,21 @@ test("every start makes its own cookie secrets, takes none from outside and prin
     assert.equal(result.status, 0, result.stderr);
     assert.ok(JSON.parse(readFileSync(f.marker, "utf8")).keys.includes("TERROIR_AGE_COOKIE_SECRET"));
     assert.doesNotMatch(result.stdout + result.stderr, /[a-f0-9]{64}|synthetic-sentinel/);
+  } finally { f.cleanup(); }
+});
+test("the lane fakes switch reaches the development server and stops a private production start", () => {
+  const f = fixture();
+  // The wrapper gives the switch to dev-local.mjs alone, so this gives it to the launchers' own guards.
+  const env = { HOME: f.env.HOME, PATH: f.env.PATH, TERROIR_PILOT_FAKES: "on" };
+  try {
+    const dev = launchWithFreePort(f, undefined, undefined, undefined, env);
+    assert.equal(dev.status, 0, dev.stderr);
+    assert.ok(JSON.parse(readFileSync(f.marker, "utf8")).keys.includes("TERROIR_PILOT_FAKES"));
+    rmSync(`${f.marker}.calls`);
+    const served = launchWithFreePort(f, "serve-private.mjs", "servePrivate", 'args: ["--origin=https://studio.example.ts.net"], ', env);
+    assert.notEqual(served.status, 0);
+    assert.match(served.stderr, /REFUSING/);
+    assert.equal(existsSync(`${f.marker}.calls`), false);
   } finally { f.cleanup(); }
 });
 test("wrong API, wrong SQL, missing keys and wrong container cannot launch", () => {

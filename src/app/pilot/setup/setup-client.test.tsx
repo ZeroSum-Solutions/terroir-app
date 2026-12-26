@@ -107,6 +107,19 @@ describe("a return to the tab", () => {
     expect(visible(container).querySelector("[role=alert]")).toBeNull();
   });
 
+  it("says nothing about typing on a page without a form", async () => {
+    vi.useRealTimers();
+    routes = { "GET /api/pilot/setup": () => Response.json({ ...owned, actor: "disabled" }), "GET /api/pilot/workspaces": () => Response.json({ contexts: [] }) };
+    const container = await mount();
+    expect(visible(container).textContent).toContain("This account is turned off.");
+    routes["GET /api/pilot/setup"] = () => Response.json({ message: "Setup is busy." }, { status: 503 });
+    await act(async () => { visibilityCheck(); });
+    await settle();
+    expect(visible(container).querySelector("[role=alert]")?.textContent).toBe("Setup is busy.");
+    expect(button(container, "Try again")).toBeTruthy();
+    expect(button(container, "Clear what I typed")).toBeUndefined();
+  });
+
   it("hides the page the moment someone comes back, before the check answers, and gives the typing and focus back", async () => {
     const container = await openTyping();
     const typed = container.querySelector("textarea")!;
