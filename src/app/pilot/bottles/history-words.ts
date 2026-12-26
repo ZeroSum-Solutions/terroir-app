@@ -95,6 +95,8 @@ export function newestLines(rows: readonly HistoryEntry[]): HistoryEntry[] {
   const replaced = new Set(rows.flatMap((entry) => (entry.kind === "claim" ? entry.earlier.map(({ entryId }) => entryId) : [])));
   return rows.filter(({ entryId }) => !replaced.has(entryId));
 }
+/** A line inside a sentence: "Poured 150 ml, today, 6:42 PM". */
+export const lineWords = (entry: HistoryEntry) => (entry.kind === "claim" ? saidWords(entry.said) : `${entryWords(entry).title}, ${inside(entry.at)}`);
 /** What was said before a correction. The owner's words stand on a line of their own, apart from what Terroir adds. */
 export const earlierWords = ({ at, said }: { at: string; said: Said }) =>
   `${saidWords(said)}. ${knownWords(said)} Written down ${inside(at)}.${said.words?.trim() ? `\n${said.words}` : ""}`;
