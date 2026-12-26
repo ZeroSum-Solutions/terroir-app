@@ -9,7 +9,7 @@
 .question p { margin: 0; }
 .answer { display: grid; gap: 12px; }
 
-.thread { display: grid; gap: 16px; }
+.thread { display: grid; gap: 16px; scroll-margin-bottom: 16px; }
 .older { justify-self: center; }
 /* The page keeps the place itself, so that every browser does. */
 .messages { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; overflow-anchor: none; }
@@ -33,15 +33,17 @@
 .about { max-width: 100%; }
 .removed { margin: 0; padding-block: 8px; color: var(--t-ink-soft); font-style: italic; }
 .messages > li[data-mine] .removed { text-align: end; }
-.news { position: sticky; bottom: calc(var(--chrome-tabbar-total) + 16px); justify-self: center; }
+/* It stays in reach while the messages move behind it, above the tabs where there are any. With photos in it, it is too tall for that. */
+.dock { position: sticky; bottom: calc(var(--safe-bottom) + 16px); z-index: 1; display: grid; gap: 8px; pointer-events: none; }
+.dock > * { pointer-events: auto; }
+/* What gets the focus is not left behind it. */
+.messages :is(li, a, button) { scroll-margin-block: 16px calc(var(--chrome-tabbar-total) + 148px); }
+.dock:has([data-tall]) { position: static; }
+@media (max-width: 1023px) { :global(html:has(.shell-tabs)) .dock { bottom: calc(var(--chrome-tabbar-total) + 8px); } }
+.news { justify-self: center; }
 
 .refused { display: grid; justify-items: end; gap: 8px; max-width: min(85%, 52ch); }
-/* It stays in reach above the tabs while the messages move behind it. With photos in it, it is too tall for that. */
-.composer {
-  position: sticky; bottom: calc(var(--chrome-tabbar-total) + 8px); z-index: 1; display: grid; gap: 8px; padding: 12px; border: 1px solid var(--t-rule-strong);
-  border-radius: 24px; background: var(--t-surface);
-}
-.composer[data-tall] { position: static; }
+.composer { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--t-rule-strong); border-radius: 24px; background: var(--t-surface); }
 .composer p { margin: 0; }
 .field { display: grid; }
 .field textarea {
@@ -50,4 +52,3 @@
 }
 .send { display: flex; justify-content: space-between; gap: 8px; }
 .send > :only-child { margin-inline-start: auto; }
-@media (min-width: 1024px) { .composer, .news { bottom: 16px; } }

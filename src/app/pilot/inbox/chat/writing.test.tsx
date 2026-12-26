@@ -19,6 +19,7 @@ let server: PretendInbox;
 beforeEach(async () => {
   route.replace.mockClear();
   server = await pretendInbox();
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
 });
@@ -65,6 +66,20 @@ describe("writing in a chat", () => {
     await send("  Hello \n there ");
     expect(await atAna(chatId)).toEqual(["Hello \n there"]);
     expect([messages(), outgoing(), field()?.value]).toEqual([["You: Hello \n there"], [], ""]);
+  });
+
+  it("loses no press on Send when the chat has just moved", async () => {
+    const chatId = await talk();
+    await open(`id=${chatId}`);
+    await type("Hello");
+    await run(server.world, server.ana, { kind: "send", to: { kind: "chat", chatId }, text: "Hi", wine: null, photos: [] });
+    await act(async () => requestPilotVisibilityCheck());
+    await settle();
+    expect(messages()).toEqual(["Ana: Hi"]);
+    // `detail` as a finger gives it.
+    await act(async () => { button("Send").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })); });
+    await settle();
+    expect(await atAna(chatId)).toEqual(["Hi", "Hello"]);
   });
 
   it("sends nothing that is empty or can't be stored, and says why", async () => {

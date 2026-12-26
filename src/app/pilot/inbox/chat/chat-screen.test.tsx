@@ -21,6 +21,7 @@ beforeEach(async () => {
   server = await pretendInbox();
   const watching = new Set<(isAtEnd: boolean) => void>();
   // The links on the page watch themselves as well. Only the mark at the end is a plain part of the page.
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("IntersectionObserver", class {
     tell: (isAtEnd: boolean) => void = () => undefined;
     constructor(private heard: (entries: { isIntersecting: boolean }[]) => void) {}

@@ -17,14 +17,16 @@ export type MessageListProps = {
   onDeleted: () => void;
   /** Whether the newest message is on the screen. */ onEnd: (isAtEnd: boolean) => void;
   /** The reader's own messages on their way, below the others, and how many. */ children?: ReactNode; onTheirWay?: number;
+  /** What stands below them all. */ foot?: ReactNode; /** What stays on the screen while the messages move behind it. */ dock?: ReactNode;
 };
 
 /**
  * The messages, oldest first. The page opens at the newest one and stays there while the reader is there. A reader further up
  * is never moved: a button says that something new came.
  */
-export function MessageList({ held, accountId, name, isReadingOlder, older, onDeleted, onEnd, children, onTheirWay = 0 }: MessageListProps) {
+export function MessageList({ held, accountId, name, isReadingOlder, older, onDeleted, onEnd, children, onTheirWay = 0, foot, dock }: MessageListProps) {
   const { messages, next, seenByOther } = held;
+  const thread = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLOListElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
@@ -33,7 +35,8 @@ export function MessageList({ held, accountId, name, isReadingOlder, older, onDe
   const [unseen, setUnseen] = useState(0);
   const [said, setSaid] = useState("");
 
-  const toEnd = () => end.current?.scrollIntoView({ block: "end" });
+  // All of it, with what stands below: the newest message alone would lie behind the dock.
+  const toEnd = () => thread.current?.scrollIntoView({ block: "end" });
 
   useEffect(() => {
     const mark = end.current;
@@ -58,6 +61,20 @@ export function MessageList({ held, accountId, name, isReadingOlder, older, onDe
     if (came > 0) queueMicrotask(() => setSaid(came === 1 ? `New message from ${name}` : `${came} new messages from ${name}`));
   }, [messages, newest, name]);
 
+  // A reader at the end stays there when the messages or the place to write grow. What is above them may still be loading when
+  // the page opens, so until the reader does something the same goes for the whole page.
+  useEffect(() => {
+    if (!thread.current) return;
+    const page = document.body;
+    const grown = new ResizeObserver(() => { if (atEnd.current) toEnd(); });
+    grown.observe(thread.current);
+    grown.observe(page);
+    const stop = () => grown.unobserve(page);
+    const signs = ["pointerdown", "wheel", "keydown"] as const;
+    for (const sign of signs) window.addEventListener(sign, stop, { once: true, passive: true });
+    return () => { grown.disconnect(); for (const sign of signs) window.removeEventListener(sign, stop); };
+  }, []);
+
   // Somebody who sends a message goes to it.
   const before = useRef(onTheirWay);
   useLayoutEffect(() => {
@@ -78,7 +95,7 @@ export function MessageList({ held, accountId, name, isReadingOlder, older, onDe
   }
 
   return (
-    <div className={styles.thread}>
+    <div ref={thread} className={styles.thread}>
       {next !== null ? <PressButton className={styles.older} busy={isReadingOlder} onClick={() => void showOlder()}>Show earlier messages</PressButton> : null}
       <ol ref={list} aria-label="Messages" className={styles.messages}>
         {messages.map((message, index) => {
@@ -97,8 +114,14 @@ export function MessageList({ held, accountId, name, isReadingOlder, older, onDe
       {children}
       {messages.length === 0 && onTheirWay === 0 ? <p className="text-control text-ink-soft">No messages here yet.</p> : null}
       <p role="status" className="sr-only">{said}</p>
-      {unseen > 0 ? <PressButton tone="primary" className={styles.news} onClick={toEnd}>{unseen === 1 ? "1 new message" : `${unseen} new messages`}</PressButton> : null}
       <div ref={end} />
+      {foot}
+      {unseen > 0 || dock ? (
+        <div className={styles.dock}>
+          {unseen > 0 ? <PressButton tone="primary" className={styles.news} onClick={toEnd}>{unseen === 1 ? "1 new message" : `${unseen} new messages`}</PressButton> : null}
+          {dock}
+        </div>
+      ) : null}
     </div>
   );
 }

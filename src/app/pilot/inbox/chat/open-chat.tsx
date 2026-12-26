@@ -76,7 +76,8 @@ function Open({ chatId, accountId, check }: { chatId: string; accountId: string;
   const outbox = useOutbox(accountId, chatId, () => void newest());
   const [isAtEnd, setIsAtEnd] = useState(false);
   const router = useRouter();
-  // A chat that is read again by itself can put another button under the finger.
+  // A chat that is read again by itself can put another button under the finger. The place to write keeps its own place, and a
+  // press on Send must not be lost.
   const settledPress = useSettledPress(`${held?.chat.state} ${held?.messages.at(-1)?.messageId} ${gone} ${problem?.words}`);
   useSeen(gone ? null : held, accountId, isAtEnd);
   const { shown, entries } = outbox;
@@ -98,18 +99,22 @@ function Open({ chatId, accountId, check }: { chatId: string; accountId: string;
   const tookBack = chat.state === "waiting" && held.next === null && held.messages.every((message) => !message.mine || message.state === "removed");
   const mode = gone || entries.some(({ sentAs }) => tookBack && sentAs === null) ? null : chat.state === "open" ? "at_once" : tookBack ? "as_request" : null;
   const stands = gone ? "This chat isn’t there any more. What you see stays until you close the page, so you can still report a message." : STANDS[chat.state];
-  return (
-    <div className={styles.chat} onClickCapture={settledPress}>
-      <AboutChat chat={chat} accountId={accountId} gone={gone} onLeft={() => router.replace(LIST)} />
-      <MessageList held={held} accountId={accountId} name={name} isReadingOlder={task === "older"} older={older} onDeleted={() => void again()} onEnd={setIsAtEnd} onTheirWay={entries.length}>
-        <OutgoingList {...outbox} />
-      </MessageList>
+  const foot = (
+    <>
       {failed}
       {stands && mode === null ? <p role="status" className="text-control text-ink-soft">{stands}</p> : null}
       {chat.state === "closed" && !gone && chat.other.state === "member" ? <Link href={writeHref(chat.other.memberId)} className={`${SECONDARY_LINK} justify-self-start`}>Write to them again</Link> : null}
-      {mode ? <Composer mode={mode} name={name} accountId={accountId} to={{ kind: "chat", chatId }} draft={outbox.draft} write={outbox.write} post={outbox.post} /> : null}
       {chat.state === "request" && !gone
         ? <div className={styles.answer}><RequestAnswer chatId={chatId} accountId={accountId} name={name} onYes={() => void again()} onGone={() => router.replace(`${LIST}?view=requests`)} /></div> : null}
+    </>
+  );
+  return (
+    <div className={styles.chat} onClickCapture={(event) => { if (!(event.target as Element).closest("form")) settledPress(event); }}>
+      <AboutChat chat={chat} accountId={accountId} gone={gone} onLeft={() => router.replace(LIST)} />
+      <MessageList held={held} accountId={accountId} name={name} isReadingOlder={task === "older"} older={older} onDeleted={() => void again()} onEnd={setIsAtEnd} onTheirWay={entries.length}
+        foot={foot} dock={mode ? <Composer mode={mode} name={name} accountId={accountId} to={{ kind: "chat", chatId }} draft={outbox.draft} write={outbox.write} post={outbox.post} /> : null}>
+        <OutgoingList {...outbox} />
+      </MessageList>
     </div>
   );
 }
