@@ -24,7 +24,10 @@ export type SeeFacts = {
   blocked: boolean;
   /** The author withdrew consent. False where `blocked` is always false. */
   withdrawn: boolean;
-  /** The viewer's follow of the author was accepted. A request that still waits does not count. */
+  /**
+   * The viewer's follow of the author was accepted. A request that still waits does not count. For a kind in `SHARED_KINDS`, and
+   * for what readers see only under a page's name, it is the viewer's follow of that page, never of the person who wrote it.
+   */
   follows: boolean;
 };
 
@@ -88,7 +91,10 @@ export type ReviewFacts = {
   /** Granted by the local script and not taken back. */
   moderator: boolean;
   suspended: boolean;
-  /** Somebody reported the item. When a block stands between the moderator and the writer, somebody else than the moderator. */
+  /**
+   * Somebody reported the item. When a block stands between the moderator and the writer, somebody else than the moderator, also
+   * for what readers see only under a page's name. A kind in `SHARED_KINDS` has no writer here.
+   */
   reported: boolean;
   /** The moderator wrote the item or a reported version of it, also under an earlier member id, or belongs to its page or club. */
   party: boolean;

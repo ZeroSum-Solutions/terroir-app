@@ -9,38 +9,47 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  * `./rules` holds the decisions as plain functions. What the database must hold and do beyond the types here:
  *
  * People. A command names a person by the public `memberId` of `people/port.ts`. A member id ends with its profile, so
- *   blocks, mutes, suspensions, moderator grants and uses of an allowance belong to the actor behind it: closing a profile
- *   and joining again escapes none of them. Every command needs a member who has joined. Nothing here changes a person's
- *   restaurant access.
+ *   blocks, mutes, suspensions, moderator grants and uses of an allowance belong to the actor behind it: closing a
+ *   profile and joining again escapes none of them. Every command and every read needs a member who has joined. Nothing
+ *   here changes a person's restaurant access.
  * Follows. The commands and reads are in `people/port.ts`; the table lands here. A block ends follows and waiting requests
  *   both ways in the same transaction; an unblock brings nothing back. Commands on one pair of people take one lock on that
  *   pair, so a follow can't land after the block that should have ended it.
- * Blocks and mutes. One row per pair and direction. No rate, age, consent or suspension check, because these only reduce
- *   contact. They work and answer the same when the other person blocked first, is hidden, withdrew consent or has left. The
- *   row keeps the `memberId` it was made with, never a later one of the same person, and the name as it was at that moment,
- *   or none in any of those four cases, and never says which. The name goes when that person leaves. Only an id that never
- *   belonged to anyone is `SAFETY_NOT_FOUND`.
- * Reports. Allowed when `canReport` says yes, within the allowance, also for a person who is suspended or withdrew consent. A
- *   `member_profile` is asked with the audience `members`, whatever its own is, because a handle and a name also reach people
- *   who can't open the profile. The server copies the item's words (photo descriptions too), its photo ids and who wrote them
- *   into the report; the caller never sends them. For a kind in `SHARED_KINDS` the writer is whoever last changed it, or
- *   nobody. A person has one undecided report per version of an item, and at most three undecided ones per item. Reports
- *   never hide anything, however many there are.
+ * Blocks and mutes. One row per member id that a person blocked or muted. It also holds the actor behind that id, so it
+ *   still counts when they come back under a new id. A block works both ways; a mute only thins out the lists of the
+ *   person who muted. Blocking or muting the new id too is `done`, because `unchanged` would say who it is, and then both
+ *   rows have to be undone. `relation` answers for the id it is asked about. A person can still work it out, because
+ *   blocking the old id closes the new one too. No rate, age, consent or suspension check, because these only reduce
+ *   contact. They work and answer the same when the other person blocked first, is hidden, withdrew consent or has left,
+ *   or when the caller already blocked them under another id. The row keeps the `memberId` it was made with, never a
+ *   later one of the same person, and the name as it was at that moment, or none in any of those five cases, and never
+ *   says which. The name goes when that person leaves. Only an id that never belonged to anyone is `SAFETY_NOT_FOUND`.
+ * Reports. Allowed when `canReport` says yes, within the allowance, also for a person who is suspended or withdrew
+ *   consent, and while the kind's switch is off. One's own item is `SAFETY_SELF`. A `member_profile` is asked with the
+ *   audience `members`, whatever its own is, because a handle and a name also reach people who can't open the profile.
+ *   The server copies the item's words, its photo ids and who wrote them into the report; the caller never sends them.
+ *   For a kind in `SHARED_KINDS` the writer is whoever last changed it, or nobody. A kind that can have photos also
+ *   copies, in the same transaction and in order, what `item_photos(kind, item)` of 0200 answers: photo ids, descriptions
+ *   and sizes. The migration that adds the kind adds that. A case shows the descriptions at the end of `text`, so a
+ *   changed one makes a new version. A person has one undecided report per version of an item, and at most three
+ *   undecided ones per item. Reports never hide anything, however many there are.
  * Evidence. A photo named in an undecided report stays readable through `can_review_photo`, also after its owner takes it out
  *   of the item, deletes it or leaves. `is_evidence` tells `media/port.ts` when its bytes may go.
  * Order. Reports and decisions on one item take one lock on that item, then a suspend or a lift one on the person. Under the
  *   lock each report gets the item's next number, from 1.
- * Decisions. Append-only: no update or delete, for any role. `seen.decisions` must equal the number made on this item so far;
- *   for a suspend or a lift `seen.suspensions` must match too. An action in `CLOSING_ACTIONS` closes the open reports
- *   numbered 1 to `seen.reports`; a later one stays open. The latest hide or restore says whether an item is hidden. A person
- *   is suspended while any suspend made after their latest lift, in any case, still runs, so one lift ends them all.
- *   `standing` shows the one that ends last, a case shows every one that runs. A suspension ends by itself when `until`
- *   passes. Warn, suspend and lift act on the item's writer. A kind in `SHARED_KINDS` never offers them: who changed it last
- *   may not have written what was reported.
+ * Decisions. Append-only: no update or delete, for any role. `seen.decisions` must equal the number made on this item so
+ *   far, and `seen.reports` can't be more than were made; for a suspend or a lift `seen.suspensions` must match too. A
+ *   case that changed is `SAFETY_CASE_CHANGED`, asked before whether the action is available. An action in
+ *   `CLOSING_ACTIONS` closes the open reports numbered 1 to `seen.reports`; a later one stays open. The latest hide or
+ *   restore says whether an item is hidden. A person is suspended while any suspend made after their latest lift, in any
+ *   case, still runs, so one lift ends them all. `standing` shows the one that ends last, a case shows every one that
+ *   runs. A suspension ends by itself when `until` passes. Warn, suspend and lift act on the item's writer. A kind in
+ *   `SHARED_KINDS` never offers them and sends no notice: who changed it last may not have written what was reported.
  * Moderators. `moderator_grants` is written by a local script, never by a function the app can call.
- * Allowances. `write_allowances` holds a limit per action. Each use is its own row (person, action, time), so undoing a thing
- *   gives no use back. `assert_can_act` checks the limit and records the use in the caller's transaction, so a command looks
- *   for a replay before it asks. A report does the same itself, because it skips the consent and suspension checks.
+ * Allowances. `write_allowances` holds a limit per action. Each use is its own row (person, action, time), so undoing a
+ *   thing gives no use back. `assert_can_act` checks the limit and records the use in the caller's transaction, so a
+ *   command looks for a replay before it asks. A report does the same itself, because it skips the consent and suspension
+ *   checks. An `unchanged` report uses none, and is answered also when the allowance is used up.
  * Switches. `surface_switches` has one row per kind in `REPORTABLE_KINDS` whose tables have landed, written by migrations and
  *   the local script. A new kind lands switched off. `member_profile` lands on, in the change that brings its matrix rows.
  *   That change also makes the profile save of 0198 ask `assert_can_act` (action `profile`), except for the same name with a
@@ -51,7 +60,8 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   `can_review_photo(actor, photo)`, `is_evidence(photo)`, `is_party(actor, kind, item)`, `has_muted(viewer, person)`. A
  *   migration that adds a kind replaces them to add it. An unknown kind is refused. `has_muted` is never asked about what
  *   readers see only under a page's name: that would tell who wrote it. `assert_can_act` takes no kind for an act that writes
- *   nothing reportable, such as a photo upload or a storage map.
+ *   nothing reportable, such as a photo upload or a storage map. To `can_see`, null is a visitor whose age the server has
+ *   already checked: a signed-in read that finds no actor answers no, and never asks with null.
  */
 export { actRefusal, availableActions, canContact, canReport, canSee, reviewRefusal } from "./rules";
 export type { ActFacts, Audience, CaseFacts, ContactFacts, ReviewFacts, SeeFacts } from "./rules";
@@ -140,7 +150,10 @@ export function matchesSafetyResult({ operationKey, command }: SafetyRequest, re
     && (command.kind !== "decide" || (result.kind === "decide" && result.action === command.decision.action));
 }
 
-/** 50 rows a page. `next` is opaque: send it back as `after` for the next page. */
+/**
+ * 50 rows a page: a person's own lists newest first, a case's reports in the order of their numbers. `next` is opaque: send
+ * it back as `after` for the next page.
+ */
 const pageOf = <T extends z.ZodType>(row: T) => z.strictObject({ rows: z.array(row).max(50), next: z.string().min(1).max(200).nullable() });
 const nameSchema = z.strictObject({ memberId: id, handle: z.string().min(1), displayName: z.string().min(1) });
 const heldSchema = z.strictObject({ memberId: id, name: nameSchema.omit({ memberId: true }).nullable(), at });
@@ -149,7 +162,7 @@ const storedWords = z.string();
 /**
  * `waiting`: still open. Once decided, the first of these that fits. `acted`: the item is hidden now, or a hide, warn or suspend
  * closed the report and no moderator took that back; a suspension that ran out still counts. `reversed`: a moderator took it back.
- * `not_acted`: dismissed. The report never shows the item or who made it.
+ * `not_acted`: dismissed. `decidedAt` is when the report was closed. The report never shows the item or who made it.
  */
 const myReportSchema = z.strictObject({
   reportId: id, kind: reportableKindSchema, reason: reasonSchema, note: storedWords.nullable(), at,
@@ -184,10 +197,10 @@ export const SAFETY_VIEWS = {
   desk: pageOf(caseRowSchema),
   case: z.strictObject({
     ...caseRowSchema.shape, seen: seenSchema, suspensions: z.array(suspensionSchema), actions: z.array(decisionActionSchema),
-    /** The newest 20 different versions of the item that were reported, oldest first. */
+    /** The newest 20 different versions of the item that were reported, each by its latest report, oldest first. `at` is that report's time. */
     copies: z.array(z.strictObject({ at, text: storedWords, photoIds: z.array(id) })).min(1).max(20),
     reports: pageOf(z.strictObject({ reportId: id, reason: reasonSchema, note: storedWords.nullable(), at, open: z.boolean() })),
-    /** The newest 200, oldest first. */
+    /** The newest 200, oldest first. `by` is the profile that decided: null once it is closed, also when that person joins again. */
     decisions: z.array(z.strictObject({
       decisionId: id, action: decisionActionSchema, rule: reasonSchema.nullable(), until: at.nullable(), note: storedWords, at, by: nameSchema.nullable(),
     })).max(200),
