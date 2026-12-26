@@ -58,22 +58,28 @@ export function useSafetyPages<V extends PagedView>(query: PagedQuery<V>, accoun
   const [problem, setProblem] = useState<SafetyPages<RowOf<V>>["problem"]>(null);
   const shown = useRef<Mine | null>(null);
   const reading = useRef<AbortController | null>(null);
+  const looking = useRef<AbortController | null>(null);
   // A caller may write the query out on every draw.
   const asked = JSON.stringify(query);
   const recheck = useRecheckOnce();
 
   const keep = useCallback((next: Mine | null) => { shown.current = next; setHeld(next); }, []);
 
-  const refuse = useCallback(({ code, words }: Pick<Refused, "code" | "words">) => {
+  const stopAll = useCallback(() => {
     reading.current?.abort();
-    reading.current = null;
+    looking.current?.abort();
+    reading.current = looking.current = null;
+  }, []);
+
+  const refuse = useCallback(({ code, words }: Pick<Refused, "code" | "words">) => {
+    stopAll();
     keep(null);
     setProblem({ task: "all", code, words });
     setTask(null);
-  }, [keep]);
+  }, [keep, stopAll]);
 
   const read = useCallback(async (kind: Task): Promise<RowOf<V> | null> => {
-    reading.current?.abort();
+    stopAll();
     const stop = new AbortController();
     reading.current = stop;
     setTask(kind);
@@ -119,16 +125,16 @@ export function useSafetyPages<V extends PagedView>(query: PagedQuery<V>, accoun
     keep({ asked, rows, next, pages, value, changed: false });
     setTask(null);
     return rows[had] ?? null;
-  }, [asked, accountId, keep, recheck, refuse]);
+  }, [asked, accountId, keep, recheck, refuse, stopAll]);
 
   const look = useCallback(async () => {
-    // What is being read now will tell.
+    // What is being read now will tell. An earlier look may not: it began before the person went away again.
     if (reading.current) return;
+    looking.current?.abort();
     const stop = new AbortController();
-    reading.current = stop;
+    looking.current = stop;
     const sent = await readSafety(JSON.parse(asked) as SafetyQuery, accountId, stop.signal).catch(() => null);
     if (sent === null || stop.signal.aborted) return;
-    reading.current = null;
     recheck(sent.ok ? null : sent.code);
     const now = shown.current;
     if (!sent.ok) {
@@ -145,10 +151,7 @@ export function useSafetyPages<V extends PagedView>(query: PagedQuery<V>, accoun
     });
     return () => { left = true; };
   }, [asked, read, look, check]);
-  useEffect(() => () => {
-    reading.current?.abort();
-    reading.current = null;
-  }, [read]);
+  useEffect(() => stopAll, [read, stopAll]);
 
   // A read on its way may still have the row, so that one starts again. So does a list with nothing left of what it had read.
   const drop = useCallback((gone: (row: RowOf<V>) => boolean) => {

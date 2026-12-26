@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 
 import { REASONS, type ReportedItem, type SafetyRead } from "@/domains/pilot/safety/port";
@@ -11,8 +11,9 @@ import { because, when } from "../safety-words";
 import { Failed, Refused } from "../signed-in-only";
 import { Moved, usePressGuard } from "../settled-press";
 import { useSafetyPages } from "../use-safety-pages";
-import { DecideForm, NO_DRAFT } from "./decide-form";
-import { caseTitle, DESK, rulingWords, runningWords, STATE } from "./desk-words";
+import { DecideForm } from "./decide-form";
+import { ACTION_LABELS, caseTitle, DESK, rulingWords, runningWords, STATE } from "./desk-words";
+import { useDecision } from "./use-decision";
 
 type Case = SafetyRead<"case">;
 
@@ -24,41 +25,50 @@ export function CaseView({ item, accountId, check }: { item: ReportedItem; accou
   const loaded = found !== null;
   /** What was saved here last, the case as it was then, and how many decisions it has with that one. */
   const [saved, setSaved] = useState<{ count: number; words: string; on: Case | null; made: number }>({ count: 0, words: "", on: null, made: 0 });
-  /** Kept here, so that it outlasts a case that has to be loaded again. */
-  const [draft, setDraft] = useState(NO_DRAFT);
   const [toTop, setToTop] = useState(0);
   const newest = useRef(found);
+  const waits = useRef(false);
   const { moved, settledPress } = usePressGuard();
   // Another version of the case, or the way to its top, brings something else under the finger.
   useLayoutEffect(() => { moved(); }, [moved, found, toTop]);
   useEffect(() => { newest.current = found; }, [found]);
 
+  // Until the case with the decision in it is here, nothing is said about its state and no other decision is asked for.
+  const old = saved.on === found;
+  const deciding = useDecision({
+    found: old ? null : found, accountId, onClosed: list.refuse,
+    onSaved: (action, made) => {
+      setSaved(({ count }) => ({ count: count + 1, words: `Saved: ${ACTION_LABELS[action].toLowerCase()}.`, on: newest.current, made }));
+      readAgain();
+    },
+  });
+
+  /** Brings the top of the page with it. A page that is hidden, while the account is checked, takes no focus: then it has to wait. */
+  const toHeading = useCallback(() => {
+    waits.current = Boolean(heading.current?.closest("[hidden]"));
+    heading.current?.focus();
+  }, []);
   function readAgain() {
     setToTop((count) => count + 1);
-    heading.current?.focus();
+    toHeading();
     void list.read("all");
   }
-  function decided(words: string, made: number) {
-    setSaved(({ count }) => ({ count: count + 1, words, on: newest.current, made }));
-    setDraft(NO_DRAFT);
-    readAgain();
-  }
 
-  useEffect(() => { if (loaded) heading.current?.focus(); }, [loaded]);
+  useEffect(() => { if (loaded) toHeading(); }, [loaded, toHeading]);
+  useEffect(() => { if (waits.current) toHeading(); }, [check, toHeading]);
 
   const back = <Link href={DESK} className="inline-flex min-h-11 items-center text-control font-semibold underline focus-ring">All cases</Link>;
   if (found === null) {
     return (
       <div className="grid justify-items-start gap-md">
         {back}
+        <p role="status" className="text-control font-semibold empty:hidden">{saved.words}</p>
         {list.problem === null ? <p role="status" className="text-control text-ink-soft">Loading…</p>
           : list.problem.code === "unknown" ? <Failed words={list.problem.words} onRetry={() => void list.read("all")} />
             : <Refused words={list.problem.words} />}
       </div>
     );
   }
-  // Until the case with the decision in it is here, nothing is said about its state and no other decision is asked for.
-  const old = saved.on === found;
   const reports = list.rows ?? [];
   return (
     <Moved value={moved}>
@@ -67,7 +77,7 @@ export function CaseView({ item, accountId, check }: { item: ReportedItem; accou
           {back}
           <h2 ref={heading} tabIndex={-1} className="mt-xs font-serif text-heading-sm wrap-anywhere focus-ring">{caseTitle(found)}</h2>
           <p className="text-control text-ink-soft">{found.about ? `@${found.about.handle}. ` : ""}{old ? "" : STATE[found.itemState]}</p>
-          <p role="status" className="mt-xs text-control font-semibold empty:hidden">{saved.words}{!old && saved.on !== null && found.seen.decisions > saved.made ? " Something else was decided after it." : ""}</p>
+          <p role="status" className="mt-xs text-control font-semibold empty:hidden">{saved.words}{!old && saved.count > 0 && found.seen.decisions > saved.made ? " Something else was decided after it." : ""}</p>
         </div>
         {(old ? [] : found.suspensions).map((running) => (
           <p key={running.at} className="rounded-card border border-risk-ink bg-risk-wash p-md text-control text-risk-ink">{runningWords(running)} {because(running.rule)}</p>
@@ -85,8 +95,8 @@ export function CaseView({ item, accountId, check }: { item: ReportedItem; accou
         <Decisions decisions={found.decisions} />
         {old ? null : (
           <DecideForm
-            key={saved.count} found={found} accountId={accountId} shown={{ all: reports.length, open: reports.filter((row) => row.open).length }} changed={list.changed}
-            draft={draft} onDraft={(change) => setDraft((before) => ({ ...before, ...change }))} onAgain={readAgain} onClosed={list.refuse} onDecided={decided}
+            key={saved.count} found={found} deciding={deciding} shown={{ all: reports.length, open: reports.filter((row) => row.open).length }}
+            changed={list.changed} onAgain={() => { deciding.settle(); readAgain(); }}
           />
         )}
       </div>

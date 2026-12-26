@@ -198,6 +198,149 @@ describe("a decision", () => {
     expect(await rulings()).toEqual(["warn"]);
   });
 
+  const refusedOnce = () => Response.json({ code: "SETUP_AUTH_REQUIRED" }, { status: 401 });
+  const chosen = () => document.querySelectorAll("input:checked").length;
+
+  it.each([["asks for it", "button"], ["was refused it for a moment", "refusal"]] as const)("drops the choice, and nothing else, when there is another decision once the moderator %s again", async (_when, how) => {
+    const page = await open();
+    await choose("Warn the person");
+    await rule("hate");
+    await type(why(), "Be kind.");
+    await elsewhere({ action: "warn", rule: "spam" });
+    if (how === "refusal") server.nextRead = [refusedOnce()];
+    await comeBack();
+    if (how === "button") await click(button("Read the case again"));
+    await settle();
+    expect([chosen(), why().value]).toEqual([0, "Be kind."]);
+    expect(page.textContent).toContain("This case changed after you opened it. Look at it again, then choose what should happen.");
+    await save();
+    expect([alertText(), await rulings()]).toEqual(["Choose what should happen first.", ["warn"]]);
+  });
+
+  it("knows after a refusal that passes that a decision never got an answer", async () => {
+    server.next = ["saved but lost"];
+    await open();
+    await choose("Warn the person");
+    await rule("hate");
+    await type(why(), "Be kind.");
+    await save();
+    server.nextRead = [refusedOnce()];
+    await comeBack();
+    expect([alertText(), chosen()]).toEqual([expect.stringContaining("If it was saved, it is under “Decisions so far” now."), 0]);
+    await save();
+    expect(await rulings()).toEqual(["warn"]);
+  });
+
+  it("sends no second decision while the first one is on its way, also when the case was taken down in between", async () => {
+    const late = Promise.withResolvers<null>();
+    server.next = [late.promise];
+    const page = await open();
+    await choose("Warn the person");
+    await rule("hate");
+    await type(why(), "Be kind.");
+    await save();
+    server.nextRead = [refusedOnce()];
+    await comeBack();
+    expect(why().disabled).toBe(true);
+    await save();
+    await act(async () => late.resolve(null));
+    await settle();
+    expect([server.sent.length, await rulings(), why().value]).toEqual([1, ["warn"], ""]);
+    expect(page.textContent).toContain("Saved: warn the person.");
+  });
+
+  it("does not say that nothing was saved when the try before may have been", async () => {
+    server.next = ["saved but lost"];
+    await open();
+    await choose("Warn the person");
+    await rule("hate");
+    await type(why(), "Be kind.");
+    await save();
+    await type(why(), "Be kind, please.");
+    await save();
+    expect(alertText()).toBe("This one was not saved, because the case has changed. We never got an answer about the one before it, so that one may have been saved. Read the case again to see.");
+    await click(button("Read the case again"));
+    await settle();
+    expect([alertText(), chosen()]).toEqual([expect.stringContaining("If it was saved, it is under “Decisions so far” now."), 0]);
+    await save();
+    expect(await rulings()).toEqual(["warn"]);
+  });
+
+  it("keeps the doubt about the first try when the next one is refused for another reason", async () => {
+    server.next = ["lost", Response.json({ code: "SAFETY_SLOW_DOWN" }, { status: 429 })];
+    await open();
+    await choose("Take no action");
+    await type(why(), "Fine.");
+    await save();
+    await save();
+    expect(alertText()).toBe(`${SAFETY_REFUSALS.SAFETY_SLOW_DOWN.message} We never got an answer about the one before it, so that one may have been saved. Read the case again to see.`);
+    await click(button("Read the case again"));
+    await settle();
+    expect([alertText(), chosen()]).toEqual([null, 1]);
+    await save();
+    expect(await rulings()).toEqual(["dismiss"]);
+  });
+
+  it("shows no old refusal when the case comes back after it was taken down", async () => {
+    await open();
+    await choose("Take no action");
+    await type(why(), "Fine.");
+    server.safety.moderators.clear();
+    await save();
+    server.safety.moderators.add(mod);
+    await comeBack();
+    expect([alertText(), why().value]).toEqual([null, "Fine."]);
+  });
+
+  it("goes to the top once the page can be seen, when the answer came while the account was checked", async () => {
+    const late = Promise.withResolvers<null>();
+    server.next = [late.promise];
+    await open();
+    await choose("Take no action");
+    await type(why(), "Fine.");
+    await save();
+    const account = Promise.withResolvers<null>();
+    server.account = account.promise;
+    // The button lost the focus when it was disabled.
+    (document.activeElement as HTMLElement).blur();
+    await comeBack();
+    expect(heading()!.closest("[hidden]")).not.toBeNull();
+    await act(async () => late.resolve(null));
+    await settle();
+    // A browser gives the focus to nothing that is hidden.
+    (document.activeElement as HTMLElement).blur();
+    server.account = null;
+    await act(async () => account.resolve(null));
+    await settle();
+    expect([heading()!.closest("[hidden]"), document.activeElement]).toEqual([null, heading()]);
+  });
+
+  it.each([["fails", new Response(null, { status: 502 })], ["takes long, and the moderator tries again", null]] as const)("keeps what was typed when the check of the account %s", async (_what, answer) => {
+    server.next = ["lost"];
+    const page = await open();
+    await choose("Take no action");
+    await type(why(), "A long note.");
+    await save();
+    server.account = answer ?? new Promise(() => undefined);
+    await comeBack();
+    expect(page.textContent).toContain(answer ? "We can’t show which account is signed in right now." : "Checking your account…");
+    expect(heading()!.closest("[hidden]")).not.toBeNull();
+    server.account = null;
+    await click(button("Try again"));
+    await settle();
+    expect([heading()!.closest("[hidden]"), why().value, chosen()]).toEqual([null, "A long note.", 1]);
+    expect(alertText()).toContain("we don’t know if this was saved");
+  });
+
+  it("says that the decision was saved also when the case can’t be read after it", async () => {
+    const page = await open();
+    await choose("Take no action");
+    await type(why(), "Fine.");
+    server.nextRead = [Response.json({ code: "SAFETY_NOT_MODERATOR" }, { status: 403 })];
+    await save();
+    expect(page.textContent).toBe(`All casesSaved: take no action.${SAFETY_REFUSALS.SAFETY_NOT_MODERATOR.message}`);
+  });
+
   it("points to the decisions so far when the case was read again after a decision without an answer", async () => {
     server.next = ["saved but lost"];
     const page = await open();
@@ -323,6 +466,15 @@ describe("a decision", () => {
     expect(page.textContent).toContain("It is hidden now.");
     expect(page.textContent).not.toContain("This case changed");
     expect([why().value, labels().includes("Bring it back")]).toEqual(["", true]);
+  });
+
+  it("asks again on a later return, although the look of an earlier one has no answer yet", async () => {
+    const page = await open();
+    server.nextRead = [new Promise(() => undefined)];
+    await comeBack();
+    server.safety.moderators.clear();
+    await comeBack();
+    expect([alertText(), page.textContent?.includes("First words")]).toEqual([SAFETY_REFUSALS.SAFETY_NOT_MODERATOR.message, false]);
   });
 
   it("lets a moderator write on while the case is read again", async () => {
