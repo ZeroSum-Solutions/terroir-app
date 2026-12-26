@@ -272,7 +272,7 @@ describe("another device, or no answer", () => {
   it("says nothing about an earlier save, and nothing of its own, while a save is on its way", async () => {
     const page = await open();
     await click(level(page, "everyone"));
-    Object.assign(server, { onSend: losesAnswers, onRead: offline });
+    Object.assign(server, { onSend: offline, onRead: offline });
     await send(page);
     expect(said(page)).toHaveLength(1);
     const reply = later();
