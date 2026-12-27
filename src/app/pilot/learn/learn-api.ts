@@ -19,6 +19,10 @@ const NOT_READ: LearnProblem = { ok: false, code: "unknown", words: "We couldn�
 const UNKNOWN: LearnProblem = {
   ok: false, code: "unknown", words: "We didn’t get a clear answer, so we don’t know if this was saved. Check the connection and send it again. Nothing is saved twice.",
 };
+/** For a new lesson, which can come out twice. */
+const UNKNOWN_NEW: LearnProblem = {
+  ok: false, code: "unknown", words: "We didn’t get a clear answer, so we don’t know if this was published. Check the connection and send it again as it is. If you change it first, it may be published twice.",
+};
 const REFUSED: LearnProblem = { ok: false, code: "refused", words: "Terroir didn’t accept this, so nothing was saved. Reload the page and try again." };
 const NOTHING_SAVED = " Nothing was saved.";
 /** A read saves nothing, so the route answers these in other words than the port's. */
@@ -56,16 +60,27 @@ export async function readLearn<Q extends LearnQuery>(query: Q, signal: AbortSig
   }
 }
 
+/** The lesson of an earlier send can be gone by the time its answer comes, and what was typed here can be the last of its words. */
+const PUBLISHED_BEFORE = "This was published before, and it was removed or hidden since. Nothing new was published. What you typed is still here. If the first one is shown again later, publishing this now makes two.";
+/** For the answer to something that was sent before: whether its lesson is still there. */
+export async function stillThere(result: LearnResult): Promise<LearnProblem | null> {
+  const now = await readLearn({ view: "lesson", id: result.lessonId }, AbortSignal.timeout(SEND_LIMIT_MS)).catch(() => null);
+  if (now === null || now.ok || now.code !== "LEARN_NOT_FOUND") return null;
+  // One that is only hidden can come back, next to the new one that the next press makes.
+  return { ok: false, code: "LEARN_LESSON_CHANGED", words: PUBLISHED_BEFORE };
+}
+
 /** Never throws. An answer that doesn't prove the request was carried out counts as unknown. */
 export async function sendLearn(request: LearnRequest): Promise<{ ok: true; result: LearnResult } | LearnProblem> {
+  const unclear = request.command.kind === "publish" ? UNKNOWN_NEW : UNKNOWN;
   try {
     const response = await fetch(LEARN_API, {
       method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(request), signal: AbortSignal.timeout(SEND_LIMIT_MS),
     });
-    if (!response.ok) return await problemOf(response, [408, 429].includes(response.status) || response.status >= 500 ? UNKNOWN : REFUSED, false);
+    if (!response.ok) return await problemOf(response, [408, 429].includes(response.status) || response.status >= 500 ? unclear : REFUSED, false);
     const result = learnResultSchema.safeParse(await response.json());
-    return result.success && matchesLearnResult(request, result.data) ? { ok: true, result: result.data } : UNKNOWN;
+    return result.success && matchesLearnResult(request, result.data) ? { ok: true, result: result.data } : unclear;
   } catch {
-    return UNKNOWN;
+    return unclear;
   }
 }

@@ -60,6 +60,7 @@ export function SignIn({ className = SECONDARY_LINK }: { className?: string }) {
 /** Where a person can put right what stopped them. */
 const WAY_ON: Partial<Record<LearnProblem["code"], { href: string; words: string }>> = {
   PEOPLE_AGE_NEEDED: { href: "/pilot/people/me", words: "Confirm your age" },
+  PEOPLE_CONSENT_NEEDED: { href: "/pilot/people/me", words: "See the member terms" },
   PEOPLE_NOT_JOINED: { href: "/pilot/people/join", words: "Join" },
   LEARN_NOT_FOUND: { href: LESSONS, words: "See all lessons" },
 };
@@ -88,7 +89,7 @@ export function LearnProblemCard({ problem, plain = false, onRetry }: { problem:
  * What is one reader's own. Nobody can read or use it while the server is asked again who is here. It keeps its place for that
  * moment, and leaves no hole once the asking `failed`. Then the focus goes to a line that waits for it, or back to where it was,
  * unless the person has moved it since. A place they had scrolled away from doesn't come back into view. `held` stands in for it
- * when it is gone that way: what is not known yet still says so.
+ * when it is gone that way: what someone typed is not lost, and what is not known yet still says so.
  */
 export function Own({ shown, failed, held, className = "", children }: { shown: boolean; failed: boolean; held?: ReactNode; className?: string; children: ReactNode }) {
   const part = useRef<HTMLDivElement>(null);

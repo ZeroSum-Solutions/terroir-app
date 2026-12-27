@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { lessonContentSchema, LESSON_LIMITS } from "@/domains/pilot/learn/port";
 
 import { uuid } from "../learn.test-helper";
-import { contentOf, draftOf, EMPTY_DRAFT, nextKey, noteOf, problemsOf, type Base, type Draft } from "./lesson-draft";
+import { contentOf, draftOf, EMPTY_DRAFT, keptOf, nextKey, noteOf, problemsOf, type Base, type Draft, type Kept } from "./lesson-draft";
 
 const lesson: Base = {
   lessonId: uuid(1), version: 2, title: "Why cork matters", summary: "What a cork does.", sections: [{ heading: "Air", text: "A little air gets in.\nNot much." }],
@@ -72,5 +72,17 @@ describe("what has to be put right", () => {
     [`https://example.org/${"x".repeat(481)}`, "Use up to 500 characters. This has 501."],
   ])("says what is wrong with the address %s", (url, words) => {
     expect(problems({ sources: [{ ...draft.sources[0], url }] })).toEqual(words === null ? {} : { "url-1": words });
+  });
+});
+
+describe("words that this tab kept", () => {
+  const kept: Kept = { base: 2, writeFor: null, draft, unsure: [{ text: "{}", key: uuid(9) }] };
+
+  it("come back as they were", () => {
+    expect(keptOf(JSON.stringify(kept))).toEqual(kept);
+  });
+
+  it.each([null, "{", "7", "{}", JSON.stringify({ ...kept, base: undefined }), JSON.stringify({ ...kept, unsure: undefined }), JSON.stringify({ ...kept, draft: { ...draft, wines: undefined } }), JSON.stringify({ ...kept, draft: { ...draft, title: 7 } })])("are none when they can't be read: %s", (text) => {
+    expect(keptOf(text)).toBeNull();
   });
 });

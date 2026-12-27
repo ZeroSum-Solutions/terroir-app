@@ -9,6 +9,8 @@ export function wineLine({ producer, name, vintage }: Pick<NamedWine, "producer"
   return [producer, name, ...(vintage === null ? [] : [vintage === "non_vintage" ? "non-vintage" : String(vintage)])].join(", ");
 }
 
+export const nameOf = (author: LessonAuthor) => (author.kind === "terroir" ? "Terroir" : author.name);
+
 /** A reader should know that a producer may be writing about its own work. */
 export const AUTHOR_NOTE: Record<LessonAuthor["kind"], string | null> = {
   terroir: null,

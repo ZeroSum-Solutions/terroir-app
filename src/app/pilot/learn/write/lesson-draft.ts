@@ -2,15 +2,27 @@ import type { z } from "zod";
 
 import { lessonContentSchema, lessonNoteSchema, lessonSourceSchema, LESSON_LIMITS, type LearnRead, type LessonContent, type NamedWine } from "@/domains/pilot/learn/port";
 
+import { readDraft, saveDraft } from "../../setup/setup-api";
+import type { Unsure } from "../use-learn-command";
+
 /** A lesson as it is typed. `key` is only for this page: it keeps a part's fields together while others come and go. */
 export type Section = { key: number; heading: string; text: string };
 export type Source = { key: number; title: string; by: string; url: string };
 /** `off` is one the writer took off, which stays in the form until it is published, to put back. */
 export type Wine = NamedWine & { off: boolean };
 export type Draft = { title: string; summary: string; sections: Section[]; sources: Source[]; wines: Wine[]; note: string };
+/** `base` is the version the text started from, 0 for a new lesson. `writeFor` is a producer page, null for Terroir. `unsure`: see `useLearnCommand`. */
+export type Kept = { base: number; writeFor: string | null; draft: Draft; unsure: Unsure[] };
 /** What a form needs of the lesson it changes. */
 export type Base = Pick<LearnRead<"lesson">, "lessonId" | "version" | "title" | "summary" | "sections" | "sources" | "wines" | "changes">;
+/** Where this tab keeps the words of a lesson until it is published. Signing out clears it. */
+export const draftSlot = (lessonId: string | null) => `lesson:${lessonId ?? "new"}`;
 
+/** Keeps the words in this tab, or takes them out. Answers whether that worked. */
+export function keepWords(accountId: string, slot: string, words: string | null): boolean {
+  saveDraft(accountId, slot, words);
+  return readDraft(accountId, slot) === words;
+}
 export const EMPTY_DRAFT: Draft = {
   title: "", summary: "", sections: [{ key: 1, heading: "", text: "" }], sources: [{ key: 1, title: "", by: "", url: "" }], wines: [], note: "",
 };
@@ -21,6 +33,18 @@ export function draftOf({ title, summary, sections, sources, wines }: Base): Dra
     title, summary, wines: wines.map((wine) => ({ ...wine, off: false })), note: "", sections: sections.map((section, index) => ({ key: index + 1, ...section })),
     sources: sources.map(({ url, ...source }, index) => ({ key: index + 1, ...source, url: url ?? "" })),
   };
+}
+
+/** What was kept in this tab, or null when there is nothing or it can't be read any more. */
+export function keptOf(text: string | null): Kept | null {
+  try {
+    const kept = JSON.parse(text ?? "null") as Kept | null;
+    if (kept === null || typeof kept.base !== "number") return null;
+    const parts = [kept.unsure, kept.draft.sections, kept.draft.sources, kept.draft.wines];
+    return typeof kept.draft.title === "string" && parts.every(Array.isArray) ? kept : null;
+  } catch {
+    return null;
+  }
 }
 
 /** A tab that came along with pasted text would be refused, and nobody can see it. */
