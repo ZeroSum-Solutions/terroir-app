@@ -86,6 +86,9 @@ describe("Playwright safety contract", () => {
     }
   });
 
+  /** Whether an address is one path of the app, in one piece: a second slash, a backslash or a space after the first one leads to another host. */
+  const isOwnPath = (address: ts.Expression) => (ts.isTemplateExpression(address) ? /^\/[^/\\\s]/.test(address.head.text) : ts.isStringLiteralLike(address) && /^\/(?![/\\\s])/.test(address.text));
+
   /** The names that a spec imports, and its code without what it only says: titles, texts and patterns are emptied, and an address keeps its first slash, unless what is put in next could make it two. */
   const namesAndCode = (text: string) => {
     const written = codeOnly("spec.ts", text);
@@ -96,6 +99,7 @@ describe("Playwright safety contract", () => {
       if (ts.isCallExpression(node) && /^(import|require)$/.test(node.expression.getText())) names.push(...node.arguments.slice(0, 1).filter((name) => !ts.isStringLiteralLike(name)).map((name) => name.getText()));
       // Under another name it would load anything unseen.
       if (ts.isIdentifier(node) && node.text === "require" && !(ts.isCallExpression(parent) && parent.expression === node)) names.push(parent.getText());
+      if (ts.isCallExpression(node) && /(?:\bgoto|\brequest\s*\??\.\s*\w+)$/.test(node.expression.getText())) names.push(...node.arguments.slice(0, 1).filter((address) => !isOwnPath(address)).map((address) => address.getText()));
       if (ts.isRegularExpressionLiteral(node)) said.push([node.getStart(), node.end, '""']);
       else if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddleOrTemplateTail(node)) {
         const loads = ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent) || ts.isExternalModuleReference(parent)
@@ -135,7 +139,8 @@ describe("Playwright safety contract", () => {
     ['test.use({ channel: "chrome" });'], ['test.use({ trace: "on" });'], ['test.use({ "trace": "on" });'], ["await page.context().tracing.start({ snapshots: true });"],
     ['test("x", async ({ people: [one], fixture }) => { await one.page.getByLabel("Name").fill(fixture.actors.a1.password); });'], ['test("x", async ({ accounts }) => { await (await accounts()).cleanup(); });'],
     ['await page.goto("//elsewhere.example");'], ['import { test } from "@playwright/test";\nimport { submitSignIn } from "./sign-in";'], ['export * from "pg";'], ['type Db = import("pg").Client;'], ["const { Client } = await import(`pg`);"], ["await page.goto(`${rows}/pilot`);"],
-    ['await page.request.get(`/${""}/elsewhere.example`);'], ['const load = require; load("pg");'], ['await import(("pg"));'], ['await import("p" + "g");'],
+    ['await page.request.get(`/${""}/elsewhere.example`);'], ['const load = require; load("pg");'], ['await import(("pg"));'], ['await import("p" + "g");'], ['(require)("pg");'], ['globalThis.require("pg");'],
+    ['await page.request.get("/" + "/elsewhere.example");'], ['await page.goto("/\\\\elsewhere.example");'], ['await page.goto("/\\t/elsewhere.example");'], ["await page.goto(`/\\\\${host}`);"],
   ])("refuses %s in a lane's spec", (line) => { expect(outsideTheLane(line)).not.toEqual([]); });
   test("lets a lane's spec use pages, tabs, requests to the app and the shared helpers", () => {
     expect(outsideTheLane(`import { expect, test } from "./two-people";

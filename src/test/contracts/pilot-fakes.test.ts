@@ -126,6 +126,8 @@ describe("the app uses a lane's fake only behind the development switch", () => 
     ["a screen, by a name put together", "src/app/pilot/inbox/page.tsx", "const rules = await import(`@/domains/pilot/inbox/fake-${part}`);"],
     ["a rule, by a name put together", "src/domains/pilot/inbox/rules.ts", "const rules = await import(`./${part}`);"],
     ["a screen, by a name that begins with a part put together", "src/app/pilot/inbox/page.tsx", "const rules = await import(`${lane}/fake`);"],
+    ["a screen, by a name in two pieces", "src/app/pilot/inbox/page.tsx", 'const rules = await import("@/domains/pilot/inbox/" + "fake");'],
+    ["a screen, by a name over several lines", "src/app/pilot/inbox/page.tsx", "const rules = await import(`@/domains/pilot/inbox/${\npart\n}`);"],
     ["a screen, by a name from elsewhere", "src/app/pilot/inbox/page.tsx", "const rules = await import(lane);"],
     ["a screen, after a comment with a lone quote", "src/app/pilot/inbox/page.tsx", '/* "@/ */ import { rules } from "@/domains/pilot/inbox/fake-rules";'],
     ["a page, through a test", "src/app/pilot/inbox/page.tsx", 'import { canContact } from "@/domains/pilot/inbox/fake-rules.test";'],
