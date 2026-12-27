@@ -303,8 +303,9 @@ describe("the body of a request", () => {
       noteFailure.mockClear();
       const { answer } = endless(headers);
       await vi.advanceTimersByTimeAsync(seconds * 1000);
-      expect(await said(await answer)).toEqual(refused("MEDIA_UNCONFIRMED"));
-      expect(noteFailure).toHaveBeenCalledWith(expect.objectContaining({ reason: "timeout" }));
+      expect(await said(await answer)).toEqual([408, { code: "REQUEST_TIMEOUT", message: "The request didn't finish sending, so nothing was saved. Try again." }]);
+      expect(noteFailure).not.toHaveBeenCalled();
+      expect(asked()).not.toContain(rpc("start_media_upload"));
     }
   });
 
@@ -333,13 +334,13 @@ describe("the body of a request", () => {
     // A place is free again when its form is over, whatever became of it.
     await signInAs(alice);
     await halfAMinute();
-    expect((await first.answer).status).toBe(503);
+    expect((await first.answer).status).toBe(408);
     const next = endless(FORM_TYPE);
     await vi.advanceTimersByTimeAsync(1);
     expect(next.body.reads).toBe(1);
     await isFull();
     await halfAMinute(); await halfAMinute();
-    for (const { answer } of [second, theirs, next]) expect((await answer).status).toBe(503);
+    for (const { answer } of [second, theirs, next]) expect((await answer).status).toBe(408);
     vi.useRealTimers();
     for (let time = 0; time < 3; time += 1) expect((await post(form())).status).toBe(200);
   });
@@ -361,7 +362,7 @@ describe("the body of a request", () => {
       expect(await said(await answer), type).toEqual(refused("MEDIA_REQUEST_INVALID"));
       expect(body.reads).toBe(0);
     }
-    expect(asked()).toEqual([]);
+    expect(new Set(asked())).toEqual(new Set(["GET user"]));
     replies.set(rpc("delete_media"), () => Response.json(removed));
     for (const type of ["application/json; charset=utf-8", "Application/JSON"]) expect((await post(JSON.stringify(removal), { "content-type": type })).status).toBe(200);
   });
@@ -561,13 +562,38 @@ describe("a person's own photos", () => {
     expect(calls.filter(({ what }) => what === rpc("read_my_media")).map(({ token, body }) => [token, body])).toEqual([[access, { p_after: null }], [access, { p_after: id(9) }]]);
   });
 
+  it("are no answer when they are another account's", async () => {
+    await signInAs(alice);
+    replies.set(rpc("read_my_media"), () => Response.json({ ...page, accountId: victim.id }));
+    expect((await get("?view=mine")).status).toBe(503);
+  });
+
   it("need a sign-in, and a question that makes sense", async () => {
     for (const query of ["?view=mine", "", "?id=1"]) expect((await get(query)).status, query).toBe(401);
     await signInAs(alice);
     const wrong = ["", "?id=1", "?view=all", `?view=mine&id=${photoId}`, `?id=${photoId}&id=${photoId}`, `?id=${photoId}&size=1`, "?view=mine&after=x"];
-    for (const query of wrong) expect(await said(await get(query)), query).toEqual(refused("MEDIA_REQUEST_INVALID"));
+    for (const query of wrong) expect(await said(await get(query)), query).toEqual([400, { code: "MEDIA_REQUEST_INVALID", message: "Something in this request isn't right." }]);
     expect(new Set(asked())).toEqual(new Set(["GET user"]));
     replies.set("GET user", refusal(500));
     expect((await get("")).status).toBe(503);
+  });
+});
+
+// Last, because what was opened is remembered for an hour.
+describe("a photo that can't be opened", () => {
+  it("opens a file that always fails only so many times in an hour, and other people's photos still", async () => {
+    await signInAs(alice);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 2 * 3_600_000 });
+    const broken = picture.slice(0, picture.length - 200);
+    const again = async (who = alice.id) => (await post(form(upload(broken, who), broken))).status;
+    const tries = [];
+    for (let n = 0; n < 120; n += 1) tries.push(await again());
+    expect(new Set(tries)).toEqual(new Set([MEDIA_REFUSALS.MEDIA_FILE_DAMAGED.status]));
+    expect(await said(await post(form(upload(broken), broken)))).toEqual([429, { code: "SAFETY_SLOW_DOWN", message: SAFETY_REFUSALS.SAFETY_SLOW_DOWN.message }]);
+    await signInAs(victim);
+    expect(await again(victim.id)).toBe(MEDIA_REFUSALS.MEDIA_FILE_DAMAGED.status);
+    await signInAs(alice);
+    vi.setSystemTime(Date.now() + 3_600_001);
+    expect(await again()).toBe(MEDIA_REFUSALS.MEDIA_FILE_DAMAGED.status);
   });
 });

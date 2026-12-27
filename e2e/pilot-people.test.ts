@@ -122,6 +122,8 @@ async function addPhoto(page: Page, accountId: string, color: string): Promise<S
 async function seePhoto(page: Page, mediaId: string): Promise<[number, string]> {
   const response = await page.request.get(`/api/pilot/media?id=${mediaId}`);
   if (response.status() !== 200) return [response.status(), (await response.json() as { code: string }).code];
+  // The browser may keep no copy, or the next person on this tablet could be shown it.
+  expect(response.headers()["cache-control"]).toContain("no-store");
   const picture = await response.body();
   return [200, `${response.headers()["content-type"]} ${picture.toString("latin1", 0, 4)}${picture.toString("latin1", 8, 12)}`];
 }
@@ -234,7 +236,7 @@ test("someone joins, signs out and comes back as the same member, and the next p
   expect([left.status(), await left.json()]).toEqual([200, expect.objectContaining({ photos: [expect.objectContaining({ mediaId: kept, uses: [] })] })]);
   // A visitor is asked for their age first, and then finds nothing either.
   await signOut(page);
-  expect((await seePhoto(page, kept))[0]).toBe(403);
+  expect(await seePhoto(page, kept)).toEqual([403, "age_needed"]);
   const ofAge = await page.request.post("/api/pilot/age", { headers, data: { oldEnough: true, ruleVersion: "age-1" } });
   expect(ofAge.status()).toBe(200);
   expect(await seePhoto(page, kept)).toEqual(NOT_THERE);

@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import {
   deleteReceiptSchema, mediaObjectName, mediaRemovalsSchema, uploadReceiptSchema, uploadStartSchema,
-  MEDIA_BUCKET, MEDIA_REFUSALS, MEDIA_STORED_TYPE,
+  MEDIA_BUCKET, MEDIA_HOURLY_ALLOWANCE, MEDIA_REFUSALS, MEDIA_STORED_TYPE,
   type DeleteReceipt, type DeleteRequest, type MediaAnswer, type UploadReceipt, type UploadRequest,
 } from "@/domains/pilot/media/port";
 import { SAFETY_REFUSALS } from "@/domains/pilot/safety/port";
@@ -23,8 +23,8 @@ import { createServiceRoleClient } from "@/lib/supabase/service-role";
 
 /** Every refusal an upload or a delete can get, with its status and words: the Media lane's own first, then those of `assert_can_act`. */
 export const WRITE_REFUSALS: Readonly<Record<string, { status: number; message: string }>> = { ...SAFETY_REFUSALS, ...MEDIA_REFUSALS };
-/** Few enough that nobody notices the work after their own upload. The next upload or delete takes the next few. */
-const REMOVALS_AT_ONCE = 10;
+/** Few enough that nobody notices the work after their own upload. The next upload or delete, or the clean-up, takes the next few. */
+export const REMOVALS_AT_ONCE = 10;
 /**
  * No request to the database or the bucket lasts longer, not even one made as the person, who has a place for a photo meanwhile.
  * The database forgets a deleted photo an hour after it went, so a file that came in later than that would stay in the bucket
@@ -84,6 +84,20 @@ async function put(server: ReceivingDb, mediaId: string, { bytes, width, height 
 
 /** The accounts whose photo is being prepared now, one each, so nobody can keep every place busy. */
 const preparing = new Set<string>();
+/**
+ * When each account's photos were opened in the last hour. The database counts an upload once, however often it is tried, so a
+ * file that always fails would otherwise be opened without end. Room for its hourly allowance and as many tries again.
+ */
+const OPENED_PER_HOUR = MEDIA_HOURLY_ALLOWANCE.upload * 2;
+const opened = new Map<string, number[]>();
+function mayOpen(accountId: string): boolean {
+  const since = Date.now() - 3_600_000;
+  for (const [id, times] of opened) if (times[times.length - 1] <= since) opened.delete(id);
+  const recent = (opened.get(accountId) ?? []).filter((time) => time > since);
+  if (recent.length >= OPENED_PER_HOUR) return false;
+  opened.set(accountId, [...recent, Date.now()]);
+  return true;
+}
 
 /** `file` is null when the page asks what became of an upload whose answer was lost. */
 export async function storePhoto(session: PinnedSession, sent: UploadRequest, file: Uint8Array | null): Promise<MediaAnswer<UploadReceipt>> {
@@ -97,6 +111,7 @@ export async function storePhoto(session: PinnedSession, sent: UploadRequest, fi
   if (file === null) return refuse("MEDIA_FILE_NEEDED");
   if (file.length !== sent.command.sourceBytes || digest(file) !== sent.command.sourceSha256) return refuse("MEDIA_FILE_CHANGED");
   if (preparing.has(accountId)) return refuse("MEDIA_BUSY");
+  if (!mayOpen(accountId)) return refuse("SAFETY_SLOW_DOWN");
   preparing.add(accountId);
   // The place is free again before the bucket is asked: a bucket that hangs must not hold up the person's next try.
   const photo = await rewritePhoto(file).finally(() => preparing.delete(accountId));
@@ -115,10 +130,10 @@ export async function deletePhoto(session: PinnedSession, sent: DeleteRequest): 
 export const photoBytes = (mediaId: string): Promise<Blob> => download(serverClient(), mediaId);
 
 /**
- * Removes the files of photos that were deleted a while ago. One that can't be removed now is claimed again later. Throws every
- * fault, a refusal too: nobody waits for an answer here, so the caller has to record it.
+ * Removes the files of photos that were deleted a while ago, and says how many it was given. One that can't be removed now is
+ * claimed again later. Throws every fault, a refusal too: nobody waits for an answer here, so the caller has to record it.
  */
-export async function removeDeletedFiles(): Promise<void> {
+export async function removeDeletedFiles(): Promise<number> {
   const server = serverClient();
   const ask = async (name: "claim_media_removals" | "confirm_media_removed", args: object) => {
     const { data, error } = await server.rpc(name, args);
@@ -127,10 +142,11 @@ export async function removeDeletedFiles(): Promise<void> {
   };
   const remove = async (mediaIds: string[]) => (await server.storage.from(MEDIA_BUCKET).remove(mediaIds.map(mediaObjectName))).error;
   const claimed = await ask("claim_media_removals", { p_limit: REMOVALS_AT_ONCE });
-  if (claimed.length === 0) return;
+  if (claimed.length === 0) return 0;
   const failure = await remove(claimed);
   // Then each on its own, so that one bad file holds up no other.
   const gone = failure === null ? claimed : (await Promise.all(claimed.map(async (mediaId) => await remove([mediaId]) === null ? [mediaId] : []))).flat();
   if (gone.length > 0) await ask("confirm_media_removed", { p_media_ids: gone });
   if (failure !== null) throw failure;
+  return claimed.length;
 }
