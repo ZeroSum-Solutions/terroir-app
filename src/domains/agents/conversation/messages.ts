@@ -1,9 +1,11 @@
 import { COUNT_PROPOSAL_KIND, proposalFailureMessage } from "../proposal";
+import { QUESTION_REFUSED_TEXT } from "../question-gate/refusal";
 import { TURN_STOPPED_TEXT } from "./conversation-state";
 import type { TurnFailure, TurnRefusal, TurnResult } from "./ports";
 import { SIMPLER_NOTICE, readNotice, withNotice } from "./read-labels";
 
 const REFUSALS: Partial<Record<TurnRefusal, string>> = {
+  question_not_taken: QUESTION_REFUSED_TEXT,
   capability_missing: "Receiving is not assigned to you here, so a delivery can’t be prepared.",
   intent_invalid: "That didn’t fit a delivery or a count, so nothing was prepared.",
   intent_identity_supplied: "That couldn’t be prepared. Ask again.",

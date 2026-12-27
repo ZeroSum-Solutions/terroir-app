@@ -17,6 +17,9 @@ export const ISSUED = await deriveConversationId(OWNER, START_KEY);
 /** A first turn. */
 export const FIRST_TURN = { startKey: START_KEY, turn: 1, message: "Receive six bottles of Sample Reserve.", screen: { route: "/pilot/today" } };
 
+/** The wine it names, as the live question gate reads it. */
+export const readSampleNames = async () => ({ wines: [{ producer: "Sample Estate", name: "Sample Reserve" }], places: ["Cellar"] });
+
 /** A context the real builder would produce for OWNER in the derived conversation. */
 export function placedContext(turn = 1): TurnContext {
   const base = turnContext();
