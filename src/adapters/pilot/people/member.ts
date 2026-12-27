@@ -1,6 +1,6 @@
 import { memberAnswerSchema, type MemberAnswer, type MemberCommand, type PeopleResult } from "@/domains/pilot/people/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
-import { callPeople, type PeopleRpc } from "./people-rpc";
+import { callMember, type MemberRpc } from "@/lib/pilot/member-rpc";
 
 /** The commands that work now. Deleting an account checks a password and takes more than one step, so it is not one call like these. */
 export type Connected = Exclude<MemberCommand, { kind: "delete_account" }>;
@@ -27,12 +27,12 @@ function callFor(command: Connected): [name: string, args: Record<string, unknow
 }
 
 /** Runs commands for one person. `rpc` carries their token, from which the database reads who they are, and `accountId` is its owner. */
-export function createMember({ accountId, rpc }: { accountId: string; rpc: PeopleRpc }) {
+export function createMember({ accountId, rpc }: { accountId: string; rpc: MemberRpc }) {
   return {
     async run(command: Connected): Promise<PeopleResult<MemberAnswer, string>> {
       if (command.accountId !== accountId) return { ok: false, code: ACCOUNT_CHANGED };
       const [name, args] = callFor(command);
-      return callPeople(rpc, name, { p_operation_key: command.operationKey, ...args }, memberAnswerSchema.refine(({ kind }) => kind === command.kind));
+      return callMember(rpc, name, { p_operation_key: command.operationKey, ...args }, memberAnswerSchema.refine(({ kind }) => kind === command.kind));
     },
   };
 }

@@ -1,4 +1,4 @@
-import { peopleIsOpen } from "@/adapters/pilot/people/is-open";
+import { membersMayJoin } from "@/lib/pilot/members-open";
 import { isSafetyRefusal, SAFETY_REFUSALS } from "@/domains/pilot/safety/port";
 import { noteFailure } from "@/lib/observability/note-failure";
 import { notReady } from "@/lib/pilot/not-ready";
@@ -21,7 +21,7 @@ export function unavailable(cause: unknown, message: string): Response {
 /** Nobody can block anyone before people can join. The migration that opens joining (0202) comes after the one with blocks (0201). */
 export async function closed(message: string): Promise<Response | null> {
   try {
-    return await peopleIsOpen() ? null : notReady();
+    return await membersMayJoin() ? null : notReady();
   } catch (error) {
     return unavailable(error, message);
   }

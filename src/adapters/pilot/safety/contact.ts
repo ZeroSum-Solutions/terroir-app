@@ -1,4 +1,4 @@
-import { callPeople, type PeopleRpc } from "@/adapters/pilot/people/people-rpc";
+import { callMember, type MemberRpc } from "@/lib/pilot/member-rpc";
 import type { PeopleResult } from "@/domains/pilot/people/port";
 import { matchesSafetyResult, safetyResultSchema, type SafetyCommand, type SafetyRequest, type SafetyResult } from "@/domains/pilot/safety/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
@@ -16,12 +16,12 @@ function callFor(command: SafetyCommand): [name: string, args: Record<string, un
 }
 
 /** Runs commands for one person. `rpc` carries their token, from which the database reads who they are, and `accountId` is its owner. */
-export function createContact({ accountId, rpc }: { accountId: string; rpc: PeopleRpc }) {
+export function createContact({ accountId, rpc }: { accountId: string; rpc: MemberRpc }) {
   return {
     async run(request: SafetyRequest): Promise<PeopleResult<SafetyResult, string>> {
       if (request.accountId !== accountId) return { ok: false, code: ACCOUNT_CHANGED };
       const [name, args] = callFor(request.command);
-      return callPeople(rpc, name, { p_operation_key: request.operationKey, ...args }, safetyResultSchema.refine((result) => matchesSafetyResult(request, result)));
+      return callMember(rpc, name, { p_operation_key: request.operationKey, ...args }, safetyResultSchema.refine((result) => matchesSafetyResult(request, result)));
     },
   };
 }
