@@ -56,11 +56,12 @@ describe("venue_overview", () => {
     await expect(run({ places, accessLost: true })).rejects.toMatchObject({ code: "forbidden" });
   });
 
-  it("does not count a bottle that moved to another active place as one at a switched-off place", async () => {
+  it("leaves out of the uncounted bottles only the places whose bottles it counted", async () => {
     const { ports, calls } = opsPorts({ places, stock: { lots: [lot(1, 3, 1)], bottles: [bottle(1, 1, 3, "sealed", 750)] } });
     await createReadToolRegistry(ports).run(context(), "venue_overview", {});
     const seen = calls.find((call) => call.port === "unseen")!.args[2];
-    expect(seen).toEqual([id(400), id(401), id(402), id(403), id(404), id(406)]);
+    // Not the other active places: one switched off between the two reads would hide its bottles.
+    expect(seen).toEqual([bottle(1, 1, 3, "sealed", 750).locationId]);
     expect(calls.at(-1)?.port).toBe("access");
   });
 

@@ -64,11 +64,12 @@ describe("open_bottle_age", () => {
   });
 
   it("counts whole days and orders to the microsecond", async () => {
-    const asOf = "2026-06-15T10:00:00.123Z";
+    const asOf = "2026-06-15T10:00:00.123950Z";
     const at = (n: number, micros: string) => opened(n, `2026-06-12T10:00:00.${micros}Z`);
-    const two = { observedAt: asOf, lots: [], bottles: [bottle(1, 1, 1, "open", 400), bottle(2, 1, 1, "open", 400)] };
-    const { data } = await run({ stock: two, openings: [at(1, "123900"), at(2, "122900")] });
-    expect(data.bottles.map((row) => [row.bottleId, row.daysOpen, row.state])).toEqual([[id(502), 3, "check"], [id(501), 2, "recent"]]);
+    const two = { observedAt: asOf, lots: [], bottles: [bottle(1, 1, 1, "open", 400), bottle(2, 1, 1, "open", 400), bottle(3, 1, 1, "open", 400)] };
+    // All within one millisecond.
+    const { data } = await run({ stock: two, openings: [at(1, "123900"), at(2, "123800"), at(3, "123990")] });
+    expect(data.bottles.map((row) => [row.bottleId, row.daysOpen, row.state])).toEqual([[id(502), 3, "check"], [id(501), 3, "check"], [id(503), 2, "recent"]]);
   });
 
   it("cuts to the row cap, marks it truncated and drops the totals", async () => {

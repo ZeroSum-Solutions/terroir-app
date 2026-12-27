@@ -47,6 +47,15 @@ describe("ops tools projection review fixes", () => {
     expect(refMap.idToToken.get(IDS.locationId)).toMatch(/^ref_\d+$/);
   });
 
+  it.each([
+    ["Domaine · Price - 1er Cru · 2022 · 750 ml", "Domaine · Price - 1er Cru · 2022 · 750 ml"],
+    ["Barolo · price - 12.50 · 2019", "Barolo · 2019"], ["Barolo · price 12each · 2019", "Barolo · each · 2019"],
+    ["Barolo · +14155550100", "Barolo"], ["Barolo 2019 (415) 555-0100", "Barolo 2019"], ["Barolo 2019 415-555-0100", "Barolo 2019"],
+    ["Barolo +1 415 555 0100", "Barolo"], ["Bin 1234-415-555-0100", "Bin 1234"],
+  ])("cleans %s without eating the wine's name", (typed, kept) => {
+    expect(sanitizePrivateTitle(typed)).toBe(kept);
+  });
+
   it("keeps the minus of a floor below ground", () => {
     expect(sanitizePrivateTitle("-1 Cellar")).toBe("-1 Cellar");
     expect(sanitizePrivateTitle("- Cellar -")).toBe("Cellar");

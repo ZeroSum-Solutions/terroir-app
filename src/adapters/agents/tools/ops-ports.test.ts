@@ -91,6 +91,20 @@ describe("ops read ports", () => {
     await expect(confirm()).rejects.toThrow("advice_read_unavailable");
   });
 
+  it("asks for no stock until the first access check has answered", async () => {
+    const asked = vi.fn(() => { throw new Error("asked for stock"); });
+    let settle = (_grants: string) => {};
+    vi.mocked(readStockAccess).mockReturnValueOnce(new Promise((resolve) => { settle = resolve; }));
+    const reading = createAgentToolPorts({ from: asked, rpc: asked } as unknown as ReceivingDb, () => NOW).stock.readStock(scope);
+    const failed = expect(reading).rejects.toThrow();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(readStockAccess).toHaveBeenCalledTimes(1);
+    expect(asked).not.toHaveBeenCalled();
+    settle("g1");
+    await failed;
+    expect(asked).toHaveBeenCalled();
+  });
+
   it("reads opening times for the asked bottles in the caller's scope", async () => {
     vi.mocked(readBottleOpenings).mockResolvedValue([{ bottleId: id(501), openedAt: "2026-06-10T10:00:00.000Z" }, { bottleId: id(502), openedAt: null }]);
     const read = await createAgentToolPorts(client, () => NOW).openings!.readOpenings(scope, [id(501), id(502)]);

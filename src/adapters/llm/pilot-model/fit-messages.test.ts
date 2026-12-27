@@ -48,6 +48,14 @@ describe("fitMessages", () => {
     expect(kept[1].notChosen).toEqual(rows(12));
   });
 
+  it("never cuts a result's citations, so whole settings aren't called cut", () => {
+    const evidenceIds = ["venue_settings:one"];
+    const items = [say("user", "now"), call("a"), result("a", { timezone: "x".repeat(900), notChosen: [], evidenceIds }), call("b"), result("b", { entries: rows(4) })];
+    const kept = fitMessages(items, 2_000).messages.filter((message) => message.role === "tool").map((message) => JSON.parse(message.text) as { truncated: boolean; data: Record<string, unknown[]> });
+    expect(kept[0]).toMatchObject({ truncated: false, data: { evidenceIds } });
+    expect(kept[1].data.entries.length).toBeLessThan(4);
+  });
+
   it("cuts an overview's rooms and says how many, keeping the venue's totals", () => {
     const stock = { complete: true, sealedPackages: 6 };
     const items = [say("user", "now"), call("a"), result("a", { places: { activeRooms: 42, roomsNotShown: 2, rooms: rows(40, 200) }, stock })];

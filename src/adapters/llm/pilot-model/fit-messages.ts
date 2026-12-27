@@ -36,8 +36,8 @@ const total = (items: readonly OutboundItem[]) => items.reduce((sum, item) => su
 /** Lists written oldest first, so the rows to give up are at the front. */
 const OLDEST_FIRST = new Set(["events"]);
 
-/** Never cut: a missing total or a missing "not chosen" would read as a fact, not as a cut. */
-const WHOLE = new Set(["totals", "notChosen"]);
+/** Never cut: a missing total or a missing "not chosen" would read as a fact, and a result without its citations can't be cited. */
+const WHOLE = new Set(["totals", "notChosen", "evidenceIds"]);
 
 /** Drops one room from an overview's list and counts it as not shown, so the venue's totals can stay. */
 function dropRoom(item: OutboundItem, data: Obj): boolean {

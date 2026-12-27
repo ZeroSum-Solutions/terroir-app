@@ -232,14 +232,14 @@ export function summarizeStock(snapshot: StockSnapshot, filter: StockFilter, cap
  * is null. The count is never taken from the snapshot: it is the port's alone.
  */
 export async function unseenBottleCount(ports: ToolPorts, scope: ToolScope, snapshot: StockSnapshot,
-  filter: StockFilter, activePlaceIds: readonly string[] = []): Promise<{ count: UnseenCount; wineId: string | undefined }> {
-  const unseen = await countUnseen(ports, scope, snapshot, filter, activePlaceIds);
+  filter: StockFilter): Promise<{ count: UnseenCount; wineId: string | undefined }> {
+  const unseen = await countUnseen(ports, scope, snapshot, filter);
   await ports.stock.confirmAccess(scope);
   return unseen;
 }
 
 async function countUnseen(ports: ToolPorts, scope: ToolScope, snapshot: StockSnapshot,
-  filter: StockFilter, activePlaceIds: readonly string[]): Promise<{ count: UnseenCount; wineId: string | undefined }> {
+  filter: StockFilter): Promise<{ count: UnseenCount; wineId: string | undefined }> {
   let wineId = filter.wineId?.toLowerCase();
   if (wineId === undefined && filter.packageId !== undefined) {
     const packageId = filter.packageId.toLowerCase();
@@ -251,11 +251,9 @@ async function countUnseen(ports: ToolPorts, scope: ToolScope, snapshot: StockSn
       if (wineId === undefined) return { count: { count: 0 }, wineId };
     }
   }
-  let seen = [...new Set(snapshot.bottles.filter((row) => wineId === undefined || row.identity.wineId === wineId)
+  // Only places the snapshot counted: one known from elsewhere may have been switched off since, and its bottles would go unsaid.
+  const seen = [...new Set(snapshot.bottles.filter((row) => wineId === undefined || row.identity.wineId === wineId)
     .map((row) => row.locationId))].sort();
-  // A bottle moved to a known active place after the stock read is not at a switched-off one.
-  const known = [...new Set([...seen, ...activePlaceIds])].sort();
-  if (known.length <= UNSEEN_CHECK_MAX_PLACES) seen = known;
   // Too many places for a short request: say they could not be counted, never a clean absence.
   if (seen.length > UNSEEN_CHECK_MAX_PLACES) return { count: { count: null }, wineId };
   return { count: await ports.stock.countUnseenBottles(scope, wineId === undefined ? {} : { wineId }, seen), wineId };
