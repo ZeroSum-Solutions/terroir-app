@@ -9,6 +9,7 @@ import { INPUT } from "../../setup/setup-api";
 import { LearnProblemCard } from "../learn-parts";
 import styles from "../learn.module.css";
 import { mayBeSaved, useLearnCommand } from "../use-learn-command";
+import { draftSlot, keepWords } from "./lesson-draft";
 
 type Option = { value: string; words: string; disabled?: boolean };
 
@@ -70,6 +71,7 @@ export function RemoveLesson({ lessonId, accountId, about, onStep }: { lessonId:
   async function remove() {
     onStep("asked");
     const sent = await send({ kind: "remove", lessonId });
+    if (sent?.ok) keepWords(accountId, draftSlot(lessonId), null);
     if (sent && (sent.ok || mayBeSaved(sent))) onStep(sent.ok ? "removed" : "unsure");
   }
   return (

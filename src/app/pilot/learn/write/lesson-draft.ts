@@ -15,6 +15,8 @@ export type Draft = { title: string; summary: string; sections: Section[]; sourc
 export type Kept = { base: number; writeFor: string | null; draft: Draft; unsure: Unsure[] };
 /** What a form needs of the lesson it changes. */
 export type Base = Pick<LearnRead<"lesson">, "lessonId" | "version" | "title" | "summary" | "sections" | "sources" | "wines" | "changes">;
+/** Stands in for a lesson that is gone, for a writer who left words for it here. */
+export const goneLesson = (lessonId: string): Base => ({ lessonId, version: 0, title: "", summary: "", sections: [], sources: [], wines: [], changes: [] });
 /** Where this tab keeps the words of a lesson until it is published. Signing out clears it. */
 export const draftSlot = (lessonId: string | null) => `lesson:${lessonId ?? "new"}`;
 
@@ -31,6 +33,15 @@ export function keepWords(accountId: string, slot: string, words: string | null)
 /** What became of words whose form is gone without its writer closing it. */
 export const wordsLeft = (accountId: string, slot: string): "kept" | "lost" | null =>
   unkept.has(`${accountId} ${slot}`) ? "lost" : readDraft(accountId, slot) === null ? null : "kept";
+
+/** Whether this tab keeps words for this lesson, whoever wrote them. That is for the server to say before they are shown. */
+export function tabKeepsWords(slot: string): boolean {
+  try {
+    return Array.from({ length: sessionStorage.length }, (_, index) => sessionStorage.key(index)).some((name) => name?.endsWith(`:draft:${slot}`));
+  } catch {
+    return false;
+  }
+}
 
 export const EMPTY_DRAFT: Draft = {
   title: "", summary: "", sections: [{ key: 1, heading: "", text: "" }], sources: [{ key: 1, title: "", by: "", url: "" }], wines: [], note: "",

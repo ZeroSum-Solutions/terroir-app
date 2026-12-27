@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 
 import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import type { LessonAuthor } from "@/domains/pilot/learn/port";
@@ -99,19 +99,24 @@ export function Own({ shown, failed, held, className = "", children }: { shown: 
   const wasGone = useRef(false);
   /** The place they were at is gone. Something new in here can ask for the focus first. */
   const placeGone = useRef(false);
+  const remember = useCallback(() => {
+    const { activeElement } = document;
+    if (!(activeElement instanceof HTMLElement) || !part.current?.contains(activeElement)) return;
+    const { top, bottom } = activeElement.getBoundingClientRect();
+    before.current = { place: activeElement, seen: bottom >= 0 && top <= window.innerHeight };
+  }, []);
   useEffect(() => {
-    const remember = () => {
-      const { activeElement } = document;
-      if (!(activeElement instanceof HTMLElement) || !part.current?.contains(activeElement)) return;
-      const { top, bottom } = activeElement.getBoundingClientRect();
-      before.current = { place: activeElement, seen: bottom >= 0 && top <= window.innerHeight };
-    };
     window.addEventListener("terroir:session-changed", remember);
     return () => window.removeEventListener("terroir:session-changed", remember);
-  }, []);
+  }, [remember]);
   useLayoutEffect(() => {
-    if (!shown && failed) wasGone.current = true;
-    if (!shown || part.current === null) return;
+    if (!shown) {
+      // It can also be asked for another reason than that event. The browser takes the focus away only after this.
+      remember();
+      if (failed) wasGone.current = true;
+      return;
+    }
+    if (part.current === null) return;
     const next = waiting.get(part.current), last = before.current;
     waiting.delete(part.current);
     before.current = null;
@@ -119,7 +124,7 @@ export function Own({ shown, failed, held, className = "", children }: { shown: 
     else if (last?.place.isConnected && focusIsFree(last.place)) last.place.focus({ preventScroll: !(wasGone.current && last.seen) });
     else if (last) placeGone.current = true;
     wasGone.current = false;
-  }, [shown, failed]);
+  }, [shown, failed, remember]);
   useEffect(() => {
     if (placeGone.current) goOnHere(part.current?.querySelector<HTMLElement>("h2[tabindex]") ?? null);
     placeGone.current = false;
