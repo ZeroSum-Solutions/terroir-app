@@ -29,8 +29,8 @@ test("paths go to their runners; --project needs an e2e path", () => {
   assert.throws(() => classify(["src/x", "--project=iphone"]), /no e2e path/);
 });
 
-test("exactly eight browser specs are admitted, named exactly; every other e2e path is refused", () => {
-  assert.deepEqual([...BROWSER_SPECS], ["scope", "receiving", "proposal-receiving", "people", "storage", "inbox", "clubs", "market"].map((name) => `e2e/pilot-${name}.test.ts`));
+test("exactly nine browser specs are admitted, named exactly; every other e2e path is refused", () => {
+  assert.deepEqual([...BROWSER_SPECS], ["scope", "receiving", "proposal-receiving", "people", "safety", "storage", "inbox", "clubs", "market"].map((name) => `e2e/pilot-${name}.test.ts`));
   assert.deepEqual(classify([...BROWSER_SPECS]).e2e, [...BROWSER_SPECS]);
   assertPathsExist([...BROWSER_SPECS]);
   for (const refused of [

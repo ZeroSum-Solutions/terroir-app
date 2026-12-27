@@ -1,6 +1,6 @@
 import { callsAs } from "@/adapters/pilot/people/people-calls";
 import { PeopleUnavailable } from "@/adapters/pilot/people/people-rpc";
-import { createContact, isConnected } from "@/adapters/pilot/safety/contact";
+import { createContact } from "@/adapters/pilot/safety/contact";
 import { safetyRequestSchema, type SafetyRequest } from "@/domains/pilot/safety/port";
 import { pinSession, type NoSession, type PinnedSession } from "@/lib/auth/pinned-session";
 import { isSameOrigin } from "@/lib/auth/session-http";
@@ -21,7 +21,6 @@ export async function commandSafety(request: Request): Promise<Response> {
   if (!isSameOrigin(request)) return words("NOT_ALLOWED", "Request not allowed.", 403);
   const asked = await readRequest(request);
   if (asked instanceof Response) return asked;
-  if (!isConnected(asked)) return notReady();
   const early = await closed(NOTHING_SAVED);
   if (early) return early;
   let session: PinnedSession | NoSession;
@@ -36,8 +35,8 @@ export async function commandSafety(request: Request): Promise<Response> {
     return result.ok ? Response.json(result.value, { headers: NO_STORE }) : refuse(result.code);
   } catch (error) {
     const missing = isMissing(error);
-    // Reports come with migration 0203, and the app may reach a server before it. Any other function that is missing is a fault.
-    if (missing && asked.command.kind === "report") return notReady();
+    // Reports come with migration 0203 and decisions with 0204, and the app may reach a server before them. Any other function that is missing is a fault.
+    if (missing && (asked.command.kind === "report" || asked.command.kind === "decide")) return notReady();
     return unavailable(error, missing || (error instanceof PeopleUnavailable && error.nothingDone) ? NOTHING_SAVED : MAYBE_SAVED);
   }
 }
