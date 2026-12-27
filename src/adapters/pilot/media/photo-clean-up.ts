@@ -18,8 +18,8 @@ async function oneRound(limit?: number): Promise<Removals | null> {
   try {
     const round = await removeDeletedFiles(limit);
     if (round.failure !== null) report(round.failure);
-    // The bucket said yes to every one, and still has the files or lost track of them.
-    else if (round.claimed > 0 && round.confirmed === 0) report(new Error("MEDIA_REMOVAL_UNCONFIRMED"));
+    // The bucket said yes to every one, and still has some of the files or lost track of them.
+    else if (round.confirmed < round.claimed) report(new Error("MEDIA_REMOVAL_UNCONFIRMED"));
     return round;
   } catch (error) {
     report(error);

@@ -60,6 +60,14 @@ it("stops when a round gets nowhere, and records that too", async () => {
   expect(reportFailure.mock.calls).toEqual([[expect.objectContaining({ error: expect.objectContaining({ message: "MEDIA_REMOVAL_UNCONFIRMED" }) })]]);
 });
 
+it("records it when the bucket says yes and some files are still there, and goes on", async () => {
+  keepCleaningUpPhotos();
+  removeDeletedFiles.mockResolvedValueOnce(round(100, 99)).mockResolvedValueOnce(round(2));
+  await wait();
+  expect(removeDeletedFiles).toHaveBeenCalledTimes(2);
+  expect(reportFailure.mock.calls).toEqual([[expect.objectContaining({ error: expect.objectContaining({ message: "MEDIA_REMOVAL_UNCONFIRMED" }) })]]);
+});
+
 it("runs once at a time, however often it is started and however long it takes", async () => {
   keepCleaningUpPhotos();
   keepCleaningUpPhotos();

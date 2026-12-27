@@ -1,7 +1,7 @@
 import { commandSafety } from "./safety-http";
 import { readSafety } from "./safety-reads";
 
-/** Safety: blocks, mutes and reports. A person's own reports and notices, and the moderation desk, are not connected yet and answer "not ready". */
+/** Safety: blocks, mutes and reports, what a person may read about their own, and the desk where moderators decide. */
 export async function GET(request: Request): Promise<Response> {
   return readSafety(request);
 }

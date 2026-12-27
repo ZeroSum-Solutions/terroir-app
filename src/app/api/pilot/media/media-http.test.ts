@@ -7,6 +7,7 @@ import { POST as sayAge } from "@/app/api/pilot/age/route";
 import {
   MEDIA_REFUSALS, MEDIA_RIGHTS_VERSION, type DeleteRequest, type UploadReceipt, type UploadRequest,
 } from "@/domains/pilot/media/port";
+import { removeDeletedFiles } from "@/adapters/pilot/media/media-store";
 import { SAFETY_REFUSALS } from "@/domains/pilot/safety/port";
 import { alice, calls, jar, refusal, replies, resetFakeAuth, signInAs, victim } from "@/lib/auth/fake-auth.test-helper";
 import { answerMediaCommand, answerMediaRead } from "./media-http";
@@ -202,16 +203,13 @@ describe("sending a photo", () => {
     expect(bucket.has(object)).toBe(true); // an earlier try put it there, and it may be stored
   });
 
-  it("removes the file it has just put there when the photo was deleted meanwhile, because nobody else may know of it", async () => {
+  it("leaves the file it has just put there when the photo was deleted meanwhile: another try may have stored it, and a report may name it", async () => {
     await signInAs(alice);
     replies.set(rpc("finish_media_upload"), raise("MEDIA_NOT_FOUND"));
     expect(await said(await post(form()))).toEqual(refused("MEDIA_NOT_FOUND"));
     expect(asked()).toContain(`POST ${object}`);
-    storageRemoves = () => Response.json({ message: "down" }, { status: 500 });
-    bucket.clear();
-    noteFailure.mockClear();
-    expect(await said(await post(form()))).toEqual(refused("MEDIA_UNCONFIRMED"));
-    expect(noteFailure).toHaveBeenCalled();
+    expect(asked().filter((what) => what.startsWith("DELETE"))).toEqual([]);
+    expect(bucket.has(object)).toBe(true);
   });
 
   it("does not pass on a receipt for something else", async () => {
@@ -423,7 +421,7 @@ describe("deleting a photo", () => {
     await signInAs(alice);
     replies.set(rpc("delete_media"), () => Response.json(removed));
     replies.set(rpc("claim_media_removals"), () => Response.json([photoId, id(51)]));
-    replies.set(rpc("confirm_media_removed"), () => Response.json([photoId]));
+    replies.set(rpc("confirm_media_removed"), () => Response.json([photoId, id(51)]));
     bucket.set(object, picture);
     await json(removal);
     expect(later).toHaveLength(1);
@@ -454,6 +452,15 @@ describe("deleting a photo", () => {
     await later[0]();
     expect(calls.at(-1)!.body).toEqual({ p_media_ids: [photoId, id(51), id(52)] });
     expect(reportFailure).toHaveBeenCalledTimes(2); // it worked out, but something is wrong there
+  });
+
+  it("goes on to the next files when the first ones can't be removed, so that those never hold up the rest", async () => {
+    const all = Array.from({ length: 25 }, (_, n) => id(100 + n)), bad = new Set(all.slice(0, 10).map((one) => `${one}.webp`));
+    replies.set(rpc("claim_media_removals"), () => Response.json(all));
+    replies.set(rpc("confirm_media_removed"), () => Response.json(all.slice(10)));
+    storageRemoves = (names) => names.some((name) => bad.has(name)) ? Response.json({ message: "bad" }, { status: 500 }) : null;
+    expect(await removeDeletedFiles(100)).toMatchObject({ claimed: 25, confirmed: 15, failure: expect.anything() });
+    expect(calls.at(-1)).toMatchObject({ what: rpc("confirm_media_removed"), body: { p_media_ids: all.slice(10) } });
   });
 
   it("records a refusal of the database too, and an answer that makes no sense, because nobody waits for one", async () => {

@@ -35,25 +35,26 @@ export function DecideForm({ found, deciding, shown, changed, check, onAgain }: 
   const form = useRef<HTMLFormElement>(null);
 
   const justBack = useJustChanged(check);
-
   // Nothing on the page would be dismissed while every open report is further down.
   const actions = found.actions.filter((one) => one !== "dismiss" || shown.open > 0);
   // What was open to this case may have gone when it was read again.
   const action = deciding.draft.action !== null && actions.includes(deciding.draft.action) ? deciding.draft.action : null;
   const gone = deciding.chosen !== null && !actions.includes(deciding.chosen) ? deciding.chosen : null;
   const needsRule = action !== null && NEEDS_RULE.includes(action);
+  const why = tidyNote(note);
+  const decision = action === null ? null : { action, ...(needsRule ? { rule } : {}), ...(action === "suspend" ? { days } : {}) } as Decision;
+  /** Nothing new is decided about what nobody has looked at. Only the very one that never got an answer can be sent again. */
+  const unseen = changed && (decision === null || why === null || !deciding.unanswered(shown.all, decision, why));
   // Each of these can bring another choice under the finger.
   const settledPress = useSettledPress(`${action} ${missing?.field} ${missing?.tries} ${problem} ${changed}`);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy || justBack()) return;
-    const why = tidyNote(note);
+    if (busy || unseen || justBack()) return;
     const lacks: Missing | null = action === null ? "action" : needsRule && rule === "" ? "rule" : action === "suspend" && days === undefined ? "days" : why === null ? "note" : null;
     setMissing(lacks === null ? null : { field: lacks, tries: (missing?.tries ?? 0) + 1 });
     if (lacks !== null) form.current?.querySelector<HTMLElement>(`[data-field="${lacks}"]`)?.focus();
-    if (lacks !== null || action === null || why === null) return;
-    const decision = { action, ...(needsRule ? { rule } : {}), ...(action === "suspend" ? { days } : {}) } as Decision;
+    if (lacks !== null || decision === null || why === null) return;
     await deciding.decide(found, shown.all, decision, why);
   }
   const change = (part: Parameters<Deciding["change"]>[0]) => { deciding.change(part); setMissing(null); };
@@ -135,7 +136,7 @@ export function DecideForm({ found, deciding, shown, changed, check, onAgain }: 
         {news}
         <div className={styles.actions}>
           {again}
-          <PressButton type="submit" tone={action === "hide" || action === "suspend" ? "danger" : "primary"} busy={busy} disabled={busy} onKeyDown={enterSendsOnce}>
+          <PressButton type="submit" tone={action === "hide" || action === "suspend" ? "danger" : "primary"} busy={busy} disabled={busy || unseen} onKeyDown={enterSendsOnce}>
             {busy ? "Saving…" : action === null ? "Save the decision" : ACTION_LABELS[action]}
           </PressButton>
         </div>

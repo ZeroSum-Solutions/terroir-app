@@ -63,7 +63,7 @@ export async function readSafety<Q extends SafetyQuery>(query: Q, accountId: str
     if (!response.ok) {
       const refused = refusedWith(response.status, await response.json().catch(() => null));
       // The shared words are also for what was sent. A read saves nothing, so it doesn't speak of that.
-      return refused.code === "unknown" || refused.code === "refused" ? NOT_READ : { ...refused, words: refused.words.replace(" Nothing was saved.", "") };
+      return refused.code === "unknown" || refused.code === "refused" ? NOT_READ : { ...refused, words: refused.words.replace(" Nothing was saved.", "").replace(", so nothing was changed", "") };
     }
     const answer = readAnswerSchema.parse(await response.json());
     if (answer.accountId !== accountId) return { ok: false, code: ACCOUNT_CHANGED, words: "Someone else is signed in on this device now." };

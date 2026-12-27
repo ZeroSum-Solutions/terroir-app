@@ -75,11 +75,11 @@ async function download(server: ReceivingDb, mediaId: string): Promise<Blob> {
 async function put(server: ReceivingDb, mediaId: string, { bytes, width, height }: { bytes: Uint8Array; width: number; height: number }) {
   const { error } = await server.storage.from(MEDIA_BUCKET)
     .upload(mediaObjectName(mediaId), bytes, { contentType: MEDIA_STORED_TYPE, upsert: false });
-  if (!error) return { isNew: true, file: { sha256: digest(bytes), storedBytes: bytes.length, width, height } };
+  if (!error) return { sha256: digest(bytes), storedBytes: bytes.length, width, height };
   if ((error as { statusCode?: unknown }).statusCode !== "409") throw error;
   const there = new Uint8Array(await (await download(server, mediaId)).arrayBuffer());
   const header = await sharp(there).metadata();
-  return { isNew: false, file: { sha256: digest(there), storedBytes: there.length, width: header.width, height: header.height } };
+  return { sha256: digest(there), storedBytes: there.length, width: header.width, height: header.height };
 }
 
 /** The accounts whose photo is being prepared now, one each, so nobody can keep every place busy. */
@@ -114,16 +114,11 @@ export async function storePhoto(session: PinnedSession, sent: UploadRequest, fi
   // The place is free again before the bucket is asked: a bucket that hangs must not hold up the person's next try.
   const photo = await rewritePhoto(file, () => opened.set(accountId, [...lately, Date.now()])).finally(() => preparing.delete(accountId));
   if (!photo.ok) return photo;
-  const { isNew, file: stored } = await put(server, mediaId, photo.value);
+  const stored = await put(server, mediaId, photo.value);
   const finished = await answerOf(server.rpc("finish_media_upload", { p_media_id: mediaId, p_stored: stored }), uploadReceiptSchema.nullable());
-  if (!finished.ok) {
-    // Deleted meanwhile. The database may have forgotten it by now, and then nobody else would remove the file this try put there.
-    if (isNew && finished.refusal === "MEDIA_NOT_FOUND") {
-      const { error } = await server.storage.from(MEDIA_BUCKET).remove([mediaObjectName(mediaId)]);
-      if (error) throw error;
-    }
-    return finished;
-  }
+  // Refused when the photo was deleted meanwhile. Its file stays for the clean-up: another try may have stored it before that,
+  // and a report may name it. The database keeps the row for an hour at least, far longer than any upload runs.
+  if (!finished.ok) return finished;
   return finished.value === null ? refuse("MEDIA_UNCONFIRMED") : { ok: true, value: finished.value };
 }
 
@@ -137,6 +132,9 @@ export async function photoBytes(mediaId: string): Promise<ReadableStream> {
   if (error) throw error;
   return data;
 }
+
+/** How long one round goes on when it gets nowhere. */
+const REMOVING_MS = 60_000;
 
 /** What one round of removals did. `failure` is a fault of the bucket that others in the round got past. */
 export type Removals = { claimed: number; confirmed: number; failure: Error | null };
@@ -154,6 +152,7 @@ export async function removeDeletedFiles(limit = REMOVALS_AT_ONCE): Promise<Remo
   };
   const remove = async (mediaIds: string[]) => (await server.storage.from(MEDIA_BUCKET).remove(mediaIds.map(mediaObjectName))).error;
   const claimed = await ask("claim_media_removals", { p_limit: limit });
+  const end = Date.now() + REMOVING_MS;
   const gone: string[] = [];
   let failure: Error | null = null;
   for (let from = 0; from < claimed.length; from += REMOVALS_AT_ONCE) {
@@ -162,8 +161,9 @@ export async function removeDeletedFiles(limit = REMOVALS_AT_ONCE): Promise<Remo
     failure ??= error;
     // Then each on its own, so that one bad file holds up no other.
     const went = error === null ? some : (await Promise.all(some.map(async (mediaId) => await remove([mediaId]) === null ? [mediaId] : []))).flat();
-    if (went.length === 0) break; // the bucket is down
     gone.push(...went);
+    // A bucket that hangs is left alone. One that refuses these files may still remove the others.
+    if (went.length === 0 && Date.now() >= end) break;
   }
   const confirmed = gone.length > 0 ? await ask("confirm_media_removed", { p_media_ids: gone }) : [];
   return { claimed: claimed.length, confirmed: confirmed.length, failure };
