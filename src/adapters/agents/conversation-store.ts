@@ -4,7 +4,7 @@ import { z } from "zod";
 // Leaf modules only, not the agents or conversation barrels: the store live suite
 // runs through the live-suite admission scan, which walks every local import.
 import {
-  ConversationRefusal, HISTORY_TURN_LIMIT, STALE_PENDING_MS, chatQuestion,
+  ConversationRefusal, HISTORY_TURN_LIMIT, REPLY_TEXT_LIMIT, STALE_PENDING_MS, chatQuestion,
   type BeginResult, type ConversationRefusalCode, type ConversationScope, type ConversationStore,
   type StoredChat, type StoredConversation, type StoredTurn,
 } from "@/domains/agents/conversation/conversation-state";
@@ -74,7 +74,24 @@ const chatRowSchema = z.object({
 const firstQuestionSchema = z.object({ conversation_id: uuid, person_text: z.string() });
 const TURN_COLUMNS = "turn,status,person_text,reply_text,result_kind,proposal_id";
 
-const toTurn = (row: z.infer<typeof turnRowSchema>): StoredTurn => ({
+/**
+ * Last in the stored reply of an accepted turn. The table has no column for it,
+ * and its checked columns allow no new value, so the reply carries it. Only this
+ * adapter writes or sees it: `complete` takes it off any reply that wasn't
+ * accepted, and every read takes it off the words and gives `accepted` instead.
+ */
+export const ACCEPTED_MARK = "\n\n[accepted question]";
+
+const withMark = (reply: string) => `${Array.from(reply).slice(0, REPLY_TEXT_LIMIT - ACCEPTED_MARK.length).join("")}${ACCEPTED_MARK}`;
+function withoutMark(reply: string): string {
+  let words = reply;
+  while (words.endsWith(ACCEPTED_MARK)) words = words.slice(0, -ACCEPTED_MARK.length);
+  return words;
+}
+const readMark = <Turn extends { replyText: string | null }>(turn: Turn): Turn & { accepted?: true } => (turn.replyText?.endsWith(ACCEPTED_MARK)
+  ? { ...turn, replyText: withoutMark(turn.replyText), accepted: true } : turn);
+
+const toTurn = (row: z.infer<typeof turnRowSchema>): StoredTurn => readMark({
   turn: row.turn, status: row.status, personText: row.person_text, replyText: row.reply_text,
   resultKind: row.result_kind, proposalId: row.proposal_id,
 });
@@ -134,13 +151,14 @@ export function createConversationStore(client: ConversationStoreClient): Conver
         p_request_hash: request.requestHash, p_person_text: request.personText,
       }, beginSchema);
       if (answer.outcome === "admitted") return { outcome: "admitted", readmitted: answer.readmitted, lastTurn: answer.lastTurn };
-      if (answer.outcome === "replay") return { outcome: "replay", stored: answer.stored };
+      if (answer.outcome === "replay") return { outcome: "replay", stored: readMark(answer.stored) };
       return { outcome: answer.outcome };
     },
     complete: async (scope, request) => {
+      const reply = request.replyText === null ? null : withoutMark(request.replyText);
       await call(client, "pilot_agent_conversation_complete", {
         ...scoped(scope), p_conversation_id: request.conversationId, p_turn: request.turn, p_request_hash: request.requestHash,
-        p_status: request.status, p_reply_text: request.replyText, p_result_kind: request.resultKind, p_proposal_id: request.proposalId,
+        p_status: request.status, p_reply_text: reply !== null && request.accepted ? withMark(reply) : reply, p_result_kind: request.resultKind, p_proposal_id: request.proposalId,
       }, completeSchema);
     },
     history: async (scope, conversationId, beforeTurn) => {

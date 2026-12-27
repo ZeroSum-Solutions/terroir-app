@@ -2,7 +2,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { resolveAgentContextForScope } from "@/adapters/agents/context";
 import { createGuidedDemoModel, GUIDED_DEMO_MODEL_ID } from "@/adapters/agents/demo-model";
-import { createAgentReadToolRegistry } from "@/adapters/agents/tools";
+import { createAgentReadToolRegistry, createAgentToolPorts } from "@/adapters/agents/tools";
+import { readVenueNames } from "@/adapters/agents/tools/venue-names";
 import {
   createFailClosedPolicyPort,
   createLivePilotModel,
@@ -13,9 +14,11 @@ import {
 } from "@/adapters/llm/pilot-model";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import type { AgentContext, AgentConversation, AgentEntity } from "@/domains/agents/context";
+import type { StoredTurn } from "@/domains/agents/conversation";
 import type { ModelTurnReport, TurnModel } from "@/domains/agents/conversation/ports";
 import { ScriptedModel, type ModelPort } from "@/domains/agents/model";
-import type { ToolRegistry } from "@/domains/agents/tools";
+import { acceptedTurns, NameBook, type VenueNames } from "@/domains/agents/question-gate";
+import { createReadToolRegistry, type ToolRegistry } from "@/domains/agents/tools";
 import type { ResolvedProposalScope } from "@/lib/pilot/agent-proposal-http";
 
 /** What the route knows when it asks for a context: resolved server-side, never from the body alone. */
@@ -33,6 +36,12 @@ export type TurnAssistant = {
   tools: ToolRegistry;
   /** A context, or the response to send instead (403 without a catalog grant, 503 on a read fault). */
   buildContext(request: TurnContextRequest): Promise<AgentContext | Response>;
+  /**
+   * Set in live mode, where the model takes no step until this has accepted the
+   * turn's question. It gives the earlier turns the model may be shown, or null
+   * for a refused question, and throws when the venue's names can't be read.
+   */
+  accept?(context: AgentContext, earlier: readonly StoredTurn[], message: string): Promise<StoredTurn[] | null>;
 };
 
 /**
@@ -67,6 +76,8 @@ export type TurnAssistantOptions = {
   policyPort?: ProviderPolicyPort;
   /** HTTP transport seam for live provider turns. */
   fetchImpl?: typeof fetch;
+  /** Names seam for live turns; defaults to the venue's own, read as the signed-in person. */
+  readNames?: (context: AgentContext) => Promise<VenueNames>;
   /** Server provider config seam for live turns; defaults to `resolveServerProviderConfig()`. */
   providerConfig?: ServerProviderConfig | null;
 };
@@ -102,11 +113,34 @@ function defaultTurnModel(options: TurnAssistantOptions): TurnModel {
   return unpriced(createOfflineModel(), "offline");
 }
 
-export function resolveTurnAssistant(client: SupabaseClient, options: TurnAssistantOptions = {}): TurnAssistant | null {
-  const tools = options.tools ?? createAgentReadToolRegistry(client as unknown as ReceivingDb);
+/** Puts the question gate before a live model: the model fails closed until the gate has accepted this turn's question, and answers no other. */
+function behindGate(model: TurnModel, readNames: (context: AgentContext) => Promise<VenueNames>): Pick<TurnAssistant, "model" | "accept"> {
+  let accepted: string | null = null;
   return {
-    model: options.model ?? defaultTurnModel(options),
-    tools,
+    model: { ...model, next: async (input, signal) => {
+      if (accepted === null || input.messages.findLast(({ role }) => role === "user")?.text !== accepted) throw new Error("question_not_accepted");
+      return model.next(input, signal);
+    } },
+    async accept(context, earlier, message) {
+      accepted = null;
+      const kept = acceptedTurns(earlier, message, new NameBook(await readNames(context)));
+      if (kept !== null) accepted = message;
+      return kept;
+    },
+  };
+}
+
+/** The tools and, in live mode, the gated model. They share one set of ports, so the names cost no second stock read. */
+function modelAndTools(client: ReceivingDb, options: TurnAssistantOptions): Pick<TurnAssistant, "model" | "tools" | "accept"> {
+  const model = options.model ?? defaultTurnModel(options);
+  if (process.env.TERROIR_AGENT_MODEL !== LIVE_PILOT_MODEL_ID) return { model, tools: options.tools ?? createAgentReadToolRegistry(client) };
+  const ports = createAgentToolPorts(client);
+  return { ...behindGate(model, options.readNames ?? ((context) => readVenueNames(ports, context))), tools: options.tools ?? createReadToolRegistry(ports) };
+}
+
+export function resolveTurnAssistant(client: SupabaseClient, options: TurnAssistantOptions = {}): TurnAssistant | null {
+  return {
+    ...modelAndTools(client as unknown as ReceivingDb, options),
     async buildContext({ pilot, conversation, screen }) {
       const verified: AgentConversation = { id: conversation.id, turn: conversation.turn };
       const resolution = await resolveAgentContextForScope(client, pilot, { route: screen.route, entity: screen.entity, conversationId: verified.id }, {

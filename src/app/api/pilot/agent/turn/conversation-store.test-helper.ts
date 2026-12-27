@@ -8,11 +8,11 @@ import {
 import { __resetRateLimitForTests } from "@/lib/api/rate-limit";
 
 type Row = { turn: number; requestHash: string; status: StoredTurnStatus; admittedAt: number; personText: string;
-  replyText: string | null; resultKind: StoredTurn["resultKind"]; proposalId: string | null };
+  replyText: string | null; resultKind: StoredTurn["resultKind"]; proposalId: string | null; accepted?: true };
 type Held = { id: string; scope: ConversationScope; startKey: string | null; lastTurn: number; turns: Map<number, Row> };
 
 const view = (row: Row): StoredTurn => ({ turn: row.turn, status: row.status, personText: row.personText,
-  replyText: row.replyText, resultKind: row.resultKind, proposalId: row.proposalId });
+  replyText: row.replyText, resultKind: row.resultKind, proposalId: row.proposalId, ...(row.accepted ? { accepted: true } : {}) });
 
 /**
  * An in-memory conversation store that applies the same admission table as
@@ -56,7 +56,7 @@ export function memoryConversationStore() {
     complete: vi.fn(async (scope: ConversationScope, request: CompleteTurn): Promise<void> => {
       const row = owned(scope, request.conversationId).turns.get(request.turn);
       if (!row || row.status !== "pending" || row.requestHash !== request.requestHash) throw new ConversationRefusal("turn_closed");
-      Object.assign(row, { status: request.status, replyText: request.replyText, resultKind: request.resultKind, proposalId: request.proposalId });
+      Object.assign(row, { status: request.status, replyText: request.replyText, resultKind: request.resultKind, proposalId: request.proposalId, ...(request.accepted ? { accepted: true } : {}) });
     }),
     history: vi.fn(async (scope: ConversationScope, id: string, beforeTurn: number): Promise<StoredTurn[]> =>
       [...owned(scope, id).turns.values()].filter((row) => row.status === "answered" && row.turn < beforeTurn)
