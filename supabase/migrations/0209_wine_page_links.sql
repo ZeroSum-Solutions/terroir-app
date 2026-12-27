@@ -7,8 +7,9 @@
 -- may see that owner's wine see it. It shares nothing, so it asks for no profile, no age answer and no allowance, and it works
 -- while wine pages are switched off. Every size of a wine and every venue of the business share one link.
 --
--- Locks: the account, then the caller's grants, the owner and the venue, then the approval, then the owner and release, then for
--- link_own_wine the page (Safety's lock_item, which hiding takes too).
+-- Locks: the account, the gate that every change of a grant takes (SCOPE_GRANTS_RETRY_TRANSACTION when one is under way), the
+-- caller, a grant, the owner and the venue, then the approval, then the owner and release, then for link_own_wine the page
+-- (Safety's lock_item, which hiding takes too).
 --
 -- Refusals: those of 0199, WINES_REQUEST_INVALID, WINES_KEY_CONFLICT, WINES_NOT_FOUND for the page, and WINES_OWN_NOT_FOUND, the
 -- one answer for one's own wine: missing, somebody else's, or without the right.
@@ -63,13 +64,21 @@ language sql stable security definer set search_path='' as $$
  from public.venues v where v.business_id in (select g.tenant_id from public.scope_grants g where g.actor_id=p_actor and g.revoked_at is null)
   and public.pilot_stock_scope_visible(v.business_id,v.id) $$;
 
--- The release of a wine that the caller may link, with everything that says so locked until the command ends.
-create function member_internal.lock_own_wine(p_actor uuid,p_tenant uuid,p_venue uuid,p_package uuid) returns uuid
+-- Whose command it is, or null. Until it ends no grant changes, and the account is neither disabled nor deleted.
+create function member_internal.lock_linker() returns uuid language plpgsql volatile security definer set search_path='' as $$
+begin
+ perform member_internal.lock_account();
+ perform scope_internal.grant_membership_gate(false);
+ perform 1 from public.actors x where x.auth_user_id=auth.uid() for share;
+ return member_internal.own_actor();
+end $$;
+
+-- The release of a wine that the caller may link, with everything that says so locked until the command ends. Seeing the stock and
+-- serving it can come from two grants: lock_linker holds both still.
+create function member_internal.lock_own_wine(p_tenant uuid,p_venue uuid,p_package uuid) returns uuid
 language plpgsql volatile security definer set search_path='' as $$
 declare release uuid;
 begin
- -- Seeing the stock and serving it can come from two grants, so all of them are held.
- perform 1 from public.scope_grants g where g.actor_id=p_actor and g.tenant_id=p_tenant and g.revoked_at is null order by g.id for no key update;
  begin
   perform stock_internal.lock_physical_scope(p_tenant,p_venue,case when p_venue is null then 'collection' else 'service' end);
  exception when insufficient_privilege then raise exception using errcode='42501',message='WINES_OWN_NOT_FOUND';end;
@@ -98,13 +107,12 @@ language plpgsql volatile security definer set search_path='' as $$
 declare a uuid;prior jsonb;owner uuid;release uuid;page uuid;linked boolean;
 begin
  if not member_internal.wine_link_ok(p_operation_key,p_command,'link') then raise exception using errcode='22023',message='WINES_REQUEST_INVALID';end if;
- perform member_internal.lock_account();
- a:=member_internal.own_actor();
+ a:=member_internal.lock_linker();
  if a is null then raise exception using errcode='42501',message='WINES_OWN_NOT_FOUND';end if;
  prior:=member_internal.replay('WINES',a,'link_wine',p_operation_key,p_command);
  if prior is not null then return prior;end if;
  owner:=(p_command#>>'{owner,tenantId}')::uuid;
- release:=member_internal.lock_own_wine(a,owner,(p_command#>>'{owner,venueId}')::uuid,(p_command->>'packageId')::uuid);
+ release:=member_internal.lock_own_wine(owner,(p_command#>>'{owner,venueId}')::uuid,(p_command->>'packageId')::uuid);
  select n.wine_id into page from member_internal.wine_now((p_command->>'wineId')::uuid,null) n;
  if page is not null then perform member_internal.lock_item('wine_page',page);end if;
  -- A moderator may have hidden or merged it while this waited.
@@ -124,13 +132,12 @@ language plpgsql volatile security definer set search_path='' as $$
 declare a uuid;prior jsonb;owner uuid;release uuid;
 begin
  if not member_internal.wine_link_ok(p_operation_key,p_command,'unlink') then raise exception using errcode='22023',message='WINES_REQUEST_INVALID';end if;
- perform member_internal.lock_account();
- a:=member_internal.own_actor();
+ a:=member_internal.lock_linker();
  if a is null then raise exception using errcode='42501',message='WINES_OWN_NOT_FOUND';end if;
  prior:=member_internal.replay('WINES',a,'unlink_wine',p_operation_key,p_command);
  if prior is not null then return prior;end if;
  owner:=(p_command#>>'{owner,tenantId}')::uuid;
- release:=member_internal.lock_own_wine(a,owner,(p_command#>>'{owner,venueId}')::uuid,(p_command->>'packageId')::uuid);
+ release:=member_internal.lock_own_wine(owner,(p_command#>>'{owner,venueId}')::uuid,(p_command->>'packageId')::uuid);
  update public.wine_page_links l set stands=false where l.owner_tenant_id=owner and l.release_id=release and l.stands
   and l.wine_id=any(member_internal.wine_ids((p_command->>'wineId')::uuid));
  return member_internal.remember(a,'unlink_wine',p_operation_key,p_command,jsonb_build_object('version',1,'operationKey',p_operation_key,'kind','unlink',
@@ -139,7 +146,8 @@ end $$;
 
 -- The reader's own wines and those of the restaurants whose stock they may see. With id those linked to that page, with linked
 -- those linked to any page that shows, and with neither those they may link that have no link, or one to a hidden page. The place
--- in the list is three ids, so no name gets into an address; one that is not the reader's is refused, so it tells nothing.
+-- in the list is three ids, so no name gets into an address; one that the reader would not be shown now is refused, so it tells
+-- nothing, and the list starts over.
 create function public.read_my_wines(p_query jsonb) returns jsonb
 language plpgsql stable security definer set search_path='' as $$
 declare a uuid;page uuid;place text[];after_producer text;after_name text;none constant uuid:='00000000-0000-0000-0000-000000000000';rows jsonb;
@@ -154,7 +162,8 @@ begin
   select m.name,w.name into after_producer,after_name from public.pilot_packages k join public.pilot_releases r on r.id=k.release_id join public.pilot_wines w on w.id=r.wine_id
    join public.pilot_producers m on m.id=w.producer_id join member_internal.own_wine_scopes(a) s on s.tenant_id=place[1]::uuid and coalesce(s.venue_id,none)=place[2]::uuid
   where k.id=place[3]::uuid and case when s.venue_id is null then k.private_owner_tenant_id=s.tenant_id
-   else exists(select 1 from public.pilot_catalog_approvals p where p.package_id=k.id and p.venue_id=s.venue_id) end;
+   else exists(select 1 from public.pilot_catalog_approvals p where p.package_id=k.id and p.venue_id=s.venue_id and p.withdrawn_at is null and p.effective_from<=current_date
+    and (p.effective_to is null or p.effective_to>=current_date)) end;
   if not found then raise exception using errcode='22023',message='WINES_REQUEST_INVALID';end if;
  end if;
  if p_query?'id' then select n.wine_id into page from member_internal.wine_now((p_query->>'id')::uuid,null) n;end if;

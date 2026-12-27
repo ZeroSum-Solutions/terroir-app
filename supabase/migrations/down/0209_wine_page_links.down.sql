@@ -1,9 +1,9 @@
--- Down 0209: 0208 as it was. It stops while a wine is linked, or was once.
+-- Down 0209: 0208 as it was. It stops while a wine is linked, or was once, or an answer about a link is kept.
 -- Only the first lock waits. If another is busy, the file stops with 55P03 before it changes anything: run it again.
 lock table public.actors in access exclusive mode;
-lock table public.tenants,public.pilot_releases,public.wine_pages,public.wine_page_links in access exclusive mode nowait;
+lock table public.tenants,public.pilot_releases,public.wine_pages,public.wine_page_links,member_internal.requests in access exclusive mode nowait;
 do $$begin
- if exists(select 1 from public.wine_page_links) then
+ if exists(select 1 from public.wine_page_links) or exists(select 1 from member_internal.requests where kind in ('link_wine','unlink_wine')) then
   raise exception using errcode='55000',message='WINE_PAGE_LINKS_DOWN_REQUIRES_NO_ROWS';end if;
 end $$;
 create or replace function member_internal.end_membership(p_actor uuid,p_account_goes boolean) returns boolean
@@ -17,7 +17,7 @@ begin
  return gone is not null;
 end $$;
 drop function public.read_my_wines(jsonb),public.unlink_own_wine(uuid,jsonb),public.link_own_wine(uuid,jsonb),
- member_internal.wine_link_ok(uuid,jsonb,text),member_internal.lock_own_wine(uuid,uuid,uuid,uuid),member_internal.own_wine_scopes(uuid),
+ member_internal.wine_link_ok(uuid,jsonb,text),member_internal.lock_own_wine(uuid,uuid,uuid),member_internal.lock_linker(),member_internal.own_wine_scopes(uuid),
  member_internal.linked_releases(uuid,uuid),member_internal.linked_wine(uuid,uuid),member_internal.release_edition(uuid,uuid);
 drop table public.wine_page_links;
 delete from member_internal.requests where kind in ('link_wine','unlink_wine');

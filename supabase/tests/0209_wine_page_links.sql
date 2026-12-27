@@ -76,6 +76,7 @@ select is(pg_temp.rows(pg_temp.mine(5,q)),null,'another account sees no link: '|
 select is(pg_temp.rows(pg_temp.mine(1)),'Stock A1 Synthetic wine ?+, Stock A1 Synthetic wine non_vintage+','neither waits any more');
 select is(pg_temp.link(1,10,pg_temp.biz(),pg_temp.a1(),pg_temp.pack(3),pg_temp.id('hill')),(select j||'{"replayed":true}' from s_answer where what='restaurant'),'the same key answers the same');
 select is(pg_temp.said($$select pg_temp.link(1,10,pg_temp.biz(),pg_temp.a1(),pg_temp.pack(3),pg_temp.id('valley'))$$),'23505 WINES_KEY_CONFLICT','another command under it is refused');
+select is(pg_temp.said($$select pg_temp.unlink(1,10,pg_temp.biz(),pg_temp.a1(),pg_temp.pack(3),pg_temp.id('hill'))$$),'23505 WINES_KEY_CONFLICT','and so is taking it back under it');
 select is(pg_temp.link(1,12,pg_temp.biz(),pg_temp.a1(),pg_temp.pack(3),pg_temp.id('hill'))->>'outcome','unchanged','linking again changes nothing');
 select is((select count(*)::integer from public.wine_page_links where linked_by=pg_temp.uid('f1532000',1) and stands),2,'a link keeps who made it');
 
@@ -96,19 +97,24 @@ select is(pg_temp.unlink(1,21,pg_temp.biz(),pg_temp.a1(),pg_temp.pack(3),pg_temp
 select is(pg_temp.unlink(1,22,pg_temp.biz(),pg_temp.a1(),pg_temp.pack(3),pg_temp.key(999))->>'outcome','unchanged','an unknown page is no refusal');
 select is((select stands::text||' '||(linked_by=pg_temp.uid('f1532000',1))::text from public.wine_page_links where release_id=pg_temp.uid('f1537200',3)),'false true','the row stays, and says that it does not stand');
 select is(pg_temp.link(1,23,pg_temp.biz(),pg_temp.a1(),pg_temp.pack(3),pg_temp.id('hill'))->>'outcome','linked','and can stand again');
+select is(pg_temp.unlink(1,21,pg_temp.biz(),pg_temp.a1(),pg_temp.pack(3),pg_temp.id('valley'))->>'replayed','true','the old answer again');
+select is((select stands::text||' '||(wine_id=pg_temp.id('hill'))::text from public.wine_page_links where release_id=pg_temp.uid('f1537200',3)),'true true','and a repeat takes nothing back');
 
--- Whose wine it is. One answer for every no.
+-- Whose wine it is. One answer for every no. The other venue sells the wine too, so only the grant says no there.
+insert into public.pilot_catalog_approvals(id,package_id,business_id,venue_id,source_system,source_ref,approved_by) values(pg_temp.uid('f1537400',9),pg_temp.pack(3),pg_temp.biz(),pg_temp.uid('f1535000',2),'synthetic','Made up',pg_temp.uid('f1531000',1));
 select is(pg_temp.said(format('select pg_temp.%s(%s,%s,%L,%L,%L,%L)',f,who,30+n,tenant,venue,package,pg_temp.id('hill'))),'42501 WINES_OWN_NOT_FOUND',f||': '||why)
 from unnest(array['link','unlink']) f,(values(1,2,pg_temp.cellar(1),null::uuid,pg_temp.id('bottle'),'somebody else''s cellar'),(2,1,pg_temp.cellar(1),null,pg_temp.id('theirs'),'somebody else''s bottle in one''s own'),
  (3,2,pg_temp.biz(),pg_temp.a1(),pg_temp.pack(3),'the stock may be seen and not served'),(4,5,pg_temp.biz(),pg_temp.a1(),pg_temp.pack(3),'no grant'),(5,1,pg_temp.biz(),pg_temp.uid('f1535000',2),pg_temp.pack(3),'another venue'),
  (6,1,pg_temp.biz(),null,pg_temp.pack(3),'a business without a venue'),(7,1,pg_temp.cellar(1),pg_temp.a1(),pg_temp.id('bottle'),'a cellar with a venue'),(8,1,pg_temp.biz(),pg_temp.a1(),pg_temp.id('bottle'),'a private bottle as the restaurant''s'),
  (9,1,pg_temp.biz(),pg_temp.a1(),pg_temp.key(999),'no such wine')) v(n,who,tenant,venue,package,why);
+delete from public.pilot_catalog_approvals where id=pg_temp.uid('f1537400',9);
 select is(pg_temp.said($$select pg_temp.link(1,39,pg_temp.biz(),pg_temp.a1(),pg_temp.pack(3),pg_temp.key(999))$$),'42501 WINES_NOT_FOUND','no such page');
 select is(pg_temp.said(format('update public.scope_grants set %s where id=%L;select pg_temp.link(1,40,pg_temp.biz(),pg_temp.a1(),pg_temp.pack(3),pg_temp.id(''hill''));',c,pg_temp.uid('f1536000',1))),'42501 WINES_OWN_NOT_FOUND','needs both rights: '||c)
 from unnest(array['can_service=false','can_view_catalog=false,view_cost=false','revoked_at=now(),revoked_by_actor_id=actor_id']) c;
 select is(pg_temp.said(format('update public.pilot_catalog_approvals set %s where id=%L;select pg_temp.link(1,41,pg_temp.biz(),pg_temp.a1(),pg_temp.pack(3),pg_temp.id(''hill''));',c,pg_temp.uid('f1537400',3))),'42501 WINES_OWN_NOT_FOUND','needs an approval in force: '||c)
-from unnest(array['effective_from=current_date+1','effective_from=current_date-2,effective_to=current_date-1']) c;
-select is(pg_temp.said($$update public.scope_grants set can_service=false where id=pg_temp.uid('f1536000',1);select pg_temp.link(1,42,pg_temp.biz(),pg_temp.a1(),pg_temp.pack(3),pg_temp.id('hill'));$$),'42501 WINES_OWN_NOT_FOUND','a refusal leaves nothing behind');
+from unnest(array['effective_from=current_date+1','effective_from=current_date-2,effective_to=current_date-1','withdrawn_at=now(),withdrawn_by=approved_by']) c;
+select is((select count(*)::integer from member_internal.requests where request_key in (select pg_temp.key(i) from generate_series(31,42) i)),0,'a refusal keeps no answer');
+select is((select count(*)::integer from public.wine_page_links where not stands or wine_id<>pg_temp.id('hill')),0,'and changes no link');
 
 -- Service and sight can come from two grants.
 insert into public.scope_grants(id,actor_id,tenant_id,tenant_kind,scope_kind,role_label,can_service,granted_by_actor_id)
@@ -150,12 +156,14 @@ select is(pg_temp.link(4,43,pg_temp.biz(),pg_temp.a1(),pg_temp.pack(3),pg_temp.i
 select is((select count(*)::integer from public.wine_page_links where owner_tenant_id=pg_temp.biz() and stands),3,'and the restaurant''s links stand');
 
 -- A long list, in parts.
-select count(pg_temp.record(1,1000+i,'Row '||lpad((i/2)::text,3,'0'),2000)) from generate_series(1,104) i;
+select count(pg_temp.record(1,1000+i,'Row '||lpad(((i+1)/2)::text,3,'0'),2000)) from generate_series(1,104) i;
 create temporary table s_page(n integer,j jsonb);
 do $$declare q jsonb:='{}';a jsonb;begin for i in 1..5 loop a:=pg_temp.mine(1,q);insert into s_page values(i,a);exit when a->>'next' is null;q:=jsonb_build_object('cursor',a->>'next');end loop;end $$;
 select is((select string_agg(jsonb_array_length(j->'wines')::text,' ' order by n) from s_page),'50 50 7','fifty at a time');
 select is((select count(distinct w->>'packageId')||' '||count(*) from s_page,jsonb_array_elements(j->'wines') w),'107 107','each once');
 select is(pg_temp.said(format('select pg_temp.mine(2,jsonb_build_object(''cursor'',%L))',(select j->>'next' from s_page where n=1))),'22023 WINES_REQUEST_INVALID','a place in somebody else''s list tells nothing');
+select is(pg_temp.said(format('update public.pilot_catalog_approvals set %s where id=%L;select pg_temp.mine(3,jsonb_build_object(''linked'',''yes'',''cursor'',%L))',c,pg_temp.uid('f1537400',2),concat_ws('.',pg_temp.biz(),pg_temp.a1(),pg_temp.pack(2)))),want,'nor does a wine outside its dates: '||c)
+from (values('source_ref=source_ref','ok'),('effective_from=current_date+1','22023 WINES_REQUEST_INVALID'),('withdrawn_at=now(),withdrawn_by=approved_by','22023 WINES_REQUEST_INVALID')) v(c,want);
 
 -- What is not a request.
 select is(pg_temp.said(format('select public.read_my_wines(%L)',q)),'22023 WINES_REQUEST_INVALID','not a query: '||coalesce(q,'nothing')) from unnest(array[null,'[]','1','{}','{"view":"find"}','{"view":"mine","text":"hill"}',
@@ -169,10 +177,13 @@ select is(pg_temp.said(q),'42501 SETUP_AUTH_REQUIRED','signed out') from unnest(
 
 -- Going down stops while a link is there. Word for word the check of the down file.
 select throws_ok($down$do $$begin
- if exists(select 1 from public.wine_page_links) then
+ if exists(select 1 from public.wine_page_links) or exists(select 1 from member_internal.requests where kind in ('link_wine','unlink_wine')) then
   raise exception using errcode='55000',message='WINE_PAGE_LINKS_DOWN_REQUIRES_NO_ROWS';end if;
 end $$;$down$,'55000','WINE_PAGE_LINKS_DOWN_REQUIRES_NO_ROWS','the down file refuses');
 select is((select count(distinct r.kind)::integer from member_internal.requests r where r.kind in ('link_wine','unlink_wine')),2,'an answer of each kind is there');
-delete from member_internal.requests where kind in ('link_wine','unlink_wine');
-select is((select count(*)::integer from member_internal.requests r where r.kind in ('link_wine','unlink_wine')),0,'and none after the down file');
+delete from public.wine_page_links;
+select throws_ok($down$do $$begin
+ if exists(select 1 from public.wine_page_links) or exists(select 1 from member_internal.requests where kind in ('link_wine','unlink_wine')) then
+  raise exception using errcode='55000',message='WINE_PAGE_LINKS_DOWN_REQUIRES_NO_ROWS';end if;
+end $$;$down$,'55000','WINE_PAGE_LINKS_DOWN_REQUIRES_NO_ROWS','and while only an answer is kept');
 select * from finish();
