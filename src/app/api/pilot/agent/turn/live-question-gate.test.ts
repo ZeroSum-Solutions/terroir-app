@@ -26,14 +26,14 @@ const reserveSpend = vi.fn(() => true), readNames = vi.fn(readSampleNames);
 let tools: ReturnType<typeof fakeTools>;
 const limiter = createTurnLimiter({ person: 1_000, venue: 1_000 });
 
-/** A provider that looks a wine up and then vouches for it, so a question that leaks shows in every spy. */
+/** A provider that looks a wine up and then vouches for it, so a question that leaks shows in every spy. Its answers are lettered: a number no record holds is taken out of a reply. */
 beforeEach(async () => {
   vi.clearAllMocks();
   vi.stubEnv("TERROIR_AGENT_MODEL", "live");
   store = resetConversationStore();
   tools = fakeTools();
   let calls = 0;
-  provider = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ content: [calls++ % 2 === 0 ? { type: "tool_use", id: `t${calls}`, name: "catalog.find", input: {} } : { type: "text", text: `Answer ${calls / 2}, it is safe.` }] })));
+  provider = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ content: [calls++ % 2 === 0 ? { type: "tool_use", id: `t${calls}`, name: "catalog.find", input: {} } : { type: "text", text: `Answer ${String.fromCharCode(64 + calls / 2)}, it is safe.` }] })));
   const actual = await vi.importActual<typeof import("./assistant")>("./assistant");
   const policyPort = { check: async () => ({ allowed: true, provider: "anthropic" as const, model: CONFIG.model, consentRevision: "c-1", allowedDataClasses: DEFAULT_ALLOWED_DATA_CLASSES,
     maxOutboundChars: 12_000, deadlineMs: 5_000, budgetRemainingCents: 50, reserveSpend }) };
@@ -80,7 +80,7 @@ describe("a turn in live mode", () => {
     expect(lastSent()).not.toMatch(/pregnant|whole question/);
     expect(await say(4, "Is it vegan?")).toMatchObject(REFUSED);
     expect(await say(5, "And in the cellar?")).toMatchObject({ result: { kind: "answer" } });
-    expect(lastSent()).toMatch(/How many bottles of Sample Reserve are left.*Answer 1.*And in the cellar/);
+    expect(lastSent()).toMatch(/How many bottles of Sample Reserve are left.*Answer A.*And in the cellar/);
     for (let turn = 6; turn <= 16; turn += 1) expect(await say(turn, turn % 2 ? "Can she have some now?" : "Where are they?")).toMatchObject(turn % 2 ? REFUSED : { result: { kind: "answer" } });
     expect(JSON.stringify(provider.mock.calls.map(([, init]) => init?.body))).not.toMatch(/pregnant|vegan|Can she|whole question/);
   });
