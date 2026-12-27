@@ -160,10 +160,11 @@ select count(pg_temp.record(1,1000+i,'Row '||lpad(((i+1)/2)::text,3,'0'),2000)) 
 create temporary table s_page(n integer,j jsonb);
 do $$declare q jsonb:='{}';a jsonb;begin for i in 1..5 loop a:=pg_temp.mine(1,q);insert into s_page values(i,a);exit when a->>'next' is null;q:=jsonb_build_object('cursor',a->>'next');end loop;end $$;
 select is((select string_agg(jsonb_array_length(j->'wines')::text,' ' order by n) from s_page),'50 50 7','fifty at a time');
+select is((select a.j#>>'{wines,-1,name}'=b.j#>>'{wines,0,name}' from s_page a join s_page b on b.n=a.n+1 where a.n=1),true,'two wines of one name can stand on either side of a cut');
 select is((select count(distinct w->>'packageId')||' '||count(*) from s_page,jsonb_array_elements(j->'wines') w),'107 107','each once');
 select is(pg_temp.said(format('select pg_temp.mine(2,jsonb_build_object(''cursor'',%L))',(select j->>'next' from s_page where n=1))),'22023 WINES_REQUEST_INVALID','a place in somebody else''s list tells nothing');
 select is(pg_temp.said(format('update public.pilot_catalog_approvals set %s where id=%L;select pg_temp.mine(3,jsonb_build_object(''linked'',''yes'',''cursor'',%L))',c,pg_temp.uid('f1537400',2),concat_ws('.',pg_temp.biz(),pg_temp.a1(),pg_temp.pack(2)))),want,'nor does a wine outside its dates: '||c)
-from (values('source_ref=source_ref','ok'),('effective_from=current_date+1','22023 WINES_REQUEST_INVALID'),('withdrawn_at=now(),withdrawn_by=approved_by','22023 WINES_REQUEST_INVALID')) v(c,want);
+from (values('source_ref=source_ref','ok'),('effective_from=current_date+1','22023 WINES_REQUEST_INVALID'),('effective_from=current_date-2,effective_to=current_date-1','22023 WINES_REQUEST_INVALID'),('withdrawn_at=now(),withdrawn_by=approved_by','22023 WINES_REQUEST_INVALID')) v(c,want);
 
 -- What is not a request.
 select is(pg_temp.said(format('select public.read_my_wines(%L)',q)),'22023 WINES_REQUEST_INVALID','not a query: '||coalesce(q,'nothing')) from unnest(array[null,'[]','1','{}','{"view":"find"}','{"view":"mine","text":"hill"}',
@@ -172,17 +173,19 @@ select is(pg_temp.said(format('select public.%s(%L,%L)',f,pg_temp.key(90),c)),'2
  lateral (select pg_temp.command(case f when 'link_own_wine' then 'link' else 'unlink' end,pg_temp.cellar(1),null,pg_temp.id('bottle'),pg_temp.id('valley')) g) g,
  unnest(array['[]','1','{}',g||'{"kind":"add"}',g||'{"more":1}',g-'wineId',g||'{"wineId":null}',g||'{"packageId":"x"}',g||'{"owner":null}',g#-'{owner,venueId}',jsonb_set(g,'{owner,tenantId}','null'),jsonb_set(g,'{owner,more}','1')]) c;
 select is(pg_temp.said(format('select public.link_own_wine(null,%L)',pg_temp.command('link',pg_temp.cellar(1),null,pg_temp.id('bottle'),pg_temp.id('valley')))),'22023 WINES_REQUEST_INVALID','nor one without a key');
+select is(pg_temp.said(format('update public.actors set disabled_at=now() where id=%L;%s',pg_temp.uid('f1532000',1),q)),'42501 SETUP_ACTOR_DISABLED','a disabled account')
+from unnest(array['select pg_temp.mine(1)','select pg_temp.link(1,92,pg_temp.cellar(1),null,pg_temp.id(''bottle''),pg_temp.id(''valley''))','select pg_temp.unlink(1,93,pg_temp.cellar(1),null,pg_temp.id(''bottle''),pg_temp.id(''hill''))']) q;
 select set_config('request.jwt.claims','{}',true);
 select is(pg_temp.said(q),'42501 SETUP_AUTH_REQUIRED','signed out') from unnest(array[$$select public.read_my_wines('{"view":"mine"}')$$,format('select public.link_own_wine(%L,%L)',pg_temp.key(91),pg_temp.command('link',pg_temp.cellar(1),null,pg_temp.id('bottle'),pg_temp.id('valley')))]) q;
 
 -- Going down stops while a link is there. Word for word the check of the down file.
 select throws_ok($down$do $$begin
- if exists(select 1 from public.wine_page_links) or exists(select 1 from member_internal.requests where kind in ('link_wine','unlink_wine')) then
+ if exists(select 1 from public.wine_page_links) or exists(select 1 from member_internal.requests where kind='link_wine') or exists(select 1 from member_internal.requests where kind='unlink_wine') then
   raise exception using errcode='55000',message='WINE_PAGE_LINKS_DOWN_REQUIRES_NO_ROWS';end if;
 end $$;$down$,'55000','WINE_PAGE_LINKS_DOWN_REQUIRES_NO_ROWS','the down file refuses');
 delete from public.wine_page_links;
 select throws_ok($down$do $$begin
- if exists(select 1 from public.wine_page_links) or exists(select 1 from member_internal.requests where kind in ('link_wine','unlink_wine')) then
+ if exists(select 1 from public.wine_page_links) or exists(select 1 from member_internal.requests where kind='link_wine') or exists(select 1 from member_internal.requests where kind='unlink_wine') then
   raise exception using errcode='55000',message='WINE_PAGE_LINKS_DOWN_REQUIRES_NO_ROWS';end if;
 end $$;$down$,'55000','WINE_PAGE_LINKS_DOWN_REQUIRES_NO_ROWS','and while only an answer is kept');
 select is((select count(distinct r.kind)::integer from member_internal.requests r where r.kind in ('link_wine','unlink_wine')),2,'an answer of each kind is there');
