@@ -38,8 +38,13 @@ export const MEDIA_MAX_SIDE = 4096;
 export const MEDIA_MAX_PER_ITEM = 10;
 export const MEDIA_DESCRIPTION_MAX = 300;
 export const MEDIA_PAGE_LIMIT = 100;
-/** A photo that no item uses this long after its last `start_media_upload` is deleted. */
+/**
+ * A photo that no item uses this long after its last `start_media_upload` is deleted. Asking again counts only this long after
+ * the first time, so an unused photo lives two of these at most.
+ */
 export const MEDIA_UNUSED_HOURS = 24;
+/** An unfinished upload that is asked for again later than this starts anew, so that there is always time to send and use it. */
+export const MEDIA_RETRY_HOURS = 23;
 /** The row this migration adds to `write_allowances`: how many uploads one person may start in a rolling hour. */
 export const MEDIA_HOURLY_ALLOWANCE = { upload: 60 } as const;
 
@@ -110,7 +115,8 @@ export const deleteCommandSchema = z.strictObject({ kind: z.literal("delete"), m
 /**
  * `accountId` is the account the page shows. It can only stop the command (ACCOUNT_CHANGED), never choose whose it is.
  * The same key with the same command gives the first answer again with `replayed: true`. The same key with another command
- * is MEDIA_KEY_CONFLICT. An upload whose photo has since been deleted is MEDIA_NOT_FOUND.
+ * is MEDIA_KEY_CONFLICT. An upload whose photo has since been deleted is MEDIA_NOT_FOUND. When a person leaves, these answers
+ * go or stay with their account, as their photos do.
  */
 const request = { version, accountId: id, operationKey: id };
 export const uploadRequestSchema = z.strictObject({ ...request, command: uploadCommandSchema });
@@ -232,8 +238,10 @@ export const mediaRemovalsSchema = z.array(id).max(MEDIA_REMOVALS_MAX);
  *
  * To `authenticated`. The person is read from the verified token. An account that is turned off gets SETUP_ACTOR_DISABLED.
  *   start_media_upload(p_operation_key, p_command) answers `uploadStartSchema`. A known key is answered first and spends
- *     nothing. Otherwise it asks `assert_can_act(actor, 'upload', null)` and keeps a started photo. Nobody can see, use,
- *     list or delete one that is only started.
+ *     nothing, but one that isn't stored yet asks `assert_standing(actor)` again, which is `assert_can_act` without a kind or
+ *     an allowance. Otherwise it asks `assert_can_act(actor, 'upload', null)` and keeps a started photo. Nobody can see, use,
+ *     list or delete one that is only started. Once the time of an unused photo is over (`MEDIA_UNUSED_HOURS`,
+ *     `MEDIA_RETRY_HOURS`), a stored one is MEDIA_NOT_FOUND and an unfinished one is a new upload, swept or not.
  *   delete_media(p_operation_key, p_command) answers `deleteReceiptSchema`.
  *   read_media(p_media_id) answers yes or no; after a yes the server sends the bytes. The caller's own photo comes first.
  *     Then, for any id, real or not, it raises PEOPLE_NOT_JOINED or PEOPLE_AGE_NEEDED as `read_member_profile` does, because
@@ -250,10 +258,10 @@ export const mediaRemovalsSchema = z.array(id).max(MEDIA_REMOVALS_MAX);
  *     for an account that has not joined or is turned off. Never for a member whose account is on, or a blocked person would
  *     get the photo that way.
  *   claim_media_removals(p_limit integer) answers uuid[], at most `p_limit` ids, from 1 to `MEDIA_REMOVALS_MAX`. It first
- *     deletes what `MEDIA_UNUSED_HOURS` is over for. Then it answers photos deleted at least an hour ago that `is_evidence`
- *     does not hold, on every call until they are confirmed: first those it never answered, then those it answered longest ago,
- *     so one that keeps failing holds up no other. After that hour, no upload or report that was running then still is. The
- *     server asks for a few after each upload and delete. Another job may too.
+ *     deletes up to `p_limit` photos that `MEDIA_UNUSED_HOURS` is over for, the oldest first. Then it answers photos deleted at
+ *     least an hour ago that `is_evidence` does not hold, on every call until they are confirmed: first those it never answered,
+ *     then those it answered longest ago, so one that keeps failing holds up no other. After that hour, no upload or report that
+ *     was running then still is. The server asks for a few after each upload and delete. Another job may too.
  *   confirm_media_removed(p_media_ids uuid[]) answers uuid[]: the ids whose rows it dropped. The server calls it after it asked
  *     the bucket to remove the objects, because SQL can't remove one. Under the photo's lock it drops a row only when the
  *     bucket no longer holds the object, the photo is still deleted and `is_evidence` does not hold it. Any other row stays,
@@ -266,12 +274,12 @@ export const mediaRemovalsSchema = z.array(id).max(MEDIA_REMOVALS_MAX);
  *     - The photo is the reader's own, stored and not deleted.
  *     - An item that uses it now passes `can_see`, and the owner's consent isn't withdrawn.
  *     - The reader is signed in, and an item of a kind in Safety's `REPORTABLE_KINDS` that uses it now passes `can_review`.
- *       For any other kind, such as a storage map, `can_review` raises an error, so it isn't asked: that error would also
- *       refuse the photo to somebody who may see it on a post.
+ *       It isn't asked about any other kind, such as a storage map: nobody can report one.
  *     - The reader is signed in, and `can_review_photo` says yes, also after the photo was deleted or taken off the item.
  *   attach_media(p_actor, p_kind, p_item_id, p_photos) answers nothing. `p_actor` is the person who changes the item, and
  *     `p_photos` is an `attachedPhotosSchema`: see there. Null, or anything else that the schema refuses, is
- *     MEDIA_REQUEST_INVALID. Only too many `photos` is MEDIA_ITEM_FULL.
+ *     MEDIA_REQUEST_INVALID. Only too many `photos` is MEDIA_ITEM_FULL. What the database refuses in a description stands at
+ *     `photoDescriptionSchema`.
  *   detach_media(p_kind, p_item_id) answers nothing. It takes every photo off an item that is being deleted, those that some
  *     people don't see too. A photo that loses its last use is deleted.
  *   item_photos(p_reader, p_kind, p_item_id) answers `shownPhotosSchema` for a page. The reader is as in `can_read_media`, and
@@ -282,8 +290,9 @@ export const mediaRemovalsSchema = z.array(id).max(MEDIA_REMOVALS_MAX);
  *   remove_member_media(p_actor) deletes all photos of a person, started ones too. `close_membership` calls it when the
  *     account goes as well. When the account stays, its cellar stays, and so do its rack photos.
  *
- * LOCKS. Every function that changes a photo or its uses first locks the photo, in order of id, and only then, in a new
- * statement, reads its state and its uses. So a photo can't be used and deleted at the same moment.
+ * LOCKS. Every function that changes a photo or its uses first locks the photo, in order of id. It reads the photo's state with
+ * the lock or after it, and its uses after it, in a new statement. So a photo can't be used and deleted at the same moment.
+ * Only `claim_media_removals` has another order, and it skips a photo that is locked.
  */
 export const MEDIA_BUCKET = "member-media";
 export const mediaObjectName = (mediaId: string) => `${mediaIdSchema.parse(mediaId)}.webp`;

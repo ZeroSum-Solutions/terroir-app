@@ -11,11 +11,18 @@ describe("landing a consumer slice", () => {
     ["src/app/pilot/wines/entry.ts", "L4"],
     ["src/domains/pilot/feed/fake.ts", "L9"],
     ["src/domains/pilot/feed/fake.test.ts", "L9"],
+    ["src/domains/pilot/inbox/fake-notices.ts", "L10"],
+    ["src/domains/pilot/inbox/fake-notices.test.ts", "L10"],
+    ["src/domains/pilot/producers/fake-team-2.ts", "L11"],
     ["e2e/pilot-clubs.test.ts", "L12"],
   ])("lets a lane land %s", (path, lane) => expect(ordinaryLane(path)).toBe(lane));
 
   it.each([
     "src/domains/pilot/storage/port.ts", "src/domains/pilot/storage/rules.ts", "src/domains/pilot/storage/rules.test.ts",
+    "src/domains/pilot/inbox/fakes.ts", "src/domains/pilot/inbox/fake.rules.ts", "src/domains/pilot/inbox/notices-fake.ts",
+    "src/domains/pilot/inbox/fake-.ts", "src/domains/pilot/inbox/fake-notices/rules.ts", "src/domains/pilot/inbox/hands.test-helper.ts",
+    "src/domains/pilot/inbox/fake-hands.test-helper.ts", "src/domains/pilot/inbox/fake-Rules.ts", "src/domains/pilot/inbox/fake/rules.ts",
+    "src/domains/pilot/market/fake-offers.ts", "src/adapters/pilot/inbox/fake-notices.ts", "src/app/api/pilot/inbox/fake-notices.ts",
     "src/adapters/pilot/storage/store.ts", "src/app/api/pilot/storage/route.ts", "src/app/pilot/storage/route.ts",
     "src/app/pilot/people/join/page.tsx", "src/app/pilot/market/page.tsx", "src/app/pilot/home/page.tsx",
     "src/app/pilot/layout.tsx", "src/app/pilot/cellar/page.tsx", "src/app/login/page.tsx", "src/proxy.ts",

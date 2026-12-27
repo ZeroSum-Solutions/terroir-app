@@ -26,7 +26,7 @@ import {
   removeDecrypted, restoreImage, withCleanup,
 } from "./backup-files.mjs";
 import { createBackupManifest } from "./create-manifest.mjs";
-import { databaseEnv, openSnapshot, readInventory, writeServiceFile } from "./database-reader.mjs";
+import { databaseEnv, openSnapshot, readInventory, readStorageRows, writeServiceFile } from "./database-reader.mjs";
 import { fileEvidence, sha256File } from "./file-hash.mjs";
 import { changedDuringCopy, copyStoredFiles, missingLegacy, missingPhotos, storedFileFailures } from "./stored-files.mjs";
 import { verifyBackupArtifact } from "./verify-artifact.mjs";
@@ -72,7 +72,7 @@ function toolVersions(step) {
 
 function assertReferencesStored(inventory, acceptMissingLegacy, log) {
   const photos = missingPhotos(inventory);
-  if (photos.length > 0) throw new Error(`${photos.length} bottle photo(s) have no stored file, so no backup was made: ${photos.join(", ")}`);
+  if (photos.length > 0) throw new Error(`${photos.length} photo(s) have no stored file, so no backup was made: ${photos.join(", ")}`);
   const legacy = missingLegacy(inventory);
   if (legacy.length === 0) return [];
   if (!acceptMissingLegacy) {
@@ -103,10 +103,11 @@ async function captureSource({ folder, serviceFile, target, acceptMissingLegacy,
     const inventory = readInventory(serviceFile, snapshot.id, step);
     const accepted = assertReferencesStored(inventory, acceptMissingLegacy, log);
     log(`Copying ${inventory.objects.length} stored file(s)...`);
+    if (inventory.left_out > 0) log(`Left out ${inventory.left_out} file(s) of members' photos that never finished, or were deleted and are in no open report.`);
     const entries = await copyStoredFiles({ inventory, folder, serviceKey: target.serviceKey, fetchImpl: deps.fetchImpl });
     const failures = storedFileFailures({ inventory, entries, accepted });
     if (failures.length > 0) throw new Error(`The stored files do not match the database, so no backup was made: ${failures.join("; ")}`);
-    const changed = changedDuringCopy(inventory, readInventory(serviceFile, null, step));
+    const changed = changedDuringCopy(inventory.objects, readStorageRows(serviceFile, step));
     if (changed.length > 0) throw new Error(`Stored files changed while the backup ran. Run it again. Changed: ${changed.join(", ")}`);
     const objectsFile = join(folder, "objects.json");
     writeFileSync(objectsFile, `${JSON.stringify({ format_version: 1, entries, accepted_missing: accepted }, null, 2)}\n`, { mode: 0o600 });

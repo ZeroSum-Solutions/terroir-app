@@ -255,6 +255,12 @@ function membershipRules(createWorld: () => PeopleWorld | Promise<PeopleWorld>) 
       expect(await save(vera, { audience: "members" })).toMatchObject({ outcome: "saved" });
       expect(await save(vera, { audience: "followers" })).toMatchObject({ outcome: "saved" });
       await refused(save(vera, { audience: "members" }), "PEOPLE_AGE_NEEDED");
+      // What is stored already changes nothing, so nothing is asked for it, for age or for consent.
+      const now = expect.objectContaining({ audience: "followers", profileVersion: 4 }) as object;
+      expect(await save(vera, {})).toMatchObject({ outcome: "unchanged", profile: now });
+      await world().outdate(vera.accountId, "consent");
+      expect(await save(vera, {})).toMatchObject({ outcome: "unchanged", profile: now });
+      expect(await vera.run({ kind: "set_consent", consent })).toMatchObject({ outcome: "saved" });
       await refused(vera.run({ kind: "confirm_age", age: { ...age, ruleVersion: "age-0" } }), "PEOPLE_RULES_CHANGED");
       await refused(vera.run({ kind: "confirm_age", age: tooYoung }), "PEOPLE_AGE_NEEDED");
       expect(await vera.read({ view: "me" })).toMatchObject({ ageConfirmed: false });
@@ -422,6 +428,9 @@ function membershipRules(createWorld: () => PeopleWorld | Promise<PeopleWorld>) 
       const again = await vera.run({ kind: "join", ...details("vera_2"), age: { ...age, country: "PT" } });
       expect(again).toMatchObject({ outcome: "joined", tenantId: vera.tenantId, profile: { audience: NEW_PROFILE_AUDIENCE } });
       expect(again.profile.memberId).not.toBe(vera.memberId);
+      // Closing counted one on, and so did joining. A page that still shows the closed profile, at version 2, changes nothing.
+      expect(again.profile.profileVersion).toBe(4);
+      await refused(vera.run({ kind: "save_profile", expectedVersion: 2, displayName: "Old", audience: "everyone" }), "PEOPLE_PROFILE_STALE");
       await refused(page(vera, vera), "PEOPLE_NOT_FOUND");
       await close(await member("other"));
       const records = await vera.read({ view: "records" });

@@ -6,11 +6,14 @@ import {
   matchMediaReceipt, mediaQuerySchema, mediaRequestSchema, ownPhotosSchema, MEDIA_MAX_BYTES, MEDIA_REFUSALS, MEDIA_STORED_TYPE,
   type MediaRequest, type MediaRefusalCode, type UploadRequest,
 } from "@/domains/pilot/media/port";
-import { pinSession } from "@/lib/auth/pinned-session";
+import { pinSession, type PinnedSession } from "@/lib/auth/pinned-session";
+import { isSameOrigin } from "@/lib/auth/session-http";
 import { reportFailure } from "@/lib/observability/failure-report";
 import { noteFailure } from "@/lib/observability/note-failure";
+import { boundaryOf, readPhotoForm } from "@/lib/pilot/photo/photo-form";
+import { inPhotoPlace } from "@/lib/pilot/photo/photo-places";
 import { openAccountReader, readOwnFirst } from "@/lib/pilot/public-read";
-import { PilotBodyError, readPilotBytes } from "@/lib/pilot/request-body";
+import { PilotBodyError, readPilotBytes, readPilotJson } from "@/lib/pilot/request-body";
 import { NO_STORE, pilotJson } from "@/lib/pilot/scope-context";
 
 /**
@@ -19,6 +22,8 @@ import { NO_STORE, pilotJson } from "@/lib/pilot/scope-context";
  */
 const SENT_MAX_BYTES = MEDIA_MAX_BYTES + 100_000;
 const SENT_MAX_MS = 60_000;
+/** For the request itself, alone or in a form. It has about 400. */
+const REQUEST_MAX_BYTES = 16_384;
 
 /** `refusal` is a code that `WRITE_REFUSALS` holds: nothing else is ever refused by name. */
 const refused = (refusal: string): Response => {
@@ -63,35 +68,33 @@ type Sent = { ok: true; request: MediaRequest; file: Uint8Array | null } | { ok:
 const invalid = { ok: false, refusal: "MEDIA_REQUEST_INVALID" } as const;
 const isUpload = (request: MediaRequest): request is UploadRequest => request.command.kind === "upload";
 
-/** A form with the request as JSON text in `request` and the file in `photo`, or the request alone as a JSON body. */
-async function readSent(request: Request): Promise<Sent> {
-  let bytes: Uint8Array;
+const JSON_TYPE = /^application\/json\s*(;|$)/i;
+
+/** The request alone as a JSON body, or, with a `boundary`, a form with that JSON text in `request` and the file in `photo`. */
+async function readSent(request: Request, boundary: string | null): Promise<Sent> {
   try {
-    bytes = await readPilotBytes(request, SENT_MAX_BYTES, SENT_MAX_MS);
-  } catch (error) {
-    if (!(error instanceof PilotBodyError) || error.reason === "timeout") throw error;
-    return error.reason === "too_large" ? { ok: false, refusal: "MEDIA_FILE_TOO_LARGE" } : invalid;
-  }
-  const type = request.headers.get("content-type") ?? "";
-  try {
-    if (!/^multipart\/form-data\b/i.test(type)) {
-      const alone = mediaRequestSchema.safeParse(JSON.parse(new TextDecoder().decode(bytes)));
+    if (boundary === null) {
+      const alone = mediaRequestSchema.safeParse(await readPilotJson(request, REQUEST_MAX_BYTES));
       return alone.success ? { ok: true, request: alone.data, file: null } : invalid;
     }
-    const form = await new Response(Uint8Array.from(bytes), { headers: { "Content-Type": type } }).formData();
-    const [text, file] = [form.get("request"), form.get("photo")];
-    if ([...form].length !== 2 || typeof text !== "string" || !(file instanceof File)) return invalid;
-    if (file.size > MEDIA_MAX_BYTES) return { ok: false, refusal: "MEDIA_FILE_TOO_LARGE" };
-    const parsed = mediaRequestSchema.safeParse(JSON.parse(text));
-    if (!parsed.success || !isUpload(parsed.data)) return invalid;
-    return { ok: true, request: parsed.data, file: new Uint8Array(await file.arrayBuffer()) };
-  } catch {
-    return invalid; // no JSON, or a form that can't be read
+    const form = readPhotoForm(await readPilotBytes(request, SENT_MAX_BYTES, SENT_MAX_MS), boundary);
+    if (form === null || form.request.length > REQUEST_MAX_BYTES) return invalid;
+    if (form.photo.length > MEDIA_MAX_BYTES) return { ok: false, refusal: "MEDIA_FILE_TOO_LARGE" };
+    const parsed = mediaRequestSchema.safeParse(JSON.parse(new TextDecoder().decode(form.request)));
+    return parsed.success && isUpload(parsed.data) ? { ok: true, request: parsed.data, file: form.photo } : invalid;
+  } catch (error) {
+    if (error instanceof SyntaxError) return invalid; // no JSON
+    if (!(error instanceof PilotBodyError) || error.reason === "timeout") throw error;
+    return error.reason === "too_large" && boundary !== null ? { ok: false, refusal: "MEDIA_FILE_TOO_LARGE" } : invalid;
   }
 }
 
 /** POST takes every command. After any 503 the same request can be sent again: nothing is stored or deleted twice. */
 export async function answerMediaCommand(request: Request): Promise<Response> {
+  if (!isSameOrigin(request)) return Response.json({ code: "NOT_ALLOWED", message: "Request not allowed." }, { status: 403, headers: NO_STORE });
+  const type = request.headers.get("content-type") ?? "";
+  const boundary = boundaryOf(type);
+  if (boundary === null && !JSON_TYPE.test(type)) return refused("MEDIA_REQUEST_INVALID");
   try {
     const session = await pinSession();
     if (!("user" in session)) {
@@ -99,22 +102,30 @@ export async function answerMediaCommand(request: Request): Promise<Response> {
       noteFailure(session.error);
       return refused("MEDIA_UNCONFIRMED");
     }
-    const sent = await readSent(request);
-    if (!sent.ok) return refused(sent.refusal);
-    const answer = isUpload(sent.request) ? await storePhoto(session, sent.request, sent.file) : await deletePhoto(session, sent.request);
-    if (!answer.ok) {
-      noteFailure(null); // is recorded only when the refusal is a 503
-      return refused(answer.refusal);
-    }
-    after(removeInBackground);
-    const receipt = isUpload(sent.request) ? matchMediaReceipt(sent.request, answer.value) : matchMediaReceipt(sent.request, answer.value);
-    if (receipt) return Response.json(receipt, { headers: NO_STORE });
-    noteFailure(null, "RECEIPT_MISMATCH");
-    return refused("MEDIA_UNCONFIRMED");
+    const work = async () => command(session, await readSent(request, boundary));
+    if (boundary === null) return await work();
+    const answer = await inPhotoPlace(session.user.id, work);
+    if (answer.ok) return answer.value;
+    noteFailure(null); // is recorded only when the refusal is a 503
+    return refused(answer.refusal);
   } catch (error) {
     noteFailure(error);
     return refused("MEDIA_UNCONFIRMED");
   }
+}
+
+async function command(session: PinnedSession, sent: Sent): Promise<Response> {
+  if (!sent.ok) return refused(sent.refusal);
+  const answer = isUpload(sent.request) ? await storePhoto(session, sent.request, sent.file) : await deletePhoto(session, sent.request);
+  if (!answer.ok) {
+    noteFailure(null); // is recorded only when the refusal is a 503
+    return refused(answer.refusal);
+  }
+  after(removeInBackground);
+  const receipt = isUpload(sent.request) ? matchMediaReceipt(sent.request, answer.value) : matchMediaReceipt(sent.request, answer.value);
+  if (receipt) return Response.json(receipt, { headers: NO_STORE });
+  noteFailure(null, "RECEIPT_MISMATCH");
+  return refused("MEDIA_UNCONFIRMED");
 }
 
 /** The person has their answer already, so no response carries a failure of this work. */

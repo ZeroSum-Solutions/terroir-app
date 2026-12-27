@@ -35,10 +35,16 @@ export const test = base.extend<{ people: [Person, Person] }, { accounts: () => 
     // On a fresh machine the server compiles the sign-in page first. Added to the test's own time, as ./sign-in.ts adds its wait.
     testInfo.setTimeout(testInfo.timeout + 60_000);
     const context = await browser.newContext();
-    const other = await context.newPage();
-    await submitSignIn(page, fixture.actors.a1);
-    await submitSignIn(other, fixture.actors.b1);
-    await provide([{ page, accountId: fixture.actors.a1.id }, { page: other, accountId: fixture.actors.b1.id }]);
-    await context.close();
+    try {
+      const other = await context.newPage();
+      for (const [tab, actor] of [[page, fixture.actors.a1], [other, fixture.actors.b1]] as const) {
+        await submitSignIn(tab, actor);
+        // The page goes there by itself after the answer. Without this, that could undo a spec's first `goto`.
+        await tab.waitForURL("**/pilot/start**");
+      }
+      await provide([{ page, accountId: fixture.actors.a1.id }, { page: other, accountId: fixture.actors.b1.id }]);
+    } finally {
+      await context.close();
+    }
   },
 });

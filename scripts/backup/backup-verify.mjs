@@ -128,8 +128,8 @@ async function checkRestored({ payload, serviceFile, work, deps }) {
     migration_version: database.migration_version, table_count: database.table_count,
     row_count: restored.tables.reduce((sum, { row_count: rows }) => sum + rows, 0),
     content_checksums: database.checked_content_checksums, sequence_count: database.sequence_count,
-    stock_balances: ledger.balances, bottle_photos: inventory.photos.length,
-    stored_files: unpacked.entries.length, accepted_missing_images: payload.listed.accepted_missing.length,
+    stock_balances: ledger.balances, bottle_photos: inventory.photos.length, member_photos: inventory.member_photos.length,
+    stored_files: unpacked.entries.length, left_out_files: inventory.left_out, accepted_missing_images: payload.listed.accepted_missing.length,
   };
 }
 
