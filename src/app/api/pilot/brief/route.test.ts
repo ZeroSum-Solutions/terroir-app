@@ -8,7 +8,7 @@ import * as route from "./route";
 
 const mock = vi.hoisted(() => ({ create: vi.fn(), summary: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: mock.create }));
-vi.mock("@/adapters/pilot/stock-query", () => ({ readStockSummary: mock.summary }));
+vi.mock("@/adapters/pilot/stock-query/stock-summary", () => ({ readStockSummary: mock.summary }));
 
 const HERE = { businessId: SCOPE.tenantId, venueId: SCOPE.venueId };
 const answers: Response[] = [];

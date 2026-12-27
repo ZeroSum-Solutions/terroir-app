@@ -8,7 +8,7 @@ import { readLastCount } from "./last-count";
 import { COUNT_LIST, countProposal, countSession, id, located, openEvent, SCOPE, sealedLot, venueClient, type Row } from "./venue-rows.test-helper";
 
 const mock = vi.hoisted(() => ({ summary: vi.fn(), variance: vi.fn() }));
-vi.mock("../stock-query", () => ({ readStockSummary: mock.summary }));
+vi.mock("../stock-query/stock-summary", () => ({ readStockSummary: mock.summary }));
 vi.mock("../reconciliation", () => ({ readLiveReconciliationWindow: mock.variance }));
 
 const NOW = () => new Date("2026-12-22T18:00:00.000Z");

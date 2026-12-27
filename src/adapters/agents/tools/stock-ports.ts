@@ -3,10 +3,12 @@ import type { StockIdentity } from "@/domains/custody/stock-read";
 import type { PilotScope } from "@/domains/pilot/receiving";
 import { z } from "zod";
 
-import { UNSEEN_CHECK_MAX_PLACES, type StockReadPort, type StockSnapshot, type ToolScope, type WineIdentity } from "@/domains/agents/tools";
+import { ToolRefusal, UNSEEN_CHECK_MAX_PLACES, type StockReadPort, type StockSnapshot, type ToolScope, type WineIdentity } from "@/domains/agents/tools";
 import { readPhysicalStock } from "@/adapters/pilot/physical-stock";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { readStockSummary } from "@/adapters/pilot/stock-query/stock-summary";
+import { readStockAccess } from "@/adapters/pilot/wine-advice-stock";
+import { DiscoverAccessError } from "@/domains/pilot/advice/limits";
 
 const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i).transform((id) => id.toLowerCase());
 
@@ -53,12 +55,19 @@ export function wineIdentity(identity: StockIdentity): WineIdentity {
  */
 export function createStockReadPort(client: ReceivingDb, now: () => Date): StockReadPort {
   const reads = new Map<string, Promise<StockSnapshot>>();
+  /** The grants each scope's stock was read with, or why they could not be read. */
+  const access = new Map<string, Promise<{ grants: string } | { error: unknown }>>();
+  const accessOf = (scope: ToolScope) =>
+    readStockAccess(client, { actorUserId: scope.actorUserId, actorId: scope.actorId, tenantId: scope.businessId, venueId: scope.venueId })
+      .then((grants) => ({ grants }), (error: unknown) => ({ error }));
   return {
     readStock(scope) {
-      const key = `${scope.actorId}:${scope.businessId}:${scope.venueId}`;
+      const key = keyOf(scope);
       let read = reads.get(key);
       if (read === undefined) {
-        read = readStockOnce(client, scope, now);
+        const before = accessOf(scope);
+        access.set(key, before);
+        read = before.then(() => readStockOnce(client, scope, now));
         reads.set(key, read);
       }
       return read;
@@ -86,8 +95,24 @@ export function createStockReadPort(client: ReceivingDb, now: () => Date): Stock
       }
       return { count };
     },
+
+    async confirmAccess(scope) {
+      const before = await access.get(keyOf(scope));
+      const after = await accessOf(scope);
+      for (const answer of [before, after]) {
+        if (!answer || "grants" in answer) continue;
+        if (answer.error instanceof DiscoverAccessError) throw new ToolRefusal("forbidden", "Access to this venue's records has ended.");
+        throw answer.error;
+      }
+      // Access given back is a new grant: what was read while it was away may be missing rows.
+      if (before && "grants" in before && "grants" in after && before.grants !== after.grants) {
+        throw new ToolRefusal("stock_changed", "Access changed during the read. Ask again.");
+      }
+    },
   };
 }
+
+const keyOf = (scope: ToolScope) => `${scope.actorId}:${scope.businessId}:${scope.venueId}`;
 
 /** Every tool call in the turn shares this snapshot, so it is frozen: a tool that changed it would change the others' answers. */
 function freezeSnapshot(snapshot: StockSnapshot): StockSnapshot {

@@ -7,6 +7,7 @@ import { POST as sayAge } from "@/app/api/pilot/age/route";
 import {
   MEDIA_REFUSALS, MEDIA_RIGHTS_VERSION, type DeleteRequest, type UploadReceipt, type UploadRequest,
 } from "@/domains/pilot/media/port";
+import { removeDeletedFiles } from "@/adapters/pilot/media/media-store";
 import { SAFETY_REFUSALS } from "@/domains/pilot/safety/port";
 import { alice, calls, jar, refusal, replies, resetFakeAuth, signInAs, victim } from "@/lib/auth/fake-auth.test-helper";
 import { answerMediaCommand, answerMediaRead } from "./media-http";
@@ -199,6 +200,16 @@ describe("sending a photo", () => {
     replies.set(rpc("finish_media_upload"), raise("MEDIA_NOT_FOUND"));
     expect(await said(await post(form()))).toEqual(refused("MEDIA_NOT_FOUND"));
     expect(later).toEqual([]);
+    expect(bucket.has(object)).toBe(true); // an earlier try put it there, and it may be stored
+  });
+
+  it("leaves the file it has just put there when the photo was deleted meanwhile: another try may have stored it, and a report may name it", async () => {
+    await signInAs(alice);
+    replies.set(rpc("finish_media_upload"), raise("MEDIA_NOT_FOUND"));
+    expect(await said(await post(form()))).toEqual(refused("MEDIA_NOT_FOUND"));
+    expect(asked()).toContain(`POST ${object}`);
+    expect(asked().filter((what) => what.startsWith("DELETE"))).toEqual([]);
+    expect(bucket.has(object)).toBe(true);
   });
 
   it("does not pass on a receipt for something else", async () => {
@@ -303,8 +314,9 @@ describe("the body of a request", () => {
       noteFailure.mockClear();
       const { answer } = endless(headers);
       await vi.advanceTimersByTimeAsync(seconds * 1000);
-      expect(await said(await answer)).toEqual(refused("MEDIA_UNCONFIRMED"));
-      expect(noteFailure).toHaveBeenCalledWith(expect.objectContaining({ reason: "timeout" }));
+      expect(await said(await answer)).toEqual([408, { code: "REQUEST_TIMEOUT", message: "The request didn't finish sending. Try again. Nothing will be saved twice." }]);
+      expect(noteFailure).not.toHaveBeenCalled();
+      expect(asked()).not.toContain(rpc("start_media_upload"));
     }
   });
 
@@ -333,13 +345,13 @@ describe("the body of a request", () => {
     // A place is free again when its form is over, whatever became of it.
     await signInAs(alice);
     await halfAMinute();
-    expect((await first.answer).status).toBe(503);
+    expect((await first.answer).status).toBe(408);
     const next = endless(FORM_TYPE);
     await vi.advanceTimersByTimeAsync(1);
     expect(next.body.reads).toBe(1);
     await isFull();
     await halfAMinute(); await halfAMinute();
-    for (const { answer } of [second, theirs, next]) expect((await answer).status).toBe(503);
+    for (const { answer } of [second, theirs, next]) expect((await answer).status).toBe(408);
     vi.useRealTimers();
     for (let time = 0; time < 3; time += 1) expect((await post(form())).status).toBe(200);
   });
@@ -361,7 +373,7 @@ describe("the body of a request", () => {
       expect(await said(await answer), type).toEqual(refused("MEDIA_REQUEST_INVALID"));
       expect(body.reads).toBe(0);
     }
-    expect(asked()).toEqual([]);
+    expect(new Set(asked())).toEqual(new Set(["GET user"]));
     replies.set(rpc("delete_media"), () => Response.json(removed));
     for (const type of ["application/json; charset=utf-8", "Application/JSON"]) expect((await post(JSON.stringify(removal), { "content-type": type })).status).toBe(200);
   });
@@ -409,7 +421,7 @@ describe("deleting a photo", () => {
     await signInAs(alice);
     replies.set(rpc("delete_media"), () => Response.json(removed));
     replies.set(rpc("claim_media_removals"), () => Response.json([photoId, id(51)]));
-    replies.set(rpc("confirm_media_removed"), () => Response.json([photoId]));
+    replies.set(rpc("confirm_media_removed"), () => Response.json([photoId, id(51)]));
     bucket.set(object, picture);
     await json(removal);
     expect(later).toHaveLength(1);
@@ -440,6 +452,15 @@ describe("deleting a photo", () => {
     await later[0]();
     expect(calls.at(-1)!.body).toEqual({ p_media_ids: [photoId, id(51), id(52)] });
     expect(reportFailure).toHaveBeenCalledTimes(2); // it worked out, but something is wrong there
+  });
+
+  it("goes on to the next files when the first ones can't be removed, so that those never hold up the rest", async () => {
+    const all = Array.from({ length: 25 }, (_, n) => id(100 + n)), bad = new Set(all.slice(0, 10).map((one) => `${one}.webp`));
+    replies.set(rpc("claim_media_removals"), () => Response.json(all));
+    replies.set(rpc("confirm_media_removed"), () => Response.json(all.slice(10)));
+    storageRemoves = (names) => names.some((name) => bad.has(name)) ? Response.json({ message: "bad" }, { status: 500 }) : null;
+    expect(await removeDeletedFiles(100)).toMatchObject({ claimed: 25, confirmed: 15, failure: expect.anything() });
+    expect(calls.at(-1)).toMatchObject({ what: rpc("confirm_media_removed"), body: { p_media_ids: all.slice(10) } });
   });
 
   it("records a refusal of the database too, and an answer that makes no sense, because nobody waits for one", async () => {
@@ -541,6 +562,15 @@ describe("loading a photo", () => {
     for (const query of [`?id=${photoId}`, "?view=mine"]) expect(await said(await get(query)), query).toEqual(refused("SETUP_AUTH_REQUIRED"));
   });
 
+  it("passes the picture on as it comes, without waiting for all of it", async () => {
+    await signInAs(alice);
+    yes("read_media");
+    bucketFails = { on: "GET", answer: () => new Response(new ReadableStream({ start: (stream) => stream.enqueue(picture.slice(0, 5)) })) }; // never ends
+    const reader = (await get(`?id=${photoId}`)).body!.getReader();
+    expect((await reader.read()).value).toEqual(picture.slice(0, 5));
+    await reader.cancel();
+  });
+
   it("says 503 and records it when the bucket can't give a photo that may be seen", async () => {
     await signInAs(alice);
     yes("read_media");
@@ -561,13 +591,38 @@ describe("a person's own photos", () => {
     expect(calls.filter(({ what }) => what === rpc("read_my_media")).map(({ token, body }) => [token, body])).toEqual([[access, { p_after: null }], [access, { p_after: id(9) }]]);
   });
 
+  it("are no answer when they are another account's", async () => {
+    await signInAs(alice);
+    replies.set(rpc("read_my_media"), () => Response.json({ ...page, accountId: victim.id }));
+    expect((await get("?view=mine")).status).toBe(503);
+  });
+
   it("need a sign-in, and a question that makes sense", async () => {
     for (const query of ["?view=mine", "", "?id=1"]) expect((await get(query)).status, query).toBe(401);
     await signInAs(alice);
     const wrong = ["", "?id=1", "?view=all", `?view=mine&id=${photoId}`, `?id=${photoId}&id=${photoId}`, `?id=${photoId}&size=1`, "?view=mine&after=x"];
-    for (const query of wrong) expect(await said(await get(query)), query).toEqual(refused("MEDIA_REQUEST_INVALID"));
+    for (const query of wrong) expect(await said(await get(query)), query).toEqual([400, { code: "MEDIA_REQUEST_INVALID", message: "Something in this request isn't right." }]);
     expect(new Set(asked())).toEqual(new Set(["GET user"]));
     replies.set("GET user", refusal(500));
     expect((await get("")).status).toBe(503);
+  });
+});
+
+// Last, because what was opened is remembered for an hour.
+describe("a photo that can't be opened", () => {
+  it("opens a file that always fails only so many times in an hour, and other people's photos still", async () => {
+    await signInAs(alice);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 2 * 3_600_000 });
+    const broken = picture.slice(0, picture.length - 200);
+    const again = async (who = alice.id) => (await post(form(upload(broken, who), broken))).status;
+    const tries = [];
+    for (let n = 0; n < 120; n += 1) tries.push(await again());
+    expect(new Set(tries)).toEqual(new Set([MEDIA_REFUSALS.MEDIA_FILE_DAMAGED.status]));
+    expect(await said(await post(form(upload(broken), broken)))).toEqual([429, { code: "SAFETY_SLOW_DOWN", message: SAFETY_REFUSALS.SAFETY_SLOW_DOWN.message }]);
+    await signInAs(victim);
+    expect(await again(victim.id)).toBe(MEDIA_REFUSALS.MEDIA_FILE_DAMAGED.status);
+    await signInAs(alice);
+    vi.setSystemTime(Date.now() + 3_600_001);
+    expect(await again()).toBe(MEDIA_REFUSALS.MEDIA_FILE_DAMAGED.status);
   });
 });

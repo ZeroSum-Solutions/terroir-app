@@ -26,14 +26,14 @@ describe("the live system prompt", () => {
   });
 
   it("labels UTC when the zone can't be read", () => {
-    expect(promptFor(contextAt("Not/AZone"))).toContain("2:05 PM (UTC, because the venue's time zone isn't set)");
+    expect(promptFor(contextAt("Not/AZone"))).toContain("2:05 PM (UTC, because the venue's time zone is unknown)");
   });
 
-  it("treats the policy's UTC fallback as unset and says so, through the real facts default", () => {
+  it("treats the policy's UTC fallback as unknown, never as a zone nobody set, through the real facts default", () => {
     const prompt = promptFor(contextAt(AGENT_POLICY.timezoneFallback));
-    expect(prompt).toContain("2:05 PM (UTC, because the venue's time zone isn't set)");
+    expect(prompt).toContain("2:05 PM (UTC, because the venue's time zone is unknown)");
     expect(prompt).not.toContain("(UTC).");
-    expect(venueTimeLine(undefined, NOW)).toContain("isn't set");
+    expect(venueTimeLine(undefined, NOW)).toContain("time zone is unknown");
     expect(venueTimeLine("Europe/Berlin", new Date("x"))).toContain("isn't known");
   });
 

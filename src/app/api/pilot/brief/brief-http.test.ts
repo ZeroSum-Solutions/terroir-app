@@ -10,7 +10,7 @@ import { briefRoute } from "./brief-http";
 
 const mock = vi.hoisted(() => ({ create: vi.fn(), summary: vi.fn(), variance: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: mock.create }));
-vi.mock("@/adapters/pilot/stock-query", () => ({ readStockSummary: mock.summary }));
+vi.mock("@/adapters/pilot/stock-query/stock-summary", () => ({ readStockSummary: mock.summary }));
 vi.mock("@/adapters/pilot/reconciliation", () => ({ readLiveReconciliationWindow: mock.variance }));
 
 const request = () => new Request(`http://localhost/api/pilot/brief?businessId=${SCOPE.tenantId}&venueId=${SCOPE.venueId}`);

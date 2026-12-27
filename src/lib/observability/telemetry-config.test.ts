@@ -5,6 +5,8 @@ const sentry = vi.hoisted(() => ({ init: vi.fn(), captureRequestError: vi.fn(), 
 vi.mock("@sentry/nextjs", () => sentry);
 const observer = vi.hoisted(() => ({ observePilotFailures: vi.fn(), reportUncaught: vi.fn() }));
 vi.mock("./failure-observer", () => observer);
+const photos = vi.hoisted(() => ({ keepCleaningUpPhotos: vi.fn() }));
+vi.mock("@/adapters/pilot/media/photo-clean-up", () => photos);
 
 const TOKEN = "synthetic_hash_0123456789";
 beforeEach(() => { vi.resetModules(); vi.clearAllMocks(); });
@@ -102,6 +104,7 @@ describe("telemetry configuration", () => {
     const { register, onRequestError } = await import("../../../instrumentation");
     await register();
     expect(observer.observePilotFailures).toHaveBeenCalledTimes(1);
+    expect(photos.keepCleaningUpPhotos).toHaveBeenCalledTimes(1);
     const error = new Error("x");
     const request = { path: "/pilot?email=x", method: "GET", headers: {} };
     const context = { routerKind: "App Router", routePath: "/pilot", routeType: "render", revalidateReason: undefined } as const;
@@ -115,5 +118,6 @@ describe("telemetry configuration", () => {
     const { register } = await import("../../../instrumentation");
     await register();
     expect(observer.observePilotFailures).not.toHaveBeenCalled();
+    expect(photos.keepCleaningUpPhotos).not.toHaveBeenCalled();
   });
 });

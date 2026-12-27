@@ -255,6 +255,7 @@ export function venueClient(venue: Venue, options: ClientOptions) {
         error: null };
     }
     if (table === "pilot_receipt_history") return { data: [], error: null };
+    if (table === "scope_grants") return { data: [{ id: venue.venueId }], error: null };
     if (table === "physical_bottles" && arg("in", "lot_id")) {
       // Every lot that ever had a bottle has its first one, retired or not.
       const asked = arg("in", "lot_id")![2] as string[];
@@ -275,7 +276,7 @@ export function venueClient(venue: Venue, options: ClientOptions) {
     from(table: string) {
       const calls: unknown[][] = [];
       const query: Record<string, unknown> = {};
-      for (const method of ["select", "eq", "gte", "in", "not", "order", "range", "gt", "or", "limit"]) {
+      for (const method of ["select", "eq", "gte", "in", "not", "order", "range", "gt", "or", "is", "limit"]) {
         query[method] = (...args: unknown[]) => { calls.push([method, ...args]); return query; };
       }
       query.then = (resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) =>
