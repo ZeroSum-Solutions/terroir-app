@@ -1,21 +1,37 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 
 import { progressOf, type LessonRow } from "@/domains/pilot/learn/port";
+import { AGE_NEEDED } from "@/lib/pilot/age-contract";
 import { guarded } from "@/lib/pilot/guarded-link";
 
-import { CARD } from "../setup/setup-api";
+import { CARD, useSessionRevision } from "../setup/setup-api";
+import { FinishedLessons } from "./finished-lessons";
 import { ByLine, LearnProblemCard, lessonHref, PROGRESS, ShowMore, SignIn, useGoOn } from "./learn-parts";
 import { dayOf } from "./learn-words";
 import styles from "./learn.module.css";
 import { useLearnRead } from "./use-learn-read";
 
-/** Every lesson, newest first. */
+/** Every lesson, and a person's own. A real session change starts the page over. */
 export function LessonList() {
+  const { changes } = useSessionRevision();
+  return <Lists key={changes} />;
+}
+
+function Lists() {
   const list = useLearnRead({ view: "lessons" });
   const { body, accountId, confirmed, task, problem, ask } = list;
   const rows = useGoOn<HTMLDivElement>(list.goOn);
+  const visitor = body !== null && accountId === null;
+  // `AGE_NEEDED` is for visitors alone. A member without an age answer gets another code.
+  const signedOut = visitor || problem?.code === "SETUP_AUTH_REQUIRED" || problem?.code === AGE_NEEDED;
+  // A person's own list needs no age answer, so it stays while that one is missing here. Every other answer without a list says nothing new about who is here.
+  const [member, setMember] = useState(false);
+  const isMember = accountId !== null || problem?.code === "PEOPLE_AGE_NEEDED" || (member && !signedOut);
+  if (task === null && member !== isMember) setMember(isMember);
+  const above = problem?.task === "all" ? problem.code : null;
 
   return (
     <div className="grid gap-lg">
@@ -28,7 +44,8 @@ export function LessonList() {
         </div>
       ) : null}
       <ShowMore list={list} words="Show more lessons" />
-      {body !== null && accountId === null ? <div className="grid justify-items-start gap-sm text-control"><p>Sign in to see the lessons you finished.</p><SignIn /></div> : null}
+      {member ? <FinishedLessons above={above} /> : null}
+      {visitor ? <div className="grid justify-items-start gap-sm text-control"><p>Sign in to see the lessons you finished.</p><SignIn /></div> : null}
     </div>
   );
 }
