@@ -32,6 +32,8 @@ type Said = {
   /** Until the person who read it goes away or asks again. Only a fresh line takes the focus. */
   fresh: boolean;
 };
+/** Said in place of a page that went with the sign-in. It tells nothing about the person, because anyone may read it now. */
+export const ENDED = { tone: "risk", takesFocus: true, fresh: true, text: "The sign-in ended before we knew if everything you sent was saved. Sign in again to see what is stored." } as const;
 const looking = () => document.visibilityState !== "hidden";
 /** For a refusal that arrives when it is not known who reads it, or while nobody does: true for who sent it, and for who came after. */
 const NOT_SAVED = "What was last sent from this page was not saved, because the account on this device changed.";
@@ -97,7 +99,9 @@ export function useMe() {
         if (sent.code === NOT_READY) return { kind: "not-ready", message: sent.message };
         // No answer keeps what was on screen, so nobody loses what they typed to a weak connection.
         if (!mayPass(sent) || (previous.kind !== "visitor" && previous.kind !== "signed-in") || previous.session !== session.changes) return { kind: "unavailable", message: sent.message };
-        return previous.kind === "visitor" || previous.confirmed.checked === session.checks ? previous : { ...previous, confirmed: failedAt(session.checks, sent.message) };
+        // A new object, so that a visitor's page reads again what it shows, and says when that fails.
+        if (previous.kind === "visitor") return { ...previous };
+        return previous.confirmed.checked === session.checks ? previous : { ...previous, confirmed: failedAt(session.checks, sent.message) };
       });
     })();
     return () => controller.abort();
@@ -108,13 +112,11 @@ export function useMe() {
   /** Every part of the page asks again, so one that also got no answer does not stay behind. */
   const checkAgain = useCallback(() => {
     setLoad((previous) => previous.kind === "unavailable" ? { kind: "loading" } : previous);
-    // A page that only waits for the answer stays, and with it the focus.
-    hadFocus.current = load.kind === "unavailable" && document.activeElement !== document.body;
+    hadFocus.current = document.activeElement !== document.body;
     asking.current = true;
     recheckAccount();
     asking.current = false;
-  }, [load.kind]);
-  useRetryOnReconnect(load.kind === "unavailable", checkAgain);
+  }, []);
 
   /**
    * Something worked for the person on screen. Pass `takesFocus` when that took away the part they were using, and
@@ -126,19 +128,24 @@ export function useMe() {
     setSaid({ tone: "ok", text, takesFocus, theirs: true, sure, seen: looking(), fresh: true });
   }, []);
 
+  const unsay = useCallback(() => setSaid(null), []);
+
   const past = load.kind === "turned-off" ? load.check !== session.checks : "session" in load && load.session !== session.changes;
   const state: Load = past ? { kind: "loading" } : load;
   const held = state.kind === "signed-in" ? heldBy(state.confirmed, session.checks) : null;
-  // The button that asked again went with its page. The next press of Tab goes on in this page, and not at the top of the shell.
+  useRetryOnReconnect(state.kind === "unavailable" || (held !== null && held.message !== null), checkAgain);
+  // The button to ask again went, also when the connection came back before it was pressed. The next press of Tab goes on in this
+  // page, and not at the top of the shell.
+  const isShown = state.kind !== "loading" && held === null;
   useEffect(() => {
-    if (!hadFocus.current || state.kind === "loading") return;
+    if (!hadFocus.current || !isShown) return;
     hadFocus.current = false;
     if (document.activeElement === document.body) document.getElementById("pilot-content")?.focus({ preventScroll: true });
-  }, [state.kind]);
+  }, [isShown]);
   return {
     state, held, refresh, checkAgain, done,
     said: said && (said.sure || (state.kind === "signed-in" && held === null)) ? said : null,
-    unsay: () => setSaid(null),
+    unsay,
     /** Someone else is here now, or this person signed in elsewhere. The page starts over for them, and tells them why. */
     someoneElse: (message: string) => {
       const text = unsure.current || !looking() ? NOT_SAVED : message;

@@ -207,6 +207,21 @@ describe("another device, or no answer", () => {
     expect(visible(page)).toContain("Saved now: Ada Example, seen by Everyone.");
   });
 
+  it("doesn't let a server that did nothing just now deny the save before it", async () => {
+    const page = await open();
+    await type(page, "Ada Marlow");
+    const message = "Terroir can't answer right now, so nothing was saved. Try again in a moment.";
+    const busy = async () => Response.json({ code: "PEOPLE_UNAVAILABLE", message }, { status: 503 });
+    server.onSend = busy;
+    await send(page);
+    expect(alertOf(page)).toBe(message);
+    Object.assign(server, { onSend: losesAnswers, onRead: offline });
+    await send(page);
+    server.onSend = busy;
+    await send(page);
+    expect([alertOf(page), (await stored()).profile.displayName]).toEqual([`${message} ${UNKNOWN}`, "Ada Marlow"]);
+  });
+
   it("shows what is stored also when a refusal, or a save without an answer, is all that is left of the changes", async () => {
     const page = await open();
     await click(level(page, "everyone"));

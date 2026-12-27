@@ -9,7 +9,7 @@ import { useRetryOnReconnect } from "../../shell/connection-notice";
 import { PROFILE_AUDIENCE_WORDS } from "../audience-words";
 import { nameProblem } from "../field-checks";
 import { OK_NOTICE, RISK_NOTICE, TextField } from "../form-parts";
-import { maybeDone, STILL_UNKNOWN, useCommand } from "../use-command";
+import { maybeDone, STILL_UNKNOWN, useCommand, wordsAfter } from "../use-command";
 import { useFocusTrail } from "../use-focus-trail";
 
 type Values = Pick<MyProfile, "displayName" | "audience">;
@@ -154,7 +154,7 @@ export function ProfileForm({ accountId, profile, owes, heard, times, cleared, o
       onSaved(now);
       return;
     }
-    if (maybeDone(sent)) setDoubt({ text: sent.message, version, sent: asked });
+    if (maybeDone(sent)) setDoubt({ text: wordsAfter(unsure, sent), version, sent: asked });
     else {
       const asks = sent.code === "PEOPLE_AGE_NEEDED" ? "age" : sent.code === "PEOPLE_CONSENT_NEEDED" ? "consent" : undefined, now = latest.current;
       // Its question was answered while this was on its way. That came too late for it, and is not asked for again.

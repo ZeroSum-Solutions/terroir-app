@@ -51,6 +51,21 @@ describe("whose page it is", () => {
     expect(field(page, "displayName").value).toBe("Ada Example");
   });
 
+  it("keeps the focus in the page when the connection comes back and takes the button away that had it", async () => {
+    const content = document.body.appendChild(Object.assign(document.createElement("div"), { id: "pilot-content", tabIndex: -1 }));
+    const page = await open();
+    for (const [before, during, after] of [[null, "Try again", content], [null, null, document.body], ["displayName", "Clear what I typed", "displayName"]] as const) {
+      act(() => { if (before) field(page, before).focus(); else (document.activeElement as HTMLElement).blur(); });
+      server.onRead = offline;
+      await backToTab();
+      act(() => { if (during) button(page, during).focus(); });
+      server.onRead = passOn;
+      await act(async () => { window.dispatchEvent(new Event("online")); });
+      expect(document.activeElement).toBe(typeof after === "string" ? field(page, after) : after);
+    }
+    content.remove();
+  });
+
   it("keeps no sent words once the page is left, and shows none to the next person", async () => {
     const page = await open();
     await type(page, "Typed by Ada");
@@ -197,12 +212,50 @@ describe("whose page it is", () => {
     // Another device gives both answers. The one to the age didn't come from here, so its line leaves the focus alone.
     await elsewhere({ kind: "confirm_age", age });
     await backToTab();
-    expect([said(page), document.activeElement]).toEqual([["Your age is confirmed."], document.body]);
+    // The question that comes back still has its words, because nobody knows yet what became of its answer.
+    expect([said(page), document.activeElement]).toEqual([["Your age is confirmed.", expect.stringContaining("we don't know if this was saved")], document.body]);
     await elsewhere({ kind: "set_consent", consent });
     await backToTab();
     server.account = null;
     await backToTab();
     expect([visible(page).includes("You're signed out"), said(page)]).toEqual([true, []]);
+  });
+
+  it("says no more that a question is answered once it is asked again behind another one, or once the profile is gone", async () => {
+    const page = await open(() => server.world.outdate(server.account!, "consent"));
+    field(page, "agreed").checked = true;
+    await send(page, "Read the new terms");
+    expect(said(page)).toEqual(["You agreed to the member terms."]);
+    await elsewhere({ kind: "set_consent", consent: { ...consent, agreed: false } });
+    await server.world.outdate(server.account!, "age");
+    await backToTab();
+    expect([said(page), visible(page).includes("You also took back your agreement")]).toEqual([[], true]);
+    field(page, "country").value = "ES";
+    field(page, "oldEnough").checked = true;
+    await send(page, "Confirm your age");
+    expect(said(page)).toEqual(["Your age is confirmed."]);
+    await elsewhere({ kind: "delete_account", currentPassword: "an invented password" });
+    await backToTab();
+    expect(said(page)).toEqual([CLOSED]);
+    await backToTab();
+    expect(said(page)).toEqual([]);
+  });
+
+  it("gives the focus back to the field the person went on to when an answer comes while the page is checked", async () => {
+    const page = await open(() => server.world.outdate(server.account!, "age"));
+    const answer = later(), check = later();
+    server.onSend = async (reply) => { await answer.wait; return reply(); };
+    field(page, "country").value = "ES";
+    field(page, "oldEnough").checked = true;
+    await send(page, "Confirm your age");
+    act(() => field(page, "displayName").focus());
+    server.onRead = async (reply) => { await check.wait; return reply(); };
+    await backToTab();
+    // A browser takes the focus from a part that is hidden.
+    act(() => (document.activeElement as HTMLElement).blur());
+    await answer.release();
+    await check.release();
+    expect([said(page), document.activeElement === field(page, "displayName")]).toEqual([["Your age is confirmed."], true]);
   });
 
   it("says nothing about a closed profile to someone else who has none", async () => {
