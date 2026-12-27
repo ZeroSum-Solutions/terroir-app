@@ -90,7 +90,7 @@ describe("what a member does", () => {
     expect(await post(report)).toMatchObject({ status: 503, code: "not_ready" });
     // A block that can't be found is a fault: joining waits for it.
     replies.set(CONTACT, raise("Could not find the function public.set_member_contact", "PGRST202", 404));
-    expect(await post({ kind: "block", memberId: other })).toMatchObject({ status: 503, code: "SAFETY_UNAVAILABLE" });
+    expect(await post({ kind: "block", memberId: other })).toMatchObject({ status: 503, code: "SAFETY_UNAVAILABLE", message: expect.stringContaining("nothing was saved") });
   });
 
   it("asks nothing of the database for a visitor, another site, a broken request or a decision", async () => {
