@@ -135,7 +135,9 @@ export const winesCommandSchema = z.discriminatedUnion("kind", [
    * change what was checked. A second check can only drop more. Whoever added the page gets WINES_OWN_PAGE, also under an earlier
    * member id. Each check is kept, append-only, with who made it and what it dropped. The check is for the page that was read, so
    * an id that was merged since is WINES_MERGE_GONE. `seen` is the `factsVersion` of that read: when the names or the facts are
-   * others by now, as after a newer catalog or another check, it is WINES_FACTS_CHANGED. A merge never carries a check over.
+   * others by now, as after a newer catalog or another check, it is WINES_FACTS_CHANGED. The page lock doesn't hold the catalog
+   * still, so one statement reads the facts once, and that one reading is both compared with `seen` and copied to the page. A
+   * merge never carries a check over.
    */
   z.strictObject({
     kind: z.literal("check_wine"), wineId: wineIdSchema, seen: factsVersionSchema,
@@ -290,7 +292,8 @@ const ownWineSchema = z.strictObject({
 
 /**
  * Every read, by the `view` the route takes. Whatever order a list has, what is still equal goes by id last, so that no row is
- * shown twice or left out between two parts of it.
+ * shown twice or left out between two parts of it. In `mine` one package can have a row for each venue, so there the id is the
+ * owner, the venue and the package together.
  * `find`, `choices` and `wine` are for everyone behind `openConsumerReader`, signed out too, and one function answers all of
  * them alike. `mine` and `merges` are for a signed-in person, behind `openAccountReader`.
  */
