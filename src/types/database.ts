@@ -6024,6 +6024,64 @@ export type Database = {
           },
         ]
       }
+      wine_page_links: {
+        Row: {
+          linked_at: string
+          linked_by: string
+          owner_tenant_id: string
+          release_id: string
+          stands: boolean
+          wine_id: string
+        }
+        Insert: {
+          linked_at?: string
+          linked_by: string
+          owner_tenant_id: string
+          release_id: string
+          stands?: boolean
+          wine_id: string
+        }
+        Update: {
+          linked_at?: string
+          linked_by?: string
+          owner_tenant_id?: string
+          release_id?: string
+          stands?: boolean
+          wine_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "wine_page_links_linked_by_fkey"
+            columns: ["linked_by"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "wine_page_links_owner_tenant_id_fkey"
+            columns: ["owner_tenant_id"]
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "wine_page_links_release_id_fkey"
+            columns: ["release_id"]
+            referencedRelation: "pilot_releases"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "wine_page_links_release_id_fkey"
+            columns: ["release_id"]
+            referencedRelation: "pilot_v1_approved_catalog"
+            referencedColumns: ["release_id"]
+          },
+          {
+            foreignKeyName: "wine_page_links_wine_id_fkey"
+            columns: ["wine_id"]
+            referencedRelation: "wine_pages"
+            referencedColumns: ["wine_id"]
+          },
+        ]
+      }
       wine_pages: {
         Row: {
           added_at: string
@@ -7049,6 +7107,10 @@ export type Database = {
         }
         Returns: Json
       }
+      link_own_wine: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
+      }
       list_open_bottle_items: {
         Args: { p_restaurant_id: string }
         Returns: {
@@ -7587,6 +7649,7 @@ export type Database = {
       read_my_notices: { Args: { p_after: string }; Returns: Json }
       read_my_reports: { Args: { p_after: string }; Returns: Json }
       read_my_standing: { Args: never; Returns: Json }
+      read_my_wines: { Args: { p_query: Json }; Returns: Json }
       reclaim_stuck_invoice_extract_jobs: {
         Args: { p_stuck_after_seconds: number }
         Returns: {
@@ -7788,6 +7851,10 @@ export type Database = {
       }
       unfollow_member: {
         Args: { p_member_id: string; p_operation_key: string }
+        Returns: Json
+      }
+      unlink_own_wine: {
+        Args: { p_command: Json; p_operation_key: string }
         Returns: Json
       }
       wine_published_list_slugs: {
