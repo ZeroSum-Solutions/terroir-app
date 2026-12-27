@@ -85,6 +85,12 @@ async function find(page: Page, handle: string): Promise<void> {
   await page.getByRole("button", { name: "Find", exact: true }).click();
 }
 
+/** A sheet takes no press for a moment after it opens or changes, so that a double tap chooses nothing. */
+async function sheetSays(page: Page, title: string): Promise<void> {
+  await expect(page.getByRole("dialog").getByRole("heading", { name: title, exact: true })).toBeVisible();
+  await page.waitForTimeout(500);
+}
+
 type Me = { accountId: string; marked: boolean; ageConfirmed: boolean; consent: string; profile: { memberId: string; handle: string; displayName: string; audience: string; profileVersion: number } };
 async function whoAmI(page: Page): Promise<Me> {
   const response = await page.request.get("/api/pilot/people?view=me");
@@ -155,13 +161,15 @@ test("someone joins, signs out and comes back as the same member, and the next p
 
   const beaId = new URL(page.url()).searchParams.get("id") as string;
   await page.getByRole("button", { name: "Report this profile" }).click();
+  await sheetSays(page, "Report this profile");
   await page.getByRole("radio", { name: "Spam or a scam" }).check();
   await page.getByRole("button", { name: "Send report" }).click();
-  await expect(page.getByRole("heading", { name: "Report sent" })).toBeVisible();
+  await sheetSays(page, "Report sent");
   await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).last().click();
   await page.getByRole("button", { name: "Block or mute" }).click();
+  await sheetSays(page, "Block this person?");
   await page.getByRole("button", { name: "Block", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Blocked", exact: true })).toBeVisible();
+  await sheetSays(page, "Blocked");
   await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).last().click();
   await expect(page.getByRole("heading", { name: "You blocked this person" })).toBeVisible();
   // It holds after a reload, and the search no longer finds her.
