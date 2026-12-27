@@ -13,9 +13,9 @@ const BODY_LIMIT = 16384;
 const NOTHING_SAVED = "Terroir can't answer right now, so nothing was saved. Try again in a moment.";
 const MAYBE_SAVED = "We don't know if this was saved. Send it again in a moment. Nothing is saved twice.";
 
-/** The database has no such function: reports come with migration 0203, and the app may reach a server before it. */
-const isMissing = (error: unknown): boolean =>
-  error instanceof PeopleUnavailable && (error.cause as { code?: unknown } | undefined)?.code === "PGRST202";
+/** The database has no reports yet: they come with migration 0203, and the app may reach a server before it. Any other function that is missing is a fault. */
+const isMissing = ({ command }: SafetyRequest, error: unknown): boolean =>
+  command.kind === "report" && error instanceof PeopleUnavailable && (error.cause as { code?: unknown } | undefined)?.code === "PGRST202";
 
 /** POST /api/pilot/safety. The body never says who is asking: that is the owner of the session, as Auth names them now. */
 export async function commandSafety(request: Request): Promise<Response> {
@@ -36,7 +36,7 @@ export async function commandSafety(request: Request): Promise<Response> {
     const result = await createContact({ accountId: session.user.id, rpc: callsAs(session.accessToken) }).run(asked);
     return result.ok ? Response.json(result.value, { headers: NO_STORE }) : refuse(result.code);
   } catch (error) {
-    if (isMissing(error)) return notReady();
+    if (isMissing(asked, error)) return notReady();
     return unavailable(error, error instanceof PeopleUnavailable && error.nothingDone ? NOTHING_SAVED : MAYBE_SAVED);
   }
 }
