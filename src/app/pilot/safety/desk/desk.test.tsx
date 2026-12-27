@@ -277,7 +277,8 @@ describe("a case", () => {
     expect((await open(caseOf(post))).querySelector("h2")?.textContent).toBe("Post from a closed profile");
   });
 
-  it.each([[null, "until a moderator ends it"], [7, `until ${when("2027-01-02T12:02:00Z")}`]] as const)("says once how long the person is suspended when more than one suspension runs", async (days, until) => {
+  it.each([[null, null], [7, "2027-01-02T12:02:00Z"]] as const)("says once how long the person is suspended when more than one suspension runs: %s", async (days, end) => {
+    const until = end === null ? "until a moderator ends it" : `until ${when(end)}`;
     await run(server.safety, bo, report());
     for (const [length, rule] of [[1, "spam"], [days, "hate"], [1, "threat"]] as const) {
       server.time.now += 60_000;

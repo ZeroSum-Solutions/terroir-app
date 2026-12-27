@@ -1,5 +1,5 @@
 import { act, useEffect, useState } from "react";
-import { vi } from "vitest";
+import { onTestFinished, vi } from "vitest";
 
 import { FakeSafety } from "@/domains/pilot/safety/fake";
 import { SAFETY_REFUSALS, type SafetyAnswer, type SafetyCommand, type SafetyQuery, type SafetyRequest } from "@/domains/pilot/safety/port";
@@ -23,6 +23,9 @@ const answered = (answer: SafetyAnswer<unknown>, body: (value: unknown) => unkno
 export function pretendSafety(signedIn: string | null = bo) {
   let ids = 9000;
   const time = { now: Date.parse("2026-12-26T12:00:00Z") };
+  // The page tells "today" by its own clock, so that one stands at the same day, whenever the test runs.
+  vi.setSystemTime(time.now);
+  onTestFinished(() => { vi.useRealTimers(); });
   const safety = new FakeSafety(() => time.now, () => uuid(++ids));
   for (const [accountId, handle] of [[ana, "ana_test"], [bo, "bo_test"]]) safety.join({ accountId, memberId: member(accountId), handle, displayName: handle });
   safety.put({ ...post, writer: member(ana), text: "First words" });
