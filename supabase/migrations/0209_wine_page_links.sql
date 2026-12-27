@@ -16,8 +16,6 @@
 do $$begin
  if to_regprocedure('member_internal.wine_now(uuid,uuid)') is null then
   raise exception using errcode='55000',message='WINE_PAGE_LINKS_REQUIRES_0208';end if;
- -- Waits here for anyone at work, before it holds anything, and in the order that setting up a venue takes them.
- lock table public.actors,public.tenants,public.pilot_releases,public.wine_pages in share row exclusive mode;
 end $$;
 
 create table public.wine_page_links (
