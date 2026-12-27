@@ -12,7 +12,7 @@ vi.mock("next/headers", () => ({ cookies: async () => jar }));
 const ORIGIN = "http://127.0.0.1:3100";
 const SERVER_KEY = "synthetic-server-key";
 const rpc = (name: string) => `POST /rest/v1/rpc/${name}`;
-const [OPEN, ME, OWN, ANYONE, FIND] = ["read_member_records", "read_my_membership", "read_member_profile", "public_member_profile", "find_members"].map(rpc);
+const [LISTS, RECORDS, ME, OWN, ANYONE, FIND] = ["read_my_follows", "read_member_records", "read_my_membership", "read_member_profile", "public_member_profile", "find_members"].map(rpc);
 const [memberId, other, operationKey, tenantId] = ["c1", "c2", "e1", "d1"].map((end) => `00000000-0000-4000-8000-0000000000${end}`);
 const AT = "2030-01-01T00:00:00.000000Z";
 
@@ -52,9 +52,9 @@ beforeEach(async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   replies.set(ME, says(me));
   // The database is ready, which the route asks once.
-  replies.set(OPEN, raise("permission denied for function read_member_records"));
+  replies.set(LISTS, raise("permission denied for function read_my_follows"));
   await GET(new Request(`${ORIGIN}/api/pilot/people?view=me`));
-  replies.set(OPEN, says(records));
+  replies.set(RECORDS, says(records));
   calls.length = 0;
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -67,6 +67,10 @@ describe("what a member changes", () => {
     [{ kind: "save_profile", expectedVersion: 2, displayName: "Another Name", audience: "only_me" }, "save_member_profile",
       { p_expected_version: 2, p_display_name: "Another Name", p_audience: "only_me" }, { ...done, outcome: "saved", profile }],
     [{ kind: "set_consent", consent }, "set_member_consent", { p_agreed: false, p_consent_version: MEMBER_CONSENT.version }, { ...done, outcome: "saved", consent }],
+    [{ kind: "follow", memberId: other }, "follow_member", { p_member_id: other }, { ...done, memberId: other, relation: { iFollow: "requested", followsMe: "no" } }],
+    [{ kind: "unfollow", memberId: other }, "unfollow_member", { p_member_id: other }, { ...done, memberId: other, relation: { iFollow: "no", followsMe: "no" } }],
+    [{ kind: "answer_follow", memberId: other, accept: true }, "answer_follow", { p_member_id: other, p_accept: true }, { ...done, memberId: other, relation: { iFollow: "no", followsMe: "yes" } }],
+    [{ kind: "remove_follower", memberId: other }, "remove_follower", { p_member_id: other }, { ...done, memberId: other, relation: { iFollow: "no", followsMe: "no" } }],
   ])("goes to its own function, with their token and their key: $kind", async (command, name, args, answer) => {
     const token = await signIn();
     replies.set(rpc(name), says({ ...answer, kind: command.kind }));
@@ -89,6 +93,7 @@ describe("what a member changes", () => {
     for (const [command, name, sent] of [
       [{ kind: "confirm_age", age: no }, "confirm_member_age", { p_old_enough: false }], [{ kind: "set_consent", consent: yes }, "set_member_consent", { p_agreed: true }],
       [{ ...joins, age: no, consent: yes }, "join_terroir", { p_old_enough: false, p_agreed: true }], [{ ...joins, age, consent }, "join_terroir", { p_old_enough: true, p_agreed: false }],
+      [{ kind: "answer_follow", memberId: other, accept: false }, "answer_follow", { p_accept: false }],
     ] as const) {
       replies.set(rpc(name), raise("PEOPLE_AGE_NEEDED"));
       expect(await post(command)).toMatchObject({ status: 403, code: "PEOPLE_AGE_NEEDED" });
@@ -98,25 +103,21 @@ describe("what a member changes", () => {
 
   it("keeps the words of a refusal, also of one that another lane names", async () => {
     await signIn();
-    for (const [code, status] of [["PEOPLE_PROFILE_STALE", 409], ["PEOPLE_CONSENT_NEEDED", 403], ["PEOPLE_NOT_JOINED", 403], ["SAFETY_SUSPENDED", 403]] as const) {
+    for (const [code, status] of [["PEOPLE_PROFILE_STALE", 409], ["PEOPLE_CONSENT_NEEDED", 403], ["PEOPLE_NOT_JOINED", 403], ["SAFETY_SUSPENDED", 403], ["PEOPLE_REQUEST_GONE", 409]] as const) {
       replies.set(rpc("save_member_profile"), raise(code));
       expect(await post({ kind: "save_profile", expectedVersion: 2, displayName: "Another Name", audience: "members" })).toEqual({ status, code, message: expect.any(String) as string });
     }
   });
 
-  it("changes nothing yet with what has no tables, or takes more than one step", async () => {
+  it("deletes no account yet, which takes more than one step", async () => {
     await signIn();
-    for (const command of [
-      { kind: "follow", memberId: other }, { kind: "unfollow", memberId: other }, { kind: "answer_follow", memberId: other, accept: true },
-      { kind: "remove_follower", memberId: other }, { kind: "delete_account", currentPassword: "an invented password" },
-    ]) expect(await post(command), command.kind).toMatchObject({ status: 503, code: "not_ready" });
-    for (const view of ["followers", "following", "requests"]) expect(await get(`?view=${view}`), view).toMatchObject({ status: 503, code: "not_ready" });
+    expect(await post({ kind: "delete_account", currentPassword: "an invented password" })).toMatchObject({ status: 503, code: "not_ready" });
     expect(calls).toEqual([]);
   });
 });
 
 describe("what a member reads for themselves", () => {
-  it.each([["?view=records", OPEN, {}, records], ["?view=find&handle=some", FIND, { p_handle: "some" }, found]])("comes from their own function: %s", async (query, what, args, answer) => {
+  it.each([["?view=records", RECORDS, {}, records], ["?view=find&handle=some", FIND, { p_handle: "some" }, found]])("comes from their own function: %s", async (query, what, args, answer) => {
     expect(await get(query)).toMatchObject({ status: 401 });
     expect(calls).toEqual([]);
     const token = await signIn();
@@ -125,10 +126,21 @@ describe("what a member reads for themselves", () => {
     expect(calls.map((call) => [call.what, call.token, call.body])).toEqual([["GET user", token, null], [what, token, args]]);
   });
 
-  it.each([["?view=me", ME], ["?view=records", OPEN], ["?view=find&handle=some", FIND]])("asks them to sign in when the database no longer knows them: %s", async (query, what) => {
+  it.each([["?view=me", ME], ["?view=records", RECORDS], ["?view=find&handle=some", FIND]])("asks them to sign in when the database no longer knows them: %s", async (query, what) => {
     await signIn();
     replies.set(what, raise("SETUP_AUTH_REQUIRED", "28000"));
     expect(await get(query)).toEqual({ status: 401, code: "SETUP_AUTH_REQUIRED", message: PEOPLE_REFUSALS.SETUP_AUTH_REQUIRED.message });
+  });
+
+  it.each(["followers", "following", "requests"])("holds their own list, page by page: %s", async (view) => {
+    const token = await signIn();
+    const list = { version: 1, view, accountId: alice.id, people: [{ person: page(other).person, since: AT }], nextCursor: "next page" };
+    replies.set(LISTS, says(list));
+    expect(await get(`?view=${view}`)).toEqual({ status: 200, ...list });
+    expect(await get(`?view=${view}&cursor=next%20page`)).toEqual({ status: 200, ...list });
+    expect(calls.filter(({ what }) => what === LISTS).map((call) => [call.token, call.body])).toEqual([[token, { p_view: view, p_after: null }], [token, { p_view: view, p_after: "next page" }]]);
+    replies.set(LISTS, says({ ...list, view: view === "requests" ? "followers" : "requests" }));
+    expect(await get(`?view=${view}`)).toMatchObject({ status: 503 });
   });
 
   it("needs a current age answer to find people, and says nothing about saving", async () => {
@@ -191,10 +203,10 @@ describe("before the database can close a profile again", () => {
   it("shows and changes nothing", async () => {
     vi.resetModules();
     const fresh = await import("./route");
-    replies.set(OPEN, raise("Could not find the function public.read_member_records", "PGRST202", 404));
+    replies.set(LISTS, raise("Could not find the function public.read_my_follows", "PGRST202", 404));
     for (const query of ["?view=me", "?view=records", "?view=find&handle=some", `?view=person&id=${other}`]) {
       expect(await told(await fresh.GET(new Request(`${ORIGIN}/api/pilot/people${query}`, { headers: { cookie: saidYes() } }))), query).toMatchObject({ status: 503, code: "not_ready" });
     }
-    expect(new Set(asked())).toEqual(new Set([OPEN]));
+    expect(new Set(asked())).toEqual(new Set([LISTS]));
   });
 });

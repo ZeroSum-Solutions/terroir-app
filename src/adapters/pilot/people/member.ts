@@ -2,13 +2,9 @@ import { memberAnswerSchema, type MemberAnswer, type MemberCommand, type PeopleR
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { callPeople, type PeopleRpc } from "./people-rpc";
 
-const CONNECTED = ["join", "confirm_age", "save_profile", "set_consent"] as const;
-/**
- * The commands that work now. Follows wait for their tables. Deleting an account checks a password and takes more than one
- * step, so it is not one call like these.
- */
-export type Connected = Extract<MemberCommand, { kind: typeof CONNECTED[number] }>;
-export const isConnected = (command: MemberCommand): command is Connected => (CONNECTED as readonly string[]).includes(command.kind);
+/** The commands that work now. Deleting an account checks a password and takes more than one step, so it is not one call like these. */
+export type Connected = Exclude<MemberCommand, { kind: "delete_account" }>;
+export const isConnected = (command: MemberCommand): command is Connected => command.kind !== "delete_account";
 
 /** The command's database function, and what it takes beside the operation key. */
 function callFor(command: Connected): [name: string, args: Record<string, unknown>] {
@@ -23,6 +19,10 @@ function callFor(command: Connected): [name: string, args: Record<string, unknow
     case "confirm_age": return ["confirm_member_age", { p_old_enough: command.age.oldEnough, p_age_version: command.age.ruleVersion, p_country: command.age.country }];
     case "save_profile": return ["save_member_profile", { p_expected_version: command.expectedVersion, p_display_name: command.displayName, p_audience: command.audience }];
     case "set_consent": return ["set_member_consent", { p_agreed: command.consent.agreed, p_consent_version: command.consent.version }];
+    case "follow": return ["follow_member", { p_member_id: command.memberId }];
+    case "unfollow": return ["unfollow_member", { p_member_id: command.memberId }];
+    case "answer_follow": return ["answer_follow", { p_member_id: command.memberId, p_accept: command.accept }];
+    case "remove_follower": return ["remove_follower", { p_member_id: command.memberId }];
   }
 }
 

@@ -92,6 +92,8 @@ describe("Playwright safety contract", () => {
     const names: string[] = [], said: [start: number, end: number, left: string][] = [];
     const visit = (node: ts.Node): void => {
       const { parent } = node;
+      // A name that is put together can't be read here, so it is refused as it is written.
+      if (ts.isCallExpression(node) && /^(import|require)$/.test(node.expression.getText())) names.push(...node.arguments.slice(0, 1).filter((name) => !ts.isStringLiteralLike(name)).map((name) => name.getText()));
       if (ts.isRegularExpressionLiteral(node)) said.push([node.getStart(), node.end, '""']);
       else if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddleOrTemplateTail(node)) {
         const loads = ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent) || ts.isExternalModuleReference(parent)
@@ -125,7 +127,7 @@ describe("Playwright safety contract", () => {
     for (const file of specs) expect(outsideTheLane(readFileSync(path.join(repoRoot, file), "utf8")), file).toEqual([]);
   });
   test.each([
-    ['import { createClient } from "pg";'], ['import { readFileSync } from "node:fs";'], ['import { help } from "../src/test/fixtures/pilot-fresh";'], ['const net = require("node:net");'],
+    ['import { createClient } from "pg";'], ['import { readFileSync } from "node:fs";'], ['import { help } from "../src/test/fixtures/pilot-fresh";'], ['const net = require("node:net");'], ["await import(`./${helper}`);"], ["await import(helper);"], ['require("node:" + name);'],
     ["await page.request.get(rows);"], ["await page.goto(process.env.X);"], ["await fetch(rows);"], ['await page.goto("/pilot/*"); /* a */ await fetch(rows); /** b */'],
     ["const other = await page.context().browser()!.newPage();"], ['test("x", async ({ browser: b }) => { await b.newPage(); });'], ['test("x", async ({ page, playwright }) => { await playwright.chromium.launchPersistentContext(""); });'],
     ['test.use({ channel: "chrome" });'], ['test.use({ trace: "on" });'], ['test.use({ "trace": "on" });'], ["await page.context().tracing.start({ snapshots: true });"],

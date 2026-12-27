@@ -1,7 +1,7 @@
 // @vitest-environment node
 // A lane may land its fake itself (scripts/local/land-slice.mjs), so the app may use one only in a route, behind the
 // development switch. Otherwise a rule in a file named fake-rules.ts would reach people without the lead's review. This
-// reads the names of files under src; it does not follow a name that is put together while the app runs. Tests are free
+// reads the names of files under src. In a lane's folder it refuses a name whose last part is put together while the app runs. Tests are free
 // to use a fake.
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
@@ -14,6 +14,8 @@ const ROOT = path.resolve(import.meta.dirname, "../../..");
 const QUOTED = /["'`]((?:\.{1,2}|@)\/[^"'`\n]+)["'`]/g;
 /** What only tests run. */
 const TEST_ONLY = /^src\/test\/|\.test$|[/.-]test-helpers?$/;
+/** A name in a lane's folder that ends in a part put together while the app runs: it could be a fake. */
+const UNREADABLE = /^src\/domains\/pilot\/.*\$\{[^/]*$/;
 const FAKE = /^src\/domains\/pilot\/[^/]+\/fake(-[a-z0-9]+)*$/;
 
 const GUARD = "if (!pilotFakesOn()) return notReady();";
@@ -53,7 +55,7 @@ function misused(file: string, text: string): string[] {
   const checked = from.startsWith("src/app/api/pilot/") ? withoutGuardedLoads(file, text) : text;
   const names = [...checked.matchAll(QUOTED)].map(([, name]) =>
     bare(name.startsWith("@/") ? path.posix.join("src", name.slice(2)) : path.posix.join(path.posix.dirname(file), name)));
-  return names.filter((name) => FAKE.test(name) || TEST_ONLY.test(name));
+  return names.filter((name) => FAKE.test(name) || UNREADABLE.test(name) || TEST_ONLY.test(name));
 }
 
 const WHY = "Outside a route's development switch the app may not name a fake or a test file, not even in a comment: write `fake.ts` "
@@ -98,6 +100,8 @@ describe("the app uses a lane's fake only behind the development switch", () => 
     ["the port", "src/domains/pilot/inbox/port.ts", 'export * from "./fake-rules";'],
     ["a rule", "src/domains/pilot/inbox/rules.ts", 'export { canContact } from "./fake-rules.ts";'],
     ["a screen", "src/app/pilot/inbox/page.tsx", "const rules = await import(`@/domains/pilot/${lane}/fake`);"],
+    ["a screen, by a name put together", "src/app/pilot/inbox/page.tsx", "const rules = await import(`@/domains/pilot/inbox/fake-${part}`);"],
+    ["a rule, by a name put together", "src/domains/pilot/inbox/rules.ts", "const rules = await import(`./${part}`);"],
     ["a page, through a test", "src/app/pilot/inbox/page.tsx", 'import { canContact } from "@/domains/pilot/inbox/fake-rules.test";'],
     ["a page, by a roundabout path", "src/app/pilot/inbox/page.tsx", 'import { canContact } from "@/domains/pilot/people/../inbox/fake-rules";'],
     ["an adapter", "src/adapters/pilot/inbox/store.ts", 'import { notices } from "@/domains/pilot/inbox/fake-notices";'],

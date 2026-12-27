@@ -1,7 +1,6 @@
 import {
-  foundPeopleSchema, memberRecordsSchema, myMembershipSchema, PEOPLE_REFUSALS, peopleQuerySchema, personPageSchema, type PeopleQuery,
+  followListSchema, foundPeopleSchema, memberRecordsSchema, myMembershipSchema, PEOPLE_REFUSALS, peopleQuerySchema, personPageSchema, type PeopleQuery,
 } from "@/domains/pilot/people/port";
-import { notReady } from "@/lib/pilot/not-ready";
 import { openAccountReader, readOwnFirst, type AccountReader } from "@/lib/pilot/public-read";
 import { NO_STORE } from "@/lib/pilot/scope-context";
 import { closed, refuse } from "./people-answers";
@@ -10,11 +9,14 @@ const NOT_SHOWN = "We can't show this right now. Try again in a moment.";
 type Read = { value: unknown } | Response;
 
 /** What a signed-in person reads for themselves. Each function refuses by itself whoever has not joined or confirmed their age. */
-function readOwn({ read }: AccountReader, query: Extract<PeopleQuery, { view: "me" | "records" | "find" }>): Promise<Read> {
+function readOwn({ read }: AccountReader, query: Exclude<PeopleQuery, { view: "person" }>): Promise<Read> {
   switch (query.view) {
     case "me": return read("read_my_membership", {}, myMembershipSchema, PEOPLE_REFUSALS);
     case "records": return read("read_member_records", {}, memberRecordsSchema, PEOPLE_REFUSALS);
     case "find": return read("find_members", { p_handle: query.handle }, foundPeopleSchema, PEOPLE_REFUSALS);
+    // An answer about another of the three lists is no answer.
+    case "followers": case "following": case "requests":
+      return read("read_my_follows", { p_view: query.view, p_after: query.cursor ?? null }, followListSchema.refine(({ view }) => view === query.view), PEOPLE_REFUSALS);
   }
 }
 
@@ -24,8 +26,6 @@ const readPerson = (request: Request, id: string): Promise<Read> => readOwnFirst
   (reader) => reader.readPublic("public_member_profile", { p_member_id: id }, personPageSchema, PEOPLE_REFUSALS));
 
 async function read(request: Request, query: PeopleQuery): Promise<Read> {
-  // Follows wait for their tables.
-  if (query.view === "followers" || query.view === "following" || query.view === "requests") return notReady();
   const early = await closed(NOT_SHOWN);
   if (early) return early;
   if (query.view === "person") return readPerson(request, query.id);

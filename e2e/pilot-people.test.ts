@@ -36,13 +36,36 @@ async function signUp(page: Page, person: Newcomer): Promise<void> {
   await expect(page.getByRole("heading", { name: "Now sign in" })).toBeVisible();
 }
 
-/** Signs in from the join page, which then welcomes a member by name. */
-async function signIn(page: Page, person: Newcomer): Promise<void> {
+const LOGIN = "/api/pilot/session";
+/** What the login page got for its sign-in. */
+async function tryLogin(page: Page, person: Newcomer): Promise<{ status: number; wait: number }> {
   await page.goto("/login?next=/pilot/people/join");
   await page.getByLabel("Work email").fill(person.email);
   await typePassword(page, "Password", person);
+  const answer = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === LOGIN);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.waitForURL("**/pilot/people/join");
+  const response = await answer;
+  return { status: response.status(), wait: Math.min(Number(response.headers()["retry-after"] ?? "60") || 60, 60) + 1 };
+}
+
+/**
+ * Signs in on the login page and goes on to the join page, which welcomes a member by name. The other specs sign in from the
+ * same address and the limit is five a minute, so this waits it out once, as ./sign-in.ts does. The server finishes a new
+ * account after it has answered, so the welcome may take a reload.
+ */
+async function signIn(page: Page, person: Newcomer): Promise<void> {
+  let login = await tryLogin(page, person);
+  if (login.status === 429) {
+    test.info().setTimeout(test.info().timeout + login.wait * 1000);
+    await page.waitForTimeout(login.wait * 1000);
+    login = await tryLogin(page, person);
+  }
+  expect(login.status).toBe(200);
+  await page.waitForURL(({ pathname }) => pathname === "/pilot/people/join");
+  await expect(async () => {
+    await page.reload();
+    await expect(page.getByRole("heading", { name: `Welcome, ${person.name}` })).toBeVisible({ timeout: 5_000 });
+  }).toPass({ timeout: 30_000 });
   await expect(page.getByRole("heading", { name: `Welcome, ${person.name}` })).toBeVisible();
   await expect(page.getByText(`@${person.handle}`, { exact: true })).toBeVisible();
 }
@@ -50,7 +73,7 @@ async function signIn(page: Page, person: Newcomer): Promise<void> {
 async function signOut(page: Page): Promise<void> {
   await page.goto("/pilot/account");
   await page.getByRole("button", { name: "Sign out on this device" }).click();
-  await page.waitForURL("**/login**");
+  await page.waitForURL(({ pathname }) => pathname === "/login");
   await page.goto("/pilot/people/me");
   await expect(page.getByText("Sign in to see your profile.")).toBeVisible();
 }
@@ -83,6 +106,9 @@ test("someone joins, signs out and comes back as the same member, and the next p
   await page.getByRole("radio", { name: /^Only me/ }).check();
   await page.getByRole("button", { name: "Save my profile" }).click();
   await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+  const saving = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download my data" }).click();
+  expect((await saving).suggestedFilename()).toMatch(/^terroir-my-data-.*\.json$/);
   const before = await whoAmI(page);
   expect(before).toMatchObject({ marked: true, ageConfirmed: true, consent: "given", profile: { handle: ada.handle, displayName: renamed.name, audience: "only_me" } });
   await signOut(page);
@@ -118,4 +144,11 @@ test("someone joins, signs out and comes back as the same member, and the next p
   await expect(page.getByRole("heading", { level: 1, name: bea.name })).toBeVisible();
   await expect(page.getByText("Only their followers see more here.")).toBeVisible();
   await expect(page.getByText(bea.email)).toHaveCount(0);
+  // Bea has to say yes first, so asking to follow her shows nothing more.
+  const follow = await page.request.post("/api/pilot/people", { headers, data: {
+    version: 1, kind: "follow", accountId: before.accountId, operationKey: crypto.randomUUID(), memberId: new URL(page.url()).searchParams.get("id"),
+  } });
+  expect([follow.status(), await follow.json()]).toEqual([200, expect.objectContaining({ relation: { iFollow: "requested", followsMe: "no" } })]);
+  await page.reload();
+  await expect(page.getByText("You asked to follow them.")).toBeVisible();
 });
