@@ -9,7 +9,7 @@ import { openAgeRoute } from "./open-age-http";
 
 const mock = vi.hoisted(() => ({ create: vi.fn(), summary: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: mock.create }));
-vi.mock("@/adapters/pilot/stock-query", () => ({ readStockSummary: mock.summary }));
+vi.mock("@/adapters/pilot/stock-query/stock-summary", () => ({ readStockSummary: mock.summary }));
 
 const request = () => new Request(`http://localhost/api/pilot/stock/open-age?businessId=${SCOPE.tenantId}&venueId=${SCOPE.venueId}`);
 const stock = { bottles: [located(101, "open", 300), located(102, "open", 300), located(103, "open", 300), located(104, "closed", 0)], lots: [] };

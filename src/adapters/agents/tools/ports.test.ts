@@ -47,7 +47,7 @@ function stubClient(results: Record<string, Answer | Answer[]>) {
   // No stock summary function (before migration 0174): the stock port keeps the full read these tests pin.
   const client = { rpc: async () => ({ data: null, error: SUMMARY_MISSING }), from(table: string) {
     const query: Record<string, unknown> = {};
-    for (const method of ["select", "eq", "in", "not", "order", "limit"]) {
+    for (const method of ["select", "eq", "in", "is", "or", "not", "order", "limit"]) {
       query[method] = (...args: unknown[]) => { calls.push([table, method, ...args]); return query; };
     }
     query.then = (resolve: (value: unknown) => unknown) => Promise.resolve(answer(table)).then(resolve);
@@ -83,7 +83,7 @@ describe("agent tool ports over the pilot reads", () => {
     const context = { version: 1 as const, actor: { userId: id(10), memberId: id(11), role: "staff", capabilities: ["can_receive", "can_view_catalog"], grantRevision: "g" },
       place: { businessId: id(1), venueId: id(2), timezone: "UTC" }, screen: { route: "/pilot/stock" }, conversation: { id: "c", turn: 1 },
       limits: { maxToolCalls: 4, maxRows: 10, canSeeCost: false }, policyRevision: "p" };
-    const result = await createAgentReadToolRegistry(stubClient({ physical_bottles: { data: [], error: null } }).client, now)
+    const result = await createAgentReadToolRegistry(stubClient({ physical_bottles: { data: [], error: null }, scope_grants: { data: [{ id: id(21) }], error: null } }).client, now)
       .run(context, "stock_on_hand", {});
     expect(result.data).toMatchObject({ totalsAtActivePlaces: { sealedPackages: 4, openBottles: 0 } });
     expect(result.data).not.toHaveProperty("uncountedBottles");
