@@ -19,24 +19,21 @@ export const afterThe = (said: string) => said.replace(/^(?:the|our) /, "");
 export class NameBook {
   private readonly wines = new Set<string>();
   private readonly makers = new Set<string>();
-  /** Names with their maker, which can only mean that wine. */
-  private readonly whole = new Set<string>();
-  /** What wine names start with, two words or more: "Bin 28" of "Bin 28 Shiraz". */
-  private readonly starts = new Set<string>();
+  /** Every two words or more that follow each other in a wine's name: "Bin 28" of "Test Bin 28 Shiraz". A place called that may mean the wine. */
+  private readonly inWines = new Set<string>();
   private readonly places: ReadonlySet<string>;
 
   constructor(names: VenueNames) {
     for (const wine of names.wines) {
       const maker = fold(wine.producer), name = fold(wine.name);
+      const words = `${maker} ${name}`.trim().split(" ");
+      words.forEach((_, from) => {
+        for (let end = from + 2; end <= Math.min(words.length, from + MAX_NAME_WORDS); end += 1) this.inWines.add(words.slice(from, end).join(" "));
+      });
+      for (const said of [maker, name]) this.inWines.add(afterThe(said));
       if (!short(maker) || !short(name)) continue;
       this.makers.add(maker);
-      if (maker !== "" && name !== "" && !asksAboutHealthOrDiet(maker)) this.whole.add(`${maker} ${name}`);
       for (const said of [maker, name, `${maker} ${name}`]) this.wines.add(said);
-      for (const said of [maker, name].map(afterThe)) {
-        const words = said.split(" ");
-        for (let end = 2; end <= words.length; end += 1) this.starts.add(words.slice(0, end).join(" "));
-        this.starts.add(said);
-      }
     }
     this.places = new Set(names.places.map(fold).filter(short));
   }
@@ -44,7 +41,7 @@ export class NameBook {
   isWine = (said: string) => said !== "" && this.wines.has(said);
   isMaker = (said: string) => said !== "" && this.makers.has(said);
   isPlace = (said: string) => said !== "" && this.places.has(said);
-  isRoom = (said: string) => this.isPlace(said) && SAYS_PLACE.test(said) && !this.starts.has(afterThe(said));
-  /** A name that can't be taken for a kind of wine: "do we have vegan red" may not be about Vegan Red, but "Bravo Vegan Red" is. */
-  isPlainWine = (said: string) => this.whole.has(said) || this.isWine(said) && !GOES_ON.test(said) && !asksAboutHealthOrDiet(said);
+  isRoom = (said: string) => this.isPlace(said) && SAYS_PLACE.test(said) && !this.inWines.has(afterThe(said));
+  /** A name that can't be taken for a kind of wine: "do we have vegan red" may not be about Vegan Red. */
+  isPlainWine = (said: string) => this.isWine(said) && !GOES_ON.test(said) && !asksAboutHealthOrDiet(said);
 }

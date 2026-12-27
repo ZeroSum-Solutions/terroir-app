@@ -36,7 +36,7 @@ const DELIVERIES = [
   `what ${CAME} {from}? {when}?`, `how_many {qty} {wine} ${CAME} {from}? {when}?`, `how_many bottles|cases ${CAME} {from}? {when}?`,
   `any deliveries|delivery {from}? {when}?`, `${SHOW} the|our? ${LAST} delivery|deliveries {from}?`, `what_was|what_is|what_s|whats in the ${LAST} delivery`, `when is|was|s the ${LAST} delivery`,
   `when did|has|have {wine} last? arrive|arrived|come_in`, `has|have|did {wine} arrived|arrive|come_in|been_delivered|been_received yet? {when}?`, `when did_we last? receive|open {wine}`,
-  `what deliveries are due|expected {when}?`, `what_is|what_s|whats arriving today|tomorrow|this_week`, `is|are there? any? deliveries|delivery due|expected today|tomorrow|this_week`,
+  `what deliveries are due|expected {when}?`, `what_is|what_s|whats arriving today|tomorrow|this_week`, `are|are_there any? deliveries due|expected today|tomorrow|this_week`, `is|is_there a delivery due|expected today|tomorrow|this_week`,
   `can_we receive {plain}`, `what|which wines can_we receive`, `who received|counted {wine}`,
 ];
 const COUNTS = [
