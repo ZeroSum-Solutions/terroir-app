@@ -6800,6 +6800,7 @@ export type Database = {
           isSetofReturn: true
         }
       }
+      claim_media_removals: { Args: { p_limit: number }; Returns: string[] }
       cleanup_scan_idempotency: { Args: never; Returns: undefined }
       close_membership: { Args: { p_operation_key: string }; Returns: Json }
       close_open_bottle: {
@@ -6830,6 +6831,10 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      confirm_media_removed: {
+        Args: { p_media_ids: string[] }
+        Returns: string[]
       }
       confirm_member_age: {
         Args: {
@@ -7458,10 +7463,12 @@ export type Database = {
         Returns: Json
       }
       public_member_profile: { Args: { p_member_id: string }; Returns: Json }
+      public_read_media: { Args: { p_media_id: string }; Returns: boolean }
       read_held_members: {
         Args: { p_after: string; p_view: string }
         Returns: Json
       }
+      read_media: { Args: { p_media_id: string }; Returns: boolean }
       read_member_contact: { Args: { p_member_id: string }; Returns: Json }
       read_member_profile: { Args: { p_member_id: string }; Returns: Json }
       read_member_records: { Args: never; Returns: Json }
@@ -7469,6 +7476,7 @@ export type Database = {
         Args: { p_after: string; p_view: string }
         Returns: Json
       }
+      read_my_media: { Args: { p_after: string }; Returns: Json }
       read_my_membership: { Args: never; Returns: Json }
       reclaim_stuck_invoice_extract_jobs: {
         Args: { p_stuck_after_seconds: number }
