@@ -2,9 +2,10 @@ import { parseLookup, type LookupRequest } from "./lookups/parse-lookup";
 import { COUNT_VERB, parseGuidedIntent, type GuidedIntent } from "./parse-intent";
 import { parseReceivingIntent, type ReceivingIntentDraft } from "./receiving/receiving-handler";
 import { isVarianceQuestion } from "./variance";
+import { parseRedirect, type RedirectRequest } from "./redirect";
 import { parseWineQuestion, speaksFirst } from "./wine-finder/parse-wine-question";
 
-export type GuidedRequest = { kind: "variance" } | { kind: "receive_unnamed" } | ReceivingIntentDraft | LookupRequest | GuidedIntent;
+export type GuidedRequest = { kind: "variance" } | { kind: "receive_unnamed" } | ReceivingIntentDraft | LookupRequest | RedirectRequest | GuidedIntent;
 
 const LEAD = "^\\s*(?:(?:and|so|ok|okay|but|also|hey|please|actually|no|sorry)[\\s,]+)*";
 /** A count said outright is a count, whatever the wine is called: "I counted 4 bottles of History". */
@@ -29,5 +30,6 @@ export function parseRequest(text: string): GuidedRequest {
   if (HOW_MANY_LEFT.test(text) || IN_STOCK.test(text)) return parseGuidedIntent(text.replace(FROM_DELIVERY, ""));
   const receipt = parseReceivingIntent(text);
   if (RECEIVED_NUMBER.test(text) || (receipt && NO_WINE.test(receipt.wineQuery))) return { kind: "receive_unnamed" };
-  return receipt ?? parseLookup(text) ?? parseGuidedIntent(text);
+  const asked = receipt ?? parseLookup(text) ?? parseGuidedIntent(text);
+  return asked.kind === "help" ? parseRedirect(text) ?? asked : asked;
 }
