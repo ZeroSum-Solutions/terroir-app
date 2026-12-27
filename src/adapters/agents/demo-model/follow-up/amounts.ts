@@ -16,7 +16,7 @@ const LEAD = "(?:(?:yes|yeah|yep|no|ok|okay|actually|sorry|but|and|oh|only|just|
 const SAID = "(?:it\\s+was|it\\s+is|it['’]?s|that\\s+was|there\\s+(?:were|are)|make\\s+it|(?:change|set)\\s+it\\s+to|(?:it\\s+)?should\\s+be|we\\s+got|(?:i\\s+|we\\s+)?(?:counted|received))\\s+(?:(?:just|only)\\s+)?";
 
 const CLEAR = new RegExp(`^\\s*${LEAD}(${SAID})?${NUMBER}\\s*${UNIT}\\s*(?:(?:of\\b|,)|(?=(?:in|at|from)\\b)|(?=[\\s.!]*$))(.*)$`, "i");
-const BARE = new RegExp(`^\\s*${LEAD}(?:${SAID})?${NUMBER}\\s*(?:${UNIT})?\\s*(?:in\\s+all|in\\s+total)?[\\s.!]*$`, "i");
+const BARE = new RegExp(`^\\s*${LEAD}(?:${SAID})?${NUMBER}\\s*(?:${UNIT})?\\s*(?:in\\s+all|in\\s+total|instead)?[\\s.!]*$`, "i");
 const AGAIN = new RegExp("^\\s*(?:(?:no|sorry|actually|ok|okay|and|but|so)[\\s,]+)*(?:(?:i|we)(?:['’]ve)?\\s+)?(?:(?:have|just|only|also)\\s+)*"
   + `(${COUNT_VERB}|received?|got)\\s+(?:(?:just|only)\\s+)*(\\d+(?:\\.\\d+)?)\\s*(?:${UNIT})?\\s*(of\\b)?(.*)$`, "i");
 
@@ -39,7 +39,7 @@ export function withoutThanks(text: string): string {
 
 const NUMBER_WORDS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
 const SPELLED = new RegExp(`\\b(?:(the|that|this|which|other|same)\\s+)?(${NUMBER_WORDS.join("|")})(?=\\s+(?:sealed\\s+)?${UNIT_WORD})`, "gi");
-const SPELLED_ALONE = new RegExp(`^(\\s*${LEAD}(?:${SAID})?)(${NUMBER_WORDS.join("|")})(?=\\s*(?:in\\s+all|in\\s+total)?[\\s.!]*$)`, "i");
+const SPELLED_ALONE = new RegExp(`^(\\s*${LEAD}(?:${SAID})?)(${NUMBER_WORDS.join("|")})(?=\\s*(?:in\\s+all|in\\s+total|instead)?[\\s.!]*$)`, "i");
 const digits = (word: string) => String(NUMBER_WORDS.indexOf(word.toLowerCase()) + 1);
 
 /** "One bottle" is 1 bottle; "the one bottle" and "the 2019 one" pick. A number word on its own is an amount only where one was asked for. */

@@ -19,11 +19,13 @@ import { questionIn, type OpenQuestion } from "./questions";
  */
 export type ResolvedRequest =
   | StandsAlone
-  | CountJoined | ReceiveJoined
+  | CountJoined | ReceiveJoined | SayAgain
   | { kind: "cancelled"; about: OpenQuestion["about"] };
 
 /** A request that needs nothing said before it. */
 export type StandsAlone = Exclude<GuidedRequest, { kind: "count" } | { kind: "receive" }>;
+/** What was prepared can't be changed by a new amount alone. */
+type SayAgain = { kind: "say_again"; about: OpenQuestion["about"] };
 
 /** `instead`: what these words ask on their own, for when they turn out to name no wine here. `before`: the request as it was before this answer, for when the answer turns out not to fit. */
 type CountJoined = { kind: "count"; intent: CountIntentDraft; followUp?: FollowUp; before?: CountIntentDraft; instead?: StandsAlone };
@@ -250,19 +252,25 @@ const PREPARED = /^Here’s a (?:count|delivery) /;
 /** "Make it 3", "actually 3": a new amount for the request that was just prepared. A bare number is not enough. */
 const AMENDS = /\b(?:make|change|set|actually|should|instead|mean|meant|no)\b/i;
 
-/** The request that was just prepared, said again with a new amount. Null when the message is not that. */
-function amended(done: Joinable, text: string): Joinable | null {
+/**
+ * A count that was just prepared, said again with a new amount. Null when the message is not that. A second count of a wine
+ * takes the place of the first in stock. A second delivery is added to it, so a delivery has to be rejected and said again.
+ */
+function amended(done: Joinable, text: string): CountJoined | SayAgain | null {
   // Another verb is another job: "actually I received 3" after a count is a delivery.
   if ((done.kind === "count" ? RECEIVED : COUNTED).test(text)) return null;
   const said = AMENDS.test(text) ? bareAmount(spellNumbers(withoutThanks(text), true)) : null;
   // A year is no amount unless it has a unit; a lot or bottle code ("000302") never is.
   if (!said || (said.unit === null && isYear(said.value)) || /^-?0\d/.test(said.value) || !Number.isInteger(Number(said.value))) return null;
+  if (done.kind === "receive") return { kind: "say_again", about: "receive" };
   const { intent } = done;
   // A bare number over 99 is a code or a size ("750") unless it was said as "make it ...".
   if (said.unit === null && intent.unit !== "ml" && Number(said.value) > 99 && !/\bit\b/i.test(text)) return null;
   const unit = intent.unit === "ml" ? "ml" : "bottle";
-  if ((said.unit !== null && said.unit !== unit) || (done.kind === "receive" && done.intent.unit !== "bottle")) return null;
-  return { ...done, before: undefined, intent: withQuantity(intent, said) } as Joinable;
+  if (said.unit !== null && said.unit !== unit) return null;
+  // "This" was the wine on the page then, and the page may show another one now.
+  if (intent.isThisRef && intent.wineTokens.length === 0) return { kind: "say_again", about: "count" };
+  return { ...done, before: undefined, intent: withQuantity(intent, said) };
 }
 
 /** Replays the conversation's own words up to the latest message. Null when nobody has said anything. */

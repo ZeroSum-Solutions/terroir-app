@@ -10,7 +10,10 @@ describe("jobs that live only on a screen", () => {
   it.each([
     ["Open a bottle of Nebbiolo", "service"], ["Pour 2 glasses of Nebbiolo", "service"], ["Can you write off the Barolo?", "service"],
     ["Please close this bottle", "service"], ["Undo the last pour", "service"], ["Order more Nebbiolo", "order"], ["Move this bottle to the bar", "move"],
-    ["Give Sam access to the team", "team"], ["Rename the cellar room", "venue"], ["Reset my password", "account"],
+    ["Give Sam access to the team", "team"], ["Rename the cellar room", "place"], ["Reset my password", "account"],
+    ["Undo the last delivery", "receipt"], ["Undo that receipt", "receipt"], ["Change the time zone", "venue"], ["Set our currency to euro", "venue"],
+    ["Add a new venue", "setup"], ["Rename the venue", "setup"], ["Remove a member", "team"], ["Give Sam a role", "team"],
+    ["Can you open Barolo?", "service"], ["open nebbiolo", "service"], ["Could you please open Barolo?", "service"],
   ])("sends %j to a screen", (message, job) => {
     expect(parseRequest(message)).toEqual({ kind: "redirect", job });
   });
@@ -24,6 +27,17 @@ describe("jobs that live only on a screen", () => {
     expect(reads).toEqual([]);
     expect(chat.counts).toEqual([]);
     expect(chat.receives).toEqual([]);
+  });
+
+  it("says what each screen really does", async () => {
+    const said = async (message: string) => (await guidedConversation(wines("Nebbiolo")).say(message)).text;
+    expect(await said("Order more Nebbiolo")).toContain("Terroir doesn’t place orders, here or on any screen.");
+    const place = await said("Rename the bar");
+    expect(place).toContain("can’t be renamed or deleted yet");
+    expect(place).toContain("Service screen");
+    expect(place).not.toContain("Venue settings");
+    expect(await said("Undo the last delivery")).toContain("Today screen");
+    expect(await said("Can you open Barolo?")).toContain("Service screen");
   });
 
   it("leaves questions about the same words alone", () => {
@@ -48,6 +62,18 @@ describe("a wine whose name starts with a word Ask also uses", () => {
     expect(text).toContain("No bottles are open here");
   });
 
+  it("still asks for the open ones when the name has “Open” in it", async () => {
+    const { text } = await guidedConversation(wines("Open Road")).say("Which bottles of Open Road are open?");
+    expect(text).not.toContain("4 sealed");
+    expect(text).toContain("Nothing open");
+  });
+
+  it.each(["Any Open Barolo left?", "Show Open Barolo", "Open Barolo left?"])("reads %j as the state when no wine here is called Open", async (message) => {
+    const { text } = await guidedConversation(wines("Barolo", "Nebbiolo")).say(message);
+    expect(text).not.toContain("4 sealed");
+    expect(text).toContain("Nothing open");
+  });
+
   it("finds a wine called Box Room by its name, but does not take \"What is in…\" for a stock question about it", async () => {
     expect((await guidedConversation(wines("Box Room")).say("Is Box Room in stock?")).text).toContain("Box Room");
     // It asks what the wine contains, or about a place the records don't have. A count answers neither.
@@ -66,10 +92,23 @@ describe("a new amount for what was just prepared", () => {
     }
   });
 
-  it("does the same for a delivery", async () => {
+  it("never leaves two deliveries that would both be added to stock", async () => {
     const catalog = [catalogEntry(1, identity(1, { producerName: "Alpha", wineName: "Nebbiolo", vintageYear: 2020 }))];
-    const { receives } = await converse(["Receive 6 bottles of Nebbiolo", "make it 3"], { catalog });
-    expect(receives.map(([, count]) => count)).toEqual(["6", "3"]);
+    for (const second of ["make it 3", "make it 3 bottles", "make it 3 cans"]) {
+      const { receives, last } = await converse(["Receive 6 bottles of Nebbiolo", second], { catalog });
+      expect(receives.map(([, count]) => count)).toEqual(["6"]);
+      expect(last).toContain("Reject it");
+    }
+  });
+
+  it("does not carry “this” to the wine that is on the page now", async () => {
+    const data = wines("Nebbiolo", "Barolo"), chat = guidedConversation(data);
+    const on = (index: number) => ({ entity: { kind: "package" as const, id: data.stock.lots[index].identity.packageId } });
+    await chat.say("I counted 4 of this", on(0));
+    expect(chat.counts).toHaveLength(1);
+    const { text } = await chat.say("make it 3", on(1));
+    expect(chat.counts).toHaveLength(1);
+    expect(text).toContain("with the wine’s name");
   });
 
   it("takes a bare number or a year for nothing, and after no request does nothing", async () => {
@@ -85,6 +124,7 @@ describe("words that look like a screen job but are not", () => {
   it.each([
     "Add 6 bottles of Nebbiolo to the bar", "Add 2 bottles of Barolo to the cellar", "Change Nebbiolo in Rack 1 to 3",
     "Delete 2 bottles from the bar", "Add Box Room to the wine list", "Order of Malta", "Is Open Road in stock?",
+    "Give me a crisp white for the staff dinner", "Add a crisp white for the staff dinner", "Open Bottles.", "open bottles", "Open orders",
   ])("does not send %j to the wrong screen", (message) => {
     expect(parseRequest(message).kind).not.toBe("redirect");
   });
@@ -93,8 +133,8 @@ describe("words that look like a screen job but are not", () => {
     expect(parseRequest("Move 2 bottles to the counter")).toEqual({ kind: "redirect", job: "move" });
   });
 
-  it("still sends the place jobs to Venue settings", () => {
-    for (const message of ["Rename the bar", "Add a new room", "Delete the old cellar", "Create a rack"]) expect(parseRequest(message)).toEqual({ kind: "redirect", job: "venue" });
+  it("sends the place jobs to where places are kept", () => {
+    for (const message of ["Rename the bar", "Add a new room", "Delete the old cellar", "Create a rack"]) expect(parseRequest(message)).toEqual({ kind: "redirect", job: "place" });
   });
 
   it("sends Open and a wine to the Service screen, but not a question about a wine", () => {
@@ -105,7 +145,7 @@ describe("words that look like a screen job but are not", () => {
   });
 
   it("does not answer a place that does not exist with another wine's stock", async () => {
-    const { text } = await guidedConversation(wines("Barolo")).say("What is in the bar?");
+    const { text } = await guidedConversation(wines("Barolo")).say("How many bottles of Alpha are in the bar?");
     expect(text).not.toContain("Barolo");
   });
 });
@@ -123,7 +163,7 @@ describe("a new amount said another way, or the wrong way", () => {
   });
 
   it("takes a code or a size for no amount", async () => {
-    for (const code of ["no, 000302", "no, 750", "no, 1500"]) expect(await sets(["I counted 4 bottles of Nebbiolo", code])).toEqual([4]);
+    for (const code of ["no, 000302", "no, 000042", "no, 750", "no, 1500"]) expect(await sets(["I counted 4 bottles of Nebbiolo", code])).toEqual([4]);
   });
 
   it("follows one change with another", async () => {
@@ -131,6 +171,6 @@ describe("a new amount said another way, or the wrong way", () => {
   });
 
   it("understands the other ways to say it", async () => {
-    for (const second of ["change it to 3", "it should be 3", "make it three"]) expect(await sets(["I counted 4 bottles of Nebbiolo", second])).toEqual([4, 3]);
+    for (const second of ["change it to 3", "it should be 3", "make it three", "3 instead"]) expect(await sets(["I counted 4 bottles of Nebbiolo", second])).toEqual([4, 3]);
   });
 });

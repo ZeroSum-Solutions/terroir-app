@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { AgentEntity } from "@/domains/agents/context";
 import type { ModelMessage } from "@/domains/agents/model";
 import type { StockGroup, StockOnHandOutput } from "@/domains/agents/tools/stock-on-hand";
-import { normalizeText } from "./parse-intent";
+import { normalizeText, type StockIntent } from "./parse-intent";
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const BOTTLE_REF = new RegExp(`^bottle:(${UUID})$`, "i");
@@ -122,6 +122,12 @@ export function fieldMatchesTokens(field: string, tokens: readonly string[]): bo
   return tokens.every((token) => (token.length <= 2 || /^\d+$/.test(token)
     ? words.includes(token)
     : words.some((word) => word.includes(token))));
+}
+
+/** "Any Open Barolo left?": with no wine here that has "open" in its name, it was the state that was meant. */
+export function openAsSaid(intent: StockIntent, groups: readonly StockGroup[]): StockIntent {
+  if (!intent.wineTokens.includes("open") || groups.some((group) => fieldHasWords(group.wine, ["open"]))) return intent;
+  return { ...intent, wineTokens: intent.wineTokens.filter((token) => token !== "open"), openOnly: true };
 }
 
 /** Whole words only: "bar" is not "Barolo". */

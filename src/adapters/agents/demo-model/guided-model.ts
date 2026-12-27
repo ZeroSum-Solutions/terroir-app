@@ -13,7 +13,7 @@ import type { StockIntent } from "./parse-intent";
 import { redirectText } from "./redirect";
 import { handleReceivingStep } from "./receiving";
 import { CATALOG_TOOL_NAME, missingReceiveCapabilities } from "./receiving/receiving-handler";
-import { readCurrentTurnStock } from "./stock-reader";
+import { openAsSaid, readCurrentTurnStock } from "./stock-reader";
 import { handleVarianceStep } from "./variance";
 import { alsoAWineQuestion, asksWhatIsInIt, handleFindWinesStep, NO_HEALTH_ANSWER, notAnAnswer } from "./wine-finder";
 
@@ -68,8 +68,9 @@ function stockCall(context: AgentContext, scopedToEntity: boolean): ModelStep {
 
 const hasStockTool = (input: ModelInput) => input.tools.some((tool) => tool.name === STOCK_TOOL_NAME);
 
-function handleStockStep(input: ModelInput, intent: StockIntent): ModelStep {
+function handleStockStep(input: ModelInput, said: StockIntent): ModelStep {
   const stock = readCurrentTurnStock(input.messages);
+  const intent = stock.status === "ok" ? openAsSaid(said, stock.output.groups) : said;
   // "Nothing matches milk in Hill Red" would read as "there is no milk in it".
   if (stock.status !== "none" && asksWhatIsInIt(intent.rawQuery) && isNotInStock(stock, intent, input.context.screen.entity)) return { kind: "say", text: NO_HEALTH_ANSWER };
   // Stock knows names and places. "Which reds are low" has neither, so the finder says what it can't check.
@@ -105,6 +106,12 @@ function handleCountStep(input: ModelInput, request: CountRequest): ModelStep {
   return stockCall(input.context, !named && request.intent.wineTokens.length === 0 && request.intent.placeTokens.length === 0);
 }
 
+/** A new amount that can't safely take the place of what is waiting. Two deliveries would both be added to stock. */
+const SAY_AGAIN = {
+  receive: "The delivery above still has the first amount. Reject it, then say the whole delivery again, such as “Receive 6 bottles of Nebbiolo”. No second delivery was prepared.",
+  count: "Say the count again with the wine’s name, such as “I counted 4 bottles of Nebbiolo”. No second count was prepared.",
+} as const;
+
 /** A request that needs nothing said before it. */
 function answerAlone(input: ModelInput, request: StandsAlone): ModelStep {
   switch (request.kind) {
@@ -135,6 +142,7 @@ export function createGuidedDemoModel(): ModelPort {
       if (!request) return { kind: "say", text: helpText(input) };
       switch (request.kind) {
         case "cancelled": return { kind: "say", text: request.about === "count" ? "OK, no count was prepared." : "OK, no delivery was prepared." };
+        case "say_again": return { kind: "say", text: SAY_AGAIN[request.about] };
         case "receive": return handleReceivingStep(input, request.intent, {
           followUp: request.followUp, repeated: request.repeated,
           ...(request.tentative || request.followUp?.answer?.tentative ? { stray: strayStep(input, request.instead) } : {}),

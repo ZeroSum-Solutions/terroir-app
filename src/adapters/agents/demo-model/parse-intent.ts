@@ -66,13 +66,15 @@ const STOCK_SIGNAL = /\b(?:what(?:['’]?s|\s+is)\s+in\s+(?!stock\b|here\b)|stoc
 const OPEN_ONLY = /\bopen\b/i;
 /** "Open Road Syrah": a capitalised word after "Open" is a name, and "open" is a word in it. "Open bottles" and "open wines" are the state. */
 const OPEN_WORD = /\bOpen\s+([A-Z]\w*)/g;
-const OPEN_STATE_WORDS = new Set(["bottle", "bottles", "wine", "wines", "one", "ones", "stock", "package", "packages", "lot", "lots"]);
+export const OPEN_STATE_WORDS: ReadonlySet<string> = new Set(["bottle", "bottles", "wine", "wines", "one", "ones", "stock", "package", "packages", "lot", "lots"]);
 /** A question about stock, where "Open Road" can only be a wine. Said as an order, "Open Nebbiolo" is a job. */
 const NAME_FRAME = /\?\s*$|\b(?:do\s+we\s+have|have\s+we|how\s+(?:many|much)|in\s+stock|on\s+hand|is\s+there|are\s+there|any|what|which|show|find|stock\s+of|left)\b/i;
 /** "Open" followed by a capitalised word that is not a state word, in any case ("Open Bottles" is the state). */
 export function openNamed(text: string): boolean {
   return [...text.matchAll(OPEN_WORD)].some((found) => !OPEN_STATE_WORDS.has(found[1].toLowerCase()));
 }
+/** "Which bottles of Open Road are open?" asks for the state too, next to the name. */
+const withoutOpenNames = (text: string) => text.replace(OPEN_WORD, (whole, next: string) => (OPEN_STATE_WORDS.has(next.toLowerCase()) ? whole : " "));
 export const openNamedInQuestion = (text: string) => openNamed(text) && NAME_FRAME.test(text);
 /** Whether "Open <Word>" at the start of a message is an order and not a name. Used by the redirect. */
 export const isOpenOrder = (text: string) => !NAME_FRAME.test(text);
@@ -170,7 +172,7 @@ export function parseGuidedIntent(raw: string): GuidedIntent {
       wineTokens: tokenize(winePart),
       placeTokens: tokenizePlace(placePart),
       isThisRef: THIS_REF.test(trimmed),
-      openOnly: OPEN_ONLY.test(trimmed) && !NOT_OPEN_ONLY.test(trimmed) && !openNamed(trimmed),
+      openOnly: OPEN_ONLY.test(withoutOpenNames(trimmed)) && !NOT_OPEN_ONLY.test(trimmed),
     };
   }
 
