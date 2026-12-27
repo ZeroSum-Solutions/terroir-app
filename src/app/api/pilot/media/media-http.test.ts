@@ -31,14 +31,19 @@ const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest(
 /** What the bucket holds, by address. */
 const bucket = new Map<string, Uint8Array>();
 /** Puts another answer in the place of the bucket's, for one method. */
-let bucketFails: { on: string; answer: () => Response } | null;
+let bucketFails: { on: string; answer: () => Response | Promise<Response> } | null;
+/** Refuses a removal by its names, or lets it through with null. */
+let storageRemoves: (names: string[]) => Response | null;
 let picture: Uint8Array;
 
 /** The bucket as the installed client talks to it. */
 async function storage(method: string, path: string, body: unknown, headers: Headers): Promise<Response> {
   if (bucketFails?.on === method) return bucketFails.answer();
   if (method === "DELETE") {
-    for (const name of (JSON.parse(String(body)) as { prefixes: string[] }).prefixes) bucket.delete(`${path}/${name}`);
+    const names = (JSON.parse(String(body)) as { prefixes: string[] }).prefixes;
+    const no = storageRemoves(names);
+    if (no) return no;
+    for (const name of names) bucket.delete(`${path}/${name}`);
     return Response.json([]);
   }
   const held = bucket.get(path);
@@ -50,7 +55,7 @@ async function storage(method: string, path: string, body: unknown, headers: Hea
 }
 
 beforeEach(async () => {
-  resetFakeAuth(); bucket.clear(); bucketFails = null; later.length = 0; noteFailure.mockClear(); reportFailure.mockClear();
+  resetFakeAuth(); bucket.clear(); bucketFails = null; storageRemoves = () => null; later.length = 0; noteFailure.mockClear(); reportFailure.mockClear();
   const auth = fetch;
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = new URL(String(input));
@@ -84,7 +89,15 @@ const removed = { version: 1, operationKey: id(8), replayed: false, command: rem
 
 const post = (body: BodyInit, headers: Record<string, string> = {}) =>
   answerMediaCommand(new Request(`${APP}/api/pilot/media`, { method: "POST", headers: { origin: APP, ...headers }, body }));
-const json = (value: unknown) => post(JSON.stringify(value), { "content-type": "application/json" });
+const [JSON_TYPE, FORM_TYPE] = [{ "content-type": "application/json" }, { "content-type": "multipart/form-data; boundary=x" }];
+const json = (value: unknown) => post(JSON.stringify(value), JSON_TYPE);
+/** A request whose body never ends, and how often somebody has asked for more of it. */
+function endless(headers: Record<string, string>) {
+  const body = { reads: 0 };
+  const stream = new ReadableStream({ pull: () => { body.reads += 1; return new Promise<void>(() => {}); } }, { highWaterMark: 0 });
+  const answer = answerMediaCommand(new Request(`${APP}/api/pilot/media`, { method: "POST", headers: { origin: APP, ...headers }, body: stream, duplex: "half" } as RequestInit));
+  return { answer, body };
+}
 function form(request: unknown = upload(), file: Uint8Array = picture) {
   const sent = new FormData();
   sent.set("request", JSON.stringify(request));
@@ -207,12 +220,23 @@ describe("sending a photo", () => {
   it("holds up nobody else, nor the next try of a person whose bucket or database call hangs", async () => {
     await signInAs(alice);
     let answer = (_: Response) => {};
-    replies.set(rpc("finish_media_upload"), [() => new Promise<Response>((resolve) => { answer = resolve; }), () => Response.json(receipt())]);
-    const hanging = post(form());
-    await vi.waitFor(() => expect(asked()).toContain(rpc("finish_media_upload")));
-    expect(await said(await post(form()))).toEqual([200, receipt()]);
-    answer(Response.json(receipt()));
-    expect((await hanging).status).toBe(200);
+    const hang = () => new Promise<Response>((resolve) => { answer = resolve; });
+    for (const [where, stop, late] of [
+      [`POST ${object}`, () => { bucketFails = { on: "POST", answer: () => { bucketFails = null; return hang(); } }; }, () => Response.json({ Id: id(1), Key: object })],
+      [rpc("finish_media_upload"), () => { replies.set(rpc("finish_media_upload"), [hang, () => Response.json(receipt())]); }, () => Response.json(receipt())],
+    ] as const) {
+      replies.set(rpc("finish_media_upload"), () => Response.json(receipt()));
+      calls.length = 0;
+      stop();
+      const hanging = post(form());
+      let isOver = false;
+      void hanging.then(() => { isOver = true; });
+      await vi.waitFor(() => expect(asked()).toContain(where));
+      expect(await said(await post(form())), where).toEqual([200, receipt()]);
+      expect(isOver, where).toBe(false);
+      answer(late());
+      expect((await hanging).status, where).toBe(200);
+    }
 
     // The database answers neither person before both have asked, so their photos are prepared at the same time.
     const held: (() => void)[] = [];
@@ -242,8 +266,8 @@ describe("the body of a request", () => {
     await signInAs(alice);
     // The web server leaves out the piece, of up to 65,536 bytes, that would go over its own limit.
     const cut = new Uint8Array(10_485_760 - 65_536);
-    expect(await said(await post("x", { "content-length": String(cut.length) }))).toEqual(refused("MEDIA_FILE_TOO_LARGE"));
-    expect(await said(await post(cut, { "content-type": "multipart/form-data; boundary=x" }))).toEqual(refused("MEDIA_FILE_TOO_LARGE"));
+    expect(await said(await post("x", { ...FORM_TYPE, "content-length": String(cut.length) }))).toEqual(refused("MEDIA_FILE_TOO_LARGE"));
+    expect(await said(await post(cut, FORM_TYPE))).toEqual(refused("MEDIA_FILE_TOO_LARGE"));
     const file = new Uint8Array(10_000_001);
     const named = { ...upload(file), command: { ...upload(file).command, sourceBytes: 10_000_000 } };
     for (const request of [upload(file), named]) expect(await said(await post(form(request, file)))).toEqual(refused("MEDIA_FILE_TOO_LARGE"));
@@ -257,13 +281,85 @@ describe("the body of a request", () => {
     expect(await said(await post(form(upload(file), file)))).toEqual([200, { ...receipt(), command: upload(file).command }]);
   });
 
-  it("that never ends is given up after a minute, and can be sent again", async () => {
+  it("that never ends is given up after a minute, or sooner without a photo, and can be sent again", async () => {
     await signInAs(alice);
     vi.useFakeTimers();
-    const answer = answerMediaCommand(new Request(`${APP}/api/pilot/media`, { method: "POST", body: new ReadableStream(), duplex: "half" } as RequestInit));
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(await said(await answer)).toEqual(refused("MEDIA_UNCONFIRMED"));
-    expect(noteFailure).toHaveBeenCalledWith(expect.objectContaining({ reason: "timeout" }));
+    for (const [headers, seconds] of [[FORM_TYPE, 60], [JSON_TYPE, 5]] as const) {
+      noteFailure.mockClear();
+      const { answer } = endless(headers);
+      await vi.advanceTimersByTimeAsync(seconds * 1000);
+      expect(await said(await answer)).toEqual(refused("MEDIA_UNCONFIRMED"));
+      expect(noteFailure).toHaveBeenCalledWith(expect.objectContaining({ reason: "timeout" }));
+    }
+  });
+
+  it("is not read when this person already has two forms here, which can hold 10 MB each", async () => {
+    await signInAs(alice);
+    vi.useFakeTimers();
+    const halfAMinute = () => vi.advanceTimersByTimeAsync(30_000);
+    const first = endless(FORM_TYPE);
+    await halfAMinute();
+    const second = endless(FORM_TYPE);
+    const isFull = async () => {
+      const { answer, body } = endless(FORM_TYPE);
+      expect(await said(await answer)).toEqual(refused("MEDIA_BUSY"));
+      expect(body.reads).toBe(0);
+    };
+    await vi.advanceTimersByTimeAsync(1);
+    expect([first.body.reads, second.body.reads]).toEqual([1, 1]);
+    await isFull();
+    // A request without a photo is small, and other people have places of their own.
+    replies.set(rpc("delete_media"), () => Response.json(removed));
+    expect(await said(await json(removal))).toEqual([200, removed]);
+    await signInAs(victim);
+    const theirs = endless(FORM_TYPE);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(theirs.body.reads).toBe(1);
+    // A place is free again when its form is over, whatever became of it.
+    await signInAs(alice);
+    await halfAMinute();
+    expect((await first.answer).status).toBe(503);
+    const next = endless(FORM_TYPE);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(next.body.reads).toBe(1);
+    await isFull();
+    await halfAMinute(); await halfAMinute();
+    for (const { answer } of [second, theirs, next]) expect((await answer).status).toBe(503);
+    vi.useRealTimers();
+    for (let time = 0; time < 3; time += 1) expect((await post(form())).status).toBe(200);
+  });
+
+  it("is not read when it comes from another site, or is of another type", async () => {
+    await signInAs(alice);
+    for (const origin of ["https://elsewhere.example", `${APP}.example`, "http://127.0.0.1", "null", ""]) {
+      const { answer, body } = endless({ ...FORM_TYPE, origin });
+      expect(await said(await answer), origin).toEqual([403, { code: "NOT_ALLOWED", message: "Request not allowed." }]);
+      expect(body.reads).toBe(0);
+    }
+    const bare = new Request(`${APP}/api/pilot/media`, { method: "POST", headers: JSON_TYPE, body: JSON.stringify(removal) }); // names no origin
+    expect((await answerMediaCommand(bare)).status).toBe(403);
+    for (const type of [
+      "text/plain", "application/jsonp", "application/x-www-form-urlencoded", "multipart/mixed; boundary=x", "multipart/form-data",
+      "multipart/form-data; boundary=", "multipart/form-data; boundary=x; boundary=y", "text/plain, application/json", "",
+    ]) {
+      const { answer, body } = endless({ "content-type": type });
+      expect(await said(await answer), type).toEqual(refused("MEDIA_REQUEST_INVALID"));
+      expect(body.reads).toBe(0);
+    }
+    expect(asked()).toEqual([]);
+    replies.set(rpc("delete_media"), () => Response.json(removed));
+    for (const type of ["application/json; charset=utf-8", "Application/JSON"]) expect((await post(JSON.stringify(removal), { "content-type": type })).status).toBe(200);
+  });
+
+  it("holds no more than 16 KB besides the photo", async () => {
+    await signInAs(alice);
+    replies.set(rpc("delete_media"), () => Response.json(removed));
+    const padded = (request: unknown, length: number) => JSON.stringify(request).padEnd(length);
+    expect((await post(padded(removal, 16_384), JSON_TYPE)).status).toBe(200);
+    expect(await said(await post(padded(removal, 16_385), JSON_TYPE))).toEqual(refused("MEDIA_REQUEST_INVALID"));
+    const long = (length: number) => { const sent = form(); sent.set("request", padded(upload(), length)); return sent; };
+    expect((await post(long(16_384))).status).toBe(200);
+    expect(await said(await post(long(16_385)))).toEqual(refused("MEDIA_REQUEST_INVALID"));
   });
 
   it("is refused when it is anything but one request, with one photo for an upload", async () => {
@@ -276,9 +372,9 @@ describe("the body of a request", () => {
       wrong((sent) => sent.set("request", photo())), wrong(() => {}, removal), wrong(() => {}, { ...upload(), actorId: id(3) }),
     ];
     const bodies = ["", "{", "null", new Uint8Array([0xff]), JSON.stringify({ ...removal, version: 2 })];
-    const answers = [...forms.map((sent) => post(sent)), ...bodies.map((body) => post(body, { "content-type": "application/json" })),
-      post("--x", { "content-type": "multipart/form-data; boundary=x" }), post("{}", { "content-type": "multipart/form-data" })];
-    for (const answer of answers) expect(await said(await answer)).toEqual(refused("MEDIA_REQUEST_INVALID"));
+    const answers = [...forms.map((sent) => () => post(sent)), ...bodies.map((body) => () => post(body, JSON_TYPE)),
+      ...["", "--x", "--x--x--x"].map((body) => () => post(body, FORM_TYPE))];
+    for (const answer of answers) expect(await said(await answer())).toEqual(refused("MEDIA_REQUEST_INVALID"));
     expect(new Set(asked())).toEqual(new Set(["GET user"]));
   });
 });
@@ -309,6 +405,42 @@ describe("deleting a photo", () => {
     expect(work()).toEqual([[rpc("claim_media_removals"), "server"], ["DELETE /storage/v1/object/member-media", "server"], [rpc("confirm_media_removed"), "server"]]);
     expect([calls[0].body, calls[2].body]).toEqual([{ p_limit: 10 }, { p_media_ids: [photoId, id(51)] }]);
     expect(reportFailure).not.toHaveBeenCalled();
+  });
+
+  it("removes each file on its own when they can't go together, so that a bad one holds up no other", async () => {
+    await signInAs(alice);
+    replies.set(rpc("delete_media"), () => Response.json(removed));
+    replies.set(rpc("claim_media_removals"), () => Response.json([photoId, id(51), id(52)]));
+    replies.set(rpc("confirm_media_removed"), () => Response.json([photoId, id(52)]));
+    await json(removal);
+    calls.length = 0;
+    const tried: string[][] = [];
+    storageRemoves = (names) => { tried.push(names); return names.includes(`${id(51)}.webp`) ? Response.json({ message: "bad" }, { status: 500 }) : null; };
+    await later[0]();
+    const files = [photoId, id(51), id(52)].map((one) => `${one}.webp`);
+    expect([tried[0], tried.slice(1).flat().sort()]).toEqual([files, files]);
+    expect(calls.at(-1)).toMatchObject({ what: rpc("confirm_media_removed"), body: { p_media_ids: [photoId, id(52)] } });
+    expect(reportFailure).toHaveBeenCalledTimes(1);
+    storageRemoves = (names) => names.length > 1 ? Response.json({ message: "bad" }, { status: 500 }) : null;
+    await later[0]();
+    expect(calls.at(-1)!.body).toEqual({ p_media_ids: [photoId, id(51), id(52)] });
+    expect(reportFailure).toHaveBeenCalledTimes(2); // it worked out, but something is wrong there
+  });
+
+  it("records a refusal of the database too, and an answer that makes no sense, because nobody waits for one", async () => {
+    await signInAs(alice);
+    replies.set(rpc("delete_media"), () => Response.json(removed));
+    await json(removal);
+    replies.set(rpc("claim_media_removals"), raise("MEDIA_REQUEST_INVALID"));
+    await later[0]();
+    expect(reportFailure).toHaveBeenLastCalledWith(expect.objectContaining({ status: 500, error: expect.objectContaining({ message: "MEDIA_REQUEST_INVALID" }) }));
+    replies.set(rpc("claim_media_removals"), () => Response.json([photoId]));
+    replies.set(rpc("confirm_media_removed"), raise("MEDIA_NOT_FOUND"));
+    await later[0]();
+    expect(reportFailure).toHaveBeenLastCalledWith(expect.objectContaining({ status: 500, error: expect.objectContaining({ message: "MEDIA_NOT_FOUND" }) }));
+    replies.set(rpc("confirm_media_removed"), () => Response.json({ surprise: true }));
+    await later[0]();
+    expect(reportFailure).toHaveBeenLastCalledWith(expect.objectContaining({ status: 500, error: expect.objectContaining({ name: "ZodError" }) }));
   });
 
   it("confirms no removal that the bucket refused, records it, and asks the bucket nothing when there is nothing to remove", async () => {
@@ -362,10 +494,15 @@ describe("loading a photo", () => {
     expect((await get(`?id=${photoId}`, cookie)).status).toBe(200);
     expect(work()).toEqual([[rpc("public_read_media"), "server"], [`GET ${object}`, "server"]]);
     await signInAs(alice);
-    replies.set(rpc("read_my_membership"), raise("SETUP_ACTOR_DISABLED"));
-    for (const code of ["PEOPLE_NOT_JOINED", "SETUP_ACTOR_DISABLED"]) {
+    const notJoined = { version: 1, view: "me", state: "not_joined", accountId: alice.id, marked: false };
+    for (const [code, membership] of [["PEOPLE_NOT_JOINED", () => Response.json(notJoined)], ["SETUP_ACTOR_DISABLED", raise("SETUP_ACTOR_DISABLED")]] as const) {
       replies.set(rpc("read_media"), raise(code));
+      replies.set(rpc("read_my_membership"), membership);
       expect((await get(`?id=${photoId}`, cookie)).status, code).toBe(200);
+      calls.length = 0;
+      expect(await said(await get(`?id=${photoId}`)), code).toEqual([403, { code: "age_needed", message: expect.any(String) }]);
+      expect(asked()).not.toContain(rpc("public_read_media"));
+      expect(asked()).not.toContain(`GET ${object}`);
     }
     replies.set(rpc("public_read_media"), () => Response.json(false));
     expect(await said(await get(`?id=${photoId}`, cookie))).toEqual(refused("MEDIA_NOT_FOUND"));
