@@ -1,0 +1,125 @@
+import type { Page } from "@playwright/test";
+import { newcomer, signIn, signUp } from "./newcomer";
+import { expectSoundPage } from "./sound-page";
+import { expect } from "./two-people";
+// This `test` keeps no recordings: the journey types passwords.
+import { test } from "./wine-owners";
+
+/** The Wines lane's journeys. It adds to this file; `pnpm verify:phase e2e/pilot-wines.test.ts` runs it. */
+
+const originOf = (page: Page) => ({ origin: new URL(page.url()).origin });
+
+/** Adds a page for a wine as somebody read it off a label. There is no form for it yet. */
+async function addWine(page: Page, producer: string, name: string): Promise<string> {
+  const { accountId } = await (await page.request.get("/api/pilot/people?view=me")).json() as { accountId: string };
+  const wine = { producer, name, style: "red", country: "France", region: null, grapes: ["Gamay"] };
+  const sent = await page.request.post("/api/pilot/wines", { headers: originOf(page), data: {
+    version: 1, accountId, operationKey: crypto.randomUUID(), command: { kind: "add_wine", wine, vintage: 2019, notThese: [] },
+  } });
+  expect(sent.status(), await sent.text()).toBe(200);
+  return (await sent.json() as { result: { wine: { wineId: string } } }).result.wine.wineId;
+}
+
+/** Records a wine in the member's own cellar, which joining gave them. */
+async function keepBottle(page: Page, producerName: string, wineName: string): Promise<void> {
+  const { actorUserId, scope } = await (await page.request.get("/api/pilot/collection?view=recovery-access")).json() as { actorUserId: string; scope: object };
+  const sent = await page.request.post("/api/pilot/collection", { headers: originOf(page), data: {
+    version: 1, actorUserId, scope, operationKey: crypto.randomUUID(),
+    command: { version: 1, kind: "identity", producerName, wineName, vintageKind: "year", vintageYear: 2019, volumeMl: 750,
+      rights: "owner-created", consent: true, consentVersion: "collection-v1", sourceRef: "Read off the label" },
+  } });
+  expect(sent.status(), await sent.text()).toBe(200);
+}
+
+/** Before the first wine page, a browser is asked for its owner's age, and then goes on to that page. A member has said it already. */
+async function sayAge(page: Page, id: string): Promise<void> {
+  await page.goto(`/pilot/wines?id=${id}`);
+  await page.getByRole("button", { name: "Yes, I'm 21 or older" }).click();
+  await page.waitForURL(({ pathname }) => pathname === "/pilot/wines");
+}
+
+/** Nothing on the page takes a press for a moment after what is around it changed. */
+async function press(page: Page, name: string): Promise<void> {
+  const button = page.getByRole("button", { name, exact: true });
+  await expect(button).toBeEnabled();
+  await page.waitForTimeout(500);
+  await button.click();
+}
+
+async function link(page: Page, wine: string): Promise<void> {
+  await press(page, "Link one of your wines");
+  await press(page, `This one: ${wine}`);
+  await expect(page.getByText("Linked. Only people who can already see that wine see the link.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Remove link: / })).toHaveAccessibleName(`Remove link: ${wine}`);
+}
+
+const NO_LINK = "None of your wines is linked to this page.";
+const mine = async (page: Page, id: string) => {
+  const read = await page.request.get(`/api/pilot/wines?view=mine&id=${id}`);
+  return [read.status(), read.ok() ? (await read.json() as { body: { wines: { producer: string }[] } }).body.wines.map(({ producer }) => producer) : null];
+};
+
+/**
+ * One page for one wine, which a restaurant's release and a collector's bottle both lead to. The names differ, because no
+ * name decides that wines are the same: a person does. An account made to join Terroir can never work at a restaurant, so these are two
+ * people, and a third works elsewhere. Each run leaves one invented member and one page.
+ */
+test("a restaurant and a collector link their own wine to one page, and nobody sees a link that isn't theirs", async ({ openSession, page: staff, people: [server, outsider], winePages }) => {
+  test.setTimeout(300_000);
+  const ada = newcomer("Ada Example"), mark = ada.handle.slice(-8), collector = await openSession();
+  const producer = `Domaine Exemple ${mark}`, name = "Cuvée Modèle", ownName = `Cuvée Modèle, my label ${mark}`;
+  const atHome = `${producer}, ${ownName}, 2019, Your own cellar, 750 ml`;
+  winePages.letServe(server.accountId);
+  await signUp(collector, ada);
+  await signIn(collector, ada);
+  await keepBottle(collector, producer, ownName);
+  const id = await addWine(collector, producer, name), address = `/pilot/wines?id=${id}`;
+
+  await expectSoundPage(collector, address, name);
+  await collector.setViewportSize({ width: 390, height: 844 });
+  await expect(collector.getByText(NO_LINK)).toBeVisible();
+  await link(collector, atHome);
+  await expectSoundPage(collector, address, name);
+  await expect(collector.getByRole("button", { name: `Remove link: ${atHome}`, exact: true })).toBeVisible();
+  await collector.getByRole("link", { name: "2019", exact: true }).click();
+  await expect(collector.getByRole("link", { name: "2019", exact: true })).toHaveAttribute("aria-current", "true");
+
+  // The restaurant's own wine is the shared fixture's, whose venue has the run in its name.
+  await sayAge(staff, id);
+  await expect(staff.getByText(NO_LINK)).toBeVisible();
+  await press(staff, "Link one of your wines");
+  const choice = staff.getByRole("button", { name: /^This one: / });
+  await expect(choice).toHaveAccessibleName(/^This one: Foucault, Clos Rougeard, 2019, Q Fresh Venue A1 .+, 750 ml$/);
+  const theirs = (await choice.getAttribute("aria-label") ?? "").replace("This one: ", ""), venue = theirs.split(", ")[3];
+  await press(staff, "Not now");
+  await link(staff, theirs);
+  await staff.reload();
+  await expect(staff.getByRole("button", { name: `Remove link: ${theirs}`, exact: true })).toBeVisible();
+  expect([await mine(collector, id), await mine(staff, id)]).toEqual([[200, [producer]], [200, ["Foucault"]]]);
+
+  const visitor = await openSession();
+  for (const reader of [outsider.page, visitor]) {
+    await sayAge(reader, id);
+    await expect(reader.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
+    await expect(reader.getByText("Gamay")).toBeVisible();
+  }
+  await expect(outsider.page.getByText(NO_LINK)).toBeVisible();
+  await expect(visitor.getByRole("link", { name: "Sign in", exact: true }).last()).toBeVisible();
+  expect([await mine(outsider.page, id), await mine(visitor, id)]).toEqual([[200, []], [401, null]]);
+  for (const [reader, secrets] of [[collector, [venue]], [staff, [ownName, ada.name, ada.handle]], [outsider.page, [venue, ownName, ada.name, ada.handle]], [visitor, [venue, ownName, ada.name, ada.handle]]] as const) {
+    // A page could leave out what it should never have been sent.
+    const facts = await reader.request.get(`/api/pilot/wines?view=wine&id=${id}`), sent = await facts.text();
+    expect(facts.status()).toBe(200);
+    for (const secret of secrets) {
+      await expect(reader.getByText(secret)).toHaveCount(0);
+      expect(sent).not.toContain(secret);
+    }
+  }
+
+  await press(collector, `Remove link: ${atHome}`);
+  await expect(collector.getByText("The link is gone. The wine itself hasn't changed.")).toBeVisible();
+  await collector.reload();
+  await expect(collector.getByText(NO_LINK)).toBeVisible();
+  await staff.reload();
+  await expect(staff.getByRole("button", { name: `Remove link: ${theirs}`, exact: true })).toBeVisible();
+});
