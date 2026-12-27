@@ -102,11 +102,11 @@ describe("in the middle of a request", () => {
     expect([chat.receives, chat.counts]).toEqual([[], []]);
   });
 
-  it("a listed wine that goes by such words can still be picked", async () => {
+  it.each(["Sign Out", "Sign Out, please", "Sign Out, thanks"])("a listed wine that goes by such words can still be picked: %s", async (picked) => {
     const [a, b] = [identity(1, { producerName: "Alpha", wineName: "Sign Out" }), identity(2, { producerName: "Alpha", wineName: "Sign In" })];
     const chat = guidedConversation({ stock: { lots: [lot(1, 1, 4, a), lot(2, 2, 4, b)], bottles: [] }, catalog: [catalogEntry(1, a), catalogEntry(2, b)] });
     expect((await chat.say("Receive 6 bottles of Alpha")).text).toContain("Sign In");
-    await chat.say("Sign Out");
+    await chat.say(picked);
     expect(chat.receives).toHaveLength(1);
   });
 });

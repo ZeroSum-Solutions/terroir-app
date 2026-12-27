@@ -221,7 +221,7 @@ function unreadable(pending: Pending, text: string, fresh: GuidedRequest, wantsA
 }
 
 /** "Sign Out" picks the listed wine of that name. With any other word in it, a job for a screen is that job: "Close this bottle". */
-const namesListed = ({ listed }: Pending, text: string) => listed.options.some((option) => foldWords(text).every((word) => option.name.includes(word)));
+const namesListed = ({ listed }: Pending, text: string) => listed.options.some((option) => foldWords(withoutThanks(text)).every((word) => option.name.includes(word)));
 
 function resolveOne(text: string, pending: Pending | null): ResolvedRequest {
   if (pending && CANCEL.test(text)) return { kind: "cancelled", about: pending.question.about };
