@@ -233,7 +233,7 @@ select throws_ok($$select public.read_case('post',pg_temp.key(2010),null)$$,'425
 -- Fifty cases for max and then two of his own, later than any other. His page says nothing of what he may not see.
 select pg_temp.rep(pg_temp.key(3000+n),1,8,case when n<=50 then 7 else 2 end,'spam',now()+interval '1 year'+n*interval '1 second') from generate_series(1,52) n;
 create function pg_temp.last_page(who integer) returns text language sql as $$
- select concat_ws(' ',jsonb_array_length(j->'rows'),coalesce(right(j->'rows'->49->'item'->>'id',4),'none'),case when j->>'next' is null then 'end' else 'more' end)
+ select concat_ws(' ',jsonb_array_length(j->'rows'),coalesce(right(j->'rows'->49->'item'->>'id',4),'none'),case jsonb_typeof(j->'next') when 'null' then 'end' when 'string' then 'more' else 'missing' end)
  from pg_temp.as_user(who),lateral (select public.read_case_desk('open',member_internal.page_mark(now()+interval '1 year',pg_temp.key(1)))->'body' j) x $$;
 select is(pg_temp.last_page(2)||' / '||pg_temp.last_page(1),'50 3050 end / 50 3050 more','a moderator''s own cases after a full page make no further page');
 
