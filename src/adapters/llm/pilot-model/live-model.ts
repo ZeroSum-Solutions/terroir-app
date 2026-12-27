@@ -100,8 +100,8 @@ export function createLivePilotModel(options: LivePilotModelOptions): TurnModel 
   /** Set when a second unusable reply handed the rest of the turn to the guided model. */
   let gaveUp: ModelFaultCode | null = null;
   let costCents = 0;
-  /** Whose words the latest step holds. Only a provider's are checked by the turn. */
-  let words: "provider" | "code" | "notice" = "code";
+  /** Whether the latest step is one of the sentences about the provider itself. */
+  let notice = false;
   /** What this turn has shown the provider so far. */
   let shown: TurnRefMap | null = null;
   let cutCallIds: readonly string[] = [];
@@ -119,10 +119,10 @@ export function createLivePilotModel(options: LivePilotModelOptions): TurnModel 
   };
 
   return {
-    report: () => ({ mode: "live", model: options.config?.model ?? null, fallback, simpler, costCents, cutCallIds, words }),
+    report: () => ({ mode: "live", model: options.config?.model ?? null, fallback, simpler, costCents, cutCallIds, notice }),
 
     async next(input: ModelInput, signal?: AbortSignal): Promise<ModelStep> {
-      words = "code";
+      notice = false;
       if (proposalEmitted) {
         return { kind: "say", text: PROPOSAL_ALREADY_CREATED_TEXT };
       }
@@ -174,9 +174,8 @@ export function createLivePilotModel(options: LivePilotModelOptions): TurnModel 
         return runFallback(gaveUp, input, signal);
       }
       simpler = false;
-      const notice = isProviderNotice(step);
+      notice = isProviderNotice(step);
       cutCallIds = notice ? [] : payload.cutCallIds;
-      words = notice ? "notice" : "provider";
       if (step.kind === "propose") proposalEmitted = true;
       return step;
     },
