@@ -98,6 +98,35 @@ async function whoAmI(page: Page): Promise<Me> {
   return await response.json() as Me;
 }
 
+type Sent = { status: number; body: { code?: string; photo?: { mediaId: string } } };
+/** Sends one invented photo as the browser's own form, as the photo picker does. Nothing uses it, so it is deleted after a day. */
+async function addPhoto(page: Page, accountId: string, color: string): Promise<Sent> {
+  return page.evaluate(async ({ accountId, color }) => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 60, height: 40 });
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("No canvas.");
+    context.fillStyle = color;
+    context.fillRect(0, 0, 60, 40);
+    const file = await new Promise<Blob>((done, failed) => canvas.toBlob((made) => made ? done(made) : failed(new Error("No picture.")), "image/jpeg"));
+    const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    const form = new FormData();
+    form.set("request", JSON.stringify({ version: 1, accountId, operationKey: crypto.randomUUID(),
+      command: { kind: "upload", sourceSha256: digest, sourceBytes: file.size, rights: "took_it", rightsVersion: "media-rights-test-1" } }));
+    form.set("photo", file, "photo.jpg");
+    const response = await window.fetch("/api/pilot/media", { method: "POST", body: form });
+    return { status: response.status, body: await response.json() };
+  }, { accountId, color });
+}
+
+/** What this reader gets for one photo: a status, and a picture or the code of a refusal. */
+async function seePhoto(page: Page, mediaId: string): Promise<[number, string]> {
+  const response = await page.request.get(`/api/pilot/media?id=${mediaId}`);
+  if (response.status() !== 200) return [response.status(), (await response.json() as { code: string }).code];
+  const picture = await response.body();
+  return [200, `${response.headers()["content-type"]} ${picture.toString("latin1", 0, 4)}${picture.toString("latin1", 8, 12)}`];
+}
+const SEEN: [number, string] = [200, "image/webp RIFFWEBP"], NOT_THERE: [number, string] = [404, "MEDIA_NOT_FOUND"];
+
 /**
  * Two people, one after the other, on one shared tablet. Joining writes answers that nobody can delete, so each run leaves
  * its two invented members on the local stack (docs/runbooks/local-stack.md). It uses all five sign-in attempts of a minute.
@@ -118,6 +147,10 @@ test("someone joins, signs out and comes back as the same member, and the next p
   expect((await saving).suggestedFilename()).toMatch(/^terroir-my-data-.*\.json$/);
   const before = await whoAmI(page);
   expect(before).toMatchObject({ marked: true, ageConfirmed: true, consent: "given", profile: { handle: ada.handle, displayName: renamed.name, audience: "only_me" } });
+  const added = [await addPhoto(page, before.accountId, "#7a2b3a"), await addPhoto(page, before.accountId, "#2b3a7a")];
+  expect(added.map(({ status }) => status)).toEqual([200, 200]);
+  const [kept, dropped] = added.map(({ body }) => body.photo?.mediaId ?? "");
+  expect([await seePhoto(page, kept), await seePhoto(page, dropped)]).toEqual([SEEN, SEEN]);
   await signOut(page);
 
   await signUp(page, bea);
@@ -135,6 +168,12 @@ test("someone joins, signs out and comes back as the same member, and the next p
     expectedVersion: before.profile.profileVersion, displayName: "Not Ada", audience: "everyone",
   } });
   expect([asAda.status(), await asAda.json()]).toEqual([409, expect.objectContaining({ code: "ACCOUNT_CHANGED" })]);
+  // A photo that is on nothing is its owner's alone. To anybody else it is the same as one that never existed.
+  expect([await seePhoto(page, kept), await seePhoto(page, crypto.randomUUID())]).toEqual([NOT_THERE, NOT_THERE]);
+  const herList = await page.request.get("/api/pilot/media?view=mine");
+  expect([herList.status(), await herList.json()]).toEqual([200, expect.objectContaining({ photos: [], next: null })]);
+  const notHers = await page.request.post("/api/pilot/media", { headers, data: { version: 1, accountId: (await whoAmI(page)).accountId, operationKey: crypto.randomUUID(), command: { kind: "delete", mediaId: kept } } });
+  expect([notHers.status(), await notHers.json()]).toEqual([404, expect.objectContaining({ code: "MEDIA_NOT_FOUND" })]);
   // A member's account never becomes a restaurant's.
   const restaurant = await page.request.post("/api/pilot/setup", { headers, data: { requestKey: crypto.randomUUID(), businessName: "Example Bistro", venueName: "Example Bistro", places: ["Cellar"] } });
   expect(restaurant.status()).toBe(403);
@@ -186,4 +225,17 @@ test("someone joins, signs out and comes back as the same member, and the next p
   await page.goto(`/pilot/people?id=${beaId}`);
   await expect(page.getByRole("heading", { level: 1, name: bea.name })).toBeVisible();
   await expect(page.getByText("You asked to follow them.")).toHaveCount(0);
+
+  // Her photos came back with her. One that she deletes is gone for her too.
+  const drop = await page.request.post("/api/pilot/media", { headers, data: { version: 1, accountId: before.accountId, operationKey: crypto.randomUUID(), command: { kind: "delete", mediaId: dropped } } });
+  expect(drop.status()).toBe(200);
+  expect([await seePhoto(page, kept), await seePhoto(page, dropped)]).toEqual([SEEN, NOT_THERE]);
+  const left = await page.request.get("/api/pilot/media?view=mine");
+  expect([left.status(), await left.json()]).toEqual([200, expect.objectContaining({ photos: [expect.objectContaining({ mediaId: kept, uses: [] })] })]);
+  // A visitor is asked for their age first, and then finds nothing either.
+  await signOut(page);
+  expect((await seePhoto(page, kept))[0]).toBe(403);
+  const ofAge = await page.request.post("/api/pilot/age", { headers, data: { oldEnough: true, ruleVersion: "age-1" } });
+  expect(ofAge.status()).toBe(200);
+  expect(await seePhoto(page, kept)).toEqual(NOT_THERE);
 });
