@@ -62,6 +62,7 @@ export function PlacesWorkspace({selected,choices,onChoose,refText=shortRef,lock
    {journal.receipt?.replayed&&<p>This was already recorded, so it wasn’t recorded twice.</p>}
    {p.pending?<PressButton disabled={p.busy||p.blocked||locked||!p.allowed} onClick={()=>void p.send()}>Check and send the place change again</PressButton>
     :<PressButton disabled={p.loading||p.busy||p.blocked||!p.allowed} onClick={p.clear}>{journal.status==="confirmed"?"Done":"Clear this place change"}</PressButton>}
+   {p.barred&&<><p>You no longer have access to make this change. Setting it aside keeps a copy on this device and lets you use Service again.</p><PressButton disabled={p.loading||p.busy||!p.allowed} onClick={p.setAside}>Set this place change aside</PressButton></>}
    {journal.status==="rejected"&&<p>Places or the bottle changed before this arrived. Clear it, then try again.</p>}
   </section>}
   {!managePlaces&&!placeSealed&&<p>Your account can’t add places or move bottles here. Ask the restaurant’s owner if you need to.</p>}

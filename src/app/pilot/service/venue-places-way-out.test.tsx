@@ -72,6 +72,20 @@ describe("ways out of a stuck place change in Service",()=>{
   expect(container.textContent).toContain("A place change is still open");expect(localStorage.getItem(recoveryKey)).toBe(raw);
   await click("Set this place change aside");expect(container.textContent).not.toContain("A place change is still open");expect(localStorage.getItem(venuePlaceAsideKey(user,scope))).toBe(raw);
  });
+ it("offers the set-aside when only the permission the sent change needs is gone",async()=>{
+  const raw=await keepUnanswered();
+  vi.stubGlobal("fetch",vi.fn(async(url:string)=>Response.json(url.startsWith("/api/pilot/places")?{...places,permissions:{managePlaces:false,placeSealed:true}}:stock)));
+  await mountService();await until(()=>container.textContent?.includes("Places and moving bottles")===true);await openPlaces();
+  await until(()=>!!button("Check and send the place change again"));expect(leaves()).toBe(false);
+  await click("Set this place change aside");
+  expect(localStorage.getItem(venuePlaceAsideKey(user,scope))).toBe(raw);expect(container.textContent).not.toContain("A place change is still open");expect(leaves()).toBe(true);
+ });
+ it("offers no set-aside while the sent change can still be sent",async()=>{
+  await keepUnanswered();
+  vi.stubGlobal("fetch",vi.fn(async(url:string)=>Response.json(url.startsWith("/api/pilot/places")?{...places,permissions:{managePlaces:true,placeSealed:false}}:stock)));
+  await mountPanel();await act(async()=>{await new Promise(r=>setTimeout(r,30));});await openPlaces();await until(()=>!!button("Check and send the place change again"));
+  expect(button("Set this place change aside")).toBeUndefined();
+ });
  it("keeps room text the device refused when a later check is refused for a reason other than lost access",async()=>{
   let changed=false;vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.startsWith("/api/pilot/places")?changed?Response.json({message:"Venue access changed. Reload the original venue."},{status:403}):Response.json(places):Response.json(stock)));
   await mountPanel();await openPlaces();await until(()=>!!container.querySelector('[aria-label="Place name"]'));
@@ -144,6 +158,13 @@ describe("ways out of a stuck place change in Service",()=>{
   fail=false;await until(()=>button("Refresh places")?.disabled===false||button("Load places again")?.disabled===false);
   await click(button("Refresh places")?"Refresh places":"Load places again");
   await until(()=>!!container.querySelector<HTMLInputElement>('[aria-label="Place name"]:not([disabled])'));
+ });
+ it("lets go of Service when places can’t load and nothing is kept, also after a discard",async()=>{
+  let fail=false;vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.startsWith("/api/pilot/places")?fail?new Response("down",{status:503}):Response.json(places):Response.json(stock)));
+  await mountService();await until(()=>container.textContent?.includes("Places and moving bottles")===true);await openPlaces();await until(()=>!!container.querySelector('[aria-label="Place name"]'));
+  vi.spyOn(window.localStorage,"setItem").mockImplementation(()=>{throw new Error("full");});await type("Place name","Back cellar");expect(leaves()).toBe(false);
+  fail=true;await click("Discard");await until(()=>container.textContent?.includes("Places couldn’t load")===true);
+  expect(leaves()).toBe(true);expect(container.textContent).not.toContain("A place change is still open");
  });
  it("hides Copy when there is no text to copy and shows both fields when there are two",async()=>{
   vi.stubGlobal("fetch",vi.fn(async(url:string)=>Response.json(url.startsWith("/api/pilot/places")?places:stock)));
