@@ -18,11 +18,20 @@ export type Base = Pick<LearnRead<"lesson">, "lessonId" | "version" | "title" | 
 /** Where this tab keeps the words of a lesson until it is published. Signing out clears it. */
 export const draftSlot = (lessonId: string | null) => `lesson:${lessonId ?? "new"}`;
 
+/** Lessons that this device did not keep. */
+const unkept = new Set<string>();
 /** Keeps the words in this tab, or takes them out. Answers whether that worked. */
 export function keepWords(accountId: string, slot: string, words: string | null): boolean {
   saveDraft(accountId, slot, words);
-  return readDraft(accountId, slot) === words;
+  const kept = readDraft(accountId, slot) === words;
+  if (kept) unkept.delete(`${accountId} ${slot}`);
+  else unkept.add(`${accountId} ${slot}`);
+  return kept;
 }
+/** What became of words whose form is gone without its writer closing it. */
+export const wordsLeft = (accountId: string, slot: string): "kept" | "lost" | null =>
+  unkept.has(`${accountId} ${slot}`) ? "lost" : readDraft(accountId, slot) === null ? null : "kept";
+
 export const EMPTY_DRAFT: Draft = {
   title: "", summary: "", sections: [{ key: 1, heading: "", text: "" }], sources: [{ key: 1, title: "", by: "", url: "" }], wines: [], note: "",
 };

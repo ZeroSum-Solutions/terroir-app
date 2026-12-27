@@ -88,14 +88,17 @@ export function LearnProblemCard({ problem, plain = false, onRetry }: { problem:
 /**
  * What is one reader's own. Nobody can read or use it while the server is asked again who is here. It keeps its place for that
  * moment, and leaves no hole once the asking `failed`. Then the focus goes to a line that waits for it, or back to where it was,
- * unless the person has moved it since. A place they had scrolled away from doesn't come back into view. `held` stands in for it
- * when it is gone that way: what someone typed is not lost, and what is not known yet still says so.
+ * unless the person has moved it since. A place they had scrolled away from doesn't come back into view. When that place itself is
+ * gone, the title of the form around it gets the focus. `held` stands in for what is this reader's own when it is hidden that way:
+ * what someone typed is not lost, and what is not known yet still says so.
  */
 export function Own({ shown, failed, held, className = "", children }: { shown: boolean; failed: boolean; held?: ReactNode; className?: string; children: ReactNode }) {
   const part = useRef<HTMLDivElement>(null);
   const before = useRef<{ place: HTMLElement; seen: boolean } | null>(null);
   /** It took no place meanwhile, so the page has moved. */
   const wasGone = useRef(false);
+  /** The place they were at is gone. Something new in here can ask for the focus first. */
+  const placeGone = useRef(false);
   useEffect(() => {
     const remember = () => {
       const { activeElement } = document;
@@ -114,7 +117,12 @@ export function Own({ shown, failed, held, className = "", children }: { shown: 
     before.current = null;
     if (next?.line.isConnected) goOnHere(next.line, next);
     else if (last?.place.isConnected && focusIsFree(last.place)) last.place.focus({ preventScroll: !(wasGone.current && last.seen) });
+    else if (last) placeGone.current = true;
     wasGone.current = false;
+  }, [shown, failed]);
+  useEffect(() => {
+    if (placeGone.current) goOnHere(part.current?.querySelector<HTMLElement>("h2[tabindex]") ?? null);
+    placeGone.current = false;
   }, [shown, failed]);
   return (
     <>

@@ -25,7 +25,7 @@ async function open(page: React.ReactElement = <LessonList />) {
 }
 
 describe("your lessons", () => {
-  it("is offered only to people with a lesson they can remove", async () => {
+  it("is offered only to people who may write", async () => {
     server.signedIn = ana;
     for (const lost of [[], ["authoring"]]) {
       server.lost = lost;
@@ -134,6 +134,7 @@ describe("your lessons", () => {
     server.lost = ["lessons", "authoring"];
     await comeBack();
     expect(readable(page)).toContain("We don’t know yet if the lesson was removed.");
+    expect(readable(page)).not.toContain("What you typed");
     server.lost = [];
     const answer = gate(), { fetch } = globalThis;
     vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => { await answer.shut; return fetch(address, init); });
@@ -211,7 +212,7 @@ describe("taking a lesson away", () => {
     expect(readable(page)).toBe("All lessonsLessonWe couldn’t load this. Check the connection, then try again.Try again");
   });
 
-  it("is offered only to the people who may remove that lesson", async () => {
+  it("is offered only to the people who may change that lesson", async () => {
     const id = await publish(server.learn);
     server.signedIn = pat;
     expect(button(await open(<LessonReader id={id} />), "Remove this lesson")).toBeUndefined();
