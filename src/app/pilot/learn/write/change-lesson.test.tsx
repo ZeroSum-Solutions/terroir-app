@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { cleanup, mount } from "@/test/render";
 
-import { ana, button, comeBack, content, fields, gate, holdReads, links, mo, press, pretendLearn, publish, readable, run, scrolledWords, settle, type, v2019, wine } from "../learn.test-helper";
+import { ana, button, comeBack, content, fields, gate, holdReads, keepNothing, links, mo, press, pretendLearn, publish, readable, run, scrolledWords, settle, type, v2019, wine } from "../learn.test-helper";
 import { LessonReader } from "../lesson/lesson-reader";
 
 const router = vi.hoisted(() => ({ replace: () => undefined }));
@@ -122,6 +122,25 @@ describe("a change whose answer was lost", () => {
     expect(page.querySelector("h1")?.textContent).toBe("Mine");
   });
 
+  it("may be out also when the lesson is gone since, and then there is no lesson to look at", async () => {
+    const page = await loseOne();
+    server.learn.hidden.add(id);
+    await comeBack();
+    await press(page, "Close and keep my words");
+    expect(document.activeElement?.textContent).toBe("What you typed is kept in this tab until you close it or sign out. It may have been published all the same.");
+  });
+
+  it("is still named as published before, where the writer is, once the page knows that the lesson is gone", async () => {
+    const page = await loseOne(), answer = holdReads("lessons");
+    server.learn.hidden.add(id);
+    await press(page, "Publish this version");
+    expect(document.activeElement).toBe(document.body);
+    await answer.open();
+    expect(document.activeElement?.textContent).toBe("This was published before, and it was removed or hidden since. Nothing new was published. What you typed is still here.");
+    expect(readable(page)).toContain("We can't find that lesson.");
+    expect(readable(page)).toContain("You can’t change this lesson any more. Copy what you want to keep.");
+  });
+
   it("is sent again as it was, also when its own version is on the page by now", async () => {
     const page = await loseOne();
     await comeBack();
@@ -224,6 +243,215 @@ describe("words for a lesson that the writer can't change any more", () => {
     expect(button(page, SEE)).toBeUndefined();
   });
 
+  it("stay in an open form when this device can't keep them", async () => {
+    keepNothing();
+    const page = await open();
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    server.learn.hidden.add(id);
+    await comeBack();
+    expect(seen(page)[0]).toBe("Mine");
+  });
+
+  it("are named to a writer who was signed out while the lesson went", async () => {
+    const page = await open();
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    server.learn.hidden.add(id);
+    server.signedIn = null;
+    await comeBack();
+    expect(seen(page)).toEqual([]);
+    expect(page.querySelector('[role="alert"]')?.textContent).toContain("The lesson you were writing is still in this tab.");
+    expect(button(page, SEE)).toBeUndefined();
+  });
+
+  it("are kept, and called neither lost nor unpublishable for good, while the age answer is missing", async () => {
+    const page = await open();
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    server.learn.members.get(mo)!.ageConfirmed = false;
+    await comeBack();
+    expect(seen(page)[0]).toBe("Mine");
+    expect(page.querySelector("form")?.textContent).toContain("You can’t publish this right now.");
+    await press(page, "Close and keep my words");
+    expect(page.textContent).toContain("What you wrote for it is still in this tab.");
+    expect(page.textContent).not.toContain("any more");
+    server.learn.members.get(mo)!.ageConfirmed = true;
+    await comeBack();
+    expect(button(page, "Go on with your changes")).toBeDefined();
+  });
+
+  it("are named, with a way to try again, when it can't be read who is here once the lesson is gone", async () => {
+    const page = await open();
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    server.learn.hidden.add(id);
+    const alerts = () => [...page.querySelectorAll("[role=alert]")].filter((one) => one.closest("[inert]") === null).length;
+    server.lost = ["lessons"];
+    await comeBack();
+    expect(seen(page)).toEqual([]);
+    expect(page.textContent).toContain("The lesson you are writing is still here.");
+    expect(alerts()).toBe(2);
+    server.lost = ["lesson", "lessons"];
+    await comeBack();
+    expect(alerts()).toBe(1);
+    server.lost = [];
+    await press(page, "Try again");
+    expect(seen(page)[0]).toBe("Mine");
+  });
+
+  it("are not offered for a lesson that is no longer there, once publishing them said so", async () => {
+    const page = await open();
+    await press(page, "Change it");
+    await type(page, "What you changed", "The title.");
+    const answer = holdReads("lessons");
+    server.learn.hidden.add(id);
+    await press(page, "Publish this version");
+    expect(document.activeElement).toBe(document.body);
+    await answer.open();
+    expect(document.activeElement).toBe(page.querySelector("form [role=alert]"));
+    expect(document.activeElement?.textContent).toBe("We can't find that lesson. It may have been removed.");
+    await press(page, "Close and keep my words");
+    expect(page.textContent).not.toContain("You can change this lesson.");
+    expect(button(page, SEE)).toBeDefined();
+  });
+
+  it("are not offered any more once publishing them said that the right is lost", async () => {
+    const page = await open();
+    await press(page, "Change it");
+    await type(page, "What you changed", "The title.");
+    server.learn.members.get(mo)!.moderator = false;
+    await press(page, "Publish this version");
+    expect(page.querySelector("form")?.textContent).toContain("You can’t change this lesson any more. Copy what you want to keep.");
+    expect(button(page, "Publish this version")).toBeUndefined();
+    await press(page, "Close and keep my words");
+    expect(page.textContent).not.toContain("You can change this lesson.");
+  });
+
+  it("say nothing any more about an earlier press, which only someone who may publish can put right", async () => {
+    server.learn.wines.set(wine, { ...server.learn.wines.get(wine)!, hidden: false });
+    id = await publish(server.learn, { wines: [{ wineId: wine, editionId: v2019 }] });
+    const page = await open(), alerts = () => [...page.querySelectorAll("form [role=alert]")].map(({ textContent }) => textContent);
+    await press(page, "Change it");
+    await type(page, "What you changed", "The title.");
+    server.learn.wines.get(wine)!.hidden = true;
+    await press(page, "Publish this version");
+    expect(alerts()).toEqual([expect.stringContaining("Take it off, then publish again.")]);
+    server.learn.members.get(mo)!.moderator = false;
+    await comeBack();
+    expect(alerts()).toEqual(["You can’t change this lesson any more. Copy what you want to keep."]);
+    // They were at the words that are gone.
+    expect(document.activeElement).toBe(page.querySelector("form h2"));
+    server.learn.members.get(mo)!.moderator = true;
+    server.learn.wines.get(wine)!.hidden = false;
+    await revise(id, 1, "Theirs.");
+    await comeBack();
+    await press(page, "Go on with my words");
+    await revise(id, 2, "Theirs again.");
+    await press(page, "Publish this version");
+    expect(alerts()).toEqual([expect.stringContaining("Version 3 came out while you were writing.")]);
+    server.learn.hidden.add(id);
+    fields(page, "Title")[0].focus();
+    await comeBack();
+    expect(alerts()).toEqual(["You can’t change this lesson any more. Copy what you want to keep."]);
+    expect(document.activeElement).toBe(fields(page, "Title")[0]);
+  });
+
+  it.each(["lesson", "lessons"])("are where someone goes on, at the title of the open form, who tried again after a read of %s was lost", async (view) => {
+    id = await publish(server.learn, { wines: [{ wineId: wine, editionId: v2019 }] });
+    const page = await open();
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    if (view === "lessons") server.learn.hidden.add(id);
+    server.lost = [view];
+    page.querySelector("a")!.focus();
+    await comeBack();
+    server.lost = [];
+    await press(page, "Try again");
+    expect(document.activeElement?.textContent).toBe("Change this lesson");
+  });
+
+  it("are where someone goes on who tried again after it could not be read who is here", async () => {
+    await closeWithWords();
+    await cleanup();
+    server.learn.hidden.add(id);
+    server.lost = ["lessons"];
+    const page = await open();
+    server.lost = [];
+    await press(page, "Try again");
+    expect(document.activeElement?.textContent).toBe(SEE);
+  });
+
+  // The lesson's own answer is often there first. The writer has just been told to copy their words, and goes back and forth.
+  it.each([true, false])("keep their place while it is asked who is here, form open: %s", async (isOpen) => {
+    const page = await open();
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    if (!isOpen) await press(page, "Close and keep my words");
+    const { fetch } = globalThis, place = () => (isOpen ? fields(page, "Title")[0] : button(page, SEE));
+    server.learn.hidden.add(id);
+    for (const first of [true, false]) {
+      const answer = holdReads("lessons");
+      await comeBack();
+      expect(page.textContent).toContain("We can't find that lesson.");
+      if (isOpen || !first) expect(place().closest("[inert]:not([hidden])")).not.toBeNull();
+      expect(readable(page)).not.toContain("in this tab");
+      expect(readable(page)).not.toContain("is still here");
+      await answer.open();
+      expect(place().closest("[inert], [hidden]")).toBeNull();
+      vi.stubGlobal("fetch", fetch);
+    }
+  });
+
+  it("can be read by a writer whose account was turned off when the lesson went", async () => {
+    await closeWithWords();
+    await cleanup();
+    server.learn.hidden.add(id);
+    server.learn.members.get(mo)!.turnedOff = true;
+    const page = await open();
+    await press(page, SEE);
+    expect(seen(page)[0]).toBe("Mine");
+  });
+
+  it("are named as lost on a device that keeps nothing, also when the answers take a moment", async () => {
+    keepNothing();
+    const page = await open(), { fetch } = globalThis;
+    vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => { await new Promise((done) => setTimeout(done, 5)); return fetch(address, init); });
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    server.learn.hidden.add(id);
+    server.signedIn = null;
+    await comeBack();
+    for (let n = 0; n < 50 && !page.textContent.includes("You’re signed out."); n += 1) await settle();
+    expect(page.textContent).toContain("This device couldn’t keep what you typed, so that is gone.");
+  });
+
+  it("go with the lesson also when the writer opened the form while it was being removed", async () => {
+    const page = await open(), answer = gate();
+    await press(page, "Remove this lesson");
+    server.hold = answer.shut;
+    await press(page, "Remove for good");
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    await answer.open();
+    expect(page.textContent).toBe("All lessonsLessonThe lesson is removed.");
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("go with the lesson also when it was read as gone before the answer to the removal came", async () => {
+    const page = await open(), answer = gate();
+    await press(page, "Remove this lesson");
+    server.hold = answer.shut;
+    await press(page, "Remove for good");
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    await comeBack();
+    expect(readable(page)).toContain("You can’t change this lesson any more.");
+    await answer.open();
+    expect(readable(page)).toBe("All lessonsLessonThe lesson is removed.We can't find that lesson. It may have been removed.See all lessons");
+    expect(sessionStorage.length).toBe(0);
+  });
+
   it("go with the lesson when the writer removes it", async () => {
     const page = await closeWithWords();
     await press(page, "Remove this lesson");
@@ -255,6 +483,33 @@ describe("a change that is open when the writer comes back to the tab", () => {
     expect(fields(page, "Title")).toEqual([]);
   });
 
+  it("says why a link is held while the form can't be seen", async () => {
+    const page = await open(), answer = gate();
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    await type(page, "What you changed", "The title.");
+    server.hold = answer.shut;
+    await press(page, "Publish this version");
+    server.lost = ["lesson"];
+    await comeBack();
+    const leave = () => act(async () => page.querySelector<HTMLElement>("a")!.click());
+    expect(readable(page)).not.toContain("is still being sent");
+    await leave();
+    expect(readable(page)).toContain("The lesson you are writing is still here. You see it again as soon as this page loads.This lesson is still being sent. Wait for the answer, then leave.");
+    expect(page.textContent!.split("is still being sent")).toHaveLength(2);
+    server.lost = [];
+    await answer.open();
+    await cleanup();
+    keepNothing();
+    const other = await open();
+    await press(other, "Change it");
+    await type(other, "Title", "Mine too");
+    server.lost = ["lesson"];
+    await comeBack();
+    await act(async () => other.querySelector<HTMLElement>("a")!.click());
+    expect(readable(other)).toContain("This device can’t keep what you typed. Wait for this page to load, or reload it to throw that away.");
+  });
+
   it("stays with its words when the writer may not change the lesson any more", async () => {
     const page = await open();
     await press(page, "Change it");
@@ -280,6 +535,28 @@ describe("a change that is open when the writer comes back to the tab", () => {
     await comeBack();
     expect(page.querySelector("article")).toBeNull();
     expect(readable(page)).toContain("The lesson you were writing is still in this tab.");
+  });
+
+  it("leaves nothing hidden and warns about nobody when its own version comes back first", async () => {
+    const page = await open(), check = gate();
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    // Out of use while it is asked who is here, and in its place all the time.
+    server.nextRead = [check.shut.then(() => null)];
+    await comeBack();
+    expect(page.querySelector("form")!.closest("[inert]:not([hidden])")).not.toBeNull();
+    expect(page.textContent).not.toContain("is still here");
+    await check.open();
+    await type(page, "What you changed", "The title.");
+    const answer = gate();
+    server.hold = answer.shut;
+    await press(page, "Publish this version");
+    await comeBack();
+    expect(page.textContent).not.toContain("came out while you were writing");
+    await answer.open();
+    expect(page.querySelector("h1")?.textContent).toBe("Mine");
+    expect(page.querySelector("[inert]")).toBeNull();
+    expect(button(page, "Change it")).toBeDefined();
   });
 
   it("doesn't tell the next person what the last one did", async () => {
@@ -341,5 +618,26 @@ describe("without a connection", () => {
     drop();
     await comeBack();
     expect(readable(page)).not.toMatch(/What you typed|know yet/);
+  });
+
+  it("a writer still reads that their words for a lesson that is gone are kept", async () => {
+    const page = await open();
+    await press(page, "Change it");
+    await type(page, "Title", "Mine");
+    await press(page, "Close and keep my words");
+    server.learn.hidden.add(id);
+    await comeBack();
+    expect(readable(page)).toContain("What you wrote for it is still in this tab.");
+    const see = button(page, "See what you wrote"), answer = gate();
+    see.focus();
+    server.nextRead = [1, 2].map(() => answer.shut.then(() => null));
+    await comeBack();
+    expect(see.closest("[inert]:not([hidden])")).not.toBeNull();
+    await answer.open();
+    expect(document.activeElement).toBe(see);
+    drop();
+    await comeBack();
+    expect(readable(page)).toContain("What you typed is kept in this tab.");
+    expect(readable(page)).not.toContain("What you wrote");
   });
 });
