@@ -7,5 +7,3 @@ export function callsAs(accessToken: string): MemberRpc {
   const client: ReceivingDb = createStatelessAuthClient();
   return (name, args) => client.rpc(name, args).setHeader("Authorization", `Bearer ${accessToken}`);
 }
-/** Calls with the client's own key. */
-export const callsWith = (client: ReceivingDb): MemberRpc => (name, args) => client.rpc(name, args);
