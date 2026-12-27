@@ -95,7 +95,9 @@ exception when others then return sqlerrm;end $f$;
 select is(pg_temp.unseen(format('select pg_temp.vintage(1,46,%L,%L)',pg_temp.wine('hill'),'2015')),'LOOKED','a member in good standing has the page looked up');
 select is(pg_temp.unseen(format('insert into public.age_confirmations(member_id,rule_version,country,data_region) values(%L,%L,%L,%L);select pg_temp.vintage(2,47,%L,%L)',
  pg_temp.member(2),'age-0','US','local-synthetic',pg_temp.wine('hill'),'2015')),'PEOPLE_AGE_NEEDED','one whose age answer is old does not');
-select is(pg_temp.unseen(format('update public.surface_switches set is_on=false where kind=%L;select member_internal.assert_can_act(%L,%L,%L)','wine_page',pg_temp.actor(1),'add_vintage','wine_page')),'SAFETY_NOT_OPEN','and the switch holds for vintages');
+-- With the switch off, a vintage is refused by the command itself. What the first statement did is undone with the refusal.
+create function pg_temp.after(p_first text,q text) returns text language plpgsql as $$ begin execute p_first;execute q;return 'ok';exception when others then return sqlerrm;end $$;
+select is(pg_temp.after($$update public.surface_switches set is_on=false where kind='wine_page'$$,format('select pg_temp.vintage(1,48,%L,%L)',pg_temp.wine('hill'),'2015')),'SAFETY_NOT_OPEN','and the switch holds for vintages');
 
 -- What is refused before anything else.
 select is(pg_temp.said(format('select pg_temp.add(1,50,pg_temp.typed(%L,%L),%L,%L)',n,m,v,x)),'22023 WINES_REQUEST_INVALID',what) from (values
