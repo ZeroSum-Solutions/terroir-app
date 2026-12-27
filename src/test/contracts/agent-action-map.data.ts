@@ -90,6 +90,9 @@ export const actionRows: readonly ActionRow[] = [
   { action: "Block, mute or report someone, or decide a report as a moderator", handler: "src/app/api/pilot/safety/route.ts", method: "POST", changes: ["permissions", "other"],
     domainFunction: "`createContact` (`set_member_contact`, `report_content`, `decide_case`)", pages: "`/pilot/people`, `/pilot/safety`, `/pilot/safety/desk`", assistantCanPropose: false, kinds: [],
     note: "Person action. `block`, `unblock`, `mute` and `unmute` write only the signed-in person's own list, and a block also ends follows and waiting requests between the two. `report` adds one report with a copy of the reported words. `decide` is for a moderator alone: it adds one decision to a case, which can hide what was reported, or warn or suspend the person who wrote it, and tells them." },
+  { action: "Add a wine page or a vintage, or link one's own wine to a page", handler: "src/app/api/pilot/wines/route.ts", method: "POST", changes: ["other"],
+    domainFunction: "`createWineCommands` (`add_wine_page`, `add_wine_vintage`, `link_own_wine`, `unlink_own_wine`)", pages: "none yet", assistantCanPropose: false, kinds: [],
+    note: "Person action. `add_wine` and `add_vintage` add a page that everyone can read, or a vintage to one, and need a joined member. `link` and `unlink` write only which page one of the person's own wines, or of a restaurant whose stock they manage, belongs to. Suggesting a merge, deciding one and checking a page answer 503 until they have a database function." },
   { action: "Add or delete a photo", handler: "src/app/api/pilot/media/route.ts", method: "POST", changes: ["other"],
     domainFunction: "`storePhoto` (`start_media_upload`, `finish_media_upload`), `deletePhoto` (`delete_media`), `removeDeletedFiles` (`claim_media_removals`, `confirm_media_removed`)",
     pages: "none yet", assistantCanPropose: false, kinds: [],
@@ -166,7 +169,6 @@ export const consumerRoutes: Readonly<Record<string, "not connected" | "reads">>
   reviews: "not connected",
   storage: "not connected",
   story: "not connected",
-  wines: "not connected",
 };
 const CONSUMER = {
   "not connected": "Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.",

@@ -1,10 +1,11 @@
-import { notReady } from "@/lib/pilot/not-ready";
+import { commandWines } from "./wines-http";
+import { readWines } from "./wines-reads";
 
-/** Wines: finding, reading and linking wine pages. Not connected yet. */
-export async function GET(): Promise<Response> {
-  return notReady();
+/** Wines: one page for each wine, its vintages, and the links from people's own wines to it. Finding a wine is not connected yet. */
+export async function GET(request: Request): Promise<Response> {
+  return readWines(request);
 }
 
-export async function POST(): Promise<Response> {
-  return notReady();
+export async function POST(request: Request): Promise<Response> {
+  return commandWines(request);
 }
