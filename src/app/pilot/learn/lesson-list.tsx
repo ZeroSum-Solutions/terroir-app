@@ -6,7 +6,7 @@ import { progressOf, type LessonRow } from "@/domains/pilot/learn/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 
 import { CARD } from "../setup/setup-api";
-import { ByLine, LearnProblemCard, lessonHref, PROGRESS, useGoOn } from "./learn-parts";
+import { ByLine, LearnProblemCard, lessonHref, PROGRESS, ShowMore, useGoOn } from "./learn-parts";
 import { dayOf } from "./learn-words";
 import styles from "./learn.module.css";
 import { useLearnRead } from "./use-learn-read";
@@ -14,19 +14,20 @@ import { useLearnRead } from "./use-learn-read";
 /** Every lesson, newest first. */
 export function LessonList() {
   const list = useLearnRead({ view: "lessons" });
-  const { body, confirmed, loading, problem, ask } = list;
+  const { body, confirmed, task, problem, ask } = list;
   const rows = useGoOn<HTMLDivElement>(list.goOn);
 
   return (
     <div className="grid gap-lg">
-      {body === null && loading ? <p role="status" className="text-control text-ink-soft">Loading lessons…</p> : null}
-      {problem ? <LearnProblemCard problem={problem} onRetry={ask} /> : null}
+      {body === null && task !== null ? <p role="status" className="text-control text-ink-soft">Loading lessons…</p> : null}
+      {problem?.task === "all" ? <LearnProblemCard problem={problem} onRetry={() => ask("all")} /> : null}
       {body ? (
         <div ref={rows}>
           {body.rows.length === 0 ? <p tabIndex={-1} className="text-control outline-none">There are no lessons yet.</p>
             : <ul className="grid gap-md">{body.rows.map((lesson) => <LessonCard key={lesson.lessonId} lesson={lesson} confirmed={confirmed} />)}</ul>}
         </div>
       ) : null}
+      <ShowMore list={list} words="Show more lessons" />
     </div>
   );
 }

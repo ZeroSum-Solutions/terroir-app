@@ -35,7 +35,7 @@ function Lesson({ id }: { id: string }) {
   const report = useRef<HTMLDivElement>(null);
   const { body, accountId, problem, ask, goOn } = useLearnRead({ view: "lesson", id }, { sheets: report });
   const top = useGoOn<HTMLElement>(goOn);
-  const failed = problem ? <LearnProblemCard problem={problem} onRetry={ask} /> : null;
+  const failed = problem ? <LearnProblemCard problem={problem} onRetry={() => ask("all")} /> : null;
   if (body === null) return <><Title>Lesson</Title>{failed ?? <p role="status" className="text-control text-ink-soft">Loading the lesson…</p>}</>;
   return (
     <>

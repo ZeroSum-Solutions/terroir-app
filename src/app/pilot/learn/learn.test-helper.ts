@@ -2,7 +2,7 @@ import { act } from "react";
 import { vi } from "vitest";
 
 import { FakeLearn } from "@/domains/pilot/learn/fake";
-import { LEARN_REFUSALS, type LearnAnswer, type LearnCommand, type LearnQuery, type LessonContent, type WriteAs } from "@/domains/pilot/learn/port";
+import { LEARN_REFUSALS, LESSON_HOURLY_ALLOWANCE, type LearnAnswer, type LearnCommand, type LearnQuery, type LessonContent, type WriteAs } from "@/domains/pilot/learn/port";
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 
 export const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -52,6 +52,16 @@ export async function run(learn: FakeLearn, accountId: string, command: LearnCom
 export const publish = (learn: FakeLearn, change: Partial<LessonContent> = {}, author: WriteAs = { kind: "terroir" }) =>
   run(learn, author.kind === "terroir" ? mo : pat, { kind: "publish", author, content: content(change) });
 
+/** Publishes "Lesson 1" and so on, past the screen. One person may publish only so many in an hour, so they take turns. */
+export async function publishMany(learn: FakeLearn, count: number, about: Partial<LessonContent> = {}): Promise<string[]> {
+  const ids: string[] = [];
+  for (let n = 1; n <= count; n += 1) {
+    const accountId = uuid(500 + Math.floor(n / LESSON_HOURLY_ALLOWANCE.write_lesson));
+    learn.join({ accountId, memberId: accountId, handle: "mod", displayName: "Example Person", moderator: true });
+    ids[n - 1] = await run(learn, accountId, { kind: "publish", author: { kind: "terroir" }, content: content({ title: `Lesson ${n}`, ...about }) });
+  }
+  return ids;
+}
 /** Something that is waited for until `open` is called. */
 export function gate() {
   let open!: () => void;
@@ -72,6 +82,12 @@ function focusNobody() {
   field.blur();
   field.remove();
 }
+const outOfUse = (one: Element | null) => Boolean(one?.closest("[inert], [hidden], :disabled"));
+export const loseFocus = () => { if (outOfUse(document.activeElement)) focusNobody(); };
+// A browser gives no focus to a part that can't be used, and takes it from one that can't be used any more, a moment later. This one does neither by itself.
+const { focus: giveFocus } = HTMLElement.prototype;
+HTMLElement.prototype.focus = function focused(this: HTMLElement, options?: FocusOptions) { if (!outOfUse(this)) giveFocus.call(this, options); };
+new MutationObserver(() => setTimeout(loseFocus)).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["inert", "hidden", "disabled"] });
 /** Presses a button and waits for what comes of it. It loses the focus at once, as it does by being busy, and in Safari always. */
 export async function press(page: Element, words: string) {
   const one = button(page, words);
@@ -86,5 +102,6 @@ export const links = (page: Element) => [...page.querySelectorAll("a")].map((lin
 /** A return to the tab, which asks again who is here. */
 export async function comeBack() {
   await act(async () => requestPilotVisibilityCheck());
+  loseFocus();
   await settle();
 }

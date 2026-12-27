@@ -14,6 +14,7 @@ export type LearnProblem = { ok: false; code: LearnRefusalCode | typeof AGE_NEED
 export type LearnPage<Q extends LearnQuery> = { ok: true; accountId: string | null; body: LearnRead<Q["view"]> };
 
 const NOT_READ: LearnProblem = { ok: false, code: "unknown", words: "We couldn’t load this. Check the connection, then try again." };
+const NOTHING_SAVED = " Nothing was saved.";
 /** A read saves nothing, so the route answers these in other words than the port's. */
 const REWORDED_FOR_READS: readonly string[] = ["PEOPLE_AGE_NEEDED", "SETUP_ACTOR_DISABLED"] satisfies LearnRefusalCode[];
 const refusalSchema = z.object({ code: z.string().optional(), message: z.string().optional() });
@@ -23,7 +24,7 @@ const answerSchema = z.strictObject({ version: z.literal(1), accountId: z.string
 async function problemOf(response: Response): Promise<LearnProblem> {
   const answer = refusalSchema.safeParse(await response.json().catch(() => null)).data;
   const { code, message } = { message: answer?.message, code: answer?.code ?? (response.status === 401 ? "SETUP_AUTH_REQUIRED" : "") };
-  if (isLearnRefusal(code)) return { ok: false, code, words: (REWORDED_FOR_READS.includes(code) && message) || LEARN_REFUSALS[code].message };
+  if (isLearnRefusal(code)) return { ok: false, code, words: (REWORDED_FOR_READS.includes(code) && message) || LEARN_REFUSALS[code].message.replace(NOTHING_SAVED, "") };
   if (code === "not_ready") return { ok: false, code, words: "This part of Terroir is not ready yet." };
   if (code === AGE_NEEDED) return { ok: false, code, words: message ?? "Confirm your age to see this." };
   return NOT_READ;

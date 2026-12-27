@@ -10,6 +10,7 @@ import { guarded } from "@/lib/pilot/guarded-link";
 import { PRIMARY_LINK } from "../setup/setup-api";
 import type { LearnProblem } from "./learn-api";
 import styles from "./learn.module.css";
+import type { ListRead } from "./use-learn-read";
 
 export const LESSONS = "/pilot/learn";
 export const lessonHref = (lessonId: string) => `${LESSONS}/lesson?id=${lessonId}`;
@@ -55,21 +56,30 @@ const WAY_ON: Partial<Record<LearnProblem["code"], { href: string; words: string
  * Why nothing came, with the way on. Someone who pressed for it goes on at its words, which may be out of sight on a small screen.
  * Without `onRetry` there is nothing to try again.
  */
-export function LearnProblemCard({ problem, onRetry }: { problem: LearnProblem & { pressed: boolean }; onRetry?: () => void }) {
+export function LearnProblemCard({ problem, onRetry }: { problem: LearnProblem & { pressed: boolean; card?: string }; onRetry?: () => void }) {
   const words = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (!problem.pressed || words.current === null || !focusIsFree(words.current)) return;
     words.current.focus({ preventScroll: true });
     words.current.scrollIntoView?.({ block: "center" });
   }, [problem]);
-  if (problem.code === "not_ready") return <p ref={words} tabIndex={-1} className="text-control text-ink-soft outline-none">{problem.words}</p>;
+  if (problem.code === "not_ready") return <p ref={words} tabIndex={-1} data-problem={problem.card} className="text-control text-ink-soft outline-none">{problem.words}</p>;
   const way = WAY_ON[problem.code];
   return (
-    <div className="grid justify-items-start gap-md">
+    <div data-problem={problem.card} className="grid justify-items-start gap-md">
       <p ref={words} tabIndex={-1} role="alert" className={`${styles.problem} text-control outline-none`}>{problem.words}</p>
       {way ? <Link href={way.href} onClick={guarded(way.href)} className={PRIMARY_LINK}>{way.words}</Link>
         : problem.code === "SETUP_AUTH_REQUIRED" ? <SignIn className={PRIMARY_LINK} />
           : onRetry && problem.code !== "SETUP_ACTOR_DISABLED" ? <PressButton onClick={onRetry}>Try again</PressButton> : null}
     </div>
   );
+}
+
+/** Under a list: the button for the rest of it, or why that didn't come. */
+export function ShowMore({ list: { more, task, problem, ask }, words }: { list: ListRead; words: string }) {
+  const show = () => ask("more");
+  if (problem?.task === "more") return <LearnProblemCard problem={problem} onRetry={show} />;
+  // While all of it is read again, on a return to the tab, a disabled button would lose the focus.
+  const waits = task === "all";
+  return more ? <PressButton className="justify-self-start" busy={task === "more"} aria-disabled={waits || undefined} onClick={waits ? undefined : show}>{words}</PressButton> : null;
 }
