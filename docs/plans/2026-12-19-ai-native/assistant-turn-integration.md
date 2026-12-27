@@ -84,3 +84,6 @@ with `404` (`src/app/api/pilot/agent/turn/proxy.test.ts`).
    quantity, add a balance check at confirmation time.
 5. **Canonical scope selection.** When scope selection becomes case-insensitive,
    update the uppercase-scope test from `403` to the canonical result.
+6. **What a live model says.** Check a live model's own words before one is switched on:
+   figures that no read gave, and claims of having saved something that only a person
+   can confirm. A start is on the branch `feat/ask-turn-checks-main`.
