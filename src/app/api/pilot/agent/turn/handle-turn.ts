@@ -130,7 +130,7 @@ async function earlierTurns({ expected, key, body, store, assistant, signal }: T
   try {
     const chat = await unlessStopped(signal, () => store.read(expected.scope, key.conversationId, RELOAD_TURN_LIMIT, key.turn));
     if (!chat) return { kind: "failed", reason: "model_unavailable" };
-    return await unlessStopped(signal, () => accept(context, chat.turns.filter(({ status }) => status === "answered"), body.message)) ?? { kind: "refused", reason: "question_not_taken" };
+    return await unlessStopped(signal, () => accept(context, chat.turns.filter(({ status, resultKind }) => status === "answered" && resultKind !== "refused"), body.message)) ?? { kind: "refused", reason: "question_not_taken" };
   } catch (error) {
     if (signal.aborted) throw error;
     noteFailure(error);

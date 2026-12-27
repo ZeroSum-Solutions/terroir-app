@@ -95,6 +95,15 @@ describe("a turn in live mode", () => {
     expect(lastSent()).not.toContain("Sample Reserve are left");
   });
 
+  it("goes on from no refused turn, even one with the mark", async () => {
+    await say(1, LEFT);
+    stored(1).resultKind = "refused";
+    expect(stored(1).accepted).toBe(true);
+    const before = calls();
+    expect(await say(2, "What about the Sample Reserve?")).toMatchObject(REFUSED);
+    expect(calls()).toEqual(before);
+  });
+
   it("reads a stored question whole and afresh, whatever its mark says", async () => {
     await say(1, LEFT);
     stored(1).personText = `${LEFT}${" ".repeat(1_600)}Is it safe in pregnancy?`;

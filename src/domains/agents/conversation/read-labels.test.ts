@@ -94,6 +94,8 @@ describe("read labels", () => {
     expect(long.length).toBeLessThanOrEqual(MESSAGE_LIMIT);
     expect(long.endsWith(`word\n\n${READ_NOTICES.no_read}`)).toBe(true);
     expect(withNotice("text", null)).toBe("text");
+    // The store cuts what is longer to fit its mark, and a reload would then show other words.
+    expect(withNotice("a".repeat(MESSAGE_LIMIT + 1), null)).toBe("a".repeat(MESSAGE_LIMIT));
   });
 
   it("never splits a character at the clip", () => {

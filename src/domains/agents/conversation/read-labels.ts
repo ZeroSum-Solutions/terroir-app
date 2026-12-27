@@ -149,10 +149,10 @@ function clipUnits(text: string, room: number): string {
  * character in two.
  */
 export function withNotice(text: string, notice: string | null): string {
-  if (notice === null) return text;
-  const room = MESSAGE_LIMIT - BREAK.length - notice.length;
+  const added = notice === null ? "" : `${BREAK}${notice}`;
+  const room = MESSAGE_LIMIT - added.length;
   const words = text.length > room ? clipUnits(text, room).trimEnd() : text;
-  return `${words}${BREAK}${notice}`;
+  return `${words}${added}`;
 }
 
 const escaped = (sentence: string) => sentence.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
