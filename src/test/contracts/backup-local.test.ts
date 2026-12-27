@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { parseBackupArgs, verifyBackupTarget } from "../../../scripts/backup/backup-local.mjs";
 import { assertOutsideRepository, publishBackup, readBackupFolder, readRecipients } from "../../../scripts/backup/backup-files.mjs";
-import { INVENTORY_SQL, openSnapshot, writeServiceFile } from "../../../scripts/backup/database-reader.mjs";
-import { IMAGE, PHOTO, RECIPIENT, backUp, digest, fakeTools, makePlaces, makeWorld, verify, type Places, type World } from "../backup-fixture";
+import { HAS_MEMBER_PHOTOS_SQL, INVENTORY_SQL, MEMBER_PHOTOS_SQL, openSnapshot, writeServiceFile } from "../../../scripts/backup/database-reader.mjs";
+import { DELETED_PHOTO, IMAGE, MEMBER_PHOTO, PHOTO, RECIPIENT, backUp, digest, fakeTools, makePlaces, makeWorld, verify, type Places, type World } from "../backup-fixture";
 import { runBounded } from "../bounded-child";
 
 let world: World;
@@ -92,10 +92,12 @@ describe("backup:local output", () => {
     const manifest = JSON.parse(readFileSync(files.manifestFile, "utf8"));
     expect(manifest).toMatchObject({
       source: { project_ref: "terroir-rebuild-local", github_run_id: "local" }, dump: { table_data_entries: 3, sha256: digest("dump bytes") },
-      database_image: IMAGE, stored_files: { count: 3, accepted_missing: 0 }, encryption: { recipient_sha256: digest(RECIPIENT) },
+      database_image: IMAGE, stored_files: { count: 4, accepted_missing: 0 }, encryption: { recipient_sha256: digest(RECIPIENT) },
     });
-    // The dump and both evidence children share the exported snapshot; the key stays out of every command and line.
+    // The dump, both evidence children and all that is read about files share the exported snapshot; the key stays out of every command and line.
     expect(calls.find(call => call.startsWith("pg_dump --format"))).toContain("--snapshot=00000003-0000001B-1");
+    const reads = calls.filter(call => call.startsWith("psql ") && call.includes("set transaction snapshot '00000003-0000001B-1'"));
+    expect(reads.map(call => [INVENTORY_SQL, HAS_MEMBER_PHOTOS_SQL, MEMBER_PHOTOS_SQL].findIndex(sql => call.includes(sql)))).toEqual([0, 1, 2]);
     expect(calls.filter(call => call.startsWith("node "))).toEqual(["node collect-database-evidence.mjs", "node assert-dump-coverage.mjs"]);
     expect([...calls, ...log, ...requests.map(({ url }) => url)].join("\n")).not.toContain("service-key-stand-in");
     expect(requests.map(({ url }) => url)).toContain("http://127.0.0.1:58321/storage/v1/object/authenticated/invoice-images/shop/invoice%201.jpg");
@@ -167,7 +169,9 @@ describe("backup:local output", () => {
 describe("backup:local refuses an incomplete source", () => {
   const refusals: Array<[string, (world: World) => void, RegExp]> = [
     ["a table missing from the dump", w => { w.archive.pop(); }, /omitted table data for: supabase_migrations\.schema_migrations/],
-    ["a bottle photo with no storage row", w => { w.inventory.objects.shift(); }, /1 bottle photo\(s\) have no stored file/],
+    ["a bottle photo with no storage row", w => { w.inventory.objects.shift(); }, /1 photo\(s\) have no stored file, .*: collection-evidence/],
+    ["a member's photo with no storage row", w => { w.inventory.objects.splice(2, 1); }, /1 photo\(s\) have no stored file, .*: member-media\/0+-.*aa\.webp$/],
+    ["a member's photo with one changed byte", w => { w.contents[`member-media/${MEMBER_PHOTO}`] = "member bytez"; }, /photo does not match its recorded SHA-256 and size: member-media/],
     ["a storage row whose file is gone", w => { delete w.contents[`collection-evidence/${PHOTO}`]; }, /missing or unreadable: collection-evidence.*404/],
     ["a photo with one changed byte", w => { w.contents[`collection-evidence/${PHOTO}`] = "photo bytez"; }, /does not match its recorded SHA-256/],
     ["a file shorter than its record", w => { w.contents["wine-images/shop/wine.png"] = "wine"; }, /wrong size: wine-images/],
@@ -195,7 +199,20 @@ describe("backup:local refuses an incomplete source", () => {
     expect(report).toMatchObject({ ok: true, accepted_missing_images: 1 });
     expect(verified.at(-1)).toMatch(/^Result: PASS, without 1 image\(s\) accepted as already lost, in/);
     world.inventory.objects.shift();
-    expect((await backUp(world, places, {}, true)).error?.message).toMatch(/bottle photo\(s\) have no stored file/);
+    expect((await backUp(world, places, {}, true)).error?.message).toMatch(/1 photo\(s\) have no stored file/);
+  });
+
+  it("does not ask for a file in member-media that no photo has, and takes a photo that its owner deletes during the copy", async () => {
+    const tools = fakeTools(world, call => {
+      if (call.includes("storage.objects") && !call.includes("set transaction snapshot")) {
+        world.memberPhotos = [];
+        world.inventory.objects = world.inventory.objects.filter(({ path }) => path !== DELETED_PHOTO);
+      }
+    });
+    const { error, log, requests } = await backUp(world, places, { step: tools.step });
+    expect(error).toBeNull();
+    expect(log).toContain("Left out 1 file(s) of members' photos that never finished, or were deleted and are in no open report.");
+    expect(requests.filter(({ url }) => url.includes("/member-media/")).map(({ url }) => url.split("/").at(-1))).toEqual([MEMBER_PHOTO]);
   });
 
   it("a stored file replaced while the copy ran", async () => {
@@ -295,5 +312,8 @@ describe("backup:local snapshot session", () => {
     for (const source of ["storage.objects", "public.collection_photos", "raw_image_path", "extra_image_paths", "hero_image_url", "c.image_url from public.xwines_catalog"]) {
       expect(INVENTORY_SQL).toContain(source);
     }
+    expect(MEMBER_PHOTOS_SQL).toMatch(/'path', m\.media_id \|\| '\.webp',\s+'sha256', m\.sha256, 'bytes', m\.stored_bytes\)/);
+    // The app keeps the file of a deleted photo while a moderator may still have to look at it, so a backup keeps it too.
+    expect(MEMBER_PHOTOS_SQL).toContain("where m.stored_at is not null and (m.deleted_at is null or member_internal.is_evidence(m.media_id))");
   });
 });

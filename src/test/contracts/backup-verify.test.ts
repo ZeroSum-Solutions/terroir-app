@@ -30,7 +30,7 @@ describe("backup:verify", () => {
     const { report, calls, stopped, log } = await verify(world, places, folder);
     expect(report).toMatchObject({
       ok: true, failures: [], migration_version: "0199", table_count: 3, row_count: 6, content_checksums: 3,
-      stock_balances: 2, bottle_photos: 1, stored_files: 3, accepted_missing_images: 0,
+      stock_balances: 2, bottle_photos: 1, member_photos: 1, stored_files: 4, left_out_files: 1, accepted_missing_images: 0,
     });
     for (const key of ["unpack_seconds", "restore_seconds", "compare_seconds", "total_seconds"]) expect(report[key], key).toBeGreaterThan(0);
     const reports = readdirSync(places.out).filter(name => name.endsWith(".json"));
@@ -52,6 +52,14 @@ describe("backup:verify", () => {
     expect(calls.join("\n")).not.toMatch(/58321|58322|supabase_db_/);
   });
 
+  it("still verifies a backup from before members had photos", async () => {
+    world.memberPhotos = null;
+    world.inventory.objects = world.inventory.objects.filter(({ bucket }) => bucket !== "member-media");
+    const old = await backUp(world, places);
+    expect(old.error).toBeNull();
+    expect((await verify(world, places, old.folder)).report).toMatchObject({ ok: true, member_photos: 0, stored_files: 3 });
+  });
+
   const restored: Array<[string, (restored: World) => void, RegExp]> = [
     ["a missing table", w => { w.evidence.tables.pop(); }, /table inventory differs for supabase_migrations\.schema_migrations/],
     ["a different row count", w => { w.evidence.tables[1].row_count = 1; }, /row count differs for public\.stock_balances/],
@@ -59,7 +67,8 @@ describe("backup:verify", () => {
     ["another migration version", w => { w.evidence.migration_version = "0198"; }, /migration version differs/],
     ["a balance that is not its postings' sum", w => { w.ledger.mismatches = 1; }, /1 of 2 stock balances do not equal the sum/],
     ["a photo row whose digest differs", w => { w.inventory.photos[0].sha256 = digest("other"); }, /does not match its recorded SHA-256 and size: collection-evidence/],
-    ["a photo row with no file in the backup", w => { w.inventory.photos.push({ path: "tenant/lost.jpg", sha256: digest("x"), bytes: 1 }); }, /bottle photo is missing: collection-evidence\/tenant\/lost\.jpg/],
+    ["a photo row with no file in the backup", w => { w.inventory.photos.push({ path: "tenant/lost.jpg", sha256: digest("x"), bytes: 1 }); }, /photo is missing: collection-evidence\/tenant\/lost\.jpg/],
+    ["a member's photo with no file in the backup", w => { w.memberPhotos!.push({ path: "lost.webp", sha256: digest("x"), bytes: 1 }); }, /photo is missing: member-media\/lost\.webp/],
     ["a storage row missing after the restore", w => { w.inventory.objects.pop(); }, /not listed in the database: wine-images/],
     ["an image reference with no file", w => { w.inventory.invoice_paths.push("shop/lost.jpg"); }, /referenced image is missing: invoice-images\/shop\/lost\.jpg/],
   ];
