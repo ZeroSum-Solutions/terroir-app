@@ -109,6 +109,8 @@ describe("what a member does", () => {
     await signIn();
     replies.set(REPORT, raise("Could not find the function public.report_content", "PGRST202", 404));
     expect(await post(report)).toMatchObject({ status: 503, code: "not_ready" });
+    replies.set(DECIDE, raise("Could not find the function public.decide_case", "PGRST202", 404));
+    expect(await post(decide({ action: "dismiss" }))).toMatchObject({ status: 503, code: "not_ready" });
     // A block that can't be found is a fault: joining waits for it.
     replies.set(CONTACT, raise("Could not find the function public.set_member_contact", "PGRST202", 404));
     expect(await post({ kind: "block", memberId: other })).toMatchObject({ status: 503, code: "SAFETY_UNAVAILABLE", message: expect.stringContaining("nothing was saved") });
@@ -157,10 +159,14 @@ describe("what a member reads", () => {
 
   it("keeps the words of a refusal about the desk", async () => {
     await signIn();
-    replies.set(rpc("read_case_desk"), raise("SAFETY_NOT_MODERATOR"));
-    expect(await get("?view=desk&state=open")).toMatchObject({ status: 403, code: "SAFETY_NOT_MODERATOR" });
-    replies.set(rpc("read_case"), raise("SAFETY_NOT_FOUND"));
-    expect(await get(`?view=case&kind=member_profile&id=${other}`)).toMatchObject({ status: 404, code: "SAFETY_NOT_FOUND" });
+    for (const [name, query] of [["read_case_desk", "?view=desk&state=open"], ["read_case", `?view=case&kind=member_profile&id=${other}`]]) {
+      for (const code of ["SAFETY_NOT_MODERATOR", "SAFETY_SUSPENDED", "SAFETY_NOT_FOUND"] as const) {
+        replies.set(rpc(name), raise(code));
+        expect(await get(query)).toEqual({ status: SAFETY_REFUSALS[code].status, code, message: SAFETY_REFUSALS[code].message });
+      }
+      replies.set(rpc(name), raise("PEOPLE_AGE_NEEDED"));
+      expect(await get(query)).toMatchObject({ status: 403, code: "PEOPLE_AGE_NEEDED", message: expect.stringMatching(/^Confirm that you are 21 or older/u) as string });
+    }
   });
 
   it.each(["", "?view=toString", "?view=relation", "?view=relation&memberId=1", "?view=blocks&after=", "?view=blocks&view=mutes", "?view=blocks&accountId=1", "?view=standing&after=a", "?view=desk", "?view=desk&state=all",

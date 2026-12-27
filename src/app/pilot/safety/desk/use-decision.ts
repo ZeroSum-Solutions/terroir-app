@@ -57,7 +57,7 @@ export function useDecision({ found, list, accountId, held, onSend, onSaved, onO
   /** How many reads had begun when the last refusal came. Only a later one shows how the case is after it. */
   const [refusedAt, setRefusedAt] = useState(0);
   /** The decision on its way. */
-  const sent = useRef<Pick<Outcome, "on" | "decision" | "order"> | null>(null);
+  const sent = useRef<(Pick<Outcome, "on" | "decision" | "order"> & { note: string }) | null>(null);
   /** The last one that was not saved, or may not have been, for as long as the page says so. */
   const unsaved = useRef<Outcome | null>(null);
   const left = useRef(false);
@@ -74,7 +74,7 @@ export function useDecision({ found, list, accountId, held, onSend, onSaved, onO
 
   const { send, busy, ...answer } = useSafetyCommand(accountId, (refused) => {
     if (sent.current === null) return;
-    const mine = sent.current, made = mine.on.seen.decisions, words = JSON.stringify(mine.decision);
+    const mine = sent.current, made = mine.on.seen.decisions, words = JSON.stringify([mine.decision, mine.note]);
     const before = doubt?.made === made ? doubt.of : [];
     sent.current = null;
     // The same one sent again is one decision, unless the server has said that the last try was not saved.
@@ -92,7 +92,7 @@ export function useDecision({ found, list, accountId, held, onSend, onSaved, onO
 
   async function decide(on: Case, reports: number, decision: Decision, note: string) {
     if (busy) return;
-    sent.current = { on: { item: on.item, about: on.about, seen: on.seen }, decision, order: (order += 1) };
+    sent.current = { on: { item: on.item, about: on.about, seen: on.seen }, decision, note, order: (order += 1) };
     unsaved.current = null;
     // The case shows by now what became of the one that never got an answer.
     if (doubt?.made !== on.seen.decisions) setDoubt(null);

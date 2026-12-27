@@ -14,6 +14,19 @@ async function press(page: Page, target: Locator): Promise<void> {
   await target.click();
 }
 
+/** What the Safety API itself answers this person: a page could leave out what it should never have been sent. */
+async function asked(page: Page, query: string, command?: object): Promise<{ status: number; text: string }> {
+  if (!command) {
+    const read = await page.request.get(`/api/pilot/safety${query}`);
+    return { status: read.status(), text: await read.text() };
+  }
+  const { accountId } = await (await page.request.get("/api/pilot/safety?view=standing")).json() as { accountId: string };
+  const sent = await page.request.post("/api/pilot/safety", {
+    headers: { origin: new URL(page.url()).origin }, data: { version: 1, accountId, operationKey: crypto.randomUUID(), command },
+  });
+  return { status: sent.status(), text: await sent.text() };
+}
+
 /** Decides the open case. */
 async function decide(page: Page, action: string, why: string, rule?: string): Promise<void> {
   const choice = page.getByRole("radio", { name: action });
@@ -58,12 +71,24 @@ test("a report reaches a moderator, who hides the profile and brings it back, an
   const further = moPage.getByRole("button", { name: "Show later cases" });
   await expect(theCase.or(further).first()).toBeVisible();
   // The oldest cases come first, and other runs may have left some.
-  while (!(await theCase.isVisible())) await press(moPage, further);
+  while (!(await theCase.isVisible())) {
+    const more = moPage.waitForResponse((response) => response.url().includes("view=desk") && response.url().includes("after="));
+    await press(moPage, further);
+    await more;
+    await expect(theCase.or(moPage.locator("button:enabled", { hasText: "Show later cases" })).first()).toBeVisible();
+  }
   await press(moPage, theCase);
   await expect(moPage.getByRole("heading", { name: new RegExp(`Profile of .*${bea.name}`) })).toBeVisible();
   await expect(moPage.getByRole("listitem").filter({ hasText: "Spam or a scam" }).first()).toBeVisible();
   // The desk never says who reported it.
-  for (const trace of [ada.name, ada.handle, ada.email]) expect(await moPage.content()).not.toContain(trace);
+  const item = { kind: "member_profile", id: new URL(moPage.url()).searchParams.get("id")! };
+  const caseQuery = `?view=case&kind=${item.kind}&id=${item.id}`;
+  const shown = await asked(moPage, caseQuery);
+  expect(shown.status).toBe(200);
+  for (const trace of [ada.name, ada.handle, ada.email]) {
+    expect(await moPage.content()).not.toContain(trace);
+    expect(shown.text).not.toContain(trace);
+  }
   await decide(moPage, "Hide it", "An invented reason.", "Spam or a scam");
 
   await find(adaPage, bea.handle);
@@ -74,7 +99,18 @@ test("a report reaches a moderator, who hides the profile and brings it back, an
   await expectSoundPage(beaPage, "/pilot/safety", "Safety");
   await expect(beaPage.getByText("A moderator hid your profile.")).toBeVisible();
   // She learns the rule, and neither who reported or decided nor what the moderator wrote.
-  for (const trace of [ada.name, ada.handle, mo.name, mo.handle, "An invented reason."]) expect(await beaPage.content()).not.toContain(trace);
+  await expect(beaPage.getByText("Reason: spam or a scam.")).toBeVisible();
+  const notices = await asked(beaPage, "?view=notices");
+  expect(notices.status).toBe(200);
+  for (const trace of [ada.name, ada.handle, mo.name, mo.handle, "An invented reason."]) {
+    expect(await beaPage.content()).not.toContain(trace);
+    expect(notices.text).not.toContain(trace);
+  }
+  const lift = { kind: "decide", item, decision: { action: "restore" }, note: "Not hers to decide.", seen: { reports: 1, decisions: 1, suspensions: 0 } };
+  for (const refused of [await asked(beaPage, "?view=desk&state=open"), await asked(beaPage, caseQuery), await asked(beaPage, "", lift)]) {
+    expect(refused.status).toBe(403);
+    expect(refused.text).toContain("SAFETY_NOT_MODERATOR");
+  }
   await beaPage.goto("/pilot/safety/desk");
   await expect(beaPage.getByText("Only moderators can open this.")).toBeVisible();
 
