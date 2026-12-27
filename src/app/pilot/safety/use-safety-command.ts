@@ -12,8 +12,9 @@ import { sendSafety, type Refused } from "./safety-api";
  * Sends one command at a time. A report or a decision keeps its key until an answer proves it, so sending the same again
  * does it once. A block, a mute or an end of one gets a new key for each press: the port answers `unchanged` when it is
  * already so, and an old key would bring back an old answer after it was changed on another device.
+ * A decision names what the case showed, so the same choice after the case was read again is another command.
  */
-export function useSafetyCommand(accountId: string) {
+export function useSafetyCommand(accountId: string, onRefused?: (refused: Refused) => void) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Refused | null>(null);
   const kept = useRef<{ command: string; operationKey: string } | null>(null);
@@ -37,6 +38,7 @@ export function useSafetyCommand(accountId: string) {
     }
     setProblem(sent);
     if (sent.code === ACCOUNT_CHANGED || sent.code === "SETUP_AUTH_REQUIRED") recheckAccount();
+    onRefused?.(sent);
     return null;
   }
 

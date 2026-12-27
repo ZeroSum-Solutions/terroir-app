@@ -65,15 +65,19 @@ export function SafetySheet({ title, notice = null, busy = false, onClose, child
  * comes into view even for a person who has scrolled on, because it has to be seen. A person who has gone on with something
  * else on the page, which has the focus now, is left there.
  */
-export function SheetProblem({ children }: { children: string }) {
+export function SheetProblem({ children, check }: { children: string; /** Another value when a page that was hidden is back. */ check?: unknown }) {
   const ref = useRef<HTMLParagraphElement>(null);
+  const waits = useRef(true);
   useEffect(() => {
     const problem = ref.current;
-    if (!problem || !focusIsFree(problem.closest("dialog") ?? problem.closest("li, form"))) return;
+    if (!problem || !waits.current) return;
+    // A page that is hidden, while the account is checked, takes no focus.
+    waits.current = problem.closest("[hidden]") !== null;
+    if (waits.current || !focusIsFree(problem.closest("dialog") ?? problem.closest("li, form"))) return;
     // In the middle of a small screen, so that the buttons below it can be seen too.
     problem.focus({ preventScroll: true });
     problem.scrollIntoView({ block: "center" });
-  }, []);
+  }, [check]);
   return <p ref={ref} role="alert" tabIndex={-1} className={`${styles.problem} focus-ring`}>{children}</p>;
 }
 
