@@ -25926,7 +25926,8 @@ notify pgrst,'reload schema';
 -- No name decides that two wines are the same. Equal names lead to a question, and a person answers it.
 --
 -- Locks: the account, then for add_wine_page the two names, then for add_wine_vintage the page (Safety's lock_item, which hiding
--- takes too). A command holds one page at most, and asks where it stands again once it holds it.
+-- takes too). A command holds one page at most, and asks where it stands again once it holds it. Whether the person may write is
+-- asked after the wait: a suspension or a switch turned off meanwhile counts.
 --
 -- Refusals: those of 0199 to 0204, WINES_REQUEST_INVALID, WINES_KEY_CONFLICT, WINES_YEAR_AHEAD and WINES_NOT_FOUND. The last is
 -- the one answer for what is missing or hidden, and here for every catalog entry: no page can come from one yet.
@@ -25952,7 +25953,7 @@ create function member_internal.wine_text_ok(p text,p_most integer) returns bool
 
 create table public.wine_pages (
  wine_id uuid primary key default gen_random_uuid(),
- -- Set once, when this page became part of another. It always names a page that stands, never one that was merged itself.
+ -- Set when this page became part of another. It always names a page that stands: a merge moves every pointer at the page that goes.
  merged_into uuid references public.wine_pages(wine_id) on delete restrict check(merged_into<>wine_id),
  added_by uuid not null references public.member_profiles(member_id) on delete restrict,
  added_at timestamptz not null default clock_timestamp(),
@@ -26070,6 +26071,7 @@ create function public.public_wine_page(p_wine_id uuid,p_edition_id uuid) return
 language plpgsql stable security definer set search_path='' as $$
 declare w public.wine_pages%rowtype;page jsonb;
 begin
+ if p_wine_id is null then raise exception using errcode='22023',message='WINES_REQUEST_INVALID';end if;
  select p.* into w from member_internal.wine_now(p_wine_id,null) n join public.wine_pages p on p.wine_id=n.wine_id;
  if not found then raise exception using errcode='42501',message='WINES_NOT_FOUND';end if;
  page:=jsonb_build_object('producer',w.producer,'name',w.name,'origin',member_internal.member_origin(),'checked',false,'facts',member_internal.wine_facts(w));
@@ -26079,13 +26081,13 @@ begin
     order by e.year nulls last),'[]') from public.wine_page_editions e where e.wine_id=w.wine_id));
 end $$;
 
--- The vintage of a command: a year or "non_vintage".
+-- The vintage of a command: a year or "non_vintage". `case`, because `and` promises no order and the cast fails on other values.
 create function member_internal.vintage_ok(p jsonb) returns boolean language sql immutable set search_path='' as $$
- select coalesce(p='"non_vintage"' or (jsonb_typeof(p)='number' and p::text ~ '^[0-9]{4}$' and p::text::integer between 1800 and 2200),false) $$;
+ select coalesce(case when p='"non_vintage"' then true when jsonb_typeof(p)='number' and p::text ~ '^[0-9]{4}$' then p::text::integer between 1800 and 2200 end,false) $$;
 -- A year has come once it has begun anywhere.
 create function member_internal.assert_year_came(p jsonb) returns void language plpgsql stable set search_path='' as $$
 begin
- if jsonb_typeof(p)='number' and p::text::integer>extract(year from (clock_timestamp()+interval '14 hours') at time zone 'UTC') then
+ if (case when jsonb_typeof(p)='number' then p::text::integer>extract(year from (clock_timestamp()+interval '14 hours') at time zone 'UTC') end) then
   raise exception using errcode='PT422',message='WINES_YEAR_AHEAD';end if;
 end $$;
 -- Adds the vintage if the page lacks it. The caller holds the page, or has just made it.
@@ -26127,11 +26129,11 @@ begin
   if answer is null then raise exception using errcode='42501',message='WINES_NOT_FOUND';end if;
   return jsonb_set(prior,'{result,wine}',answer);
  end if;
+ -- Two people who add one wine at once are taken in turn, so the second finds the first one's page.
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('wine_names:'||jsonb_build_array(member_internal.wine_key(w->>'producer'),member_internal.wine_key(w->>'name'))::text,208));
  perform member_internal.assert_can_act(mine.actor_id,'add_wine','wine_page');
  perform member_internal.assert_year_came(p_command->'vintage');
  if entry then raise exception using errcode='42501',message='WINES_NOT_FOUND';end if;
- -- Two people who add one wine at once are taken in turn, so the second finds the first one's page.
- perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('wine_names:'||jsonb_build_array(member_internal.wine_key(w->>'producer'),member_internal.wine_key(w->>'name'))::text,208));
  select jsonb_agg(member_internal.wine_row(x::public.wine_pages) order by x.added_at,x.wine_id) into same from (select p.* from public.wine_pages p
   where p.producer_key=member_internal.wine_key(w->>'producer') and p.name_key=member_internal.wine_key(w->>'name') and p.merged_into is null and not member_internal.is_hidden('wine_page',p.wine_id)
    and not exists(select 1 from jsonb_array_elements_text(p_command->'notThese') t(id) join public.wine_pages o on o.wine_id=t.id::uuid where coalesce(o.merged_into,o.wine_id)=p.wine_id)
@@ -26161,10 +26163,10 @@ begin
   if answer is null then raise exception using errcode='42501',message='WINES_NOT_FOUND';end if;
   return jsonb_set(prior,'{wine}',answer);
  end if;
- perform member_internal.assert_can_act(mine.actor_id,'add_vintage','wine_page');
- perform member_internal.assert_year_came(p_command->'vintage');
  select n.wine_id into page from member_internal.wine_now((p_command->>'wineId')::uuid,null) n;
  if page is not null then perform member_internal.lock_item('wine_page',page);end if;
+ perform member_internal.assert_can_act(mine.actor_id,'add_vintage','wine_page');
+ perform member_internal.assert_year_came(p_command->'vintage');
  -- A moderator may have hidden or merged it while this waited.
  if page is null or not member_internal.can_see(mine.actor_id,'wine_page',page) then raise exception using errcode='42501',message='WINES_NOT_FOUND';end if;
  select * into made from member_internal.add_edition(page,p_command->'vintage');
