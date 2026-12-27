@@ -68,8 +68,8 @@ function readWith<Name extends string>(open: () => ReceivingDb | null, token?: s
       const { data, error } = await (token === undefined ? call : call.setHeader("Authorization", `Bearer ${token}`));
       if (error) {
         const code = error.message.trim();
-        // The app can reach a server before the migration that brings the function.
-        if (error.code === "PGRST202") return notReady();
+        // The app can reach a server before the migration that brings the function. If the API's hint names this very function, it is there with other arguments: a fault.
+        if (error.code === "PGRST202" && !String(error.hint).includes(`public.${name}(`)) return notReady();
         return Object.hasOwn(refusals, code)
           ? Response.json({ code, message: refusals[code].message }, { status: refusals[code].status, headers: NO_STORE }) : unavailable(error);
       }
