@@ -1,10 +1,11 @@
-import { notReady } from "@/lib/pilot/not-ready";
+import { commandSafety } from "./safety-http";
+import { readSafety } from "./safety-reads";
 
-/** Safety: blocks, mutes, reports and moderation. Not connected yet. */
-export async function GET(): Promise<Response> {
-  return notReady();
+/** Safety: blocks, mutes and reports. A person's own reports and notices, and the moderation desk, are not connected yet and answer "not ready". */
+export async function GET(request: Request): Promise<Response> {
+  return readSafety(request);
 }
 
-export async function POST(): Promise<Response> {
-  return notReady();
+export async function POST(request: Request): Promise<Response> {
+  return commandSafety(request);
 }

@@ -1,6 +1,7 @@
-import { commandPeople, readPeople } from "./people-http";
+import { commandPeople } from "./people-http";
+import { readPeople } from "./people-reads";
 
-/** People: joining, profile and privacy. Making an account, joining and `view=me` are connected; the rest answers "not ready". */
+/** People: joining, the profile, finding people and follows. Deleting an account is not connected yet and answers "not ready". */
 export async function GET(request: Request): Promise<Response> {
   return readPeople(request);
 }

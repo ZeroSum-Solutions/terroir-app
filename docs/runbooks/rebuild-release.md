@@ -493,12 +493,32 @@ until a later migration lets it.
 - **It can't be taken back while there is a photo.** The down file stops with `MEMBER_MEDIA_DOWN_REQUIRES_NO_ROWS`, also while
   only a file is left in the bucket.
 
+### Migration 0206 on a database in use
+
+0206 adds the reads of photos and the removal of their files, and repairs five functions of 0205. No stored row changes. It
+stops with `MEMBER_READS_REQUIRES_NO_USED_PHOTOS` if an item already uses a photo: none can before it.
+
+- **Put 0205 and 0206 on a database together.** Between them nobody can load a photo, and no file is ever removed.
+- **Files go only when somebody asks.** The app asks after an upload or a delete. On a quiet day nothing does, and a deleted
+  photo keeps its file. Rows that wait, without those an open report holds:
+  `select count(*) from public.member_media m where m.deleted_at < now() - interval '1 hour' and not member_internal.is_evidence(m.media_id);`
+- **Never delete a row of `member_media` by hand.** The row is all that says which file still has to go.
+- **The down file refuses nothing**, because 0206 holds no row. It brings the faults of 0205 back, and photos stop loading.
+
+### Migration 0207 on a database in use
+
+0207 adds the reads for one's own reports and suspensions, and for the moderation desk. It adds functions only.
+
+- **The desk stays empty until somebody is a moderator.** 0204 above says how to make one.
+- **A later kind that can be reported must be added to `item_facts` and `is_party` in its own migration.** Forgetting `is_party`
+  leaves every case of that kind off the desk, for all moderators, and `read_case` answers `SAFETY_NOT_OPEN` for it.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204` and `0205`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206` and `0207`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.

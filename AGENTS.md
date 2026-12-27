@@ -138,11 +138,11 @@ This section is the short form. The plan holds the full lists and wins if the tw
 - **Schema.** Only lane S writes schema, for the restaurant side too: `supabase/`, `scripts/db/`,
   `src/types/database.ts`, `docs/runbooks/`, the migration manifest and the schema checks in its table row.
   Another lane asks for tables through its `port.ts`. Its pull request is sent back if it touches these paths.
-- **Ordinary** is only `fake.ts`, screens, styles, display helpers, their tests and docs, inside your own lane.
+- **Ordinary** is only `fake.ts` and its parts (`fake-<name>.ts`), screens, styles, display helpers, their tests and docs, inside your own lane.
   When an agent that did not write it finds no open problem and CI is green, land it with
   `node scripts/local/land-slice.mjs`. It refuses other lanes' files and every protected path it can tell by name, then runs `land`.
   A pass is not proof: if a change is protected by the rules below, do not land it. Do not call `land` directly.
-- **Protected** is every file in `src/domains/pilot/`, `port.ts` included, except `fake.ts` and its test;
+- **Protected** is every file in `src/domains/pilot/`, `port.ts` included, except the fake and its tests;
   `supabase/`, `src/adapters/`, `src/app/api/`, `src/lib/` and `src/proxy.ts`; dependencies, gates and CI;
   anything that touches sign-in, permissions, stock, listing prices or offers; the join, moderation desk and producer team screens;
   `src/app/pilot/collection/`; and all work by lanes P, S and L13 (Market).

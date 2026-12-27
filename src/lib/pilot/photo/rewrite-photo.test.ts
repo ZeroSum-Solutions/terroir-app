@@ -4,7 +4,7 @@ import sharp from "sharp";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { MEDIA_MAX_BYTES, MEDIA_MAX_SIDE } from "@/domains/pilot/media/port";
-import { JPEG_MAX_PASSES } from "./picture-parts";
+import { JPEG_MAX_PASSES, jpegParts } from "./picture-parts";
 import { AT_ONCE, rewritePhoto, SOURCE_MAX_SIDE, STORED_MAX_SIDE } from "./rewrite-photo";
 
 const refusal = async (file: Uint8Array) => {
@@ -73,6 +73,19 @@ describe("a photo that can be stored", () => {
     const after = await sharp(bytes).metadata();
     for (const key of ["exif", "xmp", "iptc", "icc", "orientation", "comments"] as const) expect(after[key]).toBeUndefined();
     expect(Buffer.from(bytes).toString("latin1")).not.toMatch(/Secret|EXIF|XMP|ICCP/);
+  });
+
+  it("holds nothing of a last note without an end mark behind it, which the library does get", async () => {
+    const plain = Buffer.from((await rewritten(jpeg)).bytes);
+    const xmp = "http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x='adobe:ns:meta/'>SecretNote</x:xmpmeta>";
+    for (const [mark, words] of [[0xfe, "SecretNote"], [0xe1, xmp]] as const) {
+      const source = Buffer.concat([jpeg.subarray(0, -2), Buffer.from([0xff, mark, 0, words.length + 2]), Buffer.from(words, "latin1")]);
+      const parts = jpegParts(source);
+      expect("bytes" in parts && Buffer.from(parts.bytes).equals(source)).toBe(true);
+      const bytes = Buffer.from((await rewritten(source)).bytes);
+      expect(bytes.toString("latin1")).not.toMatch(/Secret|XMP/);
+      expect(bytes.equals(plain)).toBe(true); // the same file as without the note
+    }
   });
 
   it("is turned upright, with the size of the upright picture", async () => {

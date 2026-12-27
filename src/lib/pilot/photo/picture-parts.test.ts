@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { crc32, deflateSync } from "node:zlib";
 import sharp from "sharp";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { JPEG_MAX_NOTES, JPEG_MAX_PASSES, jpegParts, pngParts } from "./picture-parts";
 
@@ -44,13 +44,20 @@ describe("a JPEG", () => {
     const real = [part(0xe0, text("JFIF\0")), part(0xe1, text("Exif\0\0II")), ...profile, part(0xee, text("Adobe"))];
     expect(cleaned(jpegParts(put(plain, 2, ...real)))).toEqual(put(plain, 2, ...real));
     const exif = (count: number) => put(plain, 2, ...Array<Buffer>(count).fill(part(0xe1, text("Exif\0\0"))));
-    expect(cleaned(jpegParts(exif(100_000)))).toEqual(exif(JPEG_MAX_NOTES));
+    expect(cleaned(jpegParts(exif(JPEG_MAX_NOTES)))).toEqual(exif(JPEG_MAX_NOTES));
+    // Refused, and not stored without the note that comes too late: that one may say which way is up.
+    for (const late of [part(0xe0, text("JFIF\0")), part(0xe1, text("Exif\0\0II")), profile[0], part(0xee, text("Adobe"))]) {
+      expect(cleaned(jpegParts(put(exif(JPEG_MAX_NOTES), 2 + JPEG_MAX_NOTES * 10, late)))).toBe("MEDIA_FILE_DAMAGED");
+    }
+    const comments = Array<Buffer>(JPEG_MAX_NOTES + 1).fill(part(0xfe, text("a comment"))); // the library never sees these
+    expect(cleaned(jpegParts(put(plain, 2, ...comments)))).toEqual(plain);
     expect(JPEG_MAX_NOTES).toBeLessThan(1000); // each takes about 500 bytes
   });
 
   it("loses comments, notes of other programs and whatever comes after its end, such as a second picture", () => {
     const notes = [
       part(0xfe, text("a comment")), part(0xe1, text("http://ns.adobe.com/xap/1.0/\0<x/>")), part(0xe2, text("MPF\0II")), part(0xed, text("Photoshop 3.0\0")),
+      part(0xe0, text("JFXX\0")), part(0xe4, text("Exif\0\0")), part(0xee, text("Other")),
     ];
     expect(cleaned(jpegParts(Buffer.concat([put(plain, 2, ...notes), plain, text("tail")])))).toEqual(plain);
   });
@@ -117,8 +124,9 @@ describe("a JPEG", () => {
   });
 
   it("has the same marks for the decoder as it had here, whatever it is made of", () => {
-    /** Every mark that counts with what belongs to it, found the way the decoder's `next_marker` and its readers do. */
-    const marks = (file: Buffer) => {
+    const isDropped = (mark: string) => /^(fe|ed|e1(?!....457869660000))/.test(mark);
+    /** Every mark with what belongs to it, found the way the decoder's `next_marker` and its readers do. */
+    const marks = (file: Buffer, without: (mark: string, isLast: boolean) => boolean = () => false) => {
       const found: string[] = [];
       for (let at = 2; ;) {
         while (at < file.length && file[at] !== 0xff) at += 1;
@@ -129,8 +137,8 @@ describe("a JPEG", () => {
         if (mark === 0) continue;
         const isAlone = mark < 0xc0 || (mark >= 0xd0 && mark <= 0xd9);
         if (!isAlone) at += Math.max(2, (file[at] ?? 0) * 256 + (file[at + 1] ?? 0));
-        const isDropped = /^(fe|ed|e1(?!....457869660000))/.test(file.toString("hex", from, at));
-        if (!isDropped || at >= file.length) found.push(file.toString("hex", from, at));
+        const whole = file.toString("hex", from, at);
+        if (!without(whole, at >= file.length)) found.push(whole);
         if (mark === 0xd9) return found;
       }
     };
@@ -150,7 +158,7 @@ describe("a JPEG", () => {
     for (let round = 0; round < 10_000; round += 1) {
       const some = Array.from({ length: 2 + random(14) }, () => pieces[random(pieces.length)]);
       const file = Buffer.concat([Buffer.from([0xff, 0xd8]), ...some]).subarray(0, round % 3 === 0 ? 3 + random(60) : undefined);
-      const wanted = marks(file);
+      const wanted = marks(file, (mark, isLast) => isDropped(mark) && !isLast);
       const count = counts.get(wanted.find((mark) => mark.startsWith("c2")) ?? "");
       const answer = jpegParts(file);
       const about = file.toString("hex");
@@ -216,6 +224,21 @@ describe("a PNG", () => {
     expect(cleaned(pngParts(Buffer.concat([put(plain, HEADER_END, packed, ...others, packed), packed, part("IDAT", text("more")), text("tail")])))).toEqual(base);
     const gamma = part("gAMA", Buffer.from([0, 1, 0, 0]));
     expect(cleaned(pngParts(put(plain, HEADER_END, gamma, gamma, gamma)))).toEqual(cleaned(pngParts(put(plain, HEADER_END, gamma))));
+  });
+
+  it("adds no name that a file makes up to a set, because one can hold hundreds of thousands", () => {
+    const others = Array.from({ length: 1000 }, (_, index) => part(`x${String(index).padStart(3, "0")}`, Buffer.alloc(0)));
+    const file = put(plain, HEADER_END, ...others);
+    const add = vi.spyOn(Set.prototype, "add");
+    let answer: ReturnType<typeof pngParts>, added: number;
+    try {
+      answer = pngParts(file);
+      added = add.mock.calls.length;
+    } finally {
+      add.mockRestore();
+    }
+    expect(cleaned(answer)).toEqual(cleaned(pngParts(plain)));
+    expect(added).toBeLessThan(100);
   });
 
   it("keeps all its data, however many parts it comes in", () => {

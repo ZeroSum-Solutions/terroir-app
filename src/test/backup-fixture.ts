@@ -18,6 +18,9 @@ export const digest = (text: string) => createHash("sha256").update(text).digest
 export const RECIPIENT = `age1${"q".repeat(58)}`;
 export const IMAGE = "public.ecr.aws/supabase/postgres:17.6.1.143";
 export const PHOTO = "tenant/bottle/photo.jpg";
+export const MEMBER_PHOTO = "00000000-0000-4000-8000-0000000000aa.webp";
+/** It has a storage row, but no member has this photo any more and no report holds it. The app removed its file a moment ago. */
+export const DELETED_PHOTO = "00000000-0000-4000-8000-0000000000bb.webp";
 export const NOW = new Date("2026-12-22T10:20:30.000Z");
 
 /** One made-up source: what the database says, what storage holds, and the archive listing. */
@@ -26,6 +29,7 @@ export function makeWorld() {
     ({ id: `${bucket}-${path}`, bucket, path, version: "v1", updated_at: "2026-12-01T00:00:00+00:00", bytes: content.length });
   const contents: Record<string, string> = {
     [`collection-evidence/${PHOTO}`]: "photo bytes", "invoice-images/shop/invoice 1.jpg": "invoice bytes", "wine-images/shop/wine.png": "wine bytes",
+    [`member-media/${MEMBER_PHOTO}`]: "member bytes",
   };
   const tables: Table[] = [
     { schema: "public", table: "collection_photos", row_count: 1 }, { schema: "public", table: "stock_balances", row_count: 2 },
@@ -41,12 +45,15 @@ export function makeWorld() {
     inventory: {
       objects: [
         stored("collection-evidence", PHOTO, "photo bytes"), stored("invoice-images", "shop/invoice 1.jpg", "invoice bytes"),
+        stored("member-media", MEMBER_PHOTO, "member bytes"), stored("member-media", DELETED_PHOTO, "going bytes"),
         stored("wine-images", "shop/wine.png", "wine bytes"),
       ],
       photos: [{ path: PHOTO, sha256: digest("photo bytes"), bytes: "photo bytes".length }],
       invoice_paths: ["shop/invoice 1.jpg"],
       wine_image_urls: ["http://127.0.0.1:58321/storage/v1/object/public/wine-images/shop/wine.png?v=2", "https://images.example.test/other.png"],
     },
+    // The members' photos whose files must be there (0205). Null in a database from before that migration.
+    memberPhotos: [{ path: MEMBER_PHOTO, sha256: digest("member bytes"), bytes: "member bytes".length }] as { path: string; sha256: string; bytes: number }[] | null,
     ledger: { balances: 2, mismatches: 0 },
     // What the throwaway database answers when asked whether it launches scheduled jobs.
     launchesJobs: "off",
@@ -81,7 +88,16 @@ export function fakeTools(world: World, before: (call: string) => void = () => u
       writeFileSync(args[args.indexOf("--output") + 1], input.map(byte => byte ^ 0x5a));
       return "";
     }
-    if (command === "psql") return JSON.stringify(args.at(-1)!.includes("stock_postings") ? world.ledger : world.inventory);
+    if (command === "psql") {
+      const sql = args.at(-1)!;
+      // psql prints t and f for a bare boolean, which is not JSON.
+      if (sql.includes("to_regclass('public.member_media')")) return sql.includes("to_jsonb(") ? `${world.memberPhotos !== null}\n` : "t\n";
+      if (sql.includes("from public.member_media m where")) {
+        if (world.memberPhotos === null) throw new Error('relation "public.member_media" does not exist');
+        return JSON.stringify(world.memberPhotos);
+      }
+      return JSON.stringify(sql.includes("stock_postings") ? world.ledger : world.inventory);
+    }
     if (script && call.endsWith("collect-database-evidence.mjs")) writeFileSync(env.BACKUP_EVIDENCE_FILE, JSON.stringify(world.evidence));
     if (script && call.endsWith("assert-dump-coverage.mjs")) {
       const source = world.evidence.tables.map(entry => `${entry.schema}.${entry.table}`);

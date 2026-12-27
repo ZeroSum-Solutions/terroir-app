@@ -17,7 +17,7 @@ const ORIGIN = "http://127.0.0.1:3100";
 const SERVER_KEY = "synthetic-server-key";
 const RPC = "POST /rest/v1/rpc/";
 /** Asked once, until the database has what joining needs. */
-const OPEN = `${RPC}read_member_records`;
+const OPEN = `${RPC}read_my_follows`;
 const [ANNOUNCE, MAKE, LOOK, SIGN_IN, JOIN, SIGN_OUT, ME] =
   [`${RPC}open_member_signup`, "POST admin/users", "GET admin/users/id", "POST token?grant_type=password", `${RPC}join_terroir`, "POST logout?scope=local", `${RPC}read_my_membership`];
 
@@ -69,14 +69,14 @@ beforeEach(async () => {
   replies.set(SIGN_OUT, () => new Response(null, { status: 204 }));
   replies.set(JOIN, says(joined));
   replies.set(ME, says(me));
-  replies.set(OPEN, raise("permission denied for function read_member_records", "42501", 401));
+  replies.set(OPEN, raise("permission denied for function read_my_follows", "42501", 401));
   await get("?view=me");
   calls.length = 0;
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("before the database can close a profile again", () => {
-  const missing = raise("Could not find the function public.read_member_records", "PGRST202", 404);
+  const missing = raise("Could not find the function public.read_my_follows", "PGRST202", 404);
   /** The route as a server that has just started. */
   const fresh = async () => { vi.resetModules(); calls.length = 0; return await import("./route"); };
   const sendTo = (route: { POST: typeof POST }, body: unknown) => route.POST(new Request(`${ORIGIN}/api/pilot/people`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify(body) }));
@@ -98,7 +98,7 @@ describe("before the database can close a profile again", () => {
     replies.set(OPEN, missing);
     const route = await fresh();
     expect(await told(await look(route))).toMatchObject({ code: "not_ready" });
-    replies.set(OPEN, raise("permission denied for function read_member_records", "42501", 401));
+    replies.set(OPEN, raise("permission denied for function read_my_follows", "42501", 401));
     expect((await look(route)).status).toBe(401);
     replies.set(OPEN, missing);
     expect((await look(route)).status).toBe(401);
@@ -118,7 +118,7 @@ describe("before the database can close a profile again", () => {
       [() => look(route), "We can't show this right now. Try again in a moment."],
     ] as const) {
       // Only the first question fails: what comes after it would work.
-      replies.set(OPEN, [reply, raise("permission denied for function read_member_records", "42501", 401)]);
+      replies.set(OPEN, [reply, raise("permission denied for function read_my_follows", "42501", 401)]);
       calls.length = 0;
       expect(await told(await send())).toEqual({ status: 503, code: "PEOPLE_UNAVAILABLE", message });
       expect(asked()).toEqual([OPEN]);
@@ -357,7 +357,6 @@ describe("joining and reading where one stands", () => {
   it("refuses a question it can't read, and says what is not built yet", async () => {
     await signIn();
     for (const query of ["", "?view=all", "?view=me&view=me", "?view=me&id=1", "?view=person&id=1"]) expect(await told(await get(query)), query).toMatchObject({ status: 400, code: "PEOPLE_REQUEST_INVALID" });
-    expect(await told(await get("?view=followers"))).toMatchObject({ status: 503, code: "not_ready" });
     expect(await told(await post({ version: 1, kind: "delete_account", accountId: alice.id, operationKey: command.operationKey, currentPassword: "x" }))).toMatchObject({ status: 503, code: "not_ready" });
     expect(calls).toEqual([]);
   });
