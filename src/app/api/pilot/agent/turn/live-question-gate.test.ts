@@ -114,4 +114,18 @@ describe("a turn in live mode", () => {
     expect(stored(1)).toMatchObject({ status: "failed" });
     expect(stored(1).accepted).toBeUndefined();
   });
+
+  it("leaves no mark on an accepted question that got no answer, and lets nothing go on from one", async () => {
+    const working = resolveAssistantMock.getMockImplementation()!;
+    resolveAssistantMock.mockImplementationOnce((client) => {
+      const built = working(client);
+      return { ...built, model: { ...built.model, next: async () => { throw new Error("down"); } } };
+    });
+    expect(await say(1, LEFT)).toMatchObject({ result: { kind: "failed" } });
+    expect(stored(1)).toMatchObject({ status: "failed" });
+    expect(stored(1).accepted).toBeUndefined();
+    stored(1).accepted = true;
+    expect(await say(2, "What about the Sample Reserve?")).toMatchObject(REFUSED);
+    expect(calls()).toEqual([0, 0, 0]);
+  });
 });

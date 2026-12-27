@@ -121,7 +121,7 @@ const madeBy = ({ request, owner, key }: Turn) => lookUpProposal(request.client,
 
 /**
  * The stored turns the model may be shown, or how the turn ends without one. A
- * live model is shown only accepted turns, judged on their whole stored text. When
+ * live model is shown only accepted turns that were answered, judged on their whole stored text. When
  * the chat or the venue's names can't be read, the live model isn't asked at all.
  */
 async function earlierTurns({ expected, key, body, store, assistant, signal }: Turn, context: TurnContext): Promise<readonly StoredTurn[] | TurnResult> {
@@ -130,7 +130,7 @@ async function earlierTurns({ expected, key, body, store, assistant, signal }: T
   try {
     const chat = await unlessStopped(signal, () => store.read(expected.scope, key.conversationId, RELOAD_TURN_LIMIT, key.turn));
     if (!chat) return { kind: "failed", reason: "model_unavailable" };
-    return await unlessStopped(signal, () => accept(context, chat.turns, body.message)) ?? { kind: "refused", reason: "question_not_taken" };
+    return await unlessStopped(signal, () => accept(context, chat.turns.filter(({ status }) => status === "answered"), body.message)) ?? { kind: "refused", reason: "question_not_taken" };
   } catch (error) {
     if (signal.aborted) throw error;
     noteFailure(error);
@@ -210,7 +210,8 @@ async function runAdmitted(turn: Turn, readmitted: boolean): Promise<{ response:
     await failQuietly(store, expected.scope, key);
     throw error;
   }
-  return finish(result, message, outcome, accepted);
+  // A turn that ended without an answer has nothing a later question could go on with.
+  return finish(result, message, outcome, result.kind === "answer" || result.kind === "proposal" ? accepted : undefined);
 }
 
 /**

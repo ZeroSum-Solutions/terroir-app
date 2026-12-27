@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { REPLY_TEXT_LIMIT } from "./conversation-state";
+import { REPLY_MARK_ROOM, REPLY_TEXT_LIMIT } from "./conversation-state";
 import { turnResultMessage } from "./messages";
 import type { TurnResult } from "./ports";
 import {
@@ -87,7 +87,7 @@ describe("read labels", () => {
   });
 
   it("puts the sentences after the words, and clips the words so the sentences survive the stored limit", () => {
-    expect(MESSAGE_LIMIT).toBe(REPLY_TEXT_LIMIT);
+    expect(MESSAGE_LIMIT).toBe(REPLY_TEXT_LIMIT - REPLY_MARK_ROOM);
     expect(turnResultMessage(answer([]))).toBe(`Two bottles.\n\n${READ_NOTICES.no_read}`);
     expect(turnResultMessage(answer([read()]))).toBe("Two bottles.");
     const long = turnResultMessage(answer([], 0, "word ".repeat(3000)));

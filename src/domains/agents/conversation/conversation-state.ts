@@ -22,6 +22,8 @@ export const CHAT_LIST_LIMIT = 20;
 export const CHAT_QUESTION_LIMIT = 80;
 /** The longest reply a turn stores, in code points (0171 `reply_text`). */
 export const REPLY_TEXT_LIMIT = 8000;
+/** Kept free at the end of a stored reply for what the store adds itself, so it never cuts into the words or the notice after them. */
+export const REPLY_MARK_ROOM = 21;
 
 export type StoredTurnStatus = "pending" | "answered" | "failed";
 export type StoredResultKind = "answer" | "proposal" | "refused" | "failed";

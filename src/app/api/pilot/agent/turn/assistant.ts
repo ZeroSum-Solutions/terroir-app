@@ -113,17 +113,18 @@ function defaultTurnModel(options: TurnAssistantOptions): TurnModel {
   return unpriced(createOfflineModel(), "offline");
 }
 
-/** Puts the question gate before a live model: the model fails closed until the gate has accepted this turn's question. */
+/** Puts the question gate before a live model: the model fails closed until the gate has accepted this turn's question, and answers no other. */
 function behindGate(model: TurnModel, readNames: (context: AgentContext) => Promise<VenueNames>): Pick<TurnAssistant, "model" | "accept"> {
-  let accepted = false;
+  let accepted: string | null = null;
   return {
     model: { ...model, next: async (input, signal) => {
-      if (!accepted) throw new Error("question_not_accepted");
+      if (accepted === null || input.messages.findLast(({ role }) => role === "user")?.text !== accepted) throw new Error("question_not_accepted");
       return model.next(input, signal);
     } },
     async accept(context, earlier, message) {
+      accepted = null;
       const kept = acceptedTurns(earlier, message, new NameBook(await readNames(context)));
-      accepted = kept !== null;
+      if (kept !== null) accepted = message;
       return kept;
     },
   };

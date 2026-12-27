@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ProposalError } from "@/domains/agents";
 import { ConversationRefusal, STALE_PENDING_MS } from "@/domains/agents/conversation";
+import { REPLY_MARK_ROOM } from "@/domains/agents/conversation/conversation-state";
+import { usedWineFacts, WINE_FACTS_NOTICE, withNotice } from "@/domains/agents/conversation/read-labels";
 
 import { ACCEPTED_MARK, ConversationStoreFault, createConversationStore, mapConversationError, type ConversationStoreClient } from "./conversation-store";
 
@@ -109,6 +111,12 @@ describe("createConversationStore", () => {
     expect(await sent(`Four.${ACCEPTED_MARK}${ACCEPTED_MARK}`)).toBe("Four.");
     const long = await sent("🍷".repeat(8_000), true);
     expect([Array.from(long).length, long.endsWith(ACCEPTED_MARK)]).toEqual([8_000, true]);
+
+    // The longest answer with a notice comes back whole, so the notice is still known for what it is.
+    expect(ACCEPTED_MARK).toHaveLength(REPLY_MARK_ROOM);
+    const noticed = withNotice("a".repeat(9_000), WINE_FACTS_NOTICE);
+    expect(await sent(noticed, true)).toBe(`${noticed}${ACCEPTED_MARK}`);
+    expect(usedWineFacts(noticed)).toBe(true);
 
     const rows = [{ ...ROW, turn: 3, reply_text: `Four.${ACCEPTED_MARK} ` }, { ...ROW, turn: 2, reply_text: `Four.${ACCEPTED_MARK}` }, ROW];
     const read = await createConversationStore(fakeClient(undefined, [{ data: { id: ID, last_turn: 3 }, error: null }, { data: rows, error: null }]).client).read(SCOPE, ID, 50);
