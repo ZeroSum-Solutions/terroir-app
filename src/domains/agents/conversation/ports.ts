@@ -100,6 +100,8 @@ export type TurnInput = {
 
 /** Why a turn asked for something it may not have. Nothing was written. */
 export type TurnRefusal =
+  /** The live model isn't asked this question (question-gate). No model, spend or tool was reached. */
+  | "question_not_taken"
   | "capability_missing"
   | "intent_invalid"
   | "intent_identity_supplied"

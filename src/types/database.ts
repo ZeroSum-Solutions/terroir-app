@@ -5996,6 +5996,92 @@ export type Database = {
           },
         ]
       }
+      wine_page_editions: {
+        Row: {
+          added_at: string
+          edition_id: string
+          wine_id: string
+          year: number | null
+        }
+        Insert: {
+          added_at?: string
+          edition_id?: string
+          wine_id: string
+          year?: number | null
+        }
+        Update: {
+          added_at?: string
+          edition_id?: string
+          wine_id?: string
+          year?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "wine_page_editions_wine_id_fkey"
+            columns: ["wine_id"]
+            referencedRelation: "wine_pages"
+            referencedColumns: ["wine_id"]
+          },
+        ]
+      }
+      wine_pages: {
+        Row: {
+          added_at: string
+          added_by: string
+          country: string | null
+          grapes: string[]
+          merged_into: string | null
+          name: string
+          name_key: string
+          producer: string
+          producer_key: string
+          region: string | null
+          style: string | null
+          wine_id: string
+        }
+        Insert: {
+          added_at?: string
+          added_by: string
+          country?: string | null
+          grapes?: string[]
+          merged_into?: string | null
+          name: string
+          name_key?: string
+          producer: string
+          producer_key?: string
+          region?: string | null
+          style?: string | null
+          wine_id?: string
+        }
+        Update: {
+          added_at?: string
+          added_by?: string
+          country?: string | null
+          grapes?: string[]
+          merged_into?: string | null
+          name?: string
+          name_key?: string
+          producer?: string
+          producer_key?: string
+          region?: string | null
+          style?: string | null
+          wine_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "wine_pages_added_by_fkey"
+            columns: ["added_by"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "wine_pages_merged_into_fkey"
+            columns: ["merged_into"]
+            referencedRelation: "wine_pages"
+            referencedColumns: ["wine_id"]
+          },
+        ]
+      }
       wine_reference_notes: {
         Row: {
           body: string | null
@@ -6746,6 +6832,14 @@ export type Database = {
         Args: { p_fields: string[]; p_wine_id: string }
         Returns: undefined
       }
+      add_wine_page: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
+      }
+      add_wine_vintage: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
+      }
       answer_follow: {
         Args: {
           p_accept: boolean
@@ -7464,6 +7558,10 @@ export type Database = {
       }
       public_member_profile: { Args: { p_member_id: string }; Returns: Json }
       public_read_media: { Args: { p_media_id: string }; Returns: boolean }
+      public_wine_page: {
+        Args: { p_edition_id: string; p_wine_id: string }
+        Returns: Json
+      }
       read_case: {
         Args: { p_after: string; p_item: string; p_kind: string }
         Returns: Json

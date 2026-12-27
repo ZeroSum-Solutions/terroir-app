@@ -2,12 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { IDS, fakeClient, grant, world } from "@/adapters/agents/context/fake-client.test-helper";
 import { GUIDED_DEMO_NO_TOOLS_TEXT } from "@/adapters/agents/demo-model";
+import { BUSINESS, turnContext, VENUE } from "@/domains/agents/conversation/turn-fakes.test-helper";
+import { fakePorts, identity, lot } from "@/domains/agents/tools/fixtures.test-helper";
 import { resolvePilotScope } from "@/lib/pilot/scope-context";
 import { OFFLINE_MODEL_TEXT, resolveTurnAssistant } from "./assistant";
 
 const registry = vi.hoisted(() => ({ list: () => [], run: async () => { throw new Error("not used"); } }));
+const toolPorts = vi.hoisted(() => ({ current: {} as unknown }));
 const createRegistryMock = vi.hoisted(() => vi.fn(() => registry));
-vi.mock("@/adapters/agents/tools", () => ({ createAgentReadToolRegistry: createRegistryMock }));
+vi.mock("@/adapters/agents/tools", () => ({ createAgentReadToolRegistry: createRegistryMock, createAgentToolPorts: () => toolPorts.current }));
 
 const CONVERSATION = { id: "00000000-0000-4000-8000-00000000c0c1", turn: 3 };
 const request = () => new Request(`http://127.0.0.1:3140/api/pilot/agent/turn?businessId=${IDS.business}&venueId=${IDS.venue}`);
@@ -77,16 +80,42 @@ describe("resolveTurnAssistant: the composition the route runs", () => {
     })).toEqual({ kind: "tool", callId: "guided-stock-1", name: "stock_on_hand", input: {} });
   });
 
-  it("selects a fresh live pilot model when TERROIR_AGENT_MODEL=live and safely falls back to guided-demo when unconfigured or denied", async () => {
+  it("selects a fresh live pilot model when TERROIR_AGENT_MODEL=live, which takes no step until a question is accepted, then falls back to guided-demo when unconfigured", async () => {
     const { client } = fakeClient(world([grant({})]));
     process.env.TERROIR_AGENT_MODEL = "live";
     const fetchSpy = vi.fn<typeof fetch>();
-    const one = resolveTurnAssistant(client, { fetchImpl: fetchSpy })!;
-    const two = resolveTurnAssistant(client, { fetchImpl: fetchSpy })!;
+    const readNames = vi.fn(async () => ({ wines: [], places: [] }));
+    const one = resolveTurnAssistant(client, { fetchImpl: fetchSpy, tools: registry, readNames })!;
+    const two = resolveTurnAssistant(client, { fetchImpl: fetchSpy, tools: registry, readNames })!;
     expect(one.model).not.toBe(two.model);
 
-    const step = { context: { screen: { route: "/pilot/stock" } } as never, messages: [{ role: "user" as const, text: "help" }], tools: [] };
-    expect(await one.model.next(step)).toEqual({ kind: "say", text: GUIDED_DEMO_NO_TOOLS_TEXT });
+    const step = { context: { screen: { route: "/pilot/stock" } } as never, messages: [{ role: "user" as const, text: "What’s in stock?" }], tools: [] };
+    await expect(one.model.next(step)).rejects.toThrow("question_not_accepted");
+    expect(await one.accept!(step.context, [], "Is it vegan?")).toBeNull();
+    await expect(one.model.next(step)).rejects.toThrow("question_not_accepted");
+    expect(await one.accept!(step.context, [], "What’s in stock?")).toEqual([]);
+    expect(await one.model.next(step)).toMatchObject({ kind: "say" });
+    // The yes is for the words that were read, and a later question that can't be read takes it back.
+    await expect(one.model.next({ ...step, messages: [...step.messages, { role: "user", text: "Is it vegan?" }] })).rejects.toThrow("question_not_accepted");
+    readNames.mockRejectedValueOnce(new Error("down"));
+    await expect(one.accept!(step.context, [], "What’s in stock?")).rejects.toThrow("down");
+    await expect(one.model.next(step)).rejects.toThrow("question_not_accepted");
+    await expect(two.model.next(step)).rejects.toThrow("question_not_accepted");
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("reads the names in live mode from the same ports its tools read", async () => {
+    process.env.TERROIR_AGENT_MODEL = "live";
+    const at = { businessId: BUSINESS, venueId: VENUE };
+    const { ports } = fakePorts({ stock: { lots: [lot(1, 1, 4, identity(1, { producerName: "Alpha", wineName: "Hill Red" }), { ...at, locationLabel: "Cellar" })] } });
+    const readStock = vi.fn(ports.stock.readStock);
+    toolPorts.current = { ...ports, stock: { ...ports.stock, readStock } };
+    const { accept, tools } = resolveTurnAssistant(fakeClient(world([grant({})])).client)!;
+    const context = turnContext({ capabilities: ["can_view_catalog"] });
+    expect(await accept!(context, [], "How many Hill Red are left?")).toEqual([]);
+    expect(await accept!(context, [], "How many Purple Zebra are left?")).toBeNull();
+    const before = readStock.mock.calls.length;
+    await tools.run(context, "stock_on_hand", {});
+    expect(readStock.mock.calls.length).toBeGreaterThan(before);
   });
 });

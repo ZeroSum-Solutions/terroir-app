@@ -1,9 +1,9 @@
 import { createConversationStore } from "@/adapters/agents/conversation-store";
 import type { VenueScope } from "@/domains/agents";
 import {
-  ADMISSION_REFUSALS, FAILED_TURN, TURN_UNSURE_TEXT, canonicalId, historyFromTurns, requestHash, resolveConversationClaim,
+  ADMISSION_REFUSALS, FAILED_TURN, RELOAD_TURN_LIMIT, TURN_UNSURE_TEXT, canonicalId, historyFromTurns, requestHash, resolveConversationClaim,
   runTurn, snapshotTurnContext, turnCompletion, turnResultMessage, type BeginResult, type ConversationOwner, type ConversationStore,
-  type TurnContext, type TurnResult,
+  type StoredTurn, type TurnContext, type TurnResult,
 } from "@/domains/agents/conversation";
 import { endedTurn } from "@/domains/agents/conversation/ports";
 import { unlessStopped } from "@/domains/agents/conversation/stop";
@@ -119,11 +119,32 @@ function preparedBy(model: TurnAssistant["model"], found: Awaited<ReturnType<typ
 
 const madeBy = ({ request, owner, key }: Turn) => lookUpProposal(request.client, owner, key);
 
-/** History, context and the model loop, or the response to send when no context could be built. The signal ends any of them. */
-async function answerFrom(turn: Turn, writer: TurnWriter): Promise<TurnResult | Response> {
-  const { request, expected, key, body, store, assistant, signal, trace } = turn;
+/**
+ * The stored turns the model may be shown, or how the turn ends without one. A
+ * live model is shown only accepted turns that were answered, judged on their whole stored text. When
+ * the chat or the venue's names can't be read, the live model isn't asked at all.
+ */
+async function earlierTurns({ expected, key, body, store, assistant, signal }: Turn, context: TurnContext): Promise<readonly StoredTurn[] | TurnResult> {
+  const { accept } = assistant;
+  if (!accept) return unlessStopped(signal, () => store.history(expected.scope, key.conversationId, key.turn));
   try {
-    const history = historyFromTurns(await unlessStopped(signal, () => store.history(expected.scope, key.conversationId, key.turn)), key.turn);
+    const chat = await unlessStopped(signal, () => store.read(expected.scope, key.conversationId, RELOAD_TURN_LIMIT, key.turn));
+    if (!chat) return { kind: "failed", reason: "model_unavailable" };
+    return await unlessStopped(signal, () => accept(context, chat.turns.filter(({ status, resultKind }) => status === "answered" && resultKind !== "refused"), body.message)) ?? { kind: "refused", reason: "question_not_taken" };
+  } catch (error) {
+    if (signal.aborted) throw error;
+    noteFailure(error);
+    return { kind: "failed", reason: "model_unavailable" };
+  }
+}
+
+type Answered = Readonly<{ result: TurnResult; accepted?: true }>;
+
+/** History, context and the model loop, or the response to send when no context could be built. The signal ends any of them. */
+async function answerFrom(turn: Turn, writer: TurnWriter): Promise<Answered | Response> {
+  const { request, expected, key, body, assistant, signal, trace } = turn;
+  let accepted: { accepted?: true } = {};
+  try {
     const built = await unlessStopped(signal, () => assistant.buildContext({
       pilot: structuredClone(request.pilot), conversation: { id: key.conversationId, turn: key.turn }, screen: structuredClone(body.screen),
     }));
@@ -133,9 +154,13 @@ async function answerFrom(turn: Turn, writer: TurnWriter): Promise<TurnResult | 
       noteFailure(null, "ASSISTANT_CONTEXT_MISMATCH");
       return pilotJson(ASSISTANT_UNAVAILABLE, 503);
     }
-    return await runTurn({ context, message: body.message, history, model: assistant.model, tools: trace.tools(assistant.tools), writer, signal });
+    const earlier = await earlierTurns(turn, context);
+    if ("kind" in earlier) return { result: earlier };
+    if (assistant.accept) accepted = { accepted: true };
+    const history = historyFromTurns(earlier, key.turn);
+    return { result: await runTurn({ context, message: body.message, history, model: assistant.model, tools: trace.tools(assistant.tools), writer, signal }), ...accepted };
   } catch (error) {
-    if (signal.aborted) return endedTurn(signal);
+    if (signal.aborted) return { result: endedTurn(signal), ...accepted };
     throw error;
   }
 }
@@ -144,9 +169,9 @@ async function answerFrom(turn: Turn, writer: TurnWriter): Promise<TurnResult | 
 async function runAdmitted(turn: Turn, readmitted: boolean): Promise<{ response: Response; outcome: TurnOutcomeCode }> {
   const { expected, key, store } = turn;
   const reply = { scope: expected.scope, conversation: { id: expected.conversationId, turn: expected.turn } };
-  const finish = async (result: TurnResult, message: string, outcome: TurnOutcomeCode) => {
+  const finish = async (result: TurnResult, message: string, outcome: TurnOutcomeCode, accepted?: true) => {
     try {
-      await stored(() => store.complete(expected.scope, { ...key, ...turnCompletion(result, message) }));
+      await stored(() => store.complete(expected.scope, { ...key, ...turnCompletion(result, message), ...(accepted ? { accepted } : {}) }));
     } catch (error) {
       return { response: conversationErrorResponse(error), outcome: "error" as const };
     }
@@ -164,13 +189,16 @@ async function runAdmitted(turn: Turn, readmitted: boolean): Promise<{ response:
   let result: TurnResult;
   let message: string;
   let outcome: TurnOutcomeCode;
+  let accepted: true | undefined;
   try {
     const writer = lazyTurnWriter(turn.openWriter, turn.signal, turn.writeMs);
-    const ran = await answerFrom(turn, writer);
-    if (ran instanceof Response) {
+    const answered = await answerFrom(turn, writer);
+    if (answered instanceof Response) {
       await failQuietly(store, expected.scope, key);
-      return { response: ran, outcome: "no_context" };
+      return { response: answered, outcome: "no_context" };
     }
+    const ran = answered.result;
+    accepted = answered.accepted;
     // The database may have saved a proposal whose reply was lost. Asking again would prepare a second one.
     const lost = ran.kind === "failed" && ran.reason === "proposal_unavailable" && writer.sent()
       ? preparedBy(turn.assistant.model, await madeBy(turn)) ?? (writer.gaveUp() ? "unknown" as const : null) : null;
@@ -182,7 +210,8 @@ async function runAdmitted(turn: Turn, readmitted: boolean): Promise<{ response:
     await failQuietly(store, expected.scope, key);
     throw error;
   }
-  return finish(result, message, outcome);
+  // A turn that ended without an answer has nothing a later question could go on with.
+  return finish(result, message, outcome, result.kind === "answer" || result.kind === "proposal" ? accepted : undefined);
 }
 
 /**
