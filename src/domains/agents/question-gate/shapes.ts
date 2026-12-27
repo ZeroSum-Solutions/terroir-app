@@ -16,7 +16,7 @@ const SHOW = "show|show_me|show_us|list";
 const LAST = "last|latest|recent|next";
 
 const STOCK = [
-  `how_many {qty} {wine} ${HAVE}|we_have ${STATE}? {in}?`, `how_many {qty} {wine} are|is? ${STATE} {in}?`, `how_many {qty} {wine} are|is? {in}`, `how_much {plain} ${HAVE}|is? ${LEFT}? {in}?`, `{wine} how_many left`, `how_many bottles|cases ${HAVE} in_total`,
+  `how_many {qty} {wine} ${HAVE}|we_have ${STATE}? {in}?`, `how_many {qty} {wine} are|is? ${STATE} {in}?`, `how_many {qty} {wine} are|is? {in}`, `how_much {plain} ${HAVE} ${LEFT}? {in}?`, `how_much {plain} is? ${LEFT} {in}?`, `how_much {plain} is {in}`, `{wine} how_many left`, `how_many bottles|cases ${HAVE} in_total`,
   `how_many bottles|cases|wines ${HAVE} ${STATE}? {in}?`, `how_many bottles|cases|wines are ${STATE} {in}?`, `how_many bottles|cases|wines are {in}`, `how_much wine do_we_have|is_there|is ${LEFT} {in}?`,
   `${HAVE} {qty} {plain} ${STATE}? {in}?`, `${HAVE} any {qty} {plain} ${STATE}? {in}?`, `${HAVE} any open|sealed {qty} {plain} {in}?`,
   `any {qty} {plain} ${LEFT} {in}?`, `is|are {plain} in_stock|sold_out|out_of_stock|running_low|low_on_stock|open|still_open`, `is|are {plain} still? {in}`,

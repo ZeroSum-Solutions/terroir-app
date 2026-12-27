@@ -105,6 +105,17 @@ describe("records that read as something else", () => {
   });
 });
 
+describe("names as people write them on a shelf or a label", () => {
+  const long = "the long wall of old and new magnums by the bar";
+  const labels = new NameBook({
+    wines: [["Alpha", "Hill Red"], ["Golf", "N°1"], ["Golf", "Cuvée +"], ["Hotel", "B 12"]].map(([producer, name]) => ({ producer, name })),
+    places: ["A-01", "Rack A-1", "Walk-in", "North Wall", "B-12", "Vitamin B-12", long],
+  });
+  it.each(["What's in A-01?", "How many bottles are in Rack A-1?", "Is Hill Red in the Walk-in?", "I counted 4 bottles of Hill Red in the North Wall", "How many N°1 are left?", "How many Cuvée + are left?"])("reads %s", (text) => expect(readQuestion(text, labels)).not.toBeNull());
+  // The first is a wine's name too, the second ends as no place does, and the third is too long to be a name.
+  it.each(["What's in B-12?", "What's in Vitamin B-12?", `What's in ${long}?`])("refuses %s", (text) => expect(readQuestion(text, labels)).toBeNull());
+});
+
 it("reads the longest message and thousands of names quickly", () => {
   const start = performance.now();
   const many = new NameBook({ wines: Array.from({ length: 20_000 }, (_, n) => ({ producer: `Estate ${n}`, name: `Red ${n}` })), places: ["Cellar"] });
@@ -116,3 +127,13 @@ it("reads the longest message and thousands of names quickly", () => {
 });
 
 it("never says a wine is safe or fine", () => expect(QUESTION_REFUSED_TEXT).not.toMatch(/\bsafe|\bfine\b|\bokay\b|suitable|free of/i));
+
+describe("what review found let through", () => {
+  const venue = new NameBook({
+    wines: [["Alpha", "Hill Red"], ["Penfold Test", "Bin 28 Test Shiraz"], ["Penley Test", "The Cellar Door"]].map(([producer, name]) => ({ producer, name })),
+    places: ["2B", "Garden Nook", "Bin 28", "Cellar Door", "Gluten Free", "Vegan Cellar", "Bar while pregnant"],
+  });
+  it.each(["Which bottles do we have in 2B?", "Which bottles are in the Garden Nook?", "How much Hill Red is left?", "How much Hill Red do we have?", "How much Hill Red have we got left?", "How much Hill Red left?"])("reads %s", (text) => expect(readQuestion(text, venue)).not.toBeNull());
+  it.each(["Which bottles do we have in Gluten Free?", "What is in the Vegan Cellar?", "Which bottles are in Bin 28?", "Which bottles are in the Cellar Door?", "Which bottles do we have in the bar while pregnant?",
+    "How much Hill Red?", "How much Hill Red right now?", "Can you tell me how much Hill Red please?", "How much Hill Red is?"])("refuses %s", (text) => expect(readQuestion(text, venue)).toBeNull());
+});

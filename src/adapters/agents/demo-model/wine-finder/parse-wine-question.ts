@@ -128,7 +128,8 @@ export function parseWineQuestion(said: string): FindWinesIntent | null {
   if (query === "") return null;
   const { terms, ignored, unclear } = parseQuery(query, new Set(), () => false);
   const found = asWineQuestion(said);
-  const place = text.replace(NOW, " ");
+  // "Which wines have Syrah in them": the wines are no place.
+  const place = text.replace(NOW, " ").replace(/(\b(?:have|has|with)\b.*)\s+in\s+(?:it|them)(?=\s*[?.!]*$)/i, "$1");
   // An open bottle for a dish is still about the dish. "The bar" is about a place, whatever is open there.
   const dishPlace = rest.replace(NOW, " "), dishForStock = ASKS_STOCK.test(dishPlace) || NAMES_A_PLACE.test(dishPlace);
   const forStock = ASKS_STOCK.test(place) || NAMES_A_PLACE.test(place);

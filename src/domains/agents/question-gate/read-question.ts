@@ -5,7 +5,7 @@ import { BARE, FOLLOW_UPS, LEAD, TAIL, WHOLE } from "./shapes";
 export type Reading = Readonly<{ about: ReadonlySet<"wine" | "place" | "when"> }>;
 
 /** Anything else, an emoji, a hidden character or a mark on a letter, would reach a provider without having been read here. */
-const READABLE = /^[\p{L}\p{N} \t\r\n\u00A0.,?!'’‘"“”()&/#:;–—-]*$/u;
+const READABLE = /^[\p{L}\p{N} \t\r\n\u00A0.,?!'’‘"“”()&/#:;°+–—-]*$/u;
 const MAX_WORDS = 40, MAX_LENGTH = 400;
 
 const DAY = "(?:mon|tues|wednes|thurs|fri|satur|sun)day";
@@ -17,20 +17,21 @@ const NUMBER = /^(?:\d{1,4}x?|a|one|two|three|four|five|six|seven|eight|nine|ten
 const QTY = /^(?:bottles?|btls?|cases?) of$/;
 const YEAR = "(?:19|20)\\d\\d";
 const SIZE = "(?:(?:187|375|500|750|1500|3000) ?ml|(?:75|150) ?cl|1 5 ?l|magnums?)";
+const SIZE_LAST = new RegExp(` ${SIZE}$`), YEAR_LAST = new RegExp(` ${YEAR}$`), YEAR_FIRST = new RegExp(`^${YEAR} `), YEAR_ALONE = new RegExp(`^${YEAR}$`);
 const REF = /^(?:with )?(?:invoice|reference|ref|docket|po)(?: number)? \d{1,12}$/;
 
 /** The recorded name alone, or with its vintage and size: "2019 Hill Red", "the Hill Red 2019 750 ml". */
 function named(said: string, isName: (name: string) => boolean): boolean {
-  const without = afterThe(said).replace(new RegExp(` ${SIZE}$`), "");
-  return [said, afterThe(said), without, without.replace(new RegExp(` ${YEAR}$`), ""), without.replace(new RegExp(`^${YEAR} `), "")].some(isName);
+  const without = afterThe(said).replace(SIZE_LAST, "");
+  return [said, afterThe(said), without, without.replace(YEAR_LAST, ""), without.replace(YEAR_FIRST, "")].some(isName);
 }
 /** One name, or up to four joined by "and" or "or". A name that holds an "and" itself is tried whole first. */
 function allNamed(said: string, isName: (name: string) => boolean, more = 3): boolean {
   return named(said, isName) || more > 0 && [...said.matchAll(/ (?:and|or) /g)].some((at) => named(said.slice(0, at.index), isName) && allNamed(said.slice(at.index + at[0].length), isName, more - 1));
 }
 const after = (words: string, said: string, takes: (rest: string) => boolean) => {
-  const found = new RegExp(`^(?:${words}) (.+)$`).exec(said);
-  return found !== null && takes(found[1]);
+  const word = words.split("|").find((one) => said.startsWith(`${one} `));
+  return word !== undefined && takes(said.slice(word.length + 1));
 };
 
 type Slot = Readonly<{ about?: "wine" | "place" | "when"; takes(said: string, book: NameBook): boolean }>;
@@ -42,10 +43,10 @@ const SLOTS: Readonly<Record<string, Slot>> = {
   room: { about: "place", takes: room },
   in: { about: "place", takes: (said, book) => after("in|on|at|behind", said, (rest) => room(rest, book)) },
   to: { about: "place", takes: (said, book) => after("to|into", said, (rest) => room(rest, book)) },
-  shelf: { about: "place", takes: (said, book) => after("in|on|at", said, (rest) => book.isPlace(rest) || book.isPlace(afterThe(rest))) },
+  shelf: { about: "place", takes: (said, book) => after("in|on|at", said, (rest) => book.isShelf(rest) || book.isShelf(afterThe(rest))) },
   from: { takes: (said, book) => after("from", said, (rest) => room(rest, book) || book.isMaker(rest)) },
   when: { about: "when", takes: (said) => WHEN.test(said) },
-  year: { about: "wine", takes: (said) => new RegExp(`^${YEAR}$`).test(said) },
+  year: { about: "wine", takes: (said) => YEAR_ALONE.test(said) },
   n: { takes: (said) => NUMBER.test(said) }, qty: { takes: (said) => said === "" || QTY.test(said) }, ref: { takes: (said) => REF.test(said) },
 };
 
