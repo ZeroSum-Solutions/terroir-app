@@ -184,9 +184,9 @@ export const memberCommandSchema = z.discriminatedUnion("kind", [
   /** When the age rule changed after the last answer. */
   z.strictObject({ ...signedIn, kind: z.literal("confirm_age"), age: ageAnswerSchema }),
   /**
-   * Others see the name and the audience, so this needs a ready member, and safety adds suspension and rate. One change is
-   * never refused for any of that: the same name with a narrower audience (later in AUDIENCES). No change of audience, wider
-   * or narrower, ends a follow or answers a waiting request. A name hidden by a moderator stays hidden, whatever is saved.
+   * Others see the name and the audience, so this needs a ready member, and safety adds suspension and rate. Never refused for
+   * that: the same name with a narrower audience (later in AUDIENCES), and what is stored already, which answers `unchanged`.
+   * No change of audience ends a follow or answers a waiting request. A name hidden by a moderator stays hidden.
    */
   z.strictObject({ ...signedIn, kind: z.literal("save_profile"), expectedVersion: rowVersion, displayName: displayNameSchema, audience: audienceSchema }),
   /**
@@ -234,9 +234,8 @@ export type PeopleCommand = z.infer<typeof peopleCommandSchema>;
 
 export const accountCreatedSchema = z.strictObject({ version: one, kind: z.literal("create_account"), next: z.literal("sign_in") });
 
-export const myProfileSchema = z.strictObject({
-  ...named, audience: audienceSchema, profileVersion: rowVersion,
-});
+/** The version of a new profile goes on from the closed ones of its account, so a save from an old page is stale for it. */
+export const myProfileSchema = z.strictObject({ ...named, audience: audienceSchema, profileVersion: rowVersion });
 export type MyProfile = z.infer<typeof myProfileSchema>;
 
 /** Both directions between the reader and one person. Only "yes" lets a follower see more. */
@@ -343,8 +342,9 @@ export type MemberRecords = z.infer<typeof memberRecordsSchema>;
 /* ---------------------------------------------------------------- Refusals */
 
 /**
- * The refusals of this port, with their status and words. The database raises the code as its message; PEOPLE_PROFILE_STALE
- * and PEOPLE_RULES_CHANGED use SQLSTATE PT409. The last four are the route's own. A busy or unreachable database is a 503 and not a refusal.
+ * The refusals of this port, with their status and words. The database raises the code as its message: PEOPLE_PROFILE_STALE,
+ * PEOPLE_RULES_CHANGED and PEOPLE_REQUEST_GONE with SQLSTATE PT409. The last four are the route's own. A busy or unreachable
+ * database is a 503 and not a refusal.
  */
 export const PEOPLE_REFUSALS = {
   SETUP_AUTH_REQUIRED: SETUP_REFUSALS.SETUP_AUTH_REQUIRED,
