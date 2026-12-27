@@ -187,6 +187,10 @@ update public.member_media set started_at=now()-interval '23 hours 59 minutes' w
 select is(pg_temp.claim(100),'none','what was deleted within the hour is not handed out');
 select is((select array_agg(ltrim(right(m.media_id::text,12),'0')::integer order by m.media_id) from public.member_media m where m.media_id::text like 'f2063000-%' and m.deleted_at is not null),
  array[2,6,9,10,11,300],'what nothing used for a day is deleted: neither photo 1, which a post uses, nor a younger one');
+update public.member_media set started_at=now()-interval '40 days' where media_id=pg_temp.photo(303);
+update public.member_media set started_at=now()-interval '50 days' where media_id=pg_temp.photo(302);
+select is(pg_temp.claim(1),'none','one more small call');
+select is((select array_agg(ltrim(right(m.media_id::text,12),'0')::integer) from public.member_media m where m.media_id in (pg_temp.photo(302),pg_temp.photo(303)) and m.deleted_at is not null),array[302],'deletes no more than it was asked for, the oldest first');
 update public.member_media m set deleted_at=now()-interval '1 hour'-d*interval '1 minute' from (values(2,1),(6,9),(9,2),(10,4),(11,3)) v(n,d) where m.media_id=pg_temp.photo(n);
 select pg_temp.file(n) from unnest(array[2,6,9,10]) n;
 insert into storage.buckets(id,name) values('suite-206','suite-206');
@@ -208,7 +212,8 @@ select is(pg_temp.decide(7,70,206,'dismiss')||' '||pg_temp.reads(7),'dismiss 1 -
 select is(pg_temp.confirm(6),'6','and its row goes');
 select is(pg_temp.confirm(1,3),'none','a photo that is not deleted never does');
 select pg_temp.as_user(1);
-select throws_ok($$select public.read_media(pg_temp.photo(1)),public.delete_media(pg_temp.key(71),jsonb_build_object('kind','delete','mediaId',pg_temp.photo(2)))$$,'42501','MEDIA_NOT_FOUND','a photo whose row is gone reads as missing');
+select throws_ok($$select public.delete_media(pg_temp.key(71),jsonb_build_object('kind','delete','mediaId',pg_temp.photo(2)))$$,'42501','MEDIA_NOT_FOUND','a photo whose row is gone can''t be deleted again');
+select is(public.read_media(pg_temp.photo(2)),false,'and reads as missing');
 select is(exists(select 1 from pg_locks l where l.locktype='advisory' and l.pid=pg_backend_pid() and l.granted and (l.classid::bigint<<32)|l.objid::bigint=hashtextextended('media_removals',206)),true,'one call hands out at a time');
 select is((select count(*)::integer from pg_proc p where p.oid='public.claim_media_removals(integer)'::regprocedure and p.prosrc ~ 'pg_try_advisory_xact_lock.*for update skip locked.*for update skip locked'),1,'handing out waits for nobody');
 select is((select count(*)::integer from pg_proc p where p.oid='public.confirm_media_removed(uuid[])'::regprocedure and p.prosrc ~ 'order by m[.]media_id for update;\s+with gone'),1,'and confirming holds the photos before it looks at them');
@@ -241,7 +246,9 @@ select throws_ok($$select pg_temp.start(2,600,1)$$,'42501','PEOPLE_CONSENT_NEEDE
 select public.set_member_consent(pg_temp.key(605),true,'membership-test-1');
 update member_internal.requests set created_at=now()-interval '25 hours' where actor_id=pg_temp.actor(2) and request_key=pg_temp.key(600);
 select is(pg_temp.start(2,600,1)->>'mediaId',(select new::text from s_up),'after a day it is the same upload while its last day runs');
-update public.member_media m set started_at=now()-interval '24 hours' from s_up where m.media_id=s_up.new;
+update public.member_media m set started_at=now()-interval '22 hours 59 minutes' from s_up where m.media_id=s_up.new;
+select is(pg_temp.start(2,600,1)->>'mediaId',(select new::text from s_up),'and still an hour before that day is over');
+update public.member_media m set started_at=now()-interval '23 hours' from s_up where m.media_id=s_up.new;
 create temporary table s_late as select (pg_temp.start(2,600,1)->>'mediaId')::uuid id;
 select is((select l.id<>s.new and m.deleted_at is not null from s_late l,s_up s join public.member_media m on m.media_id=s.new)||' '||pg_temp.uses(2),'true 3','and after that a new one, which spends one');
 insert into storage.objects(bucket_id,name,metadata) select 'member-media',id||'.webp','{"size":5,"mimetype":"image/webp"}' from s_late;

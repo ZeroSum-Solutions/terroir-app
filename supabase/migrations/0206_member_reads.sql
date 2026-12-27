@@ -85,7 +85,7 @@ begin
  return jsonb_build_object('version',1,'view','mine','accountId',auth.uid())||page;
 end $$;
 
--- First it deletes what no item used within a day. Then it hands out photos deleted at least an hour ago, by when no upload
+-- First it deletes what no item used within a day, the oldest first and at most p_limit. Then it hands out photos deleted at least an hour ago, by when no upload
 -- or report that was running still is: first those it never handed out, then those longest ago, until each is confirmed. What
 -- an open report names stays. It waits for nobody: it skips a photo that somebody holds, and while another call runs it hands
 -- out nothing. That turn is taken in a statement of its own, so the next one sees what the call before it handed out.
@@ -96,7 +96,7 @@ begin
  if coalesce(p_limit not between 1 and 100,true) then raise exception using errcode='22023',message='MEDIA_REQUEST_INVALID';end if;
  if not pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('media_removals',206)) then return '{}';end if;
  perform member_internal.drop_media(array(select m.media_id from public.member_media m
-  where m.used_at is null and m.deleted_at is null and m.started_at<=now_at-interval '24 hours' order by m.media_id for update skip locked));
+  where m.used_at is null and m.deleted_at is null and m.started_at<=now_at-interval '24 hours' order by m.started_at,m.media_id limit p_limit for update skip locked));
  claimed:=array(select m.media_id from public.member_media m where m.deleted_at<=now_at-interval '1 hour' and not member_internal.is_evidence(m.media_id)
   order by m.claimed_at nulls first,m.deleted_at limit p_limit for update skip locked);
  update public.member_media m set claimed_at=now_at where m.media_id=any(claimed);
@@ -159,7 +159,8 @@ end $$;
 -- A known key spends nothing. But "send the file" is a yes to a write, so an unfinished upload asks the standing again; the
 -- receipt of a stored one doesn't. Asking again keeps a photo for another day only during the day after the key was first
 -- used, so an unused photo lives two days at most. Once its time is over, an unfinished one is a new upload, and a stored
--- one that nothing uses is gone, whether or not claim_media_removals has been there yet.
+-- one that nothing uses is gone, whether or not claim_media_removals has been there yet. For an unfinished one it is over an
+-- hour early: whoever is told to send the file has the time to send it and to use the photo.
 create or replace function public.start_media_upload(p_operation_key uuid,p_command jsonb) returns jsonb
 language plpgsql volatile security definer set search_path='' as $$
 declare a uuid;prior jsonb;m public.member_media%rowtype;recent boolean;over boolean;
@@ -180,7 +181,7 @@ begin
   if m.media_id is null or (m.stored_at is not null and m.deleted_at is not null) then raise exception using errcode='42501',message='MEDIA_NOT_FOUND';end if;
   if m.deleted_at is null then
    recent:=exists(select 1 from member_internal.requests r where r.actor_id=a and r.request_key=p_operation_key and r.created_at>clock_timestamp()-interval '24 hours');
-   over:=not recent and m.used_at is null and m.started_at<=clock_timestamp()-interval '24 hours';
+   over:=not recent and m.used_at is null and m.started_at<=clock_timestamp()-case when m.stored_at is null then interval '23 hours' else interval '24 hours' end;
    if over and m.stored_at is not null then raise exception using errcode='42501',message='MEDIA_NOT_FOUND';end if;
    if m.stored_at is null then perform member_internal.assert_standing(a);end if;
    if recent then update public.member_media x set started_at=clock_timestamp() where x.media_id=m.media_id;end if;
