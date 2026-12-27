@@ -32,6 +32,7 @@ const MEMBER_MIGRATIONS = [
   "0203_member_reports",
   "0204_member_moderation",
   "0205_member_media",
+  "0206_member_reads",
 ];
 const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports,public.moderation_actions,public.moderator_grants,public.member_media cascade;"
   + "set local storage.allow_delete_query='true';delete from storage.objects where bucket_id='member-media';set local storage.allow_delete_query='false';";
