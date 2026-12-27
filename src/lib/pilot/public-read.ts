@@ -9,6 +9,7 @@ import { noteFailure } from "@/lib/observability/note-failure";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { AGE_NEEDED, AGE_RULE, type AgeStanding } from "./age-contract";
 import { hasAgeCookie } from "./age-cookie";
+import { notReady } from "./not-ready";
 import { NO_STORE, pilotJson } from "./scope-context";
 
 /** The codes a lane's function raises on purpose, with the status and words of the lane's `port.ts`. Any other fault is a 503. */
@@ -67,6 +68,8 @@ function readWith<Name extends string>(open: () => ReceivingDb | null, token?: s
       const { data, error } = await (token === undefined ? call : call.setHeader("Authorization", `Bearer ${token}`));
       if (error) {
         const code = error.message.trim();
+        // The app can reach a server before the migration that brings the function. If the API's hint names this very function, it is there with other arguments: a fault.
+        if (error.code === "PGRST202" && !String(error.hint).includes(`public.${name}(`)) return notReady();
         return Object.hasOwn(refusals, code)
           ? Response.json({ code, message: refusals[code].message }, { status: refusals[code].status, headers: NO_STORE }) : unavailable(error);
       }

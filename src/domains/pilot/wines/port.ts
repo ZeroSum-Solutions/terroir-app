@@ -31,7 +31,7 @@ const id = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 const at = z.iso.datetime({ precision: 6 });
 const count = z.number().int().min(1);
 /** Long enough for the sort keys, two names of 100 letters among them, in base64 at four bytes a letter. */
-const cursor = z.string().min(1).max(1600);
+const cursor = z.string().min(1).max(1600).regex(/^[^\u0000-\u001f]*$/);
 
 /* ---------------------------------------------------------------- Commands: the body of POST /api/pilot/wines */
 
