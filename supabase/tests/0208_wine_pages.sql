@@ -37,7 +37,7 @@ insert into public.moderator_grants(actor_id) values(pg_temp.actor(3));
 -- Off until somebody turns it on.
 select is((select is_on from public.surface_switches where kind='wine_page'),false,'wine pages land switched off');
 select is(pg_temp.said($$select pg_temp.add(1,10,pg_temp.typed('Hill Red'))$$),'42501 SAFETY_NOT_OPEN','so nobody adds one');
-update public.surface_switches set is_on=true where kind in ('wine_page','report');
+update public.surface_switches set is_on=true where kind='wine_page';
 
 -- Rights.
 select is((select string_agg(r||':'||has_table_privilege(r,t,p),' ') from unnest(array['anon','authenticated','service_role']) r,unnest(array['public.wine_pages','public.wine_page_editions']) t,
@@ -133,6 +133,8 @@ select is(member_internal.is_party(pg_temp.actor(3),'wine_page',pg_temp.wine('hi
 select is(pg_temp.said($$select member_internal.is_party(pg_temp.actor(3),'post',pg_temp.key(1))$$),'42501 SAFETY_NOT_OPEN','a kind without tables is still refused');
 select is(public.decide_case(pg_temp.key(73),'wine_page',pg_temp.wine('hill'),'hide','false_wine',null,'Made up',2,0,0)->>'action','hide','a moderator hides it');
 select is(pg_temp.said(format('select public.public_wine_page(%L,null)',pg_temp.wine(w))),'42501 WINES_NOT_FOUND','hidden: '||w) from unnest(array['hill','other']) w;
+select is(pg_temp.said('select public.public_wine_page(null,null)'),'22023 WINES_REQUEST_INVALID','no page is asked for');
+select is(member_internal.vintage_ok(x),false,'no vintage: '||x::text) from unnest(array['"abc"','2016.5','999999999999','1e3','null','[2016]']::jsonb[]) x;
 select is(pg_temp.said(format('select public.public_wine_page(%L,null)',x)),'42501 WINES_NOT_FOUND','one answer for all that is not there') from unnest(array[pg_temp.key(999)]) x;
 select is(member_internal.name_wine(pg_temp.wine('hill'),null),null,'no lane names it');
 select is(pg_temp.said(format('select pg_temp.vintage(1,74,%L,%L)',pg_temp.wine('hill'),'2002')),'42501 WINES_NOT_FOUND','nobody adds to it');
