@@ -11,7 +11,7 @@ export default function LearnPage() {
       <div className={`${styles.content} ${styles.prose}`}>
         <header className={styles.pageHead}>
           <h1 className="font-serif">Learn</h1>
-          <p>Short lessons about wine. Each one says who wrote it.</p>
+          <p>Short lessons about wine. Each one says who wrote it and where its facts come from.</p>
         </header>
         <LessonList />
       </div>

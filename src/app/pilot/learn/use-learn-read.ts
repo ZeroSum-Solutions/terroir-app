@@ -1,9 +1,10 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
 import type { LearnQuery, LearnRead } from "@/domains/pilot/learn/port";
+import { AGE_NEEDED } from "@/lib/pilot/age-contract";
 import { askForAge } from "@/lib/pilot/age-visit";
 import { confirmAccount, recheckAccount, sessionCount } from "@/lib/pilot/page-account";
 
@@ -16,14 +17,18 @@ type Shown<Q extends LearnQuery> = { subject: string; check: number; accountId: 
 type Trouble = LearnProblem & { subject: string; pressed: boolean };
 /** The row the person goes on at, once for each answer they asked for. */
 type GoOn = { row: number };
+/** The server says of a read by itself that nobody is signed in here. */
+const saysNobody = (code: LearnProblem["code"]) => code === "SETUP_AUTH_REQUIRED" || code === AGE_NEEDED;
+const openSheetIn = (part: RefObject<Element | null> | undefined) => part?.current?.querySelector<HTMLDialogElement>("dialog[open]");
 
 /**
  * One read of Learn, for a visitor and for anyone signed in. A lesson is for everyone, so what is on screen stays while a
  * return to the tab asks again; `confirmed` is false meanwhile, and what is the reader's own is hidden then. Another person
- * starts it over. After a refusal nothing of it stays. A button is gone when its answer comes, so `goOn` and `problem.pressed` say
- * where the person who pressed it goes on. An answer nobody pressed for says neither.
+ * starts it over. After a refusal nothing of it stays, but a sheet that is open in `sheets` is closed by the person first, because
+ * they may have typed in it. A button is gone when its answer comes, so `goOn` and `problem.pressed` say where the person who
+ * pressed it goes on. An answer nobody pressed for says neither.
  */
-export function useLearnRead<Q extends LearnQuery>(query: Q) {
+export function useLearnRead<Q extends LearnQuery>(query: Q, { sheets }: { sheets?: RefObject<Element | null> } = {}) {
   const router = useRouter();
   const session = useSessionRevision();
   const asked = JSON.stringify(query);
@@ -55,6 +60,19 @@ export function useLearnRead<Q extends LearnQuery>(query: Q) {
         const ended = sent.code === "SETUP_AUTH_REQUIRED", rechecks = ended && !doubted.current;
         doubted.current = ended;
         if (rechecks) { recheckAccount(); return; }
+        const open = sent.code === "unknown" ? null : openSheetIn(sheets);
+        // The button that opened it goes too, so the person goes on at what is said then.
+        if (open) asking.current = true;
+        if (open && !saysNobody(sent.code)) {
+          // A refusal names nobody, and what is typed in the sheet is for nobody else to see.
+          const who = await readLearn({ view: "lessons" }, stop.signal);
+          if (stop.signal.aborted || started !== sessionCount()) return;
+          if (who.ok && who.accountId !== null && !confirmAccount(who.accountId)) return;
+          const nobody = who.ok ? who.accountId === null : saysNobody(who.code);
+          // They may have closed it meanwhile, or closed it and opened it again.
+          const sheet = nobody ? null : openSheetIn(sheets);
+          if (sheet) { sheet.addEventListener("close", recheckAccount, { once: true, signal: stop.signal }); return; }
+        }
         // The age page opens and comes back here.
         if (askForAge(sent.code, router)) return;
         if (sent.code !== "unknown") setShown(null);
@@ -76,7 +94,7 @@ export function useLearnRead<Q extends LearnQuery>(query: Q) {
     setLoading(false);
     if (asking.current) setGoOn({ row: 0 });
     asking.current = false;
-  }, [asked, subject, check, router]);
+  }, [asked, subject, check, router, sheets]);
 
   /** The newest read, also for a caller from before a return to the tab: an older one would not count as confirmed. */
   const newest = useRef(read);

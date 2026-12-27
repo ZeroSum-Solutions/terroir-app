@@ -52,6 +52,13 @@ export async function run(learn: FakeLearn, accountId: string, command: LearnCom
 export const publish = (learn: FakeLearn, change: Partial<LessonContent> = {}, author: WriteAs = { kind: "terroir" }) =>
   run(learn, author.kind === "terroir" ? mo : pat, { kind: "publish", author, content: content(change) });
 
+/** Something that is waited for until `open` is called. */
+export function gate() {
+  let open!: () => void;
+  const shut = new Promise<void>((done) => { open = done; });
+  return { shut, open: async () => { open(); await settle(); } };
+}
+
 /** Lets every read that is on its way arrive. */
 export async function settle() {
   for (let i = 0; i < 4; i += 1) await act(async () => { await new Promise((done) => setTimeout(done)); });

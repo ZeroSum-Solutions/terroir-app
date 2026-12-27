@@ -48,10 +48,14 @@ export function SignIn({ className = SECONDARY_LINK }: { className?: string }) {
 /** Where a person can put right what stopped them. */
 const WAY_ON: Partial<Record<LearnProblem["code"], { href: string; words: string }>> = {
   PEOPLE_AGE_NEEDED: { href: "/pilot/people/me", words: "Confirm your age" },
+  LEARN_NOT_FOUND: { href: LESSONS, words: "See all lessons" },
 };
 
-/** Why nothing came, with the way on. Someone who pressed for it goes on at its words, which may be out of sight on a small screen. */
-export function LearnProblemCard({ problem, onRetry }: { problem: LearnProblem & { pressed: boolean }; onRetry: () => void }) {
+/**
+ * Why nothing came, with the way on. Someone who pressed for it goes on at its words, which may be out of sight on a small screen.
+ * Without `onRetry` there is nothing to try again.
+ */
+export function LearnProblemCard({ problem, onRetry }: { problem: LearnProblem & { pressed: boolean }; onRetry?: () => void }) {
   const words = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (!problem.pressed || words.current === null || !focusIsFree(words.current)) return;
@@ -65,7 +69,7 @@ export function LearnProblemCard({ problem, onRetry }: { problem: LearnProblem &
       <p ref={words} tabIndex={-1} role="alert" className={`${styles.problem} text-control outline-none`}>{problem.words}</p>
       {way ? <Link href={way.href} onClick={guarded(way.href)} className={PRIMARY_LINK}>{way.words}</Link>
         : problem.code === "SETUP_AUTH_REQUIRED" ? <SignIn className={PRIMARY_LINK} />
-          : problem.code !== "SETUP_ACTOR_DISABLED" ? <PressButton onClick={onRetry}>Try again</PressButton> : null}
+          : onRetry && problem.code !== "SETUP_ACTOR_DISABLED" ? <PressButton onClick={onRetry}>Try again</PressButton> : null}
     </div>
   );
 }
