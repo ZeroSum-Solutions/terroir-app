@@ -111,7 +111,7 @@ describe("what a person does with a wine page", () => {
   it("says that nothing was saved only when that is sure", async () => {
     await signIn();
     replies.set(LINK, raise("deadlock detected", "40P01", 500));
-    expect(await post(link)).toMatchObject({ status: 503, message: expect.stringContaining("nothing was saved") as string });
+    expect(await post(link)).toMatchObject({ status: 503, message: expect.stringContaining("this try saved nothing") as string });
     for (const unsure of [raise("canceling statement", "57014", 500), raise("something nobody named", "P0001", 400)]) {
       replies.set(LINK, unsure);
       expect(await post(link)).toMatchObject({ status: 503, code: "WINES_UNAVAILABLE", message: expect.stringMatching(/^We don't know if this was saved\./u) as string });
@@ -124,8 +124,12 @@ describe("what a person does with a wine page", () => {
       replies.set(rpc(name), missing(name));
       expect(await post(command)).toMatchObject({ status: 503, code: "not_ready" });
     }
+    replies.set(PAGE, missing("public_wine_page"));
+    expect(await get(`?view=wine&id=${wineId}`, saidYes())).toMatchObject({ status: 503, code: "not_ready" });
+    replies.set(MINE, missing("read_my_wines"));
+    expect(await get("?view=mine")).toMatchObject({ status: 503, code: "not_ready" });
     calls.length = 0;
-    for (const command of [{ kind: "suggest_merge", wineId, intoId: third }, { kind: "decide_merge", mergeId: third, accept: true }, { kind: "check_wine", wineId, seen: "a".repeat(64), wrong: [] }]) {
+    for (const command of [{ ...add, wine: { catalog: "lwin", entryId: "1012345" }, vintage: null }, { kind: "suggest_merge", wineId, intoId: third }, { kind: "decide_merge", mergeId: third, accept: true }, { kind: "check_wine", wineId, seen: "a".repeat(64), wrong: [] }]) {
       expect(await post(command)).toMatchObject({ status: 503, code: "not_ready" });
     }
     expect(calls).toEqual([]);
@@ -137,6 +141,14 @@ describe("what a person does with a wine page", () => {
     for (const headers of [{ Origin: "https://elsewhere.example" }, {}] as Record<string, string>[]) expect(await told(await POST(sent(link, {}, headers)))).toMatchObject({ status: 403, code: "NOT_ALLOWED" });
     for (const command of [{ kind: "link" }, { ...link, actorId: third }, { ...add, wine: { ...typed, name: " " } }, { ...add, vintage: 1700 }, { kind: "toString" }]) {
       expect(await post(command)).toMatchObject({ status: 400, code: "WINES_REQUEST_INVALID" });
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses a body that is too long or isn't JSON", async () => {
+    await signIn();
+    for (const body of [JSON.stringify({ version: 1, accountId: alice.id, operationKey, command: link }).padEnd(32769), "{"]) {
+      expect(await told(await POST(new Request(`${ORIGIN}/api/pilot/wines`, { method: "POST", headers: { Origin: ORIGIN }, body })))).toMatchObject({ status: 400, code: "WINES_REQUEST_INVALID" });
     }
     expect(calls).toEqual([]);
   });
@@ -210,7 +222,7 @@ describe("a read that nothing answers", () => {
     expect(calls).toEqual([]);
   });
 
-  it.each(["", "?view=toString", "?view=wine", "?view=wine&id=1", `?view=wine&id=${wineId}&id=${third}`, `?view=wine&id=${wineId}&accountId=1`, `?view=mine&id=${wineId}&linked=yes`, "?view=mine&cursor="])("is refused when no screen asks it: %s", async (query) => {
+  it.each(["", "?view=toString", "?view=wine", "?view=wine&id=1", `?view=wine&id=${wineId}&id=${third}`, `?view=wine&id=${wineId}&accountId=1`, `?view=mine&id=${wineId}&linked=yes`, "?view=mine&cursor=", "?view=mine&cursor=%00"])("is refused when no screen asks it: %s", async (query) => {
     await signIn();
     expect(await get(query, saidYes())).toEqual({ status: 400, code: "WINES_REQUEST_INVALID", message: "Something in this request isn't right." });
     expect(calls).toEqual([]);
