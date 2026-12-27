@@ -80,6 +80,18 @@ describe("ways out of a stuck place change in Service",()=>{
   await click("Set this place change aside");
   expect(localStorage.getItem(venuePlaceAsideKey(user,scope))).toBe(raw);expect(container.textContent).not.toContain("A place change is still open");expect(leaves()).toBe(true);
  });
+ it.each([["only the needed permission is gone",{managePlaces:false,placeSealed:true}],["all place access is gone",{managePlaces:false,placeSealed:false}]])("leaves a newer change from another window alone when %s",async(_name,permissions)=>{
+  await keepUnanswered();
+  vi.stubGlobal("fetch",vi.fn(async(url:string)=>Response.json(url.startsWith("/api/pilot/places")?{...places,permissions}:stock)));
+  await mountService();await until(()=>container.textContent?.includes("Places and moving bottles")===true);await openPlaces();await until(()=>!!button("Set this place change aside"));
+  // The other window set the first change aside and sent this one, which has no answer yet.
+  localStorage.removeItem(recoveryKey);const s=readVenuePlaceRecovery(user,scope),command={...createRequest.command,name:"Other bin"} as typeof createRequest.command;
+  const saved=saveVenuePlaceDraft(s,{...s.draft,name:"Other bin",parentId:id(11),placeKind:"bin"})!;expect(await retainVenuePlace(saved,{...createRequest,command})).not.toBeNull();
+  const newer=localStorage.getItem(recoveryKey);
+  await click("Set this place change aside");
+  expect(localStorage.getItem(recoveryKey)).toBe(newer);expect(localStorage.getItem(venuePlaceAsideKey(user,scope))).toBeNull();
+  expect(container.textContent).toContain("changed in another tab");expect(leaves()).toBe(false);
+ });
  it("offers no set-aside while the sent change can still be sent",async()=>{
   await keepUnanswered();
   vi.stubGlobal("fetch",vi.fn(async(url:string)=>Response.json(url.startsWith("/api/pilot/places")?{...places,permissions:{managePlaces:true,placeSealed:false}}:stock)));
