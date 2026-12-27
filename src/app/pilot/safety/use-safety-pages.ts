@@ -100,6 +100,8 @@ export function useSafetyPages<V extends PagedView>(query: PagedQuery<V>, accoun
     const now = shown.current;
     if (!sent.ok) {
       if (sent.code !== "unknown") refuse(sent);
+      // Nobody could tell whether the case has changed, so it no longer counts as fresh.
+      else if (now && stateOf(now.value) !== null) keep({ ...now, stale: true });
     } else if (now && stateOf(sent.value) !== stateOf(now.value)) keep({ ...now, changed: true });
   }, [asked, accountId, keep, recheck, refuse]);
 

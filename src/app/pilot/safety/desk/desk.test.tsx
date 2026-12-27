@@ -451,6 +451,18 @@ describe("a case", () => {
     expect(document.activeElement).toBe(page.querySelector("h2"));
   });
 
+  it("says that a case may be out of date when nobody could tell on a return to the tab", async () => {
+    await run(server.safety, bo, report());
+    const page = await open(caseOf(post));
+    server.safety.find(post)!.deleted = true;
+    server.nextRead = [new Response(null, { status: 502 })];
+    await comeBack();
+    expect(page.textContent).toContain("This case may be out of date.Try again");
+    await pressAndWait("Try again");
+    expect(page.textContent).toContain("It has been deleted.");
+    expect(page.textContent).not.toContain("out of date");
+  });
+
   it("says that a case may be out of date until a read of it has worked", async () => {
     await manyReports();
     const page = await open(caseOf(post));
