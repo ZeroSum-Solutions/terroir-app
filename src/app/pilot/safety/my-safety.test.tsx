@@ -109,10 +109,10 @@ describe("who the page is for", () => {
     const refused = () => Response.json({ code: "SETUP_ACTOR_DISABLED", message: "x" }, { status: 403 });
     server.nextRead = [undefined, refused()];
     await comeBack();
-    expect([section("Blocked people").querySelector("li"), alertText()]).toEqual([null, SAFETY_REFUSALS.SETUP_ACTOR_DISABLED.message]);
+    expect([section("Blocked people").querySelector("li"), alertText()]).toEqual([null, "This account is turned off."]);
     server.nextRead = [refused()];
     await comeBack();
-    expect(page.textContent).toBe(`${SAFETY_REFUSALS.SETUP_ACTOR_DISABLED.message}Try again`);
+    expect(page.textContent).toBe("This account is turned off.Try again");
   });
 
   it("says when it could not ask again whether the person is suspended", async () => {

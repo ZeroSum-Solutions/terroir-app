@@ -36,6 +36,7 @@ const LOOK_FIRST = `${NO_ANSWER}. If it was saved, it is under “Decisions so f
 const ONE_BEFORE = "We never got an answer about an earlier one, so that one may have been saved. Read the case again to see.";
 export const NEITHER = "We never got an answer about an earlier one either, so that one may have been saved instead.";
 const NOT_YET = `${NO_ANSWER}. It was not saved when this case was last read.`;
+const wordsOf = (decision: Decision, note: string, reports: number) => JSON.stringify([decision, note, reports]);
 
 /**
  * What a moderator is deciding about one case: what they typed, the decision on its way, and whether an earlier one is still
@@ -57,7 +58,7 @@ export function useDecision({ found, list, accountId, held, onSend, onSaved, onO
   /** How many reads had begun when the last refusal came. Only a later one shows how the case is after it. */
   const [refusedAt, setRefusedAt] = useState(0);
   /** The decision on its way. */
-  const sent = useRef<Pick<Outcome, "on" | "decision" | "order"> | null>(null);
+  const sent = useRef<(Pick<Outcome, "on" | "decision" | "order"> & { note: string; /** How many the page showed. */ reports: number }) | null>(null);
   /** The last one that was not saved, or may not have been, for as long as the page says so. */
   const unsaved = useRef<Outcome | null>(null);
   const left = useRef(false);
@@ -74,7 +75,7 @@ export function useDecision({ found, list, accountId, held, onSend, onSaved, onO
 
   const { send, busy, ...answer } = useSafetyCommand(accountId, (refused) => {
     if (sent.current === null) return;
-    const mine = sent.current, made = mine.on.seen.decisions, words = JSON.stringify(mine.decision);
+    const mine = sent.current, made = mine.on.seen.decisions, words = wordsOf(mine.decision, mine.note, mine.reports);
     const before = doubt?.made === made ? doubt.of : [];
     sent.current = null;
     // The same one sent again is one decision, unless the server has said that the last try was not saved.
@@ -92,7 +93,7 @@ export function useDecision({ found, list, accountId, held, onSend, onSaved, onO
 
   async function decide(on: Case, reports: number, decision: Decision, note: string) {
     if (busy) return;
-    sent.current = { on: { item: on.item, about: on.about, seen: on.seen }, decision, order: (order += 1) };
+    sent.current = { on: { item: on.item, about: on.about, seen: on.seen }, decision, note, reports, order: (order += 1) };
     unsaved.current = null;
     // The case shows by now what became of the one that never got an answer.
     if (doubt?.made !== on.seen.decisions) setDoubt(null);
@@ -124,6 +125,8 @@ export function useDecision({ found, list, accountId, held, onSend, onSaved, onO
     draft: { ...draft, action: draft.on === version ? draft.action : null }, /** Also when it was chosen for another version. */ chosen: draft.action,
     change: ({ action, ...part }: Partial<Omit<Draft, "on">>) => setDraft((before) => ({ ...before, ...part, ...(action === undefined ? {} : { action, on: version }) })),
     decide, busy, problem: words(), /** Said where there is no case to show. */ doubted: doubt === null ? null : `${NO_ANSWER}, so it may have been saved.`,
+    /** This very decision was sent before and never got an answer. Sent again it goes under its own key, so it is made once at most. */
+    unanswered: (reports: number, decision: Decision, note: string) => doubt !== null && !later && doubt.of.includes(wordsOf(decision, note, reports)),
     /** The case is not the one that this person began with. */ moved: opened !== null && version !== null && opened !== version,
     /** Reading the case again would help. */ outdated: CHANGED.includes(code) || (doubt !== null && !later),
   };

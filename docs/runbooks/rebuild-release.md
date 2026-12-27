@@ -513,12 +513,20 @@ stops with `MEMBER_READS_REQUIRES_NO_USED_PHOTOS` if an item already uses a phot
 - **A later kind that can be reported must be added to `item_facts` and `is_party` in its own migration.** Forgetting `is_party`
   leaves every case of that kind off the desk, for all moderators, and `read_case` answers `SAFETY_NOT_OPEN` for it.
 
+### Migration 0208 on a database in use
+
+0208 adds wine pages and their vintages. It adds two empty tables and replaces four functions of Safety to know the new kind.
+
+- **Wine pages start switched off.** Until the row `wine_page` of `surface_switches` is on, nobody can add a page or a vintage.
+  Reading needs no switch, and there is nothing to read.
+- **The undo stops once a page exists**, or a report of one, with `WINE_PAGES_DOWN_REQUIRES_NO_ROWS`. From then on, repair forward.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206` and `0207`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207` and `0208`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
