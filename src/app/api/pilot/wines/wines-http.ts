@@ -11,7 +11,8 @@ import { refuse, unavailable, words } from "./wines-answers";
 
 /** The longest request there can be is a wine with 20 grapes of 100 letters and 100 pages that it is not. */
 const BODY_LIMIT = 32768;
-const NOTHING_SAVED = "Terroir can't answer right now, so nothing was saved. Try again in a moment.";
+/** Only about this try: an earlier one with the same key may have been saved, and its answer lost. */
+const NOTHING_SAVED = "Terroir can't answer right now, and this try saved nothing. Try again in a moment.";
 const MAYBE_SAVED = "We don't know if this was saved. Send it again in a moment. Nothing is saved twice.";
 
 /** The app may reach a server before the migration that brings the function (0208 and 0209). Then nothing ran. */
@@ -45,6 +46,6 @@ async function readRequest(request: Request): Promise<WinesRequest | Response> {
     return data ?? refuse("WINES_REQUEST_INVALID");
   } catch (error) {
     if (!(error instanceof PilotBodyError)) return unavailable(error, NOTHING_SAVED);
-    return error.reason === "timeout" ? words("REQUEST_TIMEOUT", "The request didn't finish sending, so nothing was saved. Try again.", 408) : refuse("WINES_REQUEST_INVALID");
+    return error.reason === "timeout" ? words("REQUEST_TIMEOUT", "The request didn't finish sending, and this try saved nothing. Try again.", 408) : refuse("WINES_REQUEST_INVALID");
   }
 }
