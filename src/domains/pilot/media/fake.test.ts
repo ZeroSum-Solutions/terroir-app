@@ -532,6 +532,17 @@ describe("cleaning up", () => {
     expect(await canLoad(ann, mediaId)).toBe(true);
   });
 
+  it("changes nothing when it refuses to start an old unfinished upload anew", async () => {
+    const request = uploadOf(ann, file(1));
+    await send(ann, request, null);
+    later(24);
+    for (let sent = 0; sent < MEDIA_HOURLY_ALLOWANCE.upload; sent += 1) await send(ann, uploadOf(ann, file(3)), null);
+    expect(await send(ann, request, file(1))).toEqual({ ok: false, refusal: "SAFETY_SLOW_DOWN" });
+    // The key still belongs to the first request.
+    const other = { ...uploadOf(ann, file(2)), operationKey: request.operationKey };
+    expect(await send(ann, other, file(2))).toEqual({ ok: false, refusal: "MEDIA_KEY_CONFLICT" });
+  });
+
   it("asks again where a person stands before it takes the file of an unfinished upload, but not for a receipt", async () => {
     const [stored, unfinished] = [uploadOf(ann, file(1)), uploadOf(ann, file(2))];
     await send(ann, stored, file(1));

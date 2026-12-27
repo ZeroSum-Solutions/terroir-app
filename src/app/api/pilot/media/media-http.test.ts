@@ -252,6 +252,21 @@ describe("sending a photo", () => {
     expect([(await hers).status, (await theirs).status]).toEqual([200, 200]);
   });
 
+  it("gives up every request to the database and the bucket after a minute", async () => {
+    await signInAs(alice);
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    const answers = fetch;
+    const limits: unknown[] = [];
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).includes("/auth/")) limits.push(timeout.mock.results.findIndex(({ value }) => value === init?.signal));
+      return answers(input, init);
+    });
+    expect((await post(form())).status).toBe(200);
+    expect(limits).toEqual([0, 1, 2]); // the start as the person, the file, and the finish
+    expect(timeout.mock.calls).toEqual([[60_000], [60_000], [60_000]]);
+    timeout.mockRestore();
+  });
+
   it("stores nothing without the server's key, and does not use up a try", async () => {
     await signInAs(alice);
     vi.spyOn(console, "error").mockImplementation(() => {});

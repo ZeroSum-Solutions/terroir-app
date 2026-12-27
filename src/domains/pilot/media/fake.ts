@@ -144,6 +144,7 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
     if (actor === null) return refuse("PEOPLE_NOT_JOINED");
     const key = keyOf(actor, operationKey);
     const known = answers.get(key);
+    let expired: Photo | null = null;
     if (known) {
       if (!same(known.command, command)) return refuse("MEDIA_KEY_CONFLICT");
       const photo = photos.get(known.mediaId);
@@ -157,10 +158,12 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
       if (recent) photo.startedAt = now();
       if (known.receipt) return { ok: true, value: { receipt: replay(known.receipt as UploadReceipt).value } };
       if (!over) return { ok: true, value: { photo } };
-      drop(photo);
+      expired = photo;
     }
     const refusal = uploadRefusal(account, actor);
     if (refusal) return refuse(refusal);
+    // Only now: a refusal undoes everything that the function did.
+    if (expired) drop(expired);
     const mediaId = crypto.randomUUID();
     const photo: Photo = { mediaId, owner: actor, key, command, startedAt: now(), uploadedAt: null, deletedAt: null, picture: null };
     photos.set(mediaId, photo);

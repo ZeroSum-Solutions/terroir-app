@@ -26,8 +26,9 @@ export const WRITE_REFUSALS: Readonly<Record<string, { status: number; message: 
 /** Few enough that nobody notices the work after their own upload. The next upload or delete takes the next few. */
 const REMOVALS_AT_ONCE = 10;
 /**
- * No request of this server to the database or the bucket lasts longer. The database forgets a deleted photo an hour after it went,
- * so a file that came in later than that would stay in the bucket with nobody to remove it.
+ * No request to the database or the bucket lasts longer, not even one made as the person, who has a place for a photo meanwhile.
+ * The database forgets a deleted photo an hour after it went, so a file that came in later than that would stay in the bucket
+ * with nobody to remove it.
  */
 const SERVER_MAX_MS = 60_000;
 
@@ -56,7 +57,7 @@ async function answerOf<T>(call: PromiseLike<{ data: unknown; error: Error | nul
 
 /** Runs one of the lane's signed-in functions as the token's owner. The session cookie is not looked at again. */
 function asPerson<T>({ accessToken }: PinnedSession, name: "start_media_upload" | "delete_media", sent: UploadRequest | DeleteRequest, schema: z.ZodType<T>) {
-  const client: ReceivingDb = createStatelessAuthClient();
+  const client: ReceivingDb = createStatelessAuthClient(withLimit);
   return answerOf(client.rpc(name, { p_operation_key: sent.operationKey, p_command: sent.command })
     .setHeader("Authorization", `Bearer ${accessToken}`), schema);
 }
