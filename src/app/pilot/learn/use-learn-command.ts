@@ -10,6 +10,8 @@ import { sendLearn, type LearnProblem } from "./learn-api";
 
 export type Sent = Awaited<ReturnType<typeof sendLearn>>;
 
+/** Without a clear answer, or after a sign-in that ended, it may have been saved: the route asks who is here once more after the work. */
+export const mayBeSaved = (sent: Sent) => !sent.ok && (sent.code === "unknown" || sent.code === "SETUP_AUTH_REQUIRED");
 /**
  * Sends one command at a time for the account on screen; there is none before the first read. Each press gets a new key: the port
  * answers `unchanged` when it is already so, and an old key would bring back an old answer after it was changed on another device.
