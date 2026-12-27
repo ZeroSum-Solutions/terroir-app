@@ -104,6 +104,41 @@ describe("a decision", () => {
     expect(decisions()).toMatchObject([{ seen: { reports: 2 } }]);
   });
 
+  it("sends only the very decision that got no answer about a case that has changed since, and makes it once", async () => {
+    server.safety.join({ accountId: uuid(4), memberId: member(uuid(4)), handle: "cy_test", displayName: "Cy" });
+    server.next = ["lost"];
+    await open();
+    await warn();
+    await save();
+    await run(server.safety, uuid(4), { kind: "report", item: post, reason: "threat", note: "New" });
+    await comeBack();
+    await choose("Hide it");
+    await save();
+    await warn("Be kinder.");
+    await save();
+    expect(decisions()).toHaveLength(1);
+    await type(why(), "Be kind.");
+    await save();
+    expect(server.sent).toHaveLength(2);
+    expect(server.sent[1]).toEqual(server.sent[0]);
+    expect(await rulings()).toEqual(["warn"]);
+  });
+
+  it("sends an earlier decision under its own key after another one was tried", async () => {
+    server.next = ["saved but lost"];
+    await open();
+    await warn();
+    await save();
+    await warn("Be kinder.");
+    await save();
+    expect(alertText()).toContain("This one was not saved, because the case has changed.");
+    await type(why(), "Be kind.");
+    await save();
+    expect(server.sent[2]).toEqual(server.sent[0]);
+    expect(await rulings()).toEqual(["warn"]);
+    expect(alertText()).toBeNull();
+  });
+
   it("is refused after another moderator's, also when the tab was left in between", async () => {
     await open();
     await choose("Warn the person");
