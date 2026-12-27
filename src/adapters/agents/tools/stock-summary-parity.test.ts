@@ -70,6 +70,8 @@ async function expectParity(venue: Venue, { oneTurn = false } = {}) {
   expect(viaSummary.out).toEqual(viaFull.out);
   expect(viaSummary.proposed).toEqual(viaFull.proposed);
   expect(viaSummary.summaryCalls).toBeGreaterThan(0);
+  // Two refusals are equal too, so none may be about the caller's access: only stock that doesn't add up is refused.
+  expect(JSON.stringify(viaSummary.out)).not.toMatch(/"refused":"(forbidden|advice_read_unavailable)"/);
   return viaSummary.out;
 }
 

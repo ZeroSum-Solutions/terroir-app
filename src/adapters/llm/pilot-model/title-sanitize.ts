@@ -39,8 +39,11 @@ const PRIVATE_TITLE_PATTERNS = [
   /\b(?:purchase\s+order\s*(?:#|:|-|no\.?)?\s*[a-z0-9._/-]+|po\s*(?:#|:|-|no\.?)\s*[a-z0-9._/-]+)/gi,
   /\b(?:receipt|rcpt)\b(?:\s*(?:#|:|-|no\.?|num\.?|ref\.?|id)?\s*(?!received\b)[a-z0-9][a-z0-9._/-]*)?/gi,
   /\b(?:source\s*ref|ref)\s*(?:#|:|=|-)\s*(?!ref_\d+\b)[a-z0-9._/-]+/gi,
-  /\b(?:unit\s+|landed\s+|wholesale\s+)?(?:cost|price|total|subtotal|margin|markup)\b\s*(?::|=|of|is)?\s*(?:[$€£¥]|USD|EUR|GBP|CAD|AUD|JPY|KWD)?\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:USD|EUR|GBP|CAD|AUD|JPY|KWD|cents))?(?:\s*\/\s*[a-z]+)?/gi,
-  /(?:[$€£¥]\s*\d[\d,]*(?:\.\d+)?(?:\s*\/\s*[a-z]+)?|\b(?:USD|EUR|GBP|CAD|AUD|JPY|KWD)\s*\d[\d,]*(?:\.\d+)?(?:\s*\/\s*[a-z]+)?|\b\d[\d,]*(?:\.\d+)?\s*(?:USD|EUR|GBP|CAD|AUD|JPY|KWD|cents)\b)/gi,
+  /\b(?:unit\s+|landed\s+|wholesale\s+)?(?:cost|price|total|subtotal|margin|markup)\b\s*(?::|=|of|is)?\s*(?:[$€£¥]|USD|EUR|GBP|CAD|AUD|JPY|KWD)?\s*[-−]?\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:USD|EUR|GBP|CAD|AUD|JPY|KWD|cents))?(?:\s*\/\s*[a-z]+)?/gi,
+  /(?:[-−]?[$€£¥]\s*[-−]?\s*\d[\d,]*(?:\.\d+)?(?:\s*\/\s*[a-z]+)?|\b(?:USD|EUR|GBP|CAD|AUD|JPY|KWD)\s*[-−]?\s*\d[\d,]*(?:\.\d+)?(?:\s*\/\s*[a-z]+)?|\b\d[\d,]*(?:\.\d+)?\s*(?:USD|EUR|GBP|CAD|AUD|JPY|KWD|cents)\b)/gi,
+  // A phone number, and a record id pasted without its hyphens.
+  /(?:\+?\d{1,3}[ .-])?(?:\(\d{3}\) ?|\b\d{3}[ .-])\d{3}[ .-]\d{4}\b/g,
+  /\b[0-9a-f]{32}\b/gi,
 ];
 
 export const isRecord = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);

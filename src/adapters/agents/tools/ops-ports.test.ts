@@ -71,14 +71,24 @@ describe("ops read ports", () => {
     await expect(ports.places!.readPlaces(scope)).rejects.toThrow("venue_places_unavailable");
   });
 
-  it("refuses openings when access ended while they were read, instead of calling them unknown", async () => {
-    vi.mocked(readBottleOpenings).mockResolvedValue([{ bottleId: id(501), openedAt: null }]);
-    vi.mocked(readStockAccess).mockImplementation(async () => {
-      expect(readBottleOpenings).toHaveBeenCalled();
-      throw new DiscoverAccessError();
-    });
-    await expect(createAgentToolPorts(client, () => NOW).openings!.readOpenings(scope, [id(501)])).rejects.toMatchObject({ code: "forbidden" });
-    expect(readStockAccess).toHaveBeenCalledWith(client, { actorUserId: id(10), actorId: id(11), tenantId: id(1), venueId: id(2) });
+  it("refuses when access ended, was away for a while, or can't be read", async () => {
+    const read = vi.mocked(readStockAccess);
+    const confirm = async () => {
+      const ports = createAgentToolPorts(client, () => NOW);
+      await ports.stock.readStock(scope).catch(() => undefined);
+      return ports.stock.confirmAccess(scope);
+    };
+    read.mockReset().mockResolvedValue("g1");
+    await expect(confirm()).resolves.toBeUndefined();
+    expect(read).toHaveBeenCalledWith(client, { actorUserId: id(10), actorId: id(11), tenantId: id(1), venueId: id(2) });
+    read.mockReset().mockResolvedValueOnce("g1").mockRejectedValueOnce(new DiscoverAccessError());
+    await expect(confirm()).rejects.toMatchObject({ code: "forbidden" });
+    read.mockReset().mockRejectedValueOnce(new DiscoverAccessError()).mockResolvedValueOnce("g2");
+    await expect(confirm()).rejects.toMatchObject({ code: "forbidden" });
+    read.mockReset().mockResolvedValueOnce("g1").mockResolvedValueOnce("g2");
+    await expect(confirm()).rejects.toMatchObject({ code: "stock_changed" });
+    read.mockReset().mockResolvedValueOnce("g1").mockRejectedValueOnce(new Error("advice_read_unavailable"));
+    await expect(confirm()).rejects.toThrow("advice_read_unavailable");
   });
 
   it("reads opening times for the asked bottles in the caller's scope", async () => {

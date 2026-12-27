@@ -66,6 +66,11 @@ export interface StockReadPort {
    * count says nothing about sealed packages without tracked bottles.
    */
   countUnseenBottles(scope: ToolScope, filter: { wineId?: string }, seenLocationIds: string[]): Promise<UnseenCount>;
+  /**
+   * Refuses when the caller's access ended, or was away for a while, since `readStock` began. Lost access turns every
+   * read into no rows, which would pass for an empty venue. Asked after a tool's last read.
+   */
+  confirmAccess(scope: ToolScope): Promise<void>;
 }
 
 /** `BOTTLE_EVENT_KINDS` of custody, which tool code may not import. A test keeps the two the same. */

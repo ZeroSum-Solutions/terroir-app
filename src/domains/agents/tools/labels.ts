@@ -78,3 +78,9 @@ export function clipText(text: string, max: number): string {
   if (last >= 0xd800 && last <= 0xdbff) end -= 1;
   return `${text.slice(0, end)}…`;
 }
+
+/** A recorded time in whole microseconds, as the database keeps it: `Date.parse` alone drops the last three digits. */
+export function epochMicros(time: string): number {
+  const fraction = (/\.(\d+)/.exec(time)?.[1] ?? "").padEnd(6, "0").slice(0, 6);
+  return Math.floor(Date.parse(time) / 1000) * 1_000_000 + Number(fraction);
+}

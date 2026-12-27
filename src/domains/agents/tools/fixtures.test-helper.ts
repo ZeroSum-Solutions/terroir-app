@@ -1,4 +1,5 @@
 import type { ToolContext } from "./context";
+import { ToolRefusal } from "./contract";
 import type {
   BottleRecord, CatalogEntryRow, ReceiptCostRow, ReceiptLineRow, StockBottleRow, StockLotRow, StockSnapshot, ToolPorts, WineIdentity,
 } from "./ports";
@@ -85,6 +86,8 @@ export type FakeData = {
   fail?: boolean;
   /** What the unseen-bottle count answers: live tracked bottles at places the stock read cannot see (default 0). */
   unseenCount?: number | null;
+  /** The caller's access ended while the tool was reading. */
+  accessLost?: boolean;
 };
 
 /** In-memory ports that record every call. They do NOT filter by scope: the domain must. */
@@ -99,7 +102,12 @@ export function fakePorts(data: FakeData = {}) {
       async readStock(scope) { record("stock", scope); return { lots: [], bottles: [], observedAt: OBSERVED, ...data.stock }; },
       async countUnseenBottles(scope, filter, seenLocationIds) {
         record("unseen", scope, filter, seenLocationIds);
-        return { count: data.unseenCount === undefined ? 0 : data.unseenCount };
+        const { unseenCount } = data; // once: it may be a getter that answers differently each time
+        return { count: unseenCount === undefined ? 0 : unseenCount };
+      },
+      async confirmAccess(scope) {
+        record("access", scope);
+        if (data.accessLost) throw new ToolRefusal("forbidden", "synthetic lost access");
       },
     },
     bottles: { async readBottle(scope, bottleId) {

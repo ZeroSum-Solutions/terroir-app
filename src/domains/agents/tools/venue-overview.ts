@@ -109,7 +109,7 @@ export function venueOverviewTool(ports: ToolPorts): AgentTool<VenueOverviewInpu
         if (shownRooms.length < rooms.length) truncated = true;
       }
 
-      const unseen = await unseenBottleCount(ports, scope, snapshot, {});
+      const unseen = await unseenBottleCount(ports, scope, snapshot, {}, rows.map((row) => row.placeId));
       const uncounted = uncountedOf(unseen.count);
       const summary = summarizeStock(snapshot, {}, TOOL_EVIDENCE_CEILING, TOOL_EVIDENCE_CEILING - evidence.length - (uncounted ? 1 : 0));
       let stock: z.infer<typeof stockSchema>;

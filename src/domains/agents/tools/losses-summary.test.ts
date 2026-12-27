@@ -82,5 +82,10 @@ describe("losses_summary", () => {
     const { data, evidence } = await run({ losses: { entries, entryCount: 30, totals: [totals[0]] } }, {}, context({ maxRows: 10 }));
     expect(data.entries).toHaveLength(10);
     expect(evidence.length).toBeLessThanOrEqual(TOOL_EVIDENCE_CEILING);
+    const many = Array.from({ length: TOOL_EVIDENCE_CEILING }, (_, n) => lossEntry(n % 18 + 1, { eventId: id(2000 + n) }));
+    const wide = await run({ losses: { entries: many, entryCount: many.length, totals: [totals[0]] } }, {}, context({ maxRows: 1_000 }));
+    expect(wide.evidence).toHaveLength(TOOL_EVIDENCE_CEILING);
+    expect(wide.data.entries).toHaveLength(TOOL_EVIDENCE_CEILING - 2);
+    expect(wide.truncated).toBe(true);
   });
 });

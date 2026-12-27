@@ -4,11 +4,11 @@ import { scopeOf } from "./context";
 import {
   isoTime, rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, toolUuid, ToolRefusal, TRUNCATED_NOTE, type AgentTool, type EvidenceRef,
 } from "./contract";
-import { evidenceRef, utcDate, wineLabel } from "./labels";
+import { epochMicros, evidenceRef, utcDate, wineLabel } from "./labels";
 import { STOCK_COVERAGE_SCOPE, uncountedOf, uncountedRef, uncountedSchema, unseenBottleCount } from "./stock-on-hand";
 import { assertScoped, TOOL_OPEN_CHECK_DAYS, type StockBottleRow, type ToolPorts } from "./ports";
 
-const DAY_MS = 86_400_000;
+const DAY_MICROS = 86_400_000_000;
 const inputSchema = z.strictObject({});
 export type OpenBottleAgeInput = z.infer<typeof inputSchema>;
 
@@ -37,9 +37,9 @@ export type OpenBottleAgeOutput = z.infer<typeof outputSchema>;
 
 type Aged = z.infer<typeof bottleSchema>;
 
-function stateOf(openedAt: string | null, now: Date): Aged["state"] {
+function stateOf(openedAt: string | null, now: number): Aged["state"] {
   if (openedAt === null) return "unknown";
-  return now.getTime() - Date.parse(openedAt) > TOOL_OPEN_CHECK_DAYS * DAY_MS ? "check" : "recent";
+  return now - epochMicros(openedAt) > TOOL_OPEN_CHECK_DAYS * DAY_MICROS ? "check" : "recent";
 }
 
 function bottleRef(row: StockBottleRow, openedAt: string | null, asOf: string): EvidenceRef {
@@ -66,7 +66,7 @@ export function openBottleAgeTool(ports: ToolPorts): AgentTool<OpenBottleAgeInpu
       const scope = scopeOf(context);
       const snapshot = await ports.stock.readStock(scope);
       // Ages are as of the stock read, the moment `asOf` names: calls in one turn share that read and must agree.
-      const now = new Date(snapshot.observedAt);
+      const now = epochMicros(snapshot.observedAt);
       assertScoped(scope, snapshot.bottles);
       const open = snapshot.bottles.filter((row) => row.status === "open");
       const read = open.length === 0 ? { rows: [], observedAt: snapshot.observedAt }
@@ -87,7 +87,7 @@ export function openBottleAgeTool(ports: ToolPorts): AgentTool<OpenBottleAgeInpu
       const aged = open.map((row) => ({ row, openedAt: openedAt.get(row.bottleId) ?? null }))
         .sort((a, b) => {
           if (a.openedAt !== null && b.openedAt !== null) {
-            const difference = Date.parse(a.openedAt) - Date.parse(b.openedAt);
+            const difference = epochMicros(a.openedAt) - epochMicros(b.openedAt);
             if (difference !== 0) return difference;
           } else if (a.openedAt !== b.openedAt) return a.openedAt === null ? 1 : -1;
           return a.row.bottleId.localeCompare(b.row.bottleId);
@@ -96,7 +96,7 @@ export function openBottleAgeTool(ports: ToolPorts): AgentTool<OpenBottleAgeInpu
       const bottles = shown.map(({ row, openedAt: at }) => ({
         bottleId: row.bottleId, wine: wineLabel(row.identity), place: row.locationLabel, remainingMl: row.remainingMl,
         capacityMl: row.capacityMl, openedAt: at,
-        daysOpen: at === null ? null : Math.max(0, Math.floor((now.getTime() - Date.parse(at)) / DAY_MS)),
+        daysOpen: at === null ? null : Math.max(0, Math.floor((now - epochMicros(at)) / DAY_MICROS)),
         state: stateOf(at, now), evidenceIds: [`bottle:${row.bottleId}`],
       }));
       const cut = shown.length < aged.length;

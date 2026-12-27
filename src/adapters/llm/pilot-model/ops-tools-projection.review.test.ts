@@ -16,14 +16,14 @@ const send = (tool: string, data: Record<string, unknown>) => {
 };
 
 describe("ops tools projection review fixes", () => {
-  it("removes yen and dinar amounts and prices typed into a place name", () => {
+  it("removes amounts, a phone number and a bare record id typed into a place name", () => {
     const names = send("venue_places", { asOf: "2026-12-01T10:00:00Z", places: [{ placeId: IDS.locationId, parentId: null, kind: "room", name: "Cellar · invoice INV-77 · $240", evidenceIds: [] }] });
     expect(names).toContain("Cellar");
     expect(names).not.toMatch(/INV-77|\$240/);
-    const typed = "Cellar · JPY4800";
+    const typed = "Cellar · JPY4800 · price USD -1200 · -$35 · 415-555-0100 · 0123456789abcdef0123456789abcdef";
     const age = send("open_bottle_age", { asOf: "2026-12-01T10:00:00Z", bottles: [{ bottleId: IDS.bottleId, wine: "W", place: typed, remainingMl: 1, capacityMl: 2, openedAt: null, daysOpen: null, state: "unknown", evidenceIds: [] }] });
     const overview = send("venue_overview", { asOf: "2026-12-01T10:00:00Z", places: { complete: true, activeRooms: 1, activeBins: 0, rooms: [{ placeId: IDS.locationId, name: typed, activeBins: 0, evidenceIds: [] }], evidenceIds: [] } });
-    for (const out of [age, overview]) { expect(out).toContain("Cellar"); expect(out).not.toContain("4800"); }
+    for (const out of [age, overview]) { expect(out).toContain("Cellar"); expect(out).not.toMatch(/4800|1200|35|0100|abcdef/); }
   });
 
   it.each([4, null])("sends the count of bottles the read could not see (%s) for both tools", (count) => {

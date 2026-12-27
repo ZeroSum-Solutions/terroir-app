@@ -52,10 +52,25 @@ describe("venue_overview", () => {
     expect(truncated).toBe(true);
   });
 
+  it("refuses when access ended during the read, never an empty venue", async () => {
+    await expect(run({ places, accessLost: true })).rejects.toMatchObject({ code: "forbidden" });
+  });
+
+  it("does not count a bottle that moved to another active place as one at a switched-off place", async () => {
+    const { ports, calls } = opsPorts({ places, stock: { lots: [lot(1, 3, 1)], bottles: [bottle(1, 1, 3, "sealed", 750)] } });
+    await createReadToolRegistry(ports).run(context(), "venue_overview", {});
+    const seen = calls.find((call) => call.port === "unseen")!.args[2];
+    expect(seen).toEqual([id(400), id(401), id(402), id(403), id(404), id(406)]);
+    expect(calls.at(-1)?.port).toBe("access");
+  });
+
   it("leaves room for the uncounted bottles under the evidence ceiling", async () => {
-    const lots = Array.from({ length: TOOL_EVIDENCE_CEILING }, (_, n) => lot(n + 1, 1, 1));
+    // One "no places" ref and these lots fill the ceiling exactly.
+    const lots = Array.from({ length: TOOL_EVIDENCE_CEILING - 1 }, (_, n) => lot(n + 1, 1, 1));
     const full = await run({ stock: { lots, bottles: [] } });
     const cited = await run({ stock: { lots, bottles: [] }, unseenCount: 1 });
+    expect(full.data.stock.complete).toBe(true);
+    expect(full.evidence).toHaveLength(TOOL_EVIDENCE_CEILING);
     for (const answer of [full, cited]) expect(answer.evidence.length).toBeLessThanOrEqual(TOOL_EVIDENCE_CEILING);
     expect(cited.data).toMatchObject({ stock: { complete: false }, uncountedBottles: { count: 1 } });
   });

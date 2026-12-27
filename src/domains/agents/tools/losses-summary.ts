@@ -2,9 +2,9 @@ import { z } from "zod";
 
 import { scopeOf } from "./context";
 import {
-  isoTime, rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, toolUuid, ToolRefusal, TRUNCATED_NOTE, type AgentTool, type EvidenceRef,
+  isoTime, rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, toolUuid, ToolRefusal, type AgentTool, type EvidenceRef,
 } from "./contract";
-import { evidenceRef, utcDate, wineLabel } from "./labels";
+import { epochMicros, evidenceRef, utcDate, wineLabel } from "./labels";
 import { assertScoped, type LossEntryRow, type LossTotalRow, type ToolPorts } from "./ports";
 
 const DEFAULT_DAYS = 30;
@@ -53,9 +53,6 @@ function entryRef(row: LossEntryRow): EvidenceRef {
   return evidenceRef("loss_event", row.eventId, `${KIND_WORDS[row.kind]}, ${row.volumeMl} ml · ${wineLabel(row.identity)}`, row.occurredAt);
 }
 
-/** The part of a second that Date.parse drops, so two entries in the same millisecond keep the database's order. */
-const microseconds = (time: string) => Number((/\.(\d+)/.exec(time)?.[1] ?? "").padEnd(6, "0").slice(0, 6));
-
 export function lossesSummaryTool(ports: ToolPorts): AgentTool<LossesSummaryInput, LossesSummaryOutput> {
   return {
     name: "losses_summary",
@@ -63,7 +60,8 @@ export function lossesSummaryTool(ports: ToolPorts): AgentTool<LossesSummaryInpu
       + "open bottles and comps, with the database's totals by kind and reason and the latest entries, newest first. "
       + "Quantities are millilitres; no money is ever returned. hasNote means a person typed a note with "
       + "that loss: it isn't given here, so say it is on the Losses screen and never guess what it says. A loss is a recorded event, never an accusation. "
-      + "An empty period means nothing was recorded, not that nothing was lost. " + TRUNCATED_NOTE,
+      + "An empty period means nothing was recorded, not that nothing was lost. "
+      + "entryCount and totals are always whole; truncated means the entries list isn't.",
     inputSchema,
     outputSchema,
     requires: [TOOL_CAPABILITIES.viewCatalog],
@@ -81,7 +79,7 @@ export function lossesSummaryTool(ports: ToolPorts): AgentTool<LossesSummaryInpu
       const periodRef = evidenceRef("losses_read", `${scope.venueId}:${snapshot.from}:${snapshot.to}`,
         `Losses recorded from ${utcDate(snapshot.from)} to ${utcDate(snapshot.to)}`, snapshot.observedAt);
       const room = Math.max(0, Math.min(rowCap(context), TOOL_EVIDENCE_CEILING - totalRefs.length - 1));
-      const newest = [...snapshot.entries].sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt) || microseconds(b.occurredAt) - microseconds(a.occurredAt) || b.eventId.localeCompare(a.eventId));
+      const newest = [...snapshot.entries].sort((a, b) => epochMicros(b.occurredAt) - epochMicros(a.occurredAt) || b.eventId.localeCompare(a.eventId));
       const shown = newest.slice(0, room);
 
       const entries = shown.map((row) => {

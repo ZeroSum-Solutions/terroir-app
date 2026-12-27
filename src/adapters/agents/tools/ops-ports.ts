@@ -1,13 +1,11 @@
 import {
-  ToolRefusal, type BottleOpeningPort, type LossesReadPort, type LossKind, type PlacesReadPort, type ToolScope, type VenueSettingsReadPort,
+  ToolRefusal, type BottleOpeningPort, type LossesReadPort, type LossKind, type PlacesReadPort, type VenueSettingsReadPort,
 } from "@/domains/agents/tools";
 import { LossesReadError, readPilotLosses } from "@/adapters/pilot/losses-read";
 import { OpenBottleAgeError, readBottleOpenings } from "@/adapters/pilot/open-bottle-age";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { readVenuePlaces } from "@/adapters/pilot/venue-places";
 import { readVenueSettings, VenueSettingsRefusal } from "@/adapters/pilot/venue-settings/venue-settings";
-import { readStockAccess } from "@/adapters/pilot/wine-advice-stock";
-import { DiscoverAccessError } from "@/domains/pilot/advice/limits";
 import { custodyScope, wineIdentity } from "./stock-ports";
 
 /**
@@ -17,7 +15,7 @@ import { custodyScope, wineIdentity } from "./stock-ports";
 function refusalOf(error: unknown): unknown {
   if (!(error instanceof Error)) return error;
   const denied = (error instanceof LossesReadError && error.code === "LOSSES_DENIED") || error.message === "venue_places_denied"
-    || (error instanceof VenueSettingsRefusal && error.code === "VENUE_SETTINGS_DENIED") || error instanceof DiscoverAccessError;
+    || (error instanceof VenueSettingsRefusal && error.code === "VENUE_SETTINGS_DENIED");
   if (denied) return new ToolRefusal("forbidden", "Access to this venue's records has ended.");
   if (error instanceof OpenBottleAgeError && error.message === "open_age_scope_mismatch") {
     return new ToolRefusal("scope_mismatch", "A record from another venue was returned and refused.");
@@ -28,8 +26,6 @@ function refusalOf(error: unknown): unknown {
 async function orRefusal<T>(read: Promise<T>): Promise<T> {
   try { return await read; } catch (error) { throw refusalOf(error); }
 }
-
-const accessScope = (scope: ToolScope) => ({ actorUserId: scope.actorUserId, actorId: scope.actorId, tenantId: scope.businessId, venueId: scope.venueId });
 
 export function createLossesReadPort(client: ReceivingDb, now: () => Date): LossesReadPort {
   return {
@@ -52,10 +48,9 @@ export function createLossesReadPort(client: ReceivingDb, now: () => Date): Loss
 
 export function createBottleOpeningPort(client: ReceivingDb, now: () => Date): BottleOpeningPort {
   return {
+    // Lost access gives no rows here: the tool asks `confirmAccess` after this read.
     async readOpenings(scope, bottleIds) {
       const rows = await orRefusal(readBottleOpenings(client, custodyScope(scope), bottleIds));
-      // Row security turns lost access into no rows, which would read as "no opening on record". Ask again, after the read.
-      await orRefusal(readStockAccess(client, accessScope(scope)));
       return {
         rows: rows.map((row) => ({ businessId: scope.businessId, venueId: scope.venueId, bottleId: row.bottleId, openedAt: row.openedAt })),
         observedAt: now().toISOString(),

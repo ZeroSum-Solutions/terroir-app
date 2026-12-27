@@ -39,6 +39,16 @@ const OLDEST_FIRST = new Set(["events"]);
 /** Never cut: a missing total or a missing "not chosen" would read as a fact, not as a cut. */
 const WHOLE = new Set(["totals", "notChosen"]);
 
+/** Drops one room from an overview's list and counts it as not shown, so the venue's totals can stay. */
+function dropRoom(item: OutboundItem, data: Obj): boolean {
+  const places = data.places;
+  if (!isRecord(places) || !Array.isArray(places.rooms) || places.rooms.length === 0) return false;
+  const roomsNotShown = (typeof places.roomsNotShown === "number" ? places.roomsNotShown : 0) + 1;
+  item.payload = { ...item.payload, truncated: true, data: { ...data, places: { ...places, roomsNotShown, rooms: places.rooms.slice(0, -1) } } };
+  item.message = { ...item.message, text: JSON.stringify(item.payload) };
+  return true;
+}
+
 /** Drops one whole row from the result's longest list and marks it truncated. False when no row is left. */
 function dropRow(item: OutboundItem): boolean {
   const data = item.payload?.data;
@@ -49,7 +59,7 @@ function dropRow(item: OutboundItem): boolean {
     const size = JSON.stringify(rows).length;
     if (!longest || size > longest.size) longest = { key, rows, size };
   }
-  if (!longest) return false;
+  if (!longest) return dropRoom(item, data);
   const rows = OLDEST_FIRST.has(longest.key) ? longest.rows.slice(1) : longest.rows.slice(0, -1);
   item.payload = { ...item.payload, truncated: true, data: { ...data, [longest.key]: rows } };
   item.message = { ...item.message, text: JSON.stringify(item.payload) };

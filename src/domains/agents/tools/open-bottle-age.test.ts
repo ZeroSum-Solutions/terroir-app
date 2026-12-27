@@ -59,6 +59,18 @@ describe("open_bottle_age", () => {
     expect(evidence).toHaveLength(1);
   });
 
+  it("refuses when access ended during the read, also when no bottle was seen", async () => {
+    for (const seen of [stock, { lots: [], bottles: [] }]) await expect(run({ stock: seen, accessLost: true })).rejects.toMatchObject({ code: "forbidden" });
+  });
+
+  it("counts whole days and orders to the microsecond", async () => {
+    const asOf = "2026-06-15T10:00:00.123Z";
+    const at = (n: number, micros: string) => opened(n, `2026-06-12T10:00:00.${micros}Z`);
+    const two = { observedAt: asOf, lots: [], bottles: [bottle(1, 1, 1, "open", 400), bottle(2, 1, 1, "open", 400)] };
+    const { data } = await run({ stock: two, openings: [at(1, "123900"), at(2, "122900")] });
+    expect(data.bottles.map((row) => [row.bottleId, row.daysOpen, row.state])).toEqual([[id(502), 3, "check"], [id(501), 2, "recent"]]);
+  });
+
   it("cuts to the row cap, marks it truncated and drops the totals", async () => {
     const { data, truncated } = await run({ stock, openings: [opened(1, daysAgo(1)), opened(2, daysAgo(5)), opened(3, daysAgo(2))] }, context({ maxRows: 2 }));
     expect(data.bottles.map((row) => row.bottleId)).toEqual([id(502), id(503)]);
