@@ -7464,6 +7464,14 @@ export type Database = {
       }
       public_member_profile: { Args: { p_member_id: string }; Returns: Json }
       public_read_media: { Args: { p_media_id: string }; Returns: boolean }
+      read_case: {
+        Args: { p_after: string; p_item: string; p_kind: string }
+        Returns: Json
+      }
+      read_case_desk: {
+        Args: { p_after: string; p_state: string }
+        Returns: Json
+      }
       read_held_members: {
         Args: { p_after: string; p_view: string }
         Returns: Json
@@ -7478,6 +7486,9 @@ export type Database = {
       }
       read_my_media: { Args: { p_after: string }; Returns: Json }
       read_my_membership: { Args: never; Returns: Json }
+      read_my_notices: { Args: { p_after: string }; Returns: Json }
+      read_my_reports: { Args: { p_after: string }; Returns: Json }
+      read_my_standing: { Args: never; Returns: Json }
       reclaim_stuck_invoice_extract_jobs: {
         Args: { p_stuck_after_seconds: number }
         Returns: {
