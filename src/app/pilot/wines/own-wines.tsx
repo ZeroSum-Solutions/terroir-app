@@ -61,6 +61,8 @@ export function OwnWines({ wineId, accountId, check }: { wineId: string; account
   const [busy, setBusy] = useState<string | null>(null), [said, setSaid] = useState<Said | null>(null);
   const sending = useRef(false), here = useRef(true), line = useRef<HTMLParagraphElement>(null);
   const stamp = `${check} ${version}`, linked = useMine(wineId, stamp), title = useId();
+  // The button waits for the list, and is drawn anew when its tone changes: fading from white to red, its words can't be read.
+  const next = linked.list?.wines.length === 0 ? "primary" : "secondary";
   // The row that was pressed goes away with an answer, and the focus with it.
   useEffect(() => { if (said) line.current?.focus({ preventScroll: true }); }, [said]);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
@@ -92,7 +94,7 @@ export function OwnWines({ wineId, accountId, check }: { wineId: string; account
           <Choices stamp={stamp} busy={busy} onAct={(wine) => void send("link", wine)} />
           <button type="button" className={`mt-md ${QUIET}`} onClick={() => setChoosing(false)}>Not now</button>
         </div>
-      ) : <PressButton tone={linked.list?.wines.length === 0 ? "primary" : undefined} className="mt-md" onClick={() => { setSaid(null); setChoosing(true); }}>{linked.list?.wines.length ? "Link another wine" : "Link one of your wines"}</PressButton>}
+      ) : linked.list || linked.refused ? <PressButton key={next} tone={next} className="mt-md" onClick={() => { setSaid(null); setChoosing(true); }}>{linked.list?.wines.length ? "Link another wine" : "Link one of your wines"}</PressButton> : null}
     </section>
   );
 }

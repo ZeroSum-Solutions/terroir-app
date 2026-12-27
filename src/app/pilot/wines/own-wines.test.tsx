@@ -38,6 +38,15 @@ describe("the reader's own bottles of a wine", () => {
     expect(visible(page)).not.toContain("Which of your wines is this?");
   });
 
+  it("offers no link before it knows what is linked", async () => {
+    const gate = later();
+    server.onRead = async (reply) => { await gate.wait; return reply(); };
+    const page = await open();
+    expect(page.querySelector("button")).toBeNull();
+    await gate.release();
+    expect(button(page, "Link one of your wines").dataset.tone).toBe("primary");
+  });
+
   it("takes a link back", async () => {
     server.wines = [own(1, { wine: LINKED })];
     const page = await open();
