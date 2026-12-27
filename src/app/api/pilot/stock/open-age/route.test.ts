@@ -8,7 +8,7 @@ import * as route from "./route";
 
 const mock = vi.hoisted(() => ({ create: vi.fn(), summary: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: mock.create }));
-vi.mock("@/adapters/pilot/stock-query", () => ({ readStockSummary: mock.summary }));
+vi.mock("@/adapters/pilot/stock-query/stock-summary", () => ({ readStockSummary: mock.summary }));
 
 const get = (businessId: string = SCOPE.tenantId, venueId: string = SCOPE.venueId) =>
   route.GET(new Request(`http://localhost/api/pilot/stock/open-age?businessId=${businessId}&venueId=${venueId}`));
