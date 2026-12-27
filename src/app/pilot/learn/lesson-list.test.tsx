@@ -44,7 +44,7 @@ describe("the list of lessons", () => {
   it("says so when there are none", async () => {
     const page = await mount(<LearnPage />);
     await settle();
-    expect(page.querySelector("main")?.lastElementChild?.lastElementChild?.textContent).toBe("There are no lessons yet.");
+    expect(page.querySelector("main")?.lastElementChild?.lastElementChild?.textContent).toBe("There are no lessons yet.Sign in to see the lessons you finished.Sign in");
   });
 
   it("reads on from the last row, once each, and puts the focus on the first new one", async () => {

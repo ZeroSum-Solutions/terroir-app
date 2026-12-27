@@ -6,7 +6,7 @@ import { progressOf, type LessonRow } from "@/domains/pilot/learn/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 
 import { CARD } from "../setup/setup-api";
-import { ByLine, LearnProblemCard, lessonHref, PROGRESS, ShowMore, useGoOn } from "./learn-parts";
+import { ByLine, LearnProblemCard, lessonHref, PROGRESS, ShowMore, SignIn, useGoOn } from "./learn-parts";
 import { dayOf } from "./learn-words";
 import styles from "./learn.module.css";
 import { useLearnRead } from "./use-learn-read";
@@ -14,7 +14,7 @@ import { useLearnRead } from "./use-learn-read";
 /** Every lesson, newest first. */
 export function LessonList() {
   const list = useLearnRead({ view: "lessons" });
-  const { body, confirmed, task, problem, ask } = list;
+  const { body, accountId, confirmed, task, problem, ask } = list;
   const rows = useGoOn<HTMLDivElement>(list.goOn);
 
   return (
@@ -28,6 +28,7 @@ export function LessonList() {
         </div>
       ) : null}
       <ShowMore list={list} words="Show more lessons" />
+      {body !== null && accountId === null ? <div className="grid justify-items-start gap-sm text-control"><p>Sign in to see the lessons you finished.</p><SignIn /></div> : null}
     </div>
   );
 }

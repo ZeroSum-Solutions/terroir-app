@@ -77,7 +77,7 @@ export function useLearnRead<Q extends LearnQuery>(query: Q, { panel = false, sh
         if (stop.signal.aborted || started !== sessionCount()) return;
         if (!sent.ok) {
           // The sign-in ended, so the rest of the page asks again who is here. Once, or a page that keeps being refused would never stop.
-          // Until then what is on screen stays, because they may still be signed in.
+          // Until then nothing goes: a form or an open list would, for someone who is still signed in.
           const ended = sent.code === "SETUP_AUTH_REQUIRED", rechecks = ended && !doubted.current;
           doubted.current = ended;
           if (rechecks) { recheckAccount(); return; }
@@ -146,11 +146,20 @@ export function useLearnRead<Q extends LearnQuery>(query: Q, { panel = false, sh
     return () => { left = true; reading.current?.abort(); reading.current = null; };
   }, [read]);
 
+  /** Puts in what the server has just saved, for the person this was read for. A read on its way may not know it yet, so that one starts again. */
+  const amend = useCallback((change: (body: LearnRead<Q["view"]>) => LearnRead<Q["view"]>) => {
+    const old = latest.current;
+    if (old?.subject !== subject) return;
+    latest.current = { ...old, body: change(old.body) };
+    setShown(latest.current);
+    if (reading.current) void again("all");
+  }, [subject, again]);
+
   const now = shown?.subject === subject ? shown : null;
   const problem = trouble?.subject === subject ? trouble : null;
   useRetryOnReconnect(problem?.code === "unknown", () => void again(problem?.task ?? "all"));
   return {
     /** Null until the first answer, and after a refusal. */ body: now?.body ?? null, accountId: now?.accountId ?? null,
-    confirmed: now?.check === check, more: Boolean(pagedOf(now?.body)?.next), task, problem, ask, goOn,
+    confirmed: now?.check === check, more: Boolean(pagedOf(now?.body)?.next), task, problem, ask, goOn, amend,
   };
 }

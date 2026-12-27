@@ -42,7 +42,7 @@ describe("a lesson", () => {
     // Text and never HTML.
     expect(page.textContent).toContain("One line.\n\nAnother <b>line</b>.");
     expect(page.textContent).toContain("By Terroir");
-    expect(page.textContent).toMatch(/Version 1, published .*2026/);
+    expect(page.textContent).toContain(`Version 1, published ${dayOf("2026-12-26T12:00:00Z")}`);
     const wines = part(page, "Wines in this lesson")!;
     expect(links(wines)).toEqual([`/pilot/wines?id=${wine}&edition=${v2019}`, `/pilot/wines?id=${wine}`]);
     expect([...wines.querySelectorAll("li")].map((line) => line.textContent)).toEqual(["Example Estate, Slope, 2019", "Example Estate, Slope"]);

@@ -10,10 +10,11 @@ import { guarded } from "@/lib/pilot/guarded-link";
 
 import { ReportButton } from "../../safety/report-button";
 import { CARD, useSessionRevision } from "../../setup/setup-api";
-import { ByLine, LearnProblemCard, LESSONS, useGoOn } from "../learn-parts";
+import { ByLine, LearnProblemCard, LESSONS, Own, useGoOn } from "../learn-parts";
 import { AUTHOR_NOTE, dayOf, siteOf, wineLine } from "../learn-words";
 import styles from "../learn.module.css";
 import { useLearnRead } from "../use-learn-read";
+import { ChangedSince, LessonProgress } from "./lesson-progress";
 
 const NO_SUCH = { ok: false, code: "LEARN_NOT_FOUND", words: LEARN_REFUSALS.LEARN_NOT_FOUND.message, pressed: false } as const;
 
@@ -33,15 +34,17 @@ const Title = ({ children }: { children: string }) => <div className={styles.les
 
 function Lesson({ id }: { id: string }) {
   const report = useRef<HTMLDivElement>(null);
-  const { body, accountId, problem, ask, goOn } = useLearnRead({ view: "lesson", id }, { sheets: report });
+  const { body, accountId, confirmed, problem, ask, goOn, amend } = useLearnRead({ view: "lesson", id }, { sheets: report });
   const top = useGoOn<HTMLElement>(goOn);
   const failed = problem ? <LearnProblemCard problem={problem} onRetry={() => ask("all")} /> : null;
   if (body === null) return <><Title>Lesson</Title>{failed ?? <p role="status" className="text-control text-ink-soft">Loading the lesson…</p>}</>;
   return (
     <>
       {failed}
+      <Own shown={confirmed} failed={problem !== null}><ChangedSince lesson={body} /></Own>
       <Words lesson={body} top={top} />
       <div ref={report}><ReportButton item={{ kind: "lesson", id }} accountId={accountId} /></div>
+      <Own shown={confirmed} failed={problem !== null}><LessonProgress lesson={body} accountId={accountId} onSaved={(finished) => amend((lesson) => ({ ...lesson, mine: lesson.mine && { ...lesson.mine, finished } }))} /></Own>
     </>
   );
 }
