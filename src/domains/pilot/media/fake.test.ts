@@ -501,6 +501,46 @@ describe("cleaning up", () => {
     expect(await send(ann, request, file(1))).toMatchObject({ ok: true, value: { replayed: false } });
   });
 
+  it("counts a day again only on the day after the key was first used", async () => {
+    const [stored, unfinished] = [uploadOf(ann, file(1)), uploadOf(ann, file(2))];
+    await send(ann, stored, file(1));
+    await send(ann, unfinished, null);
+    later(23);
+    for (const request of [stored, unfinished]) await send(ann, request, null);
+    later(22);
+    // Too late to count again. Both still have an hour or more, so they still answer.
+    expect(await send(ann, stored, null)).toMatchObject({ ok: true, value: { replayed: true } });
+    expect(await send(ann, unfinished, null)).toEqual({ ok: false, refusal: "MEDIA_FILE_NEEDED" });
+    later(2);
+    expect(await send(ann, stored, null)).toEqual({ ok: false, refusal: "MEDIA_NOT_FOUND" });
+    expect(await send(ann, unfinished, file(2))).toMatchObject({ ok: true, value: { replayed: false } });
+    later(23);
+    media.sweep();
+    expect(await send(ann, unfinished, null)).toMatchObject({ ok: true, value: { replayed: true } });
+  });
+
+  it("starts an unfinished upload anew when less than an hour of its time is left", async () => {
+    const request = uploadOf(ann, file(1));
+    await send(ann, request, null);
+    later(23);
+    await send(ann, request, null);
+    later(23);
+    const answer = await send(ann, request, file(1));
+    const mediaId = answer.ok ? answer.value.photo.mediaId : "";
+    later(23);
+    media.sweep();
+    expect(await canLoad(ann, mediaId)).toBe(true);
+  });
+
+  it("asks again where a person stands before it takes the file of an unfinished upload, but not for a receipt", async () => {
+    const [stored, unfinished] = [uploadOf(ann, file(1)), uploadOf(ann, file(2))];
+    await send(ann, stored, file(1));
+    await send(ann, unfinished, null);
+    ann.suspended = true;
+    expect(await send(ann, unfinished, file(2))).toEqual({ ok: false, refusal: "SAFETY_SUSPENDED" });
+    expect(await send(ann, stored, null)).toMatchObject({ ok: true, value: { replayed: true } });
+  });
+
   it("keeps a deleted photo for an hour, and longer while a report names it, for moderators alone", async () => {
     const [plainOne, reported] = [await add(ann, 1), await add(ann, 2)];
     named.add(reported);

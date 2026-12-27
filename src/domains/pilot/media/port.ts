@@ -38,8 +38,13 @@ export const MEDIA_MAX_SIDE = 4096;
 export const MEDIA_MAX_PER_ITEM = 10;
 export const MEDIA_DESCRIPTION_MAX = 300;
 export const MEDIA_PAGE_LIMIT = 100;
-/** A photo that no item uses this long after its last `start_media_upload` is deleted. */
+/**
+ * A photo that no item uses this long after its last `start_media_upload` is deleted. Asking again counts only this long after
+ * the first time, so an unused photo lives two of these at most.
+ */
 export const MEDIA_UNUSED_HOURS = 24;
+/** An unfinished upload that is asked for again later than this starts anew, so that there is always time to send and use it. */
+export const MEDIA_RETRY_HOURS = 23;
 /** The row this migration adds to `write_allowances`: how many uploads one person may start in a rolling hour. */
 export const MEDIA_HOURLY_ALLOWANCE = { upload: 60 } as const;
 
@@ -233,8 +238,10 @@ export const mediaRemovalsSchema = z.array(id).max(MEDIA_REMOVALS_MAX);
  *
  * To `authenticated`. The person is read from the verified token. An account that is turned off gets SETUP_ACTOR_DISABLED.
  *   start_media_upload(p_operation_key, p_command) answers `uploadStartSchema`. A known key is answered first and spends
- *     nothing. Otherwise it asks `assert_can_act(actor, 'upload', null)` and keeps a started photo. Nobody can see, use,
- *     list or delete one that is only started.
+ *     nothing, but one that isn't stored yet asks `assert_standing(actor)` again, which is `assert_can_act` without a kind or
+ *     an allowance. Otherwise it asks `assert_can_act(actor, 'upload', null)` and keeps a started photo. Nobody can see, use,
+ *     list or delete one that is only started. Once the time of an unused photo is over (`MEDIA_UNUSED_HOURS`,
+ *     `MEDIA_RETRY_HOURS`), a stored one is MEDIA_NOT_FOUND and an unfinished one is a new upload, swept or not.
  *   delete_media(p_operation_key, p_command) answers `deleteReceiptSchema`.
  *   read_media(p_media_id) answers yes or no; after a yes the server sends the bytes. The caller's own photo comes first.
  *     Then, for any id, real or not, it raises PEOPLE_NOT_JOINED or PEOPLE_AGE_NEEDED as `read_member_profile` does, because

@@ -25,12 +25,22 @@ import { createServiceRoleClient } from "@/lib/supabase/service-role";
 export const WRITE_REFUSALS: Readonly<Record<string, { status: number; message: string }>> = { ...SAFETY_REFUSALS, ...MEDIA_REFUSALS };
 /** Few enough that nobody notices the work after their own upload. The next upload or delete takes the next few. */
 const REMOVALS_AT_ONCE = 10;
+/**
+ * No request of this server to the database or the bucket lasts longer. The database forgets a deleted photo an hour after it went,
+ * so a file that came in later than that would stay in the bucket with nobody to remove it.
+ */
+const SERVER_MAX_MS = 60_000;
+
+const withLimit: typeof fetch = (input, init) => {
+  const limit = AbortSignal.timeout(SERVER_MAX_MS);
+  return fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, limit]) : limit });
+};
 
 const refuse = (refusal: string) => ({ ok: false, refusal }) as const;
 const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 function serverClient(): ReceivingDb {
-  const client = createServiceRoleClient();
+  const client = createServiceRoleClient({ fetch: withLimit });
   if (!client) throw new Error("The server has no database key of its own.");
   return client;
 }
