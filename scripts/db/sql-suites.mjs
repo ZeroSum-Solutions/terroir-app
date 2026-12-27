@@ -21,7 +21,7 @@ export { FORWARD_SUITE_HEADER, plainFileProblem, preflightForwardSuite, sqlState
 /**
  * The member migrations. Each builds on the ones before it, so a round trip takes all later ones back first, newest first.
  * Their down files refuse while there are members, and what joining writes can't be deleted, so a round trip on a stack
- * that people have joined on first empties it of them. The ROLLBACK brings everything back.
+ * that people have joined on first empties it of them and their photo files. The ROLLBACK brings everything back.
  */
 const MEMBER_MIGRATIONS = [
   "0198_member_accounts",
@@ -31,8 +31,10 @@ const MEMBER_MIGRATIONS = [
   "0202_member_follows",
   "0203_member_reports",
   "0204_member_moderation",
+  "0205_member_media",
 ];
-const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports,public.moderation_actions,public.moderator_grants cascade;";
+const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports,public.moderation_actions,public.moderator_grants,public.member_media cascade;"
+  + "set local storage.allow_delete_query='true';delete from storage.objects where bucket_id='member-media';set local storage.allow_delete_query='false';";
 
 /** Active forward pgTAP suites run against the full bootstrapped schema (0001..latest). */
 export const FORWARD_SQL_SUITES = [

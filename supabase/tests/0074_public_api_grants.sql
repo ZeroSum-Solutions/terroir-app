@@ -41,7 +41,8 @@ select ok(
         'member_blocks', 'member_mutes', 'surface_switches', 'write_allowances',
         'member_follows',
         'content_reports',
-        'moderator_grants', 'moderation_actions'
+        'moderator_grants', 'moderation_actions',
+        'member_media', 'member_media_uses'
       )
       and not (
         has_table_privilege('service_role', format('%I.%I', schemaname, tablename), 'select')
@@ -107,7 +108,8 @@ select ok(
         'member_blocks', 'member_mutes', 'surface_switches', 'write_allowances',
         'member_follows',
         'content_reports',
-        'moderator_grants', 'moderation_actions'
+        'moderator_grants', 'moderation_actions',
+        'member_media', 'member_media_uses'
       )
       and not (
         has_table_privilege('authenticated', format('%I.%I', schemaname, tablename), 'select')
@@ -145,7 +147,8 @@ select ok(
         'member_blocks', 'member_mutes', 'surface_switches', 'write_allowances',
         'member_follows',
         'content_reports',
-        'moderator_grants', 'moderation_actions'
+        'moderator_grants', 'moderation_actions',
+        'member_media', 'member_media_uses'
         )
       )
       and has_table_privilege('authenticated', format('%I.%I', schemaname, tablename), 'insert,update,delete')
