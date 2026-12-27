@@ -102,6 +102,8 @@ export type StoredTurn = Readonly<{
   replyText: string | null;
   resultKind: StoredResultKind | null;
   proposalId: string | null;
+  /** Set only on a turn stored as accepted by the live question gate. Every other turn, an older one included, counts as refused there. */
+  accepted?: true;
 }>;
 
 const clip = (text: string, limit = HISTORY_TEXT_LIMIT) => {
@@ -194,6 +196,8 @@ export type CompleteTurn = Readonly<{
   replyText: string | null;
   resultKind: StoredResultKind | null;
   proposalId: string | null;
+  /** Set when the live question gate accepted the question. It is kept only with a reply. */
+  accepted?: true;
 }>;
 
 /** Why the store refused, distinct from a fault. */

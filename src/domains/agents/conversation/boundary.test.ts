@@ -16,7 +16,7 @@ import { describe, expect, it } from "vitest";
 const DIR = join(process.cwd(), "src/domains/agents/conversation");
 const sources = readdirSync(DIR).filter((name) => name.endsWith(".ts") && !name.includes(".test"));
 const PARENT = new Set(["../ports", "../proposal", "../receiving-role", "../context/contract", "../model/port", "../tools/contract",
-  "../tools/count-proposal"]);
+  "../tools/count-proposal", "../question-gate/refusal"]);
 
 describe("conversation boundary", () => {
   it("covers the turn loop", () => {
