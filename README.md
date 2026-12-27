@@ -1,6 +1,6 @@
 # Terroir
 
-Wine inventory for restaurants: receiving, cellar, counts and import. Next.js, TypeScript and Supabase.
+Wine software for restaurants, collectors and wine lovers. Restaurants can receive, store, count and import wine today; the consumer side is being built. Next.js, TypeScript and Supabase.
 
 This is a working repository, not a finished product. No licence is granted: all rights reserved.
 

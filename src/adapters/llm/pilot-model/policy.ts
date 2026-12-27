@@ -12,12 +12,14 @@ export const ALLOWED_DATA_CLASSES = [
   "stock_summary",
   "conversation_text",
   "wine_facts",
+  "venue_profile",
 ] as const;
 export type AllowedDataClass = (typeof ALLOWED_DATA_CLASSES)[number];
 
 /**
  * Written out, so a new class is never sent by default. `wine_facts`, a venue's
- * recorded wine facts, leaves only when a policy names it.
+ * recorded wine facts, and `venue_profile`, the venue's name, leave only when a
+ * policy names them.
  */
 export const DEFAULT_ALLOWED_DATA_CLASSES: readonly AllowedDataClass[] = [
   "screen_route",

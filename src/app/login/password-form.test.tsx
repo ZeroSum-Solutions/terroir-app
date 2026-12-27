@@ -165,10 +165,18 @@ describe("password sign-in clarity", () => {
     [400, "don't match an account"],
     [429, "Too many sign-in attempts"],
     [503, "isn't available right now"],
+    [403, "address can't be used to sign in"],
   ])("names the cause the server gave for status %i", async (status, text) => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({}, { status })));
     const container = await mount();
     await act(async () => { submit(container); });
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(text);
+  });
+
+  it("does not tell a refused address to check the connection", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({}, { status: 403 })));
+    const container = await mount();
+    await act(async () => { submit(container); });
+    expect(container.querySelector('[role="alert"]')?.textContent).not.toContain("connection");
   });
 });

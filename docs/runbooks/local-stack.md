@@ -70,9 +70,14 @@ other program holds its 583xx ports: the volumes are deleted before the start ca
 busy port.
 
 After a schema change, `pnpm db:types` writes `src/types/database.ts` from the running stack
-and `pnpm db:types --check` only compares. Both need the pinned generator image; the refusal
-names it. Do not use the older `types:gen` and `types:check:local` scripts for this file:
-the installed CLI writes a different shape that fails the type check.
+and `pnpm db:types --check` only compares. Both need the pinned generator image, which the
+bootstrap does not pull. The refusal prints the pull command, and one digest covers arm64
+and x86-64. The check needs Docker's containerd image store, where an image's id is that digest.
+The older store gives the image another id, so the pin is refused there even after a pull.
+`docker info --format '{{.DriverStatus}}'` names `io.containerd.snapshotter.v1` when the
+containerd store is on. If the registry answers "Data limit exceeded", pull the same digest from
+`ghcr.io/supabase/postgres-meta`. Do not use the older `types:gen` and `types:check:local`
+scripts for this file: the installed CLI writes a different shape that fails the type check.
 
 ### Start the app
 
@@ -164,6 +169,7 @@ tailscale serve --bg --https=<port> http://127.0.0.1:3145
 - Sign-in tries are counted by the address `tailscale serve` writes in `X-Forwarded-For`.
   The start script sets this. Do not put another proxy in front.
 - The origin is fixed when the app is built. A different address needs a new start.
+  The loopback address `127.0.0.1:3145` is for the tunnel only: sign-in there is refused, so open the private HTTPS origin.
 - Use `tailscale serve` only. Never use `tailscale funnel`: it makes the address public.
 - Put `TERROIR_AGENT_MODEL=guided-demo` in front to answer Ask Terroir from the keyless demo.
 - The database is the shared local stack: `pnpm db:bootstrap --recreate` empties this site too.
@@ -210,16 +216,14 @@ verification marker that names the cluster id, the network, both containers and 
 data volume, and replays the undo journal under `~/.cache/terroir-rebuild/live-journal/`
 for that cluster, then hands the suite the canonical IPv4 URLs with the marker.
 
-Browser specs run through the same command, one exact list and nothing else:
+Browser specs run through the same command, for example:
 
 ```
 pnpm verify:phase e2e/pilot-scope.test.ts
-pnpm verify:phase e2e/pilot-receiving.test.ts
-pnpm verify:phase e2e/pilot-proposal-receiving.test.ts
 ```
 
-The list is `BROWSER_SPECS` in [browser-run.mjs](../../scripts/local/browser-run.mjs), and
-`playwright.config.ts` matches the same three. Name a spec exactly as above: another e2e
+The full list is `BROWSER_SPECS` in [browser-run.mjs](../../scripts/local/browser-run.mjs), and
+`playwright.config.ts` matches the same specs. Name one exactly as it stands there: another e2e
 file, a directory, `./` or a path with `..` is refused, and so is a browser spec next to a
 live suite in one command. SQL and unit paths may join it.
 
@@ -597,6 +601,12 @@ scope rows stay. Leftovers accumulate, so on the local stack only, under the loc
    A recorded witness restaurant whose witness user was already removed by hand makes
    `pnpm agent:viewer cleanup` fail with "was not removed" on every run until that
    restaurant is removed by hand; nothing foreign is deleted.
+6. A run with members makes three more accounts, `pilot-fresh-<run id>-m1` to `-m3`, and
+   announces each in `member_internal.accounts`. A run in which one of them joined is
+   `retained`: age and consent rows are immutable. An announcement without its account,
+   left by a stopped run, has no email. List those with
+   `select a.account_id, a.opened_at from member_internal.accounts a left join auth.users u on u.id = a.account_id where u.id is null;`
+   Either stops the down file of 0198.
 
 ### A stuck journal entry
 

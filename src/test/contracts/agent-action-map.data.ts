@@ -16,8 +16,6 @@ export type ActionRow = Readonly<{
   /** Typed from ALL_PROPOSAL_KINDS, the kinds the proposal domain accepts. Empty exactly when assistantCanPropose is false. */
   kinds: readonly AnyProposalKind[];
   note: string;
-  /** A write route that is a read in effect. The doc's read-in-effect sentence is computed from this flag. */
-  readInEffect?: true;
 }>;
 
 export type TransportUser = Readonly<{ file: string; reason: string }>;
@@ -35,7 +33,7 @@ export const actionRows: readonly ActionRow[] = [
   { action: "Correct or replace a receipt", handler: "src/app/api/pilot/receiving/correction/route.ts", method: "POST", changes: ["stock"],
     domainFunction: "`correct`, `replaceReceipt`", pages: "`/pilot/receiving`", assistantCanPropose: false, kinds: [], note: "" },
   { action: "Suggest wines for a delivery list", handler: "src/app/api/pilot/receiving/match/route.ts", method: "POST", changes: ["other"],
-    domainFunction: "`matchDeliveryRows`", pages: "`/pilot/receiving`", assistantCanPropose: false, kinds: [], note: "Read in effect; no database write seen.", readInEffect: true },
+    domainFunction: "`matchDeliveryRows`", pages: "`/pilot/receiving`", assistantCanPropose: false, kinds: [], note: "Read in effect; no database write seen." },
   { action: "Save a private cost draft", handler: "src/app/api/pilot/receiving/cost-draft/route.ts", method: "POST", changes: ["money"],
     domainFunction: "`writeCostRecord` (`pilot_write_receiving_cost_draft`)", pages: "`/pilot/receiving`", assistantCanPropose: false, kinds: [], note: "" },
   { action: "Begin or commit a count", handler: "src/app/api/pilot/count/route.ts", method: "POST", changes: ["stock"],
@@ -57,10 +55,9 @@ export const actionRows: readonly ActionRow[] = [
   { action: "Assert wine facts", handler: "src/app/api/pilot/discovery/facts/route.ts", method: "POST", changes: ["catalog"],
     domainFunction: "`commitWineAssertion` (`pilot_assert_wine_facts`)", pages: "`/pilot/discovery`", assistantCanPropose: false, kinds: [], note: "" },
   { action: "Ask for stock advice", handler: "src/app/api/pilot/discovery/advice/route.ts", method: "POST", changes: ["other"],
-    domainFunction: "`evaluateStockAdvice`", pages: "`/pilot/discovery`", assistantCanPropose: false, kinds: [], note: "Read in effect; no database write seen.", readInEffect: true },
+    domainFunction: "`evaluateStockAdvice`", pages: "`/pilot/discovery`", assistantCanPropose: false, kinds: [], note: "Read in effect; no database write seen." },
   { action: "Recheck advice candidates", handler: "src/app/api/pilot/discovery/recheck/route.ts", method: "POST", changes: ["other"],
-    domainFunction: "`readAdviceCandidates`", pages: "`/pilot/discovery`", assistantCanPropose: false, kinds: [], note: "Read in effect; no database write seen.",
-    readInEffect: true },
+    domainFunction: "`readAdviceCandidates`", pages: "`/pilot/discovery`", assistantCanPropose: false, kinds: [], note: "Read in effect; no database write seen." },
   { action: "Sign in", handler: "src/app/api/pilot/session/route.ts", method: "POST", changes: ["permissions"],
     domainFunction: "Supabase `createClient`", pages: "`/login` (`src/app/login/password-form.tsx`), `/pilot`", assistantCanPropose: false, kinds: [], note: "Sets the session cookie." },
   { action: "Sign out", handler: "src/app/api/pilot/session/route.ts", method: "DELETE", changes: ["permissions"],
@@ -86,6 +83,10 @@ export const actionRows: readonly ActionRow[] = [
     domainFunction: "`setTeamAccess` (`pilot_team_set_access`)", pages: "`/pilot/team`", assistantCanPropose: false, kinds: [], note: "Owner only; existing accounts by email." },
   { action: "Remove access", handler: "src/app/api/pilot/team/revoke/route.ts", method: "POST", changes: ["permissions"],
     domainFunction: "`revokeTeamAccess` (`pilot_team_revoke`)", pages: "`/pilot/team`", assistantCanPropose: false, kinds: [], note: "Owner only; never the last owner." },
+  { action: "Make a member account, or join", handler: "src/app/api/pilot/people/route.ts", method: "POST", changes: ["permissions", "other"],
+    domainFunction: "`createDoor` (`open_member_signup`, Supabase `admin.createUser`, `join_terroir`); `createMember` (`join_terroir`)",
+    pages: "`/pilot/people/join`", assistantCanPropose: false, kinds: [],
+    note: "Person action. `create_account` writes the announced account id and an Auth account without a restaurant, then joins it in a session that it ends itself. `join` writes the signed-in person's profile, age answer, agreement to the member terms, personal cellar and their own access to it. Every other command answers 503, and so do these two until the database has migration 0200." },
   { action: "Run an assistant turn", handler: "src/app/api/pilot/agent/turn/route.ts", method: "POST", changes: ["other"],
     domainFunction: "`createProposalOnlyWriter`", pages: "any `/pilot` page where Ask Terroir opens (`isAskAvailable`)", assistantCanPropose: true,
     kinds: [...ASSISTANT_BOTH, COUNT_PROPOSAL_KIND],
@@ -140,9 +141,38 @@ const legacyApi = [
   "team", "wine-list-items", "wine-list-sections", "wine-lists", "wines",
 ];
 
-/** Write files that are not pilot actions. Every write file under src/ is a row above or under exactly one of these exclusions. */
+/**
+ * Consumer routes of docs/plans/2026-12-26-consumer-build.md. The pull request that connects one changes its line here,
+ * whichever lane it is. A `GET` that works: "reads". A `POST` that works: delete the line and add one row above for it,
+ * which names every command and everything it writes. If it writes nothing, its note begins "Read in effect".
+ * `agent-action-map.test.ts` fails while a line is untrue or a row is missing.
+ */
+export const consumerRoutes: Readonly<Record<string, "not connected" | "reads">> = {
+  bottles: "not connected",
+  clubs: "not connected",
+  feed: "not connected",
+  inbox: "not connected",
+  label: "not connected",
+  learn: "not connected",
+  market: "not connected",
+  media: "not connected",
+  producers: "not connected",
+  reviews: "not connected",
+  safety: "not connected",
+  storage: "not connected",
+  story: "not connected",
+  wines: "not connected",
+};
+const CONSUMER = {
+  "not connected": "Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.",
+  reads: "Consumer route. It reads real data; its `POST` answers 503 and writes nothing. The assistant has no transport to it.",
+};
+
+/** Write files that are not pilot actions, or not live yet. Every write file under src/ is a row above or under exactly one of these exclusions. */
 export const outsideTheMap: readonly OutsideEntry[] = [
   ...legacyApi.map((name) => ({ prefix: `src/app/api/${name}/`, reason: LEGACY })),
+  ...Object.entries(consumerRoutes).map(([name, state]) => ({ prefix: `src/app/api/pilot/${name}/`, reason: CONSUMER[state] })),
+  { prefix: "src/app/api/pilot/age/", reason: "A visitor's own answer about their age. It sets one signed cookie in that browser, writes no row and changes no account. The assistant has no transport to it." },
   { prefix: "src/app/api/dev-login/", reason: "Development sign-in bypass: it answers 404 in production, `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it." },
   { prefix: "src/app/auth/", reason: "Account state (sign-out route, password reset server action), not a pilot write. `src/proxy.ts` answers 404 for these paths, and the assistant has no transport to them." },
   { prefix: "src/app/login/", reason: "Sign-in server actions. `src/proxy.ts` answers 404 to a server action post to `/login`; pilot sign-in is the `Sign in` row. The assistant has no transport to them." },

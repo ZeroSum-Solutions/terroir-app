@@ -1,0 +1,44 @@
+import { expect, test as base, type Page } from "@playwright/test";
+import { createPilotFreshFixture, type PilotFreshFixture } from "../src/test/fixtures/pilot-fresh";
+import { submitSignIn } from "./sign-in";
+
+export { expect };
+
+/** Someone signed in, in a browser session of their own. */
+export type Person = { page: Page; accountId: string };
+
+/**
+ * `test` with two signed-in people who share nothing: other cookies, other accounts, other businesses. This is the only
+ * way a spec gets a second session, so both reach the app under test and nothing else (playwright.config.ts).
+ *
+ * The accounts are the shared fixture's, so this runs only through `pnpm verify:phase`; any other way the fixture refuses.
+ * They have not joined Terroir. The same two serve every test and every file of one run, with a new pair after a failure,
+ * and they are removed at the end. So a spec clears what it writes and never commits stock.
+ * Each test signs in twice, and sign-in takes five a minute: a third test waits for the limit (./sign-in.ts).
+ */
+export const test = base.extend<{ people: [Person, Person] }, { accounts: () => Promise<PilotFreshFixture>; fixture: PilotFreshFixture }>({
+  // They would record a password. scripts/local/browser-run.mjs turns off the copy of the page that a failure would leave.
+  trace: ["off", { scope: "worker" }],
+  video: ["off", { scope: "worker" }],
+  screenshot: ["off", { scope: "worker" }],
+
+  // Two steps, so that the clean-up is in place before the first account is made: a run stopped in between leaves none.
+  accounts: [async ({}, provide) => {
+    let making: Promise<PilotFreshFixture> | undefined;
+    await provide(() => making ??= createPilotFreshFixture());
+    const made = await making?.catch(() => undefined);
+    if (made) expect((await made.cleanup()).kind).toBe("removed");
+  }, { scope: "worker", timeout: 60_000 }],
+  fixture: [async ({ accounts }, provide) => { await provide(await accounts()); }, { scope: "worker", timeout: 60_000 }],
+
+  people: async ({ browser, page, fixture }, provide, testInfo) => {
+    // On a fresh machine the server compiles the sign-in page first. Added to the test's own time, as ./sign-in.ts adds its wait.
+    testInfo.setTimeout(testInfo.timeout + 60_000);
+    const context = await browser.newContext();
+    const other = await context.newPage();
+    await submitSignIn(page, fixture.actors.a1);
+    await submitSignIn(other, fixture.actors.b1);
+    await provide([{ page, accountId: fixture.actors.a1.id }, { page: other, accountId: fixture.actors.b1.id }]);
+    await context.close();
+  },
+});

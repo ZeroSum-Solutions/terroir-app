@@ -17,11 +17,16 @@ import { CANDIDATE, REPO_ROOT } from "./candidate-target.mjs";
 import { probeAppPort } from "./dev-local.mjs";
 import { TREE_GONE_MS, endTree, orphanFinder, portListeners, processTable, trackTree, workingDirectory } from "./process-tree.mjs";
 
-/** The only e2e files admitted to the stack; playwright.config.ts matches the same three. */
+/** The only e2e files admitted to the stack; playwright.config.ts matches the same ones. */
 export const BROWSER_SPECS = Object.freeze([
   "e2e/pilot-scope.test.ts",
   "e2e/pilot-receiving.test.ts",
   "e2e/pilot-proposal-receiving.test.ts",
+  "e2e/pilot-people.test.ts",
+  "e2e/pilot-storage.test.ts",
+  "e2e/pilot-inbox.test.ts",
+  "e2e/pilot-clubs.test.ts",
+  "e2e/pilot-market.test.ts",
 ]);
 
 /** The bound on one browser run, and how long Playwright gets to clean up once told to stop. */
@@ -238,7 +243,9 @@ export async function runPlaywright({ paths, projects, env, out, signal, timeout
   let code;
   let failure;
   try {
-    code = await supervise(process.execPath, args, { env: { ...env, PLAYWRIGHT_JSON_OUTPUT_NAME: file }, signal, ...(timeout === undefined ? {} : { timeout }) });
+    // Without this setting a failed test leaves a copy of its page in test-results/, and that holds what was typed, the password too.
+    const own = { PLAYWRIGHT_JSON_OUTPUT_NAME: file, PLAYWRIGHT_NO_COPY_PROMPT: "1" };
+    code = await supervise(process.execPath, args, { env: { ...env, ...own }, signal, ...(timeout === undefined ? {} : { timeout }) });
   } catch (error) {
     failure = error;
   }

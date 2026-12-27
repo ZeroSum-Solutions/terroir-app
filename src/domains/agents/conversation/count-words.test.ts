@@ -32,7 +32,7 @@ describe("count wording", () => {
   });
 
   it("blames stock for an outdated count, and the wine or draft for an outdated delivery", () => {
-    expect(endedText("stale")).toContain("Stock changed before it was confirmed");
+    expect(endedText("stale")).toContain("Stock or counts changed before it was confirmed");
     expect(endedText("stale", "The wine or its draft")).toContain("The wine or its draft changed before it was confirmed");
   });
 });

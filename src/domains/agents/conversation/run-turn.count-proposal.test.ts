@@ -246,7 +246,7 @@ describe("the count reply comes from the stored view", () => {
   it.each([
     [{ status: "executed" }, "This message already led to a count of 1 open bottle, and it was confirmed."],
     [{ status: "executed", undoState: "undone" }, "This message already led to a count of 1 open bottle. It was confirmed and then undone, so that count was reversed."],
-    [{ status: "stale" }, "This message already led to a count of 1 open bottle. Stock changed before it was confirmed, so it wasn’t saved."],
+    [{ status: "stale" }, "This message already led to a count of 1 open bottle. Stock or counts changed before it was confirmed, so it wasn’t saved."],
     [{ status: "rejected" }, "This message already led to a count of 1 open bottle. It was rejected, so stock didn’t change."],
     [{ status: "failed" }, "This message already led to a count of 1 open bottle. It couldn’t be saved, so stock didn’t change."],
   ] as const)("says a replayed proposal's stored state %j", async (state, text) => {

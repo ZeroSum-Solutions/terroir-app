@@ -8,6 +8,7 @@ import { PersonaOnboarding } from "@/components/terroir-ui/persona-onboarding";
 import { PERSONA_MODES, readPreference, savePreference, type PersonaPreference } from "@/domains/personas/preferences";
 import { selectedWorkspace, workspacesSchema, workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { preferredWorkspace, usablePreference } from "@/domains/personas/workspace-start";
+import { guarded } from "@/lib/pilot/guarded-link";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { readFetch } from "@/lib/pilot/read-fetch";
 
@@ -49,11 +50,11 @@ export function StartClient() {
     return () => controller.abort();
   }, [sessionRevision]);
   if (state.kind === "loading" || (state.kind === "ready" && state.revision !== sessionRevision)) return <StartLoading />;
-  if (state.kind === "signed-out") return <section><h1 className={HEADING}>Sign in first</h1><p className="mt-md">Start by <Link href="/pilot" className="inline-flex min-h-11 items-center underline focus-ring">signing in</Link>.</p></section>;
+  if (state.kind === "signed-out") return <section><h1 className={HEADING}>Sign in first</h1><p className="mt-md">Start by <Link href="/pilot" onClick={guarded("/pilot")} className="inline-flex min-h-11 items-center underline focus-ring">signing in</Link>.</p></section>;
   if (state.kind !== "ready") return <section><h1 className={HEADING}>Your workspaces didn’t load</h1><p role="alert" className="mt-md">Reload to try again.</p></section>;
   const selected = selectedWorkspace(state.contexts, params);
-  if (!selected) return <section><h1 className={HEADING}>Choose a workspace first</h1><div className="mt-md flex flex-wrap gap-sm">{state.contexts.map((context) => <Link className="inline-flex min-h-11 items-center rounded-pill border border-rule px-md focus-ring" key={workspaceKey(context)} href={workspaceHref("/pilot/start", context)} onClick={(event) => { if (requestWorkspaceNavigation(workspaceHref("/pilot/start", context))) setArrived(true); else event.preventDefault(); }}>{context.tenantName}{context.kind === "business" ? ` · ${context.venueName}` : " · Personal"}</Link>)}</div>{state.contexts.length === 0 ? <p className="mt-md">No workspace is assigned to this account.</p> : null}</section>;
-  if (result?.workspace === workspaceKey(selected)) return <section><h1 className={HEADING}>Before you go on</h1><p role="status" className="mt-md">{result.message}</p><Link href={result.href} onClick={(event) => { if (!requestWorkspaceNavigation(result.href)) event.preventDefault(); }} className={`mt-md inline-flex items-center ${PRIMARY}`}>Open available view</Link></section>;
+  if (!selected) return <section><h1 className={HEADING}>Choose a workspace first</h1><div className="mt-md flex flex-wrap gap-sm">{state.contexts.map((context) => <Link className="inline-flex min-h-11 items-center rounded-pill border border-rule px-md focus-ring" key={workspaceKey(context)} href={workspaceHref("/pilot/start", context)} onClick={guarded(workspaceHref("/pilot/start", context), { onAllowed: () => setArrived(true) })}>{context.tenantName}{context.kind === "business" ? ` · ${context.venueName}` : " · Personal"}</Link>)}</div>{state.contexts.length === 0 ? <p className="mt-md">No workspace is assigned to this account.</p> : null}</section>;
+  if (result?.workspace === workspaceKey(selected)) return <section><h1 className={HEADING}>Before you go on</h1><p role="status" className="mt-md">{result.message}</p><Link href={result.href} onClick={guarded(result.href)} className={`mt-md inline-flex items-center ${PRIMARY}`}>Open available view</Link></section>;
   // Service belongs to a venue, and a collection only to a personal workspace that can open one.
   const modes = PERSONA_MODES.filter((mode) => mode === "service" ? selected.kind === "business" : mode !== "collector" || (selected.kind === "personal" && selected.capabilities.collection));
   // Someone who only counts opens Count anyway.

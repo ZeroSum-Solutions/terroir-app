@@ -47,7 +47,7 @@ function answer(data: Receiving, truncated: boolean, request: DeliveriesRequest,
     : kept.length === 0 ? `Every delivery${wine} ${period} was taken back:`
       : `${deliveries}${wine} ${period}, with ${total.toLocaleString("en-US")} received in all.`;
   const entries = receipts.map((receipt) => [
-    `\n${namedVenueTime(receipt.receivedAt, timeZone)}${receipt.reversed ? " (taken back, not counted)" : ""}`,
+    `\n${namedVenueTime(receipt.receivedAt, timeZone)}${receipt.reversed ? " (taken back, not in the total)" : ""}`,
     ...receipt.lines.map((line) => `- ${line.wine}: ${line.packageCount.toLocaleString("en-US")}`),
     ...(receipt.packagesReceived === undefined ? ["- More on this delivery that didn’t fit"] : []),
   ].join("\n"));

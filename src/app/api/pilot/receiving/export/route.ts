@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { NO_STORE, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-context";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
+import { readReceiptCorrections } from "@/adapters/pilot/receipt-corrections";
 import { receiptLinePages } from "@/adapters/pilot/receiving-history";
 import { RECEIPT_HISTORY_CSV_HEADER, receiptHistoryCsvLines } from "@/domains/pilot/receiving/history";
 import { noteFailure } from "@/lib/observability/note-failure";
@@ -18,7 +19,9 @@ export async function GET(request: Request): Promise<Response> {
     if (resolution.kind === "response") return resolution.response;
     const { businessId, venueId } = resolution.context;
     const encoder = new TextEncoder(), pieces = [encoder.encode(RECEIPT_HISTORY_CSV_HEADER)];
-    for await (const rows of receiptLinePages(client, { businessId, venueId })) pieces.push(encoder.encode(receiptHistoryCsvLines(rows)));
+    for await (const rows of receiptLinePages(client, { businessId, venueId })) {
+      pieces.push(encoder.encode(receiptHistoryCsvLines(rows, await readReceiptCorrections(client, { businessId, venueId }, rows))));
+    }
     const final = await resolvePilotScope(request, client);
     if (final.kind === "response") return final.response;
     if (final.actorId !== resolution.actorId || final.context.businessId !== businessId || final.context.venueId !== venueId) return pilotJson("Pilot access is not assigned.", 403);

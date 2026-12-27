@@ -59,6 +59,23 @@ describe("past receipts", () => {
     expect(document.activeElement?.id).toBe(`receipt-${id(4)}`); expect(named(box, "Show older receipts")).toBeUndefined(); expect(box.textContent).toContain("Showing all 4 receipts.");
   });
 
+  it("shows who corrected a receipt, why, and what became of its count", async () => {
+    const gone = { reversed: true, reversedAt: "2026-10-12T00:00:00+00:00", correctionEventId: id(70) };
+    const note = { receiptId: id(5), correctedAt: "2026-10-12T00:00:00+00:00", reason: "Typed eight, six came", self: true, role: "receiver" as const, email: null, replacedBy: id(6), countedPackages: 6, countKept: true };
+    history = () => Response.json(page([row(6, { correctsReceiptId: id(5) }), row(5, gone), row(4, gone), row(3, gone)], { replacements: [{ receiptId: id(5), replacedBy: id(6) }],
+      corrections: { corrections: [note, { ...note, receiptId: id(4), self: false, countKept: false, countedPackages: 1 }, { ...note, receiptId: id(3), self: false, email: "one@example.test", replacedBy: null, countKept: false }], carried: [{ receiptId: id(6), countedPackages: 6 }] } }));
+    const { box } = await open(), card = (n: number) => box.querySelector(`#receipt-${id(n)}`)!.closest("article")!.textContent!;
+    expect(card(6)).toContain("The earlier count of 6 packages was carried over to this receipt.");
+    expect(card(5)).toMatch(/Reversed .* by you/); expect(card(5)).toContain("Why: Typed eight, six came"); expect(card(5)).toContain("It had been counted at 6 packages. That count was carried over");
+    expect(card(4)).toMatch(/by a receiver/); expect(card(4)).toContain("counted at 1 package. That count was set aside, so the replacement needed its own count.");
+    expect(card(3)).toMatch(/by one@example\.test/); expect(card(3)).toContain("That count was set aside.");
+  });
+
+  it("says when the corrections can't load, and never shows them as absent", async () => {
+    history = () => Response.json(page([row(5, { reversed: true, reversedAt: "2026-10-12T00:00:00+00:00", correctionEventId: id(70) }), row(4)], { corrections: null }));
+    const { box } = await open(); expect(box.textContent?.match(/Who corrected this and why can’t load right now\./g)).toHaveLength(1);
+  });
+
   it("keeps what is loaded when an older page fails, and tries that page again", async () => {
     let fail = true; history = (params) => !params.get("cursor") ? Response.json(page([row(6)], { nextCursor: "older" })) : fail ? Response.json({}, { status: 503 }) : Response.json(page([row(5)]));
     const { box } = await open(); await click(box, "Show older receipts");
@@ -74,6 +91,44 @@ describe("past receipts", () => {
     await submit(); await fill(box, "Wine, producer", "second"); await fill(box, "Received up to", "2026-10-31"); await submit();
     await act(async () => { waiting[1](Response.json(page([row(2)]))); waiting[0](Response.json(page([row(1)]))); }); await settle();
     expect(titles(box)).toEqual(["Producer Wine 2"]); expect(asked.at(-1)!.get("q")).toBe("second"); expect(asked.at(-1)!.get("before")).toBe(new Date(2026, 10, 1).toISOString());
+  });
+
+  it("does not claim to show every receipt after a narrowed search is cleared while older ones remain", async () => {
+    const rows = Array.from({ length: 50 }, (_, index) => row(index + 1));
+    history = (params) => Response.json(page(params.get("q") ? [row(1)] : rows, params.get("q") ? {} : { nextCursor: "older" }));
+    const { box } = await open(); await fill(box, "Wine, producer", "one");
+    await act(async () => { box.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }); await settle();
+    expect(titles(box)).toEqual(["Producer Wine 1"]); expect(box.textContent).toContain("Search finished.");
+    await fill(box, "Wine, producer", "");
+    await act(async () => { box.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }); await settle();
+    expect(box.textContent).toContain("Search cleared."); expect(box.textContent).toContain("Showing the newest 50 receipts. Older ones are below.");
+    expect(box.textContent).not.toContain("every receipt");
+  });
+
+  it("says all receipts are shown when a cleared search has nothing older", async () => {
+    history = (params) => Response.json(page(params.get("q") ? [row(1)] : [row(2), row(1)]));
+    const { box } = await open(); await fill(box, "Wine, producer", "one");
+    await act(async () => { box.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }); await settle();
+    await fill(box, "Wine, producer", "");
+    await act(async () => { box.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }); await settle();
+    expect(box.textContent).toContain("Search cleared."); expect(box.textContent).toContain("Showing all 2 receipts.");
+  });
+
+  it("does not say a search was cleared when none was active", async () => {
+    const { box } = await open();
+    await act(async () => { box.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }); await settle();
+    expect(box.textContent).not.toContain("Search cleared.");
+  });
+
+  it.each([["is refused", () => Response.json({ code: "STOCK_ALREADY_REVERSED" }, { status: 409 }), "Replace with", "Replaced with"],
+    ["gets no answer", () => Response.json({}, { status: 503 }), "Replace with", "Replaced with"],
+    ["is recorded", (body: string) => Response.json({ scope: partition, canonicalSubmission: body, status: "committed", result: { version: 1, operationId: id(41), operationKey: JSON.parse(body).operationKey, kind: "replace",
+      receiptId: id(9), reversedReceiptId: id(5), eventIds: [id(42), id(43)], committedAt: "2026-10-12T01:00:00Z" } }), "Replaced with", "Replace with"]] as const)(
+  "words a replacement as what was asked for until it is recorded, when it %s", async (_name, answer, expected, other) => {
+    correction = answer; const { box } = await open();
+    await click(box, "Correct this receipt"); await fill(box, "What needs to happen", "replace"); await fill(box, "Find the right wine", "right"); await click(box, "Search"); await click(box, "Use this wine");
+    await fill(box, "Why it’s being corrected", "Wrong wine"); await click(box, "Save correction");
+    expect(box.textContent).toContain(`${expected} Right Bottle`); expect(box.textContent).not.toContain(`${other} Right Bottle`);
   });
 
   it("groups one invoice under one heading without claiming a delivery", async () => {

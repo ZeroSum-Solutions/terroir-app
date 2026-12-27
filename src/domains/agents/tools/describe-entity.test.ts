@@ -24,6 +24,8 @@ async function describeOn(entity: Entity | undefined, maxRows = 50, data: FakeDa
   return { ...result, data: result.data as DescribeEntityOutput, calls };
 }
 
+type FakeCorrection = NonNullable<FakeData["receipts"]>[number]["correction"];
+
 describe("screen_describe_entity", () => {
   it("says so when nothing is on screen, without reading", async () => {
     const { data, calls } = await describeOn(undefined);
@@ -108,6 +110,19 @@ describe("screen_describe_entity", () => {
     expect(JSON.stringify([hidden.data, hidden.evidence])).not.toMatch(/INV-42|\$18/);
     const shown = await describeOn({ kind: "delivery", id: id(601) }, 50, { receipts }, true);
     expect(shown.data).toMatchObject({ title: `Receipt ${PRICED_REF} · 00000000` });
+  });
+
+  it("tells who corrected a delivery, their note and what became of the count", async () => {
+    const line = reversed(receiptLine(1, 1, 6, "2026-06-01T10:00:00.000Z"), 1, "2026-06-03T09:00:00.000Z");
+    const about = (correction: FakeCorrection) => describeOn({ kind: "delivery", id: id(601) }, 50, { receipts: [{ ...line, correction }] });
+    const known = await about({ note: { reason: "Wrong wine", by: "you", countedPackages: 5, countKept: false }, carriedPackages: null });
+    expect(known.data).toMatchObject({ facts: expect.arrayContaining([{ label: "corrected by", value: "you" }, { label: "correction note", value: "Wrong wine" },
+      { label: "packages counted before the correction", value: 5 }, { label: "that count", value: "set aside" }]) });
+    const unread = await about("unread");
+    expect(unread.data).toMatchObject({ facts: expect.arrayContaining([{ label: "who corrected it and why", value: "could not be read" }]) }); expect(unread.truncated).toBe(true);
+    const standing = await describeOn({ kind: "delivery", id: id(601) }, 50, { receipts: [{ ...receiptLine(1, 1, 6, "2026-06-01T10:00:00.000Z"), correction: "unread" }] });
+    expect(standing.data).toMatchObject({ facts: expect.arrayContaining([{ label: "count carried over from the replaced receipt", value: "could not be read" }]) });
+    expect(JSON.stringify(standing.data)).not.toContain("who corrected it");
   });
 
   it("cites a reversed delivery's reversal at the time it happened", async () => {

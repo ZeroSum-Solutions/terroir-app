@@ -4,7 +4,7 @@
 // only the pure env/identity primitives split out to keep files under the
 // repo's file-size budget. No behavior differs from the pre-split module.
 
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 import { assertStillVerified, assertVerifiedLiveEnvironment } from "../../../scripts/local/live-verification.mjs";
 
@@ -255,7 +255,10 @@ export function provisioningIds(runId: string): ProvisioningIds {
   };
 }
 
+export const newRunId = () => `${Date.now().toString(36)}-${randomBytes(6).toString("hex")}`;
+export const newPassword = () => `Terroir1-${randomBytes(24).toString("base64url")}!`;
+
 /** The deterministic email of one fixture signup: the durable proof a user is this run's. */
-export function fixtureEmail(runId: string, name: PilotFreshActorName): string {
+export function fixtureEmail(runId: string, name: string): string {
   return `pilot-fresh-${runId}-${name.toLowerCase()}@example.test`;
 }

@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "generatorVersion": 1,
   "sourceRoot": "src/app/api",
-  "routeFileCount": 150,
-  "discoveredOperationCount": 180,
+  "routeFileCount": 166,
+  "discoveredOperationCount": 212,
   "discoveredOperations": [
     {
       "operationId": "api:GET:/api/assistant",
@@ -545,6 +545,28 @@
       }
     },
     {
+      "operationId": "api:GET:/api/pilot/age",
+      "method": "GET",
+      "path": "/api/pilot/age",
+      "source": {
+        "file": "src/app/api/pilot/age/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/age",
+      "method": "POST",
+      "path": "/api/pilot/age",
+      "source": {
+        "file": "src/app/api/pilot/age/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
       "operationId": "api:GET:/api/pilot/agent/conversations",
       "method": "GET",
       "path": "/api/pilot/agent/conversations",
@@ -655,6 +677,28 @@
       }
     },
     {
+      "operationId": "api:GET:/api/pilot/bottles",
+      "method": "GET",
+      "path": "/api/pilot/bottles",
+      "source": {
+        "file": "src/app/api/pilot/bottles/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/bottles",
+      "method": "POST",
+      "path": "/api/pilot/bottles",
+      "source": {
+        "file": "src/app/api/pilot/bottles/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
       "operationId": "api:GET:/api/pilot/brief",
       "method": "GET",
       "path": "/api/pilot/brief",
@@ -684,6 +728,28 @@
         "file": "src/app/api/pilot/catalog/route.ts",
         "exportKind": "function-declaration",
         "localName": "HEAD",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/clubs",
+      "method": "GET",
+      "path": "/api/pilot/clubs",
+      "source": {
+        "file": "src/app/api/pilot/clubs/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/clubs",
+      "method": "POST",
+      "path": "/api/pilot/clubs",
+      "source": {
+        "file": "src/app/api/pilot/clubs/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
         "moduleSpecifier": null
       }
     },
@@ -798,6 +864,160 @@
       }
     },
     {
+      "operationId": "api:GET:/api/pilot/feed",
+      "method": "GET",
+      "path": "/api/pilot/feed",
+      "source": {
+        "file": "src/app/api/pilot/feed/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/feed",
+      "method": "POST",
+      "path": "/api/pilot/feed",
+      "source": {
+        "file": "src/app/api/pilot/feed/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/inbox",
+      "method": "GET",
+      "path": "/api/pilot/inbox",
+      "source": {
+        "file": "src/app/api/pilot/inbox/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/inbox",
+      "method": "POST",
+      "path": "/api/pilot/inbox",
+      "source": {
+        "file": "src/app/api/pilot/inbox/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/label",
+      "method": "GET",
+      "path": "/api/pilot/label",
+      "source": {
+        "file": "src/app/api/pilot/label/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/label",
+      "method": "POST",
+      "path": "/api/pilot/label",
+      "source": {
+        "file": "src/app/api/pilot/label/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/learn",
+      "method": "GET",
+      "path": "/api/pilot/learn",
+      "source": {
+        "file": "src/app/api/pilot/learn/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/learn",
+      "method": "POST",
+      "path": "/api/pilot/learn",
+      "source": {
+        "file": "src/app/api/pilot/learn/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/market",
+      "method": "GET",
+      "path": "/api/pilot/market",
+      "source": {
+        "file": "src/app/api/pilot/market/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/market",
+      "method": "POST",
+      "path": "/api/pilot/market",
+      "source": {
+        "file": "src/app/api/pilot/market/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/media",
+      "method": "GET",
+      "path": "/api/pilot/media",
+      "source": {
+        "file": "src/app/api/pilot/media/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/media",
+      "method": "POST",
+      "path": "/api/pilot/media",
+      "source": {
+        "file": "src/app/api/pilot/media/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/people",
+      "method": "GET",
+      "path": "/api/pilot/people",
+      "source": {
+        "file": "src/app/api/pilot/people/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/people",
+      "method": "POST",
+      "path": "/api/pilot/people",
+      "source": {
+        "file": "src/app/api/pilot/people/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
       "operationId": "api:GET:/api/pilot/physical/history",
       "method": "GET",
       "path": "/api/pilot/physical/history",
@@ -902,6 +1122,28 @@
       "path": "/api/pilot/pos/mappings",
       "source": {
         "file": "src/app/api/pilot/pos/mappings/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/producers",
+      "method": "GET",
+      "path": "/api/pilot/producers",
+      "source": {
+        "file": "src/app/api/pilot/producers/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/producers",
+      "method": "POST",
+      "path": "/api/pilot/producers",
+      "source": {
+        "file": "src/app/api/pilot/producers/route.ts",
         "exportKind": "function-declaration",
         "localName": "POST",
         "moduleSpecifier": null
@@ -1025,6 +1267,50 @@
         "file": "src/app/api/pilot/reconciliation/route.ts",
         "exportKind": "function-declaration",
         "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/reviews",
+      "method": "GET",
+      "path": "/api/pilot/reviews",
+      "source": {
+        "file": "src/app/api/pilot/reviews/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/reviews",
+      "method": "POST",
+      "path": "/api/pilot/reviews",
+      "source": {
+        "file": "src/app/api/pilot/reviews/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/safety",
+      "method": "GET",
+      "path": "/api/pilot/safety",
+      "source": {
+        "file": "src/app/api/pilot/safety/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/safety",
+      "method": "POST",
+      "path": "/api/pilot/safety",
+      "source": {
+        "file": "src/app/api/pilot/safety/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
         "moduleSpecifier": null
       }
     },
@@ -1205,6 +1491,50 @@
       }
     },
     {
+      "operationId": "api:GET:/api/pilot/storage",
+      "method": "GET",
+      "path": "/api/pilot/storage",
+      "source": {
+        "file": "src/app/api/pilot/storage/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/storage",
+      "method": "POST",
+      "path": "/api/pilot/storage",
+      "source": {
+        "file": "src/app/api/pilot/storage/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/story",
+      "method": "GET",
+      "path": "/api/pilot/story",
+      "source": {
+        "file": "src/app/api/pilot/story/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/story",
+      "method": "POST",
+      "path": "/api/pilot/story",
+      "source": {
+        "file": "src/app/api/pilot/story/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
       "operationId": "api:GET:/api/pilot/team",
       "method": "GET",
       "path": "/api/pilot/team",
@@ -1232,6 +1562,28 @@
       "path": "/api/pilot/team/revoke",
       "source": {
         "file": "src/app/api/pilot/team/revoke/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/wines",
+      "method": "GET",
+      "path": "/api/pilot/wines",
+      "source": {
+        "file": "src/app/api/pilot/wines/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/wines",
+      "method": "POST",
+      "path": "/api/pilot/wines",
+      "source": {
+        "file": "src/app/api/pilot/wines/route.ts",
         "exportKind": "function-declaration",
         "localName": "POST",
         "moduleSpecifier": null

@@ -1,9 +1,13 @@
 import type { ReceiptHistoryRow } from "@/domains/pilot/receiving/history";
 import { mergeReceiptRows } from "@/domains/pilot/receiving/history-groups";
+import { receiptsWithCorrections, type ReceiptCorrection } from "@/domains/pilot/receiving/receipt-corrections";
 import type { HistoryFilter, ReceiptCostView, ReceiptHistoryPage } from "@/domains/pilot/receiving/history-page";
 
 /** The costs of one receipt as this person sees them. "unread" means they may see costs, but these could not be read. */
 export type KnownCosts = ReceiptCostView[] | "unread";
+
+/** What is known of one receipt's correction, and of the count it took over. "unread" means it could not be read. */
+export type KnownCorrection = { correction: ReceiptCorrection | null; carriedPackages: number | null } | "unread";
 
 /** The receipts on screen: every page read so far for one search. Costs live here, in memory, and nowhere else. */
 export type HistoryView = {
@@ -14,6 +18,8 @@ export type HistoryView = {
   permissions: ReceiptHistoryPage["permissions"];
   /** Null for a person who may not see costs. */
   costs: Map<string, KnownCosts> | null;
+  /** For receipts that were corrected, or that replaced another. */
+  corrections: Map<string, KnownCorrection>;
   nextCursor: string | null;
 };
 
@@ -26,9 +32,15 @@ function costsOf(page: ReceiptHistoryPage): HistoryView["costs"] {
   return costs;
 }
 
+function correctionsOf({ rows, corrections }: ReceiptHistoryPage): HistoryView["corrections"] {
+  return new Map(receiptsWithCorrections(rows).map((id) => [id, corrections ? {
+    correction: corrections.corrections.find((item) => item.receiptId === id) ?? null,
+    carriedPackages: corrections.carried.find((item) => item.receiptId === id)?.countedPackages ?? null } : "unread"]));
+}
+
 export function firstView(filter: HistoryFilter, page: ReceiptHistoryPage): HistoryView {
   return { filter, rows: page.rows, replacedBy: new Map(page.replacements.map((link) => [link.receiptId, link.replacedBy])),
-    permissions: page.permissions, costs: costsOf(page), nextCursor: page.nextCursor };
+    permissions: page.permissions, costs: costsOf(page), corrections: correctionsOf(page), nextCursor: page.nextCursor };
 }
 
 /** Takes every amount off the view: the person no longer has the right to see them. */
@@ -49,7 +61,8 @@ export function withRightsOf(view: HistoryView, answer: ReceiptHistoryPage): His
 function overlay(view: HistoryView, page: ReceiptHistoryPage): HistoryView {
   const fresh = firstView(view.filter, page);
   return { ...view, rows: mergeReceiptRows(view.rows, page.rows), replacedBy: new Map([...view.replacedBy, ...fresh.replacedBy]),
-    permissions: page.permissions, costs: fresh.costs && new Map([...(view.costs ?? []), ...fresh.costs]) };
+    permissions: page.permissions, costs: fresh.costs && new Map([...(view.costs ?? []), ...fresh.costs]),
+    corrections: new Map([...view.corrections, ...fresh.corrections]) };
 }
 
 export function withOlderPage(view: HistoryView, page: ReceiptHistoryPage): HistoryView {

@@ -90,7 +90,7 @@ export async function createClientWithTransport(transport: typeof fetch) {
   return (await createCookieClient(false, transport)).client;
 }
 
-/** Sign-in cookies reach the response only after remote identity verification. */
-export async function createVerifiedSessionClient() {
-  return createCookieClient(true);
+/** Sign-in cookies reach the response only after remote identity verification. `send` stands in for `fetch`. */
+export async function createVerifiedSessionClient(send?: typeof fetch) {
+  return createCookieClient(true, send);
 }

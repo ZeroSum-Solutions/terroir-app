@@ -23,22 +23,6 @@ function serverActionSentence(rows: readonly ActionRow[]): string {
   return n === 0 ? "  No row in the table has method `server action` today." : `  ${n} such ${n === 1 ? "row is" : "rows are"} in the table.`;
 }
 
-const NUMBER_WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
-const andList = (items: readonly string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
-const folderOf = (handler: string) => `\`${handler.split("/").slice(-2, -1)[0]}\``;
-
-function readInEffectSentence(rows: readonly ActionRow[]): string {
-  const read = rows.filter((r) => r.readInEffect === true);
-  if (read.length === 0) return "  No listed route is read in effect.";
-  const count = NUMBER_WORDS[read.length] ?? String(read.length);
-  const methods = [...new Set(read.map((r) => r.method))];
-  const one = read.length === 1;
-  const subject = methods.length === 1
-    ? `${count} \`${methods[0]}\` route${one ? "" : "s"} (${andList(read.map((r) => folderOf(r.handler)))})`
-    : `${count} routes (${andList(read.map((r) => `${folderOf(r.handler)} \`${r.method}\``))})`;
-  return `  ${subject} ${one ? "is" : "are"} read in effect but ${one ? "is" : "are"} listed, because method alone cannot tell.`;
-}
-
 const cell = (text: string) => (text === "" ? "" : text.split("|").join("\\|"));
 const code = (text: string) => `\`${text}\``;
 
@@ -80,7 +64,7 @@ export function renderActionMap(data: ActionMapData): string {
   const lines: string[] = [
     "# Pilot action map",
     "",
-    `Assistant can propose: ${yes} of ${data.rows.length} write actions.`,
+    `Assistant can propose: ${yes} of the write actions below.`,
     "",
     'Each row of the table below is marked "assistant can propose: yes" or "no". This file is generated from',
     "`src/test/contracts/agent-action-map.data.ts` by `src/test/contracts/agent-action-map.render.ts`,",
@@ -101,7 +85,7 @@ export function renderActionMap(data: ActionMapData): string {
     "  (a comment counts); `export`, optional white space and `*`; `export`, optional white space, an optional `type`, a",
     "  `{ ... }` list and `from`; a backslash and `u` followed by a hex digit or `{` (`\\u`); or `module.exports`, `exports`",
     "  followed by `.` or `[`, or `require(`, with optional white space around the `.` of `module.exports` and before the `.`, the `[` or the `(` of the others.",
-    readInEffectSentence(data.rows),
+    "  A `POST` that is a read in effect is listed too, because method alone cannot tell. Its note says so.",
     "- Server actions: a file under `src/`, of any extension, is a server action file when its text holds the words",
     "  use server, with one space between them and a quote character directly on each side: a double quote, a single quote",
     "  or a backtick, and the two need not match. A comment or a string counts, not only a directive.",

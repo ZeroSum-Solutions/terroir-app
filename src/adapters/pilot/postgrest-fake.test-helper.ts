@@ -61,8 +61,8 @@ function parseConditions(source: string): Test[] {
  * order, limit and range are applied, not just recorded. `rowCap` is the
  * hosted limit that shortens every answer without saying so.
  */
-export function fakePostgrest(tables: Record<string, Row[]>, options: { rowCap?: number; fail?: Failure } = {}) {
-  const calls: { table: string; filters: string[]; columns: string }[] = [];
+export function fakePostgrest(tables: Record<string, Row[]>, options: { rowCap?: number; fail?: Failure; rpc?: (name: string, args: Record<string, unknown>) => unknown } = {}) {
+  const calls: { table: string; filters: string[]; columns: string }[] = [], rpcCalls: { name: string; args: Record<string, unknown> }[] = [];
   // A long table is sorted once per order, and again when a test adds a row.
   const sorted = new Map<string, Row[]>();
   function inOrder(table: string, orders: { column: string; ascending: boolean }[]): Row[] {
@@ -73,7 +73,11 @@ export function fakePostgrest(tables: Record<string, Row[]>, options: { rowCap?:
     }));
     return sorted.get(key)!;
   }
-  const client = { from(table: string) {
+  const client = { async rpc(name: string, args: Record<string, unknown>) {
+    rpcCalls.push({ name, args });
+    const data = options.rpc?.(name, args);
+    return data === undefined ? { data: null, error: { code: "PGRST202", message: "no such function" } } : { data, error: null };
+  }, from(table: string) {
     const tests: Test[] = [], orders: { column: string; ascending: boolean }[] = [], call = { table, filters: [] as string[], columns: "" };
     let first = 0, count = Infinity;
     const add = (name: string, column: string, value: unknown, test: Test) => { call.filters.push(`${column}.${name}.${String(value)}`); tests.push(test); return query; };
@@ -99,7 +103,7 @@ export function fakePostgrest(tables: Record<string, Row[]>, options: { rowCap?:
     };
     return query;
   } } as unknown as ReceivingDb;
-  return { client, calls };
+  return { client, calls, rpcCalls };
 }
 
 const pad = (n: number) => String(n).padStart(12, "0");
@@ -114,6 +118,16 @@ export function historyLine(receipt: number, wine: number, patch: Row = {}): Row
     identity_snapshot: { producer_name: `Producer ${wine}`, wine_name: `Wine ${wine}`, vintage_kind: "year", vintage_year: 2021 },
     reversed: false, reversed_at: null, correction_event_id: null, ...patch };
 }
+
+/** What `pilot_receipt_corrections` answers when it knows these corrections and carried counts: only the ones asked for. */
+export const answerCorrections = (corrections: Row[], carried: Row[] = [], patch: Row = {}) => (_name: string, args: Record<string, unknown>) => {
+  const asked = new Set(args.p_receipt_ids as string[]), known = (rows: Row[]) => rows.filter((row) => asked.has(String(row.receiptId)));
+  return { version: 1, ...VENUE, corrections: known(corrections), carried: known(carried), ...patch };
+};
+export const correctionNote = (receipt: number, patch: Row = {}): Row => ({ receiptId: receiptId(receipt), correctedAt: "2026-10-12T00:00:00+00:00", reason: "Wrong number typed",
+  self: false, role: "receiver", email: null, replacedBy: null, countedPackages: null, countKept: false, ...patch });
+/** `historyLine`, taken back. */
+export const reversedLine = (receipt: number, wine: number, patch: Row = {}) => historyLine(receipt, wine, { reversed: true, reversed_at: "2026-10-12T00:00:00+00:00", correction_event_id: packageId(9000 + receipt), ...patch });
 
 /** `lines` lines, three to a receipt, five receipts to each moment, a day between moments, newest receipt number last. */
 export function longHistory(lines: number, newest = "2026-12-20T09:00:00.123456+00:00"): Row[] {

@@ -191,7 +191,7 @@ describe("CountProposalCard", () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(answer(409, {
         code: "AGENT_COUNT_BASIS_CHANGED",
-        message: "Stock changed after this count was made, so it wasn’t saved. Count again.",
+        message: "Stock or counts changed after this count was made, so it wasn’t saved. Count again.",
       }))
       .mockResolvedValueOnce(answer(200, { scope, proposal: fresh }));
     vi.stubGlobal("fetch", fetchMock);
@@ -200,7 +200,7 @@ describe("CountProposalCard", () => {
     await act(async () => button("Confirm count")!.click());
 
     const alert = container.querySelector("[role=alert]");
-    expect(alert?.textContent).toContain("Stock changed after this count was made, so it wasn’t saved.");
+    expect(alert?.textContent).toContain("Stock or counts changed after this count was made, so it wasn’t saved.");
 
     const reloadBtn = button("Show the latest");
     expect(reloadBtn).toBeDefined();
@@ -209,7 +209,7 @@ describe("CountProposalCard", () => {
       `/api/pilot/agent/proposals?proposalId=${PROPOSAL}&businessId=${BUSINESS}&venueId=${VENUE}`,
     );
     expect(onChange).toHaveBeenCalledWith(fresh, viewFixture());
-    expect(countStatusText(fresh)).toBe("Out of date: stock changed");
+    expect(countStatusText(fresh)).toBe("Out of date: stock or counts changed");
   });
 
   const executed = { status: "executed", undoEligible: true, canUndo: true, result: countResult() };
@@ -287,7 +287,7 @@ describe("CountProposalCard", () => {
 
   it("names no cause when undo is blocked, because any later change to the stock blocks it", async () => {
     await renderCard(viewFixture({ ...executed, undoEligible: false, canUndo: false }));
-    expect(text()).toContain("This can’t be undone, because this stock changed after the count.");
+    expect(text()).toContain("This can’t be undone, because stock or counts changed after the count.");
     expect(text()).not.toMatch(/poured|wasted|moved/);
   });
 

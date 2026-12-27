@@ -37,11 +37,21 @@ password_reset=""
 if [ "${TERROIR_PASSWORD_RESET:-}" = "on" ]; then
   password_reset="on"
 fi
+# Made-up data is for a person's own development server. CI and every other command are told no, and never quietly given the real app.
+pilot_fakes=""
+if [ "${TERROIR_PILOT_FAKES:-}" = "on" ]; then
+  if [ -n "${CI:-}" ] || [ "$*" != "node scripts/local/dev-local.mjs" ]; then
+    echo "REFUSING: TERROIR_PILOT_FAKES is for scripts/local/dev-local.sh only, and never for CI." >&2
+    exit 1
+  fi
+  pilot_fakes="on"
+fi
 exec env -i \
   HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" \
   LANG="${LANG:-en_US.UTF-8}" ${CI:+CI=1} \
   ${agent_model:+TERROIR_AGENT_MODEL=guided-demo} \
   ${password_reset:+TERROIR_PASSWORD_RESET=on} \
+  ${pilot_fakes:+TERROIR_PILOT_FAKES=on} \
   NEXT_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 \
   PUPPETEER_SKIP_DOWNLOAD=1 \
   bash --noprofile --norc -c 'set -euo pipefail; node scripts/local/candidate-target.mjs clean; exec -- "$@"' candidate-env "$@"

@@ -88,7 +88,7 @@ test("a stack that changed during a browser run fails it: recreated, restarted, 
 test("the browser run needs the app port free before it and after it", async () => {
   const base = { paths: [SCOPE], projects: [], env: {}, out: tmpdir() };
   let started = 0;
-  const supervise = async () => { started += 1; return 0; };
+  const supervise = async (_command, _args, { env }) => { started += 1; assert.equal(env.PLAYWRIGHT_NO_COPY_PROMPT, "1"); return 0; };
   await assert.rejects(runPlaywright({ ...base, supervise, portHeld: async () => "EADDRINUSE" }), /REFUSING: 127\.0\.0\.1:3140 is already in use \(EADDRINUSE\)/);
   assert.equal(started, 0);
   const states = [null, "EADDRINUSE"];

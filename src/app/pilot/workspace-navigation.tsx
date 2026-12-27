@@ -5,12 +5,13 @@ import { LogIn, Map as MapIcon, SlidersHorizontal } from "lucide-react";
 import { BrandMark } from "@/components/terroir-ui/brand/brand-mark";
 import { ThemeToggle } from "@/app/(app)/theme-toggle";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState, type MouseEvent } from "react";
-import { selectedWorkspace, workspacesSchema, workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
+import { useEffect, useRef, useState } from "react";
+import { workspacesSchema, workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
+import { guarded } from "@/lib/pilot/guarded-link";
 import { installPilotSessionBridge, isPilotVisibilityCheck, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { readFetch } from "@/lib/pilot/read-fetch";
 import { useRetryOnReconnect } from "./shell/connection-notice";
-import { AskTerroirButton, GlobalAskDrawer, firstPath, isAskAvailable, manageEntries, workEntries, type NavigationEntry } from "./shell";
+import { AskTerroirButton, GlobalAskDrawer, firstPath, isAskAvailable, isCurrent, manageEntries, publicEntries, sectionsAt, shownWorkspace, TabSections, workEntries, type ConsumerTab, type NavigationEntry } from "./shell";
 import { AccountMenu, useMenuSignOut } from "./shell/account-menu";
 import { useSettingsMenu } from "./shell/settings-menu";
 import { useWideLayout } from "./shell/use-wide-layout";
@@ -19,18 +20,10 @@ import { homeRedirect } from "./home/home-destination";
 
 type NavigationState = { kind: "ready"; sessionRevision: number; contexts: WorkspaceContext[] } | { kind: "loading" | "signed-out" | "unavailable" };
 
-/** Client navigation that first asks open screens whether leaving is safe. A click that opens a new tab leaves nothing. */
-function guarded(href: string) {
-  return (event: MouseEvent<HTMLAnchorElement>) => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-    if (!requestWorkspaceNavigation(href)) event.preventDefault();
-  };
-}
-
 function EntryLinks({ entries, pathname }: { entries: NavigationEntry[]; pathname: string }) {
-  return entries.map(({ pathname: path, href, label, Icon }) => (
-    <Link key={path} href={href} onClick={guarded(href)} aria-current={pathname === path ? "page" : undefined} className="focus-ring">
-      <Icon size={22} strokeWidth={1.75} aria-hidden="true" /><span>{label}</span>
+  return entries.map((entry) => (
+    <Link key={entry.label} href={entry.href} onClick={guarded(entry.href)} aria-current={isCurrent(entry, pathname) ? "page" : undefined} className="focus-ring">
+      <entry.Icon size={22} strokeWidth={1.75} aria-hidden="true" /><span>{entry.label}</span>
     </Link>
   ));
 }
@@ -43,6 +36,7 @@ export function WorkspaceNavigation() {
   const wide = useWideLayout();
   const [state, setState] = useState<NavigationState>({ kind: "loading" });
   const [sessionRevision, setSessionRevision] = useState(0);
+  const [held, setHeld] = useState<ConsumerTab | null>(null);
   const attempted = useRef<string | null>(null);
   const settings = useSettingsMenu(`${sessionRevision}:${pathname}?${params.toString()}`);
   const signOut = useMenuSignOut(pathname, state.kind === "signed-out");
@@ -51,7 +45,7 @@ export function WorkspaceNavigation() {
     const disposeBridge = installPilotSessionBridge();
     const changed = (event: Event) => {
       // Someone else may be signed in now, so the home page may be left again.
-      if (!isPilotVisibilityCheck(event)) attempted.current = null;
+      if (!isPilotVisibilityCheck(event)) { attempted.current = null; setHeld(null); }
       // Signed out stays shown while a return to the tab asks again: there is no one to hide, and no one to sign out.
       setState((previous) => previous.kind === "signed-out" && isPilotVisibilityCheck(event) ? previous : { kind: "loading" }); setSessionRevision((value) => value + 1);
     };
@@ -92,8 +86,15 @@ export function WorkspaceNavigation() {
 
   // The tour brings its own header, and its wines belong to no workspace.
   if (onTour) return null;
-  const current = selectedWorkspace(contexts, params);
+  const current = shownWorkspace(pathname, contexts, params);
   const showTourLink = state.kind === "signed-out" || (state.kind === "ready" && !current);
+  // With no workspace to work in, the tabs are the places anyone may look round.
+  const visiting = state.kind === "signed-out" || (ready && contexts.length === 0);
+  const tabs = current ? workEntries(current) : visiting ? publicEntries() : [];
+  const openTab = sectionsAt(pathname, current);
+  // The row keeps its room while access is checked again, so the page does not jump each time the person comes back.
+  if (ready && held?.label !== openTab?.label) setHeld(openTab);
+  const row = openTab ?? (state.kind === "loading" && held && isCurrent(held, pathname) ? held : null);
   const askAvailable = ready && isAskAvailable(pathname, contexts);
   const manage = current ? manageEntries(current) : [];
   const ask = askAvailable ? <AskTerroirButton className="shell-ask focus-ring" /> : null;
@@ -114,11 +115,12 @@ export function WorkspaceNavigation() {
             {wide ? null : ask}
             {settings.toggle}
           </div>
-          {current ? <nav aria-label="Workspace sections" className="shell-tabs">
-            <EntryLinks entries={workEntries(current)} pathname={pathname} />
+          {tabs.length > 0 ? <nav aria-label={current ? "Workspace sections" : "Look around"} className="shell-tabs">
+            <EntryLinks entries={tabs} pathname={pathname} />
           </nav> : contexts.length > 0 ? <nav aria-label="Choose a workspace" className="shell-chooser">
             {contexts.map((context) => { const href = workspaceHref(firstPath(context), context); return <Link key={workspaceKey(context)} href={href} onClick={guarded(href)} className="focus-ring">{context.kind === "business" ? `${context.venueName} · ${context.tenantName}` : `${context.tenantName} · Personal`}</Link>; })}
           </nav> : state.kind === "unavailable" ? <div className="shell-chooser"><p>Workspace navigation is unavailable.</p><button type="button" className="focus-ring" onClick={() => setSessionRevision((value) => value + 1)}>Try again</button></div> : null}
+          {row ? <TabSections tab={row} pathname={pathname} held={!openTab} /> : null}
           {wide ? ask : null}
           {/* Outside the menu, which may have closed by the time the answer comes. */}
           {signOut.problem ? <p role="alert" className="shell-notice">{signOut.problem}</p> : null}

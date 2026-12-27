@@ -269,12 +269,236 @@ doesn't wait for calls that are already running, and `pnpm db:migrate` doesn't e
   only gives the general reason. To go back, run the down file first and then the app, so the newer words stay for as
   long as the refusal can appear. The down file brings the old undo back and changes no stored row.
 
+### Migration 0191 on a database in use
+
+0191 puts one new function in front of the count command and one in front of the command that begins a count, and keeps
+the old ones behind them under new names. It adds one table, `pilot_count_baselines`, that no signed-in person can read.
+It changes no right or stored row. A count begun before it has no row there and finishes by the old rule: at worst it adds
+a delivery's bottles a second time, as it could before. A count begun later is refused when stock of that wine moved at
+the place after it began, or when a newer count stands. Nothing is written for a refused count, so the person starts a count again.
+
+- **The new app goes out before 0191.** An app from before it doesn't know the two new reasons: it reads them as "could
+  not be confirmed", keeps offering "Check and send again", and every resend is refused again. Nothing is written by the
+  resends, but the person has no way out in that app: it offers no "Discard and reload stock" for such an entry, and
+  "Discard this count and start over" stays disabled while the entry waits. The way out is the new app and a reload of
+  the tab.
+- **Run the down file before an older app goes back,** for the same reason. The down file puts the old commands back and
+  drops the table. A count begun under 0191 is then passed on unchecked, as one begun before it was.
+- **Take 0195 and then 0194 back before 0191.** 0194 puts its own function in front of the count command; the 0191 down file would
+  drop that one and leave the 0191 command behind it.
+- **A tab opened before the new app needs a reload** to show the plain reason.
+- **The turn-taking is checked by two suites.** `src/test/contracts/count-moved-stock-locks.test.ts` reads the migrations and needs no
+  database. `src/adapters/pilot/count-moved-stock-live.test.ts` needs the local stack and runs through `pnpm verify:phase`: it holds the
+  venue row from a third connection and shows each stock command waiting for it, then races two counts. A skip is not a pass.
+
+### Migration 0192 on a database in use
+
+0192 replaces the inner receiving command with the same text and one added condition: the outside account of a delivery is
+looked up with its unit (package). Before it, a business that had opened a bottle had two outside accounts and the lookup could
+take the millilitre one, so a delivery or its correction was refused. It leaves every table, right and stored row as it was, and the app does
+not change.
+
+- **App and database can go in either order,** forward and back. The down file puts the old lookup back.
+
+### Migration 0193 on a database in use
+
+0193 puts one new function in front of the correction command (reverse or replace a delivery) and keeps the old one behind it
+under a new name. It adds two private helper functions and changes the assistant's check of a counted delivery to see a person's
+count as well. It adds no table and changes no right or stored row, and the app does not change: the refusal is the one the
+screen already shows for a delivery that cannot be corrected. A delivery that any standing count includes can no longer be taken
+back or replaced; the person counts the difference instead. 0197 replaces this refusal:
+with it in place a counted delivery can be corrected, and the correction restates the count in the log.
+
+- **App and database can go in either order,** forward and back. The down file puts the old command and check back.
+- **Take 0195 back before 0193.** 0195 calls the helper that the 0193 down file drops, and the database does not stop that drop, so
+  rolling 0193 back alone while 0195 is in place leaves the undo check failing with "function does not exist". Roll back in reverse
+  order: 0195, then 0194, then 0193.
+- **A retry waits for the first call.** A reverse or replace takes the person's grants, then the business, then the venue, before it
+  looks at whether its key was used (the order the command itself takes them), so a retry of a correction that is still running
+  waits for it and is answered with the stored answer, also when a count of that delivery was recorded in between.
+- **Known limit:** a delivery that was counted and then replaced before 0193 leaves a replacement no count includes, so it can
+  still be corrected; counting it closes that.
+
+### Migration 0194 on a database in use
+
+0194 puts one new function in front of the count command and keeps the old one behind it under a new name. It adds one private
+helper function, no table, and changes no right or stored row. A count that would add bottles to a delivery that was taken back
+or replaced is refused with `PHYSICAL_COUNT_DELIVERY_REVERSED`, and nothing is written for it. A count that lowers such a
+delivery or finds it at zero is recorded as before.
+
+- **The new app goes out before 0194.** An app from before it doesn't know the new reason: it reads it as "could not be
+  confirmed" and keeps offering "Check and send again", and every resend is refused again. The way out is the new app and a
+  reload of the tab.
+- **Run the down file before an older app goes back,** for the same reason. The down file puts the 0191 count command back.
+- **Take 0195 back before 0194.** 0195 calls the helper that the 0194 down file drops.
+
+### Migration 0195 on a database in use
+
+0195 renames the 0172 check that decides whether an assistant's count can be undone and puts a new one in front of it. It adds three
+private helper functions, no table, and changes no right or stored row. The undo is refused with `AGENT_COUNT_UNDO_UNAVAILABLE`
+when a count of the same delivery at another place stands that was recorded after the assistant's count. That code, and the
+screen words for it, are already in the app: the app can go out before or after 0195, and a screen opened before it may still
+show "Undo" once for a count that is no longer open; pressing it is refused with those words.
+
+- **Open bottles count too.** A count of open bottles, or of bottles and sealed places, is checked by the places its bottles are at.
+  The undo is also closed for a count that names a delivery that was taken back, because the count command (0194) would refuse
+  to raise that delivery again.
+- **Known limit:** the order of the two counts is the order of their commit stamps. The stamp is taken from the clock after the
+  venue lock, so it follows the order the commands ran in; a clock set back between the two counts can hide one.
+- **Run the down file to take it back:** the undo is then open again for those counts, as before 0195.
+
+### Migration 0196 on a database in use
+
+0196 does for the assistant's counts what 0191 does for a person's, from the moment the number is proposed and not only
+from the moment it is confirmed. It adds one table, `agent_count_baselines`, that no signed-in person can read, and changes no
+right or stored row. Confirming a count that can no longer be true shows it as out of date, as it already does when the
+counted bottles themselves changed. Nothing is written to stock, and the person asks for a new count.
+
+- **It needs 0191 and goes in after 0192 to 0195,** the numbers kept for the other count guards: `pnpm db:migrate` can't take a
+  lower number later.
+- **App and database can go in either order.** The answer is one the app already knows.
+- **A proposal made before it is confirmed by the old rule.** Reject the open count proposals from before it, or confirm them
+  only after looking at stock.
+- **The down file** puts the old commands back and drops the table. A proposal made under 0196 is then confirmed by the old rule.
+
+### Migration 0197 on a database in use
+
+0197 lets a delivery that was counted be taken back or replaced. Everything is added to the log and nothing in it changes: the
+count is set aside by an entry of its own, the correction follows with its reason, and when the same wine and size replaces the
+delivery, the counted number is carried over to the new one. Another wine or size starts at the corrected number and still has to
+be counted. A delivery with a bottle that was opened, used, written off or moved elsewhere is refused as before. So is a counted
+delivery whose last count is not the last thing that happened where its bottles stand: bottles left and came back, or only another
+place was counted. The person counts it again where it stands, and the same correction then goes through. It adds two kinds
+of operation and one read, `pilot_receipt_corrections` (who corrected a delivery, when, why, and what had been counted), which
+everyone who can see the deliveries can call. It adds no table and changes no right or stored row.
+
+- **The new app goes out before 0197.** An app from before it doesn't tell the person what happens to the count, and its
+  closing-shift comparison doesn't know the new entries. Until 0197 is applied, the new app says that the note of a corrected
+  delivery can't load, and the receipt download is unavailable while its range holds a corrected delivery.
+- **Take 0197 back before 0195, 0194, 0193, 0178, 0176 or 0175.** It relies on all six, and the database does not stop them being taken back first.
+- **It can't be taken back once it was used.** The down file stops with `COUNT_CORRECTIONS_RECORDED` when a counted delivery was
+  corrected, because the older schema can't hold those entries and the log is never deleted. Go forward with a new migration.
+- **Known limit:** when a count changed the number in another place (a bottle found or missing there), the delivery stays refused,
+  also after a new count at home. The person corrects the number by counting; the delivery itself stays as it was received.
+- **Known limit:** the role shown for a person is the one their grant holds now. When a person's role was changed in place, an
+  older correction shows the newer role. The person recorded on the entry itself never changes.
+
+### Migration 0198 on a database in use
+
+0198 lets the server make an account for a person without a restaurant. It adds one closed table in a private schema and one
+function for the server. For announced accounts only, it changes the sign-up trigger and refuses every owner's command and every
+place in a restaurant. No stored row changes, and nothing calls the new function until the join page lands.
+
+- **Keep public sign-up off in Auth.** An account that Auth makes without the server is not announced, so it counts as a
+  restaurant account and gets a restaurant.
+- **The server announces first.** It calls `open_member_signup` with an id of its own, waits for the answer, and only then makes
+  the account with that id. The announcement must be committed first: Auth uses its own connection and can't see one that is
+  still open. Announced after the account exists, it is refused with `MEMBER_ACCOUNT_EXISTS`, and the restaurant is already made.
+- **A member account can't become a restaurant's.** Nobody has proved its email, so an owner who enters it is told that the
+  account can't be used. That person needs another account for the restaurant until email is confirmed for members. Nothing
+  checks an actor that an administrator links to a member account by hand: revoke its restaurant grants first.
+- **It can't be taken back once it was used.** The down file stops with `MEMBER_ACCOUNTS_DOWN_REQUIRES_NO_ROWS` while an account
+  is announced, also one that was never made. Go forward with a new migration. Before that check it takes its locks: it waits
+  for the first one only, and stops with `55P03`, having changed nothing, when a sign-up, an invite, an owner's command or any
+  page that reads memberships is running in that moment. Run it again, best at a quiet time.
+  A sign-up that waits for the file fails and is tried again.
+
+### Migration 0199 on a database in use
+
+0199 lets a person join, with a profile, an age confirmation, a consent and a personal cellar. It adds three closed tables, one
+private table of operation keys, and one command and one read for signed-in people. No stored row changes.
+
+- **A person's first join holds the grant lock until it commits,** as creating a restaurant does. A delivery, count, till import
+  or move sent in that moment is refused with `40001`, writes nothing and must be sent again.
+- **A change to the age rule or the member terms is a new migration** (`member_internal.rules`), landed together with the app's.
+- **It can't be taken back once somebody joined.** The down file stops with `MEMBER_PROFILES_DOWN_REQUIRES_NO_ROWS`, also for a
+  profile that is closed. Go forward with a new migration. Before that check it takes its
+  locks: it waits for the first one only, and stops with `55P03`, having changed nothing, when somebody is at work. Run it again.
+
+### Migration 0200 on a database in use
+
+0200 adds the commands and reads for a member's own profile and for finding other members. It adds functions and one trigger
+on `actors`, adds one line to the function that turns off the actor of a deleted account (0182) and changes no stored
+row. Adding the trigger holds writes to `actors` until the migration commits.
+
+- **Put 0199 and 0200 on a database together.** Only 0200 closes the profile of an account that is deleted. A profile whose
+  account was deleted while 0200 was missing stays open; `select member_internal.end_membership('<actor id>',true);` closes it.
+- **Until 0205, closing a membership deletes nothing but the name and the stored answers.** The handle, the age rows and the consent rows
+  stay, for nobody else to read, until the owner decides how long they are kept.
+- **`close_membership` says whether the server may delete the account** (`deleteAccount`). If that deletion fails, the person
+  sends the same command again. Whoever joined again in between leaves again by that.
+- **An account that is deleted takes its open profile along,** whoever deletes it: the name goes and the handle stays taken. An
+  actor that is only turned off keeps its profile, which nobody can open.
+- **It can be taken back at any time.** The down file deletes the stored answers of its own commands, which serve only a request
+  that is sent twice. Profiles, age rows and consent rows stay, and 0199's down file still stops while there is a profile.
+
+### Migration 0201 on a database in use
+
+0201 adds blocks and mutes between members, and the switch and the hourly allowance that every write of shared content asks. It
+adds four closed tables and one private one, one command and two reads. No stored row changes.
+
+- **Content is off until somebody turns it on.** Each kind of content gets its row in `surface_switches`, switched off, from the
+  migration that brings its tables. Until then its write commands answer `SAFETY_NOT_OPEN`. Only `member_profile` starts on.
+- **An action without a row in `write_allowances` is refused,** never unlimited.
+- **It can't be taken back while anybody is blocked or muted.** The down file stops with `MEMBER_SAFETY_DOWN_REQUIRES_NO_ROWS`: the
+  older schema would show those people to each other again without telling them.
+- **A command or an account deletion that waits for a down file fails with `42883`** when that file, or the one of another member
+  migration, drops a function it was about to call. Nothing is changed. Send it again.
+
+### Migration 0202 on a database in use
+
+0202 adds follows between members: one closed table, four commands and one read. No stored row changes. A profile
+for followers now opens to whoever has a yes: somebody its owner accepted, or somebody who followed while it was open to members
+or everyone. From here on the version of a profile made by joining
+again goes on from the closed one's, so a page left open on the old profile can't save over the new one.
+
+- **It can't be taken back while anybody follows anyone** or waits for an answer. The down file stops with
+  `MEMBER_FOLLOWS_DOWN_REQUIRES_NO_ROWS`.
+- **A follow that waits for the down file can also be refused with `SAFETY_SLOW_DOWN` or `42P01`,** because its allowance or its
+  table is gone. Nothing is changed. The same holds for the actions of later migrations.
+
+### Migration 0203 on a database in use
+
+0203 adds reports: one closed table and one command. No stored row changes, and a report changes nothing that anybody sees.
+Nobody can read a report until the moderation desk's reads land.
+
+- **It can't be taken back while there is a report.** The down file stops with `MEMBER_REPORTS_DOWN_REQUIRES_NO_ROWS`.
+  Somebody asked for help, and the copy is the only evidence.
+
+### Migration 0204 on a database in use
+
+0204 adds moderators, decisions and suspensions: two closed tables and one command. No stored row changes. It replaces six
+helpers of 0200 to 0203, so a hidden name and a suspension count in every command at once. `content_reports` gets a check: a
+report about what is not shared names who wrote it. 0203 can't have stored any other.
+
+- **Nobody is a moderator after it.** The app can't make one. As `postgres`, for a member's handle:
+  `insert into public.moderator_grants(actor_id) select actor_id from public.member_profiles where handle = '<handle>' and closed_at is null on conflict (actor_id) do update set granted_at = clock_timestamp(), revoked_at = null;`
+  To take it back, also from somebody who closed their profile and could join again: `update public.moderator_grants g set revoked_at = clock_timestamp() from public.member_profiles p where p.actor_id = g.actor_id and p.handle = '<handle>';`
+- **A suspension belongs to an account.** Closing a membership deletes an account that was made for membership alone. Its
+  owner can sign up anew, with the same address, and is then not suspended.
+- **It can't be taken back once somebody is a moderator or anything was decided.** The down file stops with
+  `MEMBER_MODERATION_DOWN_REQUIRES_NO_ROWS`: hidden names would show again, and suspended people could write again.
+
+### Migration 0205 on a database in use
+
+0205 adds photos: a private bucket, two closed tables and three commands. No stored row changes, and no item can use a photo
+until a later migration lets it.
+
+- **The bucket has no storage policy, on purpose.** Only the server's own client moves bytes, after it wrote the file again
+  without its location and camera data. Do not add a policy for `member-media`.
+- **The backup must know these photos.** `scripts/backup/database-reader.mjs` reads the size and digest of a photo from
+  `collection_photos` alone. Add `member_media` there before anybody can upload, or a backup can't check these files.
+- **Closing a membership now also deletes photos, when the account goes with it.** They go at once, also if deleting the
+  account then fails. An account that stays keeps its photos, and the stored answers of its uploads and deletions.
+- **It can't be taken back while there is a photo.** The down file stops with `MEMBER_MEDIA_DOWN_REQUIRES_NO_ROWS`, also while
+  only a file is left in the bucket.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187` and `0190`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204` and `0205`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.

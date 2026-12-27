@@ -51,6 +51,8 @@ export type BottleHistory = z.infer<typeof bottleHistorySchema>;
 export function endedWholeBottle(event: Pick<BottleHistoryEvent, "kind" | "before">): boolean {
   return event.kind === "write_off" || event.kind === "pour" && event.before.status === "sealed";
 }
+/** The database refuses the undo of a pour or waste that a later count covers; the app stays conservative and hides it. */
+export const LATER_COUNT_REASON = "A later count set this level.";
 type UndoEligibility = { eligible: true; restoreMl: number; restoreStatus?: "sealed" | "open" } | { eligible: false; reason: string };
 export function historyUndoEligibility(history: BottleHistory, event: BottleHistoryEvent): UndoEligibility {
   if (!history.canService) return { eligible: false, reason: "Service permission is not assigned." };
@@ -59,6 +61,7 @@ export function historyUndoEligibility(history: BottleHistory, event: BottleHist
   if (event.kind !== "pour" && event.kind !== "waste") return { eligible: false, reason: "Only a recorded pour or waste can be undone." };
   if (!history.events.some(row => row.eventId === event.eventId && JSON.stringify(row) === JSON.stringify(event))) return { eligible: false, reason: "This event is not in the current history." };
   if (history.events.some(row => row.reversesEventId === event.eventId)) return { eligible: false, reason: "This event already has a reversal." };
+  if (history.events.some(row => row.kind === "count" && row.after.stateVersion > event.after.stateVersion)) return { eligible: false, reason: LATER_COUNT_REASON };
   const restoreMl = event.before.remainingMl - event.after.remainingMl;
   if (event.before.status !== "open" || event.after.status !== "open" || restoreMl <= 0
     || event.after.stateVersion !== event.before.stateVersion + 1

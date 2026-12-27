@@ -21,3 +21,18 @@ describe("recovery panel rejection boundary", () => {
     expect(container.textContent).toContain("Recovery needs review."); expect(container.querySelector('[aria-live="polite"]')).toBe(persistentStatus); expect(container.querySelector('a[href^="/pilot/collection"]')).not.toBeNull();
   });
 });
+describe("a click meant for another tab", () => {
+  it("is not asked about or stopped on an unsent-work link, while a plain click still asks", async () => {
+    load.mockResolvedValueOnce([{ label: "Collection", href: `/pilot/collection?tenantId=${context.tenantId}`, status: "unknown", message: "Recovery needs review." }]);
+    const container = document.createElement("div"); document.body.append(container); const root = createRoot(container); roots.push(root); await act(async () => root.render(<RecoveryOverview context={context} />));
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click());
+    const link = container.querySelector('a[href^="/pilot/collection"]')!;
+    const heard = vi.fn(); const keep = (event: Event) => { heard(); event.preventDefault(); };
+    window.addEventListener("terroir:workspace-navigation", keep);
+    try {
+      const press = (init: MouseEventInit = {}) => { const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ...init }); link.dispatchEvent(event); return event; };
+      expect(press({ ctrlKey: true }).defaultPrevented).toBe(false); expect(heard).not.toHaveBeenCalled();
+      expect(press().defaultPrevented).toBe(true); expect(heard).toHaveBeenCalledOnce();
+    } finally { window.removeEventListener("terroir:workspace-navigation", keep); }
+  });
+});

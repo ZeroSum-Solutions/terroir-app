@@ -161,7 +161,7 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
   const grouped = (current: CountForm, stock: StockFacts, ticks: CountReviews, seen: OutsideSeen) =>
     countGroupLines(countLines(current, ticks), new Map(current.session.bottles.map(bottle => [bottle.bottleId, bottle.lotId])), stock, seen);
   // Once a count was sent its numbers are settled, and asking for new ticks would only stand in the way of finding out what became of it.
-  const lines = form ? grouped(form, facts, reviewsReady === reviewBinding ? reviews : {}, countAttempt ? {} : outsideSeen) : [];
+  const lines = form ? grouped(form, facts, reviewsReady === reviewBinding ? reviews : {}, countAttempt || retired ? {} : outsideSeen) : [];
   const progress = countProgress(lines);
   const visibleLines = filterCountLines(lines, query, place, view);
   const visibleKeys = new Set(visibleLines.map(line => line.key));
@@ -290,7 +290,8 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
     } catch { setStorageBlocked(true); setNotice({ message: "The count saved on this device changed, so a new count can’t start. Reload the page.", tone: "risk" }); }
   }
   /**
-   * The database checks only the deliveries in this count. The bottles outside it, which a person may have taken off a
+   * The database checks the deliveries in this count, and refuses the count when other stock of the same wine at the same
+   * place moved after it began. The bottles outside it, which a person may have taken off a
    * whole-shelf number, are read again here: when they changed, nothing is sent and those lines lose their tick.
    */
   async function outsideStillAsShown(current: CountForm): Promise<boolean> {
@@ -302,7 +303,7 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
     if (!moved.length) return true;
     try { setOutsideSeen(retainOutsideSeen(operationStorage(), current, outsideShown(moved))); }
     catch { setStorageBlocked(true); setNotice({ message: "Stock changed, and this device couldn’t save which lines to check again. Nothing was sent. Reload the page.", tone: "risk" }); return false; }
-    setNotice({ message: `Nothing was recorded. Bottles outside this count changed for ${moved.length === 1 ? `${moved[0].wine} at ${moved[0].location}, so its tick is cleared` : `${moved.length} lines, so their ticks are cleared`}. Check the number and tick again before recording.`, tone: "risk" });
+    setNotice({ message: `Nothing was recorded. Bottles outside this count changed for ${moved.length === 1 ? `${moved[0].wine} at ${moved[0].location}, so its tick is cleared` : `${moved.length} lines, so their ticks are cleared`}. This count can’t be recorded any more: press Discard this count and start over, then count again.`, tone: "risk" });
     refresh(); return false;
   }
   async function submit() {
@@ -364,8 +365,18 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
   function abandonOperation() {
     if(!canAct||archiveBlocked||!archiveCurrent())return;
     const saved = operation.journal;
+    // The refusal holds the numbers that were sent. It is let go only while this tab's form, which holds the same ones, is the saved one.
+    if (countAttempt && (!form || attemptMismatch || !currentFormRetained() || !operation.isRetainedCurrent())) {
+      setStorageBlocked(true); setNotice({ message: "The saved count changed in another tab or can’t be read, so nothing was discarded. Reload the page.", tone: "risk" }); return;
+    }
     try {
       if (saved?.request.action === "begin_count" && saved.request.command.version === 2) resolveRejectedCountSlice(operationStorage(), data.actorUserId, scope, saved.request.operationKey, saved.request.command, saved.status);
+      // The database measures from the start of the count, so a count refused as out of date can never be recorded: it is closed
+      // before the refusal is let go. Ticking its lines again would only send it to the same answer.
+      if (saved?.request.action === "count" && saved.status === "stale" && form) {
+        if (!retireCountSession(operationStorage(), data.actorUserId, scope, form.session.sessionId)) { setStorageBlocked(true); setNotice({ message: "The count couldn’t be closed. Your numbers are still saved.", tone: "risk" }); return; }
+        setRetired(true); setNotice({ message: "This count was closed because it can’t be recorded any more. Its numbers are kept for reading only. Clear it to start a new count.", tone: "risk" });
+      }
       operation.abandonRejected();
     } catch { setStorageBlocked(true); setNotice({ message: "The count plan couldn’t be updated. The earlier attempt is unchanged.", tone: "risk" }); }
   }

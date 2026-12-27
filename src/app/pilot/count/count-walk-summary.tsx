@@ -143,13 +143,13 @@ export function CountEndSummary({ lines, tails, status = "editing" }: {
   const statusLine = status === "recorded"
     ? "Count recorded."
     : status === "rejected"
-      ? "The count wasn’t recorded because stock changed first. See the message at the top."
+      ? "The count wasn’t recorded. See the message at the top."
       : status === "pending"
         ? "Sending, or waiting to hear back. See the message at the top before trying again."
         : status === "blocked"
           ? "Recording is paused. See the message at the top."
           : status === "retired"
-            ? "This count is finished. Its numbers can’t be changed."
+            ? "This count is closed. Its numbers can’t be changed."
             : summary.ready
               ? `All ${summary.total} lines are checked. Look over any differences below, then record the count.`
               : `${summary.reviewed} of ${summary.total} checked. Check every line before recording the count.`;

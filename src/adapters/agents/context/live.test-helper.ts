@@ -37,7 +37,7 @@ import type { PilotFreshActorName, PilotFreshFixture } from "@/test/fixtures/pil
 import {
   freshId, liveRunRequested, loadFreshRuntimeEnv, ownerTargetFor, type VerifiedRuntime,
 } from "@/test/fixtures/pilot-fresh-env";
-import { runOwnerQuery, runOwnerSql, sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
+import { runOwnerQuery, runOwnerSql, sqlLiteral, startOwnerHold } from "@/test/fixtures/pilot-fresh-sql";
 
 import { forgetUndo, journalDirFor, recordUndo, undoStatement } from "../../../../scripts/local/live-journal.mjs";
 import { journalTimestamp } from "../../../../scripts/local/live-journal-plan.mjs";
@@ -60,6 +60,22 @@ export function ownerSql(sql: string): void {
 
 export function ownerQuery(sql: string): string[] {
   return runOwnerQuery(ownerTargetFor(runtime()), sql);
+}
+
+/**
+ * Takes the row lock a stock command takes on the venue (and nothing else) and keeps it for `seconds`, then lets go.
+ * The returned promise ends when the lock is released. It writes nothing, so it needs no journal entry.
+ */
+export function holdVenueRow(venueId: string, seconds: number, tag: string): Promise<void> {
+  if (!/^[a-z0-9_]{8,64}$/.test(tag) || !Number.isInteger(seconds) || seconds < 1 || seconds > 30) throw new Error("unsupported hold");
+  return startOwnerHold(ownerTargetFor(runtime()),
+    `select 1 from public.venues where id = ${sqlLiteral(venueId)} for no key update;\nselect pg_sleep(${seconds}) /* ${tag} */;`);
+}
+
+/** True once the hold with this tag has the lock and is sleeping on it. */
+export function venueHoldIsOn(tag: string): boolean {
+  return ownerQuery(`select count(*) from pg_stat_activity where wait_event = 'PgSleep' and pid <> pg_backend_pid()
+    and query like ${sqlLiteral(`%/* ${tag} */%`)}`)[0] === "1";
 }
 
 /** The restore registered for each journal entry this worker has not undone yet. */

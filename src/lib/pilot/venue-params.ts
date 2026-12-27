@@ -9,7 +9,7 @@ export type VenueParams = { businessId?: Param; venueId?: Param; tenantId?: Para
  */
 export function venueScopeFromParams({ businessId, venueId, tenantId }: VenueParams): { businessId: string; venueId: string } | undefined {
   if (businessId === undefined && venueId === undefined && tenantId === undefined) return undefined;
-  const one = (value: Param) => (typeof value === "string" && tenantId === undefined ? value : "");
+  const one = (value: Param) => (typeof value === "string" && tenantId === undefined ? (ID.test(value) ? value.toLowerCase() : value) : "");
   return { businessId: one(businessId), venueId: one(venueId) };
 }
 

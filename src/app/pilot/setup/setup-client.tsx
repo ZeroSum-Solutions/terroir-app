@@ -8,7 +8,8 @@ import { setupStatusViewSchema, type SetupStatusView } from "@/domains/setup/onb
 import { workspaceHref, workspacesSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { CreateRestaurantForm } from "./create-restaurant-form";
 import { confirmedAt, failedAt, heldBy, HeldScreen, mayPass, type Confirmed } from "./held-screen";
-import { guarded, NextSteps } from "./next-steps";
+import { guarded } from "@/lib/pilot/guarded-link";
+import { NextSteps } from "./next-steps";
 import { ChooseCard } from "./choose-card";
 import { CARD, INPUT, PRIMARY_LINK, clearSetupStorage, sendSetup, useLinkedPlace, useSessionRevision, type Refused } from "./setup-api";
 import { AddVenueForm, VenueEditor } from "./venue-panel";
@@ -109,7 +110,7 @@ function SetupAt({ link }: { link: ReturnType<typeof useLinkedPlace> }) {
           <section className={CARD}>
             <h2 className="font-serif text-subheading">You already work with a restaurant</h2>
             <p className="mt-xs text-control text-ink-soft">This account can already open a restaurant someone else set up. Create your own only if you run a different one.</p>
-            <Link href="/pilot" className={`mt-md ${PRIMARY_LINK}`}>Open my restaurant</Link>
+            <Link href="/pilot" onClick={guarded("/pilot")} className={`mt-md ${PRIMARY_LINK}`}>Open my restaurant</Link>
           </section>
         ) : (
           <p className="text-control text-ink-soft">Joining a restaurant that already uses Terroir? Ask its owner to give your email address access, then reload this page. Only create one here if it&apos;s yours.</p>

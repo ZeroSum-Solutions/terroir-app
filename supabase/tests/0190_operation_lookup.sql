@@ -187,8 +187,8 @@ create temporary table s9_all as select pg_temp.told('select 1') as kinds;
 select is(kinds,'bottle_disposal count_session count_session+exact physical_count physical_count+exact physical_materialize physical_service pos_import pos_import_v2 pos_link pos_mapping '
  ||'pos_observe pour_comp receive receive+cost receive+prepared receive+private replace replace+cost reverse venue_place_create venue_sealed_move','every kind written at a venue') from s9_all;
 select is((select string_agg(kind,' ' order by kind) from s9_kinds where kind<>all(string_to_array((select kinds from s9_all),' '))),
- 'collection_identity collection_location collection_move collection_photo personal_receive physical_materialize_batch venue_sealed_batch_move',
- 'not answered: the private collection''s kinds, which have no venue, and the two batch kinds 0184 closed');
+ 'collection_identity collection_location collection_move collection_photo count_carry count_set_aside personal_receive physical_materialize_batch venue_sealed_batch_move',
+ 'not answered: the private collection''s kinds, which have no venue, the two batch kinds 0184 closed, and the two a correction writes under keys nobody sends (0197)');
 
 -- Rights taken away after the entry was recorded. Each change is undone before the next.
 create function pg_temp.lost(change text) returns text language sql as $$ select coalesce(string_agg(k,' ' order by k),'none') from s9_all,unnest(string_to_array(kinds,' ')) k

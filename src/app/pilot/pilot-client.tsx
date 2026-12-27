@@ -1,11 +1,12 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { selectedWorkspace, workspacesSchema, workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { announcePilotSessionChange, isPilotVisibilityCheck, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { readFetch } from "@/lib/pilot/read-fetch";
 import { signOutOfPilot } from "@/lib/pilot/sign-out";
+import { failureMessage } from "../login/password-form";
 import { useAnswerGuard } from "./setup/setup-api";
 import { useRetryOnReconnect } from "./shell/connection-notice";
 import { WorkspaceHome } from "./home/workspace-home";
@@ -36,8 +37,16 @@ export function PilotClient() {
   const generation = useRef(0);
   const readController = useRef<AbortController | null>(null);
   const interacted = useRef(false);
+  const signedOut = useRef(false);
+  const probeEpoch = useRef(0);
+  const probeController = useRef<AbortController | null>(null);
+  /** The generation of the sign-in in flight; only that attempt may clear it. */
+  const signingIn = useRef<number | null>(null);
   const answerGuard = useAnswerGuard();
+  /** Any newer read, a sign-in or leaving the page makes an older silent check stale. */
+  const cancelProbe = useCallback(() => { probeEpoch.current++; probeController.current?.abort(); }, []);
   const load = useCallback(async () => {
+    cancelProbe();
     const epoch = ++generation.current;
     readController.current?.abort(); const controller = new AbortController(); readController.current = controller;
     setState({ kind: "loading" });
@@ -47,25 +56,40 @@ export function PilotClient() {
       if (epoch !== generation.current) return;
       setState(response.status === 401 ? { kind: "signed-out" } : response.status === 403 ? { kind: "denied" } : response.ok && parsed?.success ? { kind: "ready", contexts: parsed.data.contexts } : { kind: "unavailable" });
     } catch { if (epoch === generation.current) setState({ kind: "unavailable" }); }
-  }, []);
+  }, [cancelProbe]);
+  /** Asks who is signed in without touching the screen; only a signed-in answer (ok or denied) replaces the form, so a typed email survives a 401 or a server blip. */
+  const probe = useCallback(async () => {
+    if (signingIn.current !== null) return;
+    cancelProbe();
+    const epoch = probeEpoch.current; const controller = new AbortController(); probeController.current = controller;
+    try {
+      const response = await readFetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal });
+      if (epoch === probeEpoch.current && signingIn.current === null && signedOut.current && (response.ok || response.status === 403)) void load();
+    } catch { /* Still signed out as far as anyone can tell; the form stays. */ }
+  }, [load, cancelProbe]);
   useEffect(() => {
     const requests = generation; const controller = readController; let active = true;
     queueMicrotask(() => { if (active) void load(); });
-    const changed = (event: Event) => { if (!isPilotVisibilityCheck(event)) setSubmitting(false); void load(); };
+    const changed = (event: Event) => {
+      // Coming back to the tab must not unmount a sign-in form that has an email typed in it.
+      if (isPilotVisibilityCheck(event)) { if (signedOut.current) { void probe(); return; } } else { signingIn.current = null; setSubmitting(false); }
+      void load();
+    };
     window.addEventListener("terroir:session-changed", changed);
-    return () => { active = false; requests.current++; controller.current?.abort(); window.removeEventListener("terroir:session-changed", changed); };
-  }, [load]);
+    return () => { active = false; requests.current++; controller.current?.abort(); cancelProbe(); window.removeEventListener("terroir:session-changed", changed); };
+  }, [load, probe, cancelProbe]);
+  useLayoutEffect(() => { signedOut.current = state.kind === "signed-out"; }, [state.kind]);
   useRetryOnReconnect(state.kind === "unavailable", () => void load());
   const current = state.kind === "ready" ? selectedWorkspace(state.contexts, params) : null;
   const currentKey = current ? workspaceKey(current) : null;
   useEffect(() => { if (interacted.current) headingRef.current?.focus(); }, [state.kind, currentKey]);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); readController.current?.abort(); const epoch = ++generation.current; interacted.current = true;
+    event.preventDefault(); readController.current?.abort(); cancelProbe(); const epoch = ++generation.current; signingIn.current = epoch; interacted.current = true;
     const formElement = event.currentTarget; const form = new FormData(formElement); setSubmitting(true);
+    setState((was) => was.kind === "signed-out" && was.message ? { kind: "signed-out" } : was);
     try {
       const response = await fetch("/api/pilot/session", { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", redirect: "error", body: JSON.stringify({ email: form.get("email"), password: form.get("password") }) });
-      formElement.reset();
       const answer: unknown = response.ok ? await response.json() : null;
       if (response.ok && (!answer || typeof answer !== "object" || !("authenticated" in answer) || answer.authenticated !== true)) throw new Error("Sign-in rejected");
       if (response.ok) {
@@ -75,11 +99,14 @@ export function PilotClient() {
         return;
       }
       if (epoch !== generation.current) return;
-      if (response.status === 401 || response.status === 400) setState({ kind: "signed-out", message: "That email and password don’t match. Check both and try again." });
-      else if (!response.ok) setState({ kind: "unavailable" });
-
-    } catch { if (epoch === generation.current) setState({ kind: "unavailable" }); }
-    finally { setSubmitting(false); }
+      // The form stays, with the email, whatever the reason; the wording is the sign-in page's own.
+      setState({ kind: "signed-out", message: failureMessage(response.status) });
+    } catch { if (epoch === generation.current) setState({ kind: "signed-out", message: failureMessage(null) }); }
+    finally {
+      const password = formElement.elements.namedItem("password");
+      if (password instanceof HTMLInputElement) password.value = "";
+      if (signingIn.current === epoch) { signingIn.current = null; setSubmitting(false); }
+    }
   }
   async function signOut() {
     if (submitting) return;

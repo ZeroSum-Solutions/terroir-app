@@ -27,7 +27,7 @@ function outsideWords({ packages, deliveries }: CountGroupLine["outside"], edita
 }
 /** The number was entered against another amount outside this count, so it may be wrong now. */
 function outsideChangedWords({ outsideWas, outside }: CountGroupLine): string {
-  return `Stock changed since you entered this number: the other deliveries here held ${plural(outsideWas ?? 0, "sealed bottle")} then and hold ${outside.packages} now. Check the number, then tick this line again.`;
+  return `Stock changed since you entered this number: the other deliveries here held ${plural(outsideWas ?? 0, "sealed bottle")} then and hold ${outside.packages} now. This count can’t be recorded any more: press Discard this count and start over, then count again.`;
 }
 
 /** Wine, what tells it apart, then place. The short ref, shown only when needed, keeps two lines that still read alike apart. */

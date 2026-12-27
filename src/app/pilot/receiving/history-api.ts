@@ -21,7 +21,8 @@ export async function loadReceiptHistory(scope: ReceivingScope, signal?: AbortSi
   if (!response.ok) throw new Error("history_unavailable"); const value = receiptHistoryPageSchema.parse(await response.json());
   const ids = new Set(value.rows.map((row) => row.receiptId));
   if (JSON.stringify(value.scope) !== JSON.stringify(scope) || value.rows.some((row) => row.businessId !== scope.businessId || row.venueId !== scope.venueId)
-    || value.costs?.some((cost) => !ids.has(cost.receiptId))) throw new Error("history_scope_mismatch"); return value;
+    || value.costs?.some((cost) => !ids.has(cost.receiptId))
+    || [...value.corrections?.corrections ?? [], ...value.corrections?.carried ?? []].some((item) => !ids.has(item.receiptId))) throw new Error("history_scope_mismatch"); return value;
 }
 const acknowledgementSchema = z.strictObject({ scope: receivingScopeSchema, canonicalSubmission: z.string(), status: z.literal("committed"), result: operationResultViewSchema });
 const rejectedCodes = new Set(["STOCK_OPERATION_CONFLICT", "STOCK_ALREADY_REVERSED", "STOCK_REVERSAL_UNAVAILABLE", "STOCK_RECEIPT_UNAVAILABLE", "STOCK_APPROVAL_UNAVAILABLE"]);
