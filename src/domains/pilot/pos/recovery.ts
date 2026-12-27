@@ -27,11 +27,14 @@ export function beginPosOperation(value:PosRecovery,expectedJournal:PosRecovery[
 export function clearPosOperation(actorUserId:string,scope:PosRecovery["scope"],expectedJournal:NonNullable<PosRecovery["journal"]>,nextDraft:(draft:PosRecovery["draft"])=>PosRecovery["draft"],storage=posStorage()):PosRecovery|null{try{const current=readPosRecovery(actorUserId,scope,storage);if(current.journal?.status==="uncertain"||!sameJournal(current.journal,expectedJournal))return null;return writePosRecovery({...current,draft:nextDraft(current.draft),journal:null},storage);}catch{return null;}}
 /** Advance only the matching current journal; post-await outcomes never overwrite newer unsent edits. */
 export function advancePosOutcome(request:PosRequest,outcome:{status:"uncertain"|"rejected"|"confirmed";receipt?:z.infer<typeof posReceiptSchema>},storage=posStorage()):PosRecovery|null{try{const current=readPosRecovery(request.actorUserId,request.scope,storage);if(!current.journal||canonicalPosRequest(current.journal.request)!==canonicalPosRequest(request))return null;if(current.journal.status!=="uncertain")return current;const next={...current,journal:{...current.journal,status:outcome.status,...(outcome.status==="confirmed"?{receipt:outcome.receipt}:{})}};return writePosRecovery(next,storage);}catch{return null;}}
+const damagedPrefix=(actorUserId:string,scope:PosRecovery["scope"])=>`${posKey(actorUserId,scope)}:damaged:`;
+/** Whether a damaged record was ever set aside here. It may have held a send, and that has to outlast the page that found it. */
+export function hasDamagedCopy(actorUserId:string,scope:PosRecovery["scope"],storage:Pick<Storage,"key"|"length">|null=posStorage() as Storage|null):boolean{try{if(!storage)return false;for(let i=0;i<storage.length;i++)if(storage.key(i)?.startsWith(damagedPrefix(actorUserId,scope)))return true;return false;}catch{return false;}}
 export type SetAsidePos="set_aside"|"not_damaged"|"failed";
 /** Moves a damaged record out of the way, only after a copy of it reads back the same. Run it inside a turn (recovery-lock.ts): it removes what it read, so no other tab may write in between. */
 export function setAsidePosRecord(actorUserId:string,scope:PosRecovery["scope"],storage:Pick<Storage,"getItem"|"setItem"|"removeItem">|null=posStorage() as Storage|null):SetAsidePos{if(!storage)return"failed";try{
  const key=posKey(actorUserId,scope),raw=storage.getItem(key);
  try{parsePosRecovery(raw,actorUserId,scope);return"not_damaged";}catch(error){if(!(error instanceof PosRecordDamaged)||raw===null)return"failed";}
- const copy=`${key}:damaged:${crypto.randomUUID()}`;storage.setItem(copy,raw);if(storage.getItem(copy)!==raw)return"failed";
+ const copy=`${damagedPrefix(actorUserId,scope)}${crypto.randomUUID()}`;storage.setItem(copy,raw);if(storage.getItem(copy)!==raw)return"failed";
  storage.removeItem(key);return storage.getItem(key)===null?"set_aside":"failed";
 }catch{return"failed";}}

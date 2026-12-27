@@ -105,6 +105,30 @@ describe("a damaged sales record", () => {
     expect([has(MAY_BE_SENT), await locked()]).toEqual([false, false]);
   });
 
+  it("keeps entry closed after a reload too, until the latest sales are read", async () => {
+    localStorage.setItem(key, "corrupt");
+    await mount();
+    await click(ASK);
+    status = 500;
+    await click(YES);
+    expect(copies()).toEqual(["corrupt"]);
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await mount();
+    status = 200;
+    answer = older;
+    await act(async () => {
+      const day = container.querySelector<HTMLInputElement>('[aria-label="Show sales up to the end of this day"]')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(day, "2026-11-01");
+      day.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click("Show sales up to this day");
+    expect([has(MAY_BE_SENT), await locked()]).toEqual([true, true]);
+    answer = changed;
+    await click("Show the latest sales");
+    expect([has(MAY_BE_SENT), await locked()]).toEqual([false, false]);
+  });
+
   it("stays closed until a new read when another tab repaired the record first", async () => {
     localStorage.setItem(key, "corrupt");
     await mount();
