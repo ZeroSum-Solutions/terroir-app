@@ -152,4 +152,30 @@ test("someone joins, signs out and comes back as the same member, and the next p
   expect([follow.status(), await follow.json()]).toEqual([200, expect.objectContaining({ relation: { iFollow: "requested", followsMe: "no" } })]);
   await page.reload();
   await expect(page.getByText("You asked to follow them.")).toBeVisible();
+
+  const beaId = new URL(page.url()).searchParams.get("id") as string;
+  await page.getByRole("button", { name: "Report this profile" }).click();
+  await page.getByRole("radio", { name: "Spam or a scam" }).check();
+  await page.getByRole("button", { name: "Send report" }).click();
+  await expect(page.getByRole("heading", { name: "Report sent" })).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).last().click();
+  await page.getByRole("button", { name: "Block or mute" }).click();
+  await page.getByRole("button", { name: "Block", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Blocked", exact: true })).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).last().click();
+  await expect(page.getByRole("heading", { name: "You blocked this person" })).toBeVisible();
+  // It holds after a reload, and the search no longer finds her.
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "We can't find that person" })).toBeVisible();
+  await find(page, bea.handle);
+  await expect(page.getByText("We found nobody for that.")).toBeVisible();
+  // The Safety page can't show this list before the rest of its reads are connected, so the way back is asked for directly.
+  const held = await page.request.get("/api/pilot/safety?view=blocks");
+  expect([held.status(), await held.json()]).toEqual([200, expect.objectContaining({ body: { rows: [expect.objectContaining({ memberId: beaId })], next: null } })]);
+  const undo = await page.request.post("/api/pilot/safety", { headers, data: { version: 1, accountId: before.accountId, operationKey: crypto.randomUUID(), command: { kind: "unblock", memberId: beaId } } });
+  expect([undo.status(), await undo.json()]).toEqual([200, expect.objectContaining({ outcome: "done" })]);
+  // The block ended the request to follow, and taking it back does not bring that back.
+  await page.goto(`/pilot/people?id=${beaId}`);
+  await expect(page.getByRole("heading", { level: 1, name: bea.name })).toBeVisible();
+  await expect(page.getByText("You asked to follow them.")).toHaveCount(0);
 });
