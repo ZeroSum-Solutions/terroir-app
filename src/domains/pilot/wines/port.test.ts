@@ -11,6 +11,8 @@ const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0
 const typed = { producer: "Clos Exemple", name: "Cuvée Modèle", style: null, country: null, region: null, grapes: [] };
 const add = { kind: "add_wine", wine: typed, vintage: null, notThese: [] };
 const link = { kind: "link", owner: { tenantId: uuid(1), venueId: null }, packageId: uuid(2), wineId: uuid(3) };
+/** The version of a page's facts that a moderator read. */
+const seen = "a".repeat(64);
 const accepts = (command: unknown) => winesCommandSchema.safeParse(command).success;
 const asks = (query: unknown) => winesQuerySchema.safeParse(query).success;
 
@@ -40,7 +42,7 @@ describe("commands", () => {
       add, { ...add, wine: { catalog: "lwin", entryId: "1000001" }, vintage: "non_vintage", notThese: [uuid(4)] },
       { kind: "add_vintage", wineId: uuid(3), vintage: 2019 }, link, { ...link, owner: { tenantId: uuid(1), venueId: uuid(5) } },
       { ...link, kind: "unlink" }, { kind: "suggest_merge", wineId: uuid(3), intoId: uuid(4) },
-      { kind: "decide_merge", mergeId: uuid(6), accept: false }, { kind: "check_wine", wineId: uuid(3), wrong: ["style", "grapes"] },
+      { kind: "decide_merge", mergeId: uuid(6), accept: false }, { kind: "check_wine", wineId: uuid(3), seen, wrong: ["style", "grapes"] },
     ]) expect(accepts(command), command.kind).toBe(true);
   });
 
@@ -69,9 +71,14 @@ describe("commands", () => {
 
   it("refuses a grape twice, a fact twice, and a style that it doesn't know", () => {
     expect(accepts({ ...add, wine: { ...typed, grapes: ["Tempranillo", "tempranillo"] } })).toBe(false);
-    expect(accepts({ kind: "check_wine", wineId: uuid(3), wrong: ["style", "style"] })).toBe(false);
-    expect(accepts({ kind: "check_wine", wineId: uuid(3), wrong: ["producer"] })).toBe(false);
+    expect(accepts({ kind: "check_wine", wineId: uuid(3), seen, wrong: ["style", "style"] })).toBe(false);
+    expect(accepts({ kind: "check_wine", wineId: uuid(3), seen, wrong: ["producer"] })).toBe(false);
     expect(accepts({ ...add, wine: { ...typed, style: "Red" } })).toBe(false);
+  });
+
+  it("takes a check only with the version of the facts that was read", () => {
+    const check = { kind: "check_wine", wineId: uuid(3), wrong: [] };
+    expect([check, { ...check, seen: "" }, { ...check, seen: "A".repeat(64) }, { ...check, seen }].map(accepts)).toEqual([false, false, false, true]);
   });
 
   it("takes a catalog entry by its id alone, never with facts from the caller", () => {
@@ -136,7 +143,7 @@ describe("answers", () => {
       expect(matchesWinesResult(request({ ...command, vintage: 2018 }), result), command.kind).toBe(false);
     }
     const checked = winesResultSchema.parse({ ...answered, kind: "check_wine", wineId: uuid(3) });
-    expect([uuid(3), uuid(4)].map((wineId) => matchesWinesResult(request({ kind: "check_wine", wineId, wrong: [] }), checked))).toEqual([true, false]);
+    expect([uuid(3), uuid(4)].map((wineId) => matchesWinesResult(request({ kind: "check_wine", wineId, seen, wrong: [] }), checked))).toEqual([true, false]);
     const origin = { ...MEMBER_ORIGIN, confidence: "low" };
     const page = { from: "page", wineId: uuid(3), checked: false, origin, producer: "A", name: "B", style: null, country: null, region: null, years: null };
     const choose = winesResultSchema.parse({ ...answered, kind: "add_wine", result: { outcome: "choose", pages: [page] } });
@@ -149,7 +156,7 @@ describe("answers", () => {
 
   it("shows every fact with its source, licence and confidence, and never a fact without a value", () => {
     const origin = { ...CATALOGS.xwines, confidence: "medium" };
-    const page = { wineId: uuid(3), editionId: null, producer: "Clos Exemple", name: "Cuvée Modèle", origin, checked: false, facts: [] as object[], vintages: [] };
+    const page = { wineId: uuid(3), editionId: null, producer: "Clos Exemple", name: "Cuvée Modèle", origin, checked: false, factsVersion: seen, facts: [] as object[], vintages: [] };
     const fits = (...facts: object[]) => WINES_VIEWS.wine.safeParse({ ...page, facts }).success;
     expect(fits({ field: "style", value: "red", origin }, { field: "country", value: "France", origin }, { field: "grapes", value: ["Gamay"], origin })).toBe(true);
     for (const missing of ["name", "url", "licence", "confidence"]) {
@@ -171,7 +178,7 @@ describe("answers", () => {
 
   it("opens a page with an odd stored name, so one bad row closes nothing", () => {
     const origin = { ...MEMBER_ORIGIN, confidence: "low" };
-    const body = { wineId: uuid(3), editionId: null, producer: "a\u001bb", name: " x ", origin, checked: false, facts: [], vintages: [] };
+    const body = { wineId: uuid(3), editionId: null, producer: "a\u001bb", name: " x ", origin, checked: false, factsVersion: seen, facts: [], vintages: [] };
     expect(WINES_VIEWS.wine.safeParse(body).success).toBe(true);
   });
 });

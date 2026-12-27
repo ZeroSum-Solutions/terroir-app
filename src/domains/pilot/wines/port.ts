@@ -2,8 +2,6 @@ import { z } from "zod";
 
 import { NAME_FORBIDDEN } from "@/domains/pilot/people/port";
 import { hasLoneSurrogate } from "@/domains/pilot/receiving/text-rules";
-import { SETUP_REFUSALS } from "@/domains/setup/onboarding-contract";
-import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 
 import {
   catalogEntrySchema, editionIdSchema, namedWineSchema, originSchema, pickedWineSchema, storedWordsSchema as stored, vintageSchema, wineIdSchema,
@@ -12,6 +10,8 @@ import {
 
 /** Ids, vintages, names, sources and catalogs: what every lane that names a wine reads. */
 export * from "./naming";
+/** What a route answers when the database says no. */
+export * from "./refusals";
 
 /**
  * Wines port, lane L4: one page for each wine, its vintages, and the links from people's own wines to it. It is also the
@@ -30,7 +30,8 @@ const id = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 /** Always UTC, always microseconds, as in `people/port.ts`. */
 const at = z.iso.datetime({ precision: 6 });
 const count = z.number().int().min(1);
-const cursor = z.string().min(1).max(400);
+/** Long enough for the sort keys, two names of 100 letters among them, in base64 at four bytes a letter. */
+const cursor = z.string().min(1).max(1600);
 
 /* ---------------------------------------------------------------- Commands: the body of POST /api/pilot/wines */
 
@@ -53,6 +54,9 @@ export const FACT_FIELDS = ["style", "country", "region", "grapes"] as const;
 export const factFieldSchema = z.enum(FACT_FIELDS);
 export type FactField = z.infer<typeof factFieldSchema>;
 
+/** The names and facts of one page, with their sources, as one read gave them: a digest that changes whenever any of them does. */
+export const factsVersionSchema = z.string().regex(/^[0-9a-f]{64}$/);
+
 /** How often one person may do a thing in a rolling hour: the rows this migration adds to `write_allowances`. */
 export const WINES_HOURLY_ALLOWANCES = { add_wine: 60, add_vintage: 60, suggest_merge: 20 } as const;
 /** How many pages with the same names somebody who adds a wine is shown at a time, and how many they can say no to. */
@@ -67,7 +71,8 @@ const ownWine = { owner: wineOwnerSchema, packageId: id };
 export const winesCommandSchema = z.discriminatedUnion("kind", [
   /**
    * Adds a page, from a catalog entry or typed, and with it the vintage if one is given.
-   * - An entry that has a page already, merged or not, answers that page: `already_there`. An entry has one page at most.
+   * - An entry that has a page already, merged or not, answers that page: `already_there`. An entry has one page at most. The
+   *   vintage that was asked for is added to it if it lacks it, as `add_vintage` does.
    * - Otherwise pages with the same two names are answered first and nothing is added: `choose`. When the person says that
    *   theirs is another wine, the same command goes again under a new key with all of those in `notThese`. Only a page that
    *   isn't in that list makes the answer `choose` again. Two people adding one wine at once are taken in turn. Names are the
@@ -89,26 +94,36 @@ export const winesCommandSchema = z.discriminatedUnion("kind", [
   /**
    * Says that one's own wine is this wine. A typed name only suggests a link: the person picks the page, and this is their yes.
    * - A personal wine is the caller's own (`pilot_packages.private_owner_tenant_id`), with the collection right. A restaurant's
-   *   needs an approval in force at that venue and the service right there. Anything else is WINES_OWN_NOT_FOUND, for any id.
+   *   needs an approval in force at that venue, and there both the right to see its stock and the service right: what `mine`
+   *   shows with `canLink`. Anything else is WINES_OWN_NOT_FOUND, for any id. The grants and the approval are locked before they
+   *   are read, so none can be taken away while the link is made.
    * - One link stands for each owner (the tenant) and `pilot_releases` row, so every size of a wine and every venue of the
    *   business share it. Another page replaces it. The row keeps who confirmed it, when, and whether it still stands. It
    *   needs no source and no confidence, because only a person makes a link.
-   * - It names no vintage, because the release has its own. The edition is the page's vintage of the same year, looked up on
-   *   every read, and null while the page lacks it.
+   * - It names no vintage, because the release has its own. The edition is the page's vintage of the same year, or its
+   *   non-vintage for a release that is one, looked up on every read. It is null while the page lacks it, or when the release
+   *   gives no vintage.
    * - It shares nothing: only those who may see that wine see its link. So it never asks `assert_can_act`, and needs no
    *   profile, age answer or allowance. For the same reason the answer holds the page's ids and not its names.
    */
   z.strictObject({ kind: z.literal("link"), ...ownWine, wineId: wineIdSchema }),
   /**
    * Takes back the link to this page, by any of its ids. A wine that somebody linked to another page meanwhile keeps that link,
-   * and the answer is `unchanged`: whoever pressed was looking at an old list.
+   * and the answer is `unchanged`: whoever pressed was looking at an old list. It asks for the same rights as `link`, under the
+   * same locks. A page that is hidden, or that never was, is no refusal: one's own link to a hidden page can be taken back, and
+   * an id without a link answers `unchanged`, so the answer says nothing about the page.
    */
   z.strictObject({ kind: z.literal("unlink"), ...ownWine, wineId: wineIdSchema }),
-  /** Says that two pages are one wine. `wineId` would go and `intoId` would stay. The pair waits once, whichever way round. */
+  /**
+   * Says that two pages are one wine. `wineId` would go and `intoId` would stay. The pair waits once, whichever way round. Both
+   * must stand: one that is missing or hidden is WINES_NOT_FOUND, one that was merged since is WINES_MERGE_GONE, because the
+   * person compared a page that is no longer there. The same id twice is WINES_SAME_PAGE.
+   */
   z.strictObject({ kind: z.literal("suggest_merge"), wineId: wineIdSchema, intoId: wineIdSchema }),
   /**
    * For moderators, as `check_wine` is: `moderator_refusal`, and WINES_NOT_FOUND for whoever suggested the merge or added
-   * either page, also under an earlier member id. A yes needs both pages to stand and to show, or it is WINES_MERGE_GONE.
+   * either page, also under an earlier member id. A yes needs both pages to stand and to show, or it is WINES_MERGE_GONE. A no
+   * needs only that the suggestion still waits, so a pair with a hidden page can be refused.
    * A merge gives the page that stays every vintage it lacks. The other one keeps its row and a pointer, for good. Its facts
    * are no longer shown. Every other suggestion about it ends. One internal function does all this, so that a later migration
    * can add to it. The decision is kept, append-only, with who made it. Nothing here takes a merge back.
@@ -117,11 +132,13 @@ export const winesCommandSchema = z.discriminatedUnion("kind", [
   /**
    * The moderator compared the page with a label or the producer's own words. The `wrong` facts go, and the names and the other
    * facts become `high`. From then on the page keeps its own copy of the facts, with their source, and a newer catalog doesn't
-   * change what was checked. A second check can only drop more. Whoever added the page gets WINES_OWN_PAGE. The check is for the
-   * page that was read, so an id that was merged since is WINES_MERGE_GONE. A merge never carries a check over.
+   * change what was checked. A second check can only drop more. Whoever added the page gets WINES_OWN_PAGE, also under an earlier
+   * member id. Each check is kept, append-only, with who made it and what it dropped. The check is for the page that was read, so
+   * an id that was merged since is WINES_MERGE_GONE. `seen` is the `factsVersion` of that read: when the names or the facts are
+   * others by now, as after a newer catalog or another check, it is WINES_FACTS_CHANGED. A merge never carries a check over.
    */
   z.strictObject({
-    kind: z.literal("check_wine"), wineId: wineIdSchema,
+    kind: z.literal("check_wine"), wineId: wineIdSchema, seen: factsVersionSchema,
     wrong: z.array(factFieldSchema).max(FACT_FIELDS.length).refine((fields) => new Set(fields).size === fields.length),
   }),
 ]);
@@ -166,7 +183,7 @@ export const winesResultSchema = z.discriminatedUnion("kind", [
 export type WinesResult = z.infer<typeof winesResultSchema>;
 /**
  * Whether an answer belongs to a request. A page id proves nothing, because an old one is answered with the page it was merged
- * into. Only `check_wine` refuses an old one.
+ * into. Only `check_wine` and `suggest_merge` refuse an old one.
  */
 export function matchesWinesResult({ operationKey, command }: WinesRequest, result: WinesResult): boolean {
   if (result.operationKey !== operationKey || result.kind !== command.kind) return false;
@@ -272,7 +289,8 @@ const ownWineSchema = z.strictObject({
 });
 
 /**
- * Every read, by the `view` the route takes.
+ * Every read, by the `view` the route takes. Whatever order a list has, what is still equal goes by id last, so that no row is
+ * shown twice or left out between two parts of it.
  * `find`, `choices` and `wine` are for everyone behind `openConsumerReader`, signed out too, and one function answers all of
  * them alike. `mine` and `merges` are for a signed-in person, behind `openAccountReader`.
  */
@@ -293,7 +311,7 @@ export const WINES_VIEWS = {
    */
   wine: z.strictObject({
     wineId: wineIdSchema, editionId: editionIdSchema.nullable(), producer: stored, name: stored, /** Of the two names. */ ...fact,
-    /** False is "not checked yet". */ checked: z.boolean(),
+    /** False is "not checked yet". */ checked: z.boolean(), /** For `check_wine`. */ factsVersion: factsVersionSchema,
     /** One for each field that is known, in the order of `FACT_FIELDS`. */ facts: z.array(wineFactSchema).max(FACT_FIELDS.length),
     /** From old to new, then non-vintage. */ vintages: z.array(z.strictObject({ editionId: editionIdSchema, vintage: vintageSchema, ...fact })),
   }),
@@ -307,33 +325,6 @@ export type WinesRead<V extends WinesView> = z.infer<(typeof WINES_VIEWS)[V]>;
 /** A read as the route answers it. The database answers `body`. `accountId` is who is signed in, null for a visitor: panels need it. */
 export const winesViewAnswerSchema = <V extends WinesView>(view: V) =>
   z.strictObject({ version: z.literal(1), accountId: id.nullable(), view: z.literal(view), body: WINES_VIEWS[view] });
-
-/* ---------------------------------------------------------------- Refusals */
-
-/**
- * The refusals of this port, with the status and the plain message a route answers. The database raises the code as its message.
- * A command and the `merges` read can also get any refusal of `assert_can_act` or `moderator_refusal` (`reviewRefusal` in
- * `safety/rules.ts`, all but its last line). Those keep their own lane's words.
- */
-export const WINES_REFUSALS = {
-  SETUP_AUTH_REQUIRED: SETUP_REFUSALS.SETUP_AUTH_REQUIRED,
-  SETUP_ACTOR_DISABLED: { status: 403, message: "This account is turned off, so nothing was changed." },
-  [ACCOUNT_CHANGED]: { status: 409, message: "Someone else is signed in on this device now, so nothing was saved." },
-  WINES_REQUEST_INVALID: { status: 400, message: "Something in this request isn't right. Nothing was saved." },
-  WINES_KEY_CONFLICT: { status: 409, message: "This request was already used for something else. Nothing new was saved." },
-  /** One answer for missing and hidden. */
-  WINES_NOT_FOUND: { status: 404, message: "We can't find that wine. It may have been removed." },
-  /** One answer for missing, somebody else's, and a wine the restaurant no longer sells. */
-  WINES_OWN_NOT_FOUND: { status: 404, message: "We can't find that bottle among your wines. Nothing was saved." },
-  WINES_YEAR_AHEAD: { status: 422, message: "That vintage is still to come. Check the year. Nothing was saved." },
-  WINES_OWN_PAGE: { status: 403, message: "You added this page, so another moderator has to check it. Nothing was saved." },
-  WINES_SAME_PAGE: { status: 400, message: "Both of these are the same page already. Nothing was saved." },
-  WINES_MERGE_GONE: { status: 409, message: "This was settled already, or a page was removed or became part of another. Reload and look again. Nothing was saved." },
-} as const satisfies Record<string, { status: number; message: string }>;
-export type WinesRefusalCode = keyof typeof WINES_REFUSALS;
-export function isWinesRefusal(code: string): code is WinesRefusalCode {
-  return Object.hasOwn(WINES_REFUSALS, code);
-}
 
 /* ---------------------------------------------------------------- What the fake and the real adapter both provide */
 
@@ -371,14 +362,18 @@ export interface WinesPort {
  * Safety's functions learn the kind `wine_page`, which lands switched off. `can_see`: whoever asks, yes when the page itself
  *   stands and shows. A merged one is deleted, so a lane asks `wine_now` first. `could_open`, which a report asks: the same.
  *   `item_facts`, which a report copies: shared, its author is who added the page, its words are the two names and the facts,
- *   one a line, and it is deleted once it was merged into another. `is_party`: who added the page.
+ *   one a line, and it is deleted once it was merged into another. `is_party`: who added the page, and
+ *   every moderator who checked it, also under an earlier member id: nobody judges a report about their own words or check.
  *
  * `wine_pages.canonical_wine_id` is the plan's pointer. It is set when exactly one canonical row holds the id of the chosen
  *   entry, and else null. Two pages may hold the same one, and no answer shows it. `merge_canonical_wines` learns to move it, as
  *   0100 asks, and a page never goes with a canonical row.
  * LOCKS, after the account: `add_wine` takes one on the two names, a link or an unlink one on the owner and release. Then each
  *   command locks its pages in order of id, and only then, in a new statement, it asks `wine_now` again. If that gives another
- *   page, `decide_merge` and `check_wine` are WINES_MERGE_GONE, and any other command locks that page too and asks once more.
+ *   page, `decide_merge`, `suggest_merge` and `check_wine` are WINES_MERGE_GONE, and any other command locks that page too and asks once more.
+ *   A page is locked with Safety's `lock_item('wine_page', id)`, which hiding takes too. So a page can't be hidden
+ *   between that question and the answer, and a merge and a hide are taken in turn. "Asks once more" is not a loop: a command
+ *   that is sent on a second time is WINES_NOT_FOUND, and the person tries again.
  *   `decide_merge` takes no lock on the suggestion before its pages. Once it holds them it also reads the suggestion again, and
  *   one that no longer waits is WINES_MERGE_GONE.
  * INDEXES: one on the normalized producer, which lane L11 also reads. The catalogs' own hold no region and keep accents, so
