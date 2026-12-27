@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import Link from "next/link";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
@@ -12,42 +12,82 @@ import { focusIsFree } from "../free-focus";
 import { SafetyList } from "../safety-list";
 import { because, capital, when } from "../safety-words";
 import styles from "../safety.module.css";
-import { Moved, usePressGuard } from "../settled-press";
+import { Moved, usePressGuard, useSettledPress } from "../settled-press";
 import { Failed, NotRead } from "../signed-in-only";
 import { useSafetyPages } from "../use-safety-pages";
-import { caseTitle, deskUrl, howLong, rulingWords, runningWords, STATE, type DeskState } from "./desk-words";
+import { DecideForm } from "./decide-form";
+import { ACTION_LABELS, caseTitle, deskUrl, howLong, rulingWords, runningWords, STATE, type DeskState } from "./desk-words";
+import { useClosed, useDecision } from "./use-decision";
 
 type Case = SafetyRead<"case">;
 /** As many versions as the port sends. */
 const MOST_COPIES = 20;
 
 /** One case: what was reported, why, and what was decided so far. It never says who reported it. */
-export function CaseView({ item, from, accountId, check }: { item: ReportedItem; /** The list it was opened from. */ from: DeskState; accountId: string; check: number }) {
-  const list = useSafetyPages({ view: "case", item }, accountId, check);
+export function CaseView({ item, from, accountId, check, held, heard, least, onOutcome, onShown, onRead }: {
+  item: ReportedItem; /** The list it was opened from. */ from: DeskState; accountId: string; check: number; /** Nobody sees the page, while the account is checked. */ held: boolean;
+  /** Grows with each late answer to a decision. Also one about another case can change this one: it may have suspended the same person. */ heard: number;
+  /** How many decisions it has at least, after those that this person had saved here. */ least: number;
+  onOutcome: Parameters<typeof useDecision>[0]["onOutcome"]; /** This person can see the case now. */ onShown: () => void; onRead: Parameters<typeof useClosed>[1];
+}) {
+  const list = useSafetyPages({ view: "case", item }, accountId, `${check} ${heard}`);
+  useClosed(list, onRead);
   const found = list.value;
   const top = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const loaded = found !== null;
-  // The person may have gone to the link while the case was loading.
-  useEffect(() => { if (loaded && focusIsFree(null, top.current)) heading.current?.focus(); }, [loaded]);
+  /** What was saved here last, and how many decisions the case has with that one. The words go when another one is sent. */
+  const [saved, setSaved] = useState({ count: 0, words: "", made: 0 });
+  const [toTop, setToTop] = useState(0);
+  const waits = useRef(false);
+  const { moved, settledPress } = usePressGuard();
+  // Each of these brings something else under the finger, also the page that comes back after a check of the account.
+  useLayoutEffect(() => { moved(); }, [moved, found, list.problem, toTop, check]);
+  // The way back stands above the case, so a case that comes in doesn't move it.
+  const link = useRef<HTMLAnchorElement>(null);
+  const settledLink = useSettledPress(`${check} ${toTop} ${list.problem?.code}`);
+  const settled = (event: MouseEvent) => (link.current?.contains(event.target as Node) ? settledLink : settledPress)(event);
+
+  // Until the case with the decision in it is here, nothing is said about its state and no other decision is asked for.
+  const old = found !== null && found.seen.decisions < saved.made;
+  const deciding = useDecision({
+    found: old ? null : found, list, accountId, held, onOutcome,
+    onSend: () => setSaved((last) => ({ ...last, words: "" })),
+    onSaved: (action, made) => {
+      setSaved(({ count }) => ({ count: count + 1, words: `Saved: ${ACTION_LABELS[action].toLowerCase()}.`, made }));
+      readAgain();
+    },
+  });
+
+  /** Brings the top of the page with it. A page that is hidden, while the account is checked, takes no focus: then it has to wait. */
+  const toHeading = useCallback(() => {
+    const place = heading.current ?? top.current;
+    waits.current = Boolean(place?.closest("[hidden]"));
+    place?.focus();
+  }, []);
   function readAgain() {
-    // The button that was pressed goes.
-    (heading.current ?? top.current)?.focus();
+    setToTop((count) => count + 1);
+    toHeading();
     void list.read("all");
   }
-  const { moved, settledPress } = usePressGuard();
-  // Opening a case, and each case that is not the one before, brings something else under the finger.
-  const drawn = JSON.stringify(found);
-  useLayoutEffect(() => { moved(); }, [moved, drawn, list.problem, check]);
+
+  const shown = useRef(onShown);
+  useEffect(() => { shown.current = onShown; });
+  // A tab in the background is held as soon as the person is back.
+  useEffect(() => { if (loaded && !held && document.visibilityState === "visible") shown.current(); }, [loaded, held]);
+  // The person may have gone to the link while the case was loading.
+  useEffect(() => { if (loaded && focusIsFree(null, top.current)) toHeading(); }, [loaded, toHeading]);
+  useEffect(() => { if (waits.current) toHeading(); }, [check, toHeading]);
 
   // The first in both, so that the link stays the same one when the case comes.
-  const back = <Link href={deskUrl(from)} className="inline-flex min-h-11 items-center text-control font-semibold underline focus-ring">All cases</Link>;
+  const back = <Link ref={link} href={deskUrl(from)} className="inline-flex min-h-11 items-center text-control font-semibold underline focus-ring">All cases</Link>;
   if (found === null) {
     return (
       <Moved value={moved}>
-        <div className="grid gap-md" onClickCapture={settledPress}>
+        <div className="grid gap-md" onClickCapture={settled}>
           <div ref={top} tabIndex={-1} className="focus-ring">
             {back}
+            <p role="status" className="mt-sm text-control font-semibold empty:hidden">{deciding.doubted ?? saved.words}</p>
             <div className="mt-md grid justify-items-start">
               {list.problem === null ? <p role="status" className="text-control text-ink-soft">Loading…</p> : <NotRead problem={list.problem} onRetry={readAgain} />}
             </div>
@@ -56,29 +96,39 @@ export function CaseView({ item, from, accountId, check }: { item: ReportedItem;
       </Moved>
     );
   }
+  const reports = list.rows ?? [];
   // Said at the top, because it is about all of the case and not only its reports.
-  const old = list.problem?.task === "all" ? list.problem : null;
+  const unread = list.problem?.task === "all" ? list.problem : null;
+  const stale = ["This case may be out of date.", unread?.words].filter(Boolean).join(" ");
   return (
     <Moved value={moved}>
-      <div className="grid gap-md" onClickCapture={settledPress}>
+      <div className="grid gap-md" onClickCapture={settled}>
         <div ref={top} tabIndex={-1} className="focus-ring">
           {back}
           <h2 ref={heading} tabIndex={-1} className="mt-xs font-serif text-heading-sm wrap-anywhere focus-ring">{caseTitle(found)}</h2>
-          <p className="text-control text-ink-soft">{found.about ? `@${found.about.handle}. ` : ""}{STATE[found.itemState]}</p>
-          {old ? <div className="mt-sm"><Failed words={`This case may be out of date. ${old.words}`} onRetry={readAgain} /></div> : null}
+          <p className="text-control text-ink-soft">{found.about ? `@${found.about.handle}. ` : ""}{old ? "" : STATE[found.itemState]}</p>
+          <p role="status" className="mt-xs text-control font-semibold empty:hidden">{saved.words}{!old && saved.words && found.seen.decisions > saved.made ? " Something else was decided after it." : ""}</p>
+          <p role="status" className="mt-xs text-control text-ink-soft empty:hidden">{list.task === "all" ? "Reading the case again…" : ""}</p>
+          {list.stale ? <div className="mt-sm"><Failed words={stale} onRetry={readAgain} /></div> : null}
         </div>
-        {found.suspensions.length > 0 ? <Suspended running={found.suspensions} /> : null}
+        {!old && found.suspensions.length > 0 ? <Suspended running={found.suspensions} /> : null}
         <Copies copies={found.copies} />
-        <SafetyList title="Reports" empty="There are none." older="Show later reports" list={old ? { ...list, problem: null } : list}>
+        <SafetyList title="Reports" empty="There are none." older="Show later reports" list={unread ? { ...list, problem: null } : list}>
           {(row) => (
             <>
               <p className="font-medium">{REASONS[row.reason]}</p>
               {row.note === null ? null : <p className={`${styles.written} mt-xs`}>“{row.note}”</p>}
-              <p className="text-ink-soft">Reported {when(row.at)}. {row.open ? "Open" : "Closed"}</p>
+              <p className="text-ink-soft">Reported {when(row.at)}.{old ? "" : row.open ? " Open" : " Closed"}</p>
             </>
           )}
         </SafetyList>
         <Decisions decisions={found.decisions} />
+        {old ? null : (
+          <DecideForm
+            key={saved.count} found={found} deciding={deciding} shown={{ all: reports.length, open: reports.filter((row) => row.open).length }}
+            changed={list.changed || found.seen.decisions < least} check={check} onAgain={readAgain}
+          />
+        )}
       </div>
     </Moved>
   );
@@ -99,8 +149,9 @@ function Copies({ copies }: Pick<Case, "copies">) {
     <section aria-labelledby="case-copies" className={CARD}>
       <h2 id="case-copies" className="font-serif text-subheading">What was reported</h2>
       <ul>
+        {/* No two versions are the same. The time of one is that of its last report, so it changes. */}
         {copies.toReversed().map(({ at, text, photoIds }) => (
-          <li key={at} className="mt-sm border-t border-rule pt-sm text-control">
+          <li key={JSON.stringify([text, photoIds])} className="mt-sm border-t border-rule pt-sm text-control">
             <p className="text-ink-soft">As it was when it was reported {when(at)}</p>
             <blockquote className={`${styles.written} mt-xs`}>{text}</blockquote>
             {photoIds.length === 0 ? null : <Photos ids={photoIds} />}
