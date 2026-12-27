@@ -172,9 +172,9 @@ export function formatFoundWines(data: FindWinesOutput, timeZone: string): strin
 }
 
 /** Finds wines for a dish, style or grape. It only reads: nothing is prepared or changed. */
-export function handleFindWinesStep(input: ModelInput, { query }: FindWinesIntent): ModelStep {
+export function handleFindWinesStep(input: ModelInput, { query, contents }: FindWinesIntent): ModelStep {
   // No lookup can answer this one, so it is refused even where the tool isn't offered. The tool refuses it too.
-  if (asksAboutHealthOrDiet(query)) return say(NO_HEALTH_ANSWER);
+  if (contents || asksAboutHealthOrDiet(query)) return say(NO_HEALTH_ANSWER);
   if (query.length > FIND_WINES_MAX_QUERY) return say("That is too long to look up in one go. Ask with just the dish, style or grape.");
   // Stock can be read but wine facts can't: nothing is missing from this person's access.
   if (!isOffered(input, FIND_WINES_TOOL) && isOffered(input, "stock_on_hand")) return say("Finding a wine for a dish, style or grape isn’t set up here. Ask what is in stock instead.");

@@ -14,7 +14,7 @@ import { handleReceivingStep } from "./receiving";
 import { CATALOG_TOOL_NAME, missingReceiveCapabilities } from "./receiving/receiving-handler";
 import { readCurrentTurnStock } from "./stock-reader";
 import { handleVarianceStep } from "./variance";
-import { alsoAWineQuestion, handleFindWinesStep } from "./wine-finder";
+import { alsoAWineQuestion, asksWhatIsInIt, handleFindWinesStep, NO_HEALTH_ANSWER, notAnAnswer } from "./wine-finder";
 
 export const GUIDED_DEMO_MODEL_ID = "guided-demo" as const;
 
@@ -69,10 +69,15 @@ const hasStockTool = (input: ModelInput) => input.tools.some((tool) => tool.name
 
 function handleStockStep(input: ModelInput, intent: StockIntent): ModelStep {
   const stock = readCurrentTurnStock(input.messages);
+  // "Nothing matches milk in Hill Red" would read as "there is no milk in it".
+  if (stock.status !== "none" && asksWhatIsInIt(intent.rawQuery) && isNotInStock(stock, intent, input.context.screen.entity)) return { kind: "say", text: NO_HEALTH_ANSWER };
   // Stock knows names and places. "Which reds are low" has neither, so the finder says what it can't check.
   const wines = stock.status !== "none" && !ASKS_HOW_MANY.test(intent.rawQuery) && isOffered(input, FIND_WINES_TOOL) && isNotInStock(stock, intent, input.context.screen.entity) ? alsoAWineQuestion(intent.rawQuery) : null;
   if (wines) return handleFindWinesStep(input, wines);
-  if (stock.status !== "none") return { kind: "say", text: formatStockAnswer(stock, intent, input.context.screen.entity) };
+  if (stock.status !== "none") {
+    const answer = formatStockAnswer(stock, intent, input.context.screen.entity);
+    return { kind: "say", text: isNotInStock(stock, intent, input.context.screen.entity) ? answer + notAnAnswer(intent.rawQuery) : answer };
+  }
   if (!hasStockTool(input)) {
     return { kind: "say", text: "Looking up wines is not assigned to you here, so stock can’t be shown. Ask the restaurant’s owner if you need it." };
   }
