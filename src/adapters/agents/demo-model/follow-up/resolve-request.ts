@@ -180,7 +180,7 @@ const HOLDS_AMOUNT = /^\s*(?:(?:about|maybe|around|roughly|it\s+was|i\s+think|th
 const mayBeAName = (fresh: GuidedRequest): fresh is FindWinesIntent => fresh.kind === "find_wines" && !asksAboutHealthOrDiet(fresh.query) && !/\b(?:with|for)\b|\?\s*$/i.test(fresh.query);
 
 /** Words that ask for nothing outright: "Vegan Red". On their own they are looked for as a wine or get help. */
-const asksNothing = (raw: string, fresh: GuidedRequest) => fresh.kind === "help" || fresh.kind === "redirect" || (fresh.kind === "find_wines" && parseWineQuestion(raw) === null);
+const asksNothing = (raw: string, fresh: GuidedRequest) => fresh.kind === "help" || (fresh.kind === "find_wines" && parseWineQuestion(raw) === null);
 
 /**
  * Whether the records decide what new words mean. A correction ("No, Open Road Syrah") may be any wine's name, whatever
