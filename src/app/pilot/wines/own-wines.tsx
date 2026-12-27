@@ -6,12 +6,15 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { wineWords, type WinesRead } from "@/domains/pilot/wines/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { confirmAccount, recheckAccount, sessionCount } from "@/lib/pilot/page-account";
+import { focusIsFree } from "../people/use-focus-trail";
 import { mayPass } from "../setup/held-screen";
 import { CARD, type Refused } from "../setup/setup-api";
 import { useRetryOnReconnect } from "../shell/connection-notice";
 import { NOT_READY, readMine, sendLink, type LinkCommand } from "./wines-api";
 
 type OwnWine = WinesRead<"mine">["wines"][number];
+/** `check` is the check of who is here that this is asked for, and `version` grows after each command. */
+type Asked = { check: number; version: number };
 type Said = { tone: "ok" | "risk"; text: string };
 /** One package has a row for each venue. */
 const keyOf = ({ owner, packageId }: OwnWine) => `${owner.tenantId} ${owner.venueId} ${packageId}`;
@@ -19,9 +22,12 @@ const keyOf = ({ owner, packageId }: OwnWine) => `${owner.tenantId} ${owner.venu
 const QUIET = "inline-flex min-h-11 min-w-11 items-center text-control font-medium underline underline-offset-2 focus-ring disabled:text-ink-disabled";
 const DONE = { link: "Linked. Only people who can already see that wine see the link.", unlink: "The link is gone. The wine itself hasn't changed." };
 
-/** The reader's own wines that are linked to the page `id`, or with null those that they may link. It reads again when `stamp` changes. */
-function useMine(id: string | null, stamp: string) {
-  const [list, setList] = useState<{ wines: OwnWine[]; next: string | null } | null>(null);
+/** The reader's own wines that are linked to the page `id`, or with null those that they may link. It reads again when `check` or `version` changes. */
+function useMine(id: string | null, { check, version }: Asked) {
+  const stamp = `${check} ${version}`;
+  const [read, setRead] = useState<{ check: number; stamp: string; wines: OwnWine[]; next: string | null } | null>(null);
+  // What was read before the latest check of who is here is not shown: a restaurant may have ended their access since.
+  const list = read?.check === check ? read : null;
   const [refused, setRefused] = useState<Refused | null>(null);
   /** Where the next read starts. Another stamp starts from the top. */
   const [place, setPlace] = useState<{ stamp: string; cursor: string | null; again: number }>({ stamp, cursor: null, again: 0 });
@@ -38,33 +44,37 @@ function useMine(id: string | null, stamp: string) {
         askedWho.current = false;
         const { wines, next } = sent.data.body;
         // A link made meanwhile can move a row, so one that is here already is not added twice.
-        setList((before) => {
+        setRead((before) => {
           const kept = cursor === null || !before ? [] : before.wines, had = new Set(kept.map(keyOf));
-          return { wines: [...kept, ...wines.filter((wine) => !had.has(keyOf(wine)))], next };
+          return { check, stamp, wines: [...kept, ...wines.filter((wine) => !had.has(keyOf(wine)))], next };
         });
       } else if (!mayPass(sent)) {
-        setList(null);
+        setRead(null);
         // The page around finds out who is here now, and changes by itself. Once: when it is the same person, this says why.
         if (sent.status === 401 && !askedWho.current) { askedWho.current = true; recheckAccount(); }
       }
     });
     return () => controller.abort();
-  }, [id, cursor, again, stamp]);
-  const retry = () => setPlace((before) => ({ stamp, cursor, again: before.again + 1 }));
+  }, [id, cursor, again, check, stamp]);
+  // Without a list there is nothing to go on from: the server refuses to start after a wine that the reader can't see any more.
+  const retry = () => setPlace((before) => ({ stamp, cursor: list ? cursor : null, again: before.again + 1 }));
   useRetryOnReconnect(refused !== null && mayPass(refused), retry);
-  return { list, refused, retry, more: () => setPlace((before) => ({ ...before, stamp, cursor: list?.next ?? null })) };
+  /** Whether the list is what is stored now, as far as this page knows. */
+  const current = list?.stamp === stamp;
+  return { list, current, refused, retry, more: () => setPlace((before) => ({ ...before, stamp, cursor: list?.next ?? null })) };
 }
 
 /** The reader's own bottles of this wine, and a way to say that another of theirs is this wine: the next move until one is linked. The server decides what they may see and link. */
 export function OwnWines({ wineId, accountId, check }: { wineId: string; accountId: string; check: number }) {
   const [version, setVersion] = useState(0), [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState<string | null>(null), [said, setSaid] = useState<Said | null>(null);
-  const sending = useRef(false), here = useRef(true), line = useRef<HTMLParagraphElement>(null);
-  const stamp = `${check} ${version}`, linked = useMine(wineId, stamp), title = useId();
+  const sending = useRef(false), here = useRef(true), line = useRef<HTMLParagraphElement>(null), leaving = useRef(false);
+  const asked = { check, version }, linked = useMine(wineId, asked), title = useId();
   // The button waits for the list, and is drawn anew when its tone changes: fading from white to red, its words can't be read.
   const next = linked.list?.wines.length === 0 ? "primary" : "secondary";
-  // The row that was pressed goes away with an answer, and the focus with it.
-  useEffect(() => { if (said) line.current?.focus({ preventScroll: true }); }, [said]);
+  // The row that was pressed goes away or is switched off, and the focus with it. Someone who has gone on elsewhere keeps theirs.
+  // Nobody chooses a part with `tabindex` -1: a tap on a phone leaves the focus where the page put it.
+  useEffect(() => { if (said && (focusIsFree() || document.activeElement!.matches(':disabled, [tabindex="-1"]'))) line.current?.focus(); }, [said]);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
 
   async function send(kind: LinkCommand["kind"], wine: OwnWine) {
@@ -86,25 +96,32 @@ export function OwnWines({ wineId, accountId, check }: { wineId: string; account
   return (
     <section className={CARD} aria-labelledby={title}>
       <h2 id={title} className="font-serif text-subheading">Your wines on this page</h2>
-      <p ref={line} tabIndex={-1} role={said?.tone === "risk" ? "alert" : "status"} className={said ? `mt-sm rounded-md px-sm py-xs text-control outline-none ${said.tone === "ok" ? "bg-ready-wash text-ready-ink" : "bg-risk-wash text-risk-ink"}` : "sr-only"}>{said?.text}</p>
+      {said ? <p ref={line} tabIndex={-1} role={said.tone === "ok" ? "status" : "alert"} className={`mt-sm rounded-md px-sm py-xs text-control outline-none ${said.tone === "ok" ? "bg-ready-wash text-ready-ink" : "bg-risk-wash text-risk-ink"}`}>{said.text}</p> : null}
       <Wines mine={linked} empty="None of your wines is linked to this page." busy={busy} act="Remove link" quiet onAct={(wine) => void send("unlink", wine)} />
       {linked.refused?.code === NOT_READY ? null : choosing ? (
         <div className="mt-lg border-t border-rule pt-md">
-          <h3 className="text-control font-semibold">Which of your wines is this?</h3>
-          <Choices stamp={stamp} busy={busy} onAct={(wine) => void send("link", wine)} />
-          <button type="button" className={`mt-md ${QUIET}`} onClick={() => setChoosing(false)}>Not now</button>
+          <h3 ref={takeFocus} tabIndex={-1} className="text-control font-semibold outline-none">Which of your wines is this?</h3>
+          <Choices asked={asked} busy={busy} onAct={(wine) => void send("link", wine)} />
+          <button type="button" className={`mt-md ${QUIET}`} onClick={() => { leaving.current = true; setChoosing(false); }}>Not now</button>
         </div>
-      ) : linked.list || linked.refused ? <PressButton key={next} tone={next} className="mt-md" onClick={() => { setSaid(null); setChoosing(true); }}>{linked.list?.wines.length ? "Link another wine" : "Link one of your wines"}</PressButton> : null}
+      ) : linked.list || linked.refused ? (
+        <div ref={(part) => { if (part && leaving.current) { leaving.current = false; part.querySelector("button")?.focus(); } }}>
+          <PressButton key={next} tone={next} className="mt-md" onClick={() => { setSaid(null); setChoosing(true); }}>{linked.list?.wines.length ? "Link another wine" : "Link one of your wines"}</PressButton>
+        </div>
+      ) : null}
     </section>
   );
 }
 
+/** The button that opened the choice is gone, so its heading takes over. */
+const takeFocus = (heading: HTMLElement | null) => heading?.focus();
+
 /** Nothing here is chosen by its name: two wines can share one, so the person says which it is. */
-function Choices({ stamp, busy, onAct }: { stamp: string; busy: string | null; onAct: (wine: OwnWine) => void }) {
-  return <Wines mine={useMine(null, stamp)} empty="You have no other wine that can be linked." busy={busy} act="This one" onAct={onAct} />;
+function Choices({ asked, busy, onAct }: { asked: Asked; busy: string | null; onAct: (wine: OwnWine) => void }) {
+  return <Wines mine={useMine(null, asked)} empty="You have no other wine that can be linked." busy={busy} act="This one" onAct={onAct} />;
 }
 
-function Wines({ mine: { list, refused, retry, more }, empty, busy, act, quiet = false, onAct }: {
+function Wines({ mine: { list, current, refused, retry, more }, empty, busy, act, quiet = false, onAct }: {
   mine: ReturnType<typeof useMine>; empty: string; busy: string | null; act: string; quiet?: boolean; onAct: (wine: OwnWine) => void;
 }) {
   return (
@@ -113,7 +130,7 @@ function Wines({ mine: { list, refused, retry, more }, empty, busy, act, quiet =
         <ul className="w-full divide-y divide-rule">
           {list.wines.map((wine) => {
             const words = wineWords(wine), key = keyOf(wine), place = wine.venueName ?? "Your own cellar";
-            const press = { "aria-label": `${act}: ${words}, ${place}, ${wine.volumeMl} ml`, disabled: busy !== null, onClick: () => onAct(wine) };
+            const press = { "aria-label": `${act}: ${words}, ${place}, ${wine.volumeMl} ml`, disabled: busy !== null || !current, onClick: () => onAct(wine) };
             return (
               <li key={key} className="flex flex-wrap items-center justify-between gap-sm py-sm">
                 <div className="min-w-0 flex-1 basis-48">

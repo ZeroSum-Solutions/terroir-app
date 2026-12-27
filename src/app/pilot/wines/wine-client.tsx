@@ -1,24 +1,29 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { WinesRead } from "@/domains/pilot/wines/port";
 import { askForAge } from "@/lib/pilot/age-visit";
+import { guarded } from "@/lib/pilot/guarded-link";
 import { confirmAccount, sessionCount } from "@/lib/pilot/page-account";
 import { ReportButton } from "../safety/report-button";
 import styles from "../service/pilot-flow.module.css";
 import { confirmedAt, failedAt, heldBy, HeldScreen, mayPass, type Confirmed } from "../setup/held-screen";
 import { CARD, PRIMARY_LINK, useSessionRevision, type Refused } from "../setup/setup-api";
+import { useSheetsAside } from "../setup/use-sheets-aside";
 import { useRetryOnReconnect } from "../shell/connection-notice";
 import { WinePanels } from "../shell/wine-panels";
 import { OwnWines } from "./own-wines";
 import { Facts, Source, Vintages } from "./wine-facts";
 import { NOT_READY, readWine, signInTo, wineAddress } from "./wines-api";
 
-/** The page and who it was read for. `session` is the session change it was read in: after another one, it is not known who is here. */
-type Shown = { page: WinesRead<"wine">; accountId: string | null; confirmed: Confirmed; session: number };
+const ME = "/pilot/people/me";
+
+/** The page and who it was read for. `check` is the latest check that named them, also after one that failed. `session` is the session change it was read in: after another one, it is not known who is here. */
+type Shown = { page: WinesRead<"wine">; accountId: string | null; confirmed: Confirmed; check: number; session: number };
 
 /**
  * One wine's page, for a visitor too. Its facts are the same for everyone and stay on screen while the page asks again who is
@@ -43,7 +48,7 @@ export function WineClient({ id, edition }: { id: string | null; edition: string
         const { accountId, body } = sent.data;
         // Someone else than before starts the page over, and it asks again.
         if (accountId !== null && !confirmAccount(accountId)) return;
-        setShown({ page: body, accountId, confirmed: confirmedAt(checks), session: changes });
+        setShown({ page: body, accountId, confirmed: confirmedAt(checks), check: checks, session: changes });
         setRefused(null);
         // An old id answers the page or the vintage that it became part of.
         if (body.wineId !== id || (body.editionId !== null && body.editionId !== edition)) router.replace(wineAddress(body), { scroll: false });
@@ -57,6 +62,10 @@ export function WineClient({ id, edition }: { id: string | null; edition: string
     return () => controller.abort();
   }, [id, edition, checks, changes, again, router]);
 
+  // After a session change nothing that was confirmed before counts, and only the newest failure says why it takes long.
+  const held = shown === null ? null : shown.session === changes ? heldBy(shown.confirmed, checks) : { message: refused?.message ?? null };
+  const content = useSheetsAside(held);
+
   if (id === null || refused?.code === "WINES_NOT_FOUND") return (
     <>
       <Head name="Wine" />
@@ -69,21 +78,22 @@ export function WineClient({ id, edition }: { id: string | null; edition: string
   const failed = refused ? (
     <div className="grid justify-items-start gap-sm">
       <p role="alert" className="text-control text-risk-ink">{refused.message}</p>
-      {refused.code === NOT_READY ? null : <PressButton onClick={readAgain}>Try again</PressButton>}
+      {refused.code === NOT_READY ? null
+        : refused.code === "PEOPLE_AGE_NEEDED" ? <Link href={ME} onClick={guarded(ME)} className={PRIMARY_LINK}>Answer on Your profile</Link>
+          : <PressButton onClick={readAgain}>Try again</PressButton>}
     </div>
   ) : null;
   if (!shown) return <><Head name="Wine" />{failed ?? <p role="status" className="text-control text-ink-soft">Loading…</p>}</>;
 
   const { page, accountId } = shown;
   const chosen = page.vintages.find(({ editionId }) => editionId === edition) ?? null;
-  const held = shown.session === changes ? heldBy(shown.confirmed, checks) : { message: null };
   return (
     <>
       <Head name={page.name} producer={page.producer}>
         <div className="mt-sm"><Source origin={page.origin} /></div>
       </Head>
-      <div className="grid gap-lg text-control">
-        {held?.message ? null : failed}
+      <div ref={content} tabIndex={-1} className="grid gap-lg text-control outline-none">
+        {held ? null : failed}
         {edition !== null && chosen === null && page.editionId === null ? <p role="status" className="text-ink-soft">This page doesn&apos;t list the vintage in that link, so it shows the wine as a whole.</p> : null}
         <Vintages wineId={page.wineId} vintages={page.vintages} chosen={chosen} pageOrigin={page.origin} />
         <Facts facts={page.facts} pageOrigin={page.origin} />
@@ -98,9 +108,9 @@ export function WineClient({ id, edition }: { id: string | null; edition: string
                     <a href={signInTo(wineAddress({ wineId: page.wineId, editionId: chosen?.editionId ?? null }))} className={PRIMARY_LINK}>Sign in</a>
                   </div>
                 )
-                : <OwnWines key={`${page.wineId} ${accountId}`} wineId={page.wineId} accountId={accountId} check={checks} />}
+                : <OwnWines key={`${page.wineId} ${accountId}`} wineId={page.wineId} accountId={accountId} check={shown.check} />}
               <WinePanels wineId={page.wineId} editionId={chosen?.editionId ?? null} accountId={accountId} />
-              <ReportButton item={{ kind: "wine_page", id: page.wineId }} accountId={accountId} />
+              <div className="flex flex-wrap gap-sm empty:hidden"><ReportButton item={{ kind: "wine_page", id: page.wineId }} accountId={accountId} /></div>
             </div>
           )}
         </HeldScreen>

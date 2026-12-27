@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { assertNoSeriousA11yViolations } from "./a11y";
 import { newcomer, signIn, signUp } from "./newcomer";
 import { expectSoundPage } from "./sound-page";
 import { expect } from "./two-people";
@@ -76,8 +77,15 @@ test("a restaurant and a collector link their own wine to one page, and nobody s
   const id = await addWine(collector, producer, name), address = `/pilot/wines?id=${id}`;
 
   await expectSoundPage(collector, address, name);
-  await collector.setViewportSize({ width: 390, height: 844 });
+  // The choice is the widest part, so it is opened on the smallest phone too.
+  await collector.setViewportSize({ width: 320, height: 568 });
   await expect(collector.getByText(NO_LINK)).toBeVisible();
+  await press(collector, "Link one of your wines");
+  await expect(collector.getByRole("button", { name: `This one: ${atHome}`, exact: true })).toBeEnabled();
+  expect(await collector.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await assertNoSeriousA11yViolations(collector, "the choice of a wine at 320 px");
+  await press(collector, "Not now");
+  await collector.setViewportSize({ width: 390, height: 844 });
   await link(collector, atHome);
   await expectSoundPage(collector, address, name);
   await expect(collector.getByRole("button", { name: `Remove link: ${atHome}`, exact: true })).toBeVisible();
@@ -104,7 +112,7 @@ test("a restaurant and a collector link their own wine to one page, and nobody s
     await expect(reader.getByText("Gamay")).toBeVisible();
   }
   await expect(outsider.page.getByText(NO_LINK)).toBeVisible();
-  await expect(visitor.getByRole("link", { name: "Sign in", exact: true }).last()).toBeVisible();
+  await expect(visitor.getByRole("main").getByRole("link", { name: "Sign in", exact: true })).toHaveAttribute("href", `/login?next=${encodeURIComponent(address)}`);
   expect([await mine(outsider.page, id), await mine(visitor, id)]).toEqual([[200, []], [401, null]]);
   for (const [reader, secrets] of [[collector, [venue]], [staff, [ownName, ada.name, ada.handle]], [outsider.page, [venue, ownName, ada.name, ada.handle]], [visitor, [venue, ownName, ada.name, ada.handle]]] as const) {
     // A page could leave out what it should never have been sent.

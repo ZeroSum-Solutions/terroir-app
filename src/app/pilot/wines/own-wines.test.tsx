@@ -86,6 +86,53 @@ describe("the reader's own bottles of a wine", () => {
     await click(button(page, row("This one", 1)));
     expect(page.querySelector('[role="alert"]')!.textContent).toBe(WINES_REFUSALS.WINES_OWN_NOT_FOUND.message);
     expect(visible(page)).toContain("Which of your wines is this?");
+    expect(document.activeElement).toBe(page.querySelector('[role="alert"]'));
+  });
+
+  it("offers a press again only once it knows what is stored", async () => {
+    server.wines = [own(1, { wine: LINKED })];
+    const page = await open(), name = row("Remove link", 1);
+    server.onSend = async () => new Response("Bad gateway", { status: 502 });
+    server.onRead = async () => Response.json({}, { status: 503 });
+    await click(button(page, name));
+    expect(visible(page)).toContain("We don't know if this was saved. Check the list before you try again.");
+    expect(button(page, name).disabled).toBe(true);
+    server.onRead = async (reply) => reply();
+    await click(button(page, "Try again"));
+    expect(button(page, name).disabled).toBe(false);
+  });
+
+  it("leaves the focus with someone who has gone on elsewhere", async () => {
+    server.wines = [own(1, { wine: LINKED })];
+    const page = await open(), gate = later();
+    server.onSend = async (reply) => { await gate.wait; return reply(); };
+    await click(button(page, row("Remove link", 1)));
+    const other = button(page, "Link another wine");
+    other.focus();
+    server.wines = [own(2, { wine: LINKED }), ...server.wines];
+    await gate.release();
+    expect(visible(page)).toContain("The link is gone.");
+    expect(document.activeElement).toBe(other);
+  });
+
+  it("moves the focus to the choice, and back when it is left", async () => {
+    const page = await open();
+    await click(button(page, "Link one of your wines"));
+    expect(document.activeElement!.textContent).toBe("Which of your wines is this?");
+    await click(button(page, "Not now"));
+    expect(document.activeElement).toBe(button(page, "Link one of your wines"));
+  });
+
+  it("starts a long list over when the server refuses to go on from its last wine", async () => {
+    server.wines = [own(1), own(2), own(3)];
+    server.limit = 2;
+    const page = await open();
+    await click(button(page, "Link one of your wines"));
+    server.onRead = async (reply, query) => query.view === "mine" && query.cursor ? refusal("WINES_REQUEST_INVALID") : reply();
+    await click(button(page, "Show more"));
+    expect(rows(page)).toEqual([]);
+    await click(button(page, "Try again"));
+    expect(rows(page)).toHaveLength(2);
   });
 
   it("asks who is here when someone else is signed in now", async () => {
@@ -93,7 +140,8 @@ describe("the reader's own bottles of a wine", () => {
     const page = await open(), asked = vi.fn();
     window.addEventListener("terroir:session-changed", asked);
     server.account = BEN;
-    // The list is read again after the press, and that answer is Ben's.
+    // No other answer may tell it.
+    server.onRead = async () => Response.json({}, { status: 503 });
     await click(button(page, row("Remove link", 1)));
     window.removeEventListener("terroir:session-changed", asked);
     expect(asked).toHaveBeenCalled();

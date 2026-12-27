@@ -105,6 +105,58 @@ describe("whose page it is", () => {
     expect(visible(page)).toContain("Private Bottle");
   });
 
+  it("doesn't show it again before it has been read again, because it may be over", async () => {
+    withBottle();
+    const page = await open();
+    server.onRead = async (reply, { view }) => view === "mine" ? Response.json({}, { status: 503 }) : reply();
+    await backToTab();
+    expect(visible(page)).toContain("Your wines on this page");
+    expect(page.textContent).not.toContain("Private Bottle");
+  });
+
+  it("reads it again when a later try finds out who is here", async () => {
+    withBottle();
+    const page = await open();
+    server.onRead = async () => Response.json({}, { status: 503 });
+    await backToTab();
+    server.onRead = async (reply) => reply();
+    await click(button(page, "Try again"));
+    expect(visible(page)).toContain("Private Bottle");
+    expect(visible(page)).not.toContain("Try again");
+  });
+
+  it("takes an open sheet aside while the way on is a button behind it", async () => {
+    withBottle();
+    const page = await open(), sheet = document.createElement("dialog"), told = vi.fn();
+    Object.assign(sheet, { showModal() { sheet.setAttribute("open", ""); }, close() { sheet.removeAttribute("open"); } });
+    sheet.addEventListener("close", told);
+    page.querySelector("section[aria-labelledby]")!.append(sheet);
+    sheet.showModal();
+    server.onRead = async () => Response.json({}, { status: 503 });
+    await backToTab();
+    expect(sheet.hasAttribute("open")).toBe(false);
+    server.onRead = async (reply) => reply();
+    await click(button(page, "Try again"));
+    expect(sheet.hasAttribute("open")).toBe(true);
+    expect(told).not.toHaveBeenCalled();
+  });
+
+  it("says why when it can't find out who is here after a session change", async () => {
+    withBottle();
+    const page = await open();
+    server.onRead = async () => Response.json({}, { status: 503 });
+    await sessionChanged();
+    expect(visible(page)).toContain("Terroir can't answer right now.");
+    expect(visible(page)).not.toContain("Checking your account…");
+  });
+
+  it("sends a member whose age answer is out of date to their profile", async () => {
+    server.onRead = async () => Response.json({ code: "PEOPLE_AGE_NEEDED", message: "Confirm that you are 21 or older to see this." }, { status: 403 });
+    const page = await open();
+    expect([...page.querySelectorAll("a")].map((one) => one.getAttribute("href"))).toEqual(["/pilot/people/me"]);
+    expect(page.querySelector("button")).toBeNull();
+  });
+
   it("keeps it hidden when that can't be checked", async () => {
     withBottle();
     const page = await open();
