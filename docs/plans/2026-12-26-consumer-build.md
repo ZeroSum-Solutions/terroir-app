@@ -80,9 +80,9 @@ Run repo commands through `bash scripts/local/candidate-env.sh`, as `AGENTS.md` 
 
 **Switches.** Every surface that accepts public content (posts, comments, reviews, chat, producer posts, clubs, events, listings, lessons) starts switched off in `surface_switches`, and its write functions refuse while it is off. A surface is switched on only when its content can be reported, a block works on it, a moderator can hide it, and tests prove direct calls are refused.
 
-**How a wine page is one thing.** `wine_pages` has one stable id. It points at one `canonical_wines` row, or at none for a wine nobody has catalogued yet. Vintages are `wine_page_editions`, including "non-vintage" and "unknown". Posts, reviews, listings, events and lessons store the page id, and an edition id if known. They never store a wine name as identity.
+**How a wine page is one thing.** `wine_pages` has one stable id. It points at one `canonical_wines` row, or at none for a wine nobody has catalogued yet. Vintages are `wine_page_editions`, including "non-vintage". An unknown vintage has no edition: the edition id is null. Posts, reviews, listings, events and lessons store the page id, and an edition id if known. They never store a wine name as identity.
 
-Today a collector's wine gets its own private random identity. So restaurant and collector wines join through `wine_page_links`, from a pilot release to a page, with source, confidence and status. The link checks that the caller owns the wine, through its package or the restaurant's approval. A typed name only suggests a link; a person confirms it. When two pages merge, the old one keeps a pointer. A link never reveals who owns a bottle.
+Today a collector's wine gets its own private random identity. So restaurant and collector wines join through `wine_page_links`, from a pilot release to a page, with status, who confirmed it and when. A link has no source or confidence, because only a person makes one. The link checks that the caller owns the wine, through its package or the restaurant's approval. A typed name only suggests a link; a person confirms it. When two pages merge, the old one keeps a pointer. A link never reveals who owns a bottle.
 
 ## 3. Lanes
 

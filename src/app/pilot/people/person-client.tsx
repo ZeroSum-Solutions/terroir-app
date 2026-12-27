@@ -99,8 +99,8 @@ function Person({ id, reader, checkedRef, sure }: { id: string | null; reader: R
   const [blocked, setBlocked] = useState(false);
   const [again, setAgain] = useState(0);
   const router = useRouter(), askWho = useWhoAgain(), trail = useFocusTrail(), part = useRef<HTMLDivElement>(null);
-  /** The newest answer about this person was "not found". Only an answer that has them ends that, and no failed read does. */
-  const gone = useRef(false);
+  /** What the newest answer lets the reader see. Null after a refusal, and before there is an answer. A failed read changes nothing. */
+  const newest = useRef<PersonPage | "gone" | null>(null);
   const readAgain = () => setAgain((value) => value + 1);
   useRetryOnReconnect(refused !== null && mayPass(refused), readAgain);
 
@@ -117,16 +117,32 @@ function Person({ id, reader, checkedRef, sure }: { id: string | null; reader: R
       const asVisitor = reader.kind === "signed-in" && reader.me.state === "joined"
         && (sent.ok ? !sent.data.isMe && sent.data.relation === null : sent.code === "PEOPLE_NOT_FOUND" && !justChecked && !blocked);
       const doubtful = asVisitor || (!sent.ok && sent.status === 401 && reader.kind === "signed-in");
-      gone.current ||= !sent.ok && sent.code === "PEOPLE_NOT_FOUND";
+      if (!sent.ok && sent.code === "PEOPLE_NOT_FOUND") newest.current = "gone";
       if (askWho(doubtful ? SIGNED_OUT : null)) return;
-      if (sent.ok) { gone.current = false; setShown(sent.data); setRefused(null); setBlocked(false); return; }
-      // An open sheet still tells what the reader did here, for instance that they blocked this person. The page goes once it is closed, also when it can't be read then.
-      const sheet = gone.current ? part.current?.querySelector("dialog[open]") : null;
-      if (sheet) { sheet.addEventListener("close", () => { setShown(null); readAgain(); }, { once: true, signal: controller.signal }); return; }
-      // No answer keeps what is on screen, and with it anything typed there. A refusal ends it.
-      if (gone.current || !mayPass(sent)) setShown(null);
-      // Before the age answer the age page opens, and it comes back here.
-      setRefused(askForAge(sent.code, router) ? null : sent);
+      if (sent.ok) newest.current = sent.data;
+      else if (sent.code !== "PEOPLE_NOT_FOUND" && !mayPass(sent)) {
+        // A refusal ends the page at once. Before the age answer the age page opens, and it comes back here.
+        newest.current = null;
+        setShown(null); setRefused(askForAge(sent.code, router) ? null : sent);
+        return;
+      }
+      // An open sheet has what the reader typed, or tells what they did here, for instance that they blocked this person. When
+      // the newest answer would take the sheet away, the page stays as it is until the sheet is closed.
+      const sheet = part.current?.querySelector<HTMLDialogElement>("dialog[open]");
+      sheet?.addEventListener("close", () => {
+        // One that is still sending opens again by itself.
+        if (sheet.open) return;
+        if (newest.current !== "gone") { setShown(newest.current); return; }
+        // Each answer under this sheet added one of these, and one new read is enough.
+        newest.current = null;
+        setShown(null); readAgain();
+      });
+      const now = newest.current;
+      if (now === "gone" && sheet) return;
+      // The other lanes' parts are others when the detail is. A failed read keeps what is on screen, and with it anything typed there.
+      setShown((before) => now === "gone" ? null : sheet && before && before.detail !== now?.detail ? before : now);
+      setRefused(sent.ok ? null : sent);
+      if (sent.ok) setBlocked(false);
     });
     return () => controller.abort();
   }, [id, reader, checkedRef, sure, blocked, again, router, askWho]);

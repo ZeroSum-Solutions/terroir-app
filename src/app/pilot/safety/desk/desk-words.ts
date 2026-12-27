@@ -1,6 +1,9 @@
-import { ITEM_KINDS, REASONS, SHARED_KINDS, type ItemKind, type ReportedItem, type SafetyRead } from "@/domains/pilot/safety/port";
+import {
+  CLOSING_ACTIONS, ITEM_KINDS, REASONS, SHARED_KINDS, type DecisionAction, type ItemKind, type ReportedItem, type SafetyRead,
+} from "@/domains/pilot/safety/port";
 
 import { capital, when } from "../safety-words";
+import { NEITHER, type Outcome } from "./use-decision";
 
 /** The desk in plain words. */
 type Row = SafetyRead<"desk">["rows"][number];
@@ -12,10 +15,14 @@ export type DeskState = "open" | "decided";
 export const deskUrl = (state: DeskState) => (state === "open" ? DESK : `${DESK}?state=${state}`);
 export const caseUrl = ({ kind, id }: ReportedItem, from: DeskState) => `${DESK}?${new URLSearchParams({ kind, id, ...(from === "open" ? {} : { state: from }) })}`;
 
+export const sameItem = (one: ReportedItem, other: ReportedItem | undefined) => one.kind === other?.kind && one.id === other.id;
+
+const isShared = (kind: ItemKind) => (SHARED_KINDS as readonly ItemKind[]).includes(kind);
+
 /** "Post by Ana Test", and for what belongs to nobody in particular "Club". The name stands between marks that keep its direction to itself. */
 export function caseTitle({ item, about }: Pick<Row, "item" | "about">): string {
   const kind = capital(ITEM_KINDS[item.kind]);
-  if ((SHARED_KINDS as readonly ItemKind[]).includes(item.kind)) return kind;
+  if (isShared(item.kind)) return kind;
   // The person may be back with a new profile. The desk is not told.
   if (about === null) return item.kind === "member_profile" ? "Closed profile" : `${kind} from a closed profile`;
   return `${kind} ${item.kind === "member_profile" ? "of" : "by"} \u2068${about.displayName}\u2069`;
@@ -46,4 +53,63 @@ export function rulingWords({ action, until }: Pick<Ruling, "action" | "until">)
     case "suspend": return `Suspended the person ${howLong(until)}`;
     case "lift": return "Ended the suspension";
   }
+}
+
+/** What a moderator can choose. The case names what is open to it, in this order. */
+export const ACTION_LABELS: Record<DecisionAction, string> = {
+  dismiss: "Take no action", hide: "Hide it", restore: "Bring it back", warn: "Warn the person", suspend: "Suspend the person", lift: "End the suspension",
+};
+const EFFECTS: Record<DecisionAction, string> = {
+  dismiss: "What others see stays as it is.",
+  hide: "Nobody can see it until a moderator brings it back.",
+  restore: "It is no longer hidden.",
+  warn: "It changes nothing that others can see.",
+  suspend: "They can’t post, write or follow until it ends. They can still read, export their data and leave.",
+  lift: "This ends every suspension of this person, from other cases too.",
+};
+type Told = Pick<SafetyRead<"case">, "item" | "about">;
+export function effectOf(action: DecisionAction, { item, about }: Told): string {
+  if (action === "suspend" && about === null) return "They can’t join again until it ends. If they already have, they can’t post, write or follow.";
+  // A person can still open their own profile. Anything else is closed to its writer too.
+  if (action === "hide" && item.kind === "member_profile") return "Nobody else can see it until a moderator brings it back.";
+  if (action === "hide" && !isShared(item.kind)) return "Nobody can see it until a moderator brings it back, not even the person who wrote it.";
+  return EFFECTS[action];
+}
+
+/** Who learns of a decision, and which reports it closes. True of every one of `actions`, so that it is read once. `shown` and `later` count the open reports on the page and the ones after them. */
+export function tellsWords({ item, about }: Told, { actions, shown, later }: { /** What can be chosen now. */ actions: readonly DecisionAction[]; shown: number; later: number }): string[] {
+  const told = isShared(item.kind) ? "Nobody gets a notice about it."
+    : `${about === null ? "This profile is closed. If the person has joined again, they are told" : "The person is told"} what was decided and, if there is one, the rule${actions.includes("dismiss") ? ", unless you take no action" : ""}. They are not told who decided or what you write below.`;
+  const stay = actions.filter((action) => !(CLOSING_ACTIONS as readonly DecisionAction[]).includes(action)).map((action) => `“${ACTION_LABELS[action]}”`);
+  const closes = shown === 0 ? "" : `Every choice closes the open ${shown === 1 ? "report" : "reports"} above${stay.length > 0 ? `, except ${stay.join(" and ")}` : ""}.`;
+  const open = later === 0 ? "" : ` ${later} later ${later === 1 ? "report is" : "reports are"} not shown yet and will stay open.`;
+  return [`${told} Whoever reported it can see whether a moderator acted, and nothing more.`, `${closes}${open}`.trim()].filter(Boolean);
+}
+
+/**
+ * What is still news of the outcomes that one person's decisions had: the ones that were not saved, or may not have been.
+ * `open` is the case on the page: two cases can have the same title. What is `closed` to this person gets no title and no link.
+ */
+export function newsOf<One extends Outcome>(kept: readonly One[], open: ReportedItem | undefined, closed: (item: ReportedItem) => boolean): { one: One; words: string; link: boolean }[] {
+  return kept.flatMap((one) => {
+    if (one.refused === null) return [];
+    const saved = kept.filter(({ on, refused }) => refused === null && sameItem(on.item, one.on.item));
+    // The person has seen what came of this one and decided after it.
+    if (saved.some(({ on }) => on.seen.decisions > one.on.seen.decisions)) return [];
+    // The server takes no two decisions about the same state of a case. So when another one was saved, this one was not.
+    const instead = saved.find(({ on }) => on.seen.decisions === one.on.seen.decisions), earlier = instead !== undefined && instead.order > one.order;
+    // They did the same again, or it had been done.
+    if (instead && (earlier ? instead.decision.action === one.decision.action : JSON.stringify(instead.decision) === JSON.stringify(one.decision))) return [];
+    const named = !closed(one.on.item);
+    return [{ one, words: unsavedWords(one, open, { settled: instead !== undefined, earlier, named }), link: named && !sameItem(one.on.item, open) }];
+  });
+}
+function unsavedWords({ on, decision, refused, doubted }: Outcome, open: ReportedItem | undefined, { settled, earlier, named }: Record<"settled" | "earlier" | "named", boolean>): string {
+  const length = decision.action !== "suspend" ? "" : decision.days === null ? " until a moderator ends it" : ` for ${decision.days} ${decision.days === 1 ? "day" : "days"}`;
+  const what = `${ACTION_LABELS[decision.action].toLowerCase()}${length}`, title = named ? `“${caseTitle(on)}”` : "";
+  const which = open ? ` about another case${title && `, ${title},`}` : title && ` about ${title}`;
+  const about = sameItem(on.item, open) ? "Your earlier decision about this case" : `Your ${earlier ? "earlier " : ""}decision${which}`;
+  if (!settled && refused?.code === "unknown") return `${about} got no answer, so it may have been saved: ${what}.${doubted ? ` ${NEITHER}` : ""}`;
+  // Why is left out: it was about the moment of the answer, and this can stand for long.
+  return `${about} was not saved: ${what}.${!settled && doubted ? " We never got an answer about an earlier one, so that one may have been saved." : ""}`;
 }
