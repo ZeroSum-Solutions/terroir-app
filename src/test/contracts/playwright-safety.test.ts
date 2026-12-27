@@ -77,7 +77,7 @@ describe("Playwright safety contract", () => {
     // Requests a spec makes from Node (page.request) do not pass through the browser's proxy flags.
     // A second session is opened in one place, with no options: options could name another proxy, and so another address.
     const session = "await browser.newContext();";
-    for (const file of [...BROWSER_SPECS, "e2e/sign-in.ts", "e2e/a11y.ts", "e2e/sound-page.ts", "e2e/two-people.ts"]) {
+    for (const file of [...BROWSER_SPECS, "e2e/sign-in.ts", "e2e/a11y.ts", "e2e/sound-page.ts", "e2e/two-people.ts", "e2e/newcomer.ts", "e2e/moderator.ts"]) {
       const written = codeOnly(file, readFileSync(path.join(repoRoot, file), "utf8"));
       const code = file === "e2e/two-people.ts" ? written.replace(session, "") : written;
       expect(written.includes(session), file).toBe(file === "e2e/two-people.ts");
@@ -116,10 +116,10 @@ describe("Playwright safety contract", () => {
   };
 
   /** What a lane's own spec holds that it may not: a way to the database, to another browser, to a password or to a record of what is typed. */
-  const outsideTheLane = (text: string) => {
+  const outsideTheLane = (text: string, ownHelpers: readonly string[] = []) => {
     const { names, code } = namesAndCode(text);
     // Not ./sign-in: ./two-people signs people in with the recordings off, which a spec's own `test` would leave on.
-    const shared = new Set(["@playwright/test", "./two-people", "./sound-page", "./a11y"]);
+    const shared = new Set(["@playwright/test", "./two-people", "./newcomer", "./sound-page", "./a11y", ...ownHelpers]);
     return [
       ...names.filter((name) => !shared.has(name)),
       ...[...code.matchAll(/\bprocess\b|(?<!\.)\bfetch\(|\.browser\(|[{,]\s*(?:browser|playwright|accounts|fixture)\b|\.tracing\b|\.(?:launch|connect)\w*\(|\b(?:channel|trace|video|screenshot)["']?\s*:/gu)].map(([found]) => found),
@@ -131,6 +131,10 @@ describe("Playwright safety contract", () => {
     const specs = ["people", "storage", "inbox", "clubs", "market"].map((lane) => `e2e/pilot-${lane}.test.ts`);
     expect(BROWSER_SPECS).toEqual(expect.arrayContaining(specs));
     for (const file of specs) expect(outsideTheLane(readFileSync(path.join(repoRoot, file), "utf8")), file).toEqual([]);
+    // Making a moderator takes the owner of the database, so that helper is for one lane.
+    const safety = readFileSync(path.join(repoRoot, "e2e/pilot-safety.test.ts"), "utf8");
+    expect(outsideTheLane(safety, ["./moderator"])).toEqual([]);
+    expect(outsideTheLane(safety)).toEqual(["./moderator"]);
   });
   test.each([
     ['import { createClient } from "pg";'], ['import { readFileSync } from "node:fs";'], ['import { help } from "../src/test/fixtures/pilot-fresh";'], ['const net = require("node:net");'], ["await import(`./${helper}`);"], ["await import(helper);"], ['require("node:" + name);'],

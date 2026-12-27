@@ -16,6 +16,8 @@ export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
     const { observePilotFailures } = await import("./src/lib/observability/failure-observer");
     observePilotFailures();
+    const { keepCleaningUpPhotos } = await import("./src/adapters/pilot/media/photo-clean-up");
+    keepCleaningUpPhotos();
     await import("./sentry.server.config");
   }
 

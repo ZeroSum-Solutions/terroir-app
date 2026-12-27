@@ -1,10 +1,10 @@
-import { notReady } from "@/lib/pilot/not-ready";
+import { answerMediaCommand, answerMediaRead } from "./media-http";
 
-/** Media: photo upload, and photos after an access check. Not connected yet. */
-export async function GET(): Promise<Response> {
-  return notReady();
+/** Media: photo upload and deletion, a person's own photos, and one picture after an access check. */
+export async function GET(request: Request): Promise<Response> {
+  return answerMediaRead(request);
 }
 
-export async function POST(): Promise<Response> {
-  return notReady();
+export async function POST(request: Request): Promise<Response> {
+  return answerMediaCommand(request);
 }

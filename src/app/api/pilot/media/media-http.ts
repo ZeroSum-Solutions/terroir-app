@@ -1,14 +1,14 @@
 import { after } from "next/server";
 import { z } from "zod";
 
-import { deletePhoto, photoBytes, removeDeletedFiles, storePhoto, WRITE_REFUSALS } from "@/adapters/pilot/media/media-store";
+import { deletePhoto, photoBytes, storePhoto, WRITE_REFUSALS } from "@/adapters/pilot/media/media-store";
+import { cleanUpAfterAnswer } from "@/adapters/pilot/media/photo-clean-up";
 import {
   matchMediaReceipt, mediaQuerySchema, mediaRequestSchema, ownPhotosSchema, MEDIA_MAX_BYTES, MEDIA_REFUSALS, MEDIA_STORED_TYPE,
   type MediaRequest, type MediaRefusalCode, type UploadRequest,
 } from "@/domains/pilot/media/port";
 import { pinSession, type PinnedSession } from "@/lib/auth/pinned-session";
 import { isSameOrigin } from "@/lib/auth/session-http";
-import { reportFailure } from "@/lib/observability/failure-report";
 import { noteFailure } from "@/lib/observability/note-failure";
 import { boundaryOf, readPhotoForm } from "@/lib/pilot/photo/photo-form";
 import { inPhotoPlace } from "@/lib/pilot/photo/photo-places";
@@ -31,6 +31,11 @@ const refused = (refusal: string): Response => {
   return Response.json({ code: refusal, message }, { status, headers: NO_STORE });
 };
 
+const TIMED_OUT = { code: "REQUEST_TIMEOUT", message: "The request didn't finish sending. Try again. Nothing will be saved twice." };
+/** The same refusal as for a command, without its words about saving. */
+const READ_INVALID = { status: MEDIA_REFUSALS.MEDIA_REQUEST_INVALID.status, message: "Something in this request isn't right." };
+const READ_REFUSALS = { ...MEDIA_REFUSALS, MEDIA_REQUEST_INVALID: READ_INVALID };
+
 /**
  * GET ?id= sends one picture, and ?view=mine lists the signed-in person's own photos. A photo that this reader may not see
  * gets the same answer as one that never existed.
@@ -42,8 +47,11 @@ export async function answerMediaRead(request: Request): Promise<Response> {
     if (query.success && "id" in query.data) return await sendPicture(request, query.data.id);
     const account = await openAccountReader();
     if (account instanceof Response) return account;
-    if (!query.success || !("view" in query.data)) return refused("MEDIA_REQUEST_INVALID");
-    const mine = await account.read("read_my_media", { p_after: query.data.after ?? null }, ownPhotosSchema, MEDIA_REFUSALS);
+    if (!query.success || !("view" in query.data)) {
+      return Response.json({ code: "MEDIA_REQUEST_INVALID", message: READ_INVALID.message }, { status: READ_INVALID.status, headers: NO_STORE });
+    }
+    const mine = await account.read("read_my_media", { p_after: query.data.after ?? null },
+      ownPhotosSchema.refine((list) => list.accountId === account.accountId), READ_REFUSALS);
     return mine instanceof Response ? mine : Response.json(mine.value, { headers: NO_STORE });
   } catch (error) {
     noteFailure(error);
@@ -54,8 +62,8 @@ export async function answerMediaRead(request: Request): Promise<Response> {
 async function sendPicture(request: Request, mediaId: string): Promise<Response> {
   const args = { p_media_id: mediaId };
   const allowed = await readOwnFirst(request,
-    (account) => account.read("read_media", args, z.boolean(), MEDIA_REFUSALS),
-    (reader) => reader.readPublic("public_read_media", args, z.boolean(), MEDIA_REFUSALS));
+    (account) => account.read("read_media", args, z.boolean(), READ_REFUSALS),
+    (reader) => reader.readPublic("public_read_media", args, z.boolean(), READ_REFUSALS));
   if (allowed instanceof Response) return allowed;
   if (!allowed.value) return refused("MEDIA_NOT_FOUND");
   return new Response(await photoBytes(mediaId), { headers: {
@@ -94,7 +102,6 @@ export async function answerMediaCommand(request: Request): Promise<Response> {
   if (!isSameOrigin(request)) return Response.json({ code: "NOT_ALLOWED", message: "Request not allowed." }, { status: 403, headers: NO_STORE });
   const type = request.headers.get("content-type") ?? "";
   const boundary = boundaryOf(type);
-  if (boundary === null && !JSON_TYPE.test(type)) return refused("MEDIA_REQUEST_INVALID");
   try {
     const session = await pinSession();
     if (!("user" in session)) {
@@ -102,6 +109,7 @@ export async function answerMediaCommand(request: Request): Promise<Response> {
       noteFailure(session.error);
       return refused("MEDIA_UNCONFIRMED");
     }
+    if (boundary === null && !JSON_TYPE.test(type)) return refused("MEDIA_REQUEST_INVALID");
     const work = async () => command(session, await readSent(request, boundary));
     if (boundary === null) return await work();
     const answer = await inPhotoPlace(session.user.id, work);
@@ -109,6 +117,8 @@ export async function answerMediaCommand(request: Request): Promise<Response> {
     noteFailure(null); // is recorded only when the refusal is a 503
     return refused(answer.refusal);
   } catch (error) {
+    // The body is read before anything is started, so this try saved nothing. An earlier one of the same request may have.
+    if (error instanceof PilotBodyError && error.reason === "timeout") return Response.json(TIMED_OUT, { status: 408, headers: NO_STORE });
     noteFailure(error);
     return refused("MEDIA_UNCONFIRMED");
   }
@@ -121,18 +131,9 @@ async function command(session: PinnedSession, sent: Sent): Promise<Response> {
     noteFailure(null); // is recorded only when the refusal is a 503
     return refused(answer.refusal);
   }
-  after(removeInBackground);
+  after(cleanUpAfterAnswer);
   const receipt = isUpload(sent.request) ? matchMediaReceipt(sent.request, answer.value) : matchMediaReceipt(sent.request, answer.value);
   if (receipt) return Response.json(receipt, { headers: NO_STORE });
   noteFailure(null, "RECEIPT_MISMATCH");
   return refused("MEDIA_UNCONFIRMED");
-}
-
-/** The person has their answer already, so no response carries a failure of this work. */
-async function removeInBackground(): Promise<void> {
-  try {
-    await removeDeletedFiles();
-  } catch (error) {
-    reportFailure({ route: "/api/pilot/media", operation: "POST", status: 500, error });
-  }
 }
