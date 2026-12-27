@@ -249,8 +249,10 @@ describe("a file that is refused", () => {
 
   it("arrives while enough others are being prepared, and can be sent again after them", async () => {
     expect(AT_ONCE).toBeLessThanOrEqual(2); // each can take about 275 MB
-    const answers = await Promise.all(Array.from({ length: AT_ONCE + 1 }, () => refusal(jpeg)));
-    expect(answers).toEqual([...Array(AT_ONCE).fill(null), "MEDIA_BUSY"]);
+    const opened = vi.fn();
+    const answers = await Promise.all(Array.from({ length: AT_ONCE + 1 }, () => rewritePhoto(jpeg, opened)));
+    expect(answers.map((answer) => answer.ok ? null : answer.refusal)).toEqual([...Array(AT_ONCE).fill(null), "MEDIA_BUSY"]);
+    expect(opened).toHaveBeenCalledTimes(AT_ONCE); // the one that found no place does not count as a try
     expect(await refusal(jpeg.subarray(0, 24))).toBe("MEDIA_FILE_DAMAGED");
     expect(await Promise.all(Array.from({ length: AT_ONCE }, () => refusal(jpeg)))).toEqual(Array(AT_ONCE).fill(null));
   });
