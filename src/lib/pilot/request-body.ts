@@ -18,6 +18,8 @@ export async function readPilotBytes(request: Request, maxBytes: number, totalMi
   const blocks: Uint8Array[] = [];
   let length = 0;
   let late = false;
+  // The timer can't run while pieces that are there already are read one after another, so the clock is looked at too.
+  const end = performance.now() + totalMillis;
   let finished = false;
   // Cancelling answers the read that is waiting. A race of each read against one long promise would keep every read alive.
   const timer = setTimeout(() => {
@@ -27,7 +29,7 @@ export async function readPilotBytes(request: Request, maxBytes: number, totalMi
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (late) throw new PilotBodyError("timeout");
+      if (late || performance.now() > end) throw new PilotBodyError("timeout");
       if (done) { finished = true; break; }
       if (length + value.byteLength > maxBytes) throw new PilotBodyError("too_large");
       for (let from = 0; from < value.byteLength;) {

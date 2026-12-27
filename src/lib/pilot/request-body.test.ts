@@ -77,6 +77,19 @@ describe("bounded command bodies", () => {
     expect(pilotBodyResponse(await readPilotBytes(request(slow.stream), 1e9, 50).catch(e => e))?.status).toBe(408);
     expect([slow.cancel, long.cancel].map((cancel) => cancel.mock.calls.length)).toEqual([1, 1]);
   });
+  it("stops a body whose pieces leave no turn for the timer, at the total deadline", async () => {
+    const cancel = vi.fn();
+    const end = performance.now() + 2_000;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(c) {
+        if (performance.now() > end) c.close();
+        else c.enqueue(new Uint8Array(0));
+      },
+      cancel,
+    }, { highWaterMark: 0 });
+    expect(pilotBodyResponse(await readPilotBytes(request(stream), 10, 20).catch(e => e))?.status).toBe(408);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
   it("accumulates chunks dynamically without pre-allocating maxBytes", async () => {
     const payload = new TextEncoder().encode('{"ok":true}');
     const stream = new ReadableStream<Uint8Array>({

@@ -38,7 +38,9 @@ export async function checkCurrentPassword(user: { id: string; email: string }, 
 
   const { data, error } = await createStatelessAuthClient().auth.signInWithPassword({ email: user.email, password });
   if (error) {
-    if (classifyAuthError(error) === 429) return { refused: "too_many", leftOpen: null };
+    const kind = classifyAuthError(error);
+    if (kind === 429) return { refused: "too_many", leftOpen: null };
+    if (kind === 503) return { refused: "unavailable", cause: error, leftOpen: null };
     // Only Auth's own "wrong email or password" says the password is wrong. A 400 is how older servers say it.
     if (error.code === "invalid_credentials" || (error.status === 400 && !error.code)) return { refused: "wrong", leftOpen: null };
     return { refused: "unavailable", cause: error, leftOpen: null };

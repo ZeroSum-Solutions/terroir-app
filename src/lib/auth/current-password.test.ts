@@ -42,6 +42,7 @@ describe("the check of a person's current password", () => {
     ["an older server's 400 without a code", refuses(400), { refused: "wrong" }],
     ["a throttle", refuses(429, "over_request_rate_limit"), { refused: "too_many" }],
     ["a 400 about something else", refuses(400, "email_not_confirmed"), { refused: "unavailable", cause: expect.objectContaining({ code: "email_not_confirmed" }) }],
+    ["a fault that borrows the word for a wrong password", refuses(500, "invalid_credentials"), { refused: "unavailable", cause: expect.objectContaining({ status: 500 }) }],
     ["a fault", refuses(500, "unexpected_failure"), { refused: "unavailable", cause: expect.objectContaining({ status: 500 }) }],
   ])("reads %s, and has no session to end", async (_what, answer, expected) => {
     auth.signInWithPassword.mockResolvedValue(answer);

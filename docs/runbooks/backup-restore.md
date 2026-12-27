@@ -10,8 +10,8 @@ Two commands cover the local stack `terroir-rebuild-local`:
 A backup counts only after `backup:verify` has passed on it.
 
 **Status.** Both commands have unit tests that use stand-ins for the database, storage,
-Docker and age. Neither has been run against a real database yet, and no recovery time
-has been measured. The first drill is described in [RESTORE-DRILL.md](../RESTORE-DRILL.md).
+Docker and age. Both also passed a drill on the local stack with invented data on
+2026-12-27; its times are [below](#measured-recovery-time). The first full drill is described in [RESTORE-DRILL.md](../RESTORE-DRILL.md).
 Hosted backups do not exist; see [Owner decisions](#owner-decisions).
 
 ## What you need
@@ -114,13 +114,13 @@ The command removes only the container it started, and only its own temporary fo
 
 ## Measured recovery time
 
-Not measured yet. Copy it from the first passing report on the synthetic stack. Unpacking plus
+Copied from the passing reports on the synthetic stack. Unpacking plus
 restoring is the shortest a database recovery can take; it leaves out getting the backup and
 the key, putting files back into storage, and starting the app.
 
 | Date | Rows | Stored files | Unpack | Restore | Compare | Total |
 |---|---|---|---|---|---|---|
-| (no drill yet) | | | | | | |
+| 2026-12-27 | 2,310 | 1 | under 1 s | 9.1 s | 6 s | 16.2 s |
 
 ## Recovering for real
 
@@ -183,7 +183,12 @@ database people use is the owner's decision each time.
    - send it to `POST /storage/v1/object/<bucket>/<path>` with that `content-type` and the
      header `x-upsert: true`;
    - download it again with the same client and compare its SHA-256 with `objects.json`. Stop at the first difference.
-7. Check sign-in for each role, one restaurant's stock and one bottle photo, then reopen the app.
+7. Remove the rows of members' photos that the backup left out on purpose: uploads that had not
+   finished, and deleted photos. Their `storage.objects` rows came back without a file, and
+   such a row makes the person's next try of that upload fail. Compare the rows of the bucket
+   `member-media` with `objects.json`, and in the new database only, in one transaction, run
+   `set local storage.allow_delete_query = 'true'` and delete the rows it doesn't list.
+8. Check sign-in for each role, one restaurant's stock and one bottle photo, then reopen the app.
 
 A backup does not hold server settings: sign-in signing keys, API keys, role passwords,
 environment variables, or the key that protects database vault secrets. Restored sessions and
