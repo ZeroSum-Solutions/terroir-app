@@ -80,10 +80,12 @@ function parts(list: string): string[] {
 const nameOf = (thing: string) => thing.split("(")[0]!;
 const schemaOf = (name: string) => name.split(".")[0]!;
 
-type Made = { kind: "table" | "function"; name: string; args: string; replaces: boolean; at: number; statement: Statement };
+type Made = { kind: "table" | "function" | "view"; name: string; args: string; replaces: boolean; at: number; statement: Statement };
 function madeBy(statement: Statement, at = 0): Made | undefined {
   const table = /^create table (?:if not exists )?([^\s(]+)/.exec(statement.head);
   if (table) return { kind: "table", name: table[1]!, args: "", replaces: false, at, statement };
+  const view = /^create (or replace )?view ([^\s(]+)/.exec(statement.head);
+  if (view) return { kind: "view", name: view[2]!, args: "", replaces: Boolean(view[1]), at, statement };
   const made = /^create (or replace )?(?:function|procedure) ([^\s(]+)(\(.*)$/.exec(statement.head);
   if (!made) return undefined;
   let depth = 0, close = 0;
@@ -95,9 +97,10 @@ const functionsIn = (list: Statement[]) => list.map(madeBy).filter((made) => mad
 /** From the function's name to the end of the statement, as it was written. */
 const written = ({ statement }: Made) => statement.raw.replace(/^create\s+(or\s+replace\s+)?(function|procedure)\s+/i, "");
 
-/** Functions by name, each with its written text by arguments. */
+/** Functions by name, each with its written text by arguments. A view is there too, as "view <name>", as it was written. */
 type Functions = Map<string, Map<string, string>>;
-/** What one statement does to the functions that exist: it makes, drops, renames or moves one, or drops a whole schema. */
+const keyOf = ({ kind, name }: Made) => (kind === "view" ? `view ${name}` : name);
+/** What one statement does to the functions and views that exist: it makes, drops, renames or moves one, or drops a whole schema. */
 function follow(state: Functions, statement: Statement): void {
   const { head } = statement, made = madeBy(statement);
   const put = (name: string, args: string, text: string) => state.set(name, new Map([...(state.get(name) ?? []), [args, text]]));
@@ -108,9 +111,11 @@ function follow(state: Functions, statement: Statement): void {
     return found;
   };
   if (made?.kind === "function") put(made.name, made.args, written(made));
+  if (made?.kind === "view") put(keyOf(made), "", statement.raw.replace(/^create\s+(or\s+replace\s+)?view\s+/i, ""));
+  for (const view of parts(/^drop view (?:if exists )?(.*?)(?: cascade| restrict)?$/.exec(head)?.[1] ?? "")) state.delete(`view ${view}`);
   for (const thing of parts(/^drop function (?:if exists )?(.*?)(?: cascade| restrict)?$/.exec(head)?.[1] ?? "")) take(thing);
   const schema = /^drop schema (\w+) cascade$/.exec(head)?.[1];
-  for (const name of schema ? [...state.keys()] : []) if (schemaOf(name) === schema) state.delete(name);
+  for (const name of schema ? [...state.keys()] : []) if (schemaOf(name.replace("view ", "")) === schema) state.delete(name);
   const [, moved, how, to] = /^alter function (.+?\)) (rename to|set schema) (\w+)$/.exec(head) ?? [], found = moved && take(moved);
   if (!found) return;
   const name = how === "rename to" ? `${schemaOf(moved)}.${to}` : `${to}.${nameOf(moved).split(".")[1]}`;
@@ -145,17 +150,21 @@ const forms = (...patterns: string[]) => new RegExp(`^(?:${patterns.join("|").re
 const BOTH = [
   "create (?:or replace )?function NAME\\(.* as \\$body\\$.*", "drop function NAME\\(.*\\)", "alter function NAME\\(.*\\) (?:rename to|set schema) \\w+",
   "alter table NAME (?:drop constraint \\w+|add constraint \\w+ .*)", "grant .*", "revoke .*", "notify pgrst,'…'",
+  // A view that asks as its reader, so the row security of its tables holds.
+  "create or replace view NAME with\\(security_invoker=true,security_barrier=true\\) as select .*",
 ];
 const UP = forms(
   ...BOTH, "create schema \\w+", "create table NAME\\(.*\\)", "create (?:unique )?index \\w+ on NAME(?:\\(| using ).*",
-  "create trigger \\w+ .* on NAME .*execute function NAME\\(.*\\)", "alter table NAME (?:enable row level security|add column \\w+ .*)",
+  "create trigger \\w+ .* on NAME .*execute function NAME\\(.*\\)",
+  "create constraint trigger \\w+ after insert on NAME deferrable initially deferred for each row execute function NAME\\(\\)",
+  "create view NAME with\\(security_invoker=true,security_barrier=true\\) as select .*", "alter table NAME (?:enable row level security|add column \\w+ .*)",
   "insert into NAME\\([^()]*\\) values(?:,?\\((?:[^()]|\\([^()]*\\))*\\))+",
   "select NAME\\((\\w+)\\) from NAME \\1",
 );
 // Not "drop trigger", nor a policy: Supabase then also locks its own tables of sign-in, photos and live updates, and waits for each of
 // them (supautils.drop_trigger_grants). A trigger goes with its function: "drop function ... cascade".
 const DOWN = forms(
-  ...BOTH, "drop function NAME\\(\\) cascade", "drop schema \\w+ cascade", "drop table NAME(?:,NAME)*", "drop index NAME",
+  ...BOTH, "drop function NAME\\(\\) cascade", "drop schema \\w+ cascade", "drop table NAME(?:,NAME)*", "drop view NAME", "drop index NAME",
   "alter table NAME drop column \\w+", "delete from NAME where \\w+(?:='…'| in\\(['…,]*\\))",
 );
 /** A do block that looks and raises. It changes nothing and calls no function of this application. */
@@ -170,7 +179,7 @@ const BUCKET = /^(?:begin )?(?:perform pg_catalog\.set_config\('storage\.allow_d
 const isGuard = (statement: Statement) => onlyLooks(statement, new RegExp(`^begin ${HOLD}$`))
   && statements(statement.bodies[0]!).some(({ text }) => /\braise exception\b[^']*('[^']*'[^']*)*?'\w*_DOWN_REQUIRES_\w+'/.test(text));
 const lockOf = ({ head }: Statement) => {
-  const [, tables, nowait] = /^lock table (.*) in access exclusive mode( nowait)?$/.exec(head) ?? [];
+  const [, tables, nowait] = new RegExp(`^lock table (${NAME}(?:,${NAME})*) in access exclusive mode( nowait)?$`).exec(head) ?? [];
   return tables ? { tables: parts(tables), waits: !nowait } : undefined;
 };
 /** A down file starts with its locks. Then comes the check, then the changes. */
@@ -210,7 +219,7 @@ function count(sum: Map<string, number>, { head, text }: Statement): void {
   when("create schema (\\w+)", (schema) => add(1, `schema ${schema}`));
   when("create table (NAME)", (table) => add(1, `table ${table}`));
   when("create (?:unique )?index (\\w+) on (NAME)", (index, table) => add(1, `index ${schemaOf(table!)}.${index} on ${table}`));
-  when("create trigger (\\w+) .*? on (NAME) .*execute function (NAME)\\(", (trigger, table, by) => add(1, `trigger ${trigger} by ${by} on ${table}`));
+  when("create (?:constraint )?trigger (\\w+) .*? on (NAME) .*execute function (NAME)\\(", (trigger, table, by) => add(1, `trigger ${trigger} by ${by} on ${table}`));
   when("alter table (NAME) (add|drop) (column|constraint) (?:if not exists )?(\\w+)", (table, how, kind, name) => add(how === "add" ? 1 : -1, `${kind} ${name} on ${table}`));
   when("insert into (NAME)\\((\\w+)", (table, key) => {
     for (const row of parts(text.slice(text.indexOf(") values(") + 8))) add(1, `row ${key}=${/^\(('[^']*')/.exec(row)?.[1]} on ${table}`);
@@ -279,12 +288,12 @@ const CHECKS = {
   "makes no overload": ({ made, down }: Migration) => [made, functionsIn(down)].flatMap((list) =>
     list.filter(({ name }, i) => list.findIndex((other) => other.name === name) < i).map(({ name }) => `${name}: made twice, or an overload`)),
 
-  "says which functions it replaces, and its down file leaves every function as it was": ({ up, down, earlier }: Migration) => {
+  "says which functions and views it replaces, and its down file leaves every one as it was": ({ up, down, earlier }: Migration) => {
     const problems: string[] = [], state: Functions = new Map([...earlier].map(([name, texts]) => [name, new Map(texts)]));
     for (const statement of [...up, ...down]) {
       const one = madeBy(statement);
-      if (one?.kind === "function" && one.replaces && !state.get(one.name)?.has(one.args)) problems.push(`${one.name}: replaces nothing with these arguments`);
-      if (one?.kind === "function" && !one.replaces && state.has(one.name)) problems.push(`${one.name}: is there already`);
+      if (one && one.kind !== "table" && one.replaces && !state.get(keyOf(one))?.has(one.args)) problems.push(`${keyOf(one)}: replaces nothing with these arguments`);
+      if (one && one.kind !== "table" && !one.replaces && state.has(keyOf(one))) problems.push(`${keyOf(one)}: is there already`);
       follow(state, statement);
     }
     const same = (a = new Map<string, string>(), b = new Map<string, string>()) => a.size === b.size && [...a].every(([args, text]) => b.get(args) === text);
@@ -311,10 +320,12 @@ const CHECKS = {
     (made.some(({ kind }) => kind === "table") || each(down, "((?:drop|alter) table) ").length > 0) && !isGuard(opening(down).rest[0]!)
       ? ["no exception _DOWN_REQUIRES_ is raised before the first change"] : [],
 
-  "takes every lock before it goes down, and waits for the first one only": ({ up, down, made }: Migration) => {
+  "takes every lock before it goes down, and waits for the first one only": ({ up, down, made, earlier }: Migration) => {
     const { locks } = opening(down), schemas = each(down, "drop schema (\\w+)"), indexes = each(down, "drop index (NAME)");
-    const touched = new Set([...each(down, "drop table (.*)$").flatMap(parts), ...each(down, "alter table (NAME)"), ...each(up, "create trigger \\w+ .*? on (NAME) ")]);
-    for (const { kind, name } of made) if (kind === "table" && schemas.includes(schemaOf(name))) touched.add(name);
+    const touched = new Set([...each(down, "drop table (.*)$").flatMap(parts), ...each(down, "alter table (NAME)"), ...each(up, "create (?:constraint )?trigger \\w+ .*? on (NAME) "),
+      // Whoever reads a view holds it before its tables. So a file that already holds a table can't wait for a view.
+      ...each(down, "(?:create or replace|drop) view (NAME)")]);
+    for (const { kind, name } of made) if (kind !== "function" && schemas.includes(schemaOf(name))) touched.add(name);
     for (const { head } of up) {
       const [index, table] = find(head, "create (?:unique )?index (\\w+) on (NAME)") ?? [];
       if (table && indexes.includes(`${schemaOf(table)}.${index}`)) touched.add(table);
@@ -322,13 +333,17 @@ const CHECKS = {
     // To drop a table, a column or a constraint also locks each table that it refers to.
     for (const { head } of up.filter((one) => touched.has(find(one.head, "(?:create|alter) table (NAME)")?.[0] ?? "")))
       for (const [, other] of head.matchAll(/ references ([\w.]+)/g)) touched.add(other!);
-    const slow = locks.filter(({ tables, waits }, i) => waits && (i > 0 || tables.length > 1));
+    // A lock on a view takes each table that it reads, one after the other, so it is more than one lock.
+    const isView = (name: string) => earlier.has(`view ${name}`) || made.some((one) => one.kind === "view" && one.name === name);
+    const slow = locks.filter(({ tables, waits }, i) => waits && (i > 0 || tables.length > 1 || isView(tables[0]!)));
     return [...slow.map(({ tables }) => `${tables.join()}: add nowait, or this file and live work can wait for each other`),
       ...[...touched].filter((table) => !locks.some(({ tables }) => tables.includes(table))).map((table) => `${table}: not locked first`)];
   },
 
-  "gives an API role single functions only, and never a visitor": ({ up, down, made }: Migration) => {
-    const problems = [...up, ...down].filter(({ head }) => head.startsWith("grant ")).flatMap(({ head }) => {
+  "gives an API role single functions only, or a new view to read, and never a visitor": ({ up, down, made }: Migration) => {
+    // A new view asks as its reader, so it shows what they may see already.
+    const views = made.filter(({ kind, replaces }) => kind === "view" && !replaces).map(({ name }) => `grant select on ${name} to authenticated`);
+    const problems = [...up, ...down].filter((one) => one.head.startsWith("grant ") && !(up.includes(one) && views.includes(one.head))).flatMap(({ head }) => {
       const [, what, who] = /^grant execute on function (.*) to (authenticated|service_role)$/.exec(head) ?? [];
       return who && parts(what!).every((thing) => /^public\.\w+\(/.test(thing)) ? [] : [`${head}: not a grant of single public functions to one role`];
     });
@@ -338,7 +353,7 @@ const CHECKS = {
         return parts(names ?? "").map((thing) => ({ at, name: `${all?.startsWith("all ") ? all : ""}${nameOf(thing)}` }));
       });
       for (const { kind, name, replaces, at, statement } of things) {
-        const all = schemaOf(name) === "public" ? "" : `all ${kind}s in schema ${schemaOf(name)}`;
+        const all = schemaOf(name) === "public" ? "" : `all ${kind === "function" ? kind : "table"}s in schema ${schemaOf(name)}`; // A view is a table here.
         if (!replaces && !closed.some((one) => one.at > at && (one.name === name || one.name === all))) problems.push(`${name}: not closed after it is made`);
         if (kind !== "table") continue;
         if (!list.some(({ head }) => head === `alter table ${name} enable row level security`)) problems.push(`${name}: no row level security`);
@@ -683,6 +698,79 @@ create function shop.fold(p text) returns text language sql immutable set search
       expect(run([LOOK, BORROW, fresh, GIVE_BACK], [LOOK, BORROW, old])).toEqual([block]);
       expect(run([LOOK, BORROW, fresh, GIVE_BACK], [BORROW, old, GIVE_BACK])).toEqual([block, block]);
     });
+  });
+
+  describe("views, and checks at commit", () => {
+    const AS = "with (security_invoker=true, security_barrier=true) as select", cellar = files.flatMap(readUp).findLast(({ head }) => / view public\.stock_cellar with/.test(head))!.raw;
+    const LATE = "create constraint trigger posts_checked after insert on public.posts deferrable initially deferred for each row execute function shop.gone()";
+    const up = more(UP, `${LATE};
+create view public.my_posts ${AS} id from public.posts;
+create or replace view public.stock_cellar ${AS} null::uuid as lot_id;
+revoke all on public.my_posts ${CLOSE};
+grant select on public.my_posts to authenticated`);
+    const down = swap(swap(DOWN, "public.posts,shop.keys", "public.posts,shop.keys,public.my_posts,public.stock_cellar"),
+      "drop table public.posts;", `${cellar.replace(/^create view/, "create or replace view")};\ndrop view public.my_posts;\ndrop table public.posts;`);
+    const grant = (what: string) => `grant ${what}: not a grant of single public functions to one role`, NOTE = "notify pgrst,'reload schema';";
+    const NEW = "create view public.my_posts with(security_invoker=true,security_barrier=true) as select id from public.posts";
+    const OLD = "create or replace view public.stock_cellar with(security_invoker=true,security_barrier=true) as select null::uuid as lot_id";
+
+    it("accepts a new view, a replaced one and a check at commit", () => expect(sample(up, down)).toEqual([]));
+
+    it("accepts a view that is closed and dropped with its schema, once it is locked", () => {
+      const made = `create schema box;\ncreate view box.names ${AS} id from public.actors;\nrevoke all on all tables in schema box ${CLOSE};\n${NOTE}`, gone = `drop schema box cascade;\n${NOTE}`;
+      expect(sample(made, `lock table box.names in access exclusive mode nowait;\n${gone}`)).toEqual([]);
+      expect(sample(made, gone)).toEqual(["box.names: not locked first"]);
+      expect(sample(swap(made, "all tables in", "all views in"), `lock table box.names in access exclusive mode nowait;\n${gone}`)).toEqual(["box.names: not closed after it is made"]);
+    });
+
+    it("lets no down file wait for a view, because that lock takes many tables", () => {
+      const back = (lock: string) => `lock table ${lock} nowait;\n${cellar.replace(/^create view/, "create or replace view")};\n${NOTE}`, only = `create or replace view public.stock_cellar ${AS} null::uuid as lot_id;\n${NOTE}`;
+      expect(sample(only, back("public.stock_cellar in access exclusive mode"))).toEqual([]);
+      expect(sample(only, back("public.stock_cellar in access exclusive mode").replace(" nowait", ""))).toEqual(["public.stock_cellar: add nowait, or this file and live work can wait for each other"]);
+      for (const name of ["only public.stock_cellar", "stock_cellar", "public.stock_cellar *"]) {
+        expect(sample(only, back(`${name} in access exclusive mode`).replace(" nowait", ""))).toEqual([`lock table ${name} in access exclusive mode: these checks can't read this form`, "public.stock_cellar: not locked first"]);
+      }
+    });
+
+    it("wants an older view back as it was written", () => {
+      const before: Functions = new Map(earlier), old = `public.labels ${AS} id from public.actors where "user"='a' and note=$$a$$`;
+      for (const statement of statements(`create view ${old}`)) follow(before, statement);
+      const run = (text: string) => problemsOf(migration("9999_sample", `create or replace view public.labels ${AS} null::uuid as id;\n${NOTE}`,
+        `lock table public.labels in access exclusive mode nowait;\ncreate or replace view ${text};\n${NOTE}`, before));
+      expect(run(old)).toEqual([]);
+      for (const [from, to] of [["='a'", "='b'"], ["$$a$$", "$$b$$"], ['"user"', "user"], ["actors", "people"]] as const) expect(run(swap(old, from, to))).toEqual(["view public.labels: not put back as it was"]);
+    });
+
+    it.each<[string, string, string, ...string[]]>([
+      ["a grant on a new table", more(up, "grant select on public.posts to authenticated"), down, grant("select on public.posts to authenticated")],
+      ["a grant on a view that was there", more(up, "grant select on public.stock_cellar to authenticated"), down, grant("select on public.stock_cellar to authenticated")],
+      ["more than reading", more(up, "grant select,insert on public.my_posts to authenticated"), down, grant("select,insert on public.my_posts to authenticated")],
+      ["a view for a visitor", more(up, "grant select on public.my_posts to anon"), down, grant("select on public.my_posts to anon")],
+      ["a view for a visitor too", more(up, "grant select on public.my_posts to authenticated,anon"), down, grant("select on public.my_posts to authenticated,anon")],
+      ["a view to hand on", more(up, "grant select on public.my_posts to authenticated with grant option"), down, grant("select on public.my_posts to authenticated with grant option")],
+      ["a view for the server", more(up, "grant select on public.my_posts to service_role"), down, grant("select on public.my_posts to service_role")],
+      ["a view given in the down file", up, more(down, "grant select on public.my_posts to authenticated"), grant("select on public.my_posts to authenticated")],
+      ["a new view that asks as its owner", swap(up, `my_posts ${AS}`, "my_posts with (security_invoker=false, security_barrier=true) as select"), down, cannot(NEW.replace("invoker=true", "invoker=false"))],
+      ["a replaced view that asks as its owner", swap(up, `stock_cellar ${AS}`, "stock_cellar with (security_invoker=false, security_barrier=true) as select"), down, cannot(OLD.replace("invoker=true", "invoker=false"))],
+      ["a new view without a barrier", swap(up, `my_posts ${AS}`, "my_posts with (security_invoker=true) as select"), down, cannot(NEW.replace(",security_barrier=true", ""))],
+      ["a replaced view without a barrier", swap(up, `stock_cellar ${AS}`, "stock_cellar with (security_invoker=true) as select"), down, cannot(OLD.replace(",security_barrier=true", ""))],
+      ["a view left open", swap(up, `revoke all on public.my_posts ${CLOSE};`, ""), down, "public.my_posts: not closed after it is made"],
+      ["a view that stays", up, swap(down, "drop view public.my_posts;", ""), "view public.my_posts: not dropped"],
+      ["a view that is not there to replace", swap(up, "create view public.my_posts", "create or replace view public.my_posts"), down,
+        "view public.my_posts: replaces nothing with these arguments", grant("select on public.my_posts to authenticated")],
+      ["a second view of a name", swap(up, "create or replace view public.stock_cellar", "create view public.stock_cellar"), down, "view public.stock_cellar: is there already",
+        "public.stock_cellar: not closed after it is made"],
+      ["views that are not locked", up, swap(down, ",public.my_posts,public.stock_cellar in", " in"), "public.stock_cellar: not locked first", "public.my_posts: not locked first"],
+      ["a view dropped with all that needs it", up, swap(down, "drop view public.my_posts;", "drop view public.my_posts cascade;"), cannot("drop view public.my_posts cascade")],
+      ["a check at commit that never runs", swap(up, "for each row execute function shop.gone();\ncreate view", "for each row when (false) execute function shop.gone();\ncreate view"), down,
+        cannot(LATE.replace("each row", "each row when(false)"))],
+      ["a check that doesn't wait for the commit", swap(up, "initially deferred", "initially immediate"), down, cannot(LATE.replace("initially deferred", "initially immediate"))],
+      ["a check at commit on an older table that stays", swap(up, "after insert on public.posts deferrable", "after insert on public.shops deferrable"), swap(down, "drop schema shop cascade;", ""),
+        "shop.gone: not dropped", "schema shop: not dropped", "table shop.keys: not dropped", "trigger actors_trg by shop.gone on public.actors: not dropped",
+        "trigger posts_checked by shop.gone on public.shops: not dropped", "public.shops: not locked first"],
+      ["a policy", more(up, "create policy posts_owner on public.posts for select to authenticated using (id=auth.uid())"), down,
+        cannot("create policy posts_owner on public.posts for select to authenticated using(id=auth.uid())")],
+    ])("refuses %s", (_, changedUp, changedDown, ...problems) => expect(sample(changedUp, changedDown)).toEqual(problems));
   });
 
   it("splits SQL where the database does", () => {
