@@ -35,8 +35,9 @@ const MEMBER_MIGRATIONS = [
   "0206_member_reads",
   "0207_member_safety_reads",
   "0208_wine_pages",
+  "0209_wine_page_links",
 ];
-const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports,public.moderation_actions,public.moderator_grants,public.member_media,public.wine_pages cascade;"
+const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports,public.moderation_actions,public.moderator_grants,public.member_media,public.wine_pages,public.wine_page_links cascade;"
   + "set local storage.allow_delete_query='true';delete from storage.objects where bucket_id='member-media';set local storage.allow_delete_query='false';";
 
 /** Active forward pgTAP suites run against the full bootstrapped schema (0001..latest). */

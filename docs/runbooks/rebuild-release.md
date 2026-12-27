@@ -521,12 +521,21 @@ stops with `MEMBER_READS_REQUIRES_NO_USED_PHOTOS` if an item already uses a phot
   Reading needs no switch, and there is nothing to read.
 - **The undo stops once a page exists**, or a report of one, with `WINE_PAGES_DOWN_REQUIRES_NO_ROWS`. From then on, repair forward.
 
+### Migration 0209 on a database in use
+
+0209 adds one empty table and changes nothing that exists.
+
+- **A link works while wine pages are switched off.** It shares nothing, so no switch stops it. Without a page there is nothing to
+  link to.
+- **The undo stops once a wine was linked**, also after the link was taken back, with `WINE_PAGE_LINKS_DOWN_REQUIRES_NO_ROWS`. From
+  then on, repair forward.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207` and `0208`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208` and `0209`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
