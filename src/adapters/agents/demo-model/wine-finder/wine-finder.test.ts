@@ -73,6 +73,21 @@ describe("finding wines in the guided model", () => {
     expect(reads).toEqual([]);
   });
 
+  it.each(["Does Hill Red have milk?", "Does Hill Red have MÍLK?", "Has Hill Red got nuts?", "Does Hill Red contain fish?", "Does Hill Red have zorbium?", "Is Hill Red made with milk?", "Which reds contain fish?", "Which reds have fish?", "Do we have a red with fish in it?",
+    "Is there milk in Hill Red?", "Is milk in Hill Red?", "How much sugar is in Hill Red?", "Fish in Hill Red?", "What is in Hill Red?", "Can you tell me if Hill Red has egg in it?", "Does it have milk?"])("refuses what a wine contains, and names no wine: %s", async (message) => {
+    const chat = guidedConversation({}), stock = { stock: { lots: [lot(1, 1, 4, identity(1, { wineName: "Hill Red" })), lot(2, 2, 4, identity(2, { wineName: "Oyster Bay" }), { locationLabel: "House Red" })] } };
+    const { text } = await chat.say(message, { tools: toolsWith(cellar, stock) });
+    expect(text).toContain("Check the label or ask the producer");
+    expect(text).toContain("Terroir doesn’t record allergens");
+    expect(text).not.toMatch(/Hill Red|Nothing on record|\b(?:it|wine|red|one) is safe\b|^yes/i);
+  });
+
+  it.each([["Does Hill Red have any bottles left?", "Hill Red"], ["Does Rack 1 have Hill Red?", "Hill Red"], ["Is there any Oyster Bay in House Red?", "Oyster Bay"], ["What is in House Red?", "Oyster Bay"], ["Which wines contain Syrah?", "Hill Red"], ["Which wines are made from Syrah?", "Hill Red"]])(
+    "still answers %s", async (message, name) => {
+      const stock = { stock: { lots: [lot(1, 1, 4, identity(1, { wineName: "Hill Red" }), { locationLabel: "Rack 1" }), lot(2, 2, 4, identity(2, { wineName: "Oyster Bay" }), { locationLabel: "House Red" })] } };
+      expect((await guidedConversation({}).say(message, { tools: toolsWith(cellar, stock) })).text).toContain(name);
+    });
+
   it("lists only wines with a bottle open when that was asked, and says what else matches", async () => {
     const poured = wine(6, { wineName: "Poured", openBottles: 1 }, { style: "red", body: "full" });
     const { text } = await ask("Which open wines go with lamb?", [hill, poured]);

@@ -2,9 +2,10 @@ import { withoutPrices } from "@/adapters/agents/tools/wine-knowledge-port.price
 import { asksAboutHealthOrDiet, readOpenOnly } from "@/domains/agents/tools";
 import { parseQuery, type Term } from "@/domains/wine-knowledge/parse-query";
 import { firmKind } from "@/domains/wine-knowledge/name-match";
+import { asksWhatAWineContains } from "./contents-question";
 
-/** A question about which wine suits a dish or has a style or grape. `query` is the whole question: the tool accounts for every word of it. */
-export type FindWinesIntent = { kind: "find_wines"; query: string };
+/** A question about which wine suits a dish or has a style or grape. `query` is the whole question: the tool accounts for every word of it. `contents`: it asks what is in a wine, which is refused. */
+export type FindWinesIntent = { kind: "find_wines"; query: string; contents?: true };
 
 const LEAD = "^\\s*(?:(?:and|so|ok|okay|but|also|hey|please|actually|no|sorry)[\\s,]+)*";
 const WELL = "(?:(?:really|very|well|nicely|best|great|good|better)\\s+)*";
@@ -67,7 +68,7 @@ const AROUND: readonly (readonly [RegExp, string])[] = [
 const WE_ARE_SHORT = /\b(?:why|we|i|it|stock)(?:['’](?:re|m|s)|\s+(?:are|am|is|were|was))?(?:\s+we)?\s+(?:\w+\s+)?short\b/i;
 /** Whether a wine question is settled before "short", "missing" or "in stock" can make it another one. */
 export function speaksFirst(text: string): boolean {
-  return asksAboutHealthOrDiet(text) || /\bshort[\s-]?(?:ribs?|loin|crust|pastry)\b/i.test(text) || PAIRS.test(text) && !WE_ARE_SHORT.test(text);
+  return asksAboutHealthOrDiet(text) || asksWhatAWineContains(text) || /\bshort[\s-]?(?:ribs?|loin|crust|pastry)\b/i.test(text) || PAIRS.test(text) && !WE_ARE_SHORT.test(text);
 }
 
 const SAYS_WHO = /\b(?:guests?|customers?|diners?|someone|somebody|table|person|people|safe|wines?)\b/i;
@@ -117,6 +118,7 @@ export function alsoAWineQuestion(said: string): FindWinesIntent | null {
  */
 export function parseWineQuestion(said: string): FindWinesIntent | null {
   if (asksAboutHealthOrDiet(said)) return asksHealth(said) ? asWineQuestion(said) : null;
+  if (asksWhatAWineContains(said)) return { ...asWineQuestion(said), contents: true };
   const { openOnly, text: rest } = readOpenOnly(said), text = openOnly ? said : rest;
   if (ASKS_FOR_FOOD.test(text) || ASKS_OTHER.test(text) || ASKS_BOTTLES.test(text)) return null;
   const pairs = PAIRS.test(text), asks = ASKS.test(text) || ASKS_FOR_BEST.test(text);
