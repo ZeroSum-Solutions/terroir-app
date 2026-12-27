@@ -7,7 +7,7 @@ import type { RedirectJob } from "./redirect";
 
 const JOBS: [message: string, job: RedirectJob][] = [
   ["Open a bottle of Nebbiolo", "open_or_pour"], ["Please pour 2 glasses of Barolo d’Alba, thanks!", "open_or_pour"], ["Pour 150 ml of Nebbiolo", "open_or_pour"],
-  ["Close this bottle", "close_bottle"], ["Write off this bottle", "write_off"],
+  ["Close this bottle", "close_bottle"], ["Can you write off the Barolo?", "write_off"],
   ["Undo the last pour", "undo_pour"], ["Undo the last delivery", "undo_delivery"],
   ["Order 6 more bottles of Nebbiolo", "order"], ["Order more wine", "order"], ["Place an order", "order"],
   ["Give Sam access", "team"], ["Invite Sam", "team"], ["Add someone new to the team", "team"], ["Remove Sam from the team", "team"],
@@ -49,7 +49,7 @@ describe("what keeps its answer", () => {
     ["Open the Today screen", "help"], ["Close this chat", "help"], ["Shift handover", "help"], ["Who can see this?", "help"], ["Undo", "help"],
     ["Order them by price", "help"], ["Order some of these by price", "help"], ["Order 10 wines by price", "help"], ["Order more recent ones first", "help"],
     ["Open the bottle list", "help"], ["Open a bottle shop", "help"], ["Close the bottle shop", "help"], ["Close this bottle view", "help"], ["Pour me a glass of water", "help"], ["Pour 150 ml or 175 ml?", "help"],
-    ["Write off a bad invoice", "help"], ["Write off the bill", "help"], ["Write off 2 glasses", "help"],
+    ["Write off a bad invoice", "help"], ["Write off the bill", "help"], ["Write off this receipt", "help"], ["Write off the Beta invoice", "help"], ["Write off 2 glasses", "help"],
     ["Invite guests to a tasting", "help"], ["Invite a guest", "help"], ["Invite our customers", "help"], ["Invite Sam over", "help"], ["Give a guest access", "help"], ["Remove myself from the team", "help"],
     ["Add a venue to the restaurant", "help"], ["Add a room to the restaurant", "help"], ["Remove a wine from the restaurant", "help"], ["Change the music", "help"],
     ["Add 6 bottles for the team", "stock"], ["Can you open a new bottle?", "stock"], ["Don’t open a bottle", "stock"], ["Which bottles are open?", "stock"], ["Receive 6 bottles of Nebbiolo", "receive"], ["I counted 4 bottles of Open a Bottle", "count"],

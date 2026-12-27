@@ -22,7 +22,8 @@ const TEAM = "(?:(?:the|our|my)\\s+)?(?:team|staff)";
 const RULES: readonly (readonly [RedirectJob, RegExp])[] = [
   ["open_or_pour", whole(`open\\s+(?:up\\s+)?(?:a|another|one|the|this|that|\\d+)\\s+${BOTTLES}${OF}|pour\\s+(?:me\\s+|us\\s+)?(?:a|another|one|two|\\d+)\\s*(?:ml|glass(?:es)?|pours?)${OF}`)],
   ["close_bottle", whole(`close\\s+(?:a|an|the|this|that)\\s+${BOTTLES}${OF}`)],
-  ["write_off", whole(`write\\s+off\\s+(?:a|an|one|the|this|that|\\d+)\\s+${BOTTLES}${OF}`)],
+  // Said with "bottle", it is read as a question about stock. Bills are written off too, and not here.
+  ["write_off", whole("write\\s+off\\s+(?:the|this|that)\\s+(?!.*\\b(?:bills?|invoices?|receipts?|tabs?|checks?|debts?|costs?|loss(?:es)?|expenses?|tax(?:es)?|orders?|glass(?:es)?|stock)\\b)[\\p{L}\\p{N}'’ -]{1,80}")],
   ["undo_pour", whole(`undo\\s+${LAST}(?:pour|glass|waste)`)],
   ["undo_delivery", whole(`undo\\s+${LAST}(?:delivery|receipt|shipment)`)],
   ["order", whole(`order\\s+(?:me\\s+|us\\s+)?(?:(?:(?:more|another|some|\\d+)\\s+)+(?:bottles?|cases?)${OF}|(?:some\\s+)?(?:more\\s+)?wine)|place\\s+an\\s+order`)],
