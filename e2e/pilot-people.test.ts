@@ -50,14 +50,15 @@ async function tryLogin(page: Page, person: Newcomer): Promise<{ status: number;
 
 /**
  * Signs in on the login page and goes on to the join page, which welcomes a member by name. The other specs sign in from the
- * same address and the limit is five a minute, so this waits it out once, as ./sign-in.ts does. The server finishes a new
- * account after it has answered, so the welcome may take a reload.
+ * same address and the limit is five a minute, so this waits it out, as ./sign-in.ts does. The server finishes a new
+ * account after it has answered, so the first sign-in may come too early and the welcome may take a reload.
  */
 async function signIn(page: Page, person: Newcomer): Promise<void> {
   let login = await tryLogin(page, person);
-  if (login.status === 429) {
-    test.info().setTimeout(test.info().timeout + login.wait * 1000);
-    await page.waitForTimeout(login.wait * 1000);
+  for (let again = 0; again < 2 && (login.status === 429 || login.status === 401); again += 1) {
+    const wait = login.status === 429 ? login.wait * 1000 : 3_000;
+    test.info().setTimeout(test.info().timeout + wait);
+    await page.waitForTimeout(wait);
     login = await tryLogin(page, person);
   }
   expect(login.status).toBe(200);

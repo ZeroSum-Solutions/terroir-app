@@ -1,7 +1,7 @@
 // @vitest-environment node
 // A lane may land its fake itself (scripts/local/land-slice.mjs), so the app may use one only in a route, behind the
 // development switch. Otherwise a rule in a file named fake-rules.ts would reach people without the lead's review. This
-// reads the names of files under src. In a lane's folder it refuses a name whose last part is put together while the app runs. Tests are free
+// reads the names of files under src. It refuses a loaded name that is put together while the app runs. Tests are free
 // to use a fake.
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
@@ -10,8 +10,29 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 const ROOT = path.resolve(import.meta.dirname, "../../..");
-/** A path in quotes, whatever uses it: an import, an export, an import(), a mock or a template. */
+/** A path in quotes, whatever uses it: an import, an export, an import(), a mock, a template or a comment. */
 const QUOTED = /["'`]((?:\.{1,2}|@)\/[^"'`\n]+)["'`]/g;
+/** The same as the compiler reads it, so that a lone quote in a comment before it hides nothing. */
+function written(file: string, text: string): string[] {
+  const names: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isStringLiteralLike(node)) names.push(node.text);
+    else if (ts.isTemplateExpression(node)) names.push(node.getText().slice(1, -1));
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true));
+  return names.filter((name) => /^(?:\.{1,2}|@)\//.test(name));
+}
+/** What an import() or a require() loads when that is not one plain name: nobody can tell from here that it is no fake. */
+function putTogether(file: string, text: string): string[] {
+  const loads: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && /^(import|require)$/.test(node.expression.getText())) loads.push(...node.arguments.slice(0, 1).filter((name) => !ts.isStringLiteralLike(name)).map((name) => name.getText()));
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true));
+  return loads;
+}
 /** What only tests run. */
 const TEST_ONLY = /^src\/test\/|\.test$|[/.-]test-helpers?$/;
 /** A name in a lane's folder that ends in a part put together while the app runs: it could be a fake. */
@@ -53,9 +74,11 @@ function misused(file: string, text: string): string[] {
   const from = bare(file);
   if (FAKE.test(from) || TEST_ONLY.test(from)) return [];
   const checked = from.startsWith("src/app/api/pilot/") ? withoutGuardedLoads(file, text) : text;
-  const names = [...checked.matchAll(QUOTED)].map(([, name]) =>
+  const found = new Set([...[...checked.matchAll(QUOTED)].map(([, name]) => name), ...written(file, checked)]);
+  const names = [...found].map((name) =>
     bare(name.startsWith("@/") ? path.posix.join("src", name.slice(2)) : path.posix.join(path.posix.dirname(file), name)));
-  return names.filter((name) => FAKE.test(name) || UNREADABLE.test(name) || TEST_ONLY.test(name));
+  const refused = names.filter((name) => FAKE.test(name) || UNREADABLE.test(name) || TEST_ONLY.test(name));
+  return refused.length > 0 ? refused : putTogether(file, checked);
 }
 
 const WHY = "Outside a route's development switch the app may not name a fake or a test file, not even in a comment: write `fake.ts` "
@@ -102,6 +125,9 @@ describe("the app uses a lane's fake only behind the development switch", () => 
     ["a screen", "src/app/pilot/inbox/page.tsx", "const rules = await import(`@/domains/pilot/${lane}/fake`);"],
     ["a screen, by a name put together", "src/app/pilot/inbox/page.tsx", "const rules = await import(`@/domains/pilot/inbox/fake-${part}`);"],
     ["a rule, by a name put together", "src/domains/pilot/inbox/rules.ts", "const rules = await import(`./${part}`);"],
+    ["a screen, by a name that begins with a part put together", "src/app/pilot/inbox/page.tsx", "const rules = await import(`${lane}/fake`);"],
+    ["a screen, by a name from elsewhere", "src/app/pilot/inbox/page.tsx", "const rules = await import(lane);"],
+    ["a screen, after a comment with a lone quote", "src/app/pilot/inbox/page.tsx", '/* "@/ */ import { rules } from "@/domains/pilot/inbox/fake-rules";'],
     ["a page, through a test", "src/app/pilot/inbox/page.tsx", 'import { canContact } from "@/domains/pilot/inbox/fake-rules.test";'],
     ["a page, by a roundabout path", "src/app/pilot/inbox/page.tsx", 'import { canContact } from "@/domains/pilot/people/../inbox/fake-rules";'],
     ["an adapter", "src/adapters/pilot/inbox/store.ts", 'import { notices } from "@/domains/pilot/inbox/fake-notices";'],
