@@ -10,7 +10,8 @@ export const boundaryOf = (contentType: string): string | null => FORM_TYPE.exec
 
 /** The most for the lines above a part. A file name has up to 255 characters, and a browser writes up to 3 bytes for each. */
 export const PART_HEAD_MAX = 4096;
-const PART_HEAD = /^\r\nContent-Disposition: form-data; name="(?:(request)"\r\n|(photo)"; filename=")/;
+/** The name of a header has no case, and the names of the two parts do. */
+const PART_HEAD = /^\r\n[Cc][Oo][Nn][Tt][Ee][Nn][Tt]-[Dd][Ii][Ss][Pp][Oo][Ss][Ii][Tt][Ii][Oo][Nn]: form-data; name="(?:(request)"\r\n|(photo)"; filename=")/;
 
 /** What the two parts hold, as views of the form, or null for any other form. */
 export function readPhotoForm(bytes: Uint8Array, boundary: string): { request: Uint8Array; photo: Uint8Array } | null {

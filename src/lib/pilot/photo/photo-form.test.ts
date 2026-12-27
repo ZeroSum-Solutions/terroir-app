@@ -22,6 +22,7 @@ describe("the form with a photo", () => {
     expect(read(request + photo + END)).toEqual(right);
     expect(read(photo + request + END)).toEqual(right);
     expect(read(`${request}${photo}${EDGE}--`)).toEqual(right); // some programs leave out the last line break
+    expect(read(`${request}${photo}${END}`.replaceAll("Content-Disposition", "content-disposition"))).toEqual(right); // others write headers in small letters
     for (const name of ["", "caf\xc3\xa9 %22x%22%0D%0A.jpg", "semi;colon=x\\.jpg", 'filename="request', "x".repeat(765)]) {
       expect(read(request + part(`${DISPOSITION}"photo"; filename="${name}"`, "7") + END), name).toEqual(["{}", "7"]);
     }
