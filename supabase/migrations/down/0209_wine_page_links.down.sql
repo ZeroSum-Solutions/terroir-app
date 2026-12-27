@@ -1,7 +1,7 @@
 -- Down 0209: 0208 as it was. It stops while a wine is linked, or was once.
 -- Only the first lock waits. If another is busy, the file stops with 55P03 before it changes anything: run it again.
 lock table public.actors in access exclusive mode;
-lock table public.wine_page_links in access exclusive mode nowait;
+lock table public.tenants,public.pilot_releases,public.wine_pages,public.wine_page_links in access exclusive mode nowait;
 do $$begin
  if exists(select 1 from public.wine_page_links) then
   raise exception using errcode='55000',message='WINE_PAGE_LINKS_DOWN_REQUIRES_NO_ROWS';end if;
