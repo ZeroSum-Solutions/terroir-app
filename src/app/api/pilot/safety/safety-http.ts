@@ -1,6 +1,6 @@
 import { callsAs } from "@/adapters/pilot/people/people-calls";
 import { PeopleUnavailable } from "@/adapters/pilot/people/people-rpc";
-import { createContact, isConnected } from "@/adapters/pilot/safety/contact";
+import { createContact } from "@/adapters/pilot/safety/contact";
 import { safetyRequestSchema, type SafetyRequest } from "@/domains/pilot/safety/port";
 import { pinSession, type NoSession, type PinnedSession } from "@/lib/auth/pinned-session";
 import { isSameOrigin } from "@/lib/auth/session-http";
@@ -13,16 +13,15 @@ const BODY_LIMIT = 16384;
 const NOTHING_SAVED = "Terroir can't answer right now, so nothing was saved. Try again in a moment.";
 const MAYBE_SAVED = "We don't know if this was saved. Send it again in a moment. Nothing is saved twice.";
 
-/** The database has no reports yet: they come with migration 0203, and the app may reach a server before it. Any other function that is missing is a fault. */
+/** The database has no such function yet: reports come with migration 0203 and decisions with 0204, and the app may reach a server before them. Any other function that is missing is a fault. */
 const isMissing = ({ command }: SafetyRequest, error: unknown): boolean =>
-  command.kind === "report" && error instanceof PeopleUnavailable && (error.cause as { code?: unknown } | undefined)?.code === "PGRST202";
+  (command.kind === "report" || command.kind === "decide") && error instanceof PeopleUnavailable && (error.cause as { code?: unknown } | undefined)?.code === "PGRST202";
 
 /** POST /api/pilot/safety. The body never says who is asking: that is the owner of the session, as Auth names them now. */
 export async function commandSafety(request: Request): Promise<Response> {
   if (!isSameOrigin(request)) return words("NOT_ALLOWED", "Request not allowed.", 403);
   const asked = await readRequest(request);
   if (asked instanceof Response) return asked;
-  if (!isConnected(asked)) return notReady();
   const early = await closed(NOTHING_SAVED);
   if (early) return early;
   let session: PinnedSession | NoSession;
