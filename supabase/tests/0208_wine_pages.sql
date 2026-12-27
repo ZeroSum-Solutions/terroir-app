@@ -85,6 +85,17 @@ select is(member_internal.name_wine(pg_temp.wine('other'),pg_temp.edition('hill'
 select is(pg_temp.said(format('select pg_temp.vintage(1,43,%L,to_jsonb(extract(year from now())::integer+2))',pg_temp.wine('hill'))),'PT422 WINES_YEAR_AHEAD','a year that has not come');
 select is(pg_temp.said($$select pg_temp.add(1,44,pg_temp.typed('Later'),to_jsonb(extract(year from now())::integer+2))$$),'PT422 WINES_YEAR_AHEAD','nor with a new page');
 select is(pg_temp.said(format('select pg_temp.vintage(1,45,%L,%L)',pg_temp.key(999),'2016')),'42501 WINES_NOT_FOUND','no such page');
+-- Who may not act is told so before the page is looked up: here the lookup itself fails, and what is undone puts it back.
+create function pg_temp.unseen(q text) returns text language plpgsql as $f$
+begin
+ create or replace function member_internal.wine_now(p_wine_id uuid,p_edition_id uuid,out wine_id uuid,out edition_id uuid) returns setof record
+ language plpgsql stable security definer set search_path='' as $$ begin raise exception 'LOOKED';end $$;
+ execute q;return 'ok';
+exception when others then return sqlerrm;end $f$;
+select is(pg_temp.unseen(format('select pg_temp.vintage(1,46,%L,%L)',pg_temp.wine('hill'),'2015')),'LOOKED','a member in good standing has the page looked up');
+select is(pg_temp.unseen(format('insert into public.age_confirmations(member_id,rule_version,country,data_region) values(%L,%L,%L,%L);select pg_temp.vintage(2,47,%L,%L)',
+ pg_temp.member(2),'age-0','US','local-synthetic',pg_temp.wine('hill'),'2015')),'PEOPLE_AGE_NEEDED','one whose age answer is old does not');
+select is(pg_temp.unseen(format('update public.surface_switches set is_on=false where kind=%L;select member_internal.assert_can_act(%L,%L,%L)','wine_page',pg_temp.actor(1),'add_vintage','wine_page')),'SAFETY_NOT_OPEN','and the switch holds for vintages');
 
 -- What is refused before anything else.
 select is(pg_temp.said(format('select pg_temp.add(1,50,pg_temp.typed(%L,%L),%L,%L)',n,m,v,x)),'22023 WINES_REQUEST_INVALID',what) from (values

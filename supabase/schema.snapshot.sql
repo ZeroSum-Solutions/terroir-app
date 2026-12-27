@@ -26163,6 +26163,8 @@ begin
   if answer is null then raise exception using errcode='42501',message='WINES_NOT_FOUND';end if;
   return jsonb_set(prior,'{wine}',answer);
  end if;
+ -- Asked before the page is looked up as well, so that waiting for it tells nobody else that it is there.
+ perform member_internal.assert_standing(mine.actor_id);
  select n.wine_id into page from member_internal.wine_now((p_command->>'wineId')::uuid,null) n;
  if page is not null then perform member_internal.lock_item('wine_page',page);end if;
  perform member_internal.assert_can_act(mine.actor_id,'add_vintage','wine_page');
