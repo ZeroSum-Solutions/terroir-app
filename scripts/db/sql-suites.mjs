@@ -13,10 +13,30 @@ import { clusterGuardSql } from "../local/live-verification.mjs";
 import { PGTAP_PRELUDE, parseTap } from "../local/verify-phase.mjs";
 import { acquireStackLock } from "./lock.mjs";
 import { forwardMigrations } from "./migrations.mjs";
-import { preflightForwardSuite } from "./sql-suite-plain.mjs";
+import { preflightForwardSuite, roundtripFileProblem } from "./sql-suite-plain.mjs";
 import { LEGACY_HISTORY_FLAG, PSQL_TIMEOUT_MS, assertHistoryMatches, assertOwnedStack, candidateStatus, pinnedQuery, redact, requireNetworkId, takeLegacyHistoryFlag } from "./stack.mjs";
 
 export { FORWARD_SUITE_HEADER, plainFileProblem, preflightForwardSuite, sqlStatements } from "./sql-suite-plain.mjs";
+
+/**
+ * The member migrations. Each builds on the ones before it, so a round trip takes all later ones back first, newest first.
+ * Their down files refuse while there are members, and what joining writes can't be deleted, so a round trip on a stack
+ * that people have joined on first empties it of them and their photo files. The ROLLBACK brings everything back.
+ */
+const MEMBER_MIGRATIONS = [
+  "0198_member_accounts",
+  "0199_member_profiles",
+  "0200_member_profile_commands",
+  "0201_member_safety",
+  "0202_member_follows",
+  "0203_member_reports",
+  "0204_member_moderation",
+  "0205_member_media",
+  "0206_member_reads",
+  "0207_member_safety_reads",
+];
+const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports,public.moderation_actions,public.moderator_grants,public.member_media cascade;"
+  + "set local storage.allow_delete_query='true';delete from storage.objects where bucket_id='member-media';set local storage.allow_delete_query='false';";
 
 /** Active forward pgTAP suites run against the full bootstrapped schema (0001..latest). */
 export const FORWARD_SQL_SUITES = [
@@ -42,6 +62,14 @@ export const FORWARD_SQL_SUITES = [
   "supabase/tests/0186_stock_read_speed.sql",
   "supabase/tests/0187_undo_before_count.sql",
   "supabase/tests/0190_operation_lookup.sql",
+  "supabase/tests/0191_count_moved_stock.sql",
+  "supabase/tests/0192_receive_account_unit.sql",
+  "supabase/tests/0193_correct_before_count.sql",
+  "supabase/tests/0194_count_reversed_delivery.sql",
+  "supabase/tests/0195_undo_after_other_place.sql",
+  "supabase/tests/0196_ask_count_baseline.sql",
+  "supabase/tests/0197_correct_counted_delivery.sql",
+  ...MEMBER_MIGRATIONS.map((name) => `supabase/tests/${name}.sql`),
   "supabase/tests/agent_catalog_search.test.sql",
   "supabase/tests/agent_count_proposals.test.sql",
   "supabase/tests/agent_conversation_state.test.sql",
@@ -74,11 +102,13 @@ export const ROLLBACK_DOWN_ASSERTIONS = [
 
 /**
  * Recent additive migrations verified by a rolled-back down -> up round-trip on the bootstrapped stack.
- * A pair may name a `seed` file, sent between down and up, and a `check` file, sent after up.
+ * A pair may name a `seed` file, sent between down and up, and a `check` file, sent after up. `unwind` names the down files of
+ * later migrations that build on this one, sent first; the ROLLBACK brings them back. `clear` runs before all of them.
  */
 export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
   name: "0170_agent_receiving_proposals", up: "supabase/migrations/0170_agent_receiving_proposals.sql",
   down: "supabase/migrations/down/0170_agent_receiving_proposals.down.sql",
+  unwind: ["supabase/migrations/down/0196_ask_count_baseline.down.sql"],
 }, {
   name: "0171_agent_conversation_state", up: "supabase/migrations/0171_agent_conversation_state.sql",
   down: "supabase/migrations/down/0171_agent_conversation_state.down.sql",
@@ -94,15 +124,18 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 }, {
   name: "0175_restaurant_onboarding", up: "supabase/migrations/0175_restaurant_onboarding.sql",
   down: "supabase/migrations/down/0175_restaurant_onboarding.down.sql",
+  unwind: ["supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
 }, {
   name: "0176_service_write_offs", up: "supabase/migrations/0176_service_write_offs.sql",
   down: "supabase/migrations/down/0176_service_write_offs.down.sql",
+  unwind: ["supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
 }, {
   name: "0177_write_off_guards", up: "supabase/migrations/0177_write_off_guards.sql",
   down: "supabase/migrations/down/0177_write_off_guards.down.sql",
 }, {
   name: "0178_batch_setup_and_move", up: "supabase/migrations/0178_batch_setup_and_move.sql",
   down: "supabase/migrations/down/0178_batch_setup_and_move.down.sql",
+  unwind: ["supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
 }, {
   name: "0179_venue_settings", up: "supabase/migrations/0179_venue_settings.sql",
   down: "supabase/migrations/down/0179_venue_settings.down.sql",
@@ -122,7 +155,35 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 }, {
   name: "0190_operation_lookup", up: "supabase/migrations/0190_operation_lookup.sql",
   down: "supabase/migrations/down/0190_operation_lookup.down.sql",
-}];
+}, {
+  name: "0191_count_moved_stock", up: "supabase/migrations/0191_count_moved_stock.sql",
+  down: "supabase/migrations/down/0191_count_moved_stock.down.sql",
+  unwind: ["supabase/migrations/down/0195_undo_after_other_place.down.sql", "supabase/migrations/down/0194_count_reversed_delivery.down.sql"],
+  seed: "supabase/tests/0191_roundtrip_seed.sql", check: "supabase/tests/0191_roundtrip_check.sql",
+}, {
+  name: "0192_receive_account_unit", up: "supabase/migrations/0192_receive_account_unit.sql",
+  down: "supabase/migrations/down/0192_receive_account_unit.down.sql",
+}, {
+  name: "0193_correct_before_count", up: "supabase/migrations/0193_correct_before_count.sql",
+  down: "supabase/migrations/down/0193_correct_before_count.down.sql",
+  unwind: ["supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
+}, {
+  name: "0194_count_reversed_delivery", up: "supabase/migrations/0194_count_reversed_delivery.sql",
+  down: "supabase/migrations/down/0194_count_reversed_delivery.down.sql",
+}, {
+  name: "0195_undo_after_other_place", up: "supabase/migrations/0195_undo_after_other_place.sql",
+  down: "supabase/migrations/down/0195_undo_after_other_place.down.sql",
+}, {
+  name: "0196_ask_count_baseline", up: "supabase/migrations/0196_ask_count_baseline.sql",
+  down: "supabase/migrations/down/0196_ask_count_baseline.down.sql",
+  seed: "supabase/tests/0196_roundtrip_seed.sql", check: "supabase/tests/0196_roundtrip_check.sql",
+}, {
+  name: "0197_correct_counted_delivery", up: "supabase/migrations/0197_correct_counted_delivery.sql",
+  down: "supabase/migrations/down/0197_correct_counted_delivery.down.sql",
+}, ...MEMBER_MIGRATIONS.map((name, index) => ({
+  name, up: `supabase/migrations/${name}.sql`, down: `supabase/migrations/down/${name}.down.sql`, clear: NO_MEMBERS,
+  ...(index < MEMBER_MIGRATIONS.length - 1 && { unwind: MEMBER_MIGRATIONS.slice(index + 1).map((later) => `supabase/migrations/down/${later}.down.sql`).reverse() }),
+}))];
 
 /** Python source-contract suites governing multi-session concurrency folders. */
 export const CONCURRENCY_CONTRACT_SUITES = [
@@ -280,22 +341,40 @@ function runForward(history, stack) {
   }
 }
 
-/** One pair as sent: down, its seed if any, up, its check if any, all undone. */
-export function roundtripScript(pair, systemIdentifier, root = REPO_ROOT) {
-  const files = [pair.down, pair.seed, pair.up, pair.check].filter(Boolean);
-  return ["BEGIN;", clusterGuardSql(systemIdentifier), ...files.map((file) => readFileSync(resolve(root, file), "utf8")), "ROLLBACK;"].join("\n");
+/** The files of one pair as text, in the order they are sent. One that the check finds unsafe, or can't follow, is refused before anything is sent. */
+function roundtripFiles(pair, root = REPO_ROOT) {
+  return [...(pair.unwind ?? []), pair.down, pair.seed, pair.up, pair.check].filter(Boolean).map((file) => {
+    const bytes = readFileSync(resolve(root, file)), problem = roundtripFileProblem(bytes);
+    if (problem) throw new Error(`REFUSING: ${file} (round trip of ${pair.name}) ${problem}. The runner owns the transaction of every round trip (docs/runbooks/sql-suites.md).`);
+    return bytes.toString("utf8");
+  });
+}
+
+/** The last line a round trip prints. Without it the script was cut short, whatever psql's exit code says. */
+const ROUND_TRIP_COMPLETE = "ROUND_TRIP_COMPLETE";
+
+/** One pair as sent: its clearing if any, later downs if any, down, its seed if any, up, its check if any, all undone.
+ * The marker set after BEGIN must still hold after the last file, or the round trip fails, as for a forward suite. With
+ * AUTOCOMMIT off, whatever follows a commit that the check did not see is still rolled back. */
+export function roundtripScript(pair, systemIdentifier, root = REPO_ROOT, marker = randomBytes(16).toString("hex")) {
+  const check = `do $roundtrip_runner$ begin if current_setting('terroir.roundtrip_runner', true) is distinct from '${marker}' then raise exception 'ROUND_TRIP_LEFT_RUNNER_TRANSACTION'; end if; end $roundtrip_runner$;`;
+  return ["\\set AUTOCOMMIT off", "BEGIN;", clusterGuardSql(systemIdentifier), `set local terroir.roundtrip_runner = '${marker}';`, pair.clear ?? "", ...roundtripFiles(pair, root),
+    check, `select '${ROUND_TRIP_COMPLETE}';`, "ROLLBACK;"].join("\n");
 }
 
 function runRollback(history, stack, only) {
   assertCleanInventory();
   const downCheck = spawnSync("node", ["scripts/check-down-migrations.mjs"], { cwd: REPO_ROOT, stdio: "inherit" });
   if (downCheck.status !== 0) throw new Error(`downs:check failed (exit ${downCheck.status ?? 1})`);
+  const pairs = ROLLBACK_ROUNDTRIP_MIGRATIONS.filter(({ name }) => !only || name.startsWith(`${only}_`));
+  // Every file is checked before the lock is taken and before any pair runs.
+  for (const pair of pairs) roundtripFiles(pair);
   const release = stack.lock("db:test:rollback");
   try {
-    const { read, systemIdentifier } = checkedStack(stack, history);
-    const pairs = ROLLBACK_ROUNDTRIP_MIGRATIONS.filter(({ name }) => !only || name.startsWith(`${only}_`));
+    const { read, systemIdentifier } = checkedStack(stack, history, forwardPsql());
     for (const pair of pairs) {
-      read.sql(roundtripScript(pair, systemIdentifier));
+      const output = read.sql(roundtripScript(pair, systemIdentifier));
+      if (output.split("\n").at(-1) !== ROUND_TRIP_COMPLETE) throw new Error(`round trip of ${pair.name} did not run to its end`);
       console.log(`rollback down->up ${pair.check ? "check" : "smoke test"} ok (rolled back): ${pair.name}`);
     }
     if (only) console.log(`NOT RUN (only ${only} was asked for): ${ROLLBACK_ROUNDTRIP_MIGRATIONS.length - pairs.length} other round trip(s)`);

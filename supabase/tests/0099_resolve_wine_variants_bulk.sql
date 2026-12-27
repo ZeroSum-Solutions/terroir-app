@@ -13,26 +13,10 @@ select plan(11);
 
 -- Fixtures: a real restaurant + membership, created as postgres (table
 -- owner bypasses RLS) since `authenticated` has no insert policy on
--- restaurants/memberships outside the signup trigger. Prefers an existing
--- seeded auth user, and falls back to inserting one synthetic user inside
--- this rolled-back transaction on an empty bootstrapped database.
---
--- The lookup PREFERS the dev-stack user but does not require it.
--- scripts/local/seed-local.mjs creates DEV_BYPASS_EMAIL, which only
--- DEFAULTS to devlocal@terroir.test — so on any stack that sets that
--- variable (or that was seeded by scripts/seed-local-supabase.mjs, which
--- creates owner+local@terroir.test instead) the hardcoded address does
--- not exist. The cross join then yields no rows, the fixture table is
--- empty, request.jwt.claim.sub is set to NULL, no membership exists, and
--- the very first resolve_wine_variants_bulk call dies on wine_variants'
--- RLS insert policy — aborting the file before a single one of the 11
--- planned tests reports. That failure reads exactly like an RLS
--- regression in the function under test and is not one, which is the
--- specific trap this ordering avoids. Any authenticated user works here;
--- the test needs a user id to hang a membership on, not a named person.
+-- restaurants/memberships outside the signup trigger. The user is a
+-- synthetic one, made here and undone at the end, never one that is on the
+-- stack already: a member account can't be given a restaurant (0198).
 create temporary table _t9099_fixture (restaurant_id uuid, user_id uuid) on commit drop;
--- On a cleanly bootstrapped empty database, auth.users has zero rows; seed one
--- synthetic user inside this rolled-back transaction so the test is self-contained.
 insert into auth.users (id, aud, role, email, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
 values ('f0990000-0000-4000-8000-000000000001', 'authenticated', 'authenticated', 'rwvb-test@test.invalid', '{}', '{"restaurant_name":"P2 RWVB Seed"}', now(), now())
 on conflict (id) do nothing;
@@ -40,11 +24,7 @@ with new_restaurant as (
   insert into public.restaurants (name) values ('P2 RWVB Test') returning id
 )
 insert into _t9099_fixture (restaurant_id, user_id)
-select nr.id, u.id
-from new_restaurant nr,
-     (select id from auth.users
-       order by (email = 'devlocal@terroir.test') desc, created_at
-       limit 1) u;
+select id, 'f0990000-0000-4000-8000-000000000001' from new_restaurant;
 insert into public.memberships (user_id, restaurant_id, role)
 select user_id, restaurant_id, 'owner' from _t9099_fixture;
 

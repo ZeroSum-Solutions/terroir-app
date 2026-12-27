@@ -167,10 +167,10 @@ describe("readLiveReconciliationWindow Astra regressions", () => {
     const eventQueries = queries.filter((q) => q.table === "physical_stock_events");
     expect(eventQueries.length).toBeGreaterThan(0);
     // Further reads take back changes made since the closing count, to know what was in stock then.
-    // They start at the closing count and leave out ordinary pours: only a pour of a sealed bottle
+    // They take what was recorded since the closing count and leave out ordinary pours: only a pour of a sealed bottle
     // (sold whole) and an undo that returns an ended bottle change what is held.
     const later = eventQueries.filter((q) => q.ltes.length === 0);
-    for (const q of later) expect(q.gtes).toContainEqual(["occurred_at", CLOSE_AT]);
+    for (const q of later) expect(q.gtes).toContainEqual(["recorded_at", CLOSE_AT]);
     const own = (eqs: [string, unknown][]) => eqs.filter(([column]) => !["owner_tenant_id", "venue_id"].includes(column));
     // A read asks for pages until one comes back empty, so the same question can appear twice.
     const asked = new Map(later.map((q) => [JSON.stringify([q.eqs, q.ins]), { eqs: own(q.eqs), ins: q.ins }]));

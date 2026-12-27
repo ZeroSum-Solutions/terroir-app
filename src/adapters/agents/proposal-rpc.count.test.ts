@@ -41,7 +41,7 @@ describe("count proposals over the RPCs", () => {
     expect(await receiving.undo(scope, { proposalId: PROPOSAL, digest: DIGEST, undoKey: OPERATION, reason: "Miscount" })).toEqual(proposalView());
   });
 
-  it.each(["AGENT_COUNT_ITEM_UNAVAILABLE", "AGENT_COUNT_UNDO_UNAVAILABLE", "AGENT_COUNT_BASIS_CHANGED"])("keeps the count refusal %s", (message) => {
+  it.each(["AGENT_COUNT_ITEM_UNAVAILABLE", "AGENT_COUNT_UNDO_UNAVAILABLE", "AGENT_COUNT_BASIS_CHANGED", "PHYSICAL_COUNT_DELIVERY_REVERSED"])("keeps the count refusal %s", (message) => {
     expect(mapProposalError({ code: "22023", message })).toBeInstanceOf(ProposalError);
   });
 

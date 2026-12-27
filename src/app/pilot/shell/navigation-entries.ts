@@ -1,13 +1,14 @@
 import type { LucideIcon } from "lucide-react";
-import { Archive, Compass, ListChecks, PackageOpen, ShoppingCart, SlidersHorizontal, Store, Sun, Users, Wine } from "lucide-react";
+import { Compass, ListChecks, PackageOpen, ShoppingCart, SlidersHorizontal, Store, Sun, Users, Wine } from "lucide-react";
 import { workspaceHref, type WorkspaceContext, type WorkspacePath } from "@/domains/personas/workspace-context";
+import { consumerTabs } from "./consumer-tabs";
 
-/** One link in the workspace navigation. `pathname` marks the current page. */
-export type NavigationEntry = { pathname: string; href: string; label: string; Icon: LucideIcon };
+/** One link in the workspace navigation. `pathname` marks the current page. A consumer entry adds `also`: see `isCurrent`. */
+export type NavigationEntry = { pathname: string; href: string; label: string; Icon: LucideIcon; also?: readonly string[] };
 
 const ICONS: Record<string, LucideIcon> = {
   "/pilot/today": Sun, "/pilot/service": Wine, "/pilot/receiving": PackageOpen,
-  "/pilot/count": ListChecks, "/pilot/collection": Archive, "/pilot/discovery": Compass,
+  "/pilot/count": ListChecks, "/pilot/discovery": Compass,
   "/pilot/setup": Store, "/pilot/setup/venue": SlidersHorizontal, "/pilot/team": Users, "/pilot/purchasing": ShoppingCart,
 };
 
@@ -21,12 +22,9 @@ export function firstPath(context: WorkspaceContext): WorkspacePath {
   return "/pilot/today";
 }
 
-/** The daily work, in the order a shift uses it. Shown as phone tabs and first in the sidebar. */
+/** The daily work, in the order a shift uses it, or a person's own tabs. Shown as phone tabs and first in the sidebar. */
 export function workEntries(context: WorkspaceContext): NavigationEntry[] {
-  if (context.kind === "personal") return [
-    ...(context.capabilities.collection ? [entry("/pilot/collection", "Collection", context)] : []),
-    entry("/pilot/discovery", "Discover", context),
-  ];
+  if (context.kind === "personal") return consumerTabs(context);
   return [
     entry("/pilot/today", "Today", context),
     ...(context.capabilities.service ? [entry("/pilot/service", "Service", context)] : []),

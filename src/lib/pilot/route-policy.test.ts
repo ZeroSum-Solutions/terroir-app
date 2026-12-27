@@ -1,10 +1,11 @@
 // @vitest-environment node
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { NextRequest } from "next/server";
 import { describe, expect, it } from "vitest";
+import { CONSUMER_PAGES } from "@/domains/personas/consumer-pages";
 import { proxy } from "../../proxy";
-import { classifyPilotRoute } from "./route-policy";
+import { CANDIDATE_PAGES, classifyPilotRoute } from "./route-policy";
 
 const BRAND_ASSET_PATHS = [
   "/icon.png",
@@ -156,6 +157,22 @@ describe("candidate route policy", () => {
     ["HEAD", "/pilot/count"],
   ])("allows exact candidate method %s %s", (method, pathname) => {
     expect(classifyPilotRoute(pathname, method)).not.toBe("denied");
+  });
+
+  it.each(CONSUMER_PAGES)("admits the consumer page %s to reads only, by its exact address", (pathname) => {
+    expect(existsSync(resolve(process.cwd(), `src/app${pathname}/page.tsx`))).toBe(true);
+    for (const method of ["GET", "HEAD"]) expect(classifyPilotRoute(pathname, method)).toBe("candidate-page");
+    for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) expect(classifyPilotRoute(pathname, method)).toBe("denied");
+    for (const near of [`${pathname}/`, `${pathname}/other`, pathname.toUpperCase(), `${pathname}s`, pathname.replace("/pilot/", "/pilot%2F")]) expect(classifyPilotRoute(near, "GET")).toBe("denied");
+  });
+
+  it("opens every page under /pilot, and lists each one as a restaurant page or a consumer page", () => {
+    const restaurant = ["", "/account", "/cellar", "/collection", "/count", "/discovery", "/purchasing", "/receiving", "/service", "/setup", "/setup/venue", "/start", "/team", "/today", "/tour"].map((page) => `/pilot${page}`);
+    const files = readdirSync(resolve(process.cwd(), "src/app/pilot"), { recursive: true, encoding: "utf8" })
+      .filter((file) => /(^|\/)page\.tsx$/u.test(file)).map((file) => join("/pilot", dirname(file)));
+    expect(files.sort()).toEqual([...restaurant, ...CONSUMER_PAGES].sort());
+    expect(files.filter((page) => classifyPilotRoute(page, "GET") !== "candidate-page")).toEqual([]);
+    expect([...CANDIDATE_PAGES].sort()).toEqual(files);
   });
 
   it("admits the root entrance as a document read only", () => {
@@ -368,6 +385,19 @@ it("admits one method on each exact purchasing, brief, open-age, chat list, loss
       expect(classifyPilotRoute(path, method), `${method} ${path}`).toBe(method === allowed ? "candidate-api" : "denied");
     }
     for (const variant of [path + "/", path.toUpperCase(), path + "/export", path + ".csv"]) expect(classifyPilotRoute(variant, allowed), variant).toBe("denied");
+  }
+});
+
+it.each([
+  "age", "bottles", "clubs", "feed", "inbox", "label", "learn", "market", "media", "people", "producers", "reviews",
+  "safety", "storage", "story", "wines",
+])("admits only GET and POST on the one consumer route of %s", (name) => {
+  const path = `/api/pilot/${name}`;
+  for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+    expect(classifyPilotRoute(path, method), `${method} ${path}`).toBe(["GET", "POST"].includes(method) ? "candidate-api" : "denied");
+  }
+  for (const variant of [path + "/", path.toUpperCase(), path + "/export", path + ".json", path + "s"]) {
+    for (const method of ["GET", "POST"]) expect(classifyPilotRoute(variant, method), `${method} ${variant}`).toBe("denied");
   }
 });
 

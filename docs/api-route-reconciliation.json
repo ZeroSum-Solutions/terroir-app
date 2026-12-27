@@ -9,7 +9,7 @@
     "concreteRequirementCount": 32,
     "exactDiscoveredCount": 17,
     "plannedPromiseCount": 15,
-    "extensionDiscoveredCount": 163,
+    "extensionDiscoveredCount": 195,
     "crossCuttingRequirementCount": 6,
     "ter020LeafCount": 8
   },
@@ -619,6 +619,18 @@
       "semanticAliasContext": []
     },
     {
+      "operationId": "api:GET:/api/pilot/age",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/age",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
       "operationId": "api:GET:/api/pilot/agent/conversations",
       "classification": "extension",
       "concreteRequirementId": null,
@@ -679,6 +691,18 @@
       "semanticAliasContext": []
     },
     {
+      "operationId": "api:GET:/api/pilot/bottles",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/bottles",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
       "operationId": "api:GET:/api/pilot/brief",
       "classification": "extension",
       "concreteRequirementId": null,
@@ -692,6 +716,18 @@
     },
     {
       "operationId": "api:HEAD:/api/pilot/catalog",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:GET:/api/pilot/clubs",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/clubs",
       "classification": "extension",
       "concreteRequirementId": null,
       "semanticAliasContext": []
@@ -757,6 +793,90 @@
       "semanticAliasContext": []
     },
     {
+      "operationId": "api:GET:/api/pilot/feed",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/feed",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:GET:/api/pilot/inbox",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/inbox",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:GET:/api/pilot/label",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/label",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:GET:/api/pilot/learn",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/learn",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:GET:/api/pilot/market",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/market",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:GET:/api/pilot/media",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/media",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:GET:/api/pilot/people",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/people",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
       "operationId": "api:GET:/api/pilot/physical/history",
       "classification": "extension",
       "concreteRequirementId": null,
@@ -812,6 +932,18 @@
     },
     {
       "operationId": "api:POST:/api/pilot/pos/mappings",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:GET:/api/pilot/producers",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/producers",
       "classification": "extension",
       "concreteRequirementId": null,
       "semanticAliasContext": []
@@ -878,6 +1010,30 @@
     },
     {
       "operationId": "api:GET:/api/pilot/reconciliation",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:GET:/api/pilot/reviews",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/reviews",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:GET:/api/pilot/safety",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/safety",
       "classification": "extension",
       "concreteRequirementId": null,
       "semanticAliasContext": []
@@ -979,6 +1135,30 @@
       "semanticAliasContext": []
     },
     {
+      "operationId": "api:GET:/api/pilot/storage",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/storage",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:GET:/api/pilot/story",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/story",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
       "operationId": "api:GET:/api/pilot/team",
       "classification": "extension",
       "concreteRequirementId": null,
@@ -992,6 +1172,18 @@
     },
     {
       "operationId": "api:POST:/api/pilot/team/revoke",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:GET:/api/pilot/wines",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/wines",
       "classification": "extension",
       "concreteRequirementId": null,
       "semanticAliasContext": []

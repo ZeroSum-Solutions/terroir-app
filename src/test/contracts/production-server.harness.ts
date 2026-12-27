@@ -88,6 +88,8 @@ function writeApp(dir: string): void {
   for (const route of ["health", "pilot/receiving/export", "pilot/collection/photo"]) {
     write(`src/app/api/${route}/route.ts`, `export { GET } from "@/app/api/${route}/route";\nexport const dynamic = "force-dynamic";\n`);
   }
+  // Says what a lane's route would see. The server below is started with the lane fakes switched on.
+  write("src/app/api/pilot/wines/route.ts", 'import { pilotFakesOn } from "@/lib/pilot/fakes";\nexport const dynamic = "force-dynamic";\nexport function GET() { return Response.json({ fakes: pilotFakesOn(), asked: process.env.TERROIR_PILOT_FAKES }); }\n');
   copyFileSync(path.join(ROOT, "src/proxy.ts"), path.join(dir, "src/proxy.ts"));
   mkdirSync(path.join(dir, "public"));
   for (const file of ["sw.js", "offline.html"]) copyFileSync(path.join(ROOT, "public", file), path.join(dir, "public", file));
@@ -142,14 +144,15 @@ export async function startProductionServer(publicOrigin: string): Promise<Produ
     // Nothing is inherited but the basics, so no real address or key can reach this server.
     const env: NodeJS.ProcessEnv = {
       PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1",
-      NEXT_PUBLIC_APP_URL: publicOrigin,
+      NEXT_PUBLIC_APP_URL: publicOrigin, TERROIR_PILOT_FAKES: "on",
       NEXT_PUBLIC_SUPABASE_URL: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`,
       NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "synthetic", NEXT_PUBLIC_SUPABASE_AUTH_COOKIE_NAME: COOKIE,
     };
     const build = runNext(dir, ["build"], env, BUILD_MS);
     child = build.child;
     await build.finished;
-    const server = runNext(dir, ["start", "-H", "127.0.0.1", "-p", "0"], env, START_MS, /http:\/\/127\.0\.0\.1:(\d+)[\s\S]*Ready/);
+    // Started as if someone had asked for a development server: what the build has settled must not follow that.
+    const server = runNext(dir, ["start", "-H", "127.0.0.1", "-p", "0"], { ...env, NODE_ENV: "development" }, START_MS, /http:\/\/127\.0\.0\.1:(\d+)[\s\S]*Ready/);
     child = server.child;
     const match = await server.finished;
     return { origin: `http://127.0.0.1:${match?.[1]}`, close };

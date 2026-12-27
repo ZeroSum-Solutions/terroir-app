@@ -131,8 +131,8 @@ function recordsNotice(answer: ReadLabels): string | null {
   return sentences.length === 0 ? null : sentences.join(" ");
 }
 
-/** The longest message a person is shown; the stored reply is clipped to the same length (REPLY_TEXT_LIMIT). */
-export const MESSAGE_LIMIT = 8000;
+/** The longest message with a notice. It is stored whole: REPLY_TEXT_LIMIT less the REPLY_MARK_ROOM that the store keeps for its mark. */
+export const MESSAGE_LIMIT = 7979;
 const BREAK = "\n\n";
 
 /** The first `room` UTF-16 units of `text`, one fewer when the cut would leave a high surrogate without its pair. */
@@ -149,10 +149,10 @@ function clipUnits(text: string, room: number): string {
  * character in two.
  */
 export function withNotice(text: string, notice: string | null): string {
-  if (notice === null) return text;
-  const room = MESSAGE_LIMIT - BREAK.length - notice.length;
+  const added = notice === null ? "" : `${BREAK}${notice}`;
+  const room = MESSAGE_LIMIT - added.length;
   const words = text.length > room ? clipUnits(text, room).trimEnd() : text;
-  return `${words}${BREAK}${notice}`;
+  return `${words}${added}`;
 }
 
 const escaped = (sentence: string) => sentence.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

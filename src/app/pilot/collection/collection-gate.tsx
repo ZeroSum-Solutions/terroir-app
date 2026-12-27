@@ -1,4 +1,7 @@
+"use client";
+
 import Link from "next/link";
+import { guarded } from "@/lib/pilot/guarded-link";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { BOUNDARY_LINK_PRIMARY } from "../boundaries/recovery-shell";
 
@@ -28,7 +31,7 @@ export function CollectionGate({ block, retained, refresh }: { block: Collection
       {retained ? <p>An unconfirmed change from your previous session is kept on this device. Sign back in to the same account to confirm it.</p> : null}
       {block ? (
         <div className="flex flex-wrap items-center gap-md">
-          {block === "denied" ? <Link className={BOUNDARY_LINK_PRIMARY} href="/pilot">Go to your home page</Link> : null}
+          {block === "denied" ? <Link className={BOUNDARY_LINK_PRIMARY} href="/pilot" onClick={guarded("/pilot")}>Go to your home page</Link> : null}
           {block === "signed-out"
             ? <a className={BOUNDARY_LINK_PRIMARY} href="/login">Sign in</a>
             : <PressButton onClick={refresh}>Try again</PressButton>}

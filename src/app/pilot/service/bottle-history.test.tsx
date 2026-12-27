@@ -53,6 +53,14 @@ describe("exact bottle history and bounded correction review", () => {
     expect(buttons().some(button => button.textContent?.includes("undo"))).toBe(false);
     expect(container.querySelector('input[type="checkbox"]')).toBeNull();
   });
+  it("shows no Undo for a pour that a later count covers, and says why", async () => {
+    const pour = historyEvent(1, { before: { ...bottle, remainingMl: 750, stateVersion: 1 }, after: { ...bottle, remainingMl: 625, stateVersion: 2 } });
+    const count = historyEvent(2, { kind: "count", before: { ...bottle, remainingMl: 625, stateVersion: 2 }, after: { ...bottle, remainingMl: 600, stateVersion: 3 } });
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(historyFixture({ bottle: count.after, events: [pour, count] }))));
+    await act(async () => root.render(render(vi.fn(), { stateVersion: 3 })));
+    expect(buttons().some(button => button.textContent?.startsWith("Undo "))).toBe(false);
+    expect(container.textContent).toContain("a later count set this level");
+  });
   it("reads without writing, shows original facts and requires explicit confirmation before an older undo", async () => {
     const fetch = vi.fn(async () => Response.json(historyFixture())); vi.stubGlobal("fetch", fetch); const undo = vi.fn();
     await act(async () => root.render(render(undo)));

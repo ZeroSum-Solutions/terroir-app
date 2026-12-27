@@ -3,6 +3,7 @@ import type { ReceivingDb } from "../receiving-catalog";
 import {
   EVENT_COLUMNS,
   LOT_PROJECTION,
+  MOVEMENT_COLUMNS,
   readHistoricalLots,
   readReferencedEvents,
   readScopedPages,
@@ -76,8 +77,7 @@ export async function fetchVenueRecords(
   const [lots, movements, catalog, observations, links] = await Promise.all([
     readHistoricalLots(client, scope),
     readScopedPages(
-      client, "stock_movements",
-      "id,owner_tenant_id,venue_id,receipt_id,kind,occurred_at,reverses_movement_id",
+      client, "stock_movements", MOVEMENT_COLUMNS,
       "id", movementRowSchema, scope, { inFilter: { column: "kind", values: ["receive", "reverse"] } },
     ),
     readScopedPages(

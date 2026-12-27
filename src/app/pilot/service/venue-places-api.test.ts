@@ -1,5 +1,5 @@
 import {afterEach,describe,it,expect,vi} from "vitest";
-import {loadVenuePlaces,submitVenuePlace} from "./venue-places-api";
+import {loadVenuePlaces,submitVenuePlace,VenuePlacesDeniedError} from "./venue-places-api";
 import {user,scope,id,workspace,createRequest,receipt} from "@/domains/custody/venue-place.fixtures.test-helper";
 import {verifiedVenuePlaceSnapshot,captureVenuePlaceSnapshot,assertPendingVenuePlace,venuePlaceSha256,readVenuePlaceRecovery,saveVenuePlaceDraft,retainVenuePlace,venuePlaceRecoveryKey} from "@/domains/custody/venue-place-recovery";
 afterEach(()=>{localStorage.clear();vi.restoreAllMocks();vi.unstubAllGlobals();});
@@ -11,3 +11,4 @@ describe("placement transport",()=>{
 });
 
 it("keeps lost-ack authority denial uncertain and checks final guard after hashing",async()=>{const fetcher=vi.fn(async()=>Response.json({code:"venue_places_denied"},{status:403}));vi.stubGlobal("fetch",fetcher);expect(await submitVenuePlace(createRequest,()=>true)).toEqual({status:"uncertain"});const original=crypto.subtle.digest.bind(crypto.subtle);let release!:()=>void,entered!:()=>void;const held=new Promise<void>(resolve=>{entered=resolve;});vi.spyOn(crypto.subtle,"digest").mockImplementation((algorithm,data)=>{entered();return new Promise<ArrayBuffer>((resolve,reject)=>{release=()=>{void original(algorithm,data).then(resolve,reject);};});});fetcher.mockClear();let allowed=true;const pending=submitVenuePlace(createRequest,()=>allowed);await held;allowed=false;release();expect(await pending).toEqual({status:"blocked"});expect(fetcher).not.toHaveBeenCalled();});
+it("calls only the coded refusal a lost place permission",async()=>{vi.stubGlobal("fetch",vi.fn(async()=>Response.json({code:"venue_places_denied"},{status:403})));await expect(loadVenuePlaces(user,scope)).rejects.toBeInstanceOf(VenuePlacesDeniedError);vi.stubGlobal("fetch",vi.fn(async()=>Response.json({message:"Venue access changed."},{status:403})));await expect(loadVenuePlaces(user,scope)).rejects.not.toBeInstanceOf(VenuePlacesDeniedError);vi.stubGlobal("fetch",vi.fn(async()=>new Response("blocked",{status:403})));await expect(loadVenuePlaces(user,scope)).rejects.toThrow("places_unavailable");});

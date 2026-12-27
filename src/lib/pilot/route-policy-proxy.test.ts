@@ -206,6 +206,10 @@ describe("candidate proxy containment", () => {
     ["POST", "/api/pilot/receiving/match"],
     ["GET", "/api/pilot/account"],
     ["POST", "/api/pilot/account/password"],
+    // No cookie is sent: a signed-out visitor reaches the handler, which decides what to answer.
+    ["GET", "/api/pilot/wines"],
+    ["POST", "/api/pilot/age"],
+    ["POST", "/api/pilot/people"],
   ])("passes registered API method %s %s", (method, pathname) => {
     const request = new NextRequest(`http://127.0.0.1:3100${pathname}`, {
       method, headers: { Origin: getAppOrigin() },
@@ -215,7 +219,11 @@ describe("candidate proxy containment", () => {
     expect(response.headers.get("x-middleware-next")).toBe("1");
   });
 
-  it.each(["/api/pilot/receiving", "/api/pilot/receiving/match", "/api/pilot/receiving/correction", "/api/pilot/service", "/api/pilot/count", "/api/pilot/session", "/api/pilot/session/recovery", "/api/pilot/session/recovery/password", "/api/pilot/collection", "/api/pilot/collection/photo", "/api/pilot/discovery/advice", "/api/pilot/discovery/recheck", "/api/pilot/discovery/facts", "/api/pilot/setup", "/api/pilot/setup/venues", "/api/pilot/setup/wines", "/api/pilot/setup/venue-settings", "/api/pilot/team", "/api/pilot/team/revoke", "/api/pilot/account/password"])("rejects cross-origin and missing-origin writes before routing %s", (pathname) => {
+  it.each(["/api/pilot/receiving", "/api/pilot/receiving/match", "/api/pilot/receiving/correction", "/api/pilot/service", "/api/pilot/count", "/api/pilot/session", "/api/pilot/session/recovery", "/api/pilot/session/recovery/password", "/api/pilot/collection", "/api/pilot/collection/photo", "/api/pilot/discovery/advice", "/api/pilot/discovery/recheck", "/api/pilot/discovery/facts", "/api/pilot/setup", "/api/pilot/setup/venues", "/api/pilot/setup/wines", "/api/pilot/setup/venue-settings", "/api/pilot/team", "/api/pilot/team/revoke", "/api/pilot/account/password",
+    "/api/pilot/age", "/api/pilot/bottles", "/api/pilot/clubs", "/api/pilot/feed", "/api/pilot/inbox", "/api/pilot/label",
+    "/api/pilot/learn", "/api/pilot/market", "/api/pilot/media", "/api/pilot/people", "/api/pilot/producers", "/api/pilot/reviews",
+    "/api/pilot/safety", "/api/pilot/storage", "/api/pilot/story", "/api/pilot/wines",
+  ])("rejects cross-origin and missing-origin writes before routing %s", (pathname) => {
     for (const origin of [undefined, "http://localhost:9999", "null", "https://outside.example"]) {
       const response = proxy(new NextRequest(`http://127.0.0.1:3100${pathname}`, {
         method: "POST", headers: { "Content-Type": "text/plain", ...(origin ? { Origin: origin } : {}) }, body: "{}",

@@ -107,6 +107,19 @@ describe("a return to the tab", () => {
     expect(visible(container).querySelector("[role=alert]")).toBeNull();
   });
 
+  it("says nothing about typing on a page without a form", async () => {
+    vi.useRealTimers();
+    routes = { "GET /api/pilot/setup": () => Response.json({ ...owned, actor: "disabled" }), "GET /api/pilot/workspaces": () => Response.json({ contexts: [] }) };
+    const container = await mount();
+    expect(visible(container).textContent).toContain("This account is turned off.");
+    routes["GET /api/pilot/setup"] = () => Response.json({ message: "Setup is busy." }, { status: 503 });
+    await act(async () => { visibilityCheck(); });
+    await settle();
+    expect(visible(container).querySelector("[role=alert]")?.textContent).toBe("Setup is busy.");
+    expect(button(container, "Try again")).toBeTruthy();
+    expect(button(container, "Clear what I typed")).toBeUndefined();
+  });
+
   it("hides the page the moment someone comes back, before the check answers, and gives the typing and focus back", async () => {
     const container = await openTyping();
     const typed = container.querySelector("textarea")!;
@@ -661,5 +674,47 @@ describe("next steps", () => {
     const plan = nextStepsPlan({ ...context, capabilities: { receive: false, correct: false, service: true, count: false, collection: false } } as never, 3);
     expect(plan.steps.map((step) => step.path)).toEqual(["/pilot/service"]);
     expect(nextStepsPlan(context as never, 1).steps[0]).toMatchObject({ path: "/pilot/receiving", action: "Receive your first delivery" });
+  });
+});
+
+describe("the way home from Setup", () => {
+  it("asks before Open my restaurant leaves, and leaves a new-tab click alone", async () => {
+    routes = { "GET /api/pilot/setup": () => Response.json({ ...empty, otherAccess: true }) };
+    const container = await mount();
+    const link = [...container.querySelectorAll("a")].find((item) => item.textContent === "Open my restaurant")!;
+    const heard = vi.fn();
+    const keep = (event: Event) => { heard((event as CustomEvent).detail); event.preventDefault(); };
+    window.addEventListener("terroir:workspace-navigation", keep);
+    try {
+      const press = (init: MouseEventInit = {}) => { const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ...init }); link.dispatchEvent(event); return event; };
+      expect(press({ ctrlKey: true }).defaultPrevented).toBe(false);
+      expect(heard).not.toHaveBeenCalled();
+      expect(press().defaultPrevented).toBe(true);
+      expect(heard).toHaveBeenCalledExactlyOnceWith({ destination: "/pilot" });
+    } finally { window.removeEventListener("terroir:workspace-navigation", keep); }
+  });
+
+  it("lets Open my restaurant leave while a typed create form is kept in this tab", async () => {
+    routes = { "GET /api/pilot/setup": () => Response.json({ ...empty, otherAccess: true }) };
+    const container = await mount();
+    await act(async () => type(field(container, "Restaurant name"), "Synthetic Bistro"));
+    const link = [...container.querySelectorAll("a")].find((item) => item.textContent === "Open my restaurant")!;
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+    link.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it("holds Open my restaurant and says why when this browser can't keep the typing", async () => {
+    routes = { "GET /api/pilot/setup": () => Response.json({ ...empty, otherAccess: true }) };
+    const container = await mount();
+    const full = vi.spyOn(sessionStorage, "setItem").mockImplementation(() => { throw new Error("full"); });
+    try {
+      await act(async () => type(field(container, "Restaurant name"), "Synthetic Bistro"));
+      const link = [...container.querySelectorAll("a")].find((item) => item.textContent === "Open my restaurant")!;
+      const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+      await act(async () => { link.dispatchEvent(event); });
+      expect(event.defaultPrevented).toBe(true);
+      expect(container.querySelector("[role=alert]")?.textContent).toContain("can't keep what you typed");
+    } finally { full.mockRestore(); }
   });
 });

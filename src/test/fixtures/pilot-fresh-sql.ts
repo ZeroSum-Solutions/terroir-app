@@ -4,7 +4,7 @@
 // only the SQL-shaped pieces split out to keep files under the repo's
 // file-size budget. No behavior differs from the pre-split module.
 
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -117,6 +117,25 @@ function runScript(target: OwnerTarget, script: string, what: string, readOutput
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/**
+ * Runs `sqlBody` as the owner role like runOwnerSql, but without waiting: the one transaction (behind the same guards) is
+ * open while the returned promise is pending, so a test can hold a row lock for as long as the body sleeps and send other
+ * commands meanwhile. The promise settles when the transaction has ended.
+ */
+export function startOwnerHold(target: OwnerTarget, sqlBody: string): Promise<void> {
+  assertNoMetaCommandLine(sqlBody);
+  const dir = mkdtempSync(join(tmpdir(), "pilot-fresh-"));
+  const file = join(dir, "owner.sql");
+  writeFileSync(file, ownerScript(target, sqlBody), "utf8");
+  return new Promise<void>((resolve, reject) => {
+    execFile("psql", ["-X", "-q", "-f", file], { env: psqlConnectionEnv(target.dbUrl), encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL" }, (error, _out, stderr) => {
+      rmSync(dir, { recursive: true, force: true });
+      if (error) reject(new Error(`Fresh pilot fixture owner-role hold failed: ${commandErrorDetail({ stderr, message: error.message }, target.dbUrl)}`));
+      else resolve();
+    });
+  });
 }
 
 /** A line whose first non-space character is a backslash: psql reads it as a meta-command. */

@@ -8,7 +8,7 @@ import { bottleEvidence } from "./bottle-history";
 import { evidenceRef, receiptName, wineLabel, wineTitle } from "./labels";
 import { assertScoped, type ToolPorts } from "./ports";
 import { readReceiptsConsistently } from "./receipt-read";
-import { lineEvidence, reversalEvidence } from "./receiving-recent";
+import { correctionParts, lineEvidence, reversalEvidence } from "./receiving-recent";
 import {
   ACTIVE_PLACES_NOTE, makeRoom, STOCK_COVERAGE_SCOPE, summarizeStock, uncountedOf, uncountedRef, uncountedSchema, unseenBottleCount,
   type UncountedBottles,
@@ -152,17 +152,23 @@ async function describeDelivery(ports: ToolPorts, context: ToolContext, id: stri
   const shown = lines.slice(0, budgetOf(context) - (head.reversed ? 1 : 0));
   const truncated = shown.length < lines.length;
   const evidence: EvidenceRef[] = [...shown.map(lineEvidence), ...(head.reversed ? [reversalEvidence(head)] : [])];
+  const { correction, countCarriedOver, correctionUnread } = correctionParts(head);
   const facts = [
     { label: "received at", value: head.receivedAt },
     { label: "reversed", value: head.reversed ? "yes" : "no" },
     ...(head.reversed && head.reversedAt ? [{ label: "reversed at", value: head.reversedAt }] : []),
+    ...(correction ? [{ label: "corrected by", value: correction.by }, { label: "correction note", value: correction.reason }] : []),
+    ...(correction && correction.countedPackages !== null ? [{ label: "packages counted before the correction", value: correction.countedPackages },
+      { label: "that count", value: correction.countKept ? "carried over to the replacement" : "set aside" }] : []),
+    ...(countCarriedOver === undefined ? [] : [{ label: "count carried over from the replaced receipt", value: countCarriedOver }]),
+    ...(correctionUnread ? [{ label: head.reversed ? "who corrected it and why" : "count carried over from the replaced receipt", value: "could not be read" }] : []),
     ...(truncated ? [] : [
       { label: "wines", value: lines.length },
       { label: "packages received", value: lines.reduce((sum, row) => sum + row.packageCount, 0) },
     ]),
   ];
   return { data: { described: true, kind: "delivery", id, title: receiptName(head, context.limits.canSeeCost), facts },
-    evidence, truncated, read: "rows" };
+    evidence, truncated: truncated || correctionUnread === true, read: "rows" };
 }
 
 export function describeEntityTool(ports: ToolPorts): AgentTool<DescribeEntityInput, DescribeEntityOutput> {

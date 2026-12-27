@@ -127,12 +127,20 @@ describe("agent tool ports over the pilot reads", () => {
       packageKind: "bottle", volumeMl: 750, releaseId: id(901), vintageKind: "year", vintageYear: 2020, wineId: id(101),
       wineName: "Cuvee 1", producerId: id(902), producerName: "Producer 1", countryCode: "FR" }]);
     const { client } = stubClient({});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const note = { receiptId: id(601), correctedAt: "2026-06-02T10:00:00.000Z", reason: "Wrong wine", self: false, role: "manager",
+      email: "person@example.test", replacedBy: null, countedPackages: 5, countKept: false };
+    const answering = Object.assign(Object.create(client), { rpc: async () => ({ error: null,
+      data: { version: 1, businessId: id(1), venueId: id(2), corrections: [note], carried: [] } }) });
+    const told = await createAgentToolPorts(answering, now).receiving.readReceiptLines(scope, { receiptId: id(601) });
+    expect(told.rows[0].correction).toEqual({ note: { reason: "Wrong wine", by: "manager", countedPackages: 5, countKept: false }, carriedPackages: null });
+    expect(JSON.stringify(told)).not.toContain("person@example.test");
     const ports = createAgentToolPorts(client, now);
     const receipts = await ports.receiving.readReceiptLines(scope, { receiptId: id(601) });
     expect(vi.mocked(readReceiptHistory)).toHaveBeenCalledWith(client, { businessId: id(1), venueId: id(2) }, { receiptId: id(601) });
     expect(receipts.observedAt).toBe(NOW.toISOString());
     expect(receipts.rows[0]).toMatchObject({ receiptId: id(601), packageCount: 6, volumeMl: 750 });
-    expect(receipts.rows[0]).toMatchObject({ reversed: true, reversedAt: "2026-06-02T10:00:00.000Z", correctionEventId: id(1201) });
+    expect(receipts.rows[0]).toMatchObject({ reversed: true, reversedAt: "2026-06-02T10:00:00.000Z", correctionEventId: id(1201), correction: "unread" });
     const catalog = await ports.catalog.readPackage(scope, id(201));
     expect(vi.mocked(readApprovedCatalog)).toHaveBeenCalledWith(client, { businessId: id(1), venueId: id(2) }, id(201));
     expect(catalog[0]).toMatchObject({ approvalId: id(801), packageId: id(201), wineId: id(101), countryCode: "FR" });

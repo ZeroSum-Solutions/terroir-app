@@ -2,7 +2,7 @@
 import Link from "next/link";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { guarded } from "@/lib/pilot/guarded-link";
 import type { VenueCapabilities } from "./today-access-api";
 import { scopeQuery, type VenueSelection } from "./today-api";
 
@@ -52,7 +52,7 @@ export function TodaySummary({ scope, text, partial = false, waiting, stale = fa
 /** A link that lets a screen with unsaved work ask before it is left. */
 export function GuardedLink({ href, children }: { href: string; children: string }) {
   return (
-    <Link className={LINK} href={href} onClick={(event) => { if (!requestWorkspaceNavigation(href)) event.preventDefault(); }}>
+    <Link className={LINK} href={href} onClick={guarded(href)}>
       {children}
     </Link>
   );

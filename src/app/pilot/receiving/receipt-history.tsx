@@ -38,8 +38,8 @@ function OpenHistory({ scope, partition, candidate }: { scope: PilotScopeView; p
     {retry ? <PressButton className="mt-sm" onClick={retry}>Try again</PressButton> : null}</div> : null;
   if (!view) return <section>{problem ? <>{trouble}<p className="mt-xs text-control">Nothing can be corrected until they load.</p></> : <p role="status" className="text-control">Loading past receipts…</p>}</section>;
 
-  const count = receiptsOf(view.rows).length;
-  async function search(filter: HistoryFilter) { setNotice(""); if (await pages.search(filter)) setNotice(searching(filter) ? "Search finished." : "Showing every receipt, newest first."); }
+  const count = receiptsOf(view.rows).length; const current = view.filter;
+  async function search(filter: HistoryFilter) { setNotice(""); const was = searching(current); if (await pages.search(filter)) setNotice(searching(filter) ? "Search finished." : was ? "Search cleared." : ""); }
   async function older() { const first = await pages.older(); if (first) { setNotice("Older receipts were added."); setTarget(first); } }
   function open(receiptId: string) {
     if (document.getElementById(receiptHeadingId(receiptId))) { setTarget(receiptId); return; }

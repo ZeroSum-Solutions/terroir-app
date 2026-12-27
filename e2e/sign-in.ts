@@ -14,7 +14,8 @@ export async function submitSignIn(page: Page, actor: SignInActor): Promise<void
   for (let attempt = 0; attempt < 2; attempt += 1) {
     await page.goto("/pilot");
     await page.getByLabel("Email", { exact: true }).fill(actor.email);
-    await page.getByLabel("Password", { exact: true }).fill(actor.password);
+    // Playwright's own message holds what was typed.
+    await page.getByLabel("Password", { exact: true }).fill(actor.password).catch(() => { throw new Error("The password field on /pilot could not be filled."); });
     const session = page.waitForResponse((response) =>
       new URL(response.url()).pathname === "/api/pilot/session" &&
       response.request().method() === "POST");

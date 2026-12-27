@@ -52,6 +52,16 @@ describe("service access on the screen", () => {
     const link = note.querySelector("a")!;
     expect(link.textContent).toBe("Go to Receive stock");
     expect(link.getAttribute("href")).toBe(`/pilot/receiving?businessId=${scope.tenantId}&venueId=${scope.venueId}`);
+    const heard = vi.fn();
+    const refuse = (event: Event) => { heard((event as CustomEvent).detail); event.preventDefault(); };
+    window.addEventListener("terroir:workspace-navigation", refuse);
+    try {
+      const press = (init: MouseEventInit = {}) => { const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ...init }); link.dispatchEvent(event); return event; };
+      expect(press({ ctrlKey: true }).defaultPrevented).toBe(false);
+      expect(heard).not.toHaveBeenCalled();
+      expect(press().defaultPrevented).toBe(true);
+      expect(heard).toHaveBeenCalledOnce();
+    } finally { window.removeEventListener("terroir:workspace-navigation", refuse); }
     expect(container.textContent).not.toMatch(/Set up received bottles/);
     expect(container.querySelector<HTMLDetailsElement>("details")?.open).toBe(true);
     expect(container.textContent).toContain("Every wine here");

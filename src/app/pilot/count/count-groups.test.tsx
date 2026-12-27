@@ -258,16 +258,17 @@ describe("bottles outside the count that change while it is open", () => {
   const reads = () => vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method !== "POST").length;
   const reload = async () => { await act(async () => roots.splice(0)[0].unmount()); return mount(); };
 
-  it("sends nothing, clears only that line's tick and names both amounts; a new tick records", async () => {
+  it("sends nothing, clears only that line's tick and names both amounts; only a new count goes on", async () => {
     current = withOutside(6); const container = await open();
     await type(input(container, GROUP), "8"); await tickAll(container);
     current = withOutside(5); await click(button(container, "Record count"));
     expect(sent).toEqual([]); expect([GROUP, OTHER, ZERO].map(line => tick(container, line).checked)).toEqual([false, true, true]);
-    expect(container.textContent).toContain("Nothing was recorded. Bottles outside this count changed for Producer Wine · 2021 · 750 ml at Rack, so its tick is cleared.");
-    expect(note(container, "outside")).toContain("take 5 off"); expect(note(container, "outside-changed")).toBe("Stock changed since you entered this number: the other deliveries here held 6 sealed bottles then and hold 5 now. Check the number, then tick this line again.");
+    expect(container.textContent).toContain("Nothing was recorded. Bottles outside this count changed for Producer Wine · 2021 · 750 ml at Rack, so its tick is cleared. This count can’t be recorded any more: press Discard this count and start over, then count again.");
+    expect(note(container, "outside")).toContain("take 5 off"); expect(note(container, "outside-changed")).toBe("Stock changed since you entered this number: the other deliveries here held 6 sealed bottles then and hold 5 now. This count can’t be recorded any more: press Discard this count and start over, then count again.");
     expect(button(container, "Record count").disabled).toBe(true); expect(targets().slice(0, 2)).toEqual(["3", "5"]);
-    await type(input(container, GROUP), "9"); expect(note(container, "outside-changed")).toBeUndefined();
-    await tickAll(container); await click(button(container, "Record count")); expect(sent).toHaveLength(1);
+    // The database refuses every count of this session now, so the way on is a new one.
+    await click(button(container, "Discard this count and start over"));
+    expect(button(container, "Record count")).toBeUndefined(); expect(sent).toEqual([]);
   });
   it("also catches a delivery put away here after the line was ticked", async () => {
     const container = await open(); await tickAll(container);

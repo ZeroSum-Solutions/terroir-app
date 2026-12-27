@@ -138,7 +138,6 @@ export function answer(raw: string, wines: TourWine[], role: TourRole, currentYe
     if (role === "staff") {
       return {
         lead: "The staff view leaves cost out.",
-        detail: "Every wine still shows its list and glass price. Open one to see them.",
         wines: [], focus: "value", next: pick("service"),
       };
     }

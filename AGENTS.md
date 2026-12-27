@@ -2,8 +2,11 @@
 
 Rules for people and coding agents who work in this repository. `CLAUDE.md` points here.
 
-Terroir is wine inventory software for restaurants: receiving, cellar, counts and import.
-It is one Next.js and Supabase application. The product plan is kept outside this repository.
+Terroir is wine software for restaurants, collectors and the people who make and love wine.
+The restaurant side (receiving, cellar, counts and import) works today. The consumer side (bottle
+maps, wine stories, posts, chat, producers, clubs, tastings, listings and lessons) is being built
+from `docs/plans/2026-12-26-consumer-build.md`, which holds its specs, lanes and migration order.
+It is one Next.js and Supabase application. The restaurant product plan is kept outside this repository.
 This repository is public. No licence is granted (see `README.md` and `NOTICE.md`).
 
 ## Public repository rules
@@ -121,12 +124,39 @@ One workflow runs: `.github/workflows/rebuild-source.yml`, one job on a GitHub-h
   rows to a hosted database. Host names and project ids in guard files are there to be refused.
 - Deployment, hosted resources and paid services need the owner's approval first.
 
+## Consumer build lanes
+
+Consumer work is split into the lanes of the [consumer build plan](docs/plans/2026-12-26-consumer-build.md).
+Read [How a cloud thread works](docs/plans/2026-12-26-consumer-build.md#how-a-cloud-thread-works)
+and the [shared-file rules](docs/plans/2026-12-26-consumer-build.md#5-shared-file-rules) first.
+This section is the short form. The plan holds the full lists and wins if the two differ.
+
+- **Paths.** A lane's set `x` is `src/domains/pilot/x/`, `src/adapters/pilot/x/`, `src/app/pilot/x/`,
+  `src/app/api/pilot/x/` and, only once lane P has registered it, `e2e/pilot-x.test.ts`.
+  The [lane table](docs/plans/2026-12-26-consumer-build.md#3-lanes) gives each lane its sets and its
+  other paths, and names the frozen paths below it. Change only your lane's paths.
+- **Schema.** Only lane S writes schema, for the restaurant side too: `supabase/`, `scripts/db/`,
+  `src/types/database.ts`, `docs/runbooks/`, the migration manifest and the schema checks in its table row.
+  Another lane asks for tables through its `port.ts`. Its pull request is sent back if it touches these paths.
+- **Ordinary** is only `fake.ts` and its parts (`fake-<name>.ts`), screens, styles, display helpers, their tests and docs, inside your own lane.
+  When an agent that did not write it finds no open problem and CI is green, land it with
+  `node scripts/local/land-slice.mjs`. It refuses other lanes' files and every protected path it can tell by name, then runs `land`.
+  A pass is not proof: if a change is protected by the rules below, do not land it. Do not call `land` directly.
+- **Protected** is every file in `src/domains/pilot/`, `port.ts` included, except the fake and its tests;
+  `supabase/`, `src/adapters/`, `src/app/api/`, `src/lib/` and `src/proxy.ts`; dependencies, gates and CI;
+  anything that touches sign-in, permissions, stock, listing prices or offers; the join, moderation desk and producer team screens;
+  `src/app/pilot/collection/`; and all work by lanes P, S and L13 (Market).
+  Never land it from a thread: post "ready for review" with the full commit id, the commands and their results.
+  The local lead reviews and lands it.
+- A change that is both, or fits neither, is protected.
+
 ## Git
 
 - Work on a branch. Do not push to `main` directly.
 - Conventional commit subjects (`feat:`, `fix:`, `test:`, `ci:`, `docs:`, `chore:`).
   No attribution lines for tools or models in commits or pull request bodies.
 - Open a draft pull request. Mark it ready once, when the checks your change needs pass.
+  A cloud thread cannot change a draft to ready, so it opens the pull request ready, after those checks pass.
 - Squash merge after CI is green. A change to auth, permissions, stock, money, migrations or CI
   needs an independent review before the merge.
 - Do not force-push `main`. Force-push a feature branch only with `--force-with-lease`.

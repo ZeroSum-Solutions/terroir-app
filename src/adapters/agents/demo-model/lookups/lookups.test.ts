@@ -80,7 +80,7 @@ describe("recent deliveries", () => {
     expect(week.text.split("\n")[0]).toBe("1 delivery in the last 7 days, with 9 received in all.");
     const month = await ask("recent deliveries", { receipts });
     expect(month.text).toContain("1 delivery in the last 30 days, with 9 received in all.");
-    expect(month.text).toContain("Jun 1, 10:00 AM UTC (taken back, not counted)");
+    expect(month.text).toContain("Jun 1, 10:00 AM UTC (taken back, not in the total)");
   });
 
   it("looks for a wine named in the question", async () => {

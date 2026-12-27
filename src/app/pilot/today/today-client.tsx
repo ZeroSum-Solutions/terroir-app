@@ -9,6 +9,7 @@ import { useBrief } from "./advisory/use-brief";
 import { OpenedNote, sameId } from "./opened-proposal";
 import { scopeQuery, type VenueSelection } from "./today-api";
 import { useRetryOnReconnect } from "../shell/connection-notice";
+import { guarded } from "@/lib/pilot/guarded-link";
 import { TodayInbox, type CountProposalItem } from "./today-inbox";
 import { useVenueCapabilities } from "./today-access";
 import {
@@ -123,7 +124,7 @@ export function TodayClient({ initialScope, openedId }: { initialScope?: VenueSe
       <div className="rounded-card bg-surface p-lg">
         <p className="text-control text-ink">
           Sign in to see what needs a decision.{" "}
-          <Link className="font-medium underline underline-offset-4 focus-ring" href="/pilot">Sign in</Link>
+          <Link className="font-medium underline underline-offset-4 focus-ring" href="/pilot" onClick={guarded("/pilot")}>Sign in</Link>
         </p>
       </div>
     );
@@ -153,6 +154,7 @@ export function TodayClient({ initialScope, openedId }: { initialScope?: VenueSe
               <Link
                 className="flex min-h-11 items-center break-words rounded-lg border border-rule bg-surface-raised px-md py-sm text-body-sm font-medium text-ink transition-colors hover:border-mark/50 hover:bg-surface focus-ring"
                 href={`/pilot/today${scopeQuery(context)}`}
+                onClick={guarded(`/pilot/today${scopeQuery(context)}`)}
               >
                 {context.businessName}: {context.venueName}
               </Link>

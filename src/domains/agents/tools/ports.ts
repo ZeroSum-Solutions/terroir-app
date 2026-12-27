@@ -111,6 +111,16 @@ export interface BottleReadPort {
   readBottle(scope: ToolScope, bottleId: string): Promise<BottleRecord | null>;
 }
 
+/** Who took a receipt back and why, and what became of a count of it. Never an email address. */
+export type ReceiptCorrectionNote = {
+  reason: string;
+  by: "you" | "owner" | "manager" | "receiver" | "server" | "custom";
+  /** What had been counted before the correction; null when nobody had counted it. */
+  countedPackages: number | null;
+  /** The count was carried over to the receipt that replaced this one. */
+  countKept: boolean;
+};
+
 /**
  * One received package line of one receipt. `sourceRef` is free text a person
  * typed (often an invoice reference, which can carry a price), so tools show it
@@ -132,6 +142,8 @@ export type ReceiptLineRow = Scoped & {
   reversedAt: string | null;
   /** The ledger event that reversed this receipt; set exactly when `reversed`. */
   correctionEventId: string | null;
+  /** Set on a reversed receipt, and on one that replaced another. "unread" when the read failed. */
+  correction?: { note: ReceiptCorrectionNote | null; carriedPackages: number | null } | "unread";
 };
 
 /** The receipts a tool needs: those received since a moment, or one receipt. */

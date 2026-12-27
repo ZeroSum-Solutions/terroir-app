@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, type ReactNode } from "react";
 
-import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { guarded } from "@/lib/pilot/guarded-link";
 
 import { PANEL, SECONDARY } from "./receiving-styles";
 import { UNAVAILABLE_MESSAGE } from "./receiving-api";
@@ -62,7 +62,7 @@ export function DeniedPanel({ shouldFocus }: { shouldFocus: boolean }) {
 
 /** Workspace links ask open drafts first, as the navigation does. */
 export function GuardedLink({ href, children }: { href: string; children: ReactNode }) {
-  return <Link className={`${SECONDARY} inline-flex items-center`} href={href} onClick={(event) => { if (!requestWorkspaceNavigation(href)) event.preventDefault(); }}>{children}</Link>;
+  return <Link className={`${SECONDARY} inline-flex items-center`} href={href} onClick={guarded(href)}>{children}</Link>;
 }
 
 /**

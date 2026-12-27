@@ -108,3 +108,78 @@ it("shows where focus lands, and holds the racks still for reduced motion", asyn
   expect(document.activeElement?.className).not.toContain("outline-none");
   expect(readFileSync(join(process.cwd(), "src/app/pilot/red-field/red-field.css"), "utf8")).not.toMatch(/outline:\s*(none|0)\b/);
 });
+
+const refreshButtons = (from: ParentNode) => [...from.querySelectorAll("button")].filter((item) => item.textContent === "Refresh stock");
+it("keeps the out-of-date line and Refresh stock inside an open rack", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  try {
+    vi.setSystemTime("2026-10-14T12:00:03.000Z");
+    transport.load.mockResolvedValue({ kind: "loaded", data: stock(4) });
+    const container = await mount(<LiveCellar />);
+    await act(async () => { vi.advanceTimersByTime(75_000); });
+    await act(async () => container.querySelector<HTMLButtonElement>("button[class*='group']")!.click());
+    const sheet = container.querySelector("dialog")!;
+    expect(sheet.textContent).toContain("This may be out of date.");
+    expect(refreshButtons(sheet)).toHaveLength(1);
+  } finally { vi.useRealTimers(); }
+});
+it("offers Refresh stock after a failed refresh even when stock came with no server time", async () => {
+  const bare = { ...stock(4), observation: undefined };
+  transport.load.mockResolvedValueOnce({ kind: "loaded", data: bare }).mockResolvedValueOnce({ kind: "unavailable" });
+  const container = await mount(<LiveCellar />);
+  await act(async () => emitProposalChanged({ businessId: scope.tenantId, venueId: scope.venueId }));
+  expect(container.textContent).toContain("Stock couldn’t refresh");
+  expect(refreshButtons(container)).toHaveLength(1);
+});
+it("says the stock time is unknown, in the hero and in an open rack, when stock came with no server time", async () => {
+  transport.load.mockResolvedValue({ kind: "loaded", data: { ...stock(4), observation: undefined } });
+  const container = await mount(<LiveCellar />);
+  expect(container.textContent).toContain("Stock time unknown.");
+  await act(async () => container.querySelector<HTMLButtonElement>("button[class*='group']")!.click());
+  expect(container.querySelector("dialog")!.textContent).toContain("Stock time unknown.");
+});
+it("explains the refresh button in a settled rack when another rack is unsettled", async () => {
+  const wall = { ...lot(1), lotId: id(41), custodyLocationId: id(31), locationLabel: "Wall", identity: { ...identity, packageId: id(17) } };
+  const data = { ...stock(4), lots: [lot(4), wall, { ...wall, lotId: id(42), locationLabel: "Wall racks" }] };
+  transport.load.mockResolvedValue({ kind: "loaded", data });
+  const container = await mount(<LiveCellar />);
+  expect(container.textContent).toContain("Some stock changed while this was loading.");
+  const settled = [...container.querySelectorAll<HTMLButtonElement>("button[class*='group']")].find((tile) => tile.textContent?.includes("Bar"))!;
+  await act(async () => settled.click());
+  const sheet = container.querySelector("dialog")!;
+  expect(sheet.textContent).toContain("Some stock changed while this was loading.");
+  expect(refreshButtons(sheet)).toHaveLength(1);
+});
+const statusLines = (from: Element) => [...from.querySelectorAll('[role="status"]')].map((item) => item.textContent);
+it("shows one line, not two, in a settled rack when another rack is unsettled and the figures are old", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  try {
+    vi.setSystemTime("2026-10-14T12:00:03.000Z");
+    const wall = { ...lot(1), lotId: id(41), custodyLocationId: id(31), locationLabel: "Wall", identity: { ...identity, packageId: id(17) } };
+    transport.load.mockResolvedValue({ kind: "loaded", data: { ...stock(4), lots: [lot(4), wall, { ...wall, lotId: id(42), locationLabel: "Wall racks" }] } });
+    const container = await mount(<LiveCellar />);
+    await act(async () => { vi.advanceTimersByTime(75_000); });
+    const settled = [...container.querySelectorAll<HTMLButtonElement>("button[class*='group']")].find((tile) => tile.textContent?.includes("Bar"))!;
+    await act(async () => settled.click());
+    const sheet = container.querySelector("dialog")!;
+    expect(statusLines(sheet)).toEqual(["Some stock changed while this was loading."]);
+    expect(refreshButtons(sheet)).toHaveLength(1);
+  } finally { vi.useRealTimers(); }
+});
+it("shows that old stock is refreshing in an open rack, and does not restart the read on another tap", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  try {
+    vi.setSystemTime("2026-10-14T12:00:03.000Z");
+    transport.load.mockResolvedValueOnce({ kind: "loaded", data: stock(4) }).mockReturnValue(new Promise(() => {}));
+    const container = await mount(<LiveCellar />);
+    await act(async () => { vi.advanceTimersByTime(75_000); });
+    await act(async () => container.querySelector<HTMLButtonElement>("button[class*='group']")!.click());
+    const sheet = container.querySelector("dialog")!;
+    await act(async () => refreshButtons(sheet)[0].click());
+    expect(transport.load).toHaveBeenCalledTimes(2);
+    expect(statusLines(sheet)).toEqual(["Refreshing…"]);
+    expect(refreshButtons(sheet)[0].disabled).toBe(true);
+    await act(async () => refreshButtons(sheet)[0].click());
+    expect(transport.load).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
+});

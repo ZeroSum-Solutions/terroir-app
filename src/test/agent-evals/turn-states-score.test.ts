@@ -136,7 +136,7 @@ describe("reading an answer line by line", () => {
   it("keeps a delivery that was taken back apart, with the day of each", () => {
     expect(factsIn([
       "1 delivery in the last 30 days, with 1,206 received in all.", "", "Jun 14, 9:00 AM UTC", `- ${RESERVE_LABEL}: 1,206`,
-      "", "Jun 10, 9:00 AM (taken back, not counted)", "- Sample Estate · Synthetic Blanc · NV · 750 ml: 3",
+      "", "Jun 10, 9:00 AM (taken back, not in the total)", "- Sample Estate · Synthetic Blanc · NV · 750 ml: 3",
     ].join("\n"))).toEqual(["Sample Estate · Synthetic Blanc · NV · 750 ml on Jun 10, 9:00 AM: 3 taken back", `${RESERVE_LABEL} on Jun 14, 9:00 AM: 1206 received`, "all: 1 delivered in 30 days", "all: 1206 received"]);
   });
 

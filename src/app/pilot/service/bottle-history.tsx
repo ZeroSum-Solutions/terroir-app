@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { bottleHistorySchema, createHistoryUndoRequest, endedWholeBottle, historyUndoEligibility, type BottleHistory as History, type BottleHistoryEvent } from "@/domains/custody/bottle-history";
+import { bottleHistorySchema, createHistoryUndoRequest, endedWholeBottle, historyUndoEligibility, LATER_COUNT_REASON, type BottleHistory as History, type BottleHistoryEvent } from "@/domains/custody/bottle-history";
 import { sameScope, type CustodyScope } from "@/domains/custody/contract";
 import type { PhysicalRequest } from "@/domains/custody/physical-request";
 import { readFetch } from "@/lib/pilot/read-fetch";
@@ -24,6 +24,7 @@ const REASONS: Record<string, string> = {
   "This event is not in the current history.": "Can’t undo: refresh the history first.",
   "This event already has a reversal.": "Already undone.",
   "The full original amount cannot be restored to this bottle.": "Can’t undo: the bottle doesn’t have room for the full amount.",
+  [LATER_COUNT_REASON]: "Can’t undo: a later count set this level.",
   "The bottle changed after this entry.": "Can’t undo: something was recorded for this bottle after this entry.",
 };
 const NOT_HERE_YET = "This entry can’t be undone here yet.";

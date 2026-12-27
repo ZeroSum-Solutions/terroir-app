@@ -1,6 +1,6 @@
 # Pilot action map
 
-Assistant can propose: 2 of 32 write actions.
+Assistant can propose: 2 of the write actions below.
 
 Each row of the table below is marked "assistant can propose: yes" or "no". This file is generated from
 `src/test/contracts/agent-action-map.data.ts` by `src/test/contracts/agent-action-map.render.ts`,
@@ -25,7 +25,7 @@ dynamic and catch-all segments, parallel-route slots and `node_modules` folders 
   (a comment counts); `export`, optional white space and `*`; `export`, optional white space, an optional `type`, a
   `{ ... }` list and `from`; a backslash and `u` followed by a hex digit or `{` (`\u`); or `module.exports`, `exports`
   followed by `.` or `[`, or `require(`, with optional white space around the `.` of `module.exports` and before the `.`, the `[` or the `(` of the others.
-  Three `POST` routes (`match`, `advice` and `recheck`) are read in effect but are listed, because method alone cannot tell.
+  A `POST` that is a read in effect is listed too, because method alone cannot tell. Its note says so.
 - Server actions: a file under `src/`, of any extension, is a server action file when its text holds the words
   use server, with one space between them and a quote character directly on each side: a double quote, a single quote
   or a backtick, and the two need not match. A comment or a string counts, not only a directive.
@@ -73,6 +73,8 @@ The receiving route is a person's direct commit, so it is `no`. `confirm`, `reje
 | Change a venue's settings | `src/app/api/pilot/setup/venue-settings/route.ts` | POST | other | `saveVenueSettings` (`pilot_setup_save_venue_settings`) | `/pilot/setup/venue` | no |  | Owner only; time zone, start of day and currency. |
 | Give or change access | `src/app/api/pilot/team/route.ts` | POST | permissions | `setTeamAccess` (`pilot_team_set_access`) | `/pilot/team` | no |  | Owner only; existing accounts by email. |
 | Remove access | `src/app/api/pilot/team/revoke/route.ts` | POST | permissions | `revokeTeamAccess` (`pilot_team_revoke`) | `/pilot/team` | no |  | Owner only; never the last owner. |
+| Make a member account, join, change one's own profile, or follow someone | `src/app/api/pilot/people/route.ts` | POST | permissions, other | `createDoor` (`open_member_signup`, Supabase `admin.createUser`, `join_terroir`); `createMember` (`join_terroir`, `save_member_profile`, `confirm_member_age`, `set_member_consent`, `follow_member`, `unfollow_member`, `answer_follow`, `remove_follower`) | `/pilot/people/join`, `/pilot/people/me`, `/pilot/people` | no |  | Person action. `create_account` writes the announced account id and an Auth account without a restaurant, then joins it in a session that it ends itself. `join` writes the signed-in person's profile, age answer, agreement to the member terms, personal cellar and their own access to it. `save_profile` writes their name and who can see it, `confirm_age` and `set_consent` add one answer. `follow`, `unfollow`, `answer_follow` and `remove_follower` write only the follow between that person and one other. `delete_account` answers 503, and so does everything until the database has migration 0202. |
+| Block, mute or report someone | `src/app/api/pilot/safety/route.ts` | POST | permissions, other | `createContact` (`set_member_contact`, `report_content`) | `/pilot/people`, `/pilot/safety` | no |  | Person action. `block`, `unblock`, `mute` and `unmute` write only the signed-in person's own list, and a block also ends follows and waiting requests between the two. `report` adds one report with a copy of the reported words. `decide` answers 503 and writes nothing. |
 | Run an assistant turn | `src/app/api/pilot/agent/turn/route.ts` | POST | other | `createProposalOnlyWriter` | any `/pilot` page where Ask Terroir opens (`isAskAvailable`) | yes | `receive.commit`, `receive.commit_prepared_cost`, `count.commit` | Creates at most one proposal row through the propose-only writer, a receive or an exact count (`count.commit`, outside `PROPOSAL_KINDS`). No stock change. |
 | Forget a conversation | `src/app/api/pilot/agent/conversations/[id]/route.ts` | DELETE | other | `createConversationStore` (`pilot_agent_conversation_forget`) | any `/pilot` page where Ask Terroir opens (`isAskAvailable`) | no |  | Person action; deletes the caller's own conversation and its turns. Proposals and stock are untouched. |
 | Create a proposal | `src/app/api/pilot/agent/proposals/route.ts` | POST | other | `proposeReceiving`, `proposeCount`, `createProposalDesk` | none on main | yes | `receive.commit`, `receive.commit_prepared_cost`, `count.commit` | Creates one proposal row through the propose-only writer, a receive or an exact count (`count.commit`, outside `PROPOSAL_KINDS`). No stock change. |
@@ -106,6 +108,20 @@ The Clearing cases table says which files a row or an exclusion clears.
 - `src/app/api/wine-list-sections/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
 - `src/app/api/wine-lists/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
 - `src/app/api/wines/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
+- `src/app/api/pilot/bottles/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/clubs/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/feed/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/inbox/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/label/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/learn/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/market/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/media/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/producers/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/reviews/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/storage/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/story/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/wines/`: Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.
+- `src/app/api/pilot/age/`: A visitor's own answer about their age. It sets one signed cookie in that browser, writes no row and changes no account. The assistant has no transport to it.
 - `src/app/api/dev-login/`: Development sign-in bypass: it answers 404 in production, `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
 - `src/app/auth/`: Account state (sign-out route, password reset server action), not a pilot write. `src/proxy.ts` answers 404 for these paths, and the assistant has no transport to them.
 - `src/app/login/`: Sign-in server actions. `src/proxy.ts` answers 404 to a server action post to `/login`; pilot sign-in is the `Sign in` row. The assistant has no transport to them.

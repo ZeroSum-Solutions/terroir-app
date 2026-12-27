@@ -2,8 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ProposalError } from "@/domains/agents";
 import { ConversationRefusal, STALE_PENDING_MS } from "@/domains/agents/conversation";
+import { REPLY_MARK_ROOM } from "@/domains/agents/conversation/conversation-state";
+import { usedWineFacts, WINE_FACTS_NOTICE, withNotice } from "@/domains/agents/conversation/read-labels";
 
-import { ConversationStoreFault, createConversationStore, mapConversationError, type ConversationStoreClient } from "./conversation-store";
+import { ACCEPTED_MARK, ConversationStoreFault, createConversationStore, mapConversationError, type ConversationStoreClient } from "./conversation-store";
 
 const SCOPE = { businessId: "10000000-0000-0000-0000-000000000001", venueId: "20000000-0000-0000-0000-000000000001" };
 const ID = "5a000000-0000-8000-8000-000000000001";
@@ -95,6 +97,33 @@ describe("createConversationStore", () => {
       status: "answered", replyText: "Proposed.", resultKind: "proposal", proposalId: PROPOSAL });
     expect(rpc).toHaveBeenCalledWith("pilot_agent_conversation_complete", { p_business_id: SCOPE.businessId, p_venue_id: SCOPE.venueId,
       p_conversation_id: ID, p_turn: 2, p_request_hash: HASH, p_status: "answered", p_reply_text: "Proposed.", p_result_kind: "proposal", p_proposal_id: PROPOSAL });
+  });
+
+  it("stores that a turn was accepted at the end of its reply, and reads it back as a mark, never as words", async () => {
+    const done = { conversationId: ID, turn: 2, requestHash: HASH, status: "answered" as const, resultKind: "answer" as const, proposalId: null };
+    const sent = async (replyText: string, accepted?: true) => {
+      const { client, rpc } = fakeClient({ data: { status: "answered" }, error: null });
+      await createConversationStore(client).complete(SCOPE, { ...done, replyText, accepted });
+      return (rpc.mock.calls as unknown as [string, { p_reply_text: string }][])[0][1].p_reply_text;
+    };
+    expect(await sent("Four.", true)).toBe(`Four.${ACCEPTED_MARK}`);
+    // Words that end like the mark don't make one: only an accepted turn is stored with it.
+    expect(await sent(`Four.${ACCEPTED_MARK}${ACCEPTED_MARK}`)).toBe("Four.");
+    const long = await sent("🍷".repeat(8_000), true);
+    expect([Array.from(long).length, long.endsWith(ACCEPTED_MARK)]).toEqual([8_000, true]);
+
+    // The longest answer with a notice comes back whole, so the notice is still known for what it is.
+    expect(ACCEPTED_MARK).toHaveLength(REPLY_MARK_ROOM);
+    const noticed = withNotice("a".repeat(9_000), WINE_FACTS_NOTICE);
+    expect(await sent(noticed, true)).toBe(`${noticed}${ACCEPTED_MARK}`);
+    expect(usedWineFacts(noticed)).toBe(true);
+
+    const rows = [{ ...ROW, turn: 3, reply_text: `Four.${ACCEPTED_MARK} ` }, { ...ROW, turn: 2, reply_text: `Four.${ACCEPTED_MARK}` }, ROW];
+    const read = await createConversationStore(fakeClient(undefined, [{ data: { id: ID, last_turn: 3 }, error: null }, { data: rows, error: null }]).client).read(SCOPE, ID, 50);
+    expect(read!.turns.map(({ replyText, accepted }) => [replyText, accepted])).toEqual([["Hello.", undefined], ["Four.", true], [`Four.${ACCEPTED_MARK} `, undefined]]);
+    const stored = { turn: 1, status: "answered", personText: "Hi.", replyText: `Hello.${ACCEPTED_MARK}`, resultKind: "answer", proposalId: null };
+    expect(await createConversationStore(fakeClient({ data: { outcome: "replay", stored }, error: null }).client).begin(SCOPE, { conversationId: ID, startKey: null, turn: 1, requestHash: HASH, personText: "Hi." }))
+      .toEqual({ outcome: "replay", stored: { ...stored, replyText: "Hello.", accepted: true } });
   });
 
   it("reads history as the newest answered turns before the current one, oldest first", async () => {

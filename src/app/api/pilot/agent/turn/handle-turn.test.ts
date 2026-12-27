@@ -10,7 +10,7 @@ import { proposalView } from "@/domains/agents/proposal-view.test-helper";
 import { __resetRateLimitForTests } from "@/lib/api/rate-limit";
 import { FAKE_BUSINESS_B, FAKE_VENUE_B1, fakeScopeClient, fakeVenueGrant } from "@/test/fixtures/pilot-scope-client";
 import { resetConversationStore, type MemoryConversationStore } from "./conversation-store.test-helper";
-import { FIRST_TURN, ISSUED, OWNER, START_KEY, placedContext } from "./turn-route.test-helper";
+import { FIRST_TURN, ISSUED, OWNER, START_KEY, placedContext, readSampleNames } from "./turn-route.test-helper";
 
 const createClientMock = vi.hoisted(() => vi.fn());
 const transportClientMock = vi.hoisted(() => vi.fn());
@@ -60,7 +60,7 @@ const policyPort = { check: async () => ({ allowed: true, provider: "anthropic" 
 async function live(fetchImpl: typeof fetch) {
   const actual = await vi.importActual<typeof import("./assistant")>("./assistant");
   resolveAssistantMock.mockImplementation((client) => ({
-    ...actual.resolveTurnAssistant(client, { tools: fakeTools(), providerConfig: CONFIG, policyPort, fetchImpl })!, buildContext: async () => placedContext() }));
+    ...actual.resolveTurnAssistant(client, { tools: fakeTools(), providerConfig: CONFIG, policyPort, fetchImpl, readNames: readSampleNames })!, buildContext: async () => placedContext() }));
 }
 
 beforeEach(() => {
@@ -316,7 +316,7 @@ describe("a provider that can't be used", () => {
       const fetchImpl = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ content: [{ type: "tool_use", id: "t1", name: "stock_adjust", input: {} }] }),
         { headers: { "content-type": "application/json" } }));
       await live(fetchImpl);
-      const body = await (await ask({ ...FIRST_TURN, message: "help" })).json();
+      const body = await (await ask({ ...FIRST_TURN, message: "What’s in stock?" })).json();
       expect(body.result).toMatchObject({ kind: "answer", simpler: true });
       expect(body.message.endsWith(` ${SIMPLER_NOTICE}`)).toBe(true);
       expect(stored()).toMatchObject({ status: "answered", replyText: body.message });

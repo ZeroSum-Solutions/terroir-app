@@ -23,6 +23,8 @@ const PACKAGE_KIND: Readonly<Record<string, string>> = { bottle: "Bottle", can: 
 const plural = (value: string | number, one: string, many: string) => `${typeof value === "number" ? value.toLocaleString("en-US") : value} ${value === 1 ? one : many}`;
 const sentence = (value: string | number) => { const text = String(value); return `${text.charAt(0).toUpperCase()}${text.slice(1)}`; };
 
+const CORRECTED_BY: Readonly<Record<string, string>> = { you: "you", owner: "an owner", manager: "a manager", receiver: "a receiver", server: "a server" };
+
 /** The tool labels its facts for a model. Each is said in a person's words; null leaves one out that says nothing to a person. */
 const FACTS: Readonly<Record<string, (value: string | number, timeZone: string) => string | null>> = {
   "wine id": () => null,
@@ -44,6 +46,12 @@ const FACTS: Readonly<Record<string, (value: string | number, timeZone: string) 
   "received at": (value, timeZone) => `Received ${namedVenueTime(String(value), timeZone)}`,
   reversed: (value) => (value === "yes" ? "Taken back, so it isn’t in stock" : null),
   "reversed at": (value, timeZone) => `Taken back ${namedVenueTime(String(value), timeZone)}`,
+  "corrected by": (value) => `Corrected by ${CORRECTED_BY[value] ?? "a team member"}`,
+  "correction note": (value) => `Note: ${value}`,
+  "packages counted before the correction": (value) => `${value} counted before the correction`,
+  "that count": (value) => (value === "set aside" ? "That count was set aside" : "That count was carried over to the replacement"),
+  "count carried over from the replaced receipt": (value) => (typeof value === "number" ? `${value} counted, carried over from the receipt it replaced` : "Whether a count was carried over couldn’t be read"),
+  "who corrected it and why": () => "Who corrected it and why couldn’t be read",
   wines: (value) => plural(value, "wine", "wines"),
   "packages received": (value) => `${value} received in all`,
 };
@@ -60,7 +68,8 @@ function answer(data: z.infer<typeof describeDataSchema>, truncated: boolean, ti
   const unseen = data.uncountedBottles;
   // Bottles at places this can't see always mark a read as cut, so with them a cut in the records shows only in what is missing.
   const fact = (label: string) => data.facts.find((said) => said.label === label)?.value;
-  const partly = truncated && (unseen === undefined || String(fact("on hand at active places")).startsWith("too many")
+  // An unread correction also marks a delivery as cut, and is said on its own line. Its total is there only when every line fit.
+  const partly = truncated && !(data.kind === "delivery" && fact("packages received") !== undefined) && (unseen === undefined || String(fact("on hand at active places")).startsWith("too many")
     || (fact("approved at this venue") !== undefined && fact("approved packages") === undefined));
   const notes = [
     ...(partly ? ["This isn’t everything: some records didn’t fit."] : []),

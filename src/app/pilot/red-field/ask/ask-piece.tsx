@@ -68,7 +68,7 @@ function Feature({ reply, wine, wines, persona, currentYear, onConfirm, onNext }
     if (change) asked.current?.focus(); else if (was.current) act.current?.focus();
     was.current = change !== null;
   }, [change]);
-  const move = nextMove(reply.piece, wine, persona);
+  const move = nextMove(reply.piece, wine, persona, currentYear);
   const pouring = move?.action === "pour";
   const amount = pouring ? ml : move?.action === "count" ? count : 1;
   const ready = move ? proposal(wines, wine.id, move.action, amount) : null;

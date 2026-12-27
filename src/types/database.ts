@@ -39,6 +39,40 @@ export type Database = {
         }
         Relationships: []
       }
+      age_confirmations: {
+        Row: {
+          confirmed_at: string
+          country: string
+          data_region: string
+          id: number
+          member_id: string
+          rule_version: string
+        }
+        Insert: {
+          confirmed_at?: string
+          country: string
+          data_region: string
+          id?: never
+          member_id: string
+          rule_version: string
+        }
+        Update: {
+          confirmed_at?: string
+          country?: string
+          data_region?: string
+          id?: never
+          member_id?: string
+          rule_version?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "age_confirmations_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
       agent_conversation_turns: {
         Row: {
           admitted_at: string
@@ -131,6 +165,34 @@ export type Database = {
             columns: ["venue_id", "business_id"]
             referencedRelation: "venues"
             referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
+      agent_count_baselines: {
+        Row: {
+          outside: Json
+          owner_tenant_id: string
+          proposal_id: string
+          standing: string[]
+        }
+        Insert: {
+          outside: Json
+          owner_tenant_id: string
+          proposal_id: string
+          standing: string[]
+        }
+        Update: {
+          outside?: Json
+          owner_tenant_id?: string
+          proposal_id?: string
+          standing?: string[]
+        }
+        Relationships: [
+          {
+            foreignKeyName: "agent_count_baselines_proposal_id_owner_tenant_id_fkey"
+            columns: ["proposal_id", "owner_tenant_id"]
+            referencedRelation: "agent_proposals"
+            referencedColumns: ["id", "owner_tenant_id"]
           },
         ]
       }
@@ -946,6 +1008,79 @@ export type Database = {
           },
         ]
       }
+      content_reports: {
+        Row: {
+          author_actor_id: string | null
+          author_member_id: string | null
+          created_at: string
+          digest: string
+          item_id: string
+          item_text: string
+          kind: string
+          note: string | null
+          number: number
+          photo_ids: string[]
+          photos: Json
+          reason: string
+          report_id: string
+          reporter_actor_id: string
+          shared: boolean
+        }
+        Insert: {
+          author_actor_id?: string | null
+          author_member_id?: string | null
+          created_at?: string
+          digest: string
+          item_id: string
+          item_text: string
+          kind: string
+          note?: string | null
+          number: number
+          photo_ids: string[]
+          photos: Json
+          reason: string
+          report_id?: string
+          reporter_actor_id: string
+          shared: boolean
+        }
+        Update: {
+          author_actor_id?: string | null
+          author_member_id?: string | null
+          created_at?: string
+          digest?: string
+          item_id?: string
+          item_text?: string
+          kind?: string
+          note?: string | null
+          number?: number
+          photo_ids?: string[]
+          photos?: Json
+          reason?: string
+          report_id?: string
+          reporter_actor_id?: string
+          shared?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: "content_reports_author_actor_id_fkey"
+            columns: ["author_actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "content_reports_author_member_id_fkey"
+            columns: ["author_member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "content_reports_reporter_actor_id_fkey"
+            columns: ["reporter_actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       custody_locations: {
         Row: {
           active: boolean
@@ -1638,6 +1773,313 @@ export type Database = {
           },
         ]
       }
+      member_blocks: {
+        Row: {
+          blocked_actor_id: string
+          blocker_actor_id: string
+          created_at: string
+          display_name: string | null
+          handle: string | null
+          member_id: string
+        }
+        Insert: {
+          blocked_actor_id: string
+          blocker_actor_id: string
+          created_at?: string
+          display_name?: string | null
+          handle?: string | null
+          member_id: string
+        }
+        Update: {
+          blocked_actor_id?: string
+          blocker_actor_id?: string
+          created_at?: string
+          display_name?: string | null
+          handle?: string | null
+          member_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "member_blocks_blocked_actor_id_fkey"
+            columns: ["blocked_actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "member_blocks_blocker_actor_id_fkey"
+            columns: ["blocker_actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "member_blocks_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
+      member_consents: {
+        Row: {
+          agreed: boolean
+          data_region: string
+          id: number
+          member_id: string
+          purpose: string
+          recorded_at: string
+          version: string
+        }
+        Insert: {
+          agreed: boolean
+          data_region: string
+          id?: never
+          member_id: string
+          purpose: string
+          recorded_at?: string
+          version: string
+        }
+        Update: {
+          agreed?: boolean
+          data_region?: string
+          id?: never
+          member_id?: string
+          purpose?: string
+          recorded_at?: string
+          version?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "member_consents_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
+      member_follows: {
+        Row: {
+          followed_id: string
+          follower_id: string
+          since: string
+          state: string
+        }
+        Insert: {
+          followed_id: string
+          follower_id: string
+          since?: string
+          state: string
+        }
+        Update: {
+          followed_id?: string
+          follower_id?: string
+          since?: string
+          state?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "member_follows_followed_id_fkey"
+            columns: ["followed_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "member_follows_follower_id_fkey"
+            columns: ["follower_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
+      member_media: {
+        Row: {
+          claimed_at: string | null
+          deleted_at: string | null
+          height: number | null
+          media_id: string
+          operation_key: string
+          owner_actor_id: string
+          rights: string
+          rights_version: string
+          sha256: string | null
+          source_bytes: number
+          source_sha256: string
+          started_at: string
+          stored_at: string | null
+          stored_bytes: number | null
+          used_at: string | null
+          width: number | null
+        }
+        Insert: {
+          claimed_at?: string | null
+          deleted_at?: string | null
+          height?: number | null
+          media_id?: string
+          operation_key: string
+          owner_actor_id: string
+          rights: string
+          rights_version: string
+          sha256?: string | null
+          source_bytes: number
+          source_sha256: string
+          started_at?: string
+          stored_at?: string | null
+          stored_bytes?: number | null
+          used_at?: string | null
+          width?: number | null
+        }
+        Update: {
+          claimed_at?: string | null
+          deleted_at?: string | null
+          height?: number | null
+          media_id?: string
+          operation_key?: string
+          owner_actor_id?: string
+          rights?: string
+          rights_version?: string
+          sha256?: string | null
+          source_bytes?: number
+          source_sha256?: string
+          started_at?: string
+          stored_at?: string | null
+          stored_bytes?: number | null
+          used_at?: string | null
+          width?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "member_media_owner_actor_id_fkey"
+            columns: ["owner_actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      member_media_uses: {
+        Row: {
+          description: string | null
+          item_id: string
+          kind: string
+          media_id: string
+          position: number
+        }
+        Insert: {
+          description?: string | null
+          item_id: string
+          kind: string
+          media_id: string
+          position: number
+        }
+        Update: {
+          description?: string | null
+          item_id?: string
+          kind?: string
+          media_id?: string
+          position?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "member_media_uses_media_id_fkey"
+            columns: ["media_id"]
+            referencedRelation: "member_media"
+            referencedColumns: ["media_id"]
+          },
+        ]
+      }
+      member_mutes: {
+        Row: {
+          created_at: string
+          display_name: string | null
+          handle: string | null
+          member_id: string
+          muted_actor_id: string
+          muter_actor_id: string
+        }
+        Insert: {
+          created_at?: string
+          display_name?: string | null
+          handle?: string | null
+          member_id: string
+          muted_actor_id: string
+          muter_actor_id: string
+        }
+        Update: {
+          created_at?: string
+          display_name?: string | null
+          handle?: string | null
+          member_id?: string
+          muted_actor_id?: string
+          muter_actor_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "member_mutes_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "member_mutes_muted_actor_id_fkey"
+            columns: ["muted_actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "member_mutes_muter_actor_id_fkey"
+            columns: ["muter_actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      member_profiles: {
+        Row: {
+          actor_id: string
+          audience: string
+          closed_at: string | null
+          display_name: string | null
+          handle: string
+          joined_at: string
+          member_id: string
+          personal_tenant_id: string
+          version: number
+        }
+        Insert: {
+          actor_id: string
+          audience?: string
+          closed_at?: string | null
+          display_name?: string | null
+          handle: string
+          joined_at?: string
+          member_id?: string
+          personal_tenant_id: string
+          version?: number
+        }
+        Update: {
+          actor_id?: string
+          audience?: string
+          closed_at?: string | null
+          display_name?: string | null
+          handle?: string
+          joined_at?: string
+          member_id?: string
+          personal_tenant_id?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "member_profiles_actor_id_fkey"
+            columns: ["actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "member_profiles_personal_tenant_id_fkey"
+            columns: ["personal_tenant_id"]
+            referencedRelation: "personal_contexts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       memberships: {
         Row: {
           created_at: string
@@ -1665,6 +2107,104 @@ export type Database = {
             foreignKeyName: "memberships_restaurant_id_fkey"
             columns: ["restaurant_id"]
             referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      moderation_actions: {
+        Row: {
+          action: string
+          author_actor_id: string | null
+          created_at: string
+          decision_id: string
+          id: number
+          item_id: string
+          item_made_at: string | null
+          kind: string
+          moderator_actor_id: string
+          moderator_member_id: string
+          note: string
+          number: number
+          reports_seen: number
+          rule: string | null
+          until: string | null
+        }
+        Insert: {
+          action: string
+          author_actor_id?: string | null
+          created_at?: string
+          decision_id?: string
+          id?: never
+          item_id: string
+          item_made_at?: string | null
+          kind: string
+          moderator_actor_id: string
+          moderator_member_id: string
+          note: string
+          number: number
+          reports_seen: number
+          rule?: string | null
+          until?: string | null
+        }
+        Update: {
+          action?: string
+          author_actor_id?: string | null
+          created_at?: string
+          decision_id?: string
+          id?: never
+          item_id?: string
+          item_made_at?: string | null
+          kind?: string
+          moderator_actor_id?: string
+          moderator_member_id?: string
+          note?: string
+          number?: number
+          reports_seen?: number
+          rule?: string | null
+          until?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "moderation_actions_author_actor_id_fkey"
+            columns: ["author_actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "moderation_actions_moderator_actor_id_fkey"
+            columns: ["moderator_actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "moderation_actions_moderator_member_id_fkey"
+            columns: ["moderator_member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
+      moderator_grants: {
+        Row: {
+          actor_id: string
+          granted_at: string
+          revoked_at: string | null
+        }
+        Insert: {
+          actor_id: string
+          granted_at?: string
+          revoked_at?: string | null
+        }
+        Update: {
+          actor_id?: string
+          granted_at?: string
+          revoked_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "moderator_grants_actor_id_fkey"
+            columns: ["actor_id"]
+            referencedRelation: "actors"
             referencedColumns: ["id"]
           },
         ]
@@ -2142,6 +2682,34 @@ export type Database = {
             columns: ["venue_id", "business_id"]
             referencedRelation: "venues"
             referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
+      pilot_count_baselines: {
+        Row: {
+          outside: Json
+          owner_tenant_id: string
+          session_id: string
+          standing: string[]
+        }
+        Insert: {
+          outside: Json
+          owner_tenant_id: string
+          session_id: string
+          standing: string[]
+        }
+        Update: {
+          outside?: Json
+          owner_tenant_id?: string
+          session_id?: string
+          standing?: string[]
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pilot_count_baselines_session_id_owner_tenant_id_fkey"
+            columns: ["session_id", "owner_tenant_id"]
+            referencedRelation: "pilot_count_sessions"
+            referencedColumns: ["id", "owner_tenant_id"]
           },
         ]
       }
@@ -5006,6 +5574,24 @@ export type Database = {
           },
         ]
       }
+      surface_switches: {
+        Row: {
+          changed_at: string
+          is_on: boolean
+          kind: string
+        }
+        Insert: {
+          changed_at?: string
+          is_on?: boolean
+          kind: string
+        }
+        Update: {
+          changed_at?: string
+          is_on?: boolean
+          kind?: string
+        }
+        Relationships: []
+      }
       tenants: {
         Row: {
           archived_at: string | null
@@ -5695,6 +6281,21 @@ export type Database = {
           },
         ]
       }
+      write_allowances: {
+        Row: {
+          action: string
+          hourly: number
+        }
+        Insert: {
+          action: string
+          hourly: number
+        }
+        Update: {
+          action?: string
+          hourly?: number
+        }
+        Relationships: []
+      }
       xwines_catalog: {
         Row: {
           abv: number | null
@@ -6145,6 +6746,14 @@ export type Database = {
         Args: { p_fields: string[]; p_wine_id: string }
         Returns: undefined
       }
+      answer_follow: {
+        Args: {
+          p_accept: boolean
+          p_member_id: string
+          p_operation_key: string
+        }
+        Returns: Json
+      }
       apply_import_batch_chunk: {
         Args: { p_batch_id: string; p_limit?: number }
         Returns: {
@@ -6191,7 +6800,9 @@ export type Database = {
           isSetofReturn: true
         }
       }
+      claim_media_removals: { Args: { p_limit: number }; Returns: string[] }
       cleanup_scan_idempotency: { Args: never; Returns: undefined }
+      close_membership: { Args: { p_operation_key: string }; Returns: Json }
       close_open_bottle: {
         Args: {
           p_actual_remaining_ml: number
@@ -6221,6 +6832,19 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      confirm_media_removed: {
+        Args: { p_media_ids: string[] }
+        Returns: string[]
+      }
+      confirm_member_age: {
+        Args: {
+          p_age_version: string
+          p_country: string
+          p_old_enough: boolean
+          p_operation_key: string
+        }
+        Returns: Json
+      }
       count_import_batch_rows: {
         Args: { p_batch_id: string }
         Returns: {
@@ -6246,7 +6870,26 @@ export type Database = {
         }
         Returns: Json
       }
+      decide_case: {
+        Args: {
+          p_action: string
+          p_days: number
+          p_item: string
+          p_kind: string
+          p_note: string
+          p_operation_key: string
+          p_rule: string
+          p_seen_decisions: number
+          p_seen_reports: number
+          p_seen_suspensions: number
+        }
+        Returns: Json
+      }
       delete_invoice_scan: { Args: { p_scan_id: string }; Returns: Json }
+      delete_media: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
+      }
       dismiss_pricing_alert: {
         Args: { p_days?: number; p_wine_id: string }
         Returns: string
@@ -6262,6 +6905,7 @@ export type Database = {
         Args: { p_enrichments: Json; p_restaurant_id: string }
         Returns: number
       }
+      find_members: { Args: { p_handle: string }; Returns: Json }
       find_or_create_wine: {
         Args: {
           p_country?: string
@@ -6279,6 +6923,14 @@ export type Database = {
         Args: { p_restaurant_id: string; p_wines: Json }
         Returns: string[]
       }
+      finish_media_upload: {
+        Args: { p_media_id: string; p_stored: Json }
+        Returns: Json
+      }
+      follow_member: {
+        Args: { p_member_id: string; p_operation_key: string }
+        Returns: Json
+      }
       generate_slug: { Args: { input: string }; Returns: string }
       identity_normalize_text: { Args: { raw: string }; Returns: string }
       immutable_unaccent: { Args: { "": string }; Returns: string }
@@ -6289,6 +6941,19 @@ export type Database = {
           required: Database["public"]["Enums"]["membership_role"]
         }
         Returns: boolean
+      }
+      join_terroir: {
+        Args: {
+          p_age_version: string
+          p_agreed: boolean
+          p_consent_version: string
+          p_country: string
+          p_display_name: string
+          p_handle: string
+          p_old_enough: boolean
+          p_operation_key: string
+        }
+        Returns: Json
       }
       list_open_bottle_items: {
         Args: { p_restaurant_id: string }
@@ -6392,6 +7057,7 @@ export type Database = {
         Args: { p_source_wine_id: string; p_target_wine_id: string }
         Returns: Json
       }
+      open_member_signup: { Args: { p_account_id: string }; Returns: undefined }
       pilot_agent_catalog_candidates: {
         Args: {
           p_business_id: string
@@ -6699,6 +7365,14 @@ export type Database = {
         Args: { p_business_id: string; p_venue_id: string }
         Returns: Json
       }
+      pilot_receipt_corrections: {
+        Args: {
+          p_business_id: string
+          p_receipt_ids: string[]
+          p_venue_id: string
+        }
+        Returns: Json
+      }
       pilot_setup_add_venue: {
         Args: {
           p_business_id: string
@@ -6788,6 +7462,33 @@ export type Database = {
         }
         Returns: Json
       }
+      public_member_profile: { Args: { p_member_id: string }; Returns: Json }
+      public_read_media: { Args: { p_media_id: string }; Returns: boolean }
+      read_case: {
+        Args: { p_after: string; p_item: string; p_kind: string }
+        Returns: Json
+      }
+      read_case_desk: {
+        Args: { p_after: string; p_state: string }
+        Returns: Json
+      }
+      read_held_members: {
+        Args: { p_after: string; p_view: string }
+        Returns: Json
+      }
+      read_media: { Args: { p_media_id: string }; Returns: boolean }
+      read_member_contact: { Args: { p_member_id: string }; Returns: Json }
+      read_member_profile: { Args: { p_member_id: string }; Returns: Json }
+      read_member_records: { Args: never; Returns: Json }
+      read_my_follows: {
+        Args: { p_after: string; p_view: string }
+        Returns: Json
+      }
+      read_my_media: { Args: { p_after: string }; Returns: Json }
+      read_my_membership: { Args: never; Returns: Json }
+      read_my_notices: { Args: { p_after: string }; Returns: Json }
+      read_my_reports: { Args: { p_after: string }; Returns: Json }
+      read_my_standing: { Args: never; Returns: Json }
       reclaim_stuck_invoice_extract_jobs: {
         Args: { p_stuck_after_seconds: number }
         Returns: {
@@ -6869,9 +7570,23 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      remove_follower: {
+        Args: { p_member_id: string; p_operation_key: string }
+        Returns: Json
+      }
       reorder_wine_list_items: {
         Args: { p_ordered_ids: string[] }
         Returns: undefined
+      }
+      report_content: {
+        Args: {
+          p_item: string
+          p_kind: string
+          p_note: string
+          p_operation_key: string
+          p_reason: string
+        }
+        Returns: Json
       }
       resolve_wine_variants_bulk: {
         Args: { p_restaurant_id: string; p_variants: Json }
@@ -6886,6 +7601,15 @@ export type Database = {
       }
       revert_import_batch: { Args: { p_batch_id: string }; Returns: number }
       revert_import_session: { Args: { p_session_id: string }; Returns: Json }
+      save_member_profile: {
+        Args: {
+          p_audience: string
+          p_display_name: string
+          p_expected_version: number
+          p_operation_key: string
+        }
+        Returns: Json
+      }
       search_wines_fuzzy: {
         Args: {
           p_limit?: number
@@ -6901,6 +7625,18 @@ export type Database = {
       seed_reason_codes: {
         Args: { p_restaurant_id: string }
         Returns: undefined
+      }
+      set_member_consent: {
+        Args: {
+          p_agreed: boolean
+          p_consent_version: string
+          p_operation_key: string
+        }
+        Returns: Json
+      }
+      set_member_contact: {
+        Args: { p_kind: string; p_member_id: string; p_operation_key: string }
+        Returns: Json
       }
       set_wine_availability: {
         Args: { p_direction: string; p_note: string; p_wine_id: string }
@@ -6927,6 +7663,10 @@ export type Database = {
         Args: { p_days?: number; p_wine_id: string }
         Returns: string
       }
+      start_media_upload: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
+      }
       unaccent: { Args: { "": string }; Returns: string }
       undo_last_pour: {
         Args: { p_wine_id: string }
@@ -6947,6 +7687,10 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      unfollow_member: {
+        Args: { p_member_id: string; p_operation_key: string }
+        Returns: Json
       }
       wine_published_list_slugs: {
         Args: { p_restaurant_id: string; p_wine_id: string }

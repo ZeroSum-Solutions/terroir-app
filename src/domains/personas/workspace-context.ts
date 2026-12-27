@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ConsumerPage } from "./consumer-pages";
 const UUID = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
 export const workspaceCapabilitiesSchema = z.object({ receive: z.boolean(), correct: z.boolean(), service: z.boolean(), count: z.boolean(), collection: z.boolean() }).strict();
 
@@ -28,7 +29,7 @@ export function selectedWorkspace(contexts: WorkspaceContext[], params: Pick<URL
 }
 
 /** Presentation links carry scope selection; the receiving route still authorizes it. */
-export type WorkspacePath = "/pilot" | "/pilot/today" | "/pilot/service" | "/pilot/receiving" | "/pilot/count" | "/pilot/collection" | "/pilot/discovery" | "/pilot/start" | "/pilot/setup" | "/pilot/setup/venue" | "/pilot/team" | "/pilot/purchasing" | "/pilot/account";
+export type WorkspacePath = "/pilot" | "/pilot/today" | "/pilot/service" | "/pilot/receiving" | "/pilot/count" | "/pilot/collection" | "/pilot/discovery" | "/pilot/start" | "/pilot/setup" | "/pilot/setup/venue" | "/pilot/team" | "/pilot/purchasing" | "/pilot/account" | ConsumerPage;
 export function workspaceHref(path: WorkspacePath, context: WorkspaceContext): string {
   const query = context.kind === "business"
     ? new URLSearchParams({ businessId: context.tenantId, venueId: context.venueId })

@@ -33,6 +33,7 @@ for (const [key, value] of Object.entries(process.env)) {
     throw new Error("Candidate Playwright requires candidate-env.sh; provider/proxy variables are forbidden.");
   }
 }
+if (process.env.TERROIR_PILOT_FAKES) throw new Error("Candidate Playwright proves the real routes; lane fakes are refused.");
 // Overrides are checked, but never authorize reusing an unknown server.
 const externalBaseURL = process.env.PLAYWRIGHT_BASE_URL;
 const failOnSkippedTests = process.env.FAIL_ON_SKIPPED_TESTS === "1";
@@ -54,7 +55,10 @@ export default defineConfig({
     external: ["**/scripts/local/candidate-target.mjs"],
   },
   testDir: "./e2e",
-  testMatch: ["pilot-scope.test.ts", "pilot-receiving.test.ts", "pilot-proposal-receiving.test.ts"],
+  testMatch: [
+    "pilot-scope.test.ts", "pilot-receiving.test.ts", "pilot-proposal-receiving.test.ts",
+    "pilot-people.test.ts", "pilot-storage.test.ts", "pilot-inbox.test.ts", "pilot-clubs.test.ts", "pilot-market.test.ts",
+  ],
   // A leftover test.only would run one test and leave the others out of the report.
   forbidOnly: true,
   reporter: failOnSkippedTests

@@ -23051,3 +23051,2866 @@ comment on function public.pilot_read_operation(uuid,uuid,uuid) is
  'the write itself needs none, and a kind that is closed today. No caller may take a new key or call the entry lost on it; only send '
  'the same entry again under the same key. If that is refused, the entry stays unresolved, never lost.';
 notify pgrst,'reload schema';
+
+-- === 0191_count_moved_stock.sql ===
+-- 0191: a sealed count is refused when it can no longer be true.
+-- 1. Stock of the same package at the same place moved after the count began, outside the counted deliveries (another
+--    delivery recorded or reversed, a bottle opened, written off or moved, a count of a neighbouring delivery). The count's
+--    own numbers still pass their own checks, so sending it would add the moved bottles a second time.
+-- 2. A newer count of the same delivery at that place stands, including one that found no difference and posted nothing.
+--    An assistant count that was undone, and the count that undid it, do not stand (the same rule as 0187).
+-- Both leave nothing behind: no key kept, the session still open. The person starts a new count and sends a corrected number.
+-- When the session began, one row keeps what the check later compares: the posting version of every other lot of the counted
+-- packages at the counted places, and which counts of the counted deliveries stood, by session. Later the count is refused
+-- when a count stands that is not among them. Their number would not do: a count that stood then can be undone since, and a
+-- newer one would take its place in the number. A posting version only rises when something is posted, and it is read under
+-- the venue lock that begin and every stock command take, so no clock is involved: a writer that took its time before it
+-- waited for the lock, or stamped it earlier than the count began, is still seen.
+-- Every session begun from now on gets its row, also one begun with a version 1 command: that one can hold deliveries too,
+-- and a version 2 count can finish it.
+-- The check runs after the 0168 command, which answers first for a wrong account, an invalid command, a used key or a replay;
+-- when it refuses, everything that command wrote is undone with it. A session begun before 0191 has no row and is passed on untouched.
+create table public.pilot_count_baselines (
+ session_id uuid primary key,owner_tenant_id uuid not null,outside jsonb not null,standing uuid[] not null,
+ foreign key(session_id,owner_tenant_id) references public.pilot_count_sessions(id,owner_tenant_id) on delete restrict
+);
+create trigger pilot_count_baselines_immutable before update or delete on public.pilot_count_baselines for each row execute function stock_internal.immutable_history();
+alter table public.pilot_count_baselines enable row level security;
+revoke all on public.pilot_count_baselines from public,anon,authenticated,service_role;
+
+-- Other lots of the counted packages at the counted places, with the posting version of each.
+create function stock_internal.count_outside(p_session uuid) returns jsonb language sql stable set search_path='' as $$
+ select coalesce(jsonb_object_agg(b.lot_id::text||':'||b.account_id::text,b.posting_version),'{}'::jsonb)
+ from public.stock_balances b join public.stock_lots o on o.id=b.lot_id
+ where (o.package_id,b.account_id) in (select l.package_id,s.account_id from public.pilot_count_lot_snapshots s join public.stock_lots l on l.id=s.lot_id where s.session_id=p_session)
+ and not exists(select 1 from public.pilot_count_lot_snapshots t where t.session_id=p_session and t.lot_id=b.lot_id and t.account_id=b.account_id) $$;
+-- The other sessions whose count holds one of this session's deliveries and stands.
+create function stock_internal.count_standing(p_session uuid) returns uuid[] language sql stable set search_path='' as $$
+ select coalesce(array_agg(distinct r.session_id),'{}'::uuid[]) from public.pilot_count_lot_snapshots s
+ join public.pilot_count_lot_snapshots t on t.lot_id=s.lot_id and t.account_id=s.account_id and t.session_id<>s.session_id
+ join public.pilot_count_reconciliations r on r.session_id=t.session_id join public.stock_operations so on so.id=r.operation_id
+ where s.session_id=p_session
+ and not exists(select 1 from public.agent_proposals ap where ap.owner_tenant_id=so.owner_tenant_id and so.venue_id is not null and ap.venue_id=so.venue_id
+ and ap.kind='count.commit' and ap.undo_state='undone' and so.operation_key in (ap.operation_key,ap.undo_operation_key)) $$;
+revoke all on function stock_internal.count_outside(uuid),stock_internal.count_standing(uuid) from public,anon,authenticated,service_role;
+
+alter function public.pilot_begin_count(uuid,uuid,uuid,jsonb) set schema stock_internal;
+alter function stock_internal.pilot_begin_count(uuid,uuid,uuid,jsonb) rename to pilot_begin_count_before_moved_stock;
+revoke all on function stock_internal.pilot_begin_count_before_moved_stock(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+create function public.pilot_begin_count(p_tenant_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare result_value jsonb;
+begin
+ result_value:=stock_internal.pilot_begin_count_before_moved_stock(p_tenant_id,p_venue_id,p_operation_key,p_command);
+ if result_value->'replayed'='false'::jsonb then
+ insert into public.pilot_count_baselines values((result_value->>'sessionId')::uuid,p_tenant_id,
+ stock_internal.count_outside((result_value->>'sessionId')::uuid),stock_internal.count_standing((result_value->>'sessionId')::uuid));
+ end if;
+ return result_value;
+end $$;
+revoke all on function public.pilot_begin_count(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.pilot_begin_count(uuid,uuid,uuid,jsonb) to authenticated;
+
+alter function public.pilot_commit_count(uuid,uuid,uuid,jsonb) set schema stock_internal;
+alter function stock_internal.pilot_commit_count(uuid,uuid,uuid,jsonb) rename to pilot_commit_count_before_moved_stock;
+revoke all on function stock_internal.pilot_commit_count_before_moved_stock(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+create function public.pilot_commit_count(p_tenant_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare result_value jsonb;base public.pilot_count_baselines%rowtype;
+begin
+ result_value:=stock_internal.pilot_commit_count_before_moved_stock(p_tenant_id,p_venue_id,p_operation_key,p_command);
+ if result_value->'replayed'='false'::jsonb then
+ select * into base from public.pilot_count_baselines where session_id=(p_command->>'sessionId')::uuid;
+ if found then
+ if not (stock_internal.count_standing(base.session_id) <@ base.standing) then raise exception using errcode='PT409',message='PHYSICAL_COUNT_SUPERSEDED'; end if;
+ if stock_internal.count_outside(base.session_id) is distinct from base.outside then raise exception using errcode='PT409',message='PHYSICAL_COUNT_STOCK_MOVED'; end if;
+ end if; end if;
+ return result_value;
+end $$;
+revoke all on function public.pilot_commit_count(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.pilot_commit_count(uuid,uuid,uuid,jsonb) to authenticated;
+notify pgrst,'reload schema';
+
+-- === 0192_receive_account_unit.sql ===
+-- 0192: a delivery is received against the business's package account for the outside, whichever outside account was made first.
+-- Opening a bottle makes a second outside account for the business, counted in millilitres. The receiving command picked
+-- "the" outside account without its unit and without an order, so it could take the millilitre one and the delivery's postings
+-- were refused (or a correction could not be made). The only change to the command is the unit in that one lookup; the body is
+-- the one 0153 made and the signature, locks, security definer, empty search path and rights are unchanged (create or replace
+-- keeps the rights). The public command still wraps it as 0155 and 0164 left it.
+create or replace function stock_internal.pilot_commit_receipt_v1(p_business_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare
+  actor uuid; g public.scope_grants%rowtype; old_op public.stock_operations%rowtype;
+  command_kind text; normalized jsonb; payload jsonb; payload_hash bytea;
+  approval uuid; package uuid; packages bigint; cost bigint; currency_code text; with_cost boolean;
+  target_receipt uuid; reason text; source text; snapshot jsonb; volume integer;
+  op_id uuid:=gen_random_uuid(); receipt_id uuid; line_id uuid; disposition_id uuid; lot_id uuid;
+  receive_id uuid; reverse_id uuid; orig public.stock_movements%rowtype;
+  location_id uuid; physical_id uuid; boundary_id uuid; chosen_id uuid;
+  result_value jsonb; at_time timestamptz:=clock_timestamp(); rec record; ids uuid[];
+begin
+  if auth.role() is distinct from 'authenticated' or auth.uid() is null then
+    raise exception using errcode='42501',message='STOCK_AUTH_REQUIRED';
+  end if;
+  if current_setting('transaction_isolation')<>'read committed' then
+    raise exception using errcode='22023',message='STOCK_ISOLATION_UNSUPPORTED';
+  end if;
+  if p_business_id is null or p_venue_id is null or p_operation_key is null
+    or jsonb_typeof(p_command) is distinct from 'object'
+    or p_command->'version' is distinct from '1'::jsonb
+    or p_command->>'kind' not in ('receive','reverse','replace') or p_command->>'kind' is null then
+    raise exception using errcode='22023',message='STOCK_COMMAND_INVALID';
+  end if;
+  command_kind:=p_command->>'kind'; source:=p_command->>'source_ref'; reason:=p_command->>'reason';
+  if jsonb_typeof(p_command->'source_ref') is distinct from 'string' or source<>btrim(source)
+    or char_length(source) not between 1 and 400 or source ~ '[[:cntrl:]]'
+    or exists(select 1 from jsonb_object_keys(p_command) k where k<>all(case command_kind
+      when 'receive' then array['version','kind','approval_id','package_id','package_count','source_ref','cost']
+      when 'reverse' then array['version','kind','receipt_id','source_ref','reason']
+      else array['version','kind','receipt_id','reason','approval_id','package_id','package_count','source_ref','cost'] end)) then
+    raise exception using errcode='22023',message='STOCK_COMMAND_INVALID';
+  end if;
+  normalized:=jsonb_build_object('version',1,'kind',command_kind,'source_ref',source);
+  if command_kind in ('reverse','replace') then
+    if jsonb_typeof(p_command->'receipt_id') is distinct from 'string'
+      or jsonb_typeof(p_command->'reason') is distinct from 'string'
+      or reason<>btrim(reason) or char_length(reason) not between 1 and 1000 or reason ~ '[[:cntrl:]]' then
+      raise exception using errcode='22023',message='STOCK_COMMAND_INVALID';
+    end if;
+    begin target_receipt:=(p_command->>'receipt_id')::uuid;
+    exception when invalid_text_representation then raise exception using errcode='22023',message='STOCK_COMMAND_INVALID'; end;
+    normalized:=normalized||jsonb_build_object('receipt_id',target_receipt,'reason',reason);
+  end if;
+  with_cost:=command_kind<>'reverse' and p_command ? 'cost' and p_command->'cost'<>'null'::jsonb;
+  if command_kind<>'reverse' then
+    if jsonb_typeof(p_command->'approval_id') is distinct from 'string' or jsonb_typeof(p_command->'package_id') is distinct from 'string'
+      or jsonb_typeof(p_command->'package_count') is distinct from 'string'
+      or (p_command->>'package_count') !~ '^[1-9][0-9]{0,9}$' then
+      raise exception using errcode='22023',message='STOCK_COMMAND_INVALID';
+    end if;
+    begin approval:=(p_command->>'approval_id')::uuid; package:=(p_command->>'package_id')::uuid;
+      packages:=(p_command->>'package_count')::bigint;
+    exception when invalid_text_representation or numeric_value_out_of_range then raise exception using errcode='22023',message='STOCK_COMMAND_INVALID'; end;
+    if packages>2147483647 then raise exception using errcode='22023',message='STOCK_COMMAND_INVALID'; end if;
+    normalized:=normalized||jsonb_build_object('approval_id',approval,'package_id',package,'package_count',packages::text);
+    if with_cost then
+      if jsonb_typeof(p_command->'cost') is distinct from 'object'
+        or jsonb_typeof(p_command->'cost'->'cost_minor') is distinct from 'string'
+        or (p_command->'cost'->>'cost_minor') !~ '^(0|[1-9][0-9]{0,18})$'
+        or jsonb_typeof(p_command->'cost'->'currency') is distinct from 'string'
+        or (p_command->'cost'->>'currency') !~ '^[A-Z]{3}$'
+        or exists(select 1 from jsonb_object_keys(p_command->'cost') k where k not in ('cost_minor','currency')) then
+        raise exception using errcode='22023',message='STOCK_COMMAND_INVALID';
+      end if;
+      begin cost:=(p_command->'cost'->>'cost_minor')::bigint;
+      exception when numeric_value_out_of_range then raise exception using errcode='22023',message='STOCK_COMMAND_INVALID'; end;
+      currency_code:=p_command->'cost'->>'currency';
+      normalized:=normalized||jsonb_build_object('cost',jsonb_build_object('cost_minor',cost::text,'currency',currency_code));
+    else normalized:=normalized||jsonb_build_object('cost',null); end if;
+  end if;
+  actor:=scope_internal.current_actor_id();
+  select sg.* into g from public.scope_grants sg where sg.actor_id=actor and sg.tenant_id=p_business_id
+    and sg.revoked_at is null and (sg.scope_kind='business_all' or (sg.scope_kind='venue' and sg.venue_id=p_venue_id))
+    and (command_kind='reverse' or sg.can_receive) and (command_kind='receive' or sg.can_correct)
+    and (not with_cost or (sg.enter_cost and sg.view_cost))
+    order by case when sg.scope_kind='venue' then 0 else 1 end,sg.id limit 1 for update;
+  if not found then raise exception using errcode='42501',message='STOCK_PERMISSION_DENIED'; end if;
+  -- Grant first, then tenant and venue. Tenant lock serializes shared boundary accounts.
+  perform 1 from public.tenants t join public.businesses b on b.id=t.id
+    where t.id=p_business_id and t.kind='business' and t.archived_at is null for update of t;
+  if not found then raise exception using errcode='42501',message='STOCK_PERMISSION_DENIED'; end if;
+  perform 1 from public.venues v where v.id=p_venue_id and v.business_id=p_business_id and v.archived_at is null for update;
+  if not found or scope_internal.current_actor_id() is distinct from actor then
+    raise exception using errcode='42501',message='STOCK_PERMISSION_DENIED';
+  end if;
+  payload:=jsonb_build_array(1,p_business_id,p_venue_id,actor,normalized);
+  payload_hash:=pg_catalog.sha256(pg_catalog.convert_to(payload::text,'UTF8'));
+  select * into old_op from public.stock_operations so where so.owner_tenant_id=p_business_id
+    and so.venue_id=p_venue_id and so.operation_key=p_operation_key;
+  if found then
+    if old_op.canonical_payload<>payload or old_op.payload_sha256<>payload_hash then
+      raise exception using errcode='23505',message='STOCK_OPERATION_CONFLICT';
+    end if;
+    return old_op.result;
+  end if;
+  if command_kind<>'reverse' then
+    perform 1 from public.pilot_packages p where p.id=package for update;
+    if not found then raise exception using errcode='22023',message='STOCK_APPROVAL_UNAVAILABLE'; end if;
+    perform 1 from public.pilot_catalog_approvals a where a.id=approval and a.package_id=package
+      and a.business_id=p_business_id and a.venue_id=p_venue_id and a.withdrawn_at is null
+      and a.effective_from<=current_date and (a.effective_to is null or a.effective_to>=current_date) for update;
+    if not found then raise exception using errcode='22023',message='STOCK_APPROVAL_UNAVAILABLE'; end if;
+    select p.volume_ml,jsonb_build_object('package_id',p.id,'package_kind',p.package_kind,'volume_ml',p.volume_ml,
+      'release_id',r.id,'wine_id',w.id,'producer_id',pr.id,'vintage_kind',r.vintage_kind,'vintage_year',r.vintage_year,
+      'wine_name',w.name,'producer_name',pr.name,'package_source_system',p.source_system,'package_source_id',p.source_id)
+      into volume,snapshot from public.pilot_packages p join public.pilot_releases r on r.id=p.release_id
+      join public.pilot_wines w on w.id=r.wine_id join public.pilot_producers pr on pr.id=w.producer_id where p.id=package;
+    receipt_id:=gen_random_uuid(); line_id:=gen_random_uuid(); disposition_id:=gen_random_uuid(); lot_id:=gen_random_uuid(); receive_id:=gen_random_uuid();
+  end if;
+  if command_kind<>'receive' then
+    select m.* into orig from public.stock_movements m where m.receipt_id=target_receipt and m.kind='receive'
+      and m.owner_tenant_id=p_business_id and m.venue_id=p_venue_id;
+    if not found then raise exception using errcode='22023',message='STOCK_RECEIPT_UNAVAILABLE'; end if;
+    perform 1 from public.stock_operations where id=orig.operation_id for update;
+    perform 1 from public.stock_movements where id=orig.id for update;
+    if exists(select 1 from public.stock_movements where reverses_movement_id=orig.id) then
+      raise exception using errcode='23505',message='STOCK_ALREADY_REVERSED';
+    end if;
+    reverse_id:=gen_random_uuid();
+    perform 1 from public.stock_lots l where l.id in(select p.lot_id from public.stock_postings p where p.movement_id=orig.id) order by l.id for update;
+  end if;
+  if command_kind<>'reverse' then
+    insert into public.custody_locations(tenant_id,venue_id,kind,name) values(p_business_id,p_venue_id,'venue','Venue stock')
+      on conflict (tenant_id,venue_id) where kind='venue' and parent_location_id is null do nothing;
+    select c.id into location_id from public.custody_locations c where c.tenant_id=p_business_id and c.venue_id=p_venue_id
+      and c.kind='venue' and c.parent_location_id is null and c.active;
+    if location_id is null then raise exception using errcode='22023',message='STOCK_LOCATION_UNAVAILABLE'; end if;
+    insert into public.stock_accounts(owner_tenant_id,custody_location_id,kind,unit_kind)
+      values(p_business_id,location_id,'available_sealed','package') on conflict do nothing;
+    insert into public.stock_accounts(owner_tenant_id,kind,unit_kind)
+      values(p_business_id,'external_receipt','package') on conflict do nothing;
+    select a.id into physical_id from public.stock_accounts a where a.owner_tenant_id=p_business_id and a.custody_location_id=location_id and a.kind='available_sealed' and a.active;
+    select a.id into boundary_id from public.stock_accounts a where a.owner_tenant_id=p_business_id and a.kind='external_receipt' and a.unit_kind='package' and a.active;
+    if physical_id is null or boundary_id is null then raise exception using errcode='22023',message='STOCK_ACCOUNT_UNAVAILABLE'; end if;
+  end if;
+  -- Lock all existing accounts before any balance rows, sorted identically for every command.
+  perform 1 from public.stock_accounts a where a.id in (physical_id,boundary_id)
+    or a.id in(select p.account_id from public.stock_postings p where p.movement_id=orig.id) order by a.id for update;
+  perform 1 from public.stock_balances b where b.lot_id in(select p.lot_id from public.stock_postings p where p.movement_id=orig.id)
+    order by b.account_id,b.lot_id for update;
+  if command_kind<>'receive' and exists(select 1 from public.stock_postings p join public.stock_accounts a on a.id=p.account_id
+    join public.custody_locations c on c.id=a.custody_location_id
+    left join public.stock_balances b on b.account_id=p.account_id and b.lot_id=p.lot_id
+    where p.movement_id=orig.id and (c.venue_id<>p_venue_id or c.tenant_id<>p_business_id or not c.active or not a.active
+      or b.quantity is null or b.quantity-p.quantity_delta<0)) then
+    raise exception using errcode='22023',message='STOCK_REVERSAL_UNAVAILABLE';
+  end if;
+  ids:=array_remove(array[reverse_id,receive_id],null);
+  result_value:=jsonb_build_object('version',1,'operation_id',op_id,'operation_key',p_operation_key,'kind',command_kind,
+    'receipt_id',receipt_id,'reversed_receipt_id',target_receipt,'event_ids',to_jsonb(ids),
+    'committed_at',to_char(at_time at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'));
+  insert into public.stock_operations values(op_id,p_business_id,p_venue_id,p_operation_key,actor,g.id,g.scope_kind,command_kind,1,payload,payload_hash,result_value,at_time);
+  if command_kind<>'reverse' then
+    insert into public.receipts values(receipt_id,p_business_id,p_venue_id,location_id,op_id,'manual_pilot',source,actor,at_time,target_receipt);
+    insert into public.receipt_lines(id,receipt_id,owner_tenant_id,venue_id,approval_id,received_package_id,received_packages,package_volume_ml,identity_snapshot)
+      values(line_id,receipt_id,p_business_id,p_venue_id,approval,package,packages,volume,snapshot);
+    insert into public.receipt_line_dispositions values(disposition_id,line_id,p_business_id,'accepted_available','sound',packages);
+    insert into public.stock_lots(id,owner_tenant_id,package_id,package_volume_ml,origin_disposition_id,condition_state,created_at)
+      values(lot_id,p_business_id,package,volume,disposition_id,'sound',at_time);
+    if with_cost then
+      insert into public.receipt_money_components(owner_tenant_id,receipt_id,receipt_line_id,component_kind,source_amount_text,amount_minor,currency,basis,
+        normalization_status,normalization_version,source_ref,recorded_by_actor_id,recorded_at)
+        values(p_business_id,receipt_id,line_id,'product',cost::text,cost,currency_code,'per_package','normalized','minor_integer_v1',source,actor,at_time);
+    end if;
+  end if;
+  if command_kind<>'receive' then
+    insert into public.stock_movements values(reverse_id,p_business_id,p_venue_id,op_id,target_receipt,'reverse',actor,g.id,g.scope_kind,at_time,source,orig.id,reason);
+    insert into public.stock_postings(movement_id,owner_tenant_id,lot_id,account_id,unit_kind,quantity_delta,posting_ordinal)
+      select reverse_id,p_business_id,p.lot_id,p.account_id,p.unit_kind,-p.quantity_delta,p.posting_ordinal from public.stock_postings p where p.movement_id=orig.id;
+  end if;
+  if command_kind<>'reverse' then
+    insert into public.stock_movements values(receive_id,p_business_id,p_venue_id,op_id,receipt_id,'receive',actor,g.id,g.scope_kind,at_time,source,null,null);
+    insert into public.stock_postings(movement_id,owner_tenant_id,lot_id,account_id,unit_kind,quantity_delta,posting_ordinal) values
+      (receive_id,p_business_id,lot_id,physical_id,'package',packages,1),
+      (receive_id,p_business_id,lot_id,boundary_id,'package',-packages,2);
+  end if;
+  for rec in select p.owner_tenant_id,p.lot_id,p.account_id,p.unit_kind,sum(p.quantity_delta)::bigint as delta,count(*) as increments
+    from public.stock_postings p where p.movement_id=any(ids) group by p.owner_tenant_id,p.lot_id,p.account_id,p.unit_kind order by p.account_id,p.lot_id loop
+    insert into public.stock_balances values(rec.owner_tenant_id,rec.lot_id,rec.account_id,rec.unit_kind,rec.delta,rec.increments,at_time)
+      on conflict on constraint stock_balances_pkey do update set quantity=public.stock_balances.quantity+excluded.quantity,
+        posting_version=public.stock_balances.posting_version+excluded.posting_version,updated_at=excluded.updated_at;
+  end loop;
+  perform stock_internal.check_operation(op_id);
+  return result_value;
+end $$;
+notify pgrst,'reload schema';
+
+-- === 0193_correct_before_count.sql ===
+-- 0193: a delivery that a standing count includes is not taken back or replaced.
+-- A person's correction of a delivery (reverse or replace) retires its bottles. A count of those bottles that stands would then
+-- stand on bottles that are gone, and "six received, six counted, corrected to eight" ends with stock saying eight. The person
+-- counts the difference instead. The refusal is the code the screen already knows for a delivery that cannot be corrected,
+-- STOCK_REVERSAL_UNAVAILABLE, with its screen words; no screen changes. This is the safe default: if the owner would rather let
+-- a counted delivery be corrected, the correction would also have to restate the count, which needs a different design.
+-- A count stands unless it is an assistant count that was undone, or the count that undid it (the same rule as 0187 and 0191).
+-- A delivery is included when any session that holds one of its lots, or one of its bottles, has a count recorded that stands.
+-- The correction command runs first, so a wrong account, an invalid command, a used key and a replay are answered as before:
+-- a key answered before is answered again, also after a count. When the check refuses, everything the correction wrote is
+-- undone with it. The check runs after the correction took its locks, which include the venue row the count commit also takes.
+-- Known limit: a delivery that was counted and then replaced before this migration leaves a replacement no count includes,
+-- so it can still be corrected; counting it closes that.
+create function stock_internal.count_stands(p_operation uuid) returns boolean language sql stable set search_path='' as $$
+ select not exists(select 1 from public.stock_operations so join public.agent_proposals ap on ap.owner_tenant_id=so.owner_tenant_id
+ and so.venue_id is not null and ap.venue_id=so.venue_id and ap.kind='count.commit' and ap.undo_state='undone'
+ and so.operation_key in (ap.operation_key,ap.undo_operation_key) where so.id=p_operation) $$;
+create function stock_internal.receipt_counted(p_tenant uuid,p_receipt uuid) returns boolean language sql stable set search_path='' as $$
+ select exists(select 1 from public.pilot_count_reconciliations r where stock_internal.count_stands(r.operation_id)
+ and exists(select 1 from public.stock_lots l join public.receipt_line_dispositions d on d.id=l.origin_disposition_id
+ join public.receipt_lines rl on rl.id=d.receipt_line_id
+ where rl.receipt_id=p_receipt and rl.owner_tenant_id=p_tenant and l.owner_tenant_id=p_tenant
+ and (exists(select 1 from public.pilot_count_lot_snapshots s where s.session_id=r.session_id and s.lot_id=l.id)
+ or exists(select 1 from public.pilot_count_bottle_snapshots s join public.physical_bottles b on b.id=s.bottle_id
+ where s.session_id=r.session_id and b.lot_id=l.id)))) $$;
+revoke all on function stock_internal.count_stands(uuid),stock_internal.receipt_counted(uuid,uuid) from public,anon,authenticated,service_role;
+
+alter function public.pilot_commit_receipt(uuid,uuid,uuid,jsonb) set schema stock_internal;
+alter function stock_internal.pilot_commit_receipt(uuid,uuid,uuid,jsonb) rename to pilot_commit_receipt_before_counted_delivery;
+revoke all on function stock_internal.pilot_commit_receipt_before_counted_delivery(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+create function public.pilot_commit_receipt(p_business_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare result_value jsonb;known boolean;
+begin
+ -- A reverse or replace takes the same locks as the command it wraps, in the same order (the person's grants as 0164 takes them,
+ -- the business, the venue), before this function looks at whether its key was used. A retry of a correction that is still running
+ -- waits here for the first call to end, then sees its key and gets the stored answer, whatever was counted in between. The same
+ -- order keeps two corrections from waiting on each other. A person with no right to correct at this place locks no business or
+ -- venue here and is refused by the command itself.
+ if p_command->>'kind' in ('reverse','replace') then
+  perform stock_internal.lock_receiving_authority(p_business_id,p_venue_id);
+  if exists(select 1 from public.scope_grants sg where sg.actor_id=scope_internal.current_actor_id() and sg.tenant_id=p_business_id
+   and sg.revoked_at is null and sg.can_correct and (sg.scope_kind='business_all' or (sg.scope_kind='venue' and sg.venue_id=p_venue_id))) then
+   perform 1 from public.tenants t join public.businesses b on b.id=t.id
+    where t.id=p_business_id and t.kind='business' and t.archived_at is null for update of t;
+   if found then
+    perform 1 from public.venues v where v.id=p_venue_id and v.business_id=p_business_id and v.archived_at is null for update;
+   end if;
+  end if;
+ end if;
+ -- A key recorded before this call is a replay: its first answer stands, whatever was counted since.
+ known:=exists(select 1 from public.stock_operations so where so.owner_tenant_id=p_business_id and so.venue_id=p_venue_id and so.operation_key=p_operation_key);
+ result_value:=stock_internal.pilot_commit_receipt_before_counted_delivery(p_business_id,p_venue_id,p_operation_key,p_command);
+ if not known and p_command->>'kind' in ('reverse','replace')
+ and stock_internal.receipt_counted(p_business_id,(p_command->>'receipt_id')::uuid) then
+ raise exception using errcode='22023',message='STOCK_REVERSAL_UNAVAILABLE'; end if;
+ return result_value;
+end $$;
+revoke all on function public.pilot_commit_receipt(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.pilot_commit_receipt(uuid,uuid,uuid,jsonb) to authenticated;
+
+-- The assistant's own undo of a delivery, and the flag that offers it, see a person's count as closing the delivery too.
+alter function agent_internal.receipt_counted(uuid,uuid) rename to receipt_counted_before_person_count;
+create function agent_internal.receipt_counted(t uuid,receipt uuid) returns boolean
+language sql stable security definer set search_path='' as $$
+ select agent_internal.receipt_counted_before_person_count(t,receipt) or stock_internal.receipt_counted(t,receipt) $$;
+revoke all on function agent_internal.receipt_counted_before_person_count(uuid,uuid),agent_internal.receipt_counted(uuid,uuid) from public,anon,authenticated,service_role;
+notify pgrst,'reload schema';
+
+-- === 0194_count_reversed_delivery.sql ===
+-- 0194: a count is refused when it would add bottles to a delivery that was taken back or replaced.
+-- A correction retires the bottles of a delivery and zeroes its stock, but a count sent for it afterwards (from a stale
+-- plan, or straight to the API) could raise it from zero again: bottles of a delivery that no longer exists. A count that
+-- lowers it, or finds it at zero, is still recorded: it adds nothing. A replacement delivery and a delivery that stands count as before.
+-- The check runs after the count command it wraps (0191, which wraps 0168), so a wrong account, an invalid command, a used key,
+-- a replay and the 0191 refusals are answered first, and when it refuses everything that command wrote is undone with it:
+-- no key is kept and the session stays open. A replayed key returns its first answer.
+-- The code is PHYSICAL_COUNT_DELIVERY_REVERSED, 22023 like the other refusals that are not about a stale snapshot.
+create function stock_internal.lot_delivery_reversed(p_lot uuid) returns boolean language sql stable set search_path='' as $$
+ select exists(select 1 from public.stock_lots l join public.receipt_line_dispositions d on d.id=l.origin_disposition_id
+ join public.receipt_lines rl on rl.id=d.receipt_line_id
+ join public.stock_movements m on m.receipt_id=rl.receipt_id and m.owner_tenant_id=l.owner_tenant_id and m.kind='receive'
+ join public.stock_movements r on r.reverses_movement_id=m.id and r.owner_tenant_id=m.owner_tenant_id
+ where l.id=p_lot) $$;
+revoke all on function stock_internal.lot_delivery_reversed(uuid) from public,anon,authenticated,service_role;
+
+alter function public.pilot_commit_count(uuid,uuid,uuid,jsonb) set schema stock_internal;
+alter function stock_internal.pilot_commit_count(uuid,uuid,uuid,jsonb) rename to pilot_commit_count_before_reversed_delivery;
+revoke all on function stock_internal.pilot_commit_count_before_reversed_delivery(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+create function public.pilot_commit_count(p_tenant_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare result_value jsonb;
+begin
+ result_value:=stock_internal.pilot_commit_count_before_reversed_delivery(p_tenant_id,p_venue_id,p_operation_key,p_command);
+ if result_value->'replayed'='false'::jsonb and exists(select 1 from public.stock_operations so
+ join public.stock_movements m on m.operation_id=so.id and m.owner_tenant_id=so.owner_tenant_id and m.kind='count'
+ join public.stock_postings p on p.movement_id=m.id and p.owner_tenant_id=m.owner_tenant_id and p.quantity_delta>0
+ join public.stock_accounts a on a.id=p.account_id and a.kind<>'external_receipt'
+ where so.owner_tenant_id=p_tenant_id and so.venue_id is not distinct from p_venue_id and so.operation_key=p_operation_key
+ and stock_internal.lot_delivery_reversed(p.lot_id)) then
+ raise exception using errcode='22023',message='PHYSICAL_COUNT_DELIVERY_REVERSED'; end if;
+ return result_value;
+end $$;
+revoke all on function public.pilot_commit_count(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.pilot_commit_count(uuid,uuid,uuid,jsonb) to authenticated;
+notify pgrst,'reload schema';
+
+-- === 0195_undo_after_other_place.sql ===
+-- 0195: an assistant's count is not undone after a later count found the same delivery at another place.
+-- The undo (0172) puts the counted place back to the quantity it had before the assistant's count, once nothing at that place was
+-- touched since. A person who counted the same delivery at another place afterwards may have found there the bottles the assistant
+-- took away, so the undo would count them twice. The first place is untouched in that case, so the 0172 check does not see it.
+-- The undo is refused while a count of the same delivery at another place stands that was recorded after the assistant's count.
+-- A count stands unless it is an assistant count that was undone, or the count that undid it (the same rule as 0187, 0191 and 0193).
+-- Order is the commit stamp of the two operations. It is taken from the clock after the venue lock, which every count command takes,
+-- so the stamps follow the order the commands ran in. A bottle count and a sealed count both count; the assistant's own count and
+-- its undo are at its own places and never count. A count recorded before the assistant's count is not touched by this check, and
+-- neither is one the 0172 check already sees: a count of the same bottle, or any count at a place whose sealed bottles the assistant
+-- counted. The place of an open bottle is not such a place: a sealed count there may have found what was taken away elsewhere.
+-- The 0172 function keeps its name and answers first: this one only adds a condition, so the view that offers the undo, the flag
+-- that says it can be done and the undo command itself all see it. The undo command refuses with AGENT_COUNT_UNDO_UNAVAILABLE,
+-- the same code and screen words as every other undo that is no longer possible. A proposal that already answered an undo is
+-- answered again before this check runs.
+-- The deliveries an assistant's count counted, and where: the sealed lot and place pairs of its basis, and the lot and current place
+-- of each open bottle in it (a bottle count does not move the bottle, so its place is where it was counted).
+create function agent_internal.count_basis_places(p public.agent_proposals) returns table(lot_id uuid,place_id uuid)
+language sql stable security definer set search_path='' as $$
+ select (x->>'lotId')::uuid,(x->>'custodyLocationId')::uuid from jsonb_array_elements(coalesce(p.basis->'lots','[]'::jsonb)) x
+ union
+ select b.lot_id,b.custody_location_id from jsonb_array_elements(coalesce(p.basis->'bottles','[]'::jsonb)) y
+ join public.physical_bottles b on b.id=(y->>'bottleId')::uuid and b.owner_tenant_id=p.owner_tenant_id $$;
+create function agent_internal.count_other_place(p public.agent_proposals) returns boolean
+language sql stable security definer set search_path='' as $$
+ select exists(select 1 from public.stock_operations o
+  join (select distinct c.lot_id from agent_internal.count_basis_places(p) c) x on true
+  join public.physical_stock_events e on e.owner_tenant_id=o.owner_tenant_id and e.lot_id=x.lot_id
+   and e.event_kind in ('sealed_count','count')
+  join public.stock_operations eo on eo.id=e.operation_id and eo.owner_tenant_id=e.owner_tenant_id
+  where o.owner_tenant_id=p.owner_tenant_id and o.venue_id=p.venue_id and o.operation_key=p.operation_key
+  and eo.committed_at>o.committed_at
+  and not (e.event_kind='count' and exists(select 1 from jsonb_array_elements(coalesce(p.basis->'bottles','[]'::jsonb)) y where (y->>'bottleId')::uuid=e.bottle_id))
+  and not exists(select 1 from jsonb_array_elements(coalesce(p.basis->'lots','[]'::jsonb)) z where (z->>'lotId')::uuid=e.lot_id and (z->>'custodyLocationId')::uuid=e.custody_location_id)
+  and stock_internal.count_stands(eo.id)) $$;
+-- The undo of a count would put its places back to what they held, which raises a delivery from zero when the assistant counted one
+-- that was taken back down to nothing; the count command refuses that (0194). The undo is closed for such a delivery too.
+create function agent_internal.count_reversed_delivery(p public.agent_proposals) returns boolean
+language sql stable security definer set search_path='' as $$
+ select exists(select 1 from agent_internal.count_basis_places(p) c where stock_internal.lot_delivery_reversed(c.lot_id)) $$;
+revoke all on function agent_internal.count_basis_places(public.agent_proposals),agent_internal.count_other_place(public.agent_proposals),agent_internal.count_reversed_delivery(public.agent_proposals) from public,anon,authenticated,service_role;
+
+alter function agent_internal.count_undo_eligible(public.agent_proposals) rename to count_undo_eligible_before_other_places;
+revoke all on function agent_internal.count_undo_eligible_before_other_places(public.agent_proposals) from public,anon,authenticated,service_role;
+create function agent_internal.count_undo_eligible(p public.agent_proposals) returns boolean
+language sql stable security definer set search_path='' as $$
+ select agent_internal.count_undo_eligible_before_other_places(p) and not agent_internal.count_other_place(p) and not agent_internal.count_reversed_delivery(p) $$;
+revoke all on function agent_internal.count_undo_eligible(public.agent_proposals) from public,anon,authenticated,service_role;
+notify pgrst,'reload schema';
+
+-- === 0196_ask_count_baseline.sql ===
+-- 0196: an assistant's count is not recorded when stock moved, or a newer count stood, between proposing and confirming it.
+-- The number is counted when the proposal is made, but its count session begins only when a person confirms it. 0191 compares
+-- stock with the start of the session, so it cannot see what happened in between: a delivery recorded meanwhile was added a
+-- second time, and a newer count that found no difference was overwritten. 0172 compares only the counted items themselves.
+-- The proposal now keeps the two facts 0191 keeps for a session, read under the venue lock when it is made: the posting version
+-- of every other lot of the counted packages at the counted places, and which counts of the counted deliveries stood, by
+-- session. Confirm compares them under the same lock before anything is written. A proposal that can no longer be true becomes
+-- stale, as one whose own bottles moved does already: no session, no stock change and no used key, and the event names the reason.
+-- A proposal made before 0196 has no row and is confirmed as before. Undo is not checked this way: it puts back the numbers
+-- from before the count, and is refused by its own rule once a counted item was touched.
+-- Needs 0191. The two reads in count_facts are those of stock_internal.count_outside and count_standing, over a proposal's
+-- lots in place of a session's: change them together.
+create table public.agent_count_baselines (
+ proposal_id uuid primary key,owner_tenant_id uuid not null,outside jsonb not null,standing uuid[] not null,
+ foreign key(proposal_id,owner_tenant_id) references public.agent_proposals(id,owner_tenant_id) on delete restrict
+);
+create trigger agent_count_baselines_immutable before update or delete on public.agent_count_baselines for each row execute function agent_internal.immutable_event();
+alter table public.agent_count_baselines enable row level security;
+revoke all on public.agent_count_baselines from public,anon,authenticated,service_role;
+
+create function agent_internal.count_facts(p public.agent_proposals,out outside jsonb,out standing uuid[]) language sql stable set search_path='' as $$
+ with counted as (select b.lot_id,b.account_id,l.package_id from jsonb_array_elements(p.basis->'lots') x
+  join public.stock_lots l on l.id=(x->>'lotId')::uuid and l.owner_tenant_id=p.owner_tenant_id
+  join public.stock_balances b on b.lot_id=l.id
+  join public.stock_accounts a on a.id=b.account_id and a.kind='available_sealed' and a.unit_kind='package' and a.custody_location_id=(x->>'custodyLocationId')::uuid)
+ select (select coalesce(jsonb_object_agg(b.lot_id::text||':'||b.account_id::text,b.posting_version),'{}'::jsonb)
+  from public.stock_balances b join public.stock_lots o on o.id=b.lot_id
+  where (o.package_id,b.account_id) in (select c.package_id,c.account_id from counted c)
+  and not exists(select 1 from counted c where c.lot_id=b.lot_id and c.account_id=b.account_id)),
+ (select coalesce(array_agg(distinct r.session_id),'{}'::uuid[]) from counted c
+  join public.pilot_count_lot_snapshots t on t.lot_id=c.lot_id and t.account_id=c.account_id
+  join public.pilot_count_reconciliations r on r.session_id=t.session_id join public.stock_operations so on so.id=r.operation_id
+  where not exists(select 1 from public.agent_proposals ap where ap.owner_tenant_id=so.owner_tenant_id and so.venue_id is not null and ap.venue_id=so.venue_id
+  and ap.kind='count.commit' and ap.undo_state='undone' and so.operation_key in (ap.operation_key,ap.undo_operation_key))) $$;
+
+alter function agent_internal.count_propose(uuid,uuid,uuid,jsonb,text,text) rename to count_propose_before_baseline;
+create function agent_internal.count_propose(p_business_id uuid,p_venue_id uuid,p_id uuid,p_payload jsonb,p_proposer text,p_agent_role text)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare known boolean;answer jsonb;
+begin
+ perform agent_internal.lock_venue_authority(p_business_id,p_venue_id);
+ -- A replay keeps the row of its first answer, and a proposal from before 0196 gets none now: it would be too young.
+ perform 1 from public.agent_proposals where id=p_id for update;
+ known:=found;
+ answer:=agent_internal.count_propose_before_baseline(p_business_id,p_venue_id,p_id,p_payload,p_proposer,p_agent_role);
+ if not known then
+  insert into public.agent_count_baselines select p.id,p.owner_tenant_id,f.outside,f.standing from public.agent_proposals p,agent_internal.count_facts(p) f where p.id=p_id;
+ end if;
+ return answer;
+end $$;
+
+alter function agent_internal.count_confirm(uuid,uuid,uuid,text) rename to count_confirm_before_baseline;
+create function agent_internal.count_confirm(p_business_id uuid,p_venue_id uuid,p_id uuid,p_digest text)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare au record;p public.agent_proposals%rowtype;base public.agent_count_baselines%rowtype;f record;reason text;
+begin
+ select * into au from agent_internal.lock_venue_authority(p_business_id,p_venue_id);
+ select * into p from public.agent_proposals where id=p_id for update;
+ -- Who may decide, and on which proposal, is answered before anything about stock, in the same words as before.
+ perform agent_internal.count_authorize(p,p_business_id,p_venue_id,au.actor_id,p_digest);
+ select * into base from public.agent_count_baselines where proposal_id=p_id;
+ if found and p.status='pending' then
+  select * into f from agent_internal.count_facts(p);
+  reason:=case when not (f.standing <@ base.standing) then 'PHYSICAL_COUNT_SUPERSEDED' when f.outside is distinct from base.outside then 'PHYSICAL_COUNT_STOCK_MOVED' end;
+  if reason is not null then
+   update public.agent_proposals set status='stale',decided_by_actor_id=au.actor_id,decided_at=clock_timestamp() where id=p.id returning * into p;
+   perform agent_internal.event(p,'stale',au.actor_id,jsonb_build_object('sqlstate','PT409','code',reason));
+   return agent_internal.count_view(p,true);
+  end if;
+ end if;
+ return agent_internal.count_confirm_before_baseline(p_business_id,p_venue_id,p_id,p_digest);
+end $$;
+revoke all on function agent_internal.count_facts(public.agent_proposals),agent_internal.count_propose(uuid,uuid,uuid,jsonb,text,text),
+ agent_internal.count_confirm(uuid,uuid,uuid,text) from public,anon,authenticated,service_role;
+notify pgrst,'reload schema';
+
+-- === 0197_correct_counted_delivery.sql ===
+-- 0197: a delivery that was counted can be corrected. Everything is added to the log; nothing in it is changed or removed.
+-- 0193 refused every correction of a counted delivery. This replaces that refusal; the rest of 0193 stays (its locks, and the
+-- assistant's own undo of a delivery, which stays closed once a delivery was counted).
+-- A correction of a counted delivery records up to three operations in one transaction, linked by the correction's key:
+--   count_set_aside  takes the count's difference out again, so the delivery is back at the packages it was received with;
+--   reverse/replace  the correction itself, unchanged, with its reason;
+--   count_carry      only when the same package replaces it: the new delivery is set to the number that was counted, because
+--                    people counted bottles and the paper was wrong. "Six received, six counted, corrected to eight" stays at six.
+--                    Its bottles are set up in the same step, so they can be served and counted at once. Zero keeps one retired
+--                    bottle, as a count to zero does: without it nobody could count a bottle that turns up later.
+-- Another wine or size starts at the corrected number and is not counted yet. A delivery taken back ends at zero.
+-- Still refused with STOCK_REVERSAL_UNAVAILABLE: a delivery with a bottle that was opened, used, written off or moved elsewhere.
+-- That is when taking the counts out does not leave exactly what was received, where it was received.
+-- Refused with the same code: a counted delivery whose last count is not the last thing that happened where its bottles stand. Another
+-- place was counted, or bottles left and came back. Whether such a count still says how many there are is not worked out from the
+-- log. The person counts the delivery where it stands, and the correction then goes through with that number.
+-- Known limit: when a count changed the number in another place and those bottles came home, the first rule keeps refusing.
+-- A replacement that carries a count is counted too: correcting it again sets the carried count aside in the same way.
+-- pilot_receipt_corrections reads who corrected a delivery, when, why, and what had been counted.
+alter table public.stock_operations drop constraint stock_operations_kind_check;
+alter table public.stock_operations add constraint stock_operations_kind_check check(kind in
+ ('receive','reverse','replace','physical_materialize','physical_service','physical_count','count_session',
+ 'collection_identity','collection_location','collection_move','collection_photo','personal_receive','pos_observe','pos_link',
+ 'pos_import','pos_import_v2','pos_mapping','venue_place_create','venue_sealed_move','bottle_disposal','pour_comp',
+ 'physical_materialize_batch','venue_sealed_batch_move','count_set_aside','count_carry'));
+
+-- The key of a count operation that belongs to a correction: fixed by the correction's key, so it can be made only once.
+create function stock_internal.count_correction_key(p_correction uuid,p_kind text) returns uuid language sql immutable set search_path='' as $$
+ select (substr(h,1,12)||'5'||substr(h,14,3)||'8'||substr(h,18,15))::uuid from (select pg_catalog.md5(p_correction::text||':'||p_kind) h) x $$;
+create function stock_internal.count_carried(p_tenant uuid,p_receipt uuid) returns boolean language sql stable set search_path='' as $$
+ select exists(select 1 from public.stock_movements m join public.stock_operations o on o.id=m.operation_id
+ where m.receipt_id=p_receipt and m.owner_tenant_id=p_tenant and m.kind='count' and o.kind='count_carry') $$;
+
+-- Writes one count_set_aside or count_carry. p_places: [{accountId,custodyLocationId,fromPackages,toPackages}], at least one.
+create function stock_internal.restate_count(p_tenant uuid,p_venue uuid,p_grant public.scope_grants,p_kind text,p_correction uuid,
+ p_receipt uuid,p_lot uuid,p_counted bigint,p_places jsonb) returns void language plpgsql set search_path='' as $$
+declare op uuid:=gen_random_uuid();op_key uuid:=stock_internal.count_correction_key(p_correction,p_kind);at_time timestamptz:=clock_timestamp();
+ command_value jsonb;boundary uuid;place jsonb;movement uuid;account uuid;delta bigint;version_before bigint;n integer:=0;
+begin
+ command_value:=jsonb_build_object('version',1,'kind',p_kind,'correctionKey',p_correction,'receiptId',p_receipt,'lotId',p_lot,'countedPackages',p_counted,
+ 'places',(select jsonb_agg(x-'accountId' order by position) from jsonb_array_elements(p_places) with ordinality e(x,position)));
+ perform stock_internal.save_physical_operation(op,p_tenant,p_venue,op_key,p_grant,p_kind,
+ stock_internal.command_payload(p_tenant,p_venue,p_grant.actor_id,command_value),
+ jsonb_build_object('version',1,'kind',p_kind,'operationKey',op_key,'actorId',p_grant.actor_id,'tenantId',p_tenant,'venueId',p_venue,'command',command_value,'replayed',false),at_time);
+ boundary:=stock_internal.account(p_tenant,null,'external_receipt','package');
+ for place in select x from jsonb_array_elements(p_places) with ordinality e(x,position) order by position loop
+ movement:=gen_random_uuid();account:=(place->>'accountId')::uuid;delta:=(place->>'toPackages')::bigint-(place->>'fromPackages')::bigint;
+ select posting_version into version_before from public.stock_balances where lot_id=p_lot and account_id=account;
+ insert into public.stock_movements values(movement,p_tenant,p_venue,op,p_receipt,'count',p_grant.actor_id,p_grant.id,p_grant.scope_kind,at_time,
+ case p_kind when 'count_carry' then 'Count carried over by a correction' else 'Count set aside by a correction' end,null,null);
+ if delta<>0 then
+ insert into public.stock_postings(movement_id,owner_tenant_id,lot_id,account_id,unit_kind,quantity_delta,posting_ordinal) values
+ (movement,p_tenant,p_lot,account,'package',delta,1),(movement,p_tenant,p_lot,boundary,'package',-delta,2);
+ perform stock_internal.project_movement(movement,at_time);end if;
+ insert into public.physical_stock_events values(gen_random_uuid(),op,p_tenant,p_venue,null,p_lot,(place->>'custodyLocationId')::uuid,movement,'sealed_count',n,p_grant.actor_id,
+ jsonb_build_object('packageCount',(place->>'fromPackages')::bigint,'postingVersion',version_before),
+ jsonb_build_object('packageCount',(place->>'toPackages')::bigint,'postingVersion',version_before+case when delta<>0 then 1 else 0 end),at_time,at_time,null);
+ n:=n+1;end loop;
+end $$;
+
+-- What the deferred ledger check holds these two kinds to, once the whole correction is written.
+create function stock_internal.check_count_restated(o public.stock_operations) returns void language plpgsql set search_path='' as $$
+declare c jsonb:=o.canonical_payload->4;correction public.stock_operations%rowtype;
+begin
+ select * into correction from public.stock_operations so where so.owner_tenant_id=o.owner_tenant_id and so.venue_id=o.venue_id
+ and so.operation_key=(c->>'correctionKey')::uuid and so.kind in ('reverse','replace');
+ if not found or correction.actor_id<>o.actor_id or c->>'kind' is distinct from o.kind
+ or o.operation_key is distinct from stock_internal.count_correction_key(correction.operation_key,o.kind)
+ or c->>'receiptId' is distinct from (case o.kind when 'count_set_aside' then correction.result->>'reversed_receipt_id' else correction.result->>'receipt_id' end)
+ or o.result is distinct from jsonb_build_object('version',1,'kind',o.kind,'operationKey',o.operation_key,'actorId',o.actor_id,'tenantId',o.owner_tenant_id,'venueId',o.venue_id,'command',c,'replayed',false)
+ or not exists(select 1 from public.stock_lots l join public.receipt_line_dispositions d on d.id=l.origin_disposition_id join public.receipt_lines rl on rl.id=d.receipt_line_id
+ where l.id=(c->>'lotId')::uuid and rl.receipt_id=(c->>'receiptId')::uuid) then
+ raise exception using errcode='23514',message='COUNT_CORRECTION_BINDING';end if;
+ -- One movement and one event for each place, and nothing else. The number people read is the number in the places.
+ if jsonb_typeof(c->'places') is distinct from 'array' or jsonb_typeof(c->'countedPackages') is distinct from 'number' then
+ raise exception using errcode='23514',message='COUNT_CORRECTION_EFFECT';end if;
+ if jsonb_array_length(c->'places')<1
+ or (c->>'countedPackages')::bigint is distinct from (select sum((x->>(case o.kind when 'count_carry' then 'toPackages' else 'fromPackages' end))::bigint) from jsonb_array_elements(c->'places') x)
+ or (select count(*) from public.stock_movements where operation_id=o.id)<>jsonb_array_length(c->'places')
+ or (select count(*) from public.physical_stock_events where operation_id=o.id)<>jsonb_array_length(c->'places')
+ or exists(select 1 from public.receipts where operation_id=o.id)
+ or exists(select 1 from public.stock_movements m where m.operation_id=o.id and (m.kind<>'count' or m.receipt_id::text<>c->>'receiptId' or m.occurred_at<>o.committed_at))
+ or exists(select 1 from jsonb_array_elements(c->'places') with ordinality e(place,position) where not exists(
+ select 1 from public.physical_stock_events ev where ev.operation_id=o.id and ev.entry_ordinal=e.position-1 and ev.event_kind='sealed_count' and ev.bottle_id is null
+ and ev.lot_id::text=c->>'lotId' and ev.custody_location_id::text=e.place->>'custodyLocationId'
+ and ev.before_state->'packageCount'=e.place->'fromPackages' and ev.after_state->'packageCount'=e.place->'toPackages'
+ and (e.place->>'toPackages')::bigint-(e.place->>'fromPackages')::bigint=(select coalesce(sum(p.quantity_delta),0) from public.stock_postings p
+ join public.stock_accounts a on a.id=p.account_id where p.movement_id=ev.movement_id and p.lot_id=ev.lot_id and a.kind='available_sealed' and a.custody_location_id=ev.custody_location_id)))
+ or exists(select 1 from public.stock_postings p join public.stock_movements m on m.id=p.movement_id join public.stock_accounts a on a.id=p.account_id
+ where m.operation_id=o.id and (p.lot_id::text<>c->>'lotId' or a.kind not in ('available_sealed','external_receipt') or (a.kind='available_sealed'
+ and not exists(select 1 from public.physical_stock_events ev where ev.movement_id=m.id and ev.custody_location_id=a.custody_location_id)))) then
+ raise exception using errcode='23514',message='COUNT_CORRECTION_EFFECT';end if;
+end $$;
+alter function stock_internal.check_operation(uuid) rename to check_operation_before_count_correction;
+create function stock_internal.check_operation(p_id uuid) returns void language plpgsql security definer set search_path='' as $$
+declare o public.stock_operations%rowtype;
+begin
+ perform stock_internal.check_operation_before_count_correction(p_id);
+ select * into o from public.stock_operations where id=p_id;
+ if not found then return;end if;
+ if o.kind in ('count_set_aside','count_carry') then perform stock_internal.check_count_restated(o);end if;
+end $$;
+
+create or replace function public.pilot_commit_receipt(p_business_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare result_value jsonb;target uuid;received public.stock_movements%rowtype;g public.scope_grants%rowtype;old_lot public.stock_lots%rowtype;
+ places jsonb;counted bigint;intact boolean;current_count boolean:=false;new_lot public.stock_lots%rowtype;
+begin
+ if p_command->>'kind' is null or p_command->>'kind' not in ('reverse','replace') then
+ return stock_internal.pilot_commit_receipt_before_counted_delivery(p_business_id,p_venue_id,p_operation_key,p_command);end if;
+ -- The same locks as the command it wraps, in the same order (0193): grants, business, venue. A retry of a correction that is
+ -- still running waits here, then sees its key. A person with no right to correct locks no business or venue and is refused below.
+ perform stock_internal.lock_receiving_authority(p_business_id,p_venue_id);
+ select sg.* into g from public.scope_grants sg where sg.actor_id=scope_internal.current_actor_id() and sg.tenant_id=p_business_id and sg.revoked_at is null
+ and sg.can_correct and (p_command->>'kind'='reverse' or sg.can_receive) and (sg.scope_kind='business_all' or (sg.scope_kind='venue' and sg.venue_id=p_venue_id))
+ order by case when sg.scope_kind='venue' then 0 else 1 end,sg.id limit 1;
+ if found then
+ perform 1 from public.tenants t join public.businesses b on b.id=t.id where t.id=p_business_id and t.kind='business' and t.archived_at is null for update of t;
+ if found then perform 1 from public.venues v where v.id=p_venue_id and v.business_id=p_business_id and v.archived_at is null for update;end if;
+ end if;
+ -- A used key, an unknown or already corrected delivery, a missing right and a delivery nobody counted go straight to the command.
+ if g.id is not null and p_operation_key is not null and not exists(select 1 from public.stock_operations so where so.owner_tenant_id=p_business_id
+ and so.venue_id=p_venue_id and so.operation_key=p_operation_key) then
+ begin target:=(p_command->>'receipt_id')::uuid;exception when invalid_text_representation then target:=null;end;
+ select m.* into received from public.stock_movements m where m.receipt_id=target and m.kind='receive' and m.owner_tenant_id=p_business_id and m.venue_id=p_venue_id
+ and not exists(select 1 from public.stock_movements r where r.reverses_movement_id=m.id);
+ end if;
+ if received.id is null or not (stock_internal.receipt_counted(p_business_id,target) or stock_internal.count_carried(p_business_id,target)) then
+ return stock_internal.pilot_commit_receipt_before_counted_delivery(p_business_id,p_venue_id,p_operation_key,p_command);end if;
+
+ select l.* into old_lot from public.stock_lots l where l.id=(select p.lot_id from public.stock_postings p where p.movement_id=received.id order by p.posting_ordinal limit 1) for update;
+ perform 1 from public.stock_accounts a where a.id in (select b.account_id from public.stock_balances b where b.lot_id=old_lot.id) order by a.id for update;
+ perform 1 from public.stock_balances b where b.lot_id=old_lot.id order by b.account_id for update;
+ -- Intact: without its counts, every account of the delivery holds exactly what the delivery put there, and nothing stands where
+ -- the delivery put nothing. The second half matters when a moved bottle was counted up in its new place and moved back.
+ select coalesce(bool_and(x.quantity-x.by_count=x.by_delivery and (x.by_delivery<>0 or x.quantity=0)),false),coalesce(sum(x.quantity) filter(where x.kind='available_sealed'),0),
+ jsonb_agg(jsonb_build_object('accountId',x.account_id,'custodyLocationId',x.custody_location_id,'fromPackages',x.quantity,'toPackages',x.by_delivery) order by x.account_id)
+ filter(where x.kind='available_sealed' and (x.quantity<>0 or x.by_delivery<>0)) into intact,counted,places
+ from (select b.account_id,a.kind,a.custody_location_id,b.quantity,
+ coalesce((select sum(p.quantity_delta) from public.stock_postings p join public.stock_movements m on m.id=p.movement_id
+ where p.lot_id=b.lot_id and p.account_id=b.account_id and m.kind='count'),0)::bigint by_count,
+ coalesce((select sum(p.quantity_delta) from public.stock_postings p where p.movement_id=received.id and p.lot_id=b.lot_id and p.account_id=b.account_id),0)::bigint by_delivery
+ from public.stock_balances b join public.stock_accounts a on a.id=b.account_id where b.lot_id=old_lot.id and a.kind<>'external_receipt') x;
+ -- The count stands only while it is the last thing that happened at every place of the delivery: the balance is still at the version
+ -- the count left it at. Every posting to a balance raises that version, so no time and no earlier sum is compared.
+ if intact and places is not null then
+ select coalesce(bool_and(exists(select 1 from public.physical_stock_events e join public.stock_operations o on o.id=e.operation_id
+ where e.lot_id=old_lot.id and e.custody_location_id=(x->>'custodyLocationId')::uuid and e.event_kind='sealed_count'
+ and (e.after_state->>'postingVersion')::bigint=b.posting_version and (o.kind='count_carry' or (o.kind='physical_count' and stock_internal.count_stands(o.id))))),false)
+ into current_count from jsonb_array_elements(places) x join public.stock_balances b on b.lot_id=old_lot.id and b.account_id=(x->>'accountId')::uuid;
+ end if;
+ if current_count then
+ perform stock_internal.restate_count(p_business_id,p_venue_id,g,'count_set_aside',p_operation_key,target,old_lot.id,counted,places);end if;
+ -- The command answers first: an invalid command, a missing right or a withdrawn wine is refused as before, and takes the set-aside with it.
+ result_value:=stock_internal.pilot_commit_receipt_before_counted_delivery(p_business_id,p_venue_id,p_operation_key,p_command);
+ if not current_count then raise exception using errcode='22023',message='STOCK_REVERSAL_UNAVAILABLE';end if;
+ if p_command->>'kind'='replace' then
+ select l.* into new_lot from public.stock_lots l join public.receipt_line_dispositions d on d.id=l.origin_disposition_id
+ join public.receipt_lines rl on rl.id=d.receipt_line_id where rl.receipt_id=(result_value->>'receipt_id')::uuid;
+ if new_lot.package_id=old_lot.package_id then
+ perform stock_internal.restate_count(p_business_id,p_venue_id,g,'count_carry',p_operation_key,(result_value->>'receipt_id')::uuid,new_lot.id,counted,
+ (select jsonb_agg(jsonb_build_object('accountId',b.account_id,'custodyLocationId',a.custody_location_id,'fromPackages',b.quantity,'toPackages',counted))
+ from public.stock_balances b join public.stock_accounts a on a.id=b.account_id where b.lot_id=new_lot.id and a.kind='available_sealed'));
+ insert into public.physical_bottles(owner_tenant_id,venue_id,lot_id,wine_id,custody_location_id,lot_ordinal,captured_capacity_ml,remaining_ml,status,retired)
+ select p_business_id,p_venue_id,new_lot.id,(rl.identity_snapshot->>'wine_id')::uuid,a.custody_location_id,n,new_lot.package_volume_ml,new_lot.package_volume_ml,'sealed',n>counted
+ from public.receipt_line_dispositions d join public.receipt_lines rl on rl.id=d.receipt_line_id join public.stock_balances b on b.lot_id=new_lot.id
+ join public.stock_accounts a on a.id=b.account_id and a.kind='available_sealed' cross join generate_series(1,greatest(counted,1)::integer) n where d.id=new_lot.origin_disposition_id;
+ end if;end if;
+ return result_value;
+end $$;
+revoke all on function public.pilot_commit_receipt(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.pilot_commit_receipt(uuid,uuid,uuid,jsonb) to authenticated;
+
+-- Who corrected these deliveries, when, why and what had been counted. Open to everyone who can see the deliveries.
+-- A person is named by their role here and "self"; the e-mail address is given to an owner only, as on the Team page (0175).
+create function public.pilot_receipt_corrections(p_business_id uuid,p_venue_id uuid,p_receipt_ids uuid[])
+returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare a uuid;owner_view boolean;corrections jsonb;carried jsonb;
+begin
+ if auth.role() is distinct from 'authenticated' or auth.uid() is null then raise exception using errcode='42501',message='STOCK_AUTH_REQUIRED';end if;
+ if p_business_id is null or p_venue_id is null or p_receipt_ids is null or cardinality(p_receipt_ids)>1000 then
+ raise exception using errcode='22023',message='STOCK_COMMAND_INVALID';end if;
+ if not coalesce(public.pilot_stock_scope_visible(p_business_id,p_venue_id),false) then raise exception using errcode='42501',message='STOCK_PERMISSION_DENIED';end if;
+ a:=scope_internal.current_actor_id();
+ owner_view:=exists(select 1 from public.scope_grants g where g.actor_id=a and g.tenant_id=p_business_id and g.revoked_at is null and setup_internal.is_owner_grant(g));
+ select coalesce(jsonb_agg(jsonb_build_object('receiptId',m.receipt_id,'correctedAt',m.occurred_at,'reason',m.reason_code,'self',m.actor_id=a,
+ 'role',setup_internal.role_of(g),'email',case when owner_view then u.email end,'replacedBy',o.result->'receipt_id',
+ 'countedPackages',s.canonical_payload->4->'countedPackages','countKept',k.id is not null) order by m.occurred_at desc,m.receipt_id),'[]'::jsonb) into corrections
+ from public.stock_movements m join public.stock_operations o on o.id=m.operation_id join public.scope_grants g on g.id=m.grant_id
+ join public.actors x on x.id=m.actor_id left join auth.users u on u.id=x.auth_user_id
+ left join public.stock_operations s on s.owner_tenant_id=o.owner_tenant_id and s.venue_id=o.venue_id and s.kind='count_set_aside'
+ and s.operation_key=stock_internal.count_correction_key(o.operation_key,'count_set_aside')
+ left join public.stock_operations k on k.owner_tenant_id=o.owner_tenant_id and k.venue_id=o.venue_id and k.kind='count_carry'
+ and k.operation_key=stock_internal.count_correction_key(o.operation_key,'count_carry')
+ where m.kind='reverse' and m.owner_tenant_id=p_business_id and m.venue_id=p_venue_id and m.receipt_id=any(p_receipt_ids);
+ select coalesce(jsonb_agg(jsonb_build_object('receiptId',m.receipt_id,'countedPackages',o.canonical_payload->4->'countedPackages') order by m.receipt_id),'[]'::jsonb) into carried
+ from public.stock_movements m join public.stock_operations o on o.id=m.operation_id
+ where o.kind='count_carry' and m.owner_tenant_id=p_business_id and m.venue_id=p_venue_id and m.receipt_id=any(p_receipt_ids);
+ return jsonb_build_object('version',1,'businessId',p_business_id,'venueId',p_venue_id,'corrections',corrections,'carried',carried);
+end $$;
+revoke all on function public.pilot_receipt_corrections(uuid,uuid,uuid[]),stock_internal.count_correction_key(uuid,text),stock_internal.count_carried(uuid,uuid),
+ stock_internal.restate_count(uuid,uuid,public.scope_grants,text,uuid,uuid,uuid,bigint,jsonb),stock_internal.check_count_restated(public.stock_operations),
+ stock_internal.check_operation_before_count_correction(uuid),stock_internal.check_operation(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.pilot_receipt_corrections(uuid,uuid,uuid[]) to authenticated;
+notify pgrst,'reload schema';
+
+-- === 0198_member_accounts.sql ===
+-- 0198: member accounts. A person can sign up for Terroir without a restaurant. The contract is
+-- src/domains/pilot/people/port.ts; joining, with a profile, age and consent, comes with 0199.
+-- Additive. Requires 0053 (sign-up trigger), 0152 (scope) and 0175 (setup_internal).
+--
+-- The member mark. Auth's admin call inserts the account first and writes app_metadata in a later statement of the
+-- same transaction, so the sign-up trigger cannot read a mark there. So the server announces the account first:
+--   1. open_member_signup(<uuid it chose>) stores the id here. Its own call, committed before step 2.
+--   2. The server creates the account with that id. The trigger finds the id and makes no restaurant.
+-- member_internal.accounts is the mark the database trusts. app_metadata carries a copy for the app: a soft delete
+-- empties that copy, and nothing here reads it. An id whose account is already committed is refused, so a restaurant
+-- account can't become a member account. An account that is not announced behaves exactly as before.
+--
+-- Nobody has proved the email of a marked account, so no restaurant can be given to it:
+--   * Every restaurant owner's command (0175, 0179) starts with setup_internal.serialize_caller. It now answers a marked
+--     account SETUP_DENIED there, before it can take the grant gate, one lock that all restaurants share.
+--   * Triggers on scope_grants and on the older memberships table refuse the row, whoever writes it, with
+--     TEAM_ACCOUNT_UNAVAILABLE. Whoever moves an existing actor to a marked account by hand must check its grants first.
+--
+-- Refusals (SQLSTATE, message):
+--   22023 PEOPLE_REQUEST_INVALID    no id
+--   23505 MEMBER_ACCOUNT_EXISTS     an account is announced after it was made
+--   42501 SETUP_DENIED              22023 TEAM_ACCOUNT_UNAVAILABLE      both as in 0175
+do $$begin
+ if to_regprocedure('setup_internal.serialize_caller()') is null or to_regclass('public.scope_grants') is null then
+  raise exception using errcode='55000',message='MEMBER_ACCOUNTS_REQUIRES_0175';end if;
+end $$;
+
+create schema member_internal;
+revoke all on schema member_internal from public,anon,authenticated,service_role;
+
+-- No foreign key: the row is written before the account exists.
+create table member_internal.accounts (
+ account_id uuid primary key,
+ opened_at timestamptz not null default clock_timestamp()
+);
+alter table member_internal.accounts enable row level security;
+
+create function member_internal.is_member_account(p_account_id uuid) returns boolean
+language sql stable security definer set search_path='' as $$
+ select exists(select 1 from member_internal.accounts a where a.account_id=p_account_id) $$;
+
+-- Announces one account. Calling it again before the account exists changes nothing.
+create function public.open_member_signup(p_account_id uuid) returns void
+language plpgsql volatile security definer set search_path='' as $$
+begin
+ if p_account_id is null then raise exception using errcode='22023',message='PEOPLE_REQUEST_INVALID';end if;
+ if exists(select 1 from auth.users u where u.id=p_account_id) then
+  raise exception using errcode='23505',message='MEMBER_ACCOUNT_EXISTS';end if;
+ insert into member_internal.accounts(account_id) values(p_account_id) on conflict (account_id) do nothing;
+end $$;
+
+-- 0053's body with one step in front.
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  new_restaurant_id uuid;
+  restaurant_name   text;
+begin
+  -- 0198: an announced member account gets no restaurant.
+  if member_internal.is_member_account(new.id) then
+    return new;
+  end if;
+
+  restaurant_name := coalesce(
+    nullif(trim(new.raw_user_meta_data ->> 'restaurant_name'), ''),
+    'My Restaurant'
+  );
+
+  insert into public.restaurants (name)
+  values (restaurant_name)
+  returning id into new_restaurant_id;
+
+  insert into public.memberships (user_id, restaurant_id, role)
+  values (new.id, new_restaurant_id, 'owner');
+
+  perform public.seed_reason_codes(new_restaurant_id);
+
+  return new;
+end;
+$$;
+
+-- 0175's body with one step in front.
+create or replace function setup_internal.serialize_caller() returns void
+language plpgsql volatile security definer set search_path='' as $$
+begin
+ if member_internal.is_member_account(auth.uid()) then raise exception using errcode='42501',message='SETUP_DENIED';end if;
+ if auth.uid() is null then raise exception using errcode='42501',message='SETUP_AUTH_REQUIRED';end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('pilot_setup:'||auth.uid()::text,175));
+end $$;
+
+-- No business grant and no older membership for a marked account, whoever writes it.
+create function member_internal.refuse_member_account() returns trigger
+language plpgsql security definer set search_path='' as $$
+begin
+ if member_internal.is_member_account(case tg_table_name when 'memberships' then (to_jsonb(new)->>'user_id')::uuid
+  else (select a.auth_user_id from public.actors a where a.id=(to_jsonb(new)->>'actor_id')::uuid) end) then
+  raise exception using errcode='22023',message='TEAM_ACCOUNT_UNAVAILABLE';end if;
+ return new;
+end $$;
+create trigger scope_grants_member_account_trg before insert on public.scope_grants
+ for each row when (new.tenant_kind='business') execute function member_internal.refuse_member_account();
+create trigger memberships_member_account_trg before insert or update of user_id on public.memberships
+ for each row execute function member_internal.refuse_member_account();
+
+-- Announcing an account is for the server alone. No API role reads the table or runs a private helper.
+revoke all on all tables in schema member_internal from public,anon,authenticated,service_role;
+revoke all on all functions in schema member_internal from public,anon,authenticated,service_role;
+revoke all on function public.open_member_signup(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.open_member_signup(uuid) to service_role;
+notify pgrst,'reload schema';
+
+-- === 0199_member_profiles.sql ===
+-- 0199: member profiles. A person joins Terroir for themselves: one actor, one personal tenant with a grant on it, one
+-- open profile, an age confirmation and a consent. A restaurant account can join too and keeps its restaurant. The
+-- contract is src/domains/pilot/people/port.ts. Confirming age again, saving a profile, changing consent, closing and
+-- reading other people come with 0200.
+-- Additive. Requires 0198, and 0154 (capability columns), 0164 (grant gate), 0167 (venue_place_name), 0175
+-- (setup_internal), 0182.
+--
+-- Refusals (SQLSTATE, message):
+--   42501 SETUP_AUTH_REQUIRED, SETUP_ACTOR_DISABLED   from setup_internal (0175)
+--   22023 PEOPLE_REQUEST_INVALID    a missing or malformed value
+--   23505 PEOPLE_KEY_CONFLICT       the operation key was used for another request
+--   PT409 PEOPLE_RULES_CHANGED      the age rule or the member terms are not today's version
+--   42501 PEOPLE_AGE_NEEDED, PEOPLE_CONSENT_NEEDED    the answer was no; nothing is stored
+--   22023 PEOPLE_HANDLE_RESERVED    23505 PEOPLE_HANDLE_TAKEN
+--   40001 SCOPE_GRANTS_RETRY_TRANSACTION (0164)       the grant gate is busy: retry
+do $$begin
+ if to_regprocedure('member_internal.is_member_account(uuid)') is null
+ or to_regprocedure('scope_internal.grant_membership_gate(boolean)') is null
+ or to_regprocedure('setup_internal.keep_actor_off_without_account()') is null then
+  raise exception using errcode='55000',message='MEMBER_PROFILES_REQUIRES_0198';end if;
+end $$;
+
+-- Today's rules, in one place. A new version is a new migration: everybody is then asked again before they share.
+create function member_internal.rules(out age_version text,out consent_purpose text,out consent_version text,out data_region text)
+language sql immutable set search_path='' as $$ select 'age-1','membership','membership-test-1','local-synthetic' $$;
+
+create function member_internal.handle_ok(p text) returns boolean language sql immutable set search_path='' as $$
+ select coalesce(char_length(p) between 3 and 30 and p ~ '^[a-z][a-z0-9]*(_[a-z0-9]+)*$',false) $$;
+
+-- The port's reserved list. A contract test compares the two.
+create function member_internal.handle_reserved(p text) returns boolean language sql immutable set search_path='' as $$
+ select starts_with(p,'terroir') or p=any(array[
+  'about','account','admin','administrator','anonymous','api','app','collection','contact','deleted','everyone',
+  'followers','former_member','guest','help','hidden','home','inbox','info','join','legal','login','market','member',
+  'members','mod','moderation','moderator','name_hidden','news','null','official','owner','people','pilot','privacy',
+  'producer','producers','root','safety','security','settings','staff','support','system','team','terms','test',
+  'undefined','unknown','user','verified','wine','wines','www']) $$;
+
+-- A shown name: 1 to 60 characters, trimmed, with a letter or a digit, no control or invisible character, no '@', and none
+-- of our own labels. A name past the app's rules would break every page it is on. Joiners and variation marks are part of
+-- some scripts, so they may be in a name. Before it is compared with our labels, every character that Unicode calls
+-- ignorable (Default_Ignorable_Code_Point) goes, then spaces are joined, then the ends are trimmed. The outlined letters
+-- U+1CCD6 to U+1CCEF count as A to Z: the app's Unicode folds them, this PostgreSQL's (15.1) does not yet.
+create function member_internal.ignorable(p integer) returns boolean language sql immutable set search_path='' as $$
+ select p in (0xad,0x34f,0x61c,0x115f,0x1160,0x17b4,0x17b5,0x3164,0xfeff,0xffa0) or p between 0x180b and 0x180f or p between 0x200b and 0x200f
+  or p between 0x202a and 0x202e or p between 0x2060 and 0x206f or p between 0xfe00 and 0xfe0f or p between 0xfff0 and 0xfff8
+  or p between 0x1bca0 and 0x1bca3 or p between 0x1d173 and 0x1d17a or p between 0xe0000 and 0xe0fff $$;
+create function member_internal.name_ok(p text) returns boolean language sql immutable set search_path='' as $$
+ select coalesce(stock_internal.venue_place_name(p) and char_length(p)<=60 and p ~ '[[:alnum:]]'
+  and (select not bool_or(ascii(c) in (0xad,0x61c,0x115f,0x1160,0x200b,0x200e,0x200f,0x2800,0x3164,0xfeff,0xffa0)
+    or ascii(c) between 0x2028 and 0x202e or ascii(c) between 0x2060 and 0x206f or ascii(c) between 0xfff9 and 0xfffb) from unnest(string_to_array(p,null)) c)
+  and (select position('@' in n)=0 and not starts_with(n,'terroir') and n not in ('former member','name hidden')
+   from (select lower(btrim(regexp_replace(string_agg(case when ascii(c) between 117974 and 117999 then chr(ascii(c)-117877) else c end,'' order by i) filter(where not member_internal.ignorable(ascii(c))),
+     '[[:space:]]+',' ','g'))) n from unnest(string_to_array(normalize(p,nfkc),null)) with ordinality u(c,i)) plain),false) $$;
+
+-- One row per time somebody joined. member_id is the public id: content, follows, age and consent point at it, never at
+-- the actor. A closed profile keeps its id and handle, so nobody else can take the handle, and loses its name.
+create table public.member_profiles (
+ member_id uuid primary key default gen_random_uuid(),
+ actor_id uuid not null references public.actors(id) on delete restrict,
+ personal_tenant_id uuid not null references public.personal_contexts(id) on delete restrict,
+ handle text collate "C" not null unique check(member_internal.handle_ok(handle)),
+ display_name text check(display_name is null or member_internal.name_ok(display_name)),
+ audience text not null default 'followers' check(audience in ('everyone','members','followers','only_me')),
+ version bigint not null default 1 check(version>0),
+ joined_at timestamptz not null default clock_timestamp(),
+ closed_at timestamptz check(closed_at>=joined_at),
+ check((closed_at is null)=(display_name is not null))
+);
+create unique index member_profiles_open_uq on public.member_profiles(actor_id) where closed_at is null;
+create index member_profiles_actor_idx on public.member_profiles(actor_id);
+create index member_profiles_tenant_idx on public.member_profiles(personal_tenant_id);
+
+-- Only a yes is stored, with its rule and country. Never a birth date.
+create table public.age_confirmations (
+ id bigint generated always as identity primary key,
+ member_id uuid not null references public.member_profiles(member_id) on delete restrict,
+ rule_version text not null check(rule_version ~ '^[a-z0-9-]{1,40}$'),
+ country text not null check(country ~ '^[A-Z]{2}$'),
+ confirmed_at timestamptz not null default clock_timestamp(),
+ data_region text not null check(data_region='local-synthetic')
+);
+create index age_confirmations_member_idx on public.age_confirmations(member_id,id desc);
+
+create table public.member_consents (
+ id bigint generated always as identity primary key,
+ member_id uuid not null references public.member_profiles(member_id) on delete restrict,
+ purpose text not null check(purpose='membership'),
+ version text not null check(version ~ '^[a-z0-9-]{1,40}$'),
+ agreed boolean not null,
+ recorded_at timestamptz not null default clock_timestamp(),
+ data_region text not null check(data_region='local-synthetic')
+);
+create index member_consents_member_idx on public.member_consents(member_id,purpose,id desc);
+
+create function member_internal.append_only() returns trigger language plpgsql set search_path='' as $$
+begin raise exception using errcode='23514',message='MEMBER_HISTORY_IMMUTABLE';end $$;
+create trigger age_confirmations_immutable before update or delete on public.age_confirmations
+ for each row execute function member_internal.append_only();
+create trigger member_consents_immutable before update or delete on public.member_consents
+ for each row execute function member_internal.append_only();
+
+-- Where a member stands. Joined: the profile is open and the account is live, so neither turned off nor deleted. The latest
+-- row decides, and an old version counts as not given; only a "no" counts as withdrawn. What is shown asks by member id.
+create function member_internal.standing(p_member_id uuid,out joined boolean,out age_confirmed boolean,out consent_given boolean,out consent_withdrawn boolean)
+language sql stable security definer set search_path='' as $$
+ select exists(select 1 from public.member_profiles p join public.actors a on a.id=p.actor_id
+    join auth.users u on u.id=a.auth_user_id and u.deleted_at is null
+   where p.member_id=p_member_id and p.closed_at is null and a.disabled_at is null),
+  coalesce(y.rule_version=r.age_version,false),coalesce(c.agreed and c.version=r.consent_version,false),coalesce(not c.agreed,false)
+ from member_internal.rules() r
+ left join lateral (select x.rule_version from public.age_confirmations x where x.member_id=p_member_id order by x.id desc limit 1) y on true
+ left join lateral (select x.agreed,x.version from public.member_consents x where x.member_id=p_member_id and x.purpose=r.consent_purpose
+  order by x.id desc limit 1) c on true $$;
+
+-- The same for the person behind an actor. What somebody does asks this one: without an open profile they have not joined.
+create function member_internal.actor_standing(p_actor uuid,out joined boolean,out age_confirmed boolean,out consent_given boolean,out consent_withdrawn boolean)
+language sql stable security definer set search_path='' as $$
+ select * from member_internal.standing((select p.member_id from public.member_profiles p where p.actor_id=p_actor and p.closed_at is null)) $$;
+
+-- The person's own view of their profile.
+create function member_internal.own_profile(p public.member_profiles) returns jsonb language sql immutable set search_path='' as $$
+ select jsonb_build_object('memberId',p.member_id,'handle',p.handle,'displayName',p.display_name,'audience',p.audience,'profileVersion',p.version) $$;
+
+-- One table of operation keys for every member command, this migration's and later ones': a person uses a key for one
+-- command only. Of the request only a digest is kept: a post or a message must not live on here after its author deletes
+-- it. An answer can hold the person's own name, so closing a profile (0200) deletes their rows. kind has a shape, not a
+-- list, so a later migration adds a command without touching this constraint.
+create table member_internal.requests (
+ actor_id uuid not null references public.actors(id) on delete cascade,
+ kind text not null check(kind ~ '^[a-z][a-z_]{2,40}$'),
+ request_key uuid not null,
+ request_digest text not null check(request_digest ~ '^[0-9a-f]{64}$'),
+ result jsonb not null check(jsonb_typeof(result)='object' and octet_length(result::text)<=16384),
+ created_at timestamptz not null default clock_timestamp(),
+ primary key(actor_id,request_key)
+);
+alter table member_internal.requests enable row level security;
+
+create function member_internal.request_digest(p_request jsonb) returns text
+language sql immutable strict set search_path='' as $$
+ select pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p_request::text,'UTF8')),'hex') $$;
+
+-- The first answer for this key, marked as replayed, or null. The same key with another request or another command is
+-- refused, under the calling area's own name, for example PEOPLE_KEY_CONFLICT.
+create function member_internal.replay(p_area text,p_actor uuid,p_kind text,p_key uuid,p_request jsonb) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare r member_internal.requests%rowtype;
+begin
+ if p_actor is null or p_key is null or p_request is null then raise exception using errcode='22023',message=p_area||'_REQUEST_INVALID';end if;
+ select * into r from member_internal.requests x where x.actor_id=p_actor and x.request_key=p_key;
+ if not found then return null;end if;
+ if r.kind<>p_kind or r.request_digest<>member_internal.request_digest(p_request) then
+  raise exception using errcode='23505',message=p_area||'_KEY_CONFLICT';end if;
+ return r.result||jsonb_build_object('replayed',true);
+end $$;
+
+create function member_internal.remember(p_actor uuid,p_kind text,p_key uuid,p_request jsonb,p_result jsonb) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+begin
+ insert into member_internal.requests(actor_id,kind,request_key,request_digest,result)
+ values(p_actor,p_kind,p_key,member_internal.request_digest(p_request),p_result);
+ return p_result||jsonb_build_object('replayed',false);
+end $$;
+
+-- The person's own tenant and their grant on it: service and collection rights on, every business right off. A tenant
+-- the person already owns is kept with its name (the oldest open one), and its active grant gains the two rights. A new
+-- tenant has a plain name, not the person's.
+-- The grant gate is taken only when a grant is written. It is one lock for every restaurant: while it is held, their
+-- stock commands are refused and sent again. So the person's own grant row, which their bottle commands also lock, is
+-- waited for first.
+create function member_internal.personal_scope(p_actor uuid) returns uuid
+language plpgsql volatile security definer set search_path='' as $$
+declare t uuid;ready boolean;
+begin
+ select p.id into t from public.personal_contexts p join public.tenants x on x.id=p.id
+  where p.owner_actor_id=p_actor and x.archived_at is null order by x.created_at,x.id limit 1;
+ select g.can_service and g.can_manage_collection into ready from public.scope_grants g
+  where g.actor_id=p_actor and g.tenant_id=t and g.scope_kind='personal' and g.revoked_at is null for no key update;
+ if ready then return t;end if;
+ perform scope_internal.grant_membership_gate(true);
+ if t is null then
+  insert into public.tenants(kind,name) values('personal','My cellar') returning id into t;
+  insert into public.personal_contexts(id,owner_actor_id) values(t,p_actor);
+ end if;
+ update public.scope_grants g set can_service=true,can_manage_collection=true
+  where g.actor_id=p_actor and g.tenant_id=t and g.scope_kind='personal' and g.revoked_at is null;
+ if not found then
+  insert into public.scope_grants(actor_id,tenant_id,tenant_kind,scope_kind,role_label,can_service,can_manage_collection,granted_by_actor_id)
+  values(p_actor,t,'personal','personal','owner',true,true,p_actor);
+ end if;
+ return t;
+end $$;
+
+-- The lock that serializes every command of one account, the same one 0175 uses, and then the signed-in account's id.
+create function member_internal.lock_account() returns uuid
+language plpgsql volatile security definer set search_path='' as $$
+begin
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('pilot_setup:'||auth.uid()::text,175));
+ return setup_internal.require_session();
+end $$;
+
+-- Joining, with the person's own session. The account lock makes two joins by one person follow each other, so the second
+-- finds the profile and changes nothing. Every refusal but one comes before the grant gate, also a handle that is taken:
+-- only when two people pick the same handle at once does the second find out at the insert.
+create function public.join_terroir(p_operation_key uuid,p_handle text,p_display_name text,p_old_enough boolean,p_age_version text,
+ p_country text,p_agreed boolean,p_consent_version text) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare a uuid;req jsonb;prior jsonb;mine public.member_profiles%rowtype;r record;outcome text:='already_joined';
+begin
+ perform member_internal.lock_account();
+ if p_operation_key is null or not member_internal.handle_ok(p_handle) or not member_internal.name_ok(p_display_name)
+ or p_old_enough is null or p_agreed is null or coalesce(p_country !~ '^[A-Z]{2}$',true)
+ or coalesce(p_age_version !~ '^[a-z0-9-]{1,40}$',true) or coalesce(p_consent_version !~ '^[a-z0-9-]{1,40}$',true) then
+  raise exception using errcode='22023',message='PEOPLE_REQUEST_INVALID';end if;
+ a:=setup_internal.caller_actor(true);
+ req:=jsonb_build_array(p_handle,p_display_name,p_old_enough,p_age_version,p_country,p_agreed,p_consent_version);
+ prior:=member_internal.replay('PEOPLE',a,'join',p_operation_key,req);
+ if prior is not null then return prior;end if;
+ select * into mine from public.member_profiles p where p.actor_id=a and p.closed_at is null;
+ if not found then
+  select * into r from member_internal.rules();
+  if p_age_version<>r.age_version or p_consent_version<>r.consent_version then
+   raise exception using errcode='PT409',message='PEOPLE_RULES_CHANGED';end if;
+  if not p_old_enough then raise exception using errcode='42501',message='PEOPLE_AGE_NEEDED';end if;
+  if not p_agreed then raise exception using errcode='42501',message='PEOPLE_CONSENT_NEEDED';end if;
+  if member_internal.handle_reserved(p_handle) then raise exception using errcode='22023',message='PEOPLE_HANDLE_RESERVED';end if;
+  if exists(select 1 from public.member_profiles p where p.handle=p_handle) then raise exception using errcode='23505',message='PEOPLE_HANDLE_TAKEN';end if;
+  insert into public.member_profiles(actor_id,personal_tenant_id,handle,display_name)
+   values(a,member_internal.personal_scope(a),p_handle,p_display_name) on conflict (handle) do nothing returning * into mine;
+  if mine.member_id is null then raise exception using errcode='23505',message='PEOPLE_HANDLE_TAKEN';end if;
+  insert into public.age_confirmations(member_id,rule_version,country,data_region) values(mine.member_id,r.age_version,p_country,r.data_region);
+  insert into public.member_consents(member_id,purpose,version,agreed,data_region)
+   values(mine.member_id,r.consent_purpose,r.consent_version,true,r.data_region);
+  outcome:='joined';
+ end if;
+ return member_internal.remember(a,'join',p_operation_key,req,jsonb_build_object('version',1,'kind','join','outcome',outcome,
+  'tenantId',mine.personal_tenant_id,'profile',member_internal.own_profile(mine)));
+end $$;
+
+-- Where the signed-in account stands. It makes no actor, so a page can ask before anybody joins.
+create function public.read_my_membership() returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare uid uuid:=setup_internal.require_session();a public.actors%rowtype;mine public.member_profiles%rowtype;s record;base jsonb;
+begin
+ select * into a from public.actors x where x.auth_user_id=uid;
+ if a.disabled_at is not null then raise exception using errcode='42501',message='SETUP_ACTOR_DISABLED';end if;
+ base:=jsonb_build_object('version',1,'view','me','accountId',uid,'marked',member_internal.is_member_account(uid));
+ select * into mine from public.member_profiles p where p.actor_id=a.id and p.closed_at is null;
+ if not found then return base||jsonb_build_object('state','not_joined');end if;
+ select * into s from member_internal.standing(mine.member_id);
+ return base||jsonb_build_object('state','joined','tenantId',mine.personal_tenant_id,'profile',member_internal.own_profile(mine),
+  'ageConfirmed',s.age_confirmed,'consent',case when s.consent_given then 'given' when s.consent_withdrawn then 'withdrawn' else 'outdated' end);
+end $$;
+
+-- No API role reads or writes a table here or runs a private helper. One command and one read, for signed-in people.
+alter table public.member_profiles enable row level security;
+alter table public.age_confirmations enable row level security;
+alter table public.member_consents enable row level security;
+revoke all on public.member_profiles,public.age_confirmations,public.member_consents from public,anon,authenticated,service_role;
+revoke all on sequence public.age_confirmations_id_seq,public.member_consents_id_seq from public,anon,authenticated,service_role;
+revoke all on all tables in schema member_internal from public,anon,authenticated,service_role;
+revoke all on all functions in schema member_internal from public,anon,authenticated,service_role;
+revoke all on function public.read_my_membership(),public.join_terroir(uuid,text,text,boolean,text,text,boolean,text) from public,anon,authenticated,service_role;
+grant execute on function public.read_my_membership(),public.join_terroir(uuid,text,text,boolean,text,text,boolean,text) to authenticated;
+notify pgrst,'reload schema';
+
+-- === 0200_member_profile_commands.sql ===
+-- 0200: what a member does with their profile, and how others read it. The contract is
+-- src/domains/pilot/people/port.ts. Functions, one trigger on public.actors, and one line more in 0182's trigger function; the
+-- tables are 0199's. Additive. Requires 0182 and 0199.
+--
+-- Later migrations add blocks, follows, moderation and photos. Each of those changes one short helper here and no command:
+--   assert_can_act   why a person may not write now        profile_access   how much of a profile a reader gets
+--   relation         who follows whom                      end_membership   what goes when a profile closes
+--   person           how a person is named
+-- Until follows exist, a profile for followers shows its name and no more, and every relation is no/no.
+--
+-- Refusals (SQLSTATE, message), besides 0199's:
+--   42501 PEOPLE_NOT_JOINED       the account has no open profile
+--   42501 PEOPLE_AGE_NEEDED, PEOPLE_CONSENT_NEEDED    the latest answer does not count under today's version
+--   PT409 PEOPLE_PROFILE_STALE    the profile changed after the page was opened
+--   42501 PEOPLE_NOT_FOUND        one answer for every reason why a person can't be shown. It never says which
+do $$begin
+ if to_regprocedure('member_internal.standing(uuid)') is null then
+  raise exception using errcode='55000',message='MEMBER_PROFILE_COMMANDS_REQUIRES_0199';end if;
+end $$;
+
+create function member_internal.moment(p timestamptz) returns text language sql stable set search_path='' as $$
+ select to_char(p at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') $$;
+
+-- How any answer names a person. A closed profile or a dead account has no id, so nobody can tell which remarks were
+-- one person's.
+create function member_internal.person(p_member_id uuid) returns jsonb
+language sql stable security definer set search_path='' as $$
+ select case when not s.joined then jsonb_build_object('state','former')
+  when s.consent_withdrawn then jsonb_build_object('state','hidden','memberId',p_member_id)
+  else (select jsonb_build_object('state','member','memberId',p.member_id,'handle',p.handle,'displayName',p.display_name)
+   from public.member_profiles p where p.member_id=p_member_id) end
+ from member_internal.standing(p_member_id) s $$;
+
+-- The first reason why this person may not write now. Every write that adds, changes or sends something asks it, with the
+-- account lock held. p_kind is the kind of item written, or null when nobody can report what is written.
+create function member_internal.assert_can_act(p_actor uuid,p_action text,p_kind text) returns void
+language plpgsql volatile security definer set search_path='' as $$
+declare s record;
+begin
+ select * into s from member_internal.actor_standing(p_actor);
+ if not s.joined then raise exception using errcode='42501',message='PEOPLE_NOT_JOINED';end if;
+ if not s.age_confirmed then raise exception using errcode='42501',message='PEOPLE_AGE_NEEDED';end if;
+ if not s.consent_given then raise exception using errcode='42501',message='PEOPLE_CONSENT_NEEDED';end if;
+end $$;
+
+-- How much of a profile this actor gets, or a visitor when p_viewer is null: 'full', 'name_only' or null for nothing. A
+-- signed-in person without an open profile and a current age answer gets what a visitor gets. It doesn't ask whether the
+-- profile is the viewer's own.
+create function member_internal.profile_access(p_viewer uuid,p_member_id uuid) returns text
+language sql stable security definer set search_path='' as $$
+ select case when p.audience='everyone' or (p.audience='members' and v.reads) then 'full' when p.audience='followers' and v.reads then 'name_only' end
+ from public.member_profiles p cross join lateral member_internal.standing(p.member_id) s
+  cross join lateral (select t.joined and t.age_confirmed reads from member_internal.actor_standing(p_viewer) t) v
+ where p.member_id=p_member_id and s.joined and not s.consent_withdrawn $$;
+
+create function member_internal.relation(p_viewer uuid,p_member_id uuid) returns jsonb
+language sql stable security definer set search_path='' as $$ select jsonb_build_object('iFollow','no','followsMe','no') $$;
+
+-- Closes the profile: the name goes, the handle stays so that nobody gets it, and the stored answers of all the person's
+-- keys go. No grant is touched. p_account_goes: the server deletes the account next.
+create function member_internal.end_membership(p_actor uuid,p_account_goes boolean) returns boolean
+language plpgsql volatile security definer set search_path='' as $$
+declare gone uuid;
+begin
+ update public.member_profiles p set closed_at=greatest(clock_timestamp(),p.joined_at),display_name=null,version=p.version+1
+  where p.actor_id=p_actor and p.closed_at is null returning p.member_id into gone;
+ delete from member_internal.requests x where x.actor_id=p_actor;
+ return gone is not null;
+end $$;
+
+-- The signed-in person's open profile, for a read. It locks nothing and makes no actor.
+create function member_internal.reader_profile() returns public.member_profiles
+language plpgsql stable security definer set search_path='' as $$
+declare uid uuid:=setup_internal.require_session();a public.actors%rowtype;mine public.member_profiles%rowtype;
+begin
+ select * into a from public.actors x where x.auth_user_id=uid;
+ if a.disabled_at is not null then raise exception using errcode='42501',message='SETUP_ACTOR_DISABLED';end if;
+ select * into mine from public.member_profiles p where p.actor_id=a.id and p.closed_at is null;
+ if not found then raise exception using errcode='42501',message='PEOPLE_NOT_JOINED';end if;
+ return mine;
+end $$;
+
+-- The same for a write: under the account lock, which every command that changes a profile takes, with the actor held on. A
+-- command that waited there while its account was deleted then finds nobody signed in.
+create function member_internal.writer_profile() returns public.member_profiles
+language plpgsql volatile security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype;
+begin
+ perform member_internal.lock_account();
+ perform 1 from public.actors a where a.auth_user_id=auth.uid() for share;
+ mine:=member_internal.reader_profile();
+ perform setup_internal.caller_actor(false);
+ return mine;
+end $$;
+
+create function public.confirm_member_age(p_operation_key uuid,p_old_enough boolean,p_age_version text,p_country text) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype;req jsonb;prior jsonb;r record;done timestamptz;
+begin
+ if p_operation_key is null or p_old_enough is null or coalesce(p_country !~ '^[A-Z]{2}$',true)
+ or coalesce(p_age_version !~ '^[a-z0-9-]{1,40}$',true) then raise exception using errcode='22023',message='PEOPLE_REQUEST_INVALID';end if;
+ mine:=member_internal.writer_profile();
+ req:=jsonb_build_array(p_old_enough,p_age_version,p_country);
+ prior:=member_internal.replay('PEOPLE',mine.actor_id,'confirm_age',p_operation_key,req);
+ if prior is not null then return prior;end if;
+ select * into r from member_internal.rules();
+ if p_age_version<>r.age_version then raise exception using errcode='PT409',message='PEOPLE_RULES_CHANGED';end if;
+ if not p_old_enough then raise exception using errcode='42501',message='PEOPLE_AGE_NEEDED';end if;
+ insert into public.age_confirmations(member_id,rule_version,country,data_region)
+  values(mine.member_id,r.age_version,p_country,r.data_region) returning confirmed_at into done;
+ return member_internal.remember(mine.actor_id,'confirm_age',p_operation_key,req,jsonb_build_object('version',1,'kind','confirm_age',
+  'ruleVersion',r.age_version,'country',p_country,'confirmedAt',member_internal.moment(done)));
+end $$;
+
+-- Showing less of oneself under the same name is never refused for age or consent. Everything else others see needs both.
+create function public.save_member_profile(p_operation_key uuid,p_expected_version bigint,p_display_name text,p_audience text) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype;req jsonb;prior jsonb;outcome text:='unchanged';widest_first constant text[]:=array['everyone','members','followers','only_me'];
+begin
+ if p_operation_key is null or p_expected_version is null or not member_internal.name_ok(p_display_name)
+ or array_position(widest_first,p_audience) is null then raise exception using errcode='22023',message='PEOPLE_REQUEST_INVALID';end if;
+ mine:=member_internal.writer_profile();
+ req:=jsonb_build_array(p_expected_version,p_display_name,p_audience);
+ prior:=member_internal.replay('PEOPLE',mine.actor_id,'save_profile',p_operation_key,req);
+ if prior is not null then return prior;end if;
+ if mine.version<>p_expected_version then raise exception using errcode='PT409',message='PEOPLE_PROFILE_STALE';end if;
+ if mine.display_name<>p_display_name or mine.audience<>p_audience then
+  if mine.display_name<>p_display_name or array_position(widest_first,p_audience)<array_position(widest_first,mine.audience) then
+   perform member_internal.assert_can_act(mine.actor_id,'profile','member_profile');end if;
+  update public.member_profiles p set display_name=p_display_name,audience=p_audience,version=p.version+1 where p.member_id=mine.member_id returning * into mine;
+  outcome:='saved';
+ end if;
+ return member_internal.remember(mine.actor_id,'save_profile',p_operation_key,req,jsonb_build_object('version',1,'kind','save_profile',
+  'outcome',outcome,'profile',member_internal.own_profile(mine)));
+end $$;
+
+-- A yes must name today's terms. A no is saved whatever it names, and its row keeps the version that was agreed to.
+create function public.set_member_consent(p_operation_key uuid,p_agreed boolean,p_consent_version text) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype;req jsonb;prior jsonb;r record;latest public.member_consents%rowtype;outcome text:='unchanged';
+begin
+ if p_operation_key is null or p_agreed is null or coalesce(p_consent_version !~ '^[a-z0-9-]{1,40}$',true) then
+  raise exception using errcode='22023',message='PEOPLE_REQUEST_INVALID';end if;
+ mine:=member_internal.writer_profile();
+ req:=jsonb_build_array(p_agreed,p_consent_version);
+ prior:=member_internal.replay('PEOPLE',mine.actor_id,'set_consent',p_operation_key,req);
+ if prior is not null then return prior;end if;
+ select * into r from member_internal.rules();
+ if p_agreed and p_consent_version<>r.consent_version then raise exception using errcode='PT409',message='PEOPLE_RULES_CHANGED';end if;
+ select * into latest from public.member_consents c where c.member_id=mine.member_id and c.purpose=r.consent_purpose order by c.id desc limit 1;
+ if latest.agreed is distinct from p_agreed or (p_agreed and latest.version<>r.consent_version) then
+  insert into public.member_consents(member_id,purpose,version,agreed,data_region)
+   values(mine.member_id,r.consent_purpose,case when p_agreed then r.consent_version else coalesce(latest.version,r.consent_version) end,p_agreed,r.data_region)
+   returning * into latest;
+  outcome:='saved';
+ end if;
+ return member_internal.remember(mine.actor_id,'set_consent',p_operation_key,req,jsonb_build_object('version',1,'kind','set_consent','outcome',outcome,
+  'consent',jsonb_build_object('agreed',latest.agreed,'version',latest.version)));
+end $$;
+
+-- deleteAccount tells the server whether joining made this account and no restaurant uses it. A marked account that never
+-- joined, or whose deletion failed, gets the same answer again.
+create function public.close_membership(p_operation_key uuid) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare uid uuid:=member_internal.lock_account();a uuid;marked boolean;goes boolean;prior jsonb;answer jsonb;
+begin
+ if p_operation_key is null then raise exception using errcode='22023',message='PEOPLE_REQUEST_INVALID';end if;
+ marked:=member_internal.is_member_account(uid);
+ goes:=marked and not exists(select 1 from public.memberships m where m.user_id=uid)
+  and not exists(select 1 from public.scope_grants g join public.actors x on x.id=g.actor_id where x.auth_user_id=uid and g.tenant_kind='business' and g.revoked_at is null);
+ answer:=jsonb_build_object('version',1,'kind','delete_account','deleteAccount',goes);
+ if not exists(select 1 from public.actors x where x.auth_user_id=uid) then
+  if not marked then raise exception using errcode='42501',message='PEOPLE_NOT_JOINED';end if;
+  return answer||jsonb_build_object('replayed',false);
+ end if;
+ perform 1 from public.actors x where x.auth_user_id=uid for share;
+ a:=setup_internal.caller_actor(false);
+ prior:=member_internal.replay('PEOPLE',a,'delete_account',p_operation_key,'[]');
+ -- The server repeats a command to try a failed deletion again. An account that goes takes a profile made in between along.
+ if prior is not null and not (goes and exists(select 1 from public.member_profiles p where p.actor_id=a and p.closed_at is null)) then return prior;end if;
+ if not member_internal.end_membership(a,goes) and not marked then raise exception using errcode='42501',message='PEOPLE_NOT_JOINED';end if;
+ return member_internal.remember(a,'delete_account',p_operation_key,'[]',answer);
+end $$;
+
+-- An account that is deleted takes its open profile along, also one made after close_membership answered, and also when an
+-- administrator had turned the actor off before. A deleted account that keeps its row comes here through the function that
+-- turns its actor off (0182, whole, with one line more). One whose row goes unlinks its actor (0152).
+create or replace function setup_internal.disable_actor_with_account() returns trigger
+language plpgsql volatile security definer set search_path='' as $$
+begin
+ update public.actors a set disabled_at=now() where a.auth_user_id=new.id and a.disabled_at is null;
+ if new.deleted_at is not null then perform member_internal.end_membership(a.id,true) from public.actors a where a.auth_user_id=new.id;end if;
+ return null;
+end $$;
+create function member_internal.end_with_account() returns trigger
+language plpgsql volatile security definer set search_path='' as $$
+begin
+ perform member_internal.end_membership(new.id,true);
+ return null;
+end $$;
+create trigger actors_member_ends_trg after update of auth_user_id on public.actors for each row
+ when (new.auth_user_id is null and old.auth_user_id is not null) execute function member_internal.end_with_account();
+
+-- One person's page for another reader, or for a visitor when p_viewer is null. One refusal, whatever the reason.
+create function member_internal.person_page(p_viewer uuid,p_member_id uuid) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare access text:=member_internal.profile_access(p_viewer,p_member_id);
+begin
+ if p_member_id is null then raise exception using errcode='22023',message='PEOPLE_REQUEST_INVALID';end if;
+ if access is null then raise exception using errcode='42501',message='PEOPLE_NOT_FOUND';end if;
+ return jsonb_build_object('version',1,'view','person','detail',access,'person',member_internal.person(p_member_id),'isMe',false,
+  'relation',case when p_viewer is not null then member_internal.relation(p_viewer,p_member_id) end);
+end $$;
+
+-- The reader's own page always shows their own name, also after they withdrew consent.
+create function public.read_member_profile(p_member_id uuid) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype:=member_internal.reader_profile();
+begin
+ if p_member_id=mine.member_id then
+  return jsonb_build_object('version',1,'view','person','detail','full','isMe',true,'relation',null,
+   'person',jsonb_build_object('state','member','memberId',mine.member_id,'handle',mine.handle,'displayName',mine.display_name));
+ end if;
+ if not (member_internal.standing(mine.member_id)).age_confirmed then raise exception using errcode='42501',message='PEOPLE_AGE_NEEDED';end if;
+ return member_internal.person_page(mine.actor_id,p_member_id);
+end $$;
+
+-- For the app server only, after it checked the visitor's age cookie. It takes no reader: a visitor sees what is open to
+-- everyone.
+create function public.public_member_profile(p_member_id uuid) returns jsonb
+language sql stable security definer set search_path='' as $$ select member_internal.person_page(null,p_member_id) $$;
+
+-- A whole handle finds anyone but "only_me". The start of one finds only profiles open to everyone or members, so nobody
+-- can list the people who chose followers. '~' sorts after every character of a handle.
+create function public.find_members(p_handle text) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype:=member_internal.reader_profile();found_people jsonb;
+begin
+ if coalesce(p_handle !~ '^[a-z][a-z0-9_]{2,29}$',true) then raise exception using errcode='22023',message='PEOPLE_REQUEST_INVALID';end if;
+ if not (member_internal.standing(mine.member_id)).age_confirmed then raise exception using errcode='42501',message='PEOPLE_AGE_NEEDED';end if;
+ select coalesce(jsonb_agg(member_internal.person(f.member_id) order by f.whole desc,f.handle),'[]') into found_people from (
+  select p.member_id,p.handle,p.handle=p_handle as whole
+  from public.member_profiles p where p.handle>=p_handle and p.handle<p_handle||'~' and p.closed_at is null
+   and (p.audience in ('everyone','members') or (p.handle=p_handle and p.audience='followers'))
+   and member_internal.profile_access(mine.actor_id,p.member_id) is not null
+  order by whole desc,p.handle limit 20) f;
+ return jsonb_build_object('version',1,'view','find','people',found_people);
+end $$;
+
+-- Everything 0199 holds about the reader, closed profiles too, oldest first. It needs no open profile.
+create function public.read_member_records() returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare membership jsonb:=public.read_my_membership();ids uuid[];closed jsonb;ages jsonb;consents jsonb;
+begin
+ select coalesce(array_agg(p.member_id),'{}'),coalesce(jsonb_agg(jsonb_build_object('memberId',p.member_id,'handle',p.handle,
+   'closedAt',member_internal.moment(p.closed_at)) order by p.closed_at) filter(where p.closed_at is not null),'[]') into ids,closed
+  from public.member_profiles p join public.actors a on a.id=p.actor_id where a.auth_user_id=auth.uid();
+ select coalesce(jsonb_agg(jsonb_build_object('ruleVersion',x.rule_version,'country',x.country,'confirmedAt',member_internal.moment(x.confirmed_at),
+   'dataRegion',x.data_region) order by x.id),'[]') into ages from public.age_confirmations x where x.member_id=any(ids);
+ select coalesce(jsonb_agg(jsonb_build_object('purpose',x.purpose,'version',x.version,'agreed',x.agreed,'recordedAt',member_internal.moment(x.recorded_at),
+   'dataRegion',x.data_region) order by x.id),'[]') into consents from public.member_consents x where x.member_id=any(ids);
+ return jsonb_build_object('version',1,'view','records','readAt',member_internal.moment(clock_timestamp()),'membership',membership,
+  'closedProfiles',closed,'ageConfirmations',ages,'consents',consents);
+end $$;
+
+revoke all on all functions in schema member_internal from public,anon,authenticated,service_role;
+revoke all on function public.confirm_member_age(uuid,boolean,text,text),public.save_member_profile(uuid,bigint,text,text),
+ public.set_member_consent(uuid,boolean,text),public.close_membership(uuid),public.read_member_profile(uuid),public.find_members(text),
+ public.read_member_records(),public.public_member_profile(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.confirm_member_age(uuid,boolean,text,text),public.save_member_profile(uuid,bigint,text,text),
+ public.set_member_consent(uuid,boolean,text),public.close_membership(uuid),public.read_member_profile(uuid),public.find_members(text),
+ public.read_member_records() to authenticated;
+grant execute on function public.public_member_profile(uuid) to service_role;
+notify pgrst,'reload schema';
+
+-- === 0201_member_safety.sql ===
+-- 0201: blocks, mutes, switches and allowances, and the helpers every later surface asks: may this person write
+-- (assert_can_act), may this reader see it (can_see), may these two be in contact (can_contact). The contract is
+-- src/domains/pilot/safety/port.ts. Follows come with 0202; reports, moderators and suspensions with 0204.
+-- Additive. Requires 0200, and replaces two of its helpers: assert_can_act (switch and allowance) and profile_access
+-- (blocks).
+--
+-- A block or a mute belongs to the person behind a member id, so closing a profile and joining again escapes neither.
+-- The row keeps the member id it was made with. Every answer goes by that id alone: when the same person comes back with
+-- a new one, nothing here says so.
+--
+-- Refusals (SQLSTATE, message), besides 0199's and 0200's:
+--   22023 SAFETY_REQUEST_INVALID, SAFETY_SELF
+--   23505 SAFETY_KEY_CONFLICT       the operation key was used for another request
+--   42501 SAFETY_NOT_FOUND          the id never belonged to anyone
+--   42501 SAFETY_NOT_OPEN           this kind of content is switched off, or its tables have not landed
+--   54000 SAFETY_SLOW_DOWN          the hourly allowance is used up, or the action has none
+do $$begin
+ if to_regprocedure('member_internal.profile_access(uuid,uuid)') is null then
+  raise exception using errcode='55000',message='MEMBER_SAFETY_REQUIRES_0200';end if;
+end $$;
+
+create table public.member_blocks (
+ blocker_actor_id uuid not null references public.actors(id) on delete restrict,
+ member_id uuid not null references public.member_profiles(member_id) on delete restrict,
+ blocked_actor_id uuid not null references public.actors(id) on delete restrict,
+ handle text,
+ display_name text,
+ created_at timestamptz not null default clock_timestamp(),
+ primary key(blocker_actor_id,member_id),
+ check(blocker_actor_id<>blocked_actor_id),
+ check((handle is null)=(display_name is null))
+);
+create index member_blocks_blocked_idx on public.member_blocks(blocked_actor_id,blocker_actor_id);
+create index member_blocks_member_idx on public.member_blocks(member_id);
+create table public.member_mutes (
+ muter_actor_id uuid not null references public.actors(id) on delete restrict,
+ member_id uuid not null references public.member_profiles(member_id) on delete restrict,
+ muted_actor_id uuid not null references public.actors(id) on delete restrict,
+ handle text,
+ display_name text,
+ created_at timestamptz not null default clock_timestamp(),
+ primary key(muter_actor_id,member_id),
+ check(muter_actor_id<>muted_actor_id),
+ check((handle is null)=(display_name is null))
+);
+create index member_mutes_muted_idx on public.member_mutes(muted_actor_id,muter_actor_id);
+create index member_mutes_member_idx on public.member_mutes(member_id);
+
+-- One row per kind of content whose tables have landed. Migrations and a local script write it, never the app. A new kind
+-- lands switched off. Profiles are on: they can be blocked from here on, and shown only to people who confirmed their age.
+create table public.surface_switches (
+ kind text primary key check(kind ~ '^[a-z][a-z_]{2,40}$'),
+ is_on boolean not null default false,
+ changed_at timestamptz not null default clock_timestamp()
+);
+insert into public.surface_switches(kind,is_on) values('member_profile',true);
+
+-- How often one person may do a thing in a rolling hour. Each use is its own row, so undoing a thing gives no use back.
+create table public.write_allowances (
+ action text primary key check(action ~ '^[a-z][a-z_]{2,40}$'),
+ hourly integer not null check(hourly between 1 and 100000)
+);
+insert into public.write_allowances(action,hourly) values('profile',20);
+create table member_internal.allowance_uses (
+ id bigint generated always as identity primary key,
+ actor_id uuid not null references public.actors(id) on delete cascade,
+ action text not null references public.write_allowances(action) on delete cascade,
+ used_at timestamptz not null default clock_timestamp()
+);
+create index allowance_uses_actor_idx on member_internal.allowance_uses(actor_id,action,used_at);
+
+create function member_internal.blocked_between(p_one uuid,p_other uuid) returns boolean
+language sql stable security definer set search_path='' as $$
+ select exists(select 1 from public.member_blocks b where (b.blocker_actor_id=p_one and b.blocked_actor_id=p_other) or (b.blocker_actor_id=p_other and b.blocked_actor_id=p_one)) $$;
+
+-- Thins out lists and closes nothing.
+create function member_internal.has_muted(p_viewer uuid,p_person uuid) returns boolean
+language sql stable security definer set search_path='' as $$
+ select exists(select 1 from public.member_mutes m where m.muter_actor_id=p_viewer and m.muted_actor_id=p_person) $$;
+
+-- Every command on two people calls this after the account lock. It gives the actor behind a member id, or null, and holds
+-- two things: the pair, so a follow or a message can't land after the block that should have stopped it, and the other
+-- person's open profile, so nothing about a person is written while they leave. That is not always the id asked for: a
+-- block may name an earlier one. Nobody holds their own profile here, so two people who act on each other don't wait in a
+-- circle. The actor comes before the profile, as when an account is deleted. A command asks whether its caller may act after
+-- this, or a suspension could come while it waits here and the write still land.
+create function member_internal.lock_pair(p_actor uuid,p_member_id uuid) returns uuid
+language plpgsql volatile security definer set search_path='' as $$
+declare other uuid;
+begin
+ select p.actor_id into other from public.member_profiles p where p.member_id=p_member_id;
+ perform 1 from public.actors a where a.id=other for key share;
+ perform 1 from public.member_profiles p where p.actor_id=other and p.closed_at is null for share;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('member_pair:'||least(p_actor,other)||':'||greatest(p_actor,other),200));
+ return other;
+end $$;
+
+-- Records one use of an allowance in the caller's transaction, so a command looks for a replay before it asks, and a refused
+-- command uses nothing. An action without a row is refused, never unlimited. Uses older than an hour have no effect and go.
+create function member_internal.use_allowance(p_actor uuid,p_action text) returns void
+language plpgsql volatile security definer set search_path='' as $$
+declare hour_ago timestamptz;
+begin
+ perform member_internal.lock_account();
+ hour_ago:=clock_timestamp()-interval '1 hour';
+ delete from member_internal.allowance_uses u where u.actor_id=p_actor and u.action=p_action and u.used_at<=hour_ago;
+ if (select count(*) from member_internal.allowance_uses u where u.actor_id=p_actor and u.action=p_action)
+  >=coalesce((select a.hourly from public.write_allowances a where a.action=p_action),0) then raise exception using errcode='54000',message='SAFETY_SLOW_DOWN';end if;
+ insert into member_internal.allowance_uses(actor_id,action) values(p_actor,p_action);
+end $$;
+
+-- 0200's with the switch and the allowance.
+create or replace function member_internal.assert_can_act(p_actor uuid,p_action text,p_kind text) returns void
+language plpgsql volatile security definer set search_path='' as $$
+declare s record;
+begin
+ select * into s from member_internal.actor_standing(p_actor);
+ if not s.joined then raise exception using errcode='42501',message='PEOPLE_NOT_JOINED';end if;
+ if not s.age_confirmed then raise exception using errcode='42501',message='PEOPLE_AGE_NEEDED';end if;
+ if not s.consent_given then raise exception using errcode='42501',message='PEOPLE_CONSENT_NEEDED';end if;
+ if p_kind is not null and not exists(select 1 from public.surface_switches w where w.kind=p_kind and w.is_on) then
+  raise exception using errcode='42501',message='SAFETY_NOT_OPEN';end if;
+ perform member_internal.use_allowance(p_actor,p_action);
+end $$;
+
+-- 0200's with blocks: whoever blocked the other, neither gets anything of the other's profile while signed in.
+create or replace function member_internal.profile_access(p_viewer uuid,p_member_id uuid) returns text
+language sql stable security definer set search_path='' as $$
+ select case when p.audience='everyone' or (p.audience='members' and v.reads) then 'full' when p.audience='followers' and v.reads then 'name_only' end
+ from public.member_profiles p cross join lateral member_internal.standing(p.member_id) s
+  cross join lateral (select t.joined and t.age_confirmed reads from member_internal.actor_standing(p_viewer) t) v
+ where p.member_id=p_member_id and s.joined and not s.consent_withdrawn and not member_internal.blocked_between(p_viewer,p.actor_id) $$;
+
+-- When a profile closes, its name goes from other people's lists too.
+create function member_internal.forget_held_name() returns trigger
+language plpgsql security definer set search_path='' as $$
+begin
+ update public.member_blocks b set handle=null,display_name=null where b.blocked_actor_id=new.actor_id and b.handle is not null;
+ update public.member_mutes m set handle=null,display_name=null where m.muted_actor_id=new.actor_id and m.handle is not null;
+ return null;
+end $$;
+create trigger member_profiles_held_name_trg after update of closed_at on public.member_profiles
+ for each row when (old.closed_at is null and new.closed_at is not null) execute function member_internal.forget_held_name();
+
+-- May this reader see this item. p_viewer is an actor, or null for a visitor whose age the server checked. It doesn't ask a
+-- signed-in reader for the age answer when the item is open to everyone or their own: a read they can call checks that
+-- first. Each migration that adds a kind adds it here.
+create function member_internal.can_see(p_viewer uuid,p_kind text,p_item uuid) returns boolean
+language plpgsql stable security definer set search_path='' as $$
+begin
+ if p_kind='member_profile' then
+  return coalesce((select p.actor_id=p_viewer and (member_internal.standing(p.member_id)).joined from public.member_profiles p where p.member_id=p_item),false)
+   or coalesce(member_internal.profile_access(p_viewer,p_item)='full',false);
+ end if;
+ raise exception using errcode='42501',message='SAFETY_NOT_OPEN';
+end $$;
+
+-- A message, an invite, a follow, an RSVP or an enquiry from one person to another, both by actor id: both have joined,
+-- the second has not withdrawn consent, and neither blocked the other. The caller holds lock_pair.
+create function member_internal.can_contact(p_from uuid,p_to uuid) returns boolean
+language sql stable security definer set search_path='' as $$
+ select coalesce(p_from<>p_to and not member_internal.blocked_between(p_from,p_to)
+  and (select s.joined from member_internal.actor_standing(p_from) s) and (select s.joined and not s.consent_withdrawn from member_internal.actor_standing(p_to) s),false) $$;
+
+-- Block, unblock, mute and unmute. They only reduce contact, so nothing but a membership is asked: no rate, age, consent
+-- or suspension. The answer is the same whatever the other person did. The name is kept as it was, but only when the caller
+-- could open that person's page at this moment, or blocking an id would read a name nobody showed them.
+create function public.set_member_contact(p_operation_key uuid,p_kind text,p_member_id uuid) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype;prior jsonb;other uuid;who jsonb;changed boolean;
+begin
+ if p_operation_key is null or p_member_id is null or coalesce(p_kind not in ('block','unblock','mute','unmute'),true) then
+  raise exception using errcode='22023',message='SAFETY_REQUEST_INVALID';end if;
+ mine:=member_internal.writer_profile();
+ prior:=member_internal.replay('SAFETY',mine.actor_id,p_kind,p_operation_key,to_jsonb(p_member_id));
+ if prior is not null then return prior;end if;
+ other:=member_internal.lock_pair(mine.actor_id,p_member_id);
+ if other is null then raise exception using errcode='42501',message='SAFETY_NOT_FOUND';end if;
+ if other=mine.actor_id then raise exception using errcode='22023',message='SAFETY_SELF';end if;
+ if p_kind in ('block','mute') and (member_internal.standing(mine.member_id)).age_confirmed and member_internal.profile_access(mine.actor_id,p_member_id) is not null then
+  who:=member_internal.person(p_member_id);end if;
+ if p_kind='block' then
+  insert into public.member_blocks(blocker_actor_id,member_id,blocked_actor_id,handle,display_name)
+   values(mine.actor_id,p_member_id,other,who->>'handle',who->>'displayName') on conflict do nothing;
+ elsif p_kind='unblock' then
+  delete from public.member_blocks b where b.blocker_actor_id=mine.actor_id and b.member_id=p_member_id;
+ elsif p_kind='mute' then
+  insert into public.member_mutes(muter_actor_id,member_id,muted_actor_id,handle,display_name)
+   values(mine.actor_id,p_member_id,other,who->>'handle',who->>'displayName') on conflict do nothing;
+ else
+  delete from public.member_mutes m where m.muter_actor_id=mine.actor_id and m.member_id=p_member_id;
+ end if;
+ changed:=found;
+ return member_internal.remember(mine.actor_id,p_kind,p_operation_key,to_jsonb(p_member_id),jsonb_build_object('version',1,'operationKey',p_operation_key,
+  'kind',p_kind,'memberId',p_member_id,'outcome',case when changed then 'done' else 'unchanged' end));
+end $$;
+
+-- A place in a list that runs newest first, then by id. The app sends it back as it got it.
+create function member_internal.page_mark(p_at timestamptz,p_id uuid) returns text language sql stable set search_path='' as $$
+ select member_internal.moment(p_at)||'_'||p_id $$;
+create function member_internal.page_after(p_area text,p_mark text,out at timestamptz,out id uuid)
+language plpgsql stable set search_path='' as $$
+begin
+ if p_mark is null then at:='infinity';id:='00000000-0000-0000-0000-000000000000';return;end if;
+ if p_mark !~ '^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{6}Z_[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' then
+  raise exception using errcode='22023',message=p_area||'_REQUEST_INVALID';end if;
+ at:=split_part(p_mark,'_',1)::timestamptz;id:=split_part(p_mark,'_',2)::uuid;
+exception when datetime_field_overflow or invalid_datetime_format then raise exception using errcode='22023',message=p_area||'_REQUEST_INVALID';
+end $$;
+
+-- What the caller did about one person, never what that person did. An id that doesn't exist answers the same.
+create function public.read_member_contact(p_member_id uuid) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype:=member_internal.reader_profile();
+begin
+ if p_member_id is null then raise exception using errcode='22023',message='SAFETY_REQUEST_INVALID';end if;
+ return jsonb_build_object('version',1,'accountId',auth.uid(),'view','relation','body',jsonb_build_object('memberId',p_member_id,
+  'blocked',exists(select 1 from public.member_blocks b where b.blocker_actor_id=mine.actor_id and b.member_id=p_member_id),
+  'muted',exists(select 1 from public.member_mutes m where m.muter_actor_id=mine.actor_id and m.member_id=p_member_id)));
+end $$;
+
+-- The caller's own list of blocks or mutes, 50 at a time. A kept name is left out while that person's name is hidden from
+-- everyone (see person). Nothing says why a name is missing.
+create function public.read_held_members(p_view text,p_after text) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype:=member_internal.reader_profile();mark record;page jsonb;
+begin
+ if coalesce(p_view not in ('blocks','mutes'),true) then raise exception using errcode='22023',message='SAFETY_REQUEST_INVALID';end if;
+ select * into mark from member_internal.page_after('SAFETY',p_after);
+ with held as (
+  select b.member_id,b.handle,b.display_name,b.created_at from public.member_blocks b where p_view='blocks' and b.blocker_actor_id=mine.actor_id
+  union all select m.member_id,m.handle,m.display_name,m.created_at from public.member_mutes m where p_view='mutes' and m.muter_actor_id=mine.actor_id
+ ), listed as (
+  select h.*,row_number() over(order by h.created_at desc,h.member_id) n from held h
+  where h.created_at<mark.at or (h.created_at=mark.at and h.member_id>mark.id) order by n limit 51
+ )
+ select jsonb_build_object('rows',coalesce(jsonb_agg(jsonb_build_object('memberId',l.member_id,'at',member_internal.moment(l.created_at),
+   'name',case when l.handle is not null and member_internal.person(l.member_id)->>'state'='member' then jsonb_build_object('handle',l.handle,'displayName',l.display_name) end) order by l.n) filter(where l.n<=50),'[]'),
+  'next',case when count(*)>50 then (select member_internal.page_mark(x.created_at,x.member_id) from listed x where x.n=50) end) into page from listed l;
+ return jsonb_build_object('version',1,'accountId',auth.uid(),'view',p_view,'body',page);
+end $$;
+
+alter table public.member_blocks enable row level security;
+alter table public.member_mutes enable row level security;
+alter table public.surface_switches enable row level security;
+alter table public.write_allowances enable row level security;
+alter table member_internal.allowance_uses enable row level security;
+revoke all on public.member_blocks,public.member_mutes,public.surface_switches,public.write_allowances from public,anon,authenticated,service_role;
+revoke all on all tables in schema member_internal from public,anon,authenticated,service_role;
+revoke all on sequence member_internal.allowance_uses_id_seq from public,anon,authenticated,service_role;
+revoke all on all functions in schema member_internal from public,anon,authenticated,service_role;
+revoke all on function public.set_member_contact(uuid,text,uuid),public.read_member_contact(uuid),public.read_held_members(text,text) from public,anon,authenticated,service_role;
+grant execute on function public.set_member_contact(uuid,text,uuid),public.read_member_contact(uuid),public.read_held_members(text,text) to authenticated;
+notify pgrst,'reload schema';
+
+-- === 0202_member_follows.sql ===
+-- 0202: who follows whom. The contract is src/domains/pilot/people/port.ts. Wines and producers are followed through
+-- tables of their own, in the migrations that make them.
+-- Additive. Requires 0201, and replaces two of 0200's helpers: relation, and profile_access (a follower who got a yes sees
+-- a profile for followers).
+--
+-- A follow is between two open profiles, by member id. It ends when either profile closes and when either person blocks
+-- the other, on whatever path: two triggers see to that. Unblocking brings nothing back.
+-- Besides that, a person who joins again gets a profile whose version goes on from the closed one's.
+--
+-- Refusals (SQLSTATE, message), besides those of 0199 to 0201:
+--   22023 PEOPLE_SELF
+--   42501 PEOPLE_NOT_FOUND          following somebody whose page can't be opened, whatever the reason
+--   PT409 PEOPLE_REQUEST_GONE       the request that is answered no longer waits, or never did
+do $$begin
+ if to_regprocedure('member_internal.lock_pair(uuid,uuid)') is null then
+  raise exception using errcode='55000',message='MEMBER_FOLLOWS_REQUIRES_0201';end if;
+end $$;
+
+-- since: when it was asked, and from the yes on, when that was given.
+create table public.member_follows (
+ follower_id uuid not null references public.member_profiles(member_id) on delete restrict,
+ followed_id uuid not null references public.member_profiles(member_id) on delete restrict,
+ state text not null check(state in ('requested','yes')),
+ since timestamptz not null default clock_timestamp(),
+ primary key(follower_id,followed_id),
+ check(follower_id<>followed_id)
+);
+create index member_follows_followed_idx on public.member_follows(followed_id,state,since desc,follower_id);
+create index member_follows_follower_idx on public.member_follows(follower_id,state,since desc,followed_id);
+insert into public.write_allowances(action,hourly) values('follow',60),('answer_follow',120);
+
+create function member_internal.end_follows() returns trigger
+language plpgsql security definer set search_path='' as $$
+begin
+ if tg_table_name='member_blocks' then
+  delete from public.member_follows f using public.member_profiles a,public.member_profiles b
+   where a.member_id=f.follower_id and b.member_id=f.followed_id and ((a.actor_id=new.blocker_actor_id and b.actor_id=new.blocked_actor_id)
+    or (a.actor_id=new.blocked_actor_id and b.actor_id=new.blocker_actor_id));
+ else
+  delete from public.member_follows f where f.follower_id=new.member_id or f.followed_id=new.member_id;
+ end if;
+ return null;
+end $$;
+create trigger member_blocks_end_follows_trg after insert on public.member_blocks for each row execute function member_internal.end_follows();
+create trigger member_profiles_end_follows_trg after update of closed_at on public.member_profiles
+ for each row when (old.closed_at is null and new.closed_at is not null) execute function member_internal.end_follows();
+
+-- A page is saved under the number of the version it was opened on, and names no profile. So a new profile goes on counting
+-- where the closed ones of that person stopped, or a page left open on an older one could save over it. A higher number that
+-- the row brings along stays, and a closed row is stored as it is, so a restore changes no version.
+create function member_internal.next_version() returns trigger
+language plpgsql security definer set search_path='' as $$
+begin
+ new.version:=greatest(new.version,(select max(p.version)+1 from public.member_profiles p where p.actor_id=new.actor_id and p.closed_at is not null));
+ return new;
+end $$;
+create trigger member_profiles_next_version_trg before insert on public.member_profiles
+ for each row when (new.closed_at is null) execute function member_internal.next_version();
+
+create or replace function member_internal.relation(p_viewer uuid,p_member_id uuid) returns jsonb
+language sql stable security definer set search_path='' as $$
+ select jsonb_build_object('iFollow',coalesce(max(f.state) filter(where f.followed_id=p_member_id),'no'),
+  'followsMe',coalesce(max(f.state) filter(where f.follower_id=p_member_id),'no'))
+ from public.member_profiles me join public.member_follows f on (f.follower_id=me.member_id and f.followed_id=p_member_id) or (f.follower_id=p_member_id and f.followed_id=me.member_id)
+ where me.actor_id=p_viewer and me.closed_at is null $$;
+
+-- 0201's with follows.
+create or replace function member_internal.profile_access(p_viewer uuid,p_member_id uuid) returns text
+language sql stable security definer set search_path='' as $$
+ select case when p.audience='everyone' or (p.audience='members' and v.reads) then 'full'
+   when p.audience='followers' and v.reads then case when member_internal.relation(p_viewer,p_member_id)->>'iFollow'='yes' then 'full' else 'name_only' end end
+ from public.member_profiles p cross join lateral member_internal.standing(p.member_id) s
+  cross join lateral (select t.joined and t.age_confirmed reads from member_internal.actor_standing(p_viewer) t) v
+ where p.member_id=p_member_id and s.joined and not s.consent_withdrawn and not member_internal.blocked_between(p_viewer,p.actor_id) $$;
+
+-- Follow, unfollow, answer a request, and remove a follower. Following and a "yes" are writes, so they ask assert_can_act.
+-- The rest take something back and go by the row alone: they answer the same for any id, real or not.
+create function member_internal.change_follow(p_key uuid,p_kind text,p_member_id uuid,p_accept boolean) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype;req jsonb:=jsonb_build_array(p_member_id,p_accept);prior jsonb;access text;open_to text;
+begin
+ if p_key is null or p_member_id is null or coalesce(p_kind not in ('follow','unfollow','answer_follow','remove_follower'),true)
+  or (p_kind='answer_follow' and p_accept is null) then
+  raise exception using errcode='22023',message='PEOPLE_REQUEST_INVALID';end if;
+ mine:=member_internal.writer_profile();
+ prior:=member_internal.replay('PEOPLE',mine.actor_id,p_kind,p_key,req);
+ if prior is not null then return prior;end if;
+ perform member_internal.lock_pair(mine.actor_id,p_member_id);
+ if p_kind='follow' or p_accept then perform member_internal.assert_can_act(mine.actor_id,p_kind,null);end if;
+ if p_kind='follow' then
+  if p_member_id=mine.member_id then raise exception using errcode='22023',message='PEOPLE_SELF';end if;
+  access:=member_internal.profile_access(mine.actor_id,p_member_id);
+  if access is null then raise exception using errcode='42501',message='PEOPLE_NOT_FOUND';end if;
+  select p.audience into open_to from public.member_profiles p where p.member_id=p_member_id;
+  insert into public.member_follows as f(follower_id,followed_id,state)
+   values(mine.member_id,p_member_id,case when open_to in ('everyone','members') then 'yes' else 'requested' end)
+   on conflict (follower_id,followed_id) do update set state='yes',since=excluded.since where f.state='requested' and excluded.state='yes';
+ elsif p_kind='unfollow' then
+  delete from public.member_follows f where f.follower_id=mine.member_id and f.followed_id=p_member_id;
+ elsif p_kind='remove_follower' then
+  delete from public.member_follows f where f.follower_id=p_member_id and f.followed_id=mine.member_id;
+ else
+  if p_accept then update public.member_follows f set state='yes',since=clock_timestamp() where f.follower_id=p_member_id and f.followed_id=mine.member_id and f.state='requested';
+  else delete from public.member_follows f where f.follower_id=p_member_id and f.followed_id=mine.member_id and f.state='requested';end if;
+  if not found then raise exception using errcode='PT409',message='PEOPLE_REQUEST_GONE';end if;
+ end if;
+ return member_internal.remember(mine.actor_id,p_kind,p_key,req,jsonb_build_object('version',1,'kind',p_kind,'memberId',p_member_id,
+  'relation',member_internal.relation(mine.actor_id,p_member_id)));
+end $$;
+
+create function public.follow_member(p_operation_key uuid,p_member_id uuid) returns jsonb language sql volatile security definer set search_path='' as $$
+ select member_internal.change_follow(p_operation_key,'follow',p_member_id,null) $$;
+create function public.unfollow_member(p_operation_key uuid,p_member_id uuid) returns jsonb language sql volatile security definer set search_path='' as $$
+ select member_internal.change_follow(p_operation_key,'unfollow',p_member_id,null) $$;
+create function public.answer_follow(p_operation_key uuid,p_member_id uuid,p_accept boolean) returns jsonb language sql volatile security definer set search_path='' as $$
+ select member_internal.change_follow(p_operation_key,'answer_follow',p_member_id,p_accept) $$;
+create function public.remove_follower(p_operation_key uuid,p_member_id uuid) returns jsonb language sql volatile security definer set search_path='' as $$
+ select member_internal.change_follow(p_operation_key,'remove_follower',p_member_id,null) $$;
+
+-- The reader's own lists, 50 at a time, newest first. Nobody sees another person's. Whoever is gone is left out, also while
+-- the account is only turned off: nextCursor would give out the id that a former person doesn't have any more.
+create function public.read_my_follows(p_view text,p_after text) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype:=member_internal.reader_profile();mark record;page jsonb;
+begin
+ if coalesce(p_view not in ('followers','following','requests'),true) then raise exception using errcode='22023',message='PEOPLE_REQUEST_INVALID';end if;
+ select * into mark from member_internal.page_after('PEOPLE',p_after);
+ -- Each part stops at 51 rows by itself, so a page of a long list reads its own rows only.
+ with listed as (
+  select r.*,row_number() over(order by r.since desc,r.other) n from (
+   (select f.follower_id as other,f.since from public.member_follows f
+     where p_view in ('followers','requests') and f.followed_id=mine.member_id and f.state=case p_view when 'requests' then 'requested' else 'yes' end
+      and f.since<=mark.at and (f.since<mark.at or f.follower_id>mark.id) and (member_internal.standing(f.follower_id)).joined
+     order by f.since desc,f.follower_id limit 51)
+   union all
+   (select f.followed_id,f.since from public.member_follows f
+     where p_view='following' and f.follower_id=mine.member_id and f.state='yes'
+      and f.since<=mark.at and (f.since<mark.at or f.followed_id>mark.id) and (member_internal.standing(f.followed_id)).joined
+     order by f.since desc,f.followed_id limit 51)) r
+ )
+ select jsonb_build_object('people',coalesce(jsonb_agg(jsonb_build_object('person',member_internal.person(l.other),'since',member_internal.moment(l.since)) order by l.n)
+   filter(where l.n<=50),'[]'),
+  'nextCursor',case when count(*)>50 then (select member_internal.page_mark(x.since,x.other) from listed x where x.n=50) end) into page from listed l;
+ return jsonb_build_object('version',1,'view',p_view,'accountId',auth.uid())||page;
+end $$;
+
+alter table public.member_follows enable row level security;
+revoke all on public.member_follows from public,anon,authenticated,service_role;
+revoke all on all functions in schema member_internal from public,anon,authenticated,service_role;
+revoke all on function public.follow_member(uuid,uuid),public.unfollow_member(uuid,uuid),public.answer_follow(uuid,uuid,boolean),
+ public.remove_follower(uuid,uuid),public.read_my_follows(text,text) from public,anon,authenticated,service_role;
+grant execute on function public.follow_member(uuid,uuid),public.unfollow_member(uuid,uuid),public.answer_follow(uuid,uuid,boolean),
+ public.remove_follower(uuid,uuid),public.read_my_follows(text,text) to authenticated;
+notify pgrst,'reload schema';
+
+-- === 0203_member_reports.sql ===
+-- 0203: reports. Anybody who joined can report what they were shown, before anybody can post. The contract is
+-- src/domains/pilot/safety/port.ts. What moderators do with a report comes with 0204.
+-- Additive. Requires 0202.
+--
+-- An item is a kind and an id. A report keeps a copy of it, taken by the server, so that a later change or a deletion
+-- hides nothing from a moderator. A report never hides anything, however many there are, and is never changed.
+--
+-- Refusals: those of 0199 to 0202, none of its own. Here SAFETY_NOT_FOUND is the one answer for what is missing, deleted or
+-- hidden, and for what its kind keeps from this person (could_open). A profile that nobody may open can still be reported.
+do $$begin
+ if to_regprocedure('member_internal.change_follow(uuid,text,uuid,boolean)') is null then
+  raise exception using errcode='55000',message='MEMBER_REPORTS_REQUIRES_0202';end if;
+end $$;
+
+insert into public.write_allowances(action,hourly) values('report',20);
+
+-- What a person writes: 1 to p_most characters, not only white space, line breaks but no other control character.
+create function member_internal.words_ok(p text,p_most integer) returns boolean language sql immutable set search_path='' as $$
+ select coalesce(char_length(p)<=p_most and p ~ '[^[:space:]]' and (select not bool_or((ascii(c)<32 and ascii(c)<>10) or ascii(c) between 127 and 159) from unnest(string_to_array(p,null)) c),false) $$;
+
+-- One report with a copy of the item as it was: its words, its photos as item_photos_for_report answers them, and who
+-- wrote it or last changed it. digest tells versions apart. number is the item's own count, from 1.
+create table public.content_reports (
+ report_id uuid primary key default gen_random_uuid(),
+ kind text not null check(kind ~ '^[a-z][a-z_]{2,40}$'),
+ item_id uuid not null,
+ number integer not null check(number>0),
+ reporter_actor_id uuid not null references public.actors(id) on delete restrict,
+ author_actor_id uuid references public.actors(id) on delete restrict,
+ author_member_id uuid references public.member_profiles(member_id) on delete restrict,
+ shared boolean not null,
+ reason text not null check(reason in ('spam','harassment','hate','threat','sexual','minor','private_details','impersonation','false_wine','other')),
+ note text check(note is null or member_internal.words_ok(note,1000)),
+ item_text text not null,
+ photos jsonb not null check(jsonb_typeof(photos)='array'),
+ photo_ids uuid[] not null,
+ digest text not null check(digest ~ '^[0-9a-f]{64}$'),
+ created_at timestamptz not null default clock_timestamp(),
+ unique(kind,item_id,number),
+ check((author_actor_id is null)=(author_member_id is null)),
+ check(reason<>'other' or note is not null)
+);
+create index content_reports_reporter_idx on public.content_reports(reporter_actor_id,created_at desc,report_id);
+create index content_reports_author_idx on public.content_reports(author_actor_id);
+create index content_reports_member_idx on public.content_reports(author_member_id);
+create index content_reports_photos_idx on public.content_reports using gin(photo_ids);
+
+create trigger content_reports_immutable before update or delete on public.content_reports for each row execute function member_internal.append_only();
+
+-- One item, or no row when it never existed or its kind has no tables yet. A migration that adds a kind replaces this to
+-- add it. shared: nobody in particular answers for it, such as a wine page; the author is then whoever changed it last.
+-- photos is what item_photos_for_report answers.
+create function member_internal.item_facts(p_kind text,p_item uuid,out author_member_id uuid,out author_actor_id uuid,out shared boolean,
+ out deleted boolean,out made_at timestamptz,out words text,out photos jsonb) returns setof record
+language sql stable security definer set search_path='' as $$
+ select p.member_id,p.actor_id,false,not s.joined,p.joined_at,p.display_name||' (@'||p.handle||')','[]'::jsonb
+ from public.member_profiles p cross join lateral member_internal.standing(p.member_id) s where p_kind='member_profile' and p.member_id=p_item $$;
+
+-- Whether this person could open the item if no block, missing follow or withdrawn consent stood in between: the writer can
+-- cause each of those. A kind with a rule of its own, such as a message or a private club, adds that rule, so an outsider
+-- can't report what they were never shown. A handle and a name also reach people who can't open the profile.
+create function member_internal.could_open(p_actor uuid,p_kind text,p_item uuid) returns boolean
+language sql stable security definer set search_path='' as $$ select p_kind='member_profile' $$;
+
+-- Whether a moderator hid the item, and how many of its reports a decision has closed: those numbered 1 to this. Nobody
+-- can decide anything yet; 0204 replaces both.
+create function member_internal.is_hidden(p_kind text,p_item uuid) returns boolean
+language sql stable security definer set search_path='' as $$ select false $$;
+create function member_internal.reports_closed(p_kind text,p_item uuid) returns integer
+language sql stable security definer set search_path='' as $$ select 0 $$;
+
+-- Every command on one item takes this after the account lock.
+create function member_internal.lock_item(p_kind text,p_item uuid) returns void
+language sql volatile security definer set search_path='' as $$
+ select pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('safety_item:'||p_kind||':'||p_item,202)) $$;
+
+-- It needs a current age answer, but no consent and no switch that is on, and a suspended person may report too. One open report per person and version of an
+-- item, and three per person and item: one more answers 'unchanged' with the newest that waits, and uses no allowance.
+create function public.report_content(p_operation_key uuid,p_kind text,p_item uuid,p_reason text,p_note text) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype;req jsonb;prior jsonb;f record;made public.content_reports%rowtype;same boolean;waiting integer;version_digest text;outcome text:='unchanged';
+begin
+ if p_operation_key is null or p_item is null or coalesce(p_kind !~ '^[a-z][a-z_]{2,40}$',true) or (p_note is not null and not member_internal.words_ok(p_note,1000))
+ or coalesce(p_reason not in ('spam','harassment','hate','threat','sexual','minor','private_details','impersonation','false_wine','other'),true)
+ or (p_reason='other' and p_note is null) then raise exception using errcode='22023',message='SAFETY_REQUEST_INVALID';end if;
+ mine:=member_internal.writer_profile();
+ req:=jsonb_build_array(p_kind,p_item,p_reason,p_note);
+ prior:=member_internal.replay('SAFETY',mine.actor_id,'report',p_operation_key,req);
+ if prior is not null then return prior;end if;
+ if not (member_internal.standing(mine.member_id)).age_confirmed then raise exception using errcode='42501',message='PEOPLE_AGE_NEEDED';end if;
+ if not exists(select 1 from public.surface_switches w where w.kind=p_kind) then raise exception using errcode='42501',message='SAFETY_NOT_OPEN';end if;
+ perform member_internal.lock_item(p_kind,p_item);
+ select * into f from member_internal.item_facts(p_kind,p_item);
+ if not found then raise exception using errcode='42501',message='SAFETY_NOT_FOUND';end if;
+ if not f.shared and f.author_actor_id=mine.actor_id then raise exception using errcode='22023',message='SAFETY_SELF';end if;
+ if f.deleted or member_internal.is_hidden(p_kind,p_item) or not member_internal.could_open(mine.actor_id,p_kind,p_item) then raise exception using errcode='42501',message='SAFETY_NOT_FOUND';end if;
+ version_digest:=member_internal.request_digest(jsonb_build_array(f.words,f.photos));
+ select count(*),coalesce(bool_or(r.digest=version_digest),false) into waiting,same from public.content_reports r
+  where r.kind=p_kind and r.item_id=p_item and r.reporter_actor_id=mine.actor_id and r.number>member_internal.reports_closed(p_kind,p_item);
+ if same or waiting>=3 then
+  select * into made from public.content_reports r where r.kind=p_kind and r.item_id=p_item and r.reporter_actor_id=mine.actor_id order by r.number desc limit 1;
+ else
+  perform member_internal.use_allowance(mine.actor_id,'report');
+  insert into public.content_reports(kind,item_id,number,reporter_actor_id,author_actor_id,author_member_id,shared,reason,note,item_text,photos,photo_ids,digest)
+   values(p_kind,p_item,1+(select count(*) from public.content_reports r where r.kind=p_kind and r.item_id=p_item),mine.actor_id,f.author_actor_id,f.author_member_id,f.shared,
+    p_reason,p_note,f.words,f.photos,array(select (x->>'mediaId')::uuid from jsonb_array_elements(f.photos) x),version_digest) returning * into made;
+  outcome:='done';
+ end if;
+ return member_internal.remember(mine.actor_id,'report',p_operation_key,req,jsonb_build_object('version',1,'operationKey',p_operation_key,'kind','report',
+  'item',jsonb_build_object('kind',p_kind,'id',p_item),'reportId',made.report_id,'outcome',outcome));
+end $$;
+
+alter table public.content_reports enable row level security;
+revoke all on public.content_reports from public,anon,authenticated,service_role;
+revoke all on all functions in schema member_internal from public,anon,authenticated,service_role;
+revoke all on function public.report_content(uuid,text,uuid,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.report_content(uuid,text,uuid,text,text) to authenticated;
+notify pgrst,'reload schema';
+
+-- === 0204_member_moderation.sql ===
+-- 0204: moderators, their decisions, and suspensions. The contract is src/domains/pilot/safety/port.ts. The desk, a case,
+-- and a person's own reports and notices are read through functions of a later migration.
+-- Additive. Requires 0203, and replaces six helpers: is_hidden and reports_closed (0203), assert_can_act (suspension), and
+-- person, profile_access and can_see (hidden by a moderator). content_reports gets one more check. A migration that adds a
+-- page or a club adds its team to is_party.
+--
+-- A decision is never changed. An item is hidden while its latest hide or restore is a hide. A person is suspended while a
+-- suspend made after their latest lift, in any case, still runs. A report is open until a dismiss, hide, warn or suspend
+-- that saw it. Nothing here hides anything by itself, however many reports there are.
+--
+-- Locks, in this order: the account, the item, then for a suspend or a lift both people, the smaller actor id first. So
+-- when two moderators suspend each other at once, the second finds that it may not decide any more.
+--
+-- Refusals (SQLSTATE, message), besides those of 0199 to 0203:
+--   42501 SAFETY_SUSPENDED
+--   42501 SAFETY_NOT_MODERATOR
+--   PT409 SAFETY_CASE_CHANGED          another decision came after the moderator looked, or they name more reports than
+--                                      there are; for a suspend or a lift also another suspension or lift of this person
+--   PT409 SAFETY_ACTION_UNAVAILABLE    for example hiding what is hidden
+do $$begin
+ if to_regprocedure('member_internal.item_facts(text,uuid)') is null then
+  raise exception using errcode='55000',message='MEMBER_MODERATION_REQUIRES_0203';end if;
+end $$;
+
+-- A report about what is not shared names who wrote it. Without that name nobody could tell a report about oneself, and a
+-- moderator could judge their own item.
+alter table public.content_reports add constraint content_reports_author_known check(shared or author_actor_id is not null);
+
+-- Written by hand as postgres, never through the app.
+create table public.moderator_grants (
+ actor_id uuid primary key references public.actors(id) on delete restrict,
+ granted_at timestamptz not null default clock_timestamp(),
+ revoked_at timestamptz check(revoked_at>=granted_at)
+);
+
+-- reports_seen: a closing action closes the reports numbered 1 to this. id gives the order of the suspensions and lifts of
+-- one person in different cases: those two are made under the lock on that person. author_actor_id is empty for what is
+-- shared: nobody is told or suspended for it.
+create table public.moderation_actions (
+ id bigint generated always as identity primary key,
+ decision_id uuid not null unique default gen_random_uuid(),
+ kind text not null check(kind ~ '^[a-z][a-z_]{2,40}$'),
+ item_id uuid not null,
+ number integer not null check(number>0),
+ action text not null check(action in ('dismiss','hide','restore','warn','suspend','lift')),
+ rule text check(rule in ('spam','harassment','hate','threat','sexual','minor','private_details','impersonation','false_wine','other')),
+ until timestamptz,
+ note text not null check(member_internal.words_ok(note,1000)),
+ reports_seen integer not null check(reports_seen>0),
+ moderator_actor_id uuid not null references public.actors(id) on delete restrict,
+ moderator_member_id uuid not null references public.member_profiles(member_id) on delete restrict,
+ author_actor_id uuid references public.actors(id) on delete restrict,
+ item_made_at timestamptz,
+ created_at timestamptz not null default clock_timestamp(),
+ unique(kind,item_id,number),
+ check((rule is not null)=(action in ('hide','warn','suspend'))),
+ check(until is null or (action='suspend' and until>created_at)),
+ check(author_actor_id is not null or action not in ('warn','suspend','lift')),
+ check(author_actor_id<>moderator_actor_id)
+);
+create index moderation_actions_author_idx on public.moderation_actions(author_actor_id,id desc);
+create index moderation_actions_moderator_idx on public.moderation_actions(moderator_actor_id);
+create index moderation_actions_member_idx on public.moderation_actions(moderator_member_id);
+create trigger moderation_actions_immutable before update or delete on public.moderation_actions for each row execute function member_internal.append_only();
+
+create or replace function member_internal.is_hidden(p_kind text,p_item uuid) returns boolean
+language sql stable security definer set search_path='' as $$
+ select coalesce((select m.action='hide' from public.moderation_actions m where m.kind=p_kind and m.item_id=p_item and m.action in ('hide','restore') order by m.number desc limit 1),false) $$;
+
+-- The suspensions of a person that still run.
+create function member_internal.suspensions(p_actor uuid) returns setof public.moderation_actions
+language sql stable security definer set search_path='' as $$
+ select m.* from public.moderation_actions m where m.author_actor_id=p_actor and m.action='suspend' and (m.until is null or m.until>clock_timestamp())
+  and m.id>coalesce((select max(l.id) from public.moderation_actions l where l.author_actor_id=p_actor and l.action='lift'),0) $$;
+create function member_internal.is_suspended(p_actor uuid) returns boolean
+language sql stable security definer set search_path='' as $$ select exists(select 1 from member_internal.suspensions(p_actor)) $$;
+
+-- The number of reports on an item that a closing action has seen. Every report with a higher number is open.
+create or replace function member_internal.reports_closed(p_kind text,p_item uuid) returns integer
+language sql stable security definer set search_path='' as $$
+ select coalesce(max(m.reports_seen),0) from public.moderation_actions m where m.kind=p_kind and m.item_id=p_item and m.action in ('dismiss','hide','warn','suspend') $$;
+
+-- Whether this person wrote the item, or a version of it that was reported, also under an earlier member id. Migrations
+-- that add pages and clubs add their teams. A kind that is not named here is refused, so a migration that forgets this can't
+-- let a team judge itself.
+create function member_internal.is_party(p_actor uuid,p_kind text,p_item uuid) returns boolean
+language plpgsql stable security definer set search_path='' as $$
+begin
+ if p_kind is distinct from 'member_profile' then raise exception using errcode='42501',message='SAFETY_NOT_OPEN';end if;
+ return exists(select 1 from member_internal.item_facts(p_kind,p_item) f where f.author_actor_id=p_actor)
+  or exists(select 1 from public.content_reports r where r.kind=p_kind and r.item_id=p_item and r.author_actor_id=p_actor);
+end $$;
+
+-- Why this person may not open the desk, or null. Consent is not asked: a decision shares nothing.
+create function member_internal.moderator_refusal(p_actor uuid) returns text
+language sql stable security definer set search_path='' as $$
+ select case when not s.joined then 'PEOPLE_NOT_JOINED' when not s.age_confirmed then 'PEOPLE_AGE_NEEDED'
+  when not exists(select 1 from public.moderator_grants g where g.actor_id=p_actor and g.revoked_at is null) then 'SAFETY_NOT_MODERATOR'
+  when member_internal.is_suspended(p_actor) then 'SAFETY_SUSPENDED' end from member_internal.actor_standing(p_actor) s $$;
+
+-- Why this person may not open or decide this case, or null. When a block stands between the moderator and the writer, a
+-- report by somebody else is needed: a moderator can't report their way past a block. What is shared has no writer to
+-- block. A party is told what somebody who made the case up is told.
+create function member_internal.review_refusal(p_actor uuid,p_kind text,p_item uuid) returns text
+language sql stable security definer set search_path='' as $$
+ select coalesce(member_internal.moderator_refusal(p_actor),case when not exists(select 1 from public.content_reports r where r.kind=p_kind and r.item_id=p_item
+    and (r.shared or r.reporter_actor_id<>p_actor or not coalesce(member_internal.blocked_between(p_actor,r.author_actor_id),false)))
+   or member_internal.is_party(p_actor,p_kind,p_item) then 'SAFETY_NOT_FOUND' end) $$;
+create function member_internal.can_review(p_actor uuid,p_kind text,p_item uuid) returns boolean
+language sql stable security definer set search_path='' as $$ select member_internal.review_refusal(p_actor,p_kind,p_item) is null $$;
+
+-- A photo named in an open report stays: its bytes may not go, and whoever may review that case may look at it.
+create function member_internal.is_evidence(p_photo uuid) returns boolean
+language sql stable security definer set search_path='' as $$
+ select exists(select 1 from public.content_reports r where r.photo_ids @> array[p_photo] and r.number>member_internal.reports_closed(r.kind,r.item_id)) $$;
+create function member_internal.can_review_photo(p_actor uuid,p_photo uuid) returns boolean
+language sql stable security definer set search_path='' as $$
+ select exists(select 1 from public.content_reports r where r.photo_ids @> array[p_photo] and r.number>member_internal.reports_closed(r.kind,r.item_id)
+  and member_internal.can_review(p_actor,r.kind,r.item_id)) $$;
+
+-- 0200's, and a name a moderator hid is hidden.
+create or replace function member_internal.person(p_member_id uuid) returns jsonb
+language sql stable security definer set search_path='' as $$
+ select case when not s.joined then jsonb_build_object('state','former')
+  when s.consent_withdrawn or member_internal.is_hidden('member_profile',p_member_id) then jsonb_build_object('state','hidden','memberId',p_member_id)
+  else (select jsonb_build_object('state','member','memberId',p.member_id,'handle',p.handle,'displayName',p.display_name)
+   from public.member_profiles p where p.member_id=p_member_id) end
+ from member_internal.standing(p_member_id) s $$;
+
+-- 0201's with the suspension.
+create or replace function member_internal.assert_can_act(p_actor uuid,p_action text,p_kind text) returns void
+language plpgsql volatile security definer set search_path='' as $$
+declare s record;
+begin
+ select * into s from member_internal.actor_standing(p_actor);
+ if not s.joined then raise exception using errcode='42501',message='PEOPLE_NOT_JOINED';end if;
+ if not s.age_confirmed then raise exception using errcode='42501',message='PEOPLE_AGE_NEEDED';end if;
+ if not s.consent_given then raise exception using errcode='42501',message='PEOPLE_CONSENT_NEEDED';end if;
+ if member_internal.is_suspended(p_actor) then raise exception using errcode='42501',message='SAFETY_SUSPENDED';end if;
+ if p_kind is not null and not exists(select 1 from public.surface_switches w where w.kind=p_kind and w.is_on) then
+  raise exception using errcode='42501',message='SAFETY_NOT_OPEN';end if;
+ perform member_internal.use_allowance(p_actor,p_action);
+end $$;
+
+-- 0202's, and nobody gets a profile whose name a moderator hid.
+create or replace function member_internal.profile_access(p_viewer uuid,p_member_id uuid) returns text
+language sql stable security definer set search_path='' as $$
+ select case when p.audience='everyone' or (p.audience='members' and v.reads) then 'full'
+   when p.audience='followers' and v.reads then case when member_internal.relation(p_viewer,p_member_id)->>'iFollow'='yes' then 'full' else 'name_only' end end
+ from public.member_profiles p cross join lateral member_internal.standing(p.member_id) s
+  cross join lateral (select t.joined and t.age_confirmed reads from member_internal.actor_standing(p_viewer) t) v
+ where p.member_id=p_member_id and s.joined and not s.consent_withdrawn and not member_internal.blocked_between(p_viewer,p.actor_id)
+  and not member_internal.is_hidden('member_profile',p_member_id) $$;
+
+-- 0201's, and what a moderator hid is hidden from everybody, its writer too.
+create or replace function member_internal.can_see(p_viewer uuid,p_kind text,p_item uuid) returns boolean
+language plpgsql stable security definer set search_path='' as $$
+begin
+ if p_kind='member_profile' then
+  return not member_internal.is_hidden(p_kind,p_item) and (
+   coalesce((select p.actor_id=p_viewer and (member_internal.standing(p.member_id)).joined from public.member_profiles p where p.member_id=p_item),false)
+   or coalesce(member_internal.profile_access(p_viewer,p_item)='full',false));
+ end if;
+ raise exception using errcode='42501',message='SAFETY_NOT_OPEN';
+end $$;
+
+-- With the same account, leaving and joining again does not end a suspension. An account made for membership alone is
+-- deleted when its owner leaves; whoever then signs up anew is a new person here.
+create function member_internal.refuse_suspended() returns trigger
+language plpgsql security definer set search_path='' as $$
+begin
+ if member_internal.is_suspended(new.actor_id) then raise exception using errcode='42501',message='SAFETY_SUSPENDED';end if;
+ return new;
+end $$;
+create trigger member_profiles_suspended_trg before insert on public.member_profiles for each row execute function member_internal.refuse_suspended();
+-- A save asks again once it holds its row: the suspension may have come while it waited for it. As in 0200, the same name
+-- with a narrower audience is always allowed.
+create trigger member_profiles_suspended_save_trg before update of display_name,audience on public.member_profiles for each row
+ when (new.display_name<>old.display_name
+  or array_position(array['everyone','members','followers','only_me'],new.audience)<array_position(array['everyone','members','followers','only_me'],old.audience))
+ execute function member_internal.refuse_suspended();
+
+-- A case as it stands now, for a decision and for the desk. The writer is the one the item names today, or, once it is gone,
+-- the one its latest report names. person: they wrote it alone and their account is there, so they can be warned.
+create function member_internal.case_facts(p_kind text,p_item uuid,out state text,out author_actor_id uuid,out author_member_id uuid,out made_at timestamptz,
+ out reports integer,out open_reports integer,out decisions integer,out suspensions integer,out actions text[])
+language plpgsql stable security definer set search_path='' as $$
+declare f record;last public.content_reports%rowtype;person boolean;
+begin
+ select * into f from member_internal.item_facts(p_kind,p_item);
+ select * into last from public.content_reports r where r.kind=p_kind and r.item_id=p_item order by r.number desc limit 1;
+ state:=case when coalesce(f.deleted,true) then 'deleted' when member_internal.is_hidden(p_kind,p_item) then 'hidden' else 'visible' end;
+ if not coalesce(f.shared,last.shared,false) then
+  author_actor_id:=coalesce(f.author_actor_id,last.author_actor_id);author_member_id:=coalesce(f.author_member_id,last.author_member_id);end if;
+ made_at:=f.made_at;
+ person:=exists(select 1 from public.actors a join auth.users u on u.id=a.auth_user_id and u.deleted_at is null where a.id=case_facts.author_actor_id);
+ reports:=coalesce(last.number,0);open_reports:=reports-least(reports,member_internal.reports_closed(p_kind,p_item));
+ decisions:=(select count(*) from public.moderation_actions m where m.kind=p_kind and m.item_id=p_item);
+ suspensions:=(select count(*) from public.moderation_actions m where m.author_actor_id=case_facts.author_actor_id and m.action in ('suspend','lift'));
+ actions:=array_remove(array[case when open_reports>0 then 'dismiss' end,case state when 'visible' then 'hide' when 'hidden' then 'restore' end,
+  case when person then 'warn' end,case when person then 'suspend' end,case when person and member_internal.is_suspended(author_actor_id) then 'lift' end],null);
+end $$;
+
+-- One decision. The moderator says what they had seen. A newer decision stops it; a newer report doesn't, and stays open.
+create function public.decide_case(p_operation_key uuid,p_kind text,p_item uuid,p_action text,p_rule text,p_days integer,p_note text,
+ p_seen_reports integer,p_seen_decisions integer,p_seen_suspensions integer) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype;req jsonb;prior jsonb;refusal text;person uuid;c record;decision uuid;at timestamptz;
+begin
+ if p_operation_key is null or p_item is null or coalesce(p_kind !~ '^[a-z][a-z_]{2,40}$',true) or not member_internal.words_ok(p_note,1000)
+ or coalesce(p_action not in ('dismiss','hide','restore','warn','suspend','lift'),true) or (p_rule is not null)<>(p_action in ('hide','warn','suspend'))
+ or coalesce(p_rule not in ('spam','harassment','hate','threat','sexual','minor','private_details','impersonation','false_wine','other'),false)
+ or (p_days is not null and (p_action<>'suspend' or p_days not in (1,7,30)))
+ or coalesce(p_seen_reports<1,true) or coalesce(p_seen_decisions<0,true) or coalesce(p_seen_suspensions<0,true) then
+  raise exception using errcode='22023',message='SAFETY_REQUEST_INVALID';end if;
+ mine:=member_internal.writer_profile();
+ req:=jsonb_build_array(p_kind,p_item,p_action,p_rule,p_days,p_note,p_seen_reports,p_seen_decisions,p_seen_suspensions);
+ prior:=member_internal.replay('SAFETY',mine.actor_id,'decide',p_operation_key,req);
+ if prior is not null then return prior;end if;
+ perform member_internal.lock_item(p_kind,p_item);
+ if p_action in ('suspend','lift') then
+  for person in select x from unnest(array[mine.actor_id,(member_internal.case_facts(p_kind,p_item)).author_actor_id]) x where x is not null order by x loop
+   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('safety_person:'||person,202));end loop;
+ end if;
+ refusal:=member_internal.review_refusal(mine.actor_id,p_kind,p_item);
+ if refusal is not null then raise exception using errcode='42501',message=refusal;end if;
+ select * into c from member_internal.case_facts(p_kind,p_item);
+ if p_seen_reports>c.reports or p_seen_decisions<>c.decisions or (p_action in ('suspend','lift') and p_seen_suspensions<>c.suspensions) then
+  raise exception using errcode='PT409',message='SAFETY_CASE_CHANGED';end if;
+ if not p_action=any(c.actions) then raise exception using errcode='PT409',message='SAFETY_ACTION_UNAVAILABLE';end if;
+ at:=clock_timestamp();
+ insert into public.moderation_actions(kind,item_id,number,action,rule,until,note,reports_seen,moderator_actor_id,moderator_member_id,author_actor_id,item_made_at,created_at)
+  values(p_kind,p_item,c.decisions+1,p_action,p_rule,at+make_interval(days=>p_days),p_note,p_seen_reports,mine.actor_id,mine.member_id,
+   c.author_actor_id,c.made_at,at) returning decision_id into decision;
+ return member_internal.remember(mine.actor_id,'decide',p_operation_key,req,jsonb_build_object('version',1,'operationKey',p_operation_key,'kind','decide',
+  'item',jsonb_build_object('kind',p_kind,'id',p_item),'action',p_action,'decisionId',decision));
+end $$;
+
+alter table public.moderator_grants enable row level security;
+alter table public.moderation_actions enable row level security;
+revoke all on public.moderator_grants,public.moderation_actions from public,anon,authenticated,service_role;
+revoke all on sequence public.moderation_actions_id_seq from public,anon,authenticated,service_role;
+revoke all on all functions in schema member_internal from public,anon,authenticated,service_role;
+revoke all on function public.decide_case(uuid,text,uuid,text,text,integer,text,integer,integer,integer)
+ from public,anon,authenticated,service_role;
+grant execute on function public.decide_case(uuid,text,uuid,text,text,integer,text,integer,integer,integer) to authenticated;
+notify pgrst,'reload schema';
+
+-- === 0205_member_media.sql ===
+-- 0205: photos. A person uploads a photo, an item uses it, and it goes when nothing uses it or its owner deletes it. The
+-- contract is src/domains/pilot/media/port.ts. Who may look at a photo, and removing the files, come with 0206.
+-- Additive. Requires 0204, and replaces one helper of 0200: end_membership (an account that goes takes its photos along).
+--
+-- A photo belongs to an actor, not to a profile. It is started, then stored once its bytes are in the bucket, then deleted.
+-- One that loses its last use is deleted at once, so a photo is in use, new, or deleted. SQL can't remove a file, so the
+-- row of a deleted photo stays until 0206 has seen that the file is gone.
+--
+-- Locks, in this order: the account, the item, then the photos in order of id. Every function here that changes a photo or
+-- its uses holds the photo before it decides: it reads the state with the lock or after it, and the uses in a later
+-- statement. So no photo is used and deleted at once.
+--
+-- Refusals (SQLSTATE, message), besides those of assert_can_act:
+--   42501 SETUP_AUTH_REQUIRED, SETUP_ACTOR_DISABLED
+--   22023 MEDIA_REQUEST_INVALID     23505 MEDIA_KEY_CONFLICT
+--   42501 MEDIA_NOT_FOUND           one answer for missing, deleted, unfinished and somebody else's
+--   PT409 MEDIA_ITEM_FULL           more than 10 photos on one item
+do $$begin
+ if to_regprocedure('member_internal.can_review_photo(uuid,uuid)') is null or to_regclass('storage.buckets') is null then
+  raise exception using errcode='55000',message='MEMBER_MEDIA_REQUIRES_0204';end if;
+end $$;
+
+-- Private, and with no storage policy: only the server's own client moves bytes, so nobody can store a file that skipped
+-- the rewrite which drops location and camera data. The object of a photo is <media id>.webp.
+insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types) values('member-media','member-media',false,10000000,array['image/webp']);
+insert into public.write_allowances(action,hourly) values('upload',60);
+
+-- What a photo shows, for someone who can't see it.
+create function member_internal.photo_text_ok(p text) returns boolean language sql immutable set search_path='' as $$
+ select coalesce(char_length(p) between 1 and 300 and p=btrim(p)
+  and (select not bool_or(ascii(c)<32 or ascii(c) between 127 and 159) from unnest(string_to_array(p,null)) c),false) $$;
+
+-- source_*: the file the person chose. sha256 and what follows it: the file the server wrote. used_at: when an item first
+-- used it; a photo without it is deleted a day after started_at. claimed_at: when its file was last handed out for removal.
+create table public.member_media (
+ media_id uuid primary key default gen_random_uuid(),
+ owner_actor_id uuid not null references public.actors(id) on delete restrict,
+ operation_key uuid not null,
+ source_sha256 text not null check(source_sha256 ~ '^[0-9a-f]{64}$'),
+ source_bytes integer not null check(source_bytes between 1 and 10000000),
+ rights text not null check(rights in ('took_it','has_permission')),
+ rights_version text not null check(rights_version ~ '^[a-z0-9-]{1,40}$'),
+ started_at timestamptz not null default clock_timestamp(),
+ stored_at timestamptz,
+ sha256 text check(sha256 ~ '^[0-9a-f]{64}$'),
+ stored_bytes integer check(stored_bytes between 1 and 10000000),
+ width integer check(width between 1 and 4096),
+ height integer check(height between 1 and 4096),
+ used_at timestamptz,
+ deleted_at timestamptz,
+ claimed_at timestamptz,
+ check(num_nulls(stored_at,sha256,stored_bytes,width,height) in (0,5)),
+ check(used_at is null or stored_at is not null),
+ check(claimed_at is null or deleted_at is not null)
+);
+create index member_media_owner_idx on public.member_media(owner_actor_id,media_id);
+create index member_media_unused_idx on public.member_media(started_at) where used_at is null and deleted_at is null;
+create index member_media_deleted_idx on public.member_media(claimed_at nulls first,deleted_at) where deleted_at is not null;
+
+-- Where a photo is used. The kinds are the port's; a new one needs a migration.
+create table public.member_media_uses (
+ kind text not null check(kind in ('storage_unit','post','message','producer_page','club')),
+ item_id uuid not null,
+ media_id uuid not null references public.member_media(media_id) on delete restrict,
+ position integer not null check(position between 1 and 10),
+ description text check(description is null or member_internal.photo_text_ok(description)),
+ primary key(kind,item_id,media_id)
+);
+create index member_media_uses_media_idx on public.member_media_uses(media_id);
+
+-- The actor of the signed-in account, or null when it never had one. It asks for no profile: a person who closed theirs may
+-- still delete their photos and take a copy.
+create function member_internal.own_actor() returns uuid
+language plpgsql stable security definer set search_path='' as $$
+declare uid uuid:=setup_internal.require_session();a public.actors%rowtype;
+begin
+ select * into a from public.actors x where x.auth_user_id=uid;
+ if a.disabled_at is not null then raise exception using errcode='42501',message='SETUP_ACTOR_DISABLED';end if;
+ return a.id;
+end $$;
+
+-- Whether a person's latest consent, under any profile they ever had, is a no. Closing the profile doesn't undo it; only a
+-- new yes does. Their photos are then hidden from everyone else, wherever they are used. The newest answer of each profile
+-- first, through its index: without table statistics the planner would walk through everybody's.
+create function member_internal.has_withdrawn(p_actor uuid) returns boolean
+language sql stable security definer set search_path='' as $$
+ select coalesce((select not c.agreed from public.member_profiles p cross join lateral (select x.id,x.agreed from public.member_consents x
+  where x.member_id=p.member_id and x.purpose='membership' order by x.id desc limit 1) c where p.actor_id=p_actor order by c.id desc limit 1),false) $$;
+
+-- Deletes photos and takes them off every item. The caller holds their locks. The key of an upload that never finished goes
+-- too, so the same request can start again. The key of a finished one stays: it answers MEDIA_NOT_FOUND from then on.
+create function member_internal.drop_media(p_media_ids uuid[]) returns void
+language plpgsql volatile security definer set search_path='' as $$
+begin
+ delete from public.member_media_uses u where u.media_id=any(p_media_ids);
+ delete from member_internal.requests r using public.member_media m where m.media_id=any(p_media_ids) and m.stored_at is null
+  and r.actor_id=m.owner_actor_id and r.request_key=m.operation_key and r.kind='upload_media';
+ update public.member_media m set deleted_at=clock_timestamp() where m.media_id=any(p_media_ids) and m.deleted_at is null;
+end $$;
+
+create function member_internal.upload_receipt(m public.member_media,p_replayed boolean) returns jsonb language sql immutable set search_path='' as $$
+ select jsonb_build_object('version',1,'operationKey',m.operation_key,'replayed',p_replayed,'command',jsonb_build_object('kind','upload',
+  'sourceSha256',m.source_sha256,'sourceBytes',m.source_bytes,'rights',m.rights,'rightsVersion',m.rights_version),
+  'photo',jsonb_build_object('mediaId',m.media_id,'width',m.width,'height',m.height)) $$;
+
+-- A whole number from 1 to p_most in a JSON object.
+create function member_internal.count_ok(p jsonb,p_most integer) returns boolean language sql immutable set search_path='' as $$
+ select coalesce(jsonb_typeof(p)='number' and p::text ~ '^[1-9][0-9]{0,8}$' and p::text::integer<=p_most,false) $$;
+
+-- "Send the file", or the first receipt when this key already stored it. A known key is answered before anything is asked.
+create function public.start_media_upload(p_operation_key uuid,p_command jsonb) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare a uuid;prior jsonb;m public.member_media%rowtype;
+begin
+ if p_operation_key is null or jsonb_typeof(p_command) is distinct from 'object' or p_command-array['kind','sourceSha256','sourceBytes','rights','rightsVersion']<>'{}'
+ or p_command->>'kind' is distinct from 'upload' or coalesce((p_command->'sourceSha256')::text !~ '^"[0-9a-f]{64}"$',true) or not member_internal.count_ok(p_command->'sourceBytes',10000000)
+ or coalesce(p_command->>'rights' not in ('took_it','has_permission'),true) or coalesce((p_command->'rightsVersion')::text !~ '^"[a-z0-9-]{1,40}"$',true) then
+  raise exception using errcode='22023',message='MEDIA_REQUEST_INVALID';end if;
+ perform member_internal.lock_account();
+ perform 1 from public.actors x where x.auth_user_id=auth.uid() for share;
+ a:=member_internal.own_actor();
+ if a is not null then
+  perform setup_internal.caller_actor(false);
+  prior:=member_internal.replay('MEDIA',a,'upload_media',p_operation_key,p_command);
+ end if;
+ if prior is not null then
+  select * into m from public.member_media x where x.media_id=(prior->>'mediaId')::uuid for update;
+  if m.media_id is null or (m.stored_at is not null and m.deleted_at is not null) then raise exception using errcode='42501',message='MEDIA_NOT_FOUND';end if;
+  if m.deleted_at is null then
+   update public.member_media x set started_at=clock_timestamp() where x.media_id=m.media_id;
+   return case when m.stored_at is null then jsonb_build_object('state','started','mediaId',m.media_id)
+    else jsonb_build_object('state','stored','receipt',member_internal.upload_receipt(m,true)) end;
+  end if;
+  -- It was deleted, with its key, while this call waited for it: start again.
+ end if;
+ perform member_internal.assert_can_act(a,'upload',null);
+ insert into public.member_media(owner_actor_id,operation_key,source_sha256,source_bytes,rights,rights_version)
+  values(a,p_operation_key,p_command->>'sourceSha256',(p_command->>'sourceBytes')::integer,p_command->>'rights',p_command->>'rightsVersion') returning * into m;
+ perform member_internal.remember(a,'upload_media',p_operation_key,p_command,jsonb_build_object('mediaId',m.media_id));
+ return jsonb_build_object('state','started','mediaId',m.media_id);
+end $$;
+
+-- For the app server, once it has put the file in the bucket. Null when the bucket doesn't hold it: the outcome is unknown.
+create function public.finish_media_upload(p_media_id uuid,p_stored jsonb) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare m public.member_media%rowtype;
+begin
+ if p_media_id is null or jsonb_typeof(p_stored) is distinct from 'object' or p_stored-array['sha256','storedBytes','width','height']<>'{}'
+ or coalesce((p_stored->'sha256')::text !~ '^"[0-9a-f]{64}"$',true) or not member_internal.count_ok(p_stored->'storedBytes',10000000)
+ or not member_internal.count_ok(p_stored->'width',4096) or not member_internal.count_ok(p_stored->'height',4096) then
+  raise exception using errcode='22023',message='MEDIA_REQUEST_INVALID';end if;
+ select * into m from public.member_media x where x.media_id=p_media_id for update;
+ if m.media_id is null or m.deleted_at is not null then raise exception using errcode='42501',message='MEDIA_NOT_FOUND';end if;
+ if m.stored_at is not null then return member_internal.upload_receipt(m,true);end if;
+ if not exists(select 1 from storage.objects o where o.bucket_id='member-media' and o.name=p_media_id||'.webp'
+  and o.metadata->>'mimetype'='image/webp' and o.metadata->>'size'=p_stored->>'storedBytes') then return null;end if;
+ update public.member_media x set stored_at=clock_timestamp(),sha256=p_stored->>'sha256',stored_bytes=(p_stored->>'storedBytes')::integer,
+  width=(p_stored->>'width')::integer,height=(p_stored->>'height')::integer where x.media_id=p_media_id returning * into m;
+ return member_internal.upload_receipt(m,false);
+end $$;
+
+-- The owner only. Never refused for age, consent, a suspension, an allowance or a closed profile.
+create function public.delete_media(p_operation_key uuid,p_command jsonb) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare a uuid;prior jsonb;m public.member_media%rowtype;
+begin
+ if p_operation_key is null or jsonb_typeof(p_command) is distinct from 'object' or p_command-array['kind','mediaId']<>'{}' or p_command->>'kind' is distinct from 'delete'
+ or coalesce(p_command->>'mediaId' !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$',true) then raise exception using errcode='22023',message='MEDIA_REQUEST_INVALID';end if;
+ perform member_internal.lock_account();
+ perform 1 from public.actors x where x.auth_user_id=auth.uid() for share;
+ a:=member_internal.own_actor();
+ if a is null then raise exception using errcode='42501',message='MEDIA_NOT_FOUND';end if;
+ perform setup_internal.caller_actor(false);
+ prior:=member_internal.replay('MEDIA',a,'delete_media',p_operation_key,p_command);
+ if prior is not null then return prior;end if;
+ select * into m from public.member_media x where x.media_id=(p_command->>'mediaId')::uuid and x.owner_actor_id=a for update;
+ if m.stored_at is null or m.deleted_at is not null then raise exception using errcode='42501',message='MEDIA_NOT_FOUND';end if;
+ perform member_internal.drop_media(array[m.media_id]);
+ return member_internal.remember(a,'delete_media',p_operation_key,p_command,jsonb_build_object('version',1,'operationKey',p_operation_key,'command',p_command,
+  'deletedAt',(select member_internal.moment(x.deleted_at) from public.member_media x where x.media_id=m.media_id)));
+end $$;
+
+-- The photos of an item, for its own function, which has locked the item and checked that p_actor may change it. p_photos is
+-- {photos: [{mediaId, description}], shown: [ids]}: the whole new list, and what p_actor was shown when they opened the item.
+-- A photo that is new to the item is p_actor's own; one that is there already may stay, move or go. One in neither list was
+-- not seen: its owner withdrew consent, or somebody else just added it. It stays, after the listed ones. When there is no room
+-- for 10, the last of those that item_photos still keeps from p_actor go; if that is not enough, nothing changes.
+create function member_internal.attach_media(p_actor uuid,p_kind text,p_item_id uuid,p_photos jsonb) returns void
+language plpgsql volatile security definer set search_path='' as $$
+declare uuid_shape constant text:='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$';wanted uuid[];shown uuid[];unseen uuid[];
+begin
+ if p_kind is null or p_item_id is null or jsonb_typeof(p_photos) is distinct from 'object' or p_photos-array['photos','shown']<>'{}'
+ or jsonb_typeof(p_photos->'photos') is distinct from 'array' or jsonb_typeof(p_photos->'shown') is distinct from 'array' then
+  raise exception using errcode='22023',message='MEDIA_REQUEST_INVALID';end if;
+ if jsonb_array_length(p_photos->'photos')>10 then raise exception using errcode='PT409',message='MEDIA_ITEM_FULL';end if;
+ if exists(select 1 from jsonb_array_elements(p_photos->'photos') x where jsonb_typeof(x)<>'object' or not x ?& array['mediaId','description'] or x-array['mediaId','description']<>'{}'
+   or coalesce(x->>'mediaId' !~ uuid_shape,true) or jsonb_typeof(x->'description') not in ('null','string')
+   or (x->>'description' is not null and not member_internal.photo_text_ok(x->>'description')))
+ or exists(select 1 from jsonb_array_elements_text(p_photos->'shown') x where coalesce(x !~ uuid_shape,true)) or jsonb_array_length(p_photos->'shown')>10
+ or (select count(distinct x->>'mediaId')<count(*) from jsonb_array_elements(p_photos->'photos') x) then raise exception using errcode='22023',message='MEDIA_REQUEST_INVALID';end if;
+ wanted:=array(select (x->>'mediaId')::uuid from jsonb_array_elements(p_photos->'photos') with ordinality l(x,n) order by n);
+ shown:=array(select x::uuid from jsonb_array_elements_text(p_photos->'shown') x);
+ -- Somebody else's photo that isn't on the item is not waited for: the wait would tell that it exists.
+ perform 1 from public.member_media m where m.media_id in (select w.media_id from public.member_media w where w.media_id=any(wanted) and w.owner_actor_id=p_actor
+  union select u.media_id from public.member_media_uses u where u.kind=p_kind and u.item_id=p_item_id) order by m.media_id for update;
+ -- What stays unseen: each with how many of the ones p_actor can't see come from it on, so the last of those go first.
+ unseen:=array(select x.media_id from (select u.media_id,u.position,h.hidden,count(*) filter(where h.hidden) over(order by u.position desc,u.media_id desc) from_here,count(*) over() most
+   from public.member_media_uses u join public.member_media m on m.media_id=u.media_id
+    cross join lateral (select m.owner_actor_id is distinct from p_actor and member_internal.has_withdrawn(m.owner_actor_id) hidden) h
+   where u.kind=p_kind and u.item_id=p_item_id and not u.media_id=any(wanted||shown)) x
+  where not (x.hidden and x.from_here<=cardinality(wanted)+x.most-10) order by x.position,x.media_id);
+ if exists(select 1 from unnest(wanted) w where not exists(select 1 from public.member_media_uses u where u.kind=p_kind and u.item_id=p_item_id and u.media_id=w)
+  and not exists(select 1 from public.member_media m where m.media_id=w and m.owner_actor_id=p_actor and m.stored_at is not null and m.deleted_at is null)) then
+  raise exception using errcode='42501',message='MEDIA_NOT_FOUND';end if;
+ if cardinality(wanted)+cardinality(unseen)>10 then raise exception using errcode='PT409',message='MEDIA_ITEM_FULL';end if;
+ insert into public.member_media_uses as u(kind,item_id,media_id,position,description)
+  select p_kind,p_item_id,(x->>'mediaId')::uuid,n,x->>'description' from jsonb_array_elements(p_photos->'photos') with ordinality l(x,n)
+  on conflict (kind,item_id,media_id) do update set position=excluded.position,description=excluded.description;
+ update public.member_media_uses u set position=cardinality(wanted)+k.n from unnest(unseen) with ordinality k(id,n) where u.kind=p_kind and u.item_id=p_item_id and u.media_id=k.id;
+ update public.member_media m set used_at=clock_timestamp() where m.media_id=any(wanted) and m.used_at is null;
+ perform member_internal.take_off(p_kind,p_item_id,wanted||unseen);
+end $$;
+
+-- Takes all photos off an item but those in p_keep, and deletes the ones that lose their last use. The caller holds their locks.
+create function member_internal.take_off(p_kind text,p_item_id uuid,p_keep uuid[]) returns void
+language plpgsql volatile security definer set search_path='' as $$
+declare gone uuid[];
+begin
+ with x as (delete from public.member_media_uses u where u.kind=p_kind and u.item_id=p_item_id and not u.media_id=any(p_keep) returning u.media_id)
+  select coalesce(array_agg(x.media_id),'{}') into gone from x;
+ perform member_internal.drop_media(array(select g from unnest(gone) g where not exists(select 1 from public.member_media_uses u where u.media_id=g)));
+end $$;
+
+-- For an item that is being deleted: every photo comes off, those that some people don't see too.
+create function member_internal.detach_media(p_kind text,p_item_id uuid) returns void
+language plpgsql volatile security definer set search_path='' as $$
+begin
+ perform 1 from public.member_media m where m.media_id in (select u.media_id from public.member_media_uses u where u.kind=p_kind and u.item_id=p_item_id)
+  order by m.media_id for update;
+ perform member_internal.take_off(p_kind,p_item_id,'{}');
+end $$;
+
+-- The photos of an item in order, for a reader (null for a visitor) about whom the caller has asked can_see. Photos of an
+-- owner who withdrew consent are left out, id and description too, except for that owner.
+create function member_internal.item_photos(p_reader uuid,p_kind text,p_item_id uuid) returns jsonb
+language sql stable security definer set search_path='' as $$
+ select coalesce(jsonb_agg(jsonb_build_object('mediaId',u.media_id,'description',u.description,'width',m.width,'height',m.height) order by u.position,u.media_id),'[]')
+ from public.member_media_uses u join public.member_media m on m.media_id=u.media_id
+ where u.kind=p_kind and u.item_id=p_item_id and (m.owner_actor_id is not distinct from p_reader or not member_internal.has_withdrawn(m.owner_actor_id)) $$;
+-- The same for the copy in a report: all of them. Only item_facts asks this, and only a moderator sees the copy.
+create function member_internal.item_photos_for_report(p_kind text,p_item_id uuid) returns jsonb
+language sql stable security definer set search_path='' as $$
+ select coalesce(jsonb_agg(jsonb_build_object('mediaId',u.media_id,'description',u.description,'width',m.width,'height',m.height) order by u.position,u.media_id),'[]')
+ from public.member_media_uses u join public.member_media m on m.media_id=u.media_id where u.kind=p_kind and u.item_id=p_item_id $$;
+
+create function member_internal.remove_member_media(p_actor uuid) returns void
+language plpgsql volatile security definer set search_path='' as $$
+begin
+ perform 1 from public.member_media m where m.owner_actor_id=p_actor and m.deleted_at is null order by m.media_id for update;
+ perform member_internal.drop_media(array(select m.media_id from public.member_media m where m.owner_actor_id=p_actor and m.deleted_at is null));
+end $$;
+
+-- 0200's, and an account that goes takes its photos along. When it stays, its cellar stays, and so do its photos and the
+-- keys of its uploads, which hold no name.
+create or replace function member_internal.end_membership(p_actor uuid,p_account_goes boolean) returns boolean
+language plpgsql volatile security definer set search_path='' as $$
+declare gone uuid;
+begin
+ update public.member_profiles p set closed_at=greatest(clock_timestamp(),p.joined_at),display_name=null,version=p.version+1
+  where p.actor_id=p_actor and p.closed_at is null returning p.member_id into gone;
+ if p_account_goes then perform member_internal.remove_member_media(p_actor);end if;
+ delete from member_internal.requests x where x.actor_id=p_actor and (p_account_goes or x.kind not in ('upload_media','delete_media'));
+ return gone is not null;
+end $$;
+
+alter table public.member_media enable row level security;
+alter table public.member_media_uses enable row level security;
+revoke all on public.member_media,public.member_media_uses from public,anon,authenticated,service_role;
+revoke all on all functions in schema member_internal from public,anon,authenticated,service_role;
+revoke all on function public.start_media_upload(uuid,jsonb),public.finish_media_upload(uuid,jsonb),public.delete_media(uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.start_media_upload(uuid,jsonb),public.delete_media(uuid,jsonb) to authenticated;
+grant execute on function public.finish_media_upload(uuid,jsonb) to service_role;
+notify pgrst,'reload schema';
+
+-- === 0206_member_reads.sql ===
+-- 0206: who may look at a photo, one's own photos, and removing the files of deleted ones. The contract is
+-- src/domains/pilot/media/port.ts. The reads of the Safety lane come with 0207.
+-- Additive: functions only. Requires 0205, and replaces five functions of 0205 and one of 0204 (see "Repairs").
+--
+-- A photo has no audience of its own. can_read_media says yes to four readers and to nobody else:
+--   its owner                    while it is stored and not deleted
+--   whoever sees an item with it can_see says yes now, and the owner's consent is not withdrawn
+--   a moderator of such an item  can_review says yes: it was reported, and it is not their own case
+--   a moderator of the evidence  can_review_photo says yes, also after the photo was deleted or taken off
+-- Each is asked again on every read, so nobody keeps a photo because they saw it before. A suspension closes the two
+-- moderator lines; a suspended person still reads what others read.
+--
+-- Files. SQL can't remove one. claim_media_removals hands out deleted photos, the server asks the bucket, and
+-- confirm_media_removed drops the rows whose file is gone. A caller that stops halfway leaves a row that is handed out again.
+--
+-- Refusals (SQLSTATE, message): those of 0205 and, from read_media, 42501 PEOPLE_NOT_JOINED and PEOPLE_AGE_NEEDED.
+do $$begin
+ if to_regprocedure('member_internal.attach_media(uuid,text,uuid,jsonb)') is null then
+  raise exception using errcode='55000',message='MEMBER_READS_REQUIRES_0205';end if;
+ -- photo_text_ok gets stricter under the check of this table. No item can use a photo yet, so there is no row to break.
+ if exists(select 1 from public.member_media_uses) then
+  raise exception using errcode='55000',message='MEMBER_READS_REQUIRES_NO_USED_PHOTOS';end if;
+end $$;
+
+-- p_reader is an actor, or null for a visitor whose age the server checked. A kind that can_see or can_review doesn't know
+-- is a no, not an error: the error would tell a stranger that the photo exists, and close it to somebody who sees it on
+-- another item. Nobody can report a storage map, so can_review isn't asked about one.
+create function member_internal.can_read_media(p_reader uuid,p_media_id uuid) returns boolean
+language plpgsql stable security definer set search_path='' as $$
+declare m public.member_media%rowtype;u record;shown boolean;
+begin
+ select * into m from public.member_media x where x.media_id=p_media_id;
+ if m.stored_at is null then return false;end if;
+ if m.deleted_at is null then
+  if m.owner_actor_id=p_reader then return true;end if;
+  shown:=not member_internal.has_withdrawn(m.owner_actor_id);
+  for u in select x.kind,x.item_id from public.member_media_uses x where x.media_id=p_media_id order by x.kind,x.item_id loop
+   begin
+    if shown and member_internal.can_see(p_reader,u.kind,u.item_id) then return true;end if;
+    if p_reader is not null and u.kind<>'storage_unit' and member_internal.can_review(p_reader,u.kind,u.item_id) then return true;end if;
+   exception when insufficient_privilege then
+    if sqlerrm<>'SAFETY_NOT_OPEN' then raise;end if;
+   end;
+  end loop;
+ end if;
+ return p_reader is not null and member_internal.can_review_photo(p_reader,p_media_id);
+end $$;
+
+-- Yes or no for the signed-in person; after a yes the server sends the bytes. Their own photo comes first, also without a
+-- profile. The rest is asked for any id, so the refusals tell nothing about it. The reader is never null here.
+create function public.read_media(p_media_id uuid) returns boolean
+language plpgsql stable security definer set search_path='' as $$
+declare a uuid:=member_internal.own_actor();mine public.member_profiles%rowtype;
+begin
+ if p_media_id is null then raise exception using errcode='22023',message='MEDIA_REQUEST_INVALID';end if;
+ if exists(select 1 from public.member_media m where m.media_id=p_media_id and m.owner_actor_id=a and m.stored_at is not null and m.deleted_at is null) then return true;end if;
+ mine:=member_internal.reader_profile();
+ if not (member_internal.standing(mine.member_id)).age_confirmed then raise exception using errcode='42501',message='PEOPLE_AGE_NEEDED';end if;
+ return member_internal.can_read_media(mine.actor_id,p_media_id);
+end $$;
+
+-- For the app server only, after it checked the visitor's age. Never for a member whose account is on.
+create function public.public_read_media(p_media_id uuid) returns boolean
+language plpgsql stable security definer set search_path='' as $$
+begin
+ if p_media_id is null then raise exception using errcode='22023',message='MEDIA_REQUEST_INVALID';end if;
+ return member_internal.can_read_media(null,p_media_id);
+end $$;
+
+-- The person's own photos, 100 at a time in order of id, for a copy of their data. It needs no profile. An account that
+-- never had an actor gets an empty page.
+create function public.read_my_media(p_after uuid) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare a uuid:=member_internal.own_actor();page jsonb;
+begin
+ with listed as (
+  select x.*,row_number() over(order by x.media_id) n from (select m.* from public.member_media m
+   where m.owner_actor_id=a and m.stored_at is not null and m.deleted_at is null and (p_after is null or m.media_id>p_after) order by m.media_id limit 101) x
+ )
+ select jsonb_build_object('photos',coalesce(jsonb_agg(jsonb_build_object('mediaId',l.media_id,'width',l.width,'height',l.height,'storedBytes',l.stored_bytes,
+    'rights',l.rights,'rightsVersion',l.rights_version,'uploadedAt',member_internal.moment(l.stored_at),
+    'uses',(select coalesce(jsonb_agg(jsonb_build_object('kind',u.kind,'itemId',u.item_id) order by u.kind,u.item_id),'[]') from public.member_media_uses u where u.media_id=l.media_id))
+   order by l.n) filter(where l.n<=100),'[]'),
+  'next',case when count(*)>100 then (select x.media_id from listed x where x.n=100) end) into page from listed l;
+ return jsonb_build_object('version',1,'view','mine','accountId',auth.uid())||page;
+end $$;
+
+-- First it deletes what no item used within a day, the oldest first and at most p_limit. Then it hands out photos deleted at least an hour ago, by when no upload
+-- or report that was running still is: first those it never handed out, then those longest ago, until each is confirmed. What
+-- an open report names stays. It waits for nobody: it skips a photo that somebody holds, and while another call runs it hands
+-- out nothing. That turn is taken in a statement of its own, so the next one sees what the call before it handed out.
+create function public.claim_media_removals(p_limit integer) returns uuid[]
+language plpgsql volatile security definer set search_path='' as $$
+declare now_at timestamptz:=clock_timestamp();claimed uuid[];
+begin
+ if coalesce(p_limit not between 1 and 100,true) then raise exception using errcode='22023',message='MEDIA_REQUEST_INVALID';end if;
+ if not pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('media_removals',206)) then return '{}';end if;
+ perform member_internal.drop_media(array(select m.media_id from public.member_media m
+  where m.used_at is null and m.deleted_at is null and m.started_at<=now_at-interval '24 hours' order by m.started_at,m.media_id limit p_limit for update skip locked));
+ claimed:=array(select m.media_id from public.member_media m where m.deleted_at<=now_at-interval '1 hour' and not member_internal.is_evidence(m.media_id)
+  order by m.claimed_at nulls first,m.deleted_at limit p_limit for update skip locked);
+ update public.member_media m set claimed_at=now_at where m.media_id=any(claimed);
+ return claimed;
+end $$;
+
+-- After the server asked the bucket. It answers the ids whose rows it dropped: handed out before, file gone, still deleted,
+-- and no evidence. Every other row stays, to be handed out again. The key of the upload stays too: it answers
+-- MEDIA_NOT_FOUND.
+create function public.confirm_media_removed(p_media_ids uuid[]) returns uuid[]
+language plpgsql volatile security definer set search_path='' as $$
+declare dropped uuid[];
+begin
+ if p_media_ids is null or cardinality(p_media_ids)>100 or exists(select 1 from unnest(p_media_ids) x where x is null) then
+  raise exception using errcode='22023',message='MEDIA_REQUEST_INVALID';end if;
+ perform 1 from public.member_media m where m.media_id=any(p_media_ids) order by m.media_id for update;
+ with gone as (delete from public.member_media m where m.media_id=any(p_media_ids) and m.deleted_at is not null and m.claimed_at is not null
+   and not member_internal.is_evidence(m.media_id)
+   and not exists(select 1 from storage.objects o where o.bucket_id='member-media' and o.name=m.media_id||'.webp') returning m.media_id)
+  select coalesce(array_agg(g.media_id order by g.media_id),'{}') into dropped from gone g;
+ return dropped;
+end $$;
+
+-- Repairs.
+-- 1. The key goes only with the photo it names: the same key may have started a newer upload since.
+create or replace function member_internal.drop_media(p_media_ids uuid[]) returns void
+language plpgsql volatile security definer set search_path='' as $$
+begin
+ delete from public.member_media_uses u where u.media_id=any(p_media_ids);
+ delete from member_internal.requests r using public.member_media m where m.media_id=any(p_media_ids) and m.stored_at is null
+  and r.actor_id=m.owner_actor_id and r.request_key=m.operation_key and r.kind='upload_media'
+  and r.result->>'mediaId'=m.media_id::text;
+ update public.member_media m set deleted_at=clock_timestamp() where m.media_id=any(p_media_ids) and m.deleted_at is null;
+end $$;
+
+-- 2. CASE, because AND doesn't promise that the shape is looked at before the cast.
+create or replace function member_internal.count_ok(p jsonb,p_most integer) returns boolean language sql immutable set search_path='' as $$
+ select coalesce(case when jsonb_typeof(p)='number' and p::text ~ '^[1-9][0-9]{0,8}$' then p::text::integer<=p_most end,false) $$;
+
+-- 3. Where a person must stand to write anything: the part of 0204's assert_can_act that asks for no kind and spends no
+-- allowance.
+create function member_internal.assert_standing(p_actor uuid) returns void
+language plpgsql stable security definer set search_path='' as $$
+declare s record;
+begin
+ select * into s from member_internal.actor_standing(p_actor);
+ if not s.joined then raise exception using errcode='42501',message='PEOPLE_NOT_JOINED';end if;
+ if not s.age_confirmed then raise exception using errcode='42501',message='PEOPLE_AGE_NEEDED';end if;
+ if not s.consent_given then raise exception using errcode='42501',message='PEOPLE_CONSENT_NEEDED';end if;
+ if member_internal.is_suspended(p_actor) then raise exception using errcode='42501',message='SAFETY_SUSPENDED';end if;
+end $$;
+create or replace function member_internal.assert_can_act(p_actor uuid,p_action text,p_kind text) returns void
+language plpgsql volatile security definer set search_path='' as $$
+begin
+ perform member_internal.assert_standing(p_actor);
+ if p_kind is not null and not exists(select 1 from public.surface_switches w where w.kind=p_kind and w.is_on) then
+  raise exception using errcode='42501',message='SAFETY_NOT_OPEN';end if;
+ perform member_internal.use_allowance(p_actor,p_action);
+end $$;
+-- A known key spends nothing. But "send the file" is a yes to a write, so an unfinished upload asks the standing again; the
+-- receipt of a stored one doesn't. Asking again keeps a photo for another day only during the day after the key was first
+-- used, so an unused photo lives two days at most. Once its time is over, an unfinished one is a new upload, and a stored
+-- one that nothing uses is gone, whether or not claim_media_removals has been there yet. For an unfinished one it is over an
+-- hour early: whoever is told to send the file has the time to send it and to use the photo.
+create or replace function public.start_media_upload(p_operation_key uuid,p_command jsonb) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare a uuid;prior jsonb;m public.member_media%rowtype;recent boolean;over boolean;
+begin
+ if p_operation_key is null or jsonb_typeof(p_command) is distinct from 'object' or p_command-array['kind','sourceSha256','sourceBytes','rights','rightsVersion']<>'{}'
+ or p_command->>'kind' is distinct from 'upload' or coalesce((p_command->'sourceSha256')::text !~ '^"[0-9a-f]{64}"$',true) or not member_internal.count_ok(p_command->'sourceBytes',10000000)
+ or coalesce(p_command->>'rights' not in ('took_it','has_permission'),true) or coalesce((p_command->'rightsVersion')::text !~ '^"[a-z0-9-]{1,40}"$',true) then
+  raise exception using errcode='22023',message='MEDIA_REQUEST_INVALID';end if;
+ perform member_internal.lock_account();
+ perform 1 from public.actors x where x.auth_user_id=auth.uid() for share;
+ a:=member_internal.own_actor();
+ if a is not null then
+  perform setup_internal.caller_actor(false);
+  prior:=member_internal.replay('MEDIA',a,'upload_media',p_operation_key,p_command);
+ end if;
+ if prior is not null then
+  select * into m from public.member_media x where x.media_id=(prior->>'mediaId')::uuid for update;
+  if m.media_id is null or (m.stored_at is not null and m.deleted_at is not null) then raise exception using errcode='42501',message='MEDIA_NOT_FOUND';end if;
+  if m.deleted_at is null then
+   recent:=exists(select 1 from member_internal.requests r where r.actor_id=a and r.request_key=p_operation_key and r.created_at>clock_timestamp()-interval '24 hours');
+   over:=not recent and m.used_at is null and m.started_at<=clock_timestamp()-case when m.stored_at is null then interval '23 hours' else interval '24 hours' end;
+   if over and m.stored_at is not null then raise exception using errcode='42501',message='MEDIA_NOT_FOUND';end if;
+   if m.stored_at is null then perform member_internal.assert_standing(a);end if;
+   if recent then update public.member_media x set started_at=clock_timestamp() where x.media_id=m.media_id;end if;
+   if m.stored_at is not null then return jsonb_build_object('state','stored','receipt',member_internal.upload_receipt(m,true));end if;
+   if not over then return jsonb_build_object('state','started','mediaId',m.media_id);end if;
+   perform member_internal.drop_media(array[m.media_id]);
+  end if;
+  -- It was deleted, with its key, just now or while this call waited for it: start again, as a new upload.
+ end if;
+ perform member_internal.assert_can_act(a,'upload',null);
+ insert into public.member_media(owner_actor_id,operation_key,source_sha256,source_bytes,rights,rights_version)
+  values(a,p_operation_key,p_command->>'sourceSha256',(p_command->>'sourceBytes')::integer,p_command->>'rights',p_command->>'rightsVersion') returning * into m;
+ perform member_internal.remember(a,'upload_media',p_operation_key,p_command,jsonb_build_object('mediaId',m.media_id));
+ return jsonb_build_object('state','started','mediaId',m.media_id);
+end $$;
+
+-- 4. A null actor or a kind without a table is refused before anything is read. The rest is 0205's.
+create or replace function member_internal.attach_media(p_actor uuid,p_kind text,p_item_id uuid,p_photos jsonb) returns void
+language plpgsql volatile security definer set search_path='' as $$
+declare uuid_shape constant text:='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$';wanted uuid[];shown uuid[];unseen uuid[];
+begin
+ if p_actor is null or coalesce(p_kind not in ('storage_unit','post','message','producer_page','club'),true) or p_item_id is null or jsonb_typeof(p_photos) is distinct from 'object' or p_photos-array['photos','shown']<>'{}'
+ or jsonb_typeof(p_photos->'photos') is distinct from 'array' or jsonb_typeof(p_photos->'shown') is distinct from 'array' then
+  raise exception using errcode='22023',message='MEDIA_REQUEST_INVALID';end if;
+ if jsonb_array_length(p_photos->'photos')>10 then raise exception using errcode='PT409',message='MEDIA_ITEM_FULL';end if;
+ if exists(select 1 from jsonb_array_elements(p_photos->'photos') x where jsonb_typeof(x)<>'object' or not x ?& array['mediaId','description'] or x-array['mediaId','description']<>'{}'
+   or coalesce(x->>'mediaId' !~ uuid_shape,true) or jsonb_typeof(x->'description') not in ('null','string')
+   or (x->>'description' is not null and not member_internal.photo_text_ok(x->>'description')))
+ or exists(select 1 from jsonb_array_elements_text(p_photos->'shown') x where coalesce(x !~ uuid_shape,true)) or jsonb_array_length(p_photos->'shown')>10
+ or (select count(distinct x->>'mediaId')<count(*) from jsonb_array_elements(p_photos->'photos') x) then raise exception using errcode='22023',message='MEDIA_REQUEST_INVALID';end if;
+ wanted:=array(select (x->>'mediaId')::uuid from jsonb_array_elements(p_photos->'photos') with ordinality l(x,n) order by n);
+ shown:=array(select x::uuid from jsonb_array_elements_text(p_photos->'shown') x);
+ -- Somebody else's photo that isn't on the item is not waited for: the wait would tell that it exists.
+ perform 1 from public.member_media m where m.media_id in (select w.media_id from public.member_media w where w.media_id=any(wanted) and w.owner_actor_id=p_actor
+  union select u.media_id from public.member_media_uses u where u.kind=p_kind and u.item_id=p_item_id) order by m.media_id for update;
+ -- What stays unseen: each with how many of the ones p_actor can't see come from it on, so the last of those go first.
+ unseen:=array(select x.media_id from (select u.media_id,u.position,h.hidden,count(*) filter(where h.hidden) over(order by u.position desc,u.media_id desc) from_here,count(*) over() most
+   from public.member_media_uses u join public.member_media m on m.media_id=u.media_id
+    cross join lateral (select m.owner_actor_id is distinct from p_actor and member_internal.has_withdrawn(m.owner_actor_id) hidden) h
+   where u.kind=p_kind and u.item_id=p_item_id and not u.media_id=any(wanted||shown)) x
+  where not (x.hidden and x.from_here<=cardinality(wanted)+x.most-10) order by x.position,x.media_id);
+ if exists(select 1 from unnest(wanted) w where not exists(select 1 from public.member_media_uses u where u.kind=p_kind and u.item_id=p_item_id and u.media_id=w)
+  and not exists(select 1 from public.member_media m where m.media_id=w and m.owner_actor_id=p_actor and m.stored_at is not null and m.deleted_at is null)) then
+  raise exception using errcode='42501',message='MEDIA_NOT_FOUND';end if;
+ if cardinality(wanted)+cardinality(unseen)>10 then raise exception using errcode='PT409',message='MEDIA_ITEM_FULL';end if;
+ insert into public.member_media_uses as u(kind,item_id,media_id,position,description)
+  select p_kind,p_item_id,(x->>'mediaId')::uuid,n,x->>'description' from jsonb_array_elements(p_photos->'photos') with ordinality l(x,n)
+  on conflict (kind,item_id,media_id) do update set position=excluded.position,description=excluded.description;
+ update public.member_media_uses u set position=cardinality(wanted)+k.n from unnest(unseen) with ordinality k(id,n) where u.kind=p_kind and u.item_id=p_item_id and u.media_id=k.id;
+ update public.member_media m set used_at=clock_timestamp() where m.media_id=any(wanted) and m.used_at is null;
+ perform member_internal.take_off(p_kind,p_item_id,wanted||unseen);
+end $$;
+
+-- What a photo shows. Both sides allow 300 characters and count them the same way, but the port trims every kind of white
+-- space before it counts, and btrim only the plain space. So a description of nothing but no-break spaces passed here.
+create or replace function member_internal.photo_text_ok(p text) returns boolean language sql immutable set search_path='' as $$
+ select coalesce(char_length(p) between 1 and 300 and p !~ '^[ \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]|[ \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]$'
+  and (select not bool_or(ascii(c)<32 or ascii(c) between 127 and 159) from unnest(string_to_array(p,null)) c),false) $$;
+
+revoke all on all functions in schema member_internal from public,anon,authenticated,service_role;
+revoke all on function public.read_media(uuid),public.public_read_media(uuid),public.read_my_media(uuid),public.claim_media_removals(integer),
+ public.confirm_media_removed(uuid[]) from public,anon,authenticated,service_role;
+grant execute on function public.read_media(uuid),public.read_my_media(uuid) to authenticated;
+grant execute on function public.public_read_media(uuid),public.claim_media_removals(integer),public.confirm_media_removed(uuid[]) to service_role;
+notify pgrst,'reload schema';
+
+-- === 0207_member_safety_reads.sql ===
+-- 0207: what a person reads about their own reports and suspensions, and what a moderator reads: the desk and one case. The
+-- contract is src/domains/pilot/safety/port.ts (SAFETY_VIEWS). 0201 has the reads of blocks and mutes.
+-- Additive: functions only. Requires 0204 and 0206, and replaces nothing.
+--
+-- Nothing here writes or locks. Each read sees the rows of one moment; only whether a suspension has just run out goes by
+-- the clock.
+-- One's own: whatever belongs to the actor, so also from before they closed a profile and joined again. It needs an open
+-- profile and nothing else: a suspended person still sees why. Desk and case: a joined moderator with a current age answer
+-- who is not suspended. A case that a moderator may not judge is left out of the desk, and asked for by name it answers as
+-- one that does not exist.
+--
+-- Refusals (SQLSTATE, message): those of 0201 to 0204, none of its own.
+do $$begin
+ if to_regprocedure('member_internal.case_facts(text,uuid)') is null or to_regprocedure('member_internal.can_read_media(uuid,uuid)') is null then
+  raise exception using errcode='55000',message='MEMBER_SAFETY_READS_REQUIRES_0206';end if;
+end $$;
+
+create function member_internal.safety_answer(p_view text,p_body jsonb) returns jsonb language sql stable set search_path='' as $$
+ select jsonb_build_object('version',1,'accountId',auth.uid(),'view',p_view,'body',p_body) $$;
+create function member_internal.suspension_view(m public.moderation_actions) returns jsonb language sql stable set search_path='' as $$
+ select jsonb_build_object('rule',m.rule,'at',member_internal.moment(m.created_at),'until',member_internal.moment(m.until)) $$;
+-- A member's name for a moderator, also while it is hidden or consent is withdrawn. Null once that profile is closed.
+create function member_internal.case_name(p_member_id uuid) returns jsonb
+language sql stable security definer set search_path='' as $$
+ select jsonb_build_object('memberId',p.member_id,'handle',p.handle,'displayName',p.display_name) from public.member_profiles p where p.member_id=p_member_id and p.closed_at is null $$;
+
+-- Of the suspensions that run, the one that ends last.
+create function public.read_my_standing() returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype:=member_internal.reader_profile();
+begin
+ return member_internal.safety_answer('standing',jsonb_build_object(
+  'moderator',exists(select 1 from public.moderator_grants g where g.actor_id=mine.actor_id and g.revoked_at is null),
+  'suspension',(select member_internal.suspension_view(s) from member_internal.suspensions(mine.actor_id) s order by s.until desc nulls first,s.id desc limit 1)));
+end $$;
+
+-- What became of one report: when a decision closed it, and "acted" while the item is hidden or while the hide, warn or
+-- suspend that closed it stands. A restore takes back a hide; a lift, in any case, a suspension that still ran.
+create function member_internal.report_outcome(r public.content_reports,out outcome text,out decided_at timestamptz)
+language plpgsql stable security definer set search_path='' as $$
+declare c public.moderation_actions%rowtype;taken_back boolean;
+begin
+ select * into c from public.moderation_actions m where m.kind=r.kind and m.item_id=r.item_id and m.action in ('dismiss','hide','warn','suspend') and m.reports_seen>=r.number
+  order by m.number limit 1;
+ if not found then outcome:='waiting';return;end if;
+ decided_at:=c.created_at;
+ taken_back:=case c.action
+  when 'hide' then exists(select 1 from public.moderation_actions m where m.kind=r.kind and m.item_id=r.item_id and m.number>c.number and m.action='restore')
+  when 'suspend' then exists(select 1 from public.moderation_actions m where m.author_actor_id=c.author_actor_id and m.id>c.id and m.action='lift' and (c.until is null or m.created_at<c.until))
+  else false end;
+ outcome:=case when member_internal.is_hidden(r.kind,r.item_id) or (c.action<>'dismiss' and not taken_back) then 'acted' when taken_back then 'reversed' else 'not_acted' end;
+end $$;
+
+-- The caller's own reports, 50 at a time, newest first. Neither the item nor its writer is named.
+create function public.read_my_reports(p_after text) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype:=member_internal.reader_profile();mark record;page jsonb;
+begin
+ select * into mark from member_internal.page_after('SAFETY',p_after);
+ with listed as (
+  select x.*,row_number() over(order by x.created_at desc,x.report_id) n from (select r.report_id,r.created_at,r report from public.content_reports r
+   where r.reporter_actor_id=mine.actor_id and r.created_at<=mark.at and (r.created_at<mark.at or r.report_id>mark.id) order by r.created_at desc,r.report_id limit 51) x
+ )
+ select jsonb_build_object('rows',coalesce(jsonb_agg(jsonb_build_object('reportId',l.report_id,'kind',(l.report).kind,'reason',(l.report).reason,'note',(l.report).note,
+    'at',member_internal.moment(l.created_at),'outcome',o.outcome,'decidedAt',member_internal.moment(o.decided_at)) order by l.n) filter(where l.n<=50),'[]'),
+  'next',case when count(*)>50 then (select member_internal.page_mark(x.created_at,x.report_id) from listed x where x.n=50) end) into page
+ from listed l cross join lateral member_internal.report_outcome(l.report) o;
+ return member_internal.safety_answer('reports',page);
+end $$;
+
+-- What was decided about something the caller wrote, newest first. A dismissed report is never told, nor who decided or
+-- the moderator's own note.
+create function public.read_my_notices(p_after text) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype:=member_internal.reader_profile();mark record;page jsonb;
+begin
+ select * into mark from member_internal.page_after('SAFETY',p_after);
+ with listed as (
+  select x.*,row_number() over(order by x.created_at desc,x.decision_id) n from (select m.* from public.moderation_actions m
+   where m.author_actor_id=mine.actor_id and m.action<>'dismiss' and m.created_at<=mark.at and (m.created_at<mark.at or m.decision_id>mark.id)
+   order by m.created_at desc,m.decision_id limit 51) x
+ )
+ select jsonb_build_object('rows',coalesce(jsonb_agg(jsonb_build_object('decisionId',l.decision_id,'action',l.action,'kind',l.kind,'madeAt',member_internal.moment(l.item_made_at),
+    'rule',l.rule,'until',member_internal.moment(l.until),'at',member_internal.moment(l.created_at)) order by l.n) filter(where l.n<=50),'[]'),
+  'next',case when count(*)>50 then (select member_internal.page_mark(x.created_at,x.decision_id) from listed x where x.n=50) end) into page from listed l;
+ return member_internal.safety_answer('notices',page);
+end $$;
+
+-- One case as the desk lists it. The counts and times are of the open reports, or of all when none is open. The caller has
+-- asked review_refusal.
+create function member_internal.case_row(p_kind text,p_item uuid) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare c record;counted jsonb;
+begin
+ select * into c from member_internal.case_facts(p_kind,p_item);
+ select jsonb_build_object('reasons',jsonb_agg(jsonb_build_object('reason',x.reason,'count',x.times) order by x.first_number),
+   'firstAt',member_internal.moment(min(x.first_at)),'lastAt',member_internal.moment(max(x.last_at))) into counted
+  from (select r.reason,count(*) times,min(r.number) first_number,min(r.created_at) first_at,max(r.created_at) last_at from public.content_reports r
+   where r.kind=p_kind and r.item_id=p_item and (c.open_reports=0 or r.number>c.reports-c.open_reports) group by r.reason) x;
+ return counted||jsonb_build_object('item',jsonb_build_object('kind',p_kind,'id',p_item),'itemState',c.state,'about',member_internal.case_name(c.author_member_id),'openReports',c.open_reports);
+end $$;
+
+-- Open cases, the longest waiting first, or decided ones, the latest decision first. A closing action closes the reports
+-- numbered 1 to what it saw, so the next number is the one that waits longest. The cases are walked in order until a page is
+-- full, so what this moderator may not judge leaves no gap that tells. A case of a kind that is_party doesn't know is left
+-- out for everybody, and closes no other. The two tables are read once: a page must not cost more with every case ever made.
+create function public.read_case_desk(p_state text,p_after text) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype:=member_internal.reader_profile();refusal text:=member_internal.moderator_refusal(mine.actor_id);
+ mark record;c record;rows jsonb:='[]';last_mark text;next_mark text;
+begin
+ if refusal is not null then raise exception using errcode='42501',message=refusal;end if;
+ if coalesce(p_state not in ('open','decided'),true) then raise exception using errcode='22023',message='SAFETY_REQUEST_INVALID';end if;
+ select * into mark from member_internal.page_after('SAFETY',p_after);
+ for c in with decided as materialized (select m.kind,m.item_id,coalesce(max(m.reports_seen) filter(where m.action in ('dismiss','hide','warn','suspend')),0) seen,
+    (array_agg(m.created_at order by m.number desc))[1] at from public.moderation_actions m group by m.kind,m.item_id),
+   cases as materialized (select i.kind,i.item_id,case when i.most>coalesce(d.seen,0) then r.created_at else d.at end at
+    from (select x.kind,x.item_id,max(x.number) most from public.content_reports x group by x.kind,x.item_id) i left join decided d on d.kind=i.kind and d.item_id=i.item_id
+     left join public.content_reports r on r.kind=i.kind and r.item_id=i.item_id and r.number=coalesce(d.seen,0)+1 where (i.most>coalesce(d.seen,0))=(p_state='open'))
+   select t.* from cases t where p_after is null or (t.at=mark.at and t.item_id>mark.id) or (t.at<>mark.at and (t.at>mark.at)=(p_state='open'))
+   order by case when p_state='open' then t.at end,t.at desc,t.item_id loop
+  begin
+   refusal:=member_internal.review_refusal(mine.actor_id,c.kind,c.item_id);
+  exception when insufficient_privilege then
+   if sqlerrm<>'SAFETY_NOT_OPEN' then raise;end if;
+   refusal:=sqlerrm;
+  end;
+  continue when refusal is not null;
+  if jsonb_array_length(rows)=50 then next_mark:=last_mark;exit;end if;
+  rows:=rows||jsonb_build_array(member_internal.case_row(c.kind,c.item_id));last_mark:=member_internal.page_mark(c.at,c.item_id);
+ end loop;
+ return member_internal.safety_answer('desk',jsonb_build_object('rows',rows,'next',next_mark));
+end $$;
+
+-- One case: what was reported and decided, and what can be done now. It never says who reported. The descriptions of the
+-- photos stand at the end of the words. Reports come 50 at a time in the order of their numbers; next is the last number.
+create function public.read_case(p_kind text,p_item uuid,p_after text) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype:=member_internal.reader_profile();refusal text;c record;after_number integer:=0;body jsonb;
+begin
+ if p_item is null or coalesce(p_kind !~ '^[a-z][a-z_]{2,40}$',true) or (p_after is not null and p_after !~ '^[1-9][0-9]{0,8}$') then
+  raise exception using errcode='22023',message='SAFETY_REQUEST_INVALID';end if;
+ refusal:=member_internal.review_refusal(mine.actor_id,p_kind,p_item);
+ if refusal is not null then raise exception using errcode='42501',message=refusal;end if;
+ if p_after is not null then after_number:=p_after::integer;end if;
+ select * into c from member_internal.case_facts(p_kind,p_item);
+ body:=member_internal.case_row(p_kind,p_item)||jsonb_build_object('seen',jsonb_build_object('reports',c.reports,'decisions',c.decisions,'suspensions',c.suspensions),
+  'actions',to_jsonb(c.actions),'suspensions',(select coalesce(jsonb_agg(member_internal.suspension_view(s) order by s.id),'[]') from member_internal.suspensions(c.author_actor_id) s),
+  'copies',(select jsonb_agg(jsonb_build_object('at',member_internal.moment(v.created_at),'text',v.item_text||coalesce(
+     (select string_agg(E'\nPhoto '||p.n||': '||(p.x->>'description'),'' order by p.n) from jsonb_array_elements(v.photos) with ordinality p(x,n) where p.x->>'description' is not null),''),
+    'photoIds',to_jsonb(v.photo_ids)) order by v.number) from (select l.* from (select distinct on (r.digest) r.* from public.content_reports r
+     where r.kind=p_kind and r.item_id=p_item order by r.digest,r.number desc) l order by l.number desc limit 20) v),
+  'decisions',(select coalesce(jsonb_agg(jsonb_build_object('decisionId',d.decision_id,'action',d.action,'rule',d.rule,'until',member_internal.moment(d.until),'note',d.note,
+     'at',member_internal.moment(d.created_at),'by',member_internal.case_name(d.moderator_member_id)) order by d.number),'[]')
+    from (select m.* from public.moderation_actions m where m.kind=p_kind and m.item_id=p_item order by m.number desc limit 200) d),
+  'reports',(select jsonb_build_object('rows',coalesce(jsonb_agg(jsonb_build_object('reportId',r.report_id,'reason',r.reason,'note',r.note,'at',member_internal.moment(r.created_at),
+      'open',r.number>c.reports-c.open_reports) order by r.number) filter(where r.number<=after_number+50),'[]'),
+     'next',case when count(*)>50 then (after_number+50)::text end)
+    from public.content_reports r where r.kind=p_kind and r.item_id=p_item and r.number>after_number and r.number<=after_number+51));
+ return member_internal.safety_answer('case',body);
+end $$;
+
+revoke all on all functions in schema member_internal from public,anon,authenticated,service_role;
+revoke all on function public.read_my_standing(),public.read_my_reports(text),public.read_my_notices(text),public.read_case_desk(text,text),public.read_case(text,uuid,text)
+ from public,anon,authenticated,service_role;
+grant execute on function public.read_my_standing(),public.read_my_reports(text),public.read_my_notices(text),public.read_case_desk(text,text),public.read_case(text,uuid,text) to authenticated;
+notify pgrst,'reload schema';

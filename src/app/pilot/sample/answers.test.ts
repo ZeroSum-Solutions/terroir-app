@@ -31,6 +31,11 @@ describe("answer", () => {
     }
   });
 
+  it("promises staff no price that is not on screen", () => {
+    const result = answer("What is the stock worth at cost?", wines, "staff", YEAR);
+    expect(`${result.lead} ${result.detail ?? ""}`).not.toMatch(/shows its list|list and glass price/);
+  });
+
   it("works out margin and cost for owners from sealed stock", () => {
     const held = wines.filter((w) => w.bottles > 0);
     const cost = held.reduce((n, w) => n + w.bottles * w.cost, 0);
