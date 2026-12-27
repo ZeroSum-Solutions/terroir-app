@@ -4,7 +4,7 @@ import {loadVenuePlaces,VenuePlacesDeniedError} from "./venue-places-api";
 import type {VenuePlacesWorkspace} from "@/domains/custody/venue-place-contract";
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from "react";
 import {PressButton} from "@/components/terroir-ui/press-button";
-import {readVenuePlaceRecovery,setAsideVenuePlace,venuePlaceRecoveryKey,venuePlaceStorage,venuePlaceDraftDirty,type VenuePlaceDraft} from "@/domains/custody/venue-place-recovery";
+import {decodeVenuePlaceRecovery,readVenuePlaceRecovery,setAsideVenuePlace,venuePlaceRecoveryKey,venuePlaceStorage,venuePlaceDraftDirty,type VenuePlaceDraft} from "@/domains/custody/venue-place-recovery";
 import {ActionIsland} from "@/components/terroir-ui/action-island";
 import type {LocalServiceWork} from "@/domains/custody/workflow-admission";
 import type {CustodyScope} from "@/domains/custody/contract";
@@ -21,12 +21,18 @@ const noPlaceAccess=(actorUserId:string,scope:CustodyScope):VenuePlacesWorkspace
 function keepsPlaceWork(user:string,scope:CustodyScope){try{const s=readVenuePlaceRecovery(user,scope);return s.journal?.status==="uncertain"||venuePlaceDraftDirty(s.draft);}catch{return false;}}
 /** The exact stored text, to tell whether another window changed it. */
 function keptText(user:string,scope:CustodyScope){try{return venuePlaceStorage()?.getItem(venuePlaceRecoveryKey(user,scope))??null;}catch{return null;}}
+/** Names the kept change, so what is set aside is what was on screen. */
+function keptName(raw:string|null,user:string,scope:CustodyScope){try{const s=decodeVenuePlaceRecovery(raw,user,scope),c=s.journal?.request.command,create=c?c.kind==="create":s.draft.mode==="create",name=c?.kind==="create"?c.name:s.draft.name,kind=c?.kind==="create"?c.placeKind:s.draft.placeKind;return create?`New ${kind}${name?`: ${name}`:""}`:"Move of a sealed bottle";}catch{return null;}}
 /** Shown after access is refused: text the device couldn’t save, and the way to let go of a kept change that can no longer be sent. Service stays held until both are gone. */
 function DeniedKept({actorUserId,scope,onDirty,unsaved,onDiscard}:{actorUserId:string;scope:CustodyScope;onDirty?:(value:boolean)=>void;unsaved:VenuePlaceDraft|null;onDiscard:()=>void}){
- const[shown,setShown]=useState(()=>keptText(actorUserId,scope)),[notice,setNotice]=useState("");
- const set=()=>{const result=setAsideVenuePlace(actorUserId,scope,shown);if(result==="changed")setNotice("The place change was changed in another tab, so nothing was set aside. Check it there first.");else if(result){setNotice("Set aside. A copy stays on this device, and it won’t be sent.");if(!unsaved)onDirty?.(false);}else setNotice("This device couldn’t keep a copy, so nothing was set aside. The place change is still kept here.");setShown(keptText(actorUserId,scope));};
+ const[shown]=useState(()=>keptText(actorUserId,scope)),[notice,setNotice]=useState(""),name=keptName(shown,actorUserId,scope);
+ const set=()=>{const result=setAsideVenuePlace(actorUserId,scope,shown);
+  // The newer change was never on screen here, so only a reload may offer it.
+  if(result==="changed"&&keepsPlaceWork(actorUserId,scope)){setNotice("The place change was changed in another tab, so nothing was set aside. It is still kept; reload the page.");return;}
+  if(!result){setNotice("This device couldn’t keep a copy, so nothing was set aside. The place change is still kept here.");return;}
+  setNotice(result==="changed"?"The place change was already cleared in another tab.":"Set aside. A copy stays on this device, and it won’t be sent.");if(!unsaved)onDirty?.(false);};
  const discard=()=>{onDiscard();if(!keepsPlaceWork(actorUserId,scope))onDirty?.(false);};
- return <>{unsaved&&<UnsavedText draft={unsaved} onDiscard={discard}/>}{keepsPlaceWork(actorUserId,scope)&&<><p>A place change is still kept on this device. It can’t be sent now. Setting it aside keeps a copy and lets you use Service again.</p><PressButton onClick={set}>Set this place change aside</PressButton></>}{notice&&<p role="status">{notice}</p>}</>;
+ return <>{unsaved&&<UnsavedText draft={unsaved} onDiscard={discard}/>}{keepsPlaceWork(actorUserId,scope)&&<><p>A place change is still kept on this device. It can’t be sent now. Setting it aside keeps a copy and lets you use Service again.</p>{name&&<p>{name}</p>}<PressButton onClick={set}>Set this place change aside</PressButton></>}{notice&&<p role="status">{notice}</p>}</>;
 }
 export function VenuePlacesPanel(props:Props){
  const{actorUserId,scope:{actorId,tenantId,venueId}}=props;

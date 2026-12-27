@@ -92,6 +92,24 @@ describe("ways out of a stuck place change in Service",()=>{
   expect(localStorage.getItem(recoveryKey)).toBe(newer);expect(localStorage.getItem(venuePlaceAsideKey(user,scope))).toBeNull();
   expect(container.textContent).toContain("changed in another tab");expect(leaves()).toBe(false);
  });
+ it("never takes up a newer change after access is refused, however often it is pressed",async()=>{
+  await keepUnanswered();let denied=false;
+  vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.startsWith("/api/pilot/places")?denied?denial():Response.json(places):Response.json(stock)));
+  await mountService();await until(()=>container.textContent?.includes("Places and moving bottles")===true);await openPlaces();await until(()=>!!button("Check and send the place change again"));
+  denied=true;await visibility();await until(()=>container.textContent?.includes(`New ${createRequest.command.kind==="create"?createRequest.command.placeKind:""}`)===true&&!!button("Set this place change aside"));
+  localStorage.removeItem(recoveryKey);const s=readVenuePlaceRecovery(user,scope),saved=saveVenuePlaceDraft(s,{...s.draft,name:"Other bin",parentId:id(11),placeKind:"bin"})!;
+  await retainVenuePlace(saved,{...createRequest,command:{...createRequest.command,name:"Other bin"} as typeof createRequest.command});const newer=localStorage.getItem(recoveryKey);expect(newer).toContain("uncertain");
+  await click("Set this place change aside");await click("Set this place change aside");
+  expect(localStorage.getItem(recoveryKey)).toBe(newer);expect(localStorage.getItem(venuePlaceAsideKey(user,scope))).toBeNull();expect(container.textContent).toContain("reload the page");expect(container.textContent).toContain("A place change is still open");
+ });
+ it("lets go of Service when another window already cleared the change after access was refused",async()=>{
+  await keepUnanswered();let denied=false;
+  vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.startsWith("/api/pilot/places")?denied?denial():Response.json(places):Response.json(stock)));
+  await mountService();await until(()=>container.textContent?.includes("Places and moving bottles")===true);await openPlaces();await until(()=>!!button("Check and send the place change again"));
+  denied=true;await visibility();await until(()=>!!button("Set this place change aside"));
+  localStorage.removeItem(recoveryKey);await click("Set this place change aside");
+  expect(container.textContent).toContain("already cleared in another tab");expect(container.textContent).not.toContain("A place change is still open");expect(button("Set this place change aside")).toBeUndefined();expect(leaves()).toBe(true);
+ });
  it("offers no set-aside while the sent change can still be sent",async()=>{
   await keepUnanswered();
   vi.stubGlobal("fetch",vi.fn(async(url:string)=>Response.json(url.startsWith("/api/pilot/places")?{...places,permissions:{managePlaces:true,placeSealed:false}}:stock)));
