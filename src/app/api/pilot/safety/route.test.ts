@@ -9,7 +9,7 @@ vi.mock("next/headers", () => ({ cookies: async () => jar }));
 
 const ORIGIN = "http://127.0.0.1:3100";
 const rpc = (name: string) => `POST /rest/v1/rpc/${name}`;
-const [CONTACT, REPORT, RELATION, HELD, READY] = ["set_member_contact", "report_content", "read_member_contact", "read_held_members", "read_my_follows"].map(rpc);
+const [CONTACT, REPORT, DECIDE, RELATION, HELD, READY] = ["set_member_contact", "report_content", "decide_case", "read_member_contact", "read_held_members", "read_my_follows"].map(rpc);
 const [other, third, operationKey, reportId] = ["c2", "c3", "e1", "f1"].map((end) => `00000000-0000-4000-8000-0000000000${end}`);
 const AT = "2030-01-01T00:00:00.000000Z";
 
@@ -29,9 +29,16 @@ const signIn = async () => (await signInAs(alice)).access;
 
 const item = { kind: "member_profile", id: other };
 const report = { kind: "report", item, reason: "spam", note: "An invented note" };
-const decide = { kind: "decide", item, decision: { action: "dismiss" }, note: "An invented note", seen: { reports: 1, decisions: 0, suspensions: 0 } };
+const decide = (decision: { action: string }) => ({ kind: "decide", item, decision, note: "An invented note", seen: { reports: 3, decisions: 2, suspensions: 1 } });
 const saved = { version: 1, operationKey, replayed: false, outcome: "done" };
 const relation = { version: 1, accountId: alice.id, view: "relation", body: { memberId: other, blocked: true, muted: false } };
+const own = (view: string, body: object) => ({ version: 1, accountId: alice.id, view, body });
+const page = (row: object) => ({ rows: [row], next: "next page" });
+const caseRow = { item, itemState: "visible", about: { memberId: other, handle: "bea", displayName: "Bea" }, openReports: 1, reasons: [{ reason: "spam", count: 1 }], firstAt: AT, lastAt: AT };
+const oneCase = {
+  ...caseRow, seen: { reports: 1, decisions: 0, suspensions: 0 }, suspensions: [], actions: ["dismiss", "hide"], copies: [{ at: AT, text: "Bea", photoIds: [] }],
+  reports: { rows: [{ reportId, reason: "spam", note: null, at: AT, open: true }], next: null }, decisions: [],
+};
 const held = (view: string) => ({ version: 1, accountId: alice.id, view, body: { rows: [{ memberId: other, name: null, at: AT }], next: "next page" } });
 
 beforeEach(async () => {
@@ -51,6 +58,12 @@ describe("what a member does", () => {
     person("block"), person("unblock"), person("mute"), person("unmute"),
     [report, REPORT, { p_kind: "member_profile", p_item: other, p_reason: "spam", p_note: "An invented note" }, { ...saved, kind: "report", item, reportId }] as const,
     [{ ...report, note: null }, REPORT, { p_kind: "member_profile", p_item: other, p_reason: "spam", p_note: null }, { ...saved, kind: "report", item, reportId }] as const,
+    ...([[{ action: "dismiss" }, null, null], [{ action: "hide", rule: "hate" }, "hate", null], [{ action: "suspend", rule: "threat", days: 7 }, "threat", 7],
+      [{ action: "suspend", rule: "threat", days: null }, "threat", null], [{ action: "lift" }, null, null]] as const).map(([decision, rule, days]) => [
+      decide(decision), DECIDE,
+      { p_kind: "member_profile", p_item: other, p_action: decision.action, p_rule: rule, p_days: days, p_note: "An invented note", p_seen_reports: 3, p_seen_decisions: 2, p_seen_suspensions: 1 },
+      { version: 1, operationKey, replayed: false, kind: "decide", item, action: decision.action, decisionId: reportId },
+    ] as const),
   ])("goes to its own function, with their token and their key: $kind", async (command, name, args, answer) => {
     const token = await signIn();
     replies.set(name, says(answer));
@@ -84,22 +97,30 @@ describe("what a member does", () => {
     expect(await post(report)).toMatchObject({ status: 503, message: expect.stringMatching(/^We don't know if this was saved\./u) as string });
   });
 
+  it("keeps the words a moderator gets about a case that moved on", async () => {
+    await signIn();
+    for (const code of ["SAFETY_NOT_MODERATOR", "SAFETY_SUSPENDED", "SAFETY_CASE_CHANGED", "SAFETY_ACTION_UNAVAILABLE"] as const) {
+      replies.set(DECIDE, raise(code));
+      expect(await post(decide({ action: "dismiss" }))).toEqual({ status: SAFETY_REFUSALS[code].status, code, message: SAFETY_REFUSALS[code].message });
+    }
+  });
+
   it("is not ready where the database has no reports yet", async () => {
     await signIn();
     replies.set(REPORT, raise("Could not find the function public.report_content", "PGRST202", 404));
     expect(await post(report)).toMatchObject({ status: 503, code: "not_ready" });
   });
 
-  it("asks nothing of the database for a visitor, another site, a broken request or a decision", async () => {
+  it("asks nothing of the database for a visitor, another site or a broken request", async () => {
     expect(await post(report)).toMatchObject({ status: 401, code: "SETUP_AUTH_REQUIRED" });
     await signIn();
     calls.length = 0;
     expect(await told(await POST(sent(report, {}, { Origin: "https://elsewhere.example" })))).toMatchObject({ status: 403, code: "NOT_ALLOWED" });
     expect(await told(await POST(sent(report, {}, {})))).toMatchObject({ status: 403, code: "NOT_ALLOWED" });
-    for (const command of [{ kind: "block" }, { kind: "block", memberId: other, actorId: third }, { ...report, reason: "other", note: null }, { ...report, item: { ...item, kind: "storage_unit" } }]) {
+    for (const command of [{ kind: "block" }, { kind: "block", memberId: other, actorId: third }, { ...report, reason: "other", note: null }, { ...report, item: { ...item, kind: "storage_unit" } },
+      decide({ action: "hide" }), { ...decide({ action: "dismiss" }), note: null }, { ...decide({ action: "dismiss" }), seen: undefined }]) {
       expect(await post(command)).toMatchObject({ status: 400, code: "SAFETY_REQUEST_INVALID" });
     }
-    expect(await post(decide)).toMatchObject({ status: 503, code: "not_ready" });
     expect(calls).toEqual([]);
   });
 });
@@ -109,6 +130,13 @@ describe("what a member reads", () => {
     [`?view=relation&memberId=${other}`, RELATION, { p_member_id: other }, relation, { ...relation, body: { ...relation.body, memberId: third } }],
     ["?view=blocks", HELD, { p_view: "blocks", p_after: null }, held("blocks"), held("mutes")],
     ["?view=mutes&after=next%20page", HELD, { p_view: "mutes", p_after: "next page" }, held("mutes"), held("blocks")],
+    ["?view=standing", rpc("read_my_standing"), {}, own("standing", { moderator: false, suspension: { rule: "spam", at: AT, until: null } }), own("standing", { moderator: false })],
+    ["?view=reports", rpc("read_my_reports"), { p_after: null }, own("reports", page({ reportId, kind: "member_profile", reason: "spam", note: null, at: AT, outcome: "waiting", decidedAt: null })), held("blocks")],
+    ["?view=notices&after=a", rpc("read_my_notices"), { p_after: "a" }, own("notices", page({ decisionId: reportId, action: "hide", kind: "member_profile", madeAt: AT, rule: "spam", until: null, at: AT })), held("blocks")],
+    ["?view=desk&state=open", rpc("read_case_desk"), { p_state: "open", p_after: null }, own("desk", page(caseRow)), held("blocks")],
+    ["?view=desk&state=decided&after=a", rpc("read_case_desk"), { p_state: "decided", p_after: "a" }, own("desk", page(caseRow)), own("case", oneCase)],
+    [`?view=case&kind=member_profile&id=${other}&after=50`, rpc("read_case"), { p_kind: "member_profile", p_item: other, p_after: "50" }, own("case", oneCase),
+      own("case", { ...oneCase, item: { ...item, id: third } })],
   ])("is their own: %s", async (query, name, args, answer, another) => {
     expect(await get(query)).toMatchObject({ status: 401 });
     expect(calls).toEqual([]);
@@ -124,13 +152,16 @@ describe("what a member reads", () => {
     expect(await get(query)).toMatchObject({ status: 403, code: "PEOPLE_NOT_JOINED" });
   });
 
-  it.each(["standing", "reports", "notices", "desk&state=open", `case&kind=member_profile&id=${other}`])("is not ready yet: %s", async (view) => {
+  it("keeps the words of a refusal about the desk", async () => {
     await signIn();
-    expect(await get(`?view=${view}`)).toMatchObject({ status: 503, code: "not_ready" });
-    expect(calls).toEqual([]);
+    replies.set(rpc("read_case_desk"), raise("SAFETY_NOT_MODERATOR"));
+    expect(await get("?view=desk&state=open")).toMatchObject({ status: 403, code: "SAFETY_NOT_MODERATOR" });
+    replies.set(rpc("read_case"), raise("SAFETY_NOT_FOUND"));
+    expect(await get(`?view=case&kind=member_profile&id=${other}`)).toMatchObject({ status: 404, code: "SAFETY_NOT_FOUND" });
   });
 
-  it.each(["", "?view=toString", "?view=relation", "?view=relation&memberId=1", "?view=blocks&after=", "?view=blocks&view=mutes", "?view=blocks&accountId=1", `?view=relation&memberId=${other}&memberId=${third}`])("refuses what no screen asks: %s", async (query) => {
+  it.each(["", "?view=toString", "?view=relation", "?view=relation&memberId=1", "?view=blocks&after=", "?view=blocks&view=mutes", "?view=blocks&accountId=1", "?view=standing&after=a", "?view=desk", "?view=desk&state=all",
+    `?view=case&id=${other}`, `?view=case&kind=storage_unit&id=${other}`, `?view=case&kind=member_profile&id=${other}&after=0`, `?view=relation&memberId=${other}&memberId=${third}`])("refuses what no screen asks: %s", async (query) => {
     await signIn();
     expect(await get(query)).toMatchObject({ status: 400, code: "SAFETY_REQUEST_INVALID" });
     expect(calls).toEqual([]);
