@@ -26253,13 +26253,15 @@ language sql stable security definer set search_path='' as $$
  from public.venues v where v.business_id in (select g.tenant_id from public.scope_grants g where g.actor_id=p_actor and g.revoked_at is null)
   and public.pilot_stock_scope_visible(v.business_id,v.id) $$;
 
--- Whose command it is, or null. Until it ends no grant changes, and the account is neither disabled nor deleted.
+-- Whose command it is, or null. Until it ends no grant changes, and the account is neither disabled, deleted nor given to another.
 create function member_internal.lock_linker() returns uuid language plpgsql volatile security definer set search_path='' as $$
+declare a uuid;
 begin
  perform member_internal.lock_account();
  perform scope_internal.grant_membership_gate(false);
- perform 1 from public.actors x where x.auth_user_id=auth.uid() for share;
- return member_internal.own_actor();
+ a:=member_internal.own_actor();
+ perform 1 from public.actors x where x.id=a and x.auth_user_id=auth.uid() and x.disabled_at is null for share;
+ return case when found then a end;
 end $$;
 
 -- The release of a wine that the caller may link, with everything that says so locked until the command ends. Seeing the stock and
