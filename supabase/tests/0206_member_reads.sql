@@ -268,4 +268,37 @@ select is(jsonb_array_length(member_internal.item_photos_for_report('post',pg_te
 -- A description: 300 characters as the port counts them, without any white space around it.
 select is((select array_agg(member_internal.photo_text_ok(t) order by o) from unnest(array[repeat(chr(128512),300),repeat(chr(128512),301),'a'||chr(160)||'b',chr(160),chr(12288)||'a','a'||chr(65279),'a'||chr(8232),'a ','a'||chr(8203),null]) with ordinality x(t,o)),
  array[true,false,true,false,false,false,false,false,true,false],'what passes, and what the port would trim');
+-- What a moderator still sees: evidence that was deleted, but not in their own case, and a photo that was only taken off the reported item.
+select pg_temp.add(1,n) from generate_series(700,701) n;
+insert into s_item values(pg_temp.key(230),8,'everyone'),(pg_temp.key(231),1,'only_me'),(pg_temp.key(232),1,'only_me');
+select pg_temp.attach(1,'post',i,n) from (values(230,700),(231,701),(232,701)) v(i,n);
+select is(pg_temp.report(3,700,230)||' '||pg_temp.report(3,701,231),'done done','two more reports');
+select pg_temp.as_user(1);
+select public.delete_media(pg_temp.key(702),jsonb_build_object('kind','delete','mediaId',pg_temp.photo(700)));
+select member_internal.attach_media(pg_temp.actor(1),'post',pg_temp.key(231),jsonb_build_object('shown',jsonb_build_array(pg_temp.photo(701)),'photos','[]'::jsonb));
+select is((select array_agg(m.deleted_at is null order by m.media_id) from public.member_media m where m.media_id in (pg_temp.photo(700),pg_temp.photo(701))),array[false,true],'one is deleted, one only taken off');
+create function pg_temp.evidence(who integer) returns text language plpgsql as $$
+begin perform pg_temp.as_user(who);return public.read_media(pg_temp.photo(700))||' '||public.read_media(pg_temp.photo(701));end $$;
+select is(pg_temp.evidence(i),e,w)
+ from (values(7,'true true','a moderator sees both'),(8,'false true','one who wrote the reported post doesn''t see its deleted photo'),(3,'false false','who reported them sees neither')) v(i,e,w);
+-- As the callers they are for, not as postgres: each needs the rights of its owner.
+create function pg_temp.by_role(r text,q text) returns text language plpgsql as $$
+declare said text;
+begin execute format('set local role %I',r);execute q into said;reset role;return said;end $$;
+select pg_temp.as_user(3);
+select is(pg_temp.by_role(r,format(q,pg_temp.photo(n))),e,'as '||r||': '||q) from (values
+ ('authenticated','select public.read_media(%L)',1,'true'),('authenticated','select public.read_media(%L)',701,'false'),
+ ('authenticated','select jsonb_array_length(public.read_my_media(%L)->''photos'')>0',1,'true'),
+ ('service_role','select public.public_read_media(%L)',1,'true'),
+ ('service_role','select cardinality(public.claim_media_removals(1))<=1 and %L is not null',1,'true'),
+ ('service_role','select cardinality(public.confirm_media_removed(array[%L]::uuid[]))',1,'0')) v(r,q,n,e);
+select is(public.confirm_media_removed('{}'::uuid[]),'{}'::uuid[],'an empty confirmation is fine');
+-- An outdated age answer closes other people's photos, not one's own.
+select pg_temp.add(10,710);
+select pg_temp.as_user(10);
+select is(public.read_media(pg_temp.photo(710)),true,'ada still sees her own photo');
+select throws_ok($$select public.read_media(pg_temp.photo(1))$$,'42501','PEOPLE_AGE_NEEDED','and is asked her age for another');
+-- A receipt for what is stored already needs no standing.
+select is(pg_temp.report(3,711,222)||' '||pg_temp.decide(7,712,222,'suspend'),'done suspend','max is suspended again');
+select is(pg_temp.start(2,600,1)->>'state','stored','and still gets the receipt of a stored photo');
 select * from finish();
