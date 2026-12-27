@@ -124,6 +124,8 @@ describe("what a person does with a wine page", () => {
       replies.set(rpc(name), missing(name));
       expect(await post(command)).toMatchObject({ status: 503, code: "not_ready" });
     }
+    replies.set(PAGE, () => Response.json({ code: "PGRST202", message: "Could not find the function public.public_wine_page(p_wine_id)", details: null, hint: "Perhaps you meant to call the function public.public_wine_page(p_other)" }, { status: 404 }));
+    expect(await get(`?view=wine&id=${wineId}`, saidYes()), "it is there with other arguments").not.toHaveProperty("code", "not_ready");
     replies.set(PAGE, missing("public_wine_page"));
     expect(await get(`?view=wine&id=${wineId}`, saidYes())).toMatchObject({ status: 503, code: "not_ready" });
     replies.set(MINE, missing("read_my_wines"));
@@ -150,6 +152,18 @@ describe("what a person does with a wine page", () => {
     for (const body of [JSON.stringify({ version: 1, accountId: alice.id, operationKey, command: link }).padEnd(32769), "{"]) {
       expect(await told(await POST(new Request(`${ORIGIN}/api/pilot/wines`, { method: "POST", headers: { Origin: ORIGIN }, body })))).toMatchObject({ status: 400, code: "WINES_REQUEST_INVALID" });
     }
+    expect(calls).toEqual([]);
+  });
+
+  it("gives up on a body that never ends, before it calls anything", async () => {
+    await signIn();
+    vi.useFakeTimers();
+    try {
+      const body = new ReadableStream({ start: (stream) => { stream.enqueue(new TextEncoder().encode("{")); } });
+      const answer = POST(new Request(`${ORIGIN}/api/pilot/wines`, { method: "POST", headers: { Origin: ORIGIN }, body, duplex: "half" } as RequestInit));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await told(await answer)).toMatchObject({ status: 408, code: "REQUEST_TIMEOUT", message: expect.stringContaining("this try saved nothing") as string });
+    } finally { vi.useRealTimers(); }
     expect(calls).toEqual([]);
   });
 
