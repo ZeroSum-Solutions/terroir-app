@@ -16,6 +16,8 @@ export const modelMessageSchema = z.strictObject({
   role: z.enum(MODEL_ROLES),
   text: z.string(),
   callId: z.string().min(1).optional(),
+  /** On a person's earlier question: the assistant took it as stock work. */
+  accepted: z.literal(true).optional(),
 });
 export type ModelMessage = z.infer<typeof modelMessageSchema>;
 

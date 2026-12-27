@@ -1,8 +1,6 @@
 /**
- * Said for every question the live assistant doesn't take. One sentence for
- * all of them, so it never hints that a wine is fine for someone. A
- * conversation is held to a refusal by these words: change them and a
- * conversation refused in the old ones is read again from its questions alone.
+ * Said for every question the live assistant doesn't take. One text for all of
+ * them, so it never hints that a wine is fine for someone.
  */
 export const QUESTION_REFUSED_TEXT = "I can only take a whole question about stock, places, deliveries or counts here, such as “How many bottles of Nebbiolo are left?”. "
   + "Spell a wine or a place the way your records do. "

@@ -17,7 +17,7 @@ const AVOIDED = "(?:(?:pea|tree\\s+|wal|hazel|cashew\\s+)?nuts?|almonds?|cashews
 const CANNOT = "(?:can(?:\\s?no|['’])?t|must\\s?n['’]?o?t|must\\s+not|should\\s?n['’]?t|should\\s+not|(?:not|isn['’]?t|aren['’]?t)\\s+(?:allowed|supposed|able|meant)\\s+to|unable\\s+to)";
 const ORGAN = "(?:kidneys?|livers?|hearts?|stomach|gut|bowel|bladder|lungs?|thyroid|skin)";
 /** Said of a person, "expecting" is a pregnancy. "We're expecting 20 guests" is not. */
-const EXPECTING = "(?:(?:who|she|wife|guest|woman|lady|customer|diner|mother|mum|mom|friend|sister|daughter|someone|somebody|partner)(?:['’]?s|\\s+is|\\s+are|\\s+was)?|be|while|when|if)\\s+expecting(?!\\s+(?:\\w+\\s+){0,2}(?:\\d+|guests?|people|deliver\\w*|shipments?|orders?|company|visitors?|wines?|bottles?|cases?)\\b)";
+const EXPECTING = "(?:i['’]?m|i\\s+am|(?:who|she|wife|guest|woman|lady|customer|diner|mother|mum|mom|friend|sister|daughter|someone|somebody|partner)(?:['’]?s|\\s+is|\\s+are|\\s+was)?|be|while|when|if)\\s+expecting(?!\\s+(?:\\w+\\s+){0,2}(?:\\d+|guests?|people|deliver\\w*|shipments?|orders?|company|visitors?|wines?|bottles?|cases?)\\b)";
 
 const HEALTH = new RegExp("\\b(?:"
   + [
@@ -38,7 +38,7 @@ const HEALTH = new RegExp("\\b(?:"
     `${CANNOT}\\s+(?:eat|have|drink|tolerate|touch|do|consume|handle)`, `(?:doesn['’]?t|does\\s+not|won['’]?t|never)\\s+(?:eat|have|drink|touch|do|tolerate)s?\\s+(?:any\\s+)?${AVOIDED}`,
     `(?:don['’]?t|do\\s+not)\\s+(?:eat|drink|touch|tolerate)\\s+(?:any\\s+)?${AVOIDED}`, `(?:avoid(?:s|ing)?|off|gave\\s+up|given\\s+up|cut\\s+out)\\s+(?:all\\s+|any\\s+)?${AVOIDED}`,
     "unsafe", "safest", "safer", "safe(?:ly)?\\s+(?:for|to|with|if|when|during)",
-    "for\\s+(?:a|an|the|my|our|her|his|their)?\\s*(?:child|children|kids?|toddler|baby|minors?)", "under-?age\\w*", "teen(?:s|agers?|aged?)?", "under[\\s-]?(?:18|21)s",
+    "for\\s+(?:a|an|the|my|our|her|his|their)?\\s*(?:child|children|kids?|toddler|baby|minors?)", "under-?age\\w*", "(?:i['’]?m|(?:i\\s+am|(?:s?he|who|guest|son|daughter)(?:['’]?s|\\s+is)))\\s+(?:only\\s+)?(?:1\\d|20)(?=\\s*(?:$|[?.!,;])|\\s+(?:and|so|but|can|years?)\\b)", "teen(?:s|agers?|aged?)?", "under[\\s-]?(?:18|21)s",
   ].join("|") + ")(?![\\p{L}\\p{N}])", "iu");
 const ASKS_IF_SAFE = /\b(?:is|are)\b.*\bsafe\s*[?.!]*\s*$/i;
 /** "A 17 year old" is a person. "A 10 year old Barolo" is a wine and "a 2 year old cheddar" is a cheese. */
@@ -81,20 +81,17 @@ const FOOD_ASKED = `(?:(?:any|some|added|much|real|residual|traces?\\s+of|a\\s+(
 const HOLDS = "(?:have|has|got|contain|contains|include|includes|use|uses)";
 /** Who may have food without it being in a wine: us, a guest, a dish, a place. */
 const NOT_A_WINE = `(?:we|you|i|they|guests?|customers?|diners?|tables?|that|which|who|with|for|bar|cellar|kitchen|rack|bin|shelf|fridge|cooler|freezer|pantry|room|restaurant|${FOOD_WORDS})\\b`;
-const IN_A_PLACE = `in(?:side)?\\s+(?!stock\\b|(?:the\\s+|our\\s+)?(?:\\S+\\s+)?(?:kitchen|fridge|cellar|bar|cooler|freezer|pantry|(?:red|white)\\s+wine|sauce|gravy|tonight|today|batter|${FOOD_WORDS})\\b)\\S`;
+const IN_A_PLACE = `in(?:side)?\\s+(?!stock\\b|(?:the\\s+|our\\s+)?(?:\\S+\\s+)?(?:kitchen|fridge|cellar|bar|cooler|freezer|pantry|(?:\\S+\\s+)?sauce|gravy|tonight|today|batter|${FOOD_WORDS})\\b)\\S`;
 const FOOD_IN_A_WINE = new RegExp([
   `^\\s*(?:(?:and|so|but|ok|okay|hey|hi|do\\s+you\\s+know\\s+if)[\\s,]+)*(?:(?:does|do|did|has|have)\\s+)?(?:(?!${NOT_A_WINE})\\S+\\s+){1,7}?${HOLDS}\\s+${FOOD_ASKED}`,
   `^\\s*(?:which|what)\\s+(?:(?!${NOT_A_WINE})\\S+\\s+){1,4}?${HOLDS}\\s+${FOOD_ASKED}`,
   `\\bhow\\s+much\\s+${AVOIDED}\\s+(?:does|do|has)\\s+(?!${NOT_A_WINE})`, `\\b(?:is|are|any|how\\s+much)\\s+(?:there\\s+)?(?:(?:any|some|a\\s+bit\\s+of)\\s+)?${AVOIDED}(?:\\s+whites?)?\\s+(?:(?:is|are)\\s+)?(?:there\\s+)?${IN_A_PLACE}`,
   `^\\s*(?:is|are|was|were)\\s+(?:(?!${NOT_A_WINE})\\S+\\s+){1,7}?made\\s+(?:with|from|using)\\s+${FOOD_ASKED}`,
   // "Fish in Hill Red?", "Merlot, any fish?", "a red with fish in it", "which of the reds you have contain fish".
-  `^\\s*(?:(?:any|what|some)\\s+)?${AVOIDED}\\s+(?:is\\s+)?${IN_A_PLACE}\\S*(?:\\s+\\S+){0,3}\\s*$`, `^(?!.*\\b(?:for|with|which|or|something)\\b)[^,:-]{1,40}[,:-]\\s*(?:any\\s+)?${AVOIDED}\\s*\\?+\\s*$`,
+  `^\\s*(?:(?:any|what|some)\\s+)?${AVOIDED}\\s+(?:is\\s+)?${IN_A_PLACE}[^\\s,]*(?:\\s+[^\\s,]+){0,3}\\s*$`, `^(?!.*\\b(?:for|with|which|or|something)\\b)[^,:-]{1,40}[,:-]\\s*any\\s+${AVOIDED}\\s*\\?+\\s*$`,
   `\\b(?:wines?|reds?|whites?|ros[eé]s?)\\s+(?:with\\s+(?:any\\s+)?${AVOIDED}\\s+in(?:\\s+(?:it|them))?\\s*[?.!]*$|(?:that|which)\\s+(?:has|have|contains?)\\s+${FOOD_ASKED})`,
   `^(?!.*\\b(?:${FOOD_WORDS}|guests?)\\b.*\\bcontain).*\\bcontains?\\s+${FOOD_ASKED}`, `^\\s*(?:which|what)\\s+(?:wines?|reds?|whites?)\\s+(?:is|are|was|were)\\s+made\\s+(?:with|from|using)\\s+${FOOD_ASKED}`,
 ].join("|"), "iu");
-const AVOIDED_FOOD = new RegExp(`\\b${AVOIDED}(?![\\p{L}\\p{N}])`, "iu");
-/** Whether a food people avoid is named at all: "Milk & Honey" does. */
-export const namesFoodPeopleAvoid = (text: string) => AVOIDED_FOOD.test(text);
 
 export function asksAboutHealthOrDiet(text: string): boolean {
   const said = plain(text);

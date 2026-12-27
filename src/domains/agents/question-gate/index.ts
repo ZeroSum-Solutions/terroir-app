@@ -1,59 +1,50 @@
 import type { ModelMessage } from "../model/port";
-import { readQuestion } from "./read-question";
-import { NameBook, type VenueNames } from "./recorded-names";
-import { QUESTION_REFUSED_TEXT } from "./refusal";
+import { nameSets, readQuestion, type Reading, type VenueNames } from "./read-question";
 
-export { readQuestion, type Reading } from "./read-question";
-export { NameBook, type VenueNames } from "./recorded-names";
+export type { VenueNames } from "./read-question";
 export { QUESTION_REFUSED_TEXT } from "./refusal";
 
 export type GateInput = Readonly<{
-  /** The conversation so far, the question being answered now included. */
+  /** The conversation so far, the question being answered now included. An earlier question the assistant took carries `accepted`. */
   messages: readonly ModelMessage[];
-  /** Whether this conversation holds a refused question older than `messages` goes back. */
-  refusedEarlier?: boolean;
-  /** Questions in this conversation that never got an answer, so `messages` leaves them out. */
-  unanswered?: readonly string[];
-  /** Reads the venue's names. Asked only when a word is not a plain word of the trade; null when this person may not see them. */
-  readNames(): Promise<VenueNames | null>;
+  /** Whether a question between the last of the history and this one never got an answer. */
+  unansweredBefore?: boolean;
+  /** Reads the venue's names, at least every one that shares a word with `said`. Null when this person may not see them; a throw ends the turn. */
+  readNames(said: string): Promise<VenueNames | null>;
 }>;
 
-/** `held` names the messages, by index, that no provider may be shown: a refused question and its reply. */
-export type GateVerdict = Readonly<{ allowed: boolean; held: ReadonlySet<number> }>;
+/** `shown` holds the indexes of the messages a provider may see: accepted questions, their answers and this question. */
+export type GateVerdict = Readonly<{ allowed: boolean; shown: ReadonlySet<number> }>;
 
 /**
- * Whether the live model may be asked the last question. Once a question was
- * refused, a follow-up is refused for the rest of the conversation, because
- * "And the Merlot?" goes on with it and says nothing of what it was. A question
- * that is whole on its own is still taken.
+ * Whether the live model may be asked the last question. Every earlier question
+ * is refused unless it is marked accepted and still reads as one now. A
+ * follow-up needs the question right before it to be such a one.
  */
-export async function gateQuestion({ messages, refusedEarlier = false, unanswered = [], readNames }: GateInput): Promise<GateVerdict> {
-  let names: NameBook | null | undefined;
-  const read = async (text: string) => {
-    const reading = readQuestion(text, null);
+export async function gateQuestion({ messages, unansweredBefore = false, readNames }: GateInput): Promise<GateVerdict> {
+  const questions = messages.flatMap((message, index) => (message.role === "user" ? [index] : []));
+  const looked = questions.filter((index) => index === questions.at(-1) || messages[index].accepted).map((index) => messages[index].text);
+  let names: ReturnType<typeof nameSets> | null | undefined;
+  const read = async (text: string, mayFollow: boolean) => {
+    const reading = readQuestion(text, null, mayFollow);
     if (reading !== "unnamed") return reading;
     if (names === undefined) {
-      const found = await readNames();
-      names = found && new NameBook(found);
+      const found = await readNames(looked.join("\n"));
+      names = found && nameSets(found);
     }
-    return names ? readQuestion(text, names) : "other";
+    return names === null ? "other" : readQuestion(text, names, mayFollow);
   };
-  const asked = messages.flatMap((message, index) => (message.role === "user" ? [index] : []));
-  const current = asked.at(-1);
-  if (current === undefined) return { allowed: false, held: new Set() };
-  const held = new Set<number>();
-  let refused = refusedEarlier;
-  // One that failed may still have been a question to refuse, and a follow-up can't skip over it.
-  for (const text of unanswered) refused = refused || await read(text) === "other";
-  for (const index of asked.slice(0, -1)) {
-    const reply = messages[index + 1]?.role === "assistant" ? messages[index + 1].text : null;
-    const reading = reply === QUESTION_REFUSED_TEXT ? "other" : await read(messages[index].text);
-    // The question an old follow-up went on with may be older than the history that is kept.
-    if (reading === "whole" || reading === "follow_up" && !refused) continue;
-    refused = true;
-    held.add(index);
-    if (reply !== null) held.add(index + 1);
+  const shown = new Set<number>();
+  // The first question in view may itself go on from an accepted one that is too old to be here.
+  let before = questions.length > 1;
+  for (const index of questions) {
+    const now = index === questions.at(-1), { text, accepted } = messages[index];
+    if (now && unansweredBefore) before = false;
+    const reading: Reading = now || accepted ? await read(text, before) : "other";
+    before = reading === "whole" || reading === "follow_up";
+    if (!before) continue;
+    shown.add(index);
+    if (!now && messages[index + 1]?.role === "assistant") shown.add(index + 1);
   }
-  const reading = await read(messages[current].text);
-  return { allowed: reading === "whole" || reading === "follow_up" && !refused && asked.length > 1, held };
+  return { allowed: before, shown };
 }
