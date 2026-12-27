@@ -26,7 +26,7 @@ const IN_THE_WINE = new RegExp([
 /** How full a bottle is. "How much sugar is in the bottle" is not that. */
 const POLITELY = "^\\s*(?:(?:can|could)\\s+you\\s+)?(?:(?:please\\s+)?(?:tell|show)\\s+(?:me|us)\\s+)?";
 const LEFT = "(?:left|remaining)";
-const THE_BOTTLE = "(?:the|this|that)\\s+(?:open\\s+)?bottle(?:\\s+of\\s+.+)?";
+const THE_BOTTLE = "(?:the|this|that)\\s+(?:open\\s+)?bottle(?:\\s+of\\s+(?:(?!(?:and|but|or)\\s+(?:does|do|is|has|are|what|how)\\b)[^,;.?!])+)?";
 const HOW_MUCH_LEFT = new RegExp([
   `${POLITELY}how\\s+(?:much(?:\\s+wine)?|many\\s+(?:ml|cl|oz|ounces|glasses|pours))\\s+(?:is|are)\\s+(?:still\\s+)?(?:${LEFT}\\s+)?in\\s+${THE_BOTTLE}\\s*[?.!]*$`,
   // "How much sugar is left in it" is not about the bottle.
@@ -56,8 +56,8 @@ export function asksWhatAWineContains(said: string): boolean {
 
 /** Bottles are in a place or a size: "How many bottles of Barolo are in 2B?", "any bottles of Barolo in magnum". */
 const BOTTLES_OF = /\b(?:bottles?|btls?|cases?)\s+of\b.*\bin\b|^\s*how\s+many\s+(?:bottles|btls|cases)\s+are\b.*\bin\b/iu;
-/** The whole of what follows "in", because "19 Crimes" is a wine: "How many Barolo are in 2B?" */
-const CODE_OR_SIZE = `(?:the\\s+)?(?:${CODE}|magnums?|halves|jeroboams?)\\s*[?.!]*$`;
+/** "In the magnum" is in one bottle. The whole of what follows "in", because "19 Crimes" is a wine: "How many Barolo are in 2B?" */
+const CODE_OR_SIZE = `(?:(?:the\\s+)?${CODE}|magnums?|halves|jeroboams?)\\s*[?.!]*$`;
 /** "Is there milk in Hill Red?", for when nothing here has those names. */
 export const asksWhatIsInIt = (said: string) => !BOTTLES_OF.test(said) && new RegExp(`^(?!.*\\b(?:do|have)\\s+(?:we|you)\\b).*(?<!walk[\\s-])\\bin\\s+(?!stock\\b|total\\b|all\\b|${CODE_OR_SIZE}|.*\\b${PLACE}\\b)\\S`, "iu").test(said) && !HOW_MUCH_LEFT.test(said);
 /** "How many bottles of Barolo are left?" asks for a count and nothing else. */

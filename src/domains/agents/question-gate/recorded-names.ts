@@ -9,7 +9,7 @@ export const fold = (text: string) => text.normalize("NFKD").replace(/\p{M}/gu, 
 /** A label that ends as a place does, or is a code alone: "Rack A-1", "Walk-in", "A-01". "What is in the House Red" asks about a wine, whatever a shelf is called. */
 const SAYS_PLACE = /(?:^| )(?:cellar|bar|fridge|cooler|rack|bin|shelf|room|store|storeroom|kitchen|cabinet|warehouse|basement|door|wall|walk in)(?: (?:\d{1,3}[a-z]?|[a-z]\d{0,3})){0,2}$|^[a-z] ?\d{1,3}$/;
 /** A name that says how much of something a wine has, whatever word it uses. Nothing here records that, so it is no plain name. */
-const PROMISES = /sugar|alcohol|calorie|\bcarb/;
+const PROMISES = /sugar|alcohol|calorie|\bcarb|\babv\b/;
 const speaksOfHealth = (said: string) => asksAboutHealthOrDiet(said) || PROMISES.test(said);
 /** A name that goes on from the words before it: "do we have any for my mother", "what about with pills". */
 const GOES_ON = /^(?:for|with|without|if|when|after|before|while|and|or|can|is|in|to|my)\b/;
