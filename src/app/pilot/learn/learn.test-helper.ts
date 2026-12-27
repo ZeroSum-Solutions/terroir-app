@@ -133,6 +133,8 @@ export async function comeBack() {
   loseFocus();
   await settle();
 }
+/** A device that keeps nothing in its tabs. */
+export const keepNothing = () => vi.stubGlobal("sessionStorage", { length: 0, key: () => null, getItem: () => null, setItem: () => { throw new Error("Full."); }, removeItem: () => undefined, clear: () => undefined });
 /** Keeps back the answers to reads of this view until it is opened. */
 export function holdReads(view: string) {
   const answer = gate(), { fetch } = globalThis;

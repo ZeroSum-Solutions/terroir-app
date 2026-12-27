@@ -54,5 +54,5 @@ export function useLearnCommand(accountId: string | null, earlier?: Unsure[]) {
     return sent;
   }
 
-  return { send, busy, problem, unsure, /** For when the person has dealt with the problem. */ reset: () => setProblem(null) };
+  return { send, busy, problem, unsure, /** For when the person has dealt with the problem. */ reset: () => setProblem(null), /** And when what was sent before doesn't matter any more. */ forget: () => setUnsure([]) };
 }

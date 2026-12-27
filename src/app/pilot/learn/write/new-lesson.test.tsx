@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { cleanup, mount } from "@/test/render";
 
-import { button, comeBack, estate, fields, focusedWords, gate, holdReads, links, mo, press, pretendLearn, publish, readable, scrolledWords, settle, type } from "../learn.test-helper";
+import { ana, button, comeBack, estate, fields, focusedWords, gate, holdReads, keepNothing, links, mo, press, pretendLearn, publish, readable, scrolledWords, settle, type } from "../learn.test-helper";
 import { LessonList } from "../lesson-list";
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }));
@@ -311,6 +311,17 @@ describe("a form that is open when the writer comes back to the tab", () => {
     expect(document.activeElement).toBe(document.body);
   });
 
+  it("says why a link is held while the form can't be seen", async () => {
+    keepNothing();
+    const page = await write(), held = "This device can’t keep what you typed. Wait for this page to load, or reload it to throw that away.";
+    await type(page, "Title", "Mine");
+    server.lost = ["lessons", "authoring"];
+    await comeBack();
+    expect(readable(page)).not.toContain(held);
+    await act(async () => { expect(requestWorkspaceNavigation("/pilot/home")).toBe(false); });
+    expect(readable(page)).toContain(held);
+  });
+
   it("stays with its words when the writer may not write any more", async () => {
     server.learn.members.get(mo)!.moderator = false;
     server.learn.producers.get(estate)!.team[mo] = "manager";
@@ -321,6 +332,32 @@ describe("a form that is open when the writer comes back to the tab", () => {
     expect(fields(page, "Title")[0].value).toBe("Mine");
     expect(page.querySelector('[role="alert"]')?.textContent).toBe("You can’t write lessons any more. Copy what you want to keep.");
     expect(button(page, "Publish")).toBeUndefined();
+  });
+
+  it.each([["who may not write any more", () => { server.learn.members.get(mo)!.moderator = false; }, "You can’t write lessons any more. Copy what you want to keep."], ["whose account was turned off", () => { server.learn.members.get(mo)!.turnedOff = true; }, "You can’t publish this right now."]])("stays for a writer %s when the device can't keep its words, and offers nothing that can't be done", async (_, lose, why) => {
+    keepNothing();
+    const page = await write();
+    await press(page, "Publish");
+    await fill(page);
+    lose();
+    await comeBack();
+    expect(fields(page, "Title")[0].value).toBe("Why cork matters");
+    expect([...page.querySelectorAll("form [role=alert]")].map(({ textContent }) => textContent)).toEqual([why, "This device can’t keep what you typed. Copy it or throw it away, then leave."]);
+    expect(button(page, "Publish")).toBeUndefined();
+    await act(async () => { expect(requestWorkspaceNavigation("/pilot/home")).toBe(false); });
+    expect([...page.querySelectorAll("form [role=alert]")].map(({ textContent }) => textContent)).toEqual([why, "This device can’t keep what you typed. Copy it or throw it away, then leave."]);
+  });
+
+  it("makes way for the age page once its writer is signed out, also when the device can't keep the words", async () => {
+    keepNothing();
+    const page = await write();
+    await type(page, "Title", "Mine");
+    server.signedIn = null;
+    server.nextRead = [1, 2].map(() => Response.json({ code: "age_needed", message: "Confirm." }, { status: 403 }));
+    await comeBack();
+    expect(router.replace).toHaveBeenCalledWith(expect.stringContaining("/pilot/age?next="));
+    await comeBack();
+    expect(page.textContent).toContain("This device couldn’t keep what you typed, so that is gone.");
   });
 
   it("stays when one check says that the sign-in ended", async () => {
@@ -392,6 +429,34 @@ describe("a form that is open when the writer comes back to the tab", () => {
     expect(sessionStorage.length).toBe(0);
   });
 
+  it.each([["whose account was turned off", () => { server.learn.members.get(mo)!.turnedOff = true; }], ["without a profile", () => { server.learn.members.delete(mo); }]])("keeps the way to their words in its place for a writer %s", async (_, lose) => {
+    const page = await write();
+    await type(page, "Title", "Mine");
+    await press(page, "Close and keep my words");
+    lose();
+    await comeBack();
+    const see = button(page, "See the lesson you were writing"), answers = [gate(), gate()];
+    see.focus();
+    const { fetch } = globalThis;
+    vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => { await answers[address.includes("authoring") ? 1 : 0].shut; return fetch(address, init); });
+    await comeBack();
+    expect(see.closest("[inert]")).not.toBeNull();
+    expect(see.closest("[hidden]")).toBeNull();
+    for (const { open: arrive } of answers) await arrive();
+    expect(see.isConnected && see.closest("[inert]") === null).toBe(true);
+    expect(document.activeElement).toBe(see);
+  });
+
+  it("shows one red button to a writer without a profile who opens both of their lists", async () => {
+    const page = await write();
+    await type(page, "Title", "Mine");
+    server.learn.members.delete(mo);
+    await comeBack();
+    await press(page, "Lessons you finished");
+    expect(page.querySelectorAll("a[href='/pilot/people/join']")).toHaveLength(2);
+    expect(page.querySelectorAll(".bg-primary")).toHaveLength(1);
+  });
+
   it("doesn't look like someone who may not write while that is still asked", async () => {
     const page = await write();
     await type(page, "Title", "Mine");
@@ -400,6 +465,26 @@ describe("a form that is open when the writer comes back to the tab", () => {
     expect(again.textContent).not.toContain("Your lessons");
     await answer.open();
     expect(button(again, "Go on with your new lesson")).toBeDefined();
+  });
+
+  it("says that the way back to kept words could not be read, and tries again", async () => {
+    const page = await write();
+    await type(page, "Title", "Mine");
+    await cleanup();
+    server.lost = ["authoring"];
+    const again = await open();
+    server.lost = [];
+    await press(again, "Try again");
+    expect(document.activeElement).toBe(button(again, "Go on with your new lesson"));
+  });
+
+  it("tells a writer whose sign-in ended when this device could not keep the words", async () => {
+    keepNothing();
+    const page = await write();
+    await type(page, "Title", "Mine");
+    server.signedIn = null;
+    await comeBack();
+    expect(page.querySelector('[role="alert"]')?.textContent).toBe("You’re signed out. This device couldn’t keep what you typed, so that is gone.Sign in");
   });
 
   it("tells a writer whose sign-in ended that the words are still there", async () => {
@@ -414,5 +499,18 @@ describe("a form that is open when the writer comes back to the tab", () => {
     server.nextRead = [401, 401].map((status) => Response.json({ message: "Sign in again." }, { status }));
     await comeBack();
     expect(page.textContent).toContain("The lesson you were writing is still in this tab.");
+  });
+
+  it("gives an answer that came for the person before to nobody", async () => {
+    const page = await write(), answer = gate();
+    await fill(page);
+    server.hold = answer.shut;
+    await press(page, "Publish");
+    server.signedIn = ana;
+    await comeBack();
+    await answer.open();
+    expect(router.push).not.toHaveBeenCalled();
+    expect(page.textContent).not.toContain("published");
+    expect(sessionStorage.length).toBe(0);
   });
 });

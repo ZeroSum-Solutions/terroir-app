@@ -4,21 +4,29 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { LESSON_LIMITS, type LearnCommand, type LearnResult, type LessonAuthor } from "@/domains/pilot/learn/port";
+import { LEARN_REFUSALS, LESSON_LIMITS, type LearnCommand, type LearnResult, type LessonAuthor } from "@/domains/pilot/learn/port";
 
 import { readDraft, useLeaveGuard, useLeaveGuardWithWords } from "../../setup/setup-api";
+import type { LearnProblem } from "../learn-api";
 import { LearnProblemCard, Own } from "../learn-parts";
 import { nameOf } from "../learn-words";
 import styles from "../learn.module.css";
 import { useLearnCommand } from "../use-learn-command";
-import { Part, Parts } from "./form-parts";
-import { contentOf, draftSlot, EMPTY_DRAFT, keepWords, keptOf, nextKey, problemsOf, type Draft, type Kept, type Section, type Source } from "./lesson-draft";
+import { Newer, Part, Parts, Wines } from "./form-parts";
+import { contentOf, draftOf, draftSlot, EMPTY_DRAFT, keepWords, keptOf, nextKey, noteOf, problemsOf, type Base, type Draft, type Kept, type Section, type Source } from "./lesson-draft";
 import { AskFirst, Field, HELD, heldLines } from "./write-parts";
 
-export type Published = Extract<LearnResult, { kind: "publish" }>;
-/** `no`: the server said that they may not write any more. `not_now`: it said something else that is in the way, or nothing yet. */
+export type Published = Extract<LearnResult, { kind: "publish" | "revise" }>;
+/** `no`: the server said that they may not write or change this. `not_now`: it said something else that is in the way, or nothing yet. */
 export type Right = "yes" | "no" | "not_now";
 const pageOf = (author: LessonAuthor | undefined) => (author?.kind === "producer" ? author.pageId : null);
+const MAYBE = "It may have been published all the same";
+/** The port's words also offer to choose the wine again, which this form can't do yet. */
+const NO_WINE = "We can’t find one of these wines any more, so nothing was published. Take it off, then publish again.";
+/** The lesson, or what this person may do with it, is not as this form shows it. */
+const STALE: readonly LearnProblem["code"][] = ["LEARN_LESSON_CHANGED", "LEARN_NOT_FOUND", "LEARN_NOT_AUTHOR", "LEARN_WINE_NOT_FOUND"];
+/** What these say to do is only for someone who may publish. */
+const asksToPublish = ({ code, words }: LearnProblem) => code === "unknown" || code === "LEARN_WINE_NOT_FOUND" || words === LEARN_REFUSALS.LEARN_LESSON_CHANGED.message;
 const EARLIER = "What you sent before may be published already.";
 /** The words alone: taking out the first of two empty parts types nothing. */
 const wordsOf = (draft: Draft) => JSON.stringify(draft, (name, value: unknown) => (name === "key" ? undefined : value));
@@ -27,18 +35,18 @@ const cantKeep = (right: Right) => `This device can’t keep what you typed. ${r
 const CANT_LEAVE = "This device can’t keep what you typed. Wait for this page to load, or reload it to throw that away.";
 
 /**
- * Writes a new lesson. `authors` is whom this person may write for now, and `right` whether they
+ * Writes a new lesson, or the next version of `lesson`. `authors` is whom this person may write for now, and `right` whether they
  * still may: an open form stays when they no longer do, so that nothing they typed is lost. The words stay in this tab until their
  * writer has seen that they are published or throws them away, also over a reload. `onClose` gets what became of them, and whether
  * something was sent that may have been published. `onStale` asks again for what this form was given, when the server says that it is
  * not so any more. `plain` leaves the one red button to another part of the page. `shown`, `failed` and `className` are for `Own`.
  */
-export function LessonForm({ accountId, authors, right, shown, failed, className, plain = false, onPublished, onClose, onStale }: {
-  accountId: string; authors: LessonAuthor[]; right: Right; shown: boolean; failed: boolean; className?: string; plain?: boolean; onPublished: (result: Published) => void; onClose: (words: string, unsure: boolean) => void; onStale?: () => void;
+export function LessonForm({ accountId, authors = [], lesson, right, shown, failed, className, plain = false, onPublished, onClose, onStale }: {
+  accountId: string; authors?: LessonAuthor[]; lesson: Base | null; right: Right; shown: boolean; failed: boolean; className?: string; plain?: boolean; onPublished: (result: Published) => void; onClose: (words: string, unsure: boolean) => void; onStale?: () => void;
 }) {
   const id = useId();
-  const slot = draftSlot(null);
-  const fresh = (): Kept => ({ base: 0, writeFor: pageOf(authors[0]), draft: EMPTY_DRAFT, unsure: [] });
+  const slot = draftSlot(lesson?.lessonId ?? null);
+  const fresh = (): Kept => ({ base: lesson?.version ?? 0, writeFor: pageOf(authors[0]), draft: lesson ? draftOf(lesson) : EMPTY_DRAFT, unsure: [] });
   const [{ start, first }] = useState(() => ({ start: wordsOf(fresh().draft), first: keptOf(readDraft(accountId, slot)) ?? fresh() }));
   const [now, setNow] = useState<Kept>(first);
   /** This device keeps the words. */
@@ -47,9 +55,10 @@ export function LessonForm({ accountId, authors, right, shown, failed, className
   const [{ tried, refused }, setTried] = useState({ tried: false, refused: false });
   const form = useRef<HTMLFormElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
-  const { send, busy, problem, unsure, reset } = useLearnCommand(accountId, first.unsure);
-  const { draft, writeFor } = now;
-  const command: LearnCommand = { kind: "publish", author: writeFor === null ? { kind: "terroir" } : { kind: "producer", pageId: writeFor }, content: contentOf(draft) };
+  const { send, busy, problem, unsure, reset, forget } = useLearnCommand(accountId, first.unsure);
+  const { base, draft, writeFor } = now;
+  const command: LearnCommand = lesson ? { kind: "revise", lessonId: lesson.lessonId, expectedVersion: base, note: noteOf(draft), content: contentOf(draft) }
+    : { kind: "publish", author: writeFor === null ? { kind: "terroir" } : { kind: "producer", pageId: writeFor }, content: contentOf(draft) };
   const typed = wordsOf(draft) !== start;
   /** Undefined for someone the writer may no longer write for. */
   const from = authors.find((author) => pageOf(author) === writeFor);
@@ -57,15 +66,18 @@ export function LessonForm({ accountId, authors, right, shown, failed, className
   const [chose, setChose] = useState(false);
   const again = unsure.some((sent) => sent.text === JSON.stringify(command));
   const faults = () => {
-    const found = problemsOf(draft, { revising: false });
+    const found = problemsOf(draft, { revising: lesson !== null });
     // What was sent before is answered by its key, whoever they may write for now.
-    return from || again ? found : new Map([["author", "Choose who this lesson is from."], ...found]);
+    return lesson !== null || from || again ? found : new Map([["author", "Choose who this lesson is from."], ...found]);
   };
   const problems = tried ? faults() : new Map<string, string>();
-  // Right after a send without an answer its problem says this.
-  const doubt = unsure.length === 0 || busy ? null : right !== "yes" ? EARLIER : problem?.code === "unknown" ? null
+  // Someone else published while this was typed. While it is being sent, or after its answer was lost, the next version can be this
+  // one: sending the same again tells, and does nothing twice. A version after that one can't be.
+  const stale = lesson !== null && lesson.version > base && !(again && lesson.version === base + 1);
+  // Right after a send without an answer its problem says this, and the newer version says it too.
+  const doubt = unsure.length === 0 || busy || stale ? null : right !== "yes" ? EARLIER : problem?.code === "unknown" ? null
     : again ? "You sent this before, and this page didn’t get the answer. Send it again as it is: it won’t be published twice."
-      : `${EARLIER} ${kept ? "Close this and look for it" : "Look for it in another tab"} first, or it can come out twice.`;
+      : `${EARLIER} ${lesson ? "You see it before this takes its place." : `${kept ? "Close this and look for it" : "Look for it in another tab"} first, or it can come out twice.`}`;
 
   const text = typed ? JSON.stringify({ ...now, unsure }) : null;
   useEffect(() => {
@@ -87,7 +99,7 @@ export function LessonForm({ accountId, authors, right, shown, failed, className
   useEffect(() => { title.current?.focus({ preventScroll: true }); title.current?.scrollIntoView?.({ block: "nearest" }); }, []);
   const asked = useRef(onStale);
   useEffect(() => { asked.current = onStale; });
-  useEffect(() => { if (problem?.code === "LEARN_NOT_AUTHOR") asked.current?.(); }, [problem]);
+  useEffect(() => { if (problem && STALE.includes(problem.code)) asked.current?.(); }, [problem]);
 
   function change(part: Partial<Draft>) {
     // It was about other words.
@@ -104,19 +116,25 @@ export function LessonForm({ accountId, authors, right, shown, failed, className
 
   function close(throwAway: boolean) {
     if (throwAway) keepWords(accountId, slot, null);
-    onClose([throwAway ? "What you typed is thrown away." : typed ? "What you typed is kept in this tab until you close it or sign out." : "The form is closed.", ...(unsure.length === 0 ? [] : ["It may have been published all the same, so look for it on this page."])].join(" "), unsure.length > 0);
+    onClose([throwAway ? "What you typed is thrown away." : typed ? "What you typed is kept in this tab until you close it or sign out." : "The form is closed.", ...(unsure.length === 0 ? [] : [`${MAYBE}${lesson === null ? ", so look for it on this page" : right === "no" ? "" : ", so look at the lesson"}.`])].join(" "), unsure.length > 0);
   }
 
   function published(result: LearnResult) {
     // The person may have left this page meanwhile. Then nobody has told them, so the words stay, and the same send again does.
-    if (form.current === null || result.kind !== "publish") return;
+    if (form.current === null || (result.kind !== "publish" && result.kind !== "revise")) return;
     keepWords(accountId, slot, null);
     onPublished(result);
   }
 
+  function goOn(version: number) {
+    flushSync(() => { reset(); forget(); setNow((old) => ({ ...old, base: version })); });
+    // Not on Publish: an Enter that is held a little long would press that too.
+    title.current?.focus({ preventScroll: true });
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (right !== "yes") return;
+    if (right !== "yes" || stale) return;
     const wrong = [...faults().keys()][0];
     if (wrong) {
       // Drawn first, so the field already names its problem when it takes the focus. The focus says nothing to someone who is in that
@@ -133,13 +151,13 @@ export function LessonForm({ accountId, authors, right, shown, failed, className
 
   const field = (name: string) => ({ name, problem: problems.get(name), disabled: busy });
   return (
-    <Own shown={shown} failed={failed} className={className} held={<>{heldLines(HELD.form, unsure.length > 0 && !busy && HELD.published)}{held}</>}>
+    <Own shown={shown} failed={failed} className={className} held={<>{heldLines(HELD.form, unsure.length > 0 && !busy && (lesson ? HELD.changed : HELD.published))}{held}</>}>
       <form ref={form} onSubmit={(event) => void submit(event)} noValidate aria-labelledby={id} className="grid gap-lg">
         <div>
-          <h2 id={id} ref={title} tabIndex={-1} className="font-serif text-heading-sm font-bold outline-none">Write a lesson</h2>
+          <h2 id={id} ref={title} tabIndex={-1} className="font-serif text-heading-sm font-bold outline-none">{lesson ? "Change this lesson" : "Write a lesson"}</h2>
           <p className="mt-xs text-control text-ink-soft">Everyone can read it once you publish it.{typed && !kept ? "" : " This tab keeps what you type until you close it or sign out."}</p>
         </div>
-        {right !== "yes" || (authors.length === 1 && from && !chose) ? null : (
+        {lesson !== null || right !== "yes" || (authors.length === 1 && from && !chose) ? null : (
           <Field {...field("author")} label="Who it is from" value={from ? pageOf(from) ?? TERROIR : ""} onType={choose}
             options={[...(from ? [] : [{ value: "", words: "Choose", disabled: true }]), ...authors.map((author) => ({ value: pageOf(author) ?? TERROIR, words: nameOf(author) }))]} />
         )}
@@ -167,13 +185,21 @@ export function LessonForm({ accountId, authors, right, shown, failed, className
           ))}
         </Parts>
 
-        {problem && (right === "yes" || problem.code !== "unknown") ? <LearnProblemCard problem={problem} /> : null}
-        {right !== "yes" ? <p role="alert" className={`${styles.problem} text-control`}>{right === "no" ? `You can’t write lessons any more.${typed ? " Copy what you want to keep." : ""}` : "You can’t publish this right now."}</p> : null}
+        {draft.wines.length > 0 ? (
+          <Parts title="Wines in this lesson" count={draft.wines.length} busy={busy}>
+            <Wines wines={draft.wines} shown={lesson?.version === base ? lesson.wines : null} busy={busy} onSwitch={(wine) => change({ wines: draft.wines.map((one) => (one === wine ? { ...one, off: !one.off } : one)) })} />
+          </Parts>
+        ) : null}
+
+        {lesson ? <Field {...field("note")} label="What you changed" hint="Everyone sees this. It tells people who finished the lesson what is new." value={draft.note} onType={(value) => change({ note: value })} /> : null}
+        {problem && !stale && (right === "yes" || !asksToPublish(problem)) ? <LearnProblemCard problem={problem} words={problem.code === "LEARN_WINE_NOT_FOUND" ? NO_WINE : undefined} /> : null}
+        {right !== "yes" ? <p role="alert" className={`${styles.problem} text-control`}>{right === "no" ? `${lesson ? "You can’t change this lesson any more." : "You can’t write lessons any more."}${typed ? " Copy what you want to keep." : ""}` : "You can’t publish this right now."}</p>
+          : stale ? <Newer lesson={lesson} base={base} own={unsure.length > 0} onGoOn={() => goOn(lesson.version)} /> : null}
         {doubt ? <p role="alert" className="text-control text-risk-ink">{doubt}</p> : null}
         {right === "yes" && refused && problems.size > 0 ? <p role="alert" className={`${styles.problem} text-control`}>This was not sent. Check the fields marked above.</p> : null}
         {away ? null : held ?? (typed && !kept ? <p role="alert" className="text-control text-risk-ink">{cantKeep(right)}</p> : null)}
         <div className="flex flex-wrap items-start gap-sm">
-          {right !== "yes" ? null : <PressButton type="submit" tone={plain ? "secondary" : "primary"} busy={busy}>Publish</PressButton>}
+          {right !== "yes" || stale ? null : <PressButton type="submit" tone={plain ? "secondary" : "primary"} busy={busy}>{lesson ? "Publish this version" : "Publish"}</PressButton>}
           {typed && !kept ? null : <PressButton disabled={busy} onClick={() => close(false)}>{typed ? "Close and keep my words" : "Close"}</PressButton>}
           {typed ? <AskFirst label="Throw away" question="Throw away what you typed here? You can’t undo this." yes="Throw it away" no="Keep it" busy={busy} onYes={() => close(true)} /> : null}
         </div>

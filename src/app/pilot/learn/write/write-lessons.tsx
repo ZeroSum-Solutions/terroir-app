@@ -97,7 +97,7 @@ export function WriteLessons({ here, plain, above }: { here: string | null; plai
       <>
         {card}
         <div ref={form}>
-          <LessonForm accountId={writer} authors={authors} right={body === null ? "not_now" : mayWrite ? "yes" : "no"} shown={shown} failed={problem !== null} className={`${SECTION_ROW_SURFACE} p-md`}
+          <LessonForm accountId={writer} authors={authors} lesson={null} right={body === null ? "not_now" : mayWrite ? "yes" : "no"} shown={shown} failed={problem !== null} className={`${SECTION_ROW_SURFACE} p-md`}
             plain={plain} onPublished={published} onClose={closed} onStale={() => void list.read("all")} />
         </div>
       </>
