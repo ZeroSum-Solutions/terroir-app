@@ -6,6 +6,7 @@ import { isMovingWebp, jpegParts, pngParts } from "./picture-parts";
 /**
  * Writes an uploaded photo again as WebP, so the stored file holds the picture and nothing else: no location, camera
  * data, comment, bytes after the end or colours under a transparent part. The file as sent is never stored.
+ * Every API route that opens a person's photo does it here, so that `AT_ONCE` holds for the whole server process.
  */
 
 /** Enough for a phone screen at full zoom, at about 0.1 to 0.3 MB for a photo and about 1 MB for a very busy one. */

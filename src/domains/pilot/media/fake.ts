@@ -1,7 +1,7 @@
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 
 import {
-  attachedPhotosSchema, deleteRequestSchema, MEDIA_HOURLY_ALLOWANCE, MEDIA_MAX_BYTES, MEDIA_MAX_PER_ITEM, MEDIA_PAGE_LIMIT, MEDIA_UNUSED_HOURS,
+  attachedPhotosSchema, deleteRequestSchema, MEDIA_HOURLY_ALLOWANCE, MEDIA_MAX_BYTES, MEDIA_MAX_PER_ITEM, MEDIA_PAGE_LIMIT, MEDIA_RETRY_HOURS, MEDIA_UNUSED_HOURS,
   mediaIdSchema, storedFileSchema, uploadRequestSchema,
   type AttachedPhotos, type DeleteReceipt, type MediaAnswer, type MediaItemKind, type MediaPort, type MediaRequest, type OwnPhotos,
   type ShownPhotos, type UploadReceipt, type UploadRequest,
@@ -64,7 +64,8 @@ type Photo = {
   startedAt: number; uploadedAt: number | null; deletedAt: number | null; picture: Picture | null;
 };
 type Use = Item & { mediaId: string; description: string | null };
-type Known = { command: MediaRequest["command"]; mediaId: string; receipt: UploadReceipt | DeleteReceipt | null };
+/** `since`: when the key was first used. */
+type Known = { command: MediaRequest["command"]; mediaId: string; receipt: UploadReceipt | DeleteReceipt | null; since: number };
 
 const HOUR = 3_600_000;
 const refuse = (refusal: string) => ({ ok: false, refusal }) as const;
@@ -108,12 +109,18 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
     return gone.map(({ mediaId }) => mediaId);
   }
 
-  /** `assert_can_act(actor, 'upload', null)`: the first reason why this person may not upload now, or null. A null records the use. */
-  function uploadRefusal(account: FakeAccount, actor: string): string | null {
+  /** `assert_standing`: the first reason why this person may write nothing now, or null. */
+  function standingRefusal(account: FakeAccount): string | null {
     if (account.joined === false) return "PEOPLE_NOT_JOINED";
     if (account.ageConfirmed === false) return "PEOPLE_AGE_NEEDED";
     if ((account.consent ?? "given") !== "given") return "PEOPLE_CONSENT_NEEDED";
-    if (account.suspended) return "SAFETY_SUSPENDED";
+    return account.suspended ? "SAFETY_SUSPENDED" : null;
+  }
+
+  /** `assert_can_act(actor, 'upload', null)`: the same, and the allowance. A null records the use. */
+  function uploadRefusal(account: FakeAccount, actor: string): string | null {
+    const refusal = standingRefusal(account);
+    if (refusal) return refusal;
     const recent = starts.filter((start) => now() - start.time < HOUR);
     if (recent.filter((start) => start.actor === actor).length >= MEDIA_HOURLY_ALLOWANCE.upload) return "SAFETY_SLOW_DOWN";
     starts = [...recent, { actor, time: now() }];
@@ -137,19 +144,30 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
     if (actor === null) return refuse("PEOPLE_NOT_JOINED");
     const key = keyOf(actor, operationKey);
     const known = answers.get(key);
+    let expired: Photo | null = null;
     if (known) {
       if (!same(known.command, command)) return refuse("MEDIA_KEY_CONFLICT");
       const photo = photos.get(known.mediaId);
       if (!photo || photo.deletedAt !== null) return refuse("MEDIA_NOT_FOUND");
-      photo.startedAt = now();
-      return { ok: true, value: known.receipt ? { receipt: replay(known.receipt as UploadReceipt).value } : { photo } };
+      const recent = now() - known.since < MEDIA_UNUSED_HOURS * HOUR;
+      const over = !recent && usesOf(photo.mediaId).length === 0
+        && now() - photo.startedAt >= (known.receipt ? MEDIA_UNUSED_HOURS : MEDIA_RETRY_HOURS) * HOUR;
+      if (over && known.receipt) return refuse("MEDIA_NOT_FOUND");
+      const standing = known.receipt ? null : standingRefusal(account);
+      if (standing) return refuse(standing);
+      if (recent) photo.startedAt = now();
+      if (known.receipt) return { ok: true, value: { receipt: replay(known.receipt as UploadReceipt).value } };
+      if (!over) return { ok: true, value: { photo } };
+      expired = photo;
     }
     const refusal = uploadRefusal(account, actor);
     if (refusal) return refuse(refusal);
+    // Only now: a refusal undoes everything that the function did.
+    if (expired) drop(expired);
     const mediaId = crypto.randomUUID();
     const photo: Photo = { mediaId, owner: actor, key, command, startedAt: now(), uploadedAt: null, deletedAt: null, picture: null };
     photos.set(mediaId, photo);
-    answers.set(key, { command, mediaId, receipt: null });
+    answers.set(key, { command, mediaId, receipt: null, since: now() });
     return { ok: true, value: { photo } };
   }
 
@@ -219,7 +237,7 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
         if (!live(photo) || photo.owner !== actor) return refuse("MEDIA_NOT_FOUND");
         drop(photo);
         const receipt: DeleteReceipt = { version: 1, operationKey, replayed: false, command, deletedAt: at(now()) };
-        answers.set(key, { command, mediaId: photo.mediaId, receipt });
+        answers.set(key, { command, mediaId: photo.mediaId, receipt, since: now() });
         sweep();
         return { ok: true, value: structuredClone(receipt) };
       },
