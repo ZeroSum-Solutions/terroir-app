@@ -107,8 +107,17 @@ describe("ways out of a stuck place change in Service",()=>{
   vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.startsWith("/api/pilot/places")?denied?denial():Response.json(places):Response.json(stock)));
   await mountService();await until(()=>container.textContent?.includes("Places and moving bottles")===true);await openPlaces();await until(()=>!!button("Check and send the place change again"));
   denied=true;await visibility();await until(()=>!!button("Set this place change aside"));
-  localStorage.removeItem(recoveryKey);await click("Set this place change aside");
+  localStorage.removeItem(recoveryKey);
+  // Anything that redraws Service must not take the button away before it has let go.
+  await mountService();expect(button("Set this place change aside")).toBeDefined();await click("Set this place change aside");
   expect(container.textContent).toContain("already cleared in another tab");expect(container.textContent).not.toContain("A place change is still open");expect(button("Set this place change aside")).toBeUndefined();expect(leaves()).toBe(true);
+ });
+ it("lets go of Service when another window already cleared a change whose permission is gone",async()=>{
+  await keepUnanswered();
+  vi.stubGlobal("fetch",vi.fn(async(url:string)=>Response.json(url.startsWith("/api/pilot/places")?{...places,permissions:{managePlaces:false,placeSealed:true}}:stock)));
+  await mountService();await until(()=>container.textContent?.includes("Places and moving bottles")===true);await openPlaces();await until(()=>!!button("Set this place change aside"));
+  localStorage.removeItem(recoveryKey);await click("Set this place change aside");await until(()=>!button("Set this place change aside")&&button("Refresh places")?.disabled===false);
+  expect(container.textContent).not.toContain("A place change is still open");expect(leaves()).toBe(true);
  });
  it("offers no set-aside while the sent change can still be sent",async()=>{
   await keepUnanswered();
