@@ -54,7 +54,8 @@ export const FACT_FIELDS = ["style", "country", "region", "grapes"] as const;
 export const factFieldSchema = z.enum(FACT_FIELDS);
 export type FactField = z.infer<typeof factFieldSchema>;
 
-/** The names and facts of one page, with their sources, as one read gave them: a digest that changes whenever any of them does. */
+/** The names and facts of one page as one read gave them, each with its source, its confidence and whether it was checked: a
+ * digest that changes whenever any of them does, so also after a check that dropped nothing. */
 export const factsVersionSchema = z.string().regex(/^[0-9a-f]{64}$/);
 
 /** How often one person may do a thing in a rolling hour: the rows this migration adds to `write_allowances`. */
@@ -293,7 +294,7 @@ const ownWineSchema = z.strictObject({
 /**
  * Every read, by the `view` the route takes. Whatever order a list has, what is still equal goes by id last, so that no row is
  * shown twice or left out between two parts of it. In `mine` one package can have a row for each venue, so there the id is the
- * owner, the venue and the package together.
+ * owner, the venue and the package together. For an entry it is the catalog and the entry's id.
  * `find`, `choices` and `wine` are for everyone behind `openConsumerReader`, signed out too, and one function answers all of
  * them alike. `mine` and `merges` are for a signed-in person, behind `openAccountReader`.
  */
@@ -371,14 +372,15 @@ export interface WinesPort {
  * `wine_pages.canonical_wine_id` is the plan's pointer. It is set when exactly one canonical row holds the id of the chosen
  *   entry, and else null. Two pages may hold the same one, and no answer shows it. `merge_canonical_wines` learns to move it, as
  *   0100 asks, and a page never goes with a canonical row.
- * LOCKS, after the account: `add_wine` takes one on the two names, a link or an unlink one on the owner and release. Then each
- *   command locks its pages in order of id, and only then, in a new statement, it asks `wine_now` again. If that gives another
- *   page, `decide_merge`, `suggest_merge` and `check_wine` are WINES_MERGE_GONE, and any other command locks that page too and asks once more.
- *   A page is locked with Safety's `lock_item('wine_page', id)`, which hiding takes too. So a page can't be hidden
- *   between that question and the answer, and a merge and a hide are taken in turn. "Asks once more" is not a loop: a command
- *   that is sent on a second time is WINES_NOT_FOUND, and the person tries again.
+ * LOCKS, after the account: `add_wine` takes one on the two names, a link or an unlink one on the owner and release. Then a
+ *   command asks where its pages stand (`wine_now`), locks those pages in order of id, and asks again in a new statement. No
+ *   command locks another page while it holds one, or two of them could wait for each other. If the second answer is another
+ *   page, or none, `decide_merge`, `suggest_merge` and `check_wine` are WINES_MERGE_GONE for a page that was merged, and all else
+ *   is WINES_NOT_FOUND: the person tries again. A page is locked with Safety's `lock_item('wine_page', id)`, which hiding takes
+ *   too. So a page can't be hidden between that question and the answer, and a merge and a hide are taken in turn.
+ *   `unlink` asks and locks no page: it finds the link by `wine_ids`, which hiding doesn't change.
  *   `decide_merge` takes no lock on the suggestion before its pages. Once it holds them it also reads the suggestion again, and
- *   one that no longer waits is WINES_MERGE_GONE.
+ *   one that no longer waits is WINES_MERGE_GONE. A no locks the two pages as suggested and asks only that, not `wine_now`.
  * INDEXES: one on the normalized producer, which lane L11 also reads. The catalogs' own hold no region and keep accents, so
  *   finding needs others, as 0144 made for `wines`. One slip can fall below the 0.3 of pg_trgm.
  */
