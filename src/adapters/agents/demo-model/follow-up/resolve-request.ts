@@ -220,9 +220,13 @@ function unreadable(pending: Pending, text: string, fresh: GuidedRequest, wantsA
   return nameless ? joinAnswer(pending, { answer: { ...blank(), problem: "again" } }) : null;
 }
 
+/** "Sign Out" picks the listed wine of that name. With any other word in it, a job for a screen is that job: "Close this bottle". */
+const namesListed = ({ listed }: Pending, text: string) => listed.options.some((option) => foldWords(text).every((word) => option.name.includes(word)));
+
 function resolveOne(text: string, pending: Pending | null): ResolvedRequest {
   if (pending && CANCEL.test(text)) return { kind: "cancelled", about: pending.question.about };
   const fresh = parseRequest(text);
+  if (fresh.kind === "redirect" && !(pending && namesListed(pending, text))) return fresh;
   // Cases, packs and open bottles are refused whatever was asked before them.
   const joined = pending && !(fresh.kind === "count" && fresh.refuse) ? join(pending, text, fresh) : null;
   if (joined) return mayBeWords(text, fresh) && fresh.kind !== "help" ? { ...joined, instead: fresh } : joined;
