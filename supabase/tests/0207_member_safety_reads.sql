@@ -124,6 +124,9 @@ select is(public.read_my_standing()->'body',(select jsonb_build_object('moderato
 select is((select jsonb_agg(j->>'action' order by o) from jsonb_array_elements(public.read_my_notices(null)->'body'->'rows') with ordinality x(j,o)),'["warn","suspend","suspend"]','his notices, newest first');
 select is((select j-'decisionId'-'at' from jsonb_array_elements(public.read_my_notices(null)->'body'->'rows') with ordinality x(j,o) where o=1),
  (select jsonb_build_object('action','warn','kind','member_profile','madeAt',member_internal.moment(p.joined_at),'rule','hate','until',null) from public.member_profiles p where p.member_id=pg_temp.member(7)),'one notice: neither the moderator nor their note');
+select is((select j-'decisionId'-'at' from jsonb_array_elements(public.read_my_notices(null)->'body'->'rows') with ordinality x(j,o) where o=3),
+ (select jsonb_build_object('action','suspend','kind','member_profile','madeAt',member_internal.moment(p.joined_at),'rule','hate','until',member_internal.moment(m.until)) from public.member_profiles p join public.moderation_actions m on m.item_id=p.member_id
+  where p.member_id=pg_temp.member(7) and m.until is not null),'and a week''s suspension says when it ends');
 select pg_temp.as_user(6);
 select is((select jsonb_agg(j->>'action' order by o) from jsonb_array_elements(public.read_my_notices(null)->'body'->'rows') with ordinality x(j,o)),'["restore","hide","restore","hide"]','ben is not told of the dismissed report');
 select is(pg_temp.decide(1,60,7,'lift')||' '||pg_temp.outcomes(9)||' / '||pg_temp.outcomes(8),'lift not_acted! reversed! reversed! / reversed! acted! waiting reversed!','a lift takes both suspensions back');
@@ -182,7 +185,7 @@ select is(pg_temp.pages(1,'open')||' / '||pg_temp.pages(2,'open'),'120 120 50 / 
 insert into public.moderation_actions(kind,item_id,number,action,note,reports_seen,moderator_actor_id,moderator_member_id,author_actor_id,created_at)
  select 'member_profile',pg_temp.key(1000+n),1,'dismiss','Many',1,pg_temp.actor(1),pg_temp.member(1),pg_temp.actor(case when n%2=0 then 2 else 6 end),now() from generate_series(1,120) n;
 -- The open desk can hold other cases, so only this suite's are counted there and not the size of its page.
-select is(pg_temp.pages(1,'decided')||' / '||split_part(pg_temp.pages(1,'open'),' ',1),'120 120 50 / 0','and the decided ones');
+select is(pg_temp.pages(1,'decided')||' / '||pg_temp.pages(2,'decided')||' / '||split_part(pg_temp.pages(1,'open'),' ',1),'120 120 50 / 60 60 50 / 0','and the decided ones');
 
 -- Cases made by hand, each about an item that is gone, to tell apart what the ones above don't.
 create function pg_temp.rep(item uuid,number integer,who integer,about integer,reason text,at timestamptz,kind text default 'member_profile') returns void language sql as $$
@@ -226,6 +229,13 @@ create temporary table s_desk as select public.read_case_desk('open',null) j fro
 select pg_temp.rep(pg_temp.key(2010),1,8,7,'spam',now()-interval '1 year','post');
 select is(public.read_case_desk('open',null),(select j from s_desk),'a case of a kind that is_party doesn''t know closes no other') from pg_temp.as_user(1);
 select throws_ok($$select public.read_case('post',pg_temp.key(2010),null)$$,'42501','SAFETY_NOT_OPEN','and nobody opens it');
+
+-- Fifty cases for max and then two of his own, later than any other. His page says nothing of what he may not see.
+select pg_temp.rep(pg_temp.key(3000+n),1,8,case when n<=50 then 7 else 2 end,'spam',now()+interval '1 year'+n*interval '1 second') from generate_series(1,52) n;
+create function pg_temp.last_page(who integer) returns text language sql as $$
+ select concat_ws(' ',jsonb_array_length(j->'rows'),coalesce(right(j->'rows'->49->'item'->>'id',4),'none'),case when j->>'next' is null then 'end' else 'more' end)
+ from pg_temp.as_user(who),lateral (select public.read_case_desk('open',member_internal.page_mark(now()+interval '1 year',pg_temp.key(1)))->'body' j) x $$;
+select is(pg_temp.last_page(2)||' / '||pg_temp.last_page(1),'50 3050 end / 50 3050 more','a moderator''s own cases after a full page make no further page');
 
 -- Whoever leaves: their name goes, their case and their own rows stay with the person.
 select pg_temp.as_user(6);
