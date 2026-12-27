@@ -461,6 +461,16 @@ describe("a decision whose case was left", () => {
     expect(news()).toEqual([`Your decision about “Post by ana_test” got no answer, so it may have been saved: warn the person.${end}`]);
   });
 
+  it("keeps the doubt about both when only the note differs, because the first note may be the one that was saved", async () => {
+    server.next = ["lost", "lost"];
+    await open();
+    await fill(warnHate);
+    await save();
+    await type(why(), "Another invented note.");
+    await save();
+    expect(alertText()).toContain("We never got an answer about an earlier one either, so that one may have been saved instead.");
+  });
+
   it("doesn't say that the case has changed after a late refusal", async () => {
     const page = await open();
     await fill(hide);
