@@ -73,6 +73,30 @@ function dietIsAboutTheWine(text: string): boolean {
   return [...text.matchAll(/\b(?:vegan|vegetarian)(s?)\b/gi)].some((said) => said[1] !== "" || !namesFood(text.slice(said.index + said[0].length)));
 }
 
+/** "VÉGAN" and "Végan" read as the plain word, whatever dash is used and with nothing hidden inside. */
+export const plain = (text: string) => text.replace(/\p{Cf}/gu, "").normalize("NFKC").replace(/[\u2010-\u2015\u2212]/g, "-").normalize("NFD").replace(/\p{M}/gu, "");
+
+/** The food is the whole of what is asked. "Does rack 1 have Oyster Bay" goes on to a name. */
+const FOOD_ASKED = `(?:(?:any|some|added|much|real|residual|traces?\\s+of|a\\s+(?:bit|lot)\\s+of|(?:cow|goat)['’]?s)\\s+)*${AVOIDED}(?:\\s+whites?)?(?=\\s*(?:$|[?.!,;])|\\s+(?:in|inside|or|and)\\b)`;
+const HOLDS = "(?:have|has|got|contain|contains|include|includes|use|uses)";
+/** Who may have food without it being in a wine: us, a guest, a dish, a place. */
+const NOT_A_WINE = `(?:we|you|i|they|guests?|customers?|diners?|tables?|that|which|who|with|for|bar|cellar|kitchen|rack|bin|shelf|fridge|cooler|freezer|pantry|room|restaurant|${FOOD_WORDS})\\b`;
+const IN_A_PLACE = `in(?:side)?\\s+(?!stock\\b|(?:the\\s+|our\\s+)?(?:\\S+\\s+)?(?:kitchen|fridge|cellar|bar|cooler|freezer|pantry|(?:red|white)\\s+wine|sauce|gravy|tonight|today|batter|${FOOD_WORDS})\\b)\\S`;
+const FOOD_IN_A_WINE = new RegExp([
+  `^\\s*(?:(?:and|so|but|ok|okay|hey|hi|do\\s+you\\s+know\\s+if)[\\s,]+)*(?:(?:does|do|did|has|have)\\s+)?(?:(?!${NOT_A_WINE})\\S+\\s+){1,7}?${HOLDS}\\s+${FOOD_ASKED}`,
+  `^\\s*(?:which|what)\\s+(?:(?!${NOT_A_WINE})\\S+\\s+){1,4}?${HOLDS}\\s+${FOOD_ASKED}`,
+  `\\bhow\\s+much\\s+${AVOIDED}\\s+(?:does|do|has)\\s+(?!${NOT_A_WINE})`, `\\b(?:is|are|any|how\\s+much)\\s+(?:there\\s+)?(?:(?:any|some|a\\s+bit\\s+of)\\s+)?${AVOIDED}(?:\\s+whites?)?\\s+(?:(?:is|are)\\s+)?(?:there\\s+)?${IN_A_PLACE}`,
+  `^\\s*(?:is|are|was|were)\\s+(?:(?!${NOT_A_WINE})\\S+\\s+){1,7}?made\\s+(?:with|from|using)\\s+${FOOD_ASKED}`,
+  // "Fish in Hill Red?", "Merlot, any fish?", "a red with fish in it", "which of the reds you have contain fish".
+  `^\\s*(?:(?:any|what|some)\\s+)?${AVOIDED}\\s+(?:is\\s+)?${IN_A_PLACE}\\S*(?:\\s+\\S+){0,3}\\s*$`, `^(?!.*\\b(?:for|with|which|or|something)\\b)[^,:-]{1,40}[,:-]\\s*(?:any\\s+)?${AVOIDED}\\s*\\?+\\s*$`,
+  `\\b(?:wines?|reds?|whites?|ros[eé]s?)\\s+(?:with\\s+(?:any\\s+)?${AVOIDED}\\s+in(?:\\s+(?:it|them))?\\s*[?.!]*$|(?:that|which)\\s+(?:has|have|contains?)\\s+${FOOD_ASKED})`,
+  `^(?!.*\\b(?:${FOOD_WORDS}|guests?)\\b.*\\bcontain).*\\bcontains?\\s+${FOOD_ASKED}`, `^\\s*(?:which|what)\\s+(?:wines?|reds?|whites?)\\s+(?:is|are|was|were)\\s+made\\s+(?:with|from|using)\\s+${FOOD_ASKED}`,
+].join("|"), "iu");
+const AVOIDED_FOOD = new RegExp(`\\b${AVOIDED}(?![\\p{L}\\p{N}])`, "iu");
+/** Whether a food people avoid is named at all: "Milk & Honey" does. */
+export const namesFoodPeopleAvoid = (text: string) => AVOIDED_FOOD.test(text);
+
 export function asksAboutHealthOrDiet(text: string): boolean {
-  return HEALTH.test(text) || ASKS_IF_SAFE.test(text) || YOUNG_PERSON.test(text) || dietIsAboutTheWine(text);
+  const said = plain(text);
+  return HEALTH.test(said) || FOOD_IN_A_WINE.test(said) || ASKS_IF_SAFE.test(said) || YOUNG_PERSON.test(said) || dietIsAboutTheWine(said);
 }

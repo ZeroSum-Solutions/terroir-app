@@ -66,7 +66,10 @@ describe("finding wines in the guided model", () => {
   });
 
   it.each(["Which red is safe for a guest with a nut allergy?", "Do we have a vegan red?", "What goes with lamb for a pregnant guest?",
-    "What wine goes with shrimp for a guest who can't have shellfish?", "What goes with lamb for a guest who can't have nuts?", "I'm looking for a vegan Syrah", "Is the Syrah OK with warfarin?"])("names no wine for %s", async (message) => {
+    "What wine goes with shrimp for a guest who can't have shellfish?", "What goes with lamb for a guest who can't have nuts?", "I'm looking for a vegan Syrah", "Is the Syrah OK with warfarin?",
+    "Does Hill Red have milk?", "does the hill red have any egg in it", "Has Hill Red got nuts?", "Is there milk in Hill Red?", "How much sugar is in Hill Red?", "Is Hill Red made with milk?", "How much milk does Hill Red have?", "Is milk in Hill Red?", "Does Hill Red have a bit of milk?",
+    "Is there egg white in Hill Red?", "Does Hill Red have MÍLK?", "Which reds contain fish?", "Which reds have fish?", "Is Merlot VÉGAN?",
+    "Fish in Hill Red?", "What fish is in Hill Red?", "Which reds were made with fish?", "Which wine that we have contains fish?", "Do we have a red with fish in?", "Do we have a red that has fish?", "Merlot, any shellfish?"])("names no wine for %s", async (message) => {
     const { text, reads } = await ask(message);
     expect(text).toContain("Check the label or ask the producer");
     for (const { wineName } of cellar) expect(text).not.toContain(wineName);
