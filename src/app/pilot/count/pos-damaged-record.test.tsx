@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { actorUserId, observation, observe, receipt, scope, workspace } from "@/domains/pilot/pos/fixtures.test-helper";
 import { canonicalPosRequest } from "@/domains/pilot/pos/contract";
-import { advancePosOutcome, beginPosOperation, emptyPosDraft, posKey, readPosRecovery, savePosDraft } from "@/domains/pilot/pos/recovery";
+import { advancePosOutcome, beginPosOperation, emptyPosDraft, posDoubtKey, posKey, readPosRecovery, savePosDraft, setAsidePosRecord } from "@/domains/pilot/pos/recovery";
 import { queuedLocks } from "@/domains/pilot/pos/recovery-lock.test-helper";
 import { PosPanel } from "./pos-panel";
 import { MAY_BE_SENT } from "./pos-saved-edits";
@@ -126,6 +126,33 @@ describe("a damaged sales record", () => {
     expect([has(MAY_BE_SENT), await locked()]).toEqual([true, true]);
     answer = changed;
     await click("Show the latest sales");
+    expect([has(MAY_BE_SENT), await locked()]).toEqual([false, false]);
+  });
+
+  it("asks for that read once, and not again on later visits", async () => {
+    localStorage.setItem(key, "corrupt");
+    await mount();
+    await click(ASK);
+    await click(YES);
+    expect(await locked()).toBe(false);
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    status = 500;
+    await mount();
+    expect([copies(), has(MAY_BE_SENT)]).toEqual([["corrupt"], false]);
+  });
+
+  it("closes entry in a tab that was already open when another one set the record aside", async () => {
+    await mount();
+    expect(await locked()).toBe(false);
+    localStorage.setItem(key, "corrupt");
+    expect(setAsidePosRecord(actorUserId, scope)).toBe("set_aside");
+    status = 500;
+    await act(async () => { window.dispatchEvent(new StorageEvent("storage", { key: posDoubtKey(actorUserId, scope), newValue: "1" })); });
+    await settle();
+    expect([has(MAY_BE_SENT), await locked()]).toEqual([true, true]);
+    status = 200;
+    await click("Try loading sales records again");
     expect([has(MAY_BE_SENT), await locked()]).toEqual([false, false]);
   });
 
