@@ -48,11 +48,12 @@ describe("a wine whose name starts with a word Ask also uses", () => {
     expect(text).toContain("No bottles are open here");
   });
 
-  it("finds Box Room as a name and as a place", async () => {
-    for (const message of ["Is Box Room in stock?", "What is in the Box Room?"]) {
-      const { text } = await guidedConversation(wines("Box Room")).say(message);
-      expect(text).toContain("Box Room");
-    }
+  it("finds a wine called Box Room by its name, but does not take \"What is in…\" for a stock question about it", async () => {
+    expect((await guidedConversation(wines("Box Room")).say("Is Box Room in stock?")).text).toContain("Box Room");
+    // It asks what the wine contains, or about a place the records don't have. A count answers neither.
+    const { text } = await guidedConversation(wines("Box Room")).say("What is in the Box Room?");
+    expect(text).toContain("Nothing on record here matches");
+    expect(text).not.toMatch(/\d+ (?:sealed|open|bottle)/);
   });
 });
 

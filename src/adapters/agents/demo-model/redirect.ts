@@ -42,7 +42,7 @@ const ACCESS = "If it isn’t in your menu, ask the restaurant’s owner.";
 const SAY: Readonly<Record<RedirectJob, string>> = {
   service: `Opening, pouring, closing and writing off a bottle are done on the Service screen, not here. Open Service, pick the bottle and use its buttons. ${ACCESS} ${NOT_DONE}`,
   order: `Orders are made on the Purchasing screen, not here. ${NOT_DONE}`,
-  move: `Ask can’t move or transfer bottles. ${NOT_DONE}`,
+  move: `Moving a bottle is done on the Service screen, under the restaurant’s places, not here. ${ACCESS} ${NOT_DONE}`,
   team: `Who has access is shown and changed on the Team screen, and only by the restaurant’s owner. ${NOT_DONE}`,
   venue: `Rooms and places are changed under Venue settings, and only by the restaurant’s owner. ${NOT_DONE}`,
   account: `Passwords and signing out are on your account page, not here. ${NOT_DONE}`,

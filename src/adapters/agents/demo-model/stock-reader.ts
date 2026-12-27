@@ -153,7 +153,9 @@ export function filterStockGroups(
   if (placeTokens.length > 0) {
     const primary = groups.filter((group) => fieldMatchesTokens(group.wine, wineTokens) && fieldMatchesTokens(group.place, placeTokens));
     if (primary.length > 0) return primary;
-    // "What is in the Box Room": no place goes by it, so it may be a wine's name. Whole words, so "the bar" never finds a Barolo.
+    // "What is in Hill Red?" asks what the wine contains, which stock doesn't say.
+    if (wineTokens.length === 0) return [];
+    // Whole words, so "the bar" never finds a Barolo.
     return groups.filter((group) => fieldHasWords(group.wine, [...wineTokens, ...placeTokens]));
   }
   const byWine = groups.filter((group) => fieldMatchesTokens(group.wine, wineTokens));
