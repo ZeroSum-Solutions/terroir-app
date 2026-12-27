@@ -27,9 +27,17 @@ describe("a wine's page", () => {
     for (const words of ["Clos Exemple", "StyleRed", "CountryFrance", "GrapesSyrah, Grenache", "Added by a member. Not checked yet.", "X-Wines, CC0 1.0. From its source, not checked."]) expect(text).toContain(words);
     const link = [...page.querySelectorAll("a")].find((one) => one.textContent === "Sign in")!;
     expect(link.getAttribute("href")).toBe(`/login?next=${encodeURIComponent(`/pilot/wines?id=${WINE}`)}`);
-    expect(text).not.toContain("Your bottles of this wine");
+    expect(text).not.toContain("Your wines on this page");
     expect(server.reads).toEqual([{ view: "wine", id: WINE }]);
     expect(given).toEqual({ panels: { wineId: WINE, editionId: null, accountId: null }, report: { item: { kind: "wine_page", id: WINE }, accountId: null } });
+  });
+
+  it("says once where the page comes from, and again only in a part with something from elsewhere", async () => {
+    const said = (text: string) => text.split("Added by a member. Not checked yet.").length - 1;
+    const [style, country] = PAGE.facts, [first] = PAGE.vintages;
+    expect(said(visible(await open()))).toBe(3);
+    server.page = { ...PAGE, facts: [style, country], vintages: [first] };
+    expect(said(visible(await open()))).toBe(1);
   });
 
   it("gives each vintage an address, and passes the chosen one on", async () => {

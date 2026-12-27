@@ -10,7 +10,7 @@ import { confirmAccount, sessionCount } from "@/lib/pilot/page-account";
 import { ReportButton } from "../safety/report-button";
 import styles from "../service/pilot-flow.module.css";
 import { confirmedAt, failedAt, heldBy, HeldScreen, mayPass, type Confirmed } from "../setup/held-screen";
-import { CARD, useSessionRevision, type Refused } from "../setup/setup-api";
+import { CARD, PRIMARY_LINK, useSessionRevision, type Refused } from "../setup/setup-api";
 import { useRetryOnReconnect } from "../shell/connection-notice";
 import { WinePanels } from "../shell/wine-panels";
 import { OwnWines } from "./own-wines";
@@ -85,14 +85,19 @@ export function WineClient({ id, edition }: { id: string | null; edition: string
       <div className="grid gap-lg text-control">
         {held?.message ? null : failed}
         {edition !== null && chosen === null && page.editionId === null ? <p role="status" className="text-ink-soft">This page doesn&apos;t list the vintage in that link, so it shows the wine as a whole.</p> : null}
-        <Vintages wineId={page.wineId} vintages={page.vintages} chosen={chosen} />
-        <Facts facts={page.facts} />
+        <Vintages wineId={page.wineId} vintages={page.vintages} chosen={chosen} pageOrigin={page.origin} />
+        <Facts facts={page.facts} pageOrigin={page.origin} />
         {/* Another session has nothing of the one before it, so its parts go instead of being hidden. */}
         <HeldScreen held={held} onRetry={readAgain}>
           {shown.session !== changes ? null : (
             <div className="grid gap-lg">
               {accountId === null
-                ? <p><a href={signInTo(wineAddress({ wineId: page.wineId, editionId: chosen?.editionId ?? null }))} className="inline-flex min-h-11 items-center font-medium underline underline-offset-2 focus-ring">Sign in</a> to see your own bottles of this wine.</p>
+                ? (
+                  <div className="grid justify-items-start gap-sm">
+                    <p>Do you have this wine? Sign in to link yours to this page.</p>
+                    <a href={signInTo(wineAddress({ wineId: page.wineId, editionId: chosen?.editionId ?? null }))} className={PRIMARY_LINK}>Sign in</a>
+                  </div>
+                )
                 : <OwnWines key={`${page.wineId} ${accountId}`} wineId={page.wineId} accountId={accountId} check={checks} />}
               <WinePanels wineId={page.wineId} editionId={chosen?.editionId ?? null} accountId={accountId} />
               <ReportButton item={{ kind: "wine_page", id: page.wineId }} accountId={accountId} />

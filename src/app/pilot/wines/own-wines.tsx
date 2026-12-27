@@ -15,6 +15,8 @@ type OwnWine = WinesRead<"mine">["wines"][number];
 type Said = { tone: "ok" | "risk"; text: string };
 /** One package has a row for each venue. */
 const keyOf = ({ owner, packageId }: OwnWine) => `${owner.tenantId} ${owner.venueId} ${packageId}`;
+/** A second choice, and what is seldom wanted. */
+const QUIET = "inline-flex min-h-11 min-w-11 items-center text-control font-medium underline underline-offset-2 focus-ring disabled:text-ink-disabled";
 const DONE = { link: "Linked. Only people who can already see that wine see the link.", unlink: "The link is gone. The wine itself hasn't changed." };
 
 /** The reader's own wines that are linked to the page `id`, or with null those that they may link. It reads again when `stamp` changes. */
@@ -53,7 +55,7 @@ function useMine(id: string | null, stamp: string) {
   return { list, refused, retry, more: () => setPlace((before) => ({ ...before, stamp, cursor: list?.next ?? null })) };
 }
 
-/** The reader's own bottles of this wine, and a way to say that another of theirs is this wine. The server decides what they may see and link. */
+/** The reader's own bottles of this wine, and a way to say that another of theirs is this wine: the next move until one is linked. The server decides what they may see and link. */
 export function OwnWines({ wineId, accountId, check }: { wineId: string; accountId: string; check: number }) {
   const [version, setVersion] = useState(0), [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState<string | null>(null), [said, setSaid] = useState<Said | null>(null);
@@ -81,16 +83,16 @@ export function OwnWines({ wineId, accountId, check }: { wineId: string; account
 
   return (
     <section className={CARD} aria-labelledby={title}>
-      <h2 id={title} className="font-serif text-subheading">Your bottles of this wine</h2>
+      <h2 id={title} className="font-serif text-subheading">Your wines on this page</h2>
       <p ref={line} tabIndex={-1} role={said?.tone === "risk" ? "alert" : "status"} className={said ? `mt-sm rounded-md px-sm py-xs text-control outline-none ${said.tone === "ok" ? "bg-ready-wash text-ready-ink" : "bg-risk-wash text-risk-ink"}` : "sr-only"}>{said?.text}</p>
-      <Wines mine={linked} empty="None of your wines is linked to this page." busy={busy} act="Remove link" onAct={(wine) => void send("unlink", wine)} />
+      <Wines mine={linked} empty="None of your wines is linked to this page." busy={busy} act="Remove link" quiet onAct={(wine) => void send("unlink", wine)} />
       {linked.refused?.code === NOT_READY ? null : choosing ? (
         <div className="mt-lg border-t border-rule pt-md">
           <h3 className="text-control font-semibold">Which of your wines is this?</h3>
           <Choices stamp={stamp} busy={busy} onAct={(wine) => void send("link", wine)} />
-          <PressButton className="mt-md" onClick={() => setChoosing(false)}>Not now</PressButton>
+          <button type="button" className={`mt-md ${QUIET}`} onClick={() => setChoosing(false)}>Not now</button>
         </div>
-      ) : <PressButton tone="primary" className="mt-md" onClick={() => { setSaid(null); setChoosing(true); }}>Link one of your wines</PressButton>}
+      ) : <PressButton tone={linked.list?.wines.length === 0 ? "primary" : undefined} className="mt-md" onClick={() => { setSaid(null); setChoosing(true); }}>{linked.list?.wines.length ? "Link another wine" : "Link one of your wines"}</PressButton>}
     </section>
   );
 }
@@ -100,8 +102,8 @@ function Choices({ stamp, busy, onAct }: { stamp: string; busy: string | null; o
   return <Wines mine={useMine(null, stamp)} empty="You have no other wine that can be linked." busy={busy} act="This one" onAct={onAct} />;
 }
 
-function Wines({ mine: { list, refused, retry, more }, empty, busy, act, onAct }: {
-  mine: ReturnType<typeof useMine>; empty: string; busy: string | null; act: string; onAct: (wine: OwnWine) => void;
+function Wines({ mine: { list, refused, retry, more }, empty, busy, act, quiet = false, onAct }: {
+  mine: ReturnType<typeof useMine>; empty: string; busy: string | null; act: string; quiet?: boolean; onAct: (wine: OwnWine) => void;
 }) {
   return (
     <div className="mt-md grid justify-items-start gap-sm">
@@ -109,13 +111,15 @@ function Wines({ mine: { list, refused, retry, more }, empty, busy, act, onAct }
         <ul className="w-full divide-y divide-rule">
           {list.wines.map((wine) => {
             const words = wineWords(wine), key = keyOf(wine), place = wine.venueName ?? "Your own cellar";
+            const press = { "aria-label": `${act}: ${words}, ${place}, ${wine.volumeMl} ml`, disabled: busy !== null, onClick: () => onAct(wine) };
             return (
               <li key={key} className="flex flex-wrap items-center justify-between gap-sm py-sm">
                 <div className="min-w-0 flex-1 basis-48">
                   <p className="font-medium wrap-anywhere">{words}</p>
                   <p className="text-body-sm text-ink-soft wrap-anywhere">{place}, {wine.volumeMl} ml</p>
                 </div>
-                {wine.canLink ? <PressButton size="sm" busy={busy === key} disabled={busy !== null} aria-label={`${act}: ${words}, ${place}, ${wine.volumeMl} ml`} onClick={() => onAct(wine)}>{act}</PressButton> : null}
+                {!wine.canLink ? null : quiet ? <button type="button" aria-busy={busy === key || undefined} className={QUIET} {...press}>{act}</button>
+                  : <PressButton size="sm" busy={busy === key} {...press}>{act}</PressButton>}
               </li>
             );
           })}

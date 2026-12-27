@@ -20,6 +20,7 @@ describe("the reader's own bottles of a wine", () => {
     expect(rows(page)).toEqual(["Clos Exemple, Bottle 1, 2019", "Clos Exemple, Bottle 2"]);
     expect(text).toContain("Larkfield House, 750 ml");
     expect(text).toContain("Your own cellar, 1500 ml");
+    expect(button(page, "Link another wine").dataset.tone).toBe("secondary");
     // Who may only look gets no button.
     expect(page.querySelectorAll("li button")).toHaveLength(1);
   });
@@ -28,6 +29,7 @@ describe("the reader's own bottles of a wine", () => {
     server.wines = [own(1), own(2, venue)];
     const page = await open();
     expect(visible(page)).toContain("None of your wines is linked to this page.");
+    expect(button(page, "Link one of your wines").dataset.tone).toBe("primary");
     await click(button(page, "Link one of your wines"));
     await click(button(page, row("This one", 2, "Larkfield House")));
     expect(server.sent).toEqual([{ kind: "link", owner: venue.owner, packageId: uuid(2), wineId: WINE }]);

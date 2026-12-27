@@ -12,11 +12,15 @@ type Edition = WinePage["vintages"][number];
 const FIELDS: Record<WineFact["field"], string> = { style: "Style", country: "Country", region: "Region", grapes: "Grapes" };
 const valueOf = (fact: WineFact): string => fact.field === "style" ? WINE_STYLES[fact.value] : fact.field === "grapes" ? fact.value.join(", ") : fact.value;
 
+const keyOf = ({ name, url, licence, confidence }: Origin) => JSON.stringify([name, url, licence, confidence]);
+/** The page says below its title where it comes from. A part says it again only when some of it comes from elsewhere, and then of everything in it. */
+const saysMore = (things: { origin: Origin }[], pageOrigin: Origin) => things.some(({ origin }) => keyOf(origin) !== keyOf(pageOrigin));
+
 /** What comes from one place is shown together, with that place below it once. Two facts that differ in any part of it are apart. */
 function byOrigin<T extends { origin: Origin }>(things: T[]): { origin: Origin; things: T[] }[] {
   const groups = new Map<string, { origin: Origin; things: T[] }>();
   for (const thing of things) {
-    const { name, url, licence, confidence } = thing.origin, key = JSON.stringify([name, url, licence, confidence]);
+    const key = keyOf(thing.origin);
     const group = groups.get(key);
     if (group) group.things.push(thing); else groups.set(key, { origin: thing.origin, things: [thing] });
   }
@@ -34,7 +38,8 @@ export function Source({ origin, children }: { origin: Origin; children?: ReactN
   );
 }
 
-export function Facts({ facts }: { facts: WineFact[] }) {
+export function Facts({ facts, pageOrigin }: { facts: WineFact[]; pageOrigin: Origin }) {
+  const sourced = saysMore(facts, pageOrigin);
   return (
     <section className={CARD} aria-labelledby="wine-facts">
       <h2 id="wine-facts" className="font-serif text-subheading">About this wine</h2>
@@ -49,7 +54,7 @@ export function Facts({ facts }: { facts: WineFact[] }) {
               </div>
             ))}
           </dl>
-          <div className="mt-sm"><Source origin={origin} /></div>
+          {sourced ? <div className="mt-sm"><Source origin={origin} /></div> : null}
         </div>
       ))}
     </section>
@@ -61,22 +66,22 @@ const CHOSEN = `${CHOICE} border-ink bg-ink text-surface hover:text-surface`, OT
 const inWords = ({ vintage }: Edition) => vintage === "non_vintage" ? "Non-vintage" : vintageWords(vintage);
 
 /** One vintage, or the wine as a whole. Each choice is an address of its own, so it can be shared and Back undoes it. */
-export function Vintages({ wineId, vintages, chosen }: { wineId: string; vintages: Edition[]; chosen: Edition | null }) {
+export function Vintages({ wineId, vintages, chosen, pageOrigin }: { wineId: string; vintages: Edition[]; chosen: Edition | null; pageOrigin: Origin }) {
   const choice = (editionId: string | null, words: string) => {
     const href = wineAddress({ wineId, editionId }), now = (chosen?.editionId ?? null) === editionId;
     return <li key={editionId}><Link href={href} scroll={false} onClick={guarded(href)} aria-current={now ? "true" : undefined} className={now ? CHOSEN : OTHER}>{words}</Link></li>;
   };
-  const sources = byOrigin(chosen ? [chosen] : vintages);
+  const shown = chosen ? [chosen] : vintages, sources = saysMore(shown, pageOrigin) ? byOrigin(shown) : [];
   return (
-    <section className={CARD} aria-labelledby="wine-vintages">
+    <section aria-labelledby="wine-vintages">
       <h2 id="wine-vintages" className="font-serif text-subheading">Vintages</h2>
       {vintages.length === 0 ? <p className="mt-xs text-control text-ink-soft">Nobody has added a vintage yet.</p> : (
         <>
-          <ul className="mt-md flex flex-wrap gap-xs">
+          <ul className="mt-sm flex flex-wrap gap-xs">
             {choice(null, "All")}
             {vintages.map((edition) => choice(edition.editionId, inWords(edition)))}
           </ul>
-          <div className="mt-md grid gap-xs">
+          <div className="mt-sm grid gap-xs empty:hidden">
             {sources.map(({ origin, things }) => <Source key={things[0].editionId} origin={origin}>{sources.length > 1 ? `${things.map(inWords).join(", ")}: ` : null}</Source>)}
           </div>
         </>
