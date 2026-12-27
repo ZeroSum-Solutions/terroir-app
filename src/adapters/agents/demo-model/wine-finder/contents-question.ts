@@ -28,8 +28,7 @@ const POLITELY = "^\\s*(?:(?:can|could)\\s+you\\s+)?(?:(?:please\\s+)?(?:tell|sh
 const LEFT = "(?:left|remaining)";
 const THE_BOTTLE = "(?:the|this|that)\\s+(?:open\\s+)?bottle(?:\\s+of\\s+.+)?";
 const HOW_MUCH_LEFT = new RegExp([
-  `${POLITELY}how\\s+(?:much|many)\\b.*\\b${LEFT}\\s+in\\s+(?:the|this|that)\\b`,
-  `${POLITELY}how\\s+(?:much(?:\\s+wine)?|many\\s+(?:ml|cl|oz|ounces|glasses|pours))\\s+(?:is|are)\\s+(?:still\\s+)?in\\s+${THE_BOTTLE}\\s*[?.!]*$`,
+  `${POLITELY}how\\s+(?:much(?:\\s+wine)?|many\\s+(?:ml|cl|oz|ounces|glasses|pours))\\s+(?:is|are)\\s+(?:still\\s+)?(?:${LEFT}\\s+)?in\\s+${THE_BOTTLE}\\s*[?.!]*$`,
   // "How much sugar is left in it" is not about the bottle.
   `${POLITELY}how\\s+much(?:\\s+wine)?\\s+is\\s+(?:still\\s+)?${LEFT}\\s+in\\s+it\\s*[?.!]*$`,
   `${POLITELY}what(?:['’]?s|\\s+is)\\s+(?:still\\s+)?${LEFT}\\s+in\\s+(?:it|${THE_BOTTLE})\\s*[?.!]*$`,
@@ -39,9 +38,9 @@ const IN_IT = /\s+in\s+(?:it|them)\s*[?.!]*$/iu;
 /** What we have says nothing of what a wine has. */
 const WE_HAVE = /\b(?:(?:do|have)\s+(?:we|you|i|they)(?:\s+still)?(?:\s+(?:have|got))?|(?:we|you|i|they)\s+have(?:\s+got)?)\b/giu;
 /** What is had is bottles or stock, or it says what happened: "Which wines have arrived". "A lot of sugar" is neither. */
-const NOT_CONTENTS = /\b(?:bottles?|btls?|cases?|stock|sealed|open|left|fewer|more|less|been|arrived?|come|came|sold|moved|packages?|lots?(?!\s+of\b)|remaining(?!\s+(?!(?:in|at|on)\b)\p{L}))\b/iu;
-/** Whole, because a "histamine count" is in the wine. */
-const ASKS_FOR_A_RECORD = /^\s*(?:any|(?:(?:an?|any|the)\s+)?(?:count|location|variance))\s*[?.!]*$/iu;
+const NOT_CONTENTS = /\b(?:bottles?|btls?|cases?|stock|sealed|open|fewer|more|less|been|arrived?|come|came|sold|moved|packages?|lots?(?!\s+of\b)|got\s+left)\b/iu;
+/** Whole, because a "histamine count" is in the wine, and so is the sugar of "sugar left". */
+const ASKS_FOR_A_RECORD = /^\s*(?:any|(?:(?:any|some|none|only|just|\d+|one|two|three)\s+)*(?:left|remaining)(?:\s+(?:in|at|on)\b.*)?|(?:(?:an?|any|the)\s+)?(?:count|location|variance))\s*[?.!]*$/iu;
 const FOR_A_DISH = /\b(?:goes?|pairs?|pairing|match(?:es)?|dish|menu|guests?|deliver(?:y|ies)|shipments?)\b/iu;
 
 export function asksWhatAWineContains(said: string): boolean {
