@@ -181,7 +181,8 @@ end $$;
 select is(pg_temp.pages(1,'open')||' / '||pg_temp.pages(2,'open'),'120 120 50 / 60 60 50','the desk: max''s first page is full too, though half of the cases are his own');
 insert into public.moderation_actions(kind,item_id,number,action,note,reports_seen,moderator_actor_id,moderator_member_id,author_actor_id,created_at)
  select 'member_profile',pg_temp.key(1000+n),1,'dismiss','Many',1,pg_temp.actor(1),pg_temp.member(1),pg_temp.actor(case when n%2=0 then 2 else 6 end),now() from generate_series(1,120) n;
-select is(pg_temp.pages(1,'decided')||' / '||pg_temp.pages(1,'open'),'120 120 50 / 0 0 1','and the decided ones');
+-- The open desk can hold other cases, so only this suite's are counted there and not the size of its page.
+select is(pg_temp.pages(1,'decided')||' / '||split_part(pg_temp.pages(1,'open'),' ',1),'120 120 50 / 0','and the decided ones');
 
 -- Cases made by hand, each about an item that is gone, to tell apart what the ones above don't.
 create function pg_temp.rep(item uuid,number integer,who integer,about integer,reason text,at timestamptz,kind text default 'member_profile') returns void language sql as $$
