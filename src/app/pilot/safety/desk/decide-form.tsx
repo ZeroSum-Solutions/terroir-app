@@ -35,6 +35,8 @@ export function DecideForm({ found, deciding, shown, changed, check, onAgain }: 
   const form = useRef<HTMLFormElement>(null);
 
   const justBack = useJustChanged(check);
+  /** Nothing new is decided about what nobody has looked at. One that never got an answer can still be sent again. */
+  const unseen = changed && deciding.doubted === null;
 
   // Nothing on the page would be dismissed while every open report is further down.
   const actions = found.actions.filter((one) => one !== "dismiss" || shown.open > 0);
@@ -47,7 +49,7 @@ export function DecideForm({ found, deciding, shown, changed, check, onAgain }: 
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy || justBack()) return;
+    if (busy || unseen || justBack()) return;
     const why = tidyNote(note);
     const lacks: Missing | null = action === null ? "action" : needsRule && rule === "" ? "rule" : action === "suspend" && days === undefined ? "days" : why === null ? "note" : null;
     setMissing(lacks === null ? null : { field: lacks, tries: (missing?.tries ?? 0) + 1 });
@@ -135,7 +137,7 @@ export function DecideForm({ found, deciding, shown, changed, check, onAgain }: 
         {news}
         <div className={styles.actions}>
           {again}
-          <PressButton type="submit" tone={action === "hide" || action === "suspend" ? "danger" : "primary"} busy={busy} disabled={busy} onKeyDown={enterSendsOnce}>
+          <PressButton type="submit" tone={action === "hide" || action === "suspend" ? "danger" : "primary"} busy={busy} disabled={busy || unseen} onKeyDown={enterSendsOnce}>
             {busy ? "Saving…" : action === null ? "Save the decision" : ACTION_LABELS[action]}
           </PressButton>
         </div>

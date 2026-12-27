@@ -95,6 +95,9 @@ test("a report reaches a moderator, who hides the profile and brings it back, an
   await expect(adaPage.getByText("We found nobody for that.")).toBeVisible();
   await expectSoundPage(adaPage, "/pilot/safety", "Safety");
   await expect(adaPage.getByText("A moderator acted on it.")).toBeVisible();
+  const adasReports = await asked(adaPage, "?view=reports");
+  expect(JSON.parse(adasReports.text).rows).toHaveLength(1);
+  for (const trace of [bea.name, bea.handle, item.id, mo.name, mo.handle, "An invented reason."]) expect(adasReports.text).not.toContain(trace);
 
   await expectSoundPage(beaPage, "/pilot/safety", "Safety");
   await expect(beaPage.getByText("A moderator hid your profile.")).toBeVisible();
@@ -105,6 +108,12 @@ test("a report reaches a moderator, who hides the profile and brings it back, an
   for (const trace of [ada.name, ada.handle, mo.name, mo.handle, "An invented reason."]) {
     expect(await beaPage.content()).not.toContain(trace);
     expect(notices.text).not.toContain(trace);
+  }
+  // Neither of them has what is the other's.
+  for (const [page, query] of [[beaPage, "?view=reports"], [adaPage, "?view=notices"]] as const) {
+    const other = await asked(page, query);
+    expect(other.status).toBe(200);
+    expect(JSON.parse(other.text).rows).toEqual([]);
   }
   const lift = { kind: "decide", item, decision: { action: "restore" }, note: "Not hers to decide.", seen: { reports: 1, decisions: 1, suspensions: 0 } };
   for (const refused of [await asked(beaPage, "?view=desk&state=open"), await asked(beaPage, caseQuery), await asked(beaPage, "", lift)]) {

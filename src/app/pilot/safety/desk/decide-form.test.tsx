@@ -83,7 +83,7 @@ describe("a decision", () => {
     expect(alertText()).toBe("Choose what should happen first.");
   });
 
-  it("closes no report that came in while the moderator was away, and says that the case has changed", async () => {
+  it("decides nothing about what came in while the moderator was away, until they have read it", async () => {
     server.safety.join({ accountId: uuid(4), memberId: member(uuid(4)), handle: "cy_test", displayName: "Cy" });
     const page = await open();
     await choose("Take no action");
@@ -94,9 +94,14 @@ describe("a decision", () => {
     expect(page.textContent).not.toContain("“New”");
     expect(why().value).toBe("Half a thought");
     await save();
-    expect(decisions()).toMatchObject([{ seen: { reports: 1 } }]);
+    expect(decisions()).toEqual([]);
+    await click(button("Read the case again"));
+    await settle();
     expect(page.textContent).toMatch(/“New”Reported [^.]*\. Open/);
-    expect(page.textContent).not.toContain("This case has changed");
+    expect(why().value).toBe("Half a thought");
+    await choose("Take no action");
+    await save();
+    expect(decisions()).toMatchObject([{ seen: { reports: 2 } }]);
   });
 
   it("is refused after another moderator's, also when the tab was left in between", async () => {
@@ -105,9 +110,11 @@ describe("a decision", () => {
     await rule("hate");
     await type(why(), "Be kind.");
     await elsewhere({ action: "warn", rule: "spam" });
-    await comeBack();
     await save();
     expect([alertText(), await rulings()]).toEqual([SAFETY_REFUSALS.SAFETY_CASE_CHANGED.message, ["warn"]]);
+    await comeBack();
+    await save();
+    expect([decisions().length, await rulings()]).toEqual([1, ["warn"]]);
   });
 
   it("keeps what was written when reading it again finds the sign-in in doubt", async () => {
@@ -280,7 +287,7 @@ describe("a decision", () => {
       await save();
     } else {
       await elsewhere({ action: "warn", rule: "spam" });
-      await comeBack();
+      await save();
     }
     const late = Promise.withResolvers<undefined>();
     server.nextRead = [late.promise];
@@ -290,6 +297,20 @@ describe("a decision", () => {
     await act(async () => late.resolve(undefined));
     await settle();
     expect([document.body.textContent?.includes("Reading the case again"), alertText()]).toEqual([false, words]);
+  });
+
+  it("tells two tries apart that showed another number of reports", async () => {
+    await manyReports();
+    server.next = ["lost", "lost"];
+    await open();
+    await warn();
+    await save();
+    expect(alertText()).not.toContain("We never got an answer about an earlier one");
+    await click(button("Show later reports"));
+    await settle();
+    await save();
+    expect(decisions()).toMatchObject([{ seen: { reports: 50 } }, { seen: { reports: 56 } }]);
+    expect(alertText()).toContain("We never got an answer about an earlier one either, so that one may have been saved instead.");
   });
 
   it("shows no old refusal when the case comes back after it was taken down", async () => {
