@@ -199,6 +199,19 @@ describe("sending a photo", () => {
     replies.set(rpc("finish_media_upload"), raise("MEDIA_NOT_FOUND"));
     expect(await said(await post(form()))).toEqual(refused("MEDIA_NOT_FOUND"));
     expect(later).toEqual([]);
+    expect(bucket.has(object)).toBe(true); // an earlier try put it there, and it may be stored
+  });
+
+  it("removes the file it has just put there when the photo was deleted meanwhile, because nobody else may know of it", async () => {
+    await signInAs(alice);
+    replies.set(rpc("finish_media_upload"), raise("MEDIA_NOT_FOUND"));
+    expect(await said(await post(form()))).toEqual(refused("MEDIA_NOT_FOUND"));
+    expect(asked()).toContain(`POST ${object}`);
+    storageRemoves = () => Response.json({ message: "down" }, { status: 500 });
+    bucket.clear();
+    noteFailure.mockClear();
+    expect(await said(await post(form()))).toEqual(refused("MEDIA_UNCONFIRMED"));
+    expect(noteFailure).toHaveBeenCalled();
   });
 
   it("does not pass on a receipt for something else", async () => {
@@ -303,7 +316,7 @@ describe("the body of a request", () => {
       noteFailure.mockClear();
       const { answer } = endless(headers);
       await vi.advanceTimersByTimeAsync(seconds * 1000);
-      expect(await said(await answer)).toEqual([408, { code: "REQUEST_TIMEOUT", message: "The request didn't finish sending, so nothing was saved. Try again." }]);
+      expect(await said(await answer)).toEqual([408, { code: "REQUEST_TIMEOUT", message: "The request didn't finish sending. Try again. Nothing will be saved twice." }]);
       expect(noteFailure).not.toHaveBeenCalled();
       expect(asked()).not.toContain(rpc("start_media_upload"));
     }
@@ -540,6 +553,15 @@ describe("loading a photo", () => {
     await signInAs(alice);
     for (const name of ["read_media", "read_my_media"]) replies.set(rpc(name), raise("SETUP_AUTH_REQUIRED"));
     for (const query of [`?id=${photoId}`, "?view=mine"]) expect(await said(await get(query)), query).toEqual(refused("SETUP_AUTH_REQUIRED"));
+  });
+
+  it("passes the picture on as it comes, without waiting for all of it", async () => {
+    await signInAs(alice);
+    yes("read_media");
+    bucketFails = { on: "GET", answer: () => new Response(new ReadableStream({ start: (stream) => stream.enqueue(picture.slice(0, 5)) })) }; // never ends
+    const reader = (await get(`?id=${photoId}`)).body!.getReader();
+    expect((await reader.read()).value).toEqual(picture.slice(0, 5));
+    await reader.cancel();
   });
 
   it("says 503 and records it when the bucket can't give a photo that may be seen", async () => {

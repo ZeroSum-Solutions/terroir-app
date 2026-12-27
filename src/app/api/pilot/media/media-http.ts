@@ -1,14 +1,14 @@
 import { after } from "next/server";
 import { z } from "zod";
 
-import { deletePhoto, photoBytes, removeDeletedFiles, storePhoto, WRITE_REFUSALS } from "@/adapters/pilot/media/media-store";
+import { deletePhoto, photoBytes, storePhoto, WRITE_REFUSALS } from "@/adapters/pilot/media/media-store";
+import { cleanUpAfterAnswer } from "@/adapters/pilot/media/photo-clean-up";
 import {
   matchMediaReceipt, mediaQuerySchema, mediaRequestSchema, ownPhotosSchema, MEDIA_MAX_BYTES, MEDIA_REFUSALS, MEDIA_STORED_TYPE,
   type MediaRequest, type MediaRefusalCode, type UploadRequest,
 } from "@/domains/pilot/media/port";
 import { pinSession, type PinnedSession } from "@/lib/auth/pinned-session";
 import { isSameOrigin } from "@/lib/auth/session-http";
-import { reportFailure } from "@/lib/observability/failure-report";
 import { noteFailure } from "@/lib/observability/note-failure";
 import { boundaryOf, readPhotoForm } from "@/lib/pilot/photo/photo-form";
 import { inPhotoPlace } from "@/lib/pilot/photo/photo-places";
@@ -31,7 +31,7 @@ const refused = (refusal: string): Response => {
   return Response.json({ code: refusal, message }, { status, headers: NO_STORE });
 };
 
-const TIMED_OUT = { code: "REQUEST_TIMEOUT", message: "The request didn't finish sending, so nothing was saved. Try again." };
+const TIMED_OUT = { code: "REQUEST_TIMEOUT", message: "The request didn't finish sending. Try again. Nothing will be saved twice." };
 /** The same refusal as for a command, without its words about saving. */
 const READ_INVALID = { status: MEDIA_REFUSALS.MEDIA_REQUEST_INVALID.status, message: "Something in this request isn't right." };
 const READ_REFUSALS = { ...MEDIA_REFUSALS, MEDIA_REQUEST_INVALID: READ_INVALID };
@@ -117,7 +117,7 @@ export async function answerMediaCommand(request: Request): Promise<Response> {
     noteFailure(null); // is recorded only when the refusal is a 503
     return refused(answer.refusal);
   } catch (error) {
-    // The body is read before anything is started, so nothing can have been saved.
+    // The body is read before anything is started, so this try saved nothing. An earlier one of the same request may have.
     if (error instanceof PilotBodyError && error.reason === "timeout") return Response.json(TIMED_OUT, { status: 408, headers: NO_STORE });
     noteFailure(error);
     return refused("MEDIA_UNCONFIRMED");
@@ -131,18 +131,9 @@ async function command(session: PinnedSession, sent: Sent): Promise<Response> {
     noteFailure(null); // is recorded only when the refusal is a 503
     return refused(answer.refusal);
   }
-  after(removeInBackground);
+  after(cleanUpAfterAnswer);
   const receipt = isUpload(sent.request) ? matchMediaReceipt(sent.request, answer.value) : matchMediaReceipt(sent.request, answer.value);
   if (receipt) return Response.json(receipt, { headers: NO_STORE });
   noteFailure(null, "RECEIPT_MISMATCH");
   return refused("MEDIA_UNCONFIRMED");
-}
-
-/** The person has their answer already, so no response carries a failure of this work. */
-async function removeInBackground(): Promise<void> {
-  try {
-    await removeDeletedFiles();
-  } catch (error) {
-    reportFailure({ route: "/api/pilot/media", operation: "POST", status: 500, error });
-  }
 }

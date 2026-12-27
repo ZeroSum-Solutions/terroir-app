@@ -54,7 +54,8 @@ function isTooLarge({ width, height, channels, depth, format, isProgressive }: M
 
 let open = 0;
 
-export async function rewritePhoto(file: Uint8Array): Promise<MediaAnswer<RewrittenPhoto>> {
+/** `onOpen` is called when there is a place to open the photo, so that a refusal for want of one costs its owner nothing. */
+export async function rewritePhoto(file: Uint8Array, onOpen: () => void = () => {}): Promise<MediaAnswer<RewrittenPhoto>> {
   const kind = kindOf(file);
   if (kind === null) return refuse("MEDIA_FILE_NOT_PHOTO");
   if (kind === "heic") return refuse("MEDIA_FILE_HEIC");
@@ -62,6 +63,7 @@ export async function rewritePhoto(file: Uint8Array): Promise<MediaAnswer<Rewrit
   if (open >= AT_ONCE) return refuse("MEDIA_BUSY");
   open += 1;
   try {
+    onOpen();
     const parts = kind === "jpeg" ? jpegParts(file) : kind === "png" ? pngParts(file) : { bytes: file };
     if ("refusal" in parts) return refuse(parts.refusal);
     const picture = parts.bytes;
