@@ -3,6 +3,11 @@ import { catalogSearchTool } from "./catalog-search";
 import { describeEntityTool } from "./describe-entity";
 import { explainVarianceTool } from "./explain-variance";
 import { findWinesTool } from "./find-wines";
+import { lossesSummaryTool } from "./losses-summary";
+import { openBottleAgeTool } from "./open-bottle-age";
+import { venueOverviewTool } from "./venue-overview";
+import { venuePlacesTool } from "./venue-places";
+import { venueSettingsTool } from "./venue-settings";
 import type { ToolPorts } from "./ports";
 import { createToolRegistry, type AnyAgentTool } from "./registry";
 import { receivingRecentTool } from "./receiving-recent";
@@ -22,6 +27,7 @@ export {
 } from "./explain-variance";
 export { asksAboutHealthOrDiet } from "./health-question";
 export { FIND_WINES_MAX_QUERY, FIND_WINES_TOOL, findWinesTool, readOpenOnly, type FindWinesInput, type FindWinesOutput } from "./find-wines";
+export { lossesSummaryTool, openBottleAgeTool, venueOverviewTool, venuePlacesTool, venueSettingsTool };
 export { bottleHistoryTool, catalogSearchTool, describeEntityTool, receivingRecentTool, stockOnHandTool };
 
 /** The read tools, over the given ports. */
@@ -34,6 +40,10 @@ export function createReadTools(ports: ToolPorts): AnyAgentTool[] {
     catalogSearchTool(ports),
     ...(ports.variance ? [explainVarianceTool(ports)] : []),
     ...(ports.wineKnowledge ? [findWinesTool(ports)] : []),
+    ...(ports.losses ? [lossesSummaryTool(ports)] : []),
+    ...(ports.openings ? [openBottleAgeTool(ports)] : []),
+    ...(ports.places ? [venueOverviewTool(ports), venuePlacesTool(ports)] : []),
+    ...(ports.settings ? [venueSettingsTool(ports)] : []),
   ];
 }
 

@@ -39,6 +39,34 @@ describe("fitMessages", () => {
     expect(cut.data.groups).toEqual(rows(40).slice(0, cut.data.groups.length));
   });
 
+  it("never cuts a list of totals or of settings nobody chose", () => {
+    const items = [say("user", "now"), call("a"), result("a", { totals: rows(12), entries: rows(4) }), call("b"), result("b", { notChosen: rows(12), places: rows(4) })];
+    const { messages } = fitMessages(items, 2_600);
+    const kept = messages.filter((message) => message.role === "tool").map((message) => parsed(message.text).data);
+    expect(kept[0].totals).toEqual(rows(12));
+    expect(kept[0].entries.length).toBeLessThan(4);
+    expect(kept[1].notChosen).toEqual(rows(12));
+  });
+
+  it("never cuts a result's citations, so whole settings aren't called cut", () => {
+    const evidenceIds = ["venue_settings:one"];
+    const items = [say("user", "now"), call("a"), result("a", { timezone: "x".repeat(900), notChosen: [], evidenceIds }), call("b"), result("b", { entries: rows(4) })];
+    const kept = fitMessages(items, 2_000).messages.filter((message) => message.role === "tool").map((message) => JSON.parse(message.text) as { truncated: boolean; data: Record<string, unknown[]> });
+    expect(kept[0]).toMatchObject({ truncated: false, data: { evidenceIds } });
+    expect(kept[1].data.entries.length).toBeLessThan(4);
+  });
+
+  it("cuts an overview's rooms and says how many, keeping the venue's totals", () => {
+    const stock = { complete: true, sealedPackages: 6 };
+    const items = [say("user", "now"), call("a"), result("a", { places: { activeRooms: 42, roomsNotShown: 2, rooms: rows(40, 200) }, stock })];
+    const { messages, cutCallIds } = fitMessages(items, 3_000);
+    const kept = JSON.parse(messages[2].text) as { data: { places: { rooms: unknown[]; roomsNotShown: number } } };
+    expect(kept).toMatchObject({ truncated: true, data: { stock, places: { activeRooms: 42 } } });
+    expect(kept.data.places.rooms.length).toBeGreaterThan(0);
+    expect(kept.data.places.rooms.length + kept.data.places.roomsNotShown).toBe(42);
+    expect(cutCallIds).toEqual(["a"]);
+  });
+
   it("leaves an empty list marked truncated when not one row fits, and drops whole pairs only after that", () => {
     const items = [say("user", "now"), call("a"), result("a", { groups: rows(1, 900) }), call("b"), result("b", { groups: rows(1, 900) })];
     const all = fitMessages(items, 1_000).messages;

@@ -5,7 +5,7 @@ import { id, located, openEvent, SCOPE, venueClient } from "./brief/venue-rows.t
 import { readBottleOpenings, readOpenBottleOpenings } from "./open-bottle-age";
 
 const mock = vi.hoisted(() => ({ summary: vi.fn(), full: vi.fn() }));
-vi.mock("./stock-query", () => ({ readStockSummary: mock.summary }));
+vi.mock("./stock-query/stock-summary", () => ({ readStockSummary: mock.summary }));
 vi.mock("./physical-stock", () => ({ readPhysicalStock: mock.full }));
 beforeEach(() => vi.resetAllMocks());
 

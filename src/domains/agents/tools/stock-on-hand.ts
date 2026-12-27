@@ -233,6 +233,13 @@ export function summarizeStock(snapshot: StockSnapshot, filter: StockFilter, cap
  */
 export async function unseenBottleCount(ports: ToolPorts, scope: ToolScope, snapshot: StockSnapshot,
   filter: StockFilter): Promise<{ count: UnseenCount; wineId: string | undefined }> {
+  const unseen = await countUnseen(ports, scope, snapshot, filter);
+  await ports.stock.confirmAccess(scope);
+  return unseen;
+}
+
+async function countUnseen(ports: ToolPorts, scope: ToolScope, snapshot: StockSnapshot,
+  filter: StockFilter): Promise<{ count: UnseenCount; wineId: string | undefined }> {
   let wineId = filter.wineId?.toLowerCase();
   if (wineId === undefined && filter.packageId !== undefined) {
     const packageId = filter.packageId.toLowerCase();
@@ -244,6 +251,7 @@ export async function unseenBottleCount(ports: ToolPorts, scope: ToolScope, snap
       if (wineId === undefined) return { count: { count: 0 }, wineId };
     }
   }
+  // Only places the snapshot counted: one known from elsewhere may have been switched off since, and its bottles would go unsaid.
   const seen = [...new Set(snapshot.bottles.filter((row) => wineId === undefined || row.identity.wineId === wineId)
     .map((row) => row.locationId))].sort();
   // Too many places for a short request: say they could not be counted, never a clean absence.

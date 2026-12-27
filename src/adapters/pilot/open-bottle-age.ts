@@ -5,7 +5,7 @@ import { custodyId, type CustodyScope } from "@/domains/custody/contract";
 import type { BottleOpening } from "@/domains/custody/open-bottle-age";
 import { readPhysicalStock } from "./physical-stock";
 import type { ReceivingDb } from "./receiving-catalog";
-import { readStockSummary, type StockSummaryRead } from "./stock-query";
+import { readStockSummary, type StockSummaryRead } from "./stock-query/stock-summary";
 
 export class OpenBottleAgeError extends Error {
   constructor(reason: string) {

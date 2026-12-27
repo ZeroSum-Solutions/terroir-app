@@ -36,17 +36,30 @@ const total = (items: readonly OutboundItem[]) => items.reduce((sum, item) => su
 /** Lists written oldest first, so the rows to give up are at the front. */
 const OLDEST_FIRST = new Set(["events"]);
 
+/** Never cut: a missing total or a missing "not chosen" would read as a fact, and a result without its citations can't be cited. */
+const WHOLE = new Set(["totals", "notChosen", "evidenceIds"]);
+
+/** Drops one room from an overview's list and counts it as not shown, so the venue's totals can stay. */
+function dropRoom(item: OutboundItem, data: Obj): boolean {
+  const places = data.places;
+  if (!isRecord(places) || !Array.isArray(places.rooms) || places.rooms.length === 0) return false;
+  const roomsNotShown = (typeof places.roomsNotShown === "number" ? places.roomsNotShown : 0) + 1;
+  item.payload = { ...item.payload, truncated: true, data: { ...data, places: { ...places, roomsNotShown, rooms: places.rooms.slice(0, -1) } } };
+  item.message = { ...item.message, text: JSON.stringify(item.payload) };
+  return true;
+}
+
 /** Drops one whole row from the result's longest list and marks it truncated. False when no row is left. */
 function dropRow(item: OutboundItem): boolean {
   const data = item.payload?.data;
   if (!item.payload || !isRecord(data)) return false;
   let longest: { key: string; rows: unknown[]; size: number } | null = null;
   for (const [key, rows] of Object.entries(data)) {
-    if (!Array.isArray(rows) || rows.length === 0) continue;
+    if (WHOLE.has(key) || !Array.isArray(rows) || rows.length === 0) continue;
     const size = JSON.stringify(rows).length;
     if (!longest || size > longest.size) longest = { key, rows, size };
   }
-  if (!longest) return false;
+  if (!longest) return dropRoom(item, data);
   const rows = OLDEST_FIRST.has(longest.key) ? longest.rows.slice(1) : longest.rows.slice(0, -1);
   item.payload = { ...item.payload, truncated: true, data: { ...data, [longest.key]: rows } };
   item.message = { ...item.message, text: JSON.stringify(item.payload) };
