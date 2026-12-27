@@ -74,12 +74,18 @@ describe("finding wines in the guided model", () => {
   });
 
   it.each(["Does Hill Red have milk?", "Does Hill Red have MÍLK?", "Has Hill Red got nuts?", "Does Hill Red contain fish?", "Does Hill Red have zorbium?", "Is Hill Red made with milk?", "Which reds contain fish?", "Which reds have fish?", "Do we have a red with fish in it?",
-    "Is there milk in Hill Red?", "Is milk in Hill Red?", "How much sugar is in Hill Red?", "Fish in Hill Red?", "What is in Hill Red?", "Can you tell me if Hill Red has egg in it?", "Does it have milk?"])("refuses what a wine contains, and names no wine: %s", async (message) => {
+    "Is there milk in Hill Red?", "Is milk in Hill Red?", "How much sugar is in Hill Red?", "Fish in Hill Red?", "What is in Hill Red?", "Can you tell me if Hill Red has egg in it?", "Does it have milk?",
+    "Is there fish in this bottle?", "Is there cheese in this bottle?", "Which bottles contain fish?", "What is in a bottle of Hill Red?", "What is Hill Red made with?", "How is Hill Red made?", "Does Oyster Bay have shellfish left in it?", "Which bottles in stock have milk?", "How many bottles have egg?", "What's in it?"])("refuses what a wine contains, and names no wine: %s", async (message) => {
     const chat = guidedConversation({}), stock = { stock: { lots: [lot(1, 1, 4, identity(1, { wineName: "Hill Red" })), lot(2, 2, 4, identity(2, { wineName: "Oyster Bay" }), { locationLabel: "House Red" })] } };
     const { text } = await chat.say(message, { tools: toolsWith(cellar, stock) });
     expect(text).toContain("Check the label or ask the producer");
     expect(text).toContain("Terroir doesn’t record allergens");
     expect(text).not.toMatch(/Hill Red|Nothing on record|\b(?:it|wine|red|one) is safe\b|^yes/i);
+  });
+
+  it.each(["How much egg is left in Hill Red?", "Are there prawns left in the Hill Red?", "Is there milk in the wine in the cellar?", "Which bottles are ok for my daughter?", "What do we have for a guest on eliquis?"])("never leaves a lookup that found nothing to stand as an answer: %s", async (message) => {
+    const { text } = await guidedConversation({}).say(message, { tools: toolsWith(cellar, { stock: { lots: [lot(1, 1, 4, identity(1, { wineName: "Hill Red" }))] } }) });
+    expect(text).toMatch(/[Cc]heck the label or ask the producer/);
   });
 
   it.each([["Does Hill Red have any bottles left?", "Hill Red"], ["Does Rack 1 have Hill Red?", "Hill Red"], ["Is there any Oyster Bay in House Red?", "Oyster Bay"], ["What is in House Red?", "Oyster Bay"], ["Which wines contain Syrah?", "Hill Red"], ["Which wines are made from Syrah?", "Hill Red"]])(
