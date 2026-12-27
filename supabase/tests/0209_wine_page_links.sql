@@ -186,4 +186,6 @@ select throws_ok($down$do $$begin
  if exists(select 1 from public.wine_page_links) or exists(select 1 from member_internal.requests where kind in ('link_wine','unlink_wine')) then
   raise exception using errcode='55000',message='WINE_PAGE_LINKS_DOWN_REQUIRES_NO_ROWS';end if;
 end $$;$down$,'55000','WINE_PAGE_LINKS_DOWN_REQUIRES_NO_ROWS','and while only an answer is kept');
+delete from member_internal.requests where kind in ('link_wine','unlink_wine');
+select is((select count(*)::integer from member_internal.requests r where r.kind in ('link_wine','unlink_wine')),0,'and none after the down file');
 select * from finish();
