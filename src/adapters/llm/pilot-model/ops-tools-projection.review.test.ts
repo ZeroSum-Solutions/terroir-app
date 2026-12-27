@@ -16,16 +16,7 @@ const send = (tool: string, data: Record<string, unknown>) => {
 };
 
 describe("ops tools projection review fixes", () => {
-  it("removes yen and dinar amounts and prices typed into a note or a place name, and keeps the note delimiters", () => {
-    const loss = send("losses_summary", { asOf: "2026-12-01T10:00:00Z", from: "2026-11-01T10:00:00Z", to: "2026-12-01T10:00:00Z", entryCount: 1, totals: [],
-      entries: [{ eventId: IDS.eventId, bottleId: IDS.bottleId, kind: "waste", reason: null, wine: "W", occurredAt: "2026-11-20T10:00:00Z", volumeMl: 50, wholeBottle: false,
-        typedNote: "«corked, supplier abc»", evidenceIds: [] }] });
-    expect(loss).toContain("«corked");
-    expect(loss).toMatch(/»/);
-    for (const note of ["cost JPY 4800", "price 45 KWD", "paid JPY4800", "paid 45KWD"]) {
-      const out = send("losses_summary", { entries: [{ eventId: IDS.eventId, bottleId: IDS.bottleId, kind: "waste", typedNote: `«${note}»` }] });
-      expect(out).not.toMatch(/4800|45/);
-    }
+  it("removes yen and dinar amounts and prices typed into a place name", () => {
     const names = send("venue_places", { asOf: "2026-12-01T10:00:00Z", places: [{ placeId: IDS.locationId, parentId: null, kind: "room", name: "Cellar · invoice INV-77 · $240", evidenceIds: [] }] });
     expect(names).toContain("Cellar");
     expect(names).not.toMatch(/INV-77|\$240/);
@@ -33,6 +24,27 @@ describe("ops tools projection review fixes", () => {
     const age = send("open_bottle_age", { asOf: "2026-12-01T10:00:00Z", bottles: [{ bottleId: IDS.bottleId, wine: "W", place: typed, remainingMl: 1, capacityMl: 2, openedAt: null, daysOpen: null, state: "unknown", evidenceIds: [] }] });
     const overview = send("venue_overview", { asOf: "2026-12-01T10:00:00Z", places: { complete: true, activeRooms: 1, activeBins: 0, rooms: [{ placeId: IDS.locationId, name: typed, activeBins: 0, evidenceIds: [] }], evidenceIds: [] } });
     for (const out of [age, overview]) { expect(out).toContain("Cellar"); expect(out).not.toContain("4800"); }
+  });
+
+  it.each([4, null])("sends the count of bottles the read could not see (%s) for both tools", (count) => {
+    for (const tool of ["open_bottle_age", "venue_overview"]) {
+      expect(send(tool, { asOf: "2026-12-01T10:00:00Z", uncountedBottles: { count } })).toContain(`uncountedBottles\\":{\\"count\\":${count}}`);
+    }
+  });
+
+  it("gives no list of rooms for a section that could not be totalled", () => {
+    const sent = send("venue_overview", { asOf: "2026-12-01T10:00:00Z", places: { complete: false, reason: "Too many." } });
+    expect(sent).toContain("Too many.");
+    expect(sent).not.toContain("rooms");
+  });
+
+  it("knows every token it shows, also the parent of a place whose own row was cut", () => {
+    const parent = "00000000-0000-4000-8000-000000000999";
+    const input: ModelInput = { context: makeTestContext(), tools: [], messages: [{ role: "user", text: "q" }, ...toolPair("venue_places", { asOf: "2026-12-01T10:00:00Z",
+      places: [{ placeId: IDS.locationId, parentId: parent, kind: "bin", name: "Rack 1", evidenceIds: [] }] })] };
+    const { refMap } = buildRedactedOutboundPayload(input, policy);
+    expect(refMap.idToToken.get(parent)).toMatch(/^ref_\d+$/);
+    expect(refMap.idToToken.get(IDS.locationId)).toMatch(/^ref_\d+$/);
   });
 
   it("keeps the minus of a floor below ground", () => {

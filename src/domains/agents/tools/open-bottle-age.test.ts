@@ -2,12 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import { OPEN_BOTTLE_CHECK_DAYS } from "../../custody/open-bottle-age";
 import { createReadToolRegistry } from "./index";
-import { BUSINESS, bottle, context, id, identity, isPlainJson, lot, NOW, OTHER_VENUE, VENUE } from "./fixtures.test-helper";
+import { BUSINESS, bottle, context, id, identity, isPlainJson, lot, OBSERVED, OTHER_VENUE, VENUE } from "./fixtures.test-helper";
 import type { OpenBottleAgeOutput } from "./open-bottle-age";
 import { opsPorts, type OpsData } from "./ops-fakes.test-helper";
+import { TOOL_EVIDENCE_CEILING } from "./contract";
 import { TOOL_OPEN_CHECK_DAYS } from "./ports";
 
-const daysAgo = (days: number) => new Date(NOW.getTime() - days * 86_400_000).toISOString();
+const daysAgo = (days: number) => new Date(Date.parse(OBSERVED) - days * 86_400_000).toISOString();
 const opened = (n: number, openedAt: string | null) => ({ businessId: BUSINESS, venueId: VENUE, bottleId: id(500 + n), openedAt });
 
 const run = async (data: OpsData, ctx = context()) => {
@@ -45,7 +46,7 @@ describe("open_bottle_age", () => {
   it("calls a bottle check only after more than the threshold in full days", async () => {
     const edge = await run({ stock: { lots: [], bottles: [bottle(1, 1, 1, "open", 400)] }, openings: [opened(1, daysAgo(3))] });
     expect(edge.data.bottles[0].state).toBe("recent");
-    const past = await run({ stock: { lots: [], bottles: [bottle(1, 1, 1, "open", 400)] }, openings: [opened(1, new Date(NOW.getTime() - 3 * 86_400_000 - 1000).toISOString())] });
+    const past = await run({ stock: { lots: [], bottles: [bottle(1, 1, 1, "open", 400)] }, openings: [opened(1, new Date(Date.parse(OBSERVED) - 3 * 86_400_000 - 1).toISOString())] });
     expect(past.data.bottles[0].state).toBe("check");
   });
 
@@ -65,9 +66,37 @@ describe("open_bottle_age", () => {
     expect(data.totals).toBeUndefined();
   });
 
-  it("refuses an opening for a bottle that was not asked about, a foreign row and a failed read", async () => {
-    await expect(run({ stock, openings: [] , failOps: true })).rejects.toMatchObject({ code: "unavailable" });
+  it("refuses an opening nobody asked about, one that is missing, a foreign row and a failed read", async () => {
+    const all = [opened(1, daysAgo(1)), opened(2, daysAgo(5)), opened(3, null)];
+    await expect(run({ stock, openingRows: all })).resolves.toMatchObject({ read: "rows" });
+    await expect(run({ stock, openingRows: [...all, opened(4, daysAgo(1))] })).rejects.toMatchObject({ code: "stock_changed" });
+    await expect(run({ stock, openingRows: all.slice(1) })).rejects.toMatchObject({ code: "stock_changed" });
+    await expect(run({ stock, openingRows: [...all.slice(1), { ...all[0], venueId: OTHER_VENUE }] })).rejects.toMatchObject({ code: "scope_mismatch" });
     await expect(run({ stock: { lots: [], bottles: [bottle(1, 1, 1, "open", 400, identity(1), { venueId: OTHER_VENUE })] } })).rejects.toMatchObject({ code: "scope_mismatch" });
+    await expect(run({ stock, failOps: true })).rejects.toMatchObject({ code: "unavailable" });
+  });
+
+  it.each([[4, { count: 4 }], [null, { count: null }]])("says when bottles are at places it can't see (%s), also when none are open here", async (unseenCount, said) => {
+    const { data, evidence, truncated } = await run({ stock, unseenCount });
+    expect(data.uncountedBottles).toEqual(said);
+    expect(data.totals).toMatchObject({ openBottles: 3 });
+    expect(evidence.at(-1)).toMatchObject({ kind: "stock_read", label: expect.stringContaining("outside the places") });
+    expect(truncated).toBe(true);
+    const none = await run({ unseenCount });
+    expect(none.data).toMatchObject({ bottles: [], uncountedBottles: said });
+    expect(none).toMatchObject({ read: "empty", truncated: true });
+    expect((await run({ stock })).data).not.toHaveProperty("uncountedBottles");
+  });
+
+  it("keeps the evidence within the ceiling, the uncounted bottles cited too", async () => {
+    const many = { lots: [], bottles: Array.from({ length: TOOL_EVIDENCE_CEILING }, (_, n) => bottle(n + 1, 1, 1, "open", 400)) };
+    const wide = context({ maxRows: 1_000 });
+    const full = await run({ stock: many }, wide);
+    expect(full.evidence.length).toBeLessThanOrEqual(TOOL_EVIDENCE_CEILING);
+    const cited = await run({ stock: many, unseenCount: 2 }, wide);
+    expect(cited.evidence.length).toBeLessThanOrEqual(TOOL_EVIDENCE_CEILING);
+    expect(cited.evidence.at(-1)?.kind).toBe("stock_read");
+    expect(cited.data.totals).toBeUndefined();
   });
 
   it("needs can_view_catalog and carries no money-shaped key", async () => {

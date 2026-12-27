@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { createReadToolRegistry } from "./index";
 import { BUSINESS, bottle, context, id, lot, VENUE } from "./fixtures.test-helper";
-import { untrustedNote } from "./losses-summary";
 import { lossEntry, opsPorts, type OpsData } from "./ops-fakes.test-helper";
 
 const call = async (tool: string, data: OpsData) => createReadToolRegistry(opsPorts(data).ports).run(context(), tool, {});
@@ -27,12 +26,6 @@ describe("ops read tools review fixes", () => {
     expect(result.evidence.map((ref) => ref.kind)).toEqual(["places_read"]);
     expect(result.read).toBe("empty");
     expect(result.data).toMatchObject({ youCan: { addPlaces: true } });
-  });
-
-  it("clips a note without splitting a surrogate pair and flattens NEL", () => {
-    const note = untrustedNote(`a\u0085b ${"😀".repeat(200)}`) as string;
-    expect(note).not.toContain("\u0085");
-    expect(note).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/);
   });
 
   it("orders losses that share a time by event id, newest first", async () => {

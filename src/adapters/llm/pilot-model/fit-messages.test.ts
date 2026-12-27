@@ -39,6 +39,15 @@ describe("fitMessages", () => {
     expect(cut.data.groups).toEqual(rows(40).slice(0, cut.data.groups.length));
   });
 
+  it("never cuts a list of totals or of settings nobody chose", () => {
+    const items = [say("user", "now"), call("a"), result("a", { totals: rows(6), entries: rows(20) }), call("b"), result("b", { notChosen: rows(6) })];
+    const { messages } = fitMessages(items, 2_200);
+    const kept = messages.filter((message) => message.role === "tool").map((message) => parsed(message.text).data);
+    expect(kept[0].totals).toEqual(rows(6));
+    expect(kept[0].entries.length).toBeLessThan(20);
+    expect(kept[1].notChosen).toEqual(rows(6));
+  });
+
   it("leaves an empty list marked truncated when not one row fits, and drops whole pairs only after that", () => {
     const items = [say("user", "now"), call("a"), result("a", { groups: rows(1, 900) }), call("b"), result("b", { groups: rows(1, 900) })];
     const all = fitMessages(items, 1_000).messages;

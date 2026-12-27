@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { createReadToolRegistry } from "./index";
+import { TOOL_EVIDENCE_CEILING } from "./contract";
 import { bottle, context, id, identity, isPlainJson, lot, OTHER_VENUE } from "./fixtures.test-helper";
 import { opsPorts, placeRow, type OpsData } from "./ops-fakes.test-helper";
 import type { VenueOverviewOutput } from "./venue-overview";
@@ -41,6 +42,22 @@ describe("venue_overview", () => {
     expect(data.stock).toMatchObject({ complete: true, sealedPackages: 0, openBottles: 0, wines: 0 });
     expect(read).toBe("empty");
     expect(evidence.map((ref) => ref.kind).sort()).toEqual(["places_read", "stock_read"]);
+  });
+
+  it.each([[7, { count: 7 }], [null, { count: null }]])("says when bottles are at places it can't see (%s) and keeps them out of the totals", async (unseenCount, said) => {
+    const { data, evidence, truncated } = await run({ places, stock: { lots: [lot(1, 1, 4)], bottles: [] }, unseenCount });
+    expect(data.uncountedBottles).toEqual(said);
+    expect(data.stock).toMatchObject({ complete: true, sealedPackages: 4 });
+    expect(evidence.at(-1)).toMatchObject({ kind: "stock_read", label: expect.stringContaining("outside the places") });
+    expect(truncated).toBe(true);
+  });
+
+  it("leaves room for the uncounted bottles under the evidence ceiling", async () => {
+    const lots = Array.from({ length: TOOL_EVIDENCE_CEILING }, (_, n) => lot(n + 1, 1, 1));
+    const full = await run({ stock: { lots, bottles: [] } });
+    const cited = await run({ stock: { lots, bottles: [] }, unseenCount: 1 });
+    for (const answer of [full, cited]) expect(answer.evidence.length).toBeLessThanOrEqual(TOOL_EVIDENCE_CEILING);
+    expect(cited.data).toMatchObject({ stock: { complete: false }, uncountedBottles: { count: 1 } });
   });
 
   it("gives no figure for a part too large to cite, and says truncated", async () => {

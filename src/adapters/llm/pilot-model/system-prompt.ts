@@ -72,7 +72,7 @@ function roleLine(context: AgentContext): string {
   return `The person is ${role === "owner" || role === "staff" ? `the venue's ${role}` : role}. ${rights} ${context.limits.canSeeCost ? "They may see costs." : "They may not see costs, so never state one."}`;
 }
 
-/** The venue's clock for this moment, such as "Thursday, December 24, 2026 at 6:05 AM (America/Los_Angeles)". An unset zone (empty, or the policy's UTC fallback) or one that can't be read is shown as UTC and says so. */
+/** The venue's clock for this moment, such as "Thursday, December 24, 2026 at 6:05 AM (America/Los_Angeles)". An unknown zone (empty, or the policy's UTC fallback) or one that can't be read is shown as UTC and says so. It never says that none is set: the context does not read the venue's setting yet, and `venue_settings` may name one. */
 export function venueTimeLine(zone: string | undefined, now: Date): string {
   const format = (timeZone: string) => new Intl.DateTimeFormat("en-US", {
     timeZone, weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit",
@@ -86,7 +86,7 @@ export function venueTimeLine(zone: string | undefined, now: Date): string {
       // fall through to the labelled UTC text
     }
   }
-  return `Current time: ${format("UTC")} (UTC, because the venue's time zone isn't set).`;
+  return `Current time: ${format("UTC")} (UTC, because the venue's time zone is unknown).`;
 }
 
 function venueName(context: AgentContext): string | null {

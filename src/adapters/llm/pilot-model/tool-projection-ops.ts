@@ -1,15 +1,12 @@
 import { everyRow, asArray, copyEvidenceIds, copyPrimitive, copyRef, isRecord, registerEvidenceIds, registerId, sanitizePrivateTitle, type Obj, type Scrubber } from "./title-sanitize";
-import { clipText } from "@/domains/agents/tools/labels";
 import type { RefRegistry } from "./ref-map";
 
 /**
  * What a live model is shown of the losses, open-bottle-age and venue-overview tools. Each field is named: a field a tool
- * adds later is not sent until it is added here. Record ids become `ref_N` tokens, free text goes through the scrubber, and
- * a loss's typed note passes the same private-title filter as a wine name, so a price or invoice in it never leaves.
+ * adds later is not sent until it is added here. Record ids become `ref_N` tokens, names go through the scrubber
+ * and the private-title filter. What a person typed with a loss is never sent, only that there is a note.
  */
 export const OPS_TOOLS: ReadonlySet<string> = new Set(["losses_summary", "open_bottle_age", "venue_overview", "venue_places", "venue_settings"]);
-
-const NOTE_SENT_MAX = 160;
 
 const copyAll = (out: Obj, src: Obj, keys: readonly string[], scrub: Scrubber, nullable: ReadonlySet<string> = new Set()) => {
   for (const key of keys) copyPrimitive(out, src, key, scrub, nullable.has(key));
@@ -50,6 +47,14 @@ export function collectOpsRefs(toolName: string, data: Obj, registry: RefRegistr
   }
 }
 
+/** The count of bottles the read could not see, null included: it means "not counted". */
+function copyUncounted(out: Obj, data: Obj, scrub: Scrubber): void {
+  if (!isRecord(data.uncountedBottles)) return;
+  const uncounted: Obj = {};
+  copyPrimitive(uncounted, data.uncountedBottles, "count", scrub, true);
+  out.uncountedBottles = uncounted;
+}
+
 function projectLosses(data: Obj, registry: RefRegistry, scrub: Scrubber): Obj {
   const out: Obj = {};
   copyAll(out, data, ["asOf", "from", "to", "entryCount"], scrub);
@@ -64,11 +69,7 @@ function projectLosses(data: Obj, registry: RefRegistry, scrub: Scrubber): Obj {
     copyRef(item, row, "bottleId", registry);
     copyAll(item, row, ["kind", "reason", "occurredAt", "volumeMl", "wholeBottle"], scrub, new Set(["reason"]));
     if (typeof row.wine === "string") item.wine = sanitizePrivateTitle(scrub(row.wine));
-    if (typeof row.typedNote === "string") {
-      // Privacy filter first, then clip and wrap, so the filter can never eat the delimiters.
-      const cleaned = sanitizePrivateTitle(scrub(row.typedNote.replace(/[«»]/g, " "), 1000));
-      if (cleaned !== "Untitled") item.typedNote = `«${clipText(cleaned, NOTE_SENT_MAX)}»`;
-    }
+    if (row.hasNote === true) item.hasNote = true;
     copyEvidenceIds(item, row, scrub);
     return item;
   });
@@ -78,6 +79,7 @@ function projectLosses(data: Obj, registry: RefRegistry, scrub: Scrubber): Obj {
 function projectOpenBottles(data: Obj, registry: RefRegistry, scrub: Scrubber): Obj {
   const out: Obj = {};
   copyAll(out, data, ["asOf", "coverageScope", "checkAfterDays"], scrub);
+  copyUncounted(out, data, scrub);
   if (isRecord(data.totals)) {
     const totals: Obj = {};
     copyAll(totals, data.totals, ["openBottles", "check", "recent", "unknown"], scrub);
@@ -98,6 +100,7 @@ function projectOpenBottles(data: Obj, registry: RefRegistry, scrub: Scrubber): 
 function projectOverview(data: Obj, registry: RefRegistry, scrub: Scrubber): Obj {
   const out: Obj = {};
   copyPrimitive(out, data, "asOf", scrub);
+  copyUncounted(out, data, scrub);
   if (isRecord(data.places)) {
     const places: Obj = {};
     copyAll(places, data.places, ["complete", "reason", "activeRooms", "activeBins"], scrub);
@@ -107,7 +110,8 @@ function projectOverview(data: Obj, registry: RefRegistry, scrub: Scrubber): Obj
     const notShown = (typeof data.places.roomsNotShown === "number" ? data.places.roomsNotShown : 0) + (allRooms - sentRooms);
     if (notShown > 0) places.roomsNotShown = notShown;
     copyEvidenceIds(places, data.places, scrub);
-    places.rooms = asArray(data.places.rooms).filter(isRecord).map((room) => {
+    // A section that could not be totalled has no list: an empty one would read as "no rooms".
+    if (Array.isArray(data.places.rooms)) places.rooms = asArray(data.places.rooms).filter(isRecord).map((room) => {
       const item: Obj = {};
       copyRef(item, room, "placeId", registry);
       copyAll(item, room, ["activeBins"], scrub);

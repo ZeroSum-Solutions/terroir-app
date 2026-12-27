@@ -84,7 +84,7 @@ export type FakeData = {
   laterReceipts?: ReceiptLineRow[][];
   fail?: boolean;
   /** What the unseen-bottle count answers: live tracked bottles at places the stock read cannot see (default 0). */
-  unseenCount?: number;
+  unseenCount?: number | null;
 };
 
 /** In-memory ports that record every call. They do NOT filter by scope: the domain must. */
@@ -99,7 +99,7 @@ export function fakePorts(data: FakeData = {}) {
       async readStock(scope) { record("stock", scope); return { lots: [], bottles: [], observedAt: OBSERVED, ...data.stock }; },
       async countUnseenBottles(scope, filter, seenLocationIds) {
         record("unseen", scope, filter, seenLocationIds);
-        return { count: data.unseenCount ?? 0 };
+        return { count: data.unseenCount === undefined ? 0 : data.unseenCount };
       },
     },
     bottles: { async readBottle(scope, bottleId) {

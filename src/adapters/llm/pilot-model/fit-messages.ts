@@ -36,13 +36,16 @@ const total = (items: readonly OutboundItem[]) => items.reduce((sum, item) => su
 /** Lists written oldest first, so the rows to give up are at the front. */
 const OLDEST_FIRST = new Set(["events"]);
 
+/** Never cut: a missing total or a missing "not chosen" would read as a fact, not as a cut. */
+const WHOLE = new Set(["totals", "notChosen"]);
+
 /** Drops one whole row from the result's longest list and marks it truncated. False when no row is left. */
 function dropRow(item: OutboundItem): boolean {
   const data = item.payload?.data;
   if (!item.payload || !isRecord(data)) return false;
   let longest: { key: string; rows: unknown[]; size: number } | null = null;
   for (const [key, rows] of Object.entries(data)) {
-    if (!Array.isArray(rows) || rows.length === 0) continue;
+    if (WHOLE.has(key) || !Array.isArray(rows) || rows.length === 0) continue;
     const size = JSON.stringify(rows).length;
     if (!longest || size > longest.size) longest = { key, rows, size };
   }

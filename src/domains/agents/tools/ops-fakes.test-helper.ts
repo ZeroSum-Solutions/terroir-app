@@ -14,6 +14,8 @@ export function placeRow(n: number, kind: PlaceRow["kind"], name: string, overri
 export type OpsData = FakeData & {
   losses?: Partial<LossesSnapshot>;
   openings?: BottleOpeningRow[];
+  /** The opening rows exactly as given: none filled in, none left out. */
+  openingRows?: BottleOpeningRow[];
   places?: PlaceRow[];
   permissions?: { managePlaces: boolean; placeSealed: boolean };
   settings?: Partial<VenueSettingsRow>;
@@ -38,7 +40,7 @@ export function opsPorts(data: OpsData = {}) {
     } },
     openings: { async readOpenings(scope, bottleIds) {
       record("openings", scope, bottleIds);
-      return { rows: bottleIds.map((bottleId) => data.openings?.find((row) => row.bottleId === bottleId)
+      return { rows: data.openingRows ?? bottleIds.map((bottleId) => data.openings?.find((row) => row.bottleId === bottleId)
         ?? { businessId: BUSINESS, venueId: VENUE, bottleId, openedAt: null }), observedAt: OBSERVED };
     } },
     places: { async readPlaces(scope) { record("places", scope); return { rows: data.places ?? [], observedAt: OBSERVED, ...(data.permissions ? { permissions: data.permissions } : {}) }; } },

@@ -10,6 +10,8 @@ export const ENTITY_ID_KEYS = new Set([
   "bottleid",
   "lotid",
   "locationid",
+  "placeid",
+  "parentid",
   "custodylocationid",
   "approvalid",
   "draftid",

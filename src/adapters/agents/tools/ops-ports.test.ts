@@ -1,17 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ToolScope } from "@/domains/agents/tools";
-import { readPilotLosses } from "@/adapters/pilot/losses-read";
-import { readBottleOpenings } from "@/adapters/pilot/open-bottle-age";
+import { LossesReadError, readPilotLosses } from "@/adapters/pilot/losses-read";
+import { OpenBottleAgeError, readBottleOpenings } from "@/adapters/pilot/open-bottle-age";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { readVenuePlaces } from "@/adapters/pilot/venue-places";
-import { readVenueSettings } from "@/adapters/pilot/venue-settings/venue-settings";
+import { readVenueSettings, VenueSettingsRefusal } from "@/adapters/pilot/venue-settings/venue-settings";
+import { readStockAccess } from "@/adapters/pilot/wine-advice-stock";
+import { DiscoverAccessError } from "@/domains/pilot/advice/limits";
 import { createAgentReadToolRegistry, createAgentToolPorts } from "./index";
 
-vi.mock("@/adapters/pilot/losses-read", () => ({ readPilotLosses: vi.fn() }));
-vi.mock("@/adapters/pilot/open-bottle-age", () => ({ readBottleOpenings: vi.fn() }));
+vi.mock("@/adapters/pilot/losses-read", async (real) => ({ ...await real<object>(), readPilotLosses: vi.fn() }));
+vi.mock("@/adapters/pilot/open-bottle-age", async (real) => ({ ...await real<object>(), readBottleOpenings: vi.fn() }));
 vi.mock("@/adapters/pilot/venue-places", () => ({ readVenuePlaces: vi.fn() }));
-vi.mock("@/adapters/pilot/venue-settings/venue-settings", () => ({ readVenueSettings: vi.fn() }));
+vi.mock("@/adapters/pilot/venue-settings/venue-settings", async (real) => ({ ...await real<object>(), readVenueSettings: vi.fn() }));
+vi.mock("@/adapters/pilot/wine-advice-stock", async (real) => ({ ...await real<object>(), readStockAccess: vi.fn() }));
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const scope: ToolScope = { businessId: id(1), venueId: id(2), actorId: id(11), actorUserId: id(10) };
@@ -42,7 +45,7 @@ describe("ops read ports", () => {
   });
 
   it("passes a failed losses read up, so the registry reports it as unavailable", async () => {
-    vi.mocked(readPilotLosses).mockRejectedValue(new Error("LOSSES_DENIED"));
+    vi.mocked(readPilotLosses).mockRejectedValue(new LossesReadError("LOSSES_UNAVAILABLE"));
     const registry = createAgentReadToolRegistry(client, () => NOW);
     const context = {
       version: 1, actor: { userId: id(10), memberId: id(11), role: "staff", capabilities: ["can_view_catalog"], grantRevision: "g1" },
@@ -51,6 +54,31 @@ describe("ops read ports", () => {
     } as never;
     expect(registry.list(context).map((tool) => tool.name)).toEqual(expect.arrayContaining(["losses_summary", "open_bottle_age", "venue_overview", "venue_places", "venue_settings"]));
     await expect(registry.run(context, "losses_summary", {})).rejects.toMatchObject({ code: "unavailable" });
+  });
+
+  it("passes a reader's own no up as a refusal, and anything else as it came", async () => {
+    const ports = createAgentToolPorts(client, () => NOW);
+    const range = { from: "2026-06-01T00:00:00.000Z", to: "2026-06-15T12:00:00.000Z", limit: 50 };
+    vi.mocked(readPilotLosses).mockRejectedValue(new LossesReadError("LOSSES_DENIED"));
+    await expect(ports.losses!.readLosses(scope, range)).rejects.toMatchObject({ code: "forbidden" });
+    vi.mocked(readVenuePlaces).mockRejectedValue(new Error("venue_places_denied"));
+    await expect(ports.places!.readPlaces(scope)).rejects.toMatchObject({ code: "forbidden" });
+    vi.mocked(readVenueSettings).mockRejectedValue(new VenueSettingsRefusal("VENUE_SETTINGS_DENIED"));
+    await expect(ports.settings!.readSettings(scope)).rejects.toMatchObject({ code: "forbidden" });
+    vi.mocked(readBottleOpenings).mockRejectedValue(new OpenBottleAgeError("open_age_scope_mismatch"));
+    await expect(ports.openings!.readOpenings(scope, [id(501)])).rejects.toMatchObject({ code: "scope_mismatch" });
+    vi.mocked(readVenuePlaces).mockRejectedValue(new Error("venue_places_unavailable"));
+    await expect(ports.places!.readPlaces(scope)).rejects.toThrow("venue_places_unavailable");
+  });
+
+  it("refuses openings when access ended while they were read, instead of calling them unknown", async () => {
+    vi.mocked(readBottleOpenings).mockResolvedValue([{ bottleId: id(501), openedAt: null }]);
+    vi.mocked(readStockAccess).mockImplementation(async () => {
+      expect(readBottleOpenings).toHaveBeenCalled();
+      throw new DiscoverAccessError();
+    });
+    await expect(createAgentToolPorts(client, () => NOW).openings!.readOpenings(scope, [id(501)])).rejects.toMatchObject({ code: "forbidden" });
+    expect(readStockAccess).toHaveBeenCalledWith(client, { actorUserId: id(10), actorId: id(11), tenantId: id(1), venueId: id(2) });
   });
 
   it("reads opening times for the asked bottles in the caller's scope", async () => {
