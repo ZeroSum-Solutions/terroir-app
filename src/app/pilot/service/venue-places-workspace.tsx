@@ -24,7 +24,7 @@ function placeNamer(places:readonly VenuePlace[]){
 }
 
 /** Text this device refused to keep. It stays on screen to copy until the person drops it. */
-function UnsavedText({draft,onDiscard}:{draft:VenuePlaceDraft;onDiscard:()=>void}){
+export function UnsavedText({draft,onDiscard}:{draft:VenuePlaceDraft;onDiscard:()=>void}){
  const[copied,setCopied]=useState(""),fields=[["Name",draft.name],["Reason",draft.reason]].filter(([,value])=>value),text=fields.length===1?fields[0][1]:fields.map(([label,value])=>`${label}: ${value}`).join("\n");
  const none="Copying isn’t available here. Select the text and copy it.";
  const copy=()=>{try{const write=navigator.clipboard?.writeText(text);if(!write){setCopied(none);return;}write.then(()=>setCopied("Copied."),()=>setCopied(none));}catch{setCopied(none);}};

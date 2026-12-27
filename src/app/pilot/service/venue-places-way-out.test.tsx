@@ -87,6 +87,42 @@ describe("ways out of a stuck place change in Service",()=>{
   gone=true;await visibility();
   expect(container.querySelector<HTMLTextAreaElement>('[aria-label="Typed text not saved"]')?.value).toContain("Back cellar");
  });
+ it("shows text the device refused when a check answers without place permissions, and holds Service until it is dropped",async()=>{
+  let gone=false;vi.stubGlobal("fetch",vi.fn(async(url:string)=>Response.json(url.startsWith("/api/pilot/places")?gone?{...places,permissions:{managePlaces:false,placeSealed:false}}:places:stock)));
+  await mountService();await until(()=>container.textContent?.includes("Places and moving bottles")===true);await openPlaces();await until(()=>!!container.querySelector('[aria-label="Place name"]'));
+  vi.spyOn(window.localStorage,"setItem").mockImplementation(()=>{throw new Error("full");});await type("Place name","Back cellar");
+  gone=true;await visibility();await until(()=>container.textContent?.includes("You no longer have access")===true);
+  const text=container.querySelector<HTMLTextAreaElement>('[aria-label="Typed text not saved"]');
+  expect(text?.value).toContain("Back cellar");expect(text?.closest("[hidden]")).toBeNull();expect(leaves()).toBe(false);
+  await click("Discard");expect(container.querySelector('[aria-label="Typed text not saved"]')).toBeNull();expect(leaves()).toBe(true);
+ });
+ it("brings text the device refused back after a whole new access check took the panel away",async()=>{
+  vi.stubGlobal("fetch",vi.fn(async(url:string)=>Response.json(url.startsWith("/api/pilot/places")?places:stock)));
+  await mountPanel();await openPlaces();await until(()=>!!container.querySelector('[aria-label="Place name"]'));
+  const full=vi.spyOn(window.localStorage,"setItem").mockImplementation(()=>{throw new Error("full");});await type("Place name","Back cellar");
+  await act(async()=>{window.dispatchEvent(new CustomEvent("terroir:session-changed"));});
+  await until(()=>container.textContent?.includes("Checking your access")!==true||!!button("Places and moving bottles"));
+  if(!container.querySelector('[aria-label="Typed text not saved"]'))await openPlaces();
+  await until(()=>!!container.querySelector('[aria-label="Typed text not saved"]'));
+  expect(container.querySelector<HTMLTextAreaElement>('[aria-label="Typed text not saved"]')!.value).toContain("Back cellar");expect(leaves()).toBe(false);
+  full.mockRestore();await click("Discard");await until(()=>container.querySelector<HTMLInputElement>('[aria-label="Place name"]:not([disabled])')?.value==="");expect(leaves()).toBe(true);
+ });
+ it("offers the set-aside when a refresh is refused after an earlier check allowed it, also once a later try failed",async()=>{
+  let answer:"ok"|"denied"|"down"="ok";
+  vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.startsWith("/api/pilot/places")?answer==="ok"?Response.json(places):answer==="denied"?denial():new Response("down",{status:503}):Response.json(stock)));
+  await mountPanel();await openPlaces();await until(()=>!!container.querySelector('[aria-label="Place name"]'));await type("Place name","Back cellar");
+  // The check's yes stays with the panel while its own next read is refused.
+  await visibility();await until(()=>button("Refresh places")?.disabled===false);
+  answer="denied";await click("Refresh places");await until(()=>!!button("Set this place change aside"));
+  answer="down";await click("Load places again");await until(()=>container.textContent?.includes("Places couldn’t load")===true);
+  await click("Set this place change aside");expect(readVenuePlaceRecovery(user,scope).draft.name).toBe("");expect(leaves()).toBe(true);
+ });
+ it("reads places again when the first read failed beside a change that is still unanswered",async()=>{
+  await keepUnanswered();let down=true;
+  vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.startsWith("/api/pilot/places")?down?new Response("down",{status:503}):Response.json(places):Response.json(stock)));
+  await mountPanel();await act(async()=>{await new Promise(r=>setTimeout(r,30));});await openPlaces();await until(()=>container.textContent?.includes("Places couldn’t load")===true);
+  down=false;await click("Load places again");await until(()=>button("Check and send the place change again")?.disabled===false);
+ });
  it("shows a room name that a full device refused, with Copy and Discard, and lets it go",async()=>{
   vi.stubGlobal("fetch",vi.fn(async(url:string)=>Response.json(url.startsWith("/api/pilot/places")?places:stock)));
   await mountService();await until(()=>container.textContent?.includes("Places and moving bottles")===true);
