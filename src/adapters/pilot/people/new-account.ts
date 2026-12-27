@@ -10,9 +10,10 @@ import { classifyAuthError } from "@/lib/auth/session-http";
 import { createStatelessAuthClient } from "@/lib/auth/stateless-client";
 import { reportFailure } from "@/lib/observability/failure-report";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
+import type { ReceivingDb } from "../receiving-catalog";
 import { createMember } from "./member";
-import { callsAs, callsWith } from "@/lib/pilot/member-calls";
-import { callMember, pause, MemberCallFailed } from "@/lib/pilot/member-rpc";
+import { callsAs } from "@/lib/pilot/member-calls";
+import { callMember, pause, MemberCallFailed, type MemberRpc } from "@/lib/pilot/member-rpc";
 
 type Form = Extract<PeopleCommand, { kind: "create_account" }>;
 type ServerClient = NonNullable<ReturnType<typeof createServiceRoleClient>>;
@@ -34,11 +35,14 @@ function problemWith({ age, consent, handle }: Form) {
   return isReservedHandle(handle) ? "PEOPLE_HANDLE_RESERVED" : null;
 }
 
+/** The server's own key does this one thing, so no shared helper is given its client. */
+const announce = (server: ReceivingDb): MemberRpc => (name, args) => server.rpc(name, args);
+
 /** When the email is in use, nothing about that account is read, tried or changed. */
 async function makeAccount(server: ServerClient, { email, password }: Form): Promise<{ id: string } | "in_use" | "bad_email"> {
   const id = randomUUID();
   // Committed before Auth adds the account: the sign-up trigger looks for this row, and makes a restaurant without it.
-  const announced = await callMember(callsWith(server), "open_member_signup", { p_account_id: id }, z.null())
+  const announced = await callMember(announce(server), "open_member_signup", { p_account_id: id }, z.null())
     .catch((cause: unknown) => { throw new MemberCallFailed("sign-up was not announced", { cause, nothingDone: true }); });
   if (!announced.ok) throw new MemberCallFailed("sign-up was not announced", { nothingDone: true });
   // Mail is off, so no message can prove the email. Auth lets nobody sign in without this flag; the mark says what it is worth.
