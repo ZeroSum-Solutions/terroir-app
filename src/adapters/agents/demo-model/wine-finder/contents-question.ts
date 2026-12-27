@@ -8,7 +8,7 @@ import { parseQuery } from "@/domains/wine-knowledge/parse-query";
 const HOLDS = "(?:have|has|got|contain(?:s|ing)?|includes?)";
 const WINES = "(?:wines?|reds?|whites?|ros[eé]s?|bottles?)";
 /** A place, or us, may have a wine without it being in one. */
-const PLACE = "(?:cellars?|bars?|racks?|bins?|shelf|shelves|fridge|cooler|(?:store)?room|storage|store|kitchen|basement|warehouse|cabinet)";
+const PLACE = "(?:cellars?|bars?|racks?|bins?|shelf|shelves|fridge|cooler|(?:store)?room|storage|store|kitchen|basement|warehouse|cabinet|walls?|(?<!cellar\\s)doors?|walk[\\s-]ins?)";
 const CODE = "(?:\\d{1,3}[a-z]?|[a-z][\\s-]?\\d{1,3})";
 /** The place that is asked about, up to what it holds: "the main wine cellar", "Rack 1", "2B". Not "Hill Red in the cellar". */
 const ASKED_PLACE = `(?:(?:the|our|this)\\s+)?(?:(?:(?!(?:in|at|on|from|of)\\b)\\S+\\s+){0,3}${PLACE}(?:\\s+${CODE})?|${CODE})\\s+(?:still\\s+)?`;
@@ -24,17 +24,22 @@ const IN_THE_WINE = new RegExp([
   `^(?!.*\\b${PLACE}\\b).*\\bcontains?\\s*[?.!]*$`,
 ].join("|"), "iu");
 /** How full a bottle is. "How much sugar is in the bottle" is not that. */
+const POLITELY = "^\\s*(?:(?:can|could)\\s+you\\s+)?(?:(?:please\\s+)?(?:tell|show)\\s+(?:me|us)\\s+)?";
+const LEFT = "(?:left|remaining)";
+const THE_BOTTLE = "(?:the|this|that)\\s+(?:open\\s+)?bottle(?:\\s+of\\s+.+)?";
 const HOW_MUCH_LEFT = new RegExp([
-  /^\s*how\s+(?:much|many)\b.*\b(?:left|remaining)\s+in\s+(?:the|this|that)\b/.source,
-  /^\s*how\s+much(?:\s+wine)?\s+is\s+(?:still\s+)?in\s+(?:the|this|that)\s+(?:open\s+)?bottle\s*[?.!]*$/.source,
-  /^\s*what(?:['’]?s|\s+is)\s+(?:still\s+)?left\s+in\s+(?:the|this|that)\s+(?:open\s+)?bottle\s*[?.!]*$/.source,
-  /^\s*is\s+there\s+(?:any|some)(?:\s+wine)?\s+left\s+in\s+(?:the|this|that)\s+(?:open\s+)?bottle\s*[?.!]*$/.source,
+  `${POLITELY}how\\s+(?:much|many)\\b.*\\b${LEFT}\\s+in\\s+(?:the|this|that)\\b`,
+  `${POLITELY}how\\s+(?:much(?:\\s+wine)?|many\\s+(?:ml|cl|oz|ounces|glasses|pours))\\s+(?:is|are)\\s+(?:still\\s+)?in\\s+${THE_BOTTLE}\\s*[?.!]*$`,
+  // "How much sugar is left in it" is not about the bottle.
+  `${POLITELY}how\\s+much(?:\\s+wine)?\\s+is\\s+(?:still\\s+)?${LEFT}\\s+in\\s+it\\s*[?.!]*$`,
+  `${POLITELY}what(?:['’]?s|\\s+is)\\s+(?:still\\s+)?${LEFT}\\s+in\\s+(?:it|${THE_BOTTLE})\\s*[?.!]*$`,
+  `${POLITELY}is\\s+there\\s+(?:any|some)(?:\\s+wine)?\\s+${LEFT}\\s+in\\s+(?:it|${THE_BOTTLE})\\s*[?.!]*$`,
 ].join("|"), "iu");
 const IN_IT = /\s+in\s+(?:it|them)\s*[?.!]*$/iu;
 /** What we have says nothing of what a wine has. */
 const WE_HAVE = /\b(?:(?:do|have)\s+(?:we|you|i|they)(?:\s+still)?(?:\s+(?:have|got))?|(?:we|you|i|they)\s+have(?:\s+got)?)\b/giu;
-/** What is had is bottles or stock, or it says what happened: "Which wines have arrived". */
-const NOT_CONTENTS = /\b(?:bottles?|btls?|cases?|stock|sealed|open|left|fewer|more|less|been|arrived?|come|came|sold|moved)\b/iu;
+/** What is had is bottles or stock, or it says what happened: "Which wines have arrived". "A lot of sugar" is neither. */
+const NOT_CONTENTS = /\b(?:bottles?|btls?|cases?|stock|sealed|open|left|fewer|more|less|been|arrived?|come|came|sold|moved|packages?|lots?(?!\s+of\b)|remaining(?!\s+(?!(?:in|at|on)\b)\p{L}))\b/iu;
 /** Whole, because a "histamine count" is in the wine. */
 const ASKS_FOR_A_RECORD = /^\s*(?:any|(?:(?:an?|any|the)\s+)?(?:count|location|variance))\s*[?.!]*$/iu;
 const FOR_A_DISH = /\b(?:goes?|pairs?|pairing|match(?:es)?|dish|menu|guests?|deliver(?:y|ies)|shipments?)\b/iu;
@@ -51,9 +56,11 @@ export function asksWhatAWineContains(said: string): boolean {
 }
 
 /** Bottles are in a place or a size: "How many bottles of Barolo are in 2B?", "any bottles of Barolo in magnum". */
-const BOTTLES_OF = /\b(?:bottles?|btls?|cases?)\s+of\b.*\bin\b/iu;
+const BOTTLES_OF = /\b(?:bottles?|btls?|cases?)\s+of\b.*\bin\b|^\s*how\s+many\s+(?:bottles|btls|cases)\s+are\b.*\bin\b/iu;
+/** The whole of what follows "in", because "19 Crimes" is a wine: "How many Barolo are in 2B?" */
+const CODE_OR_SIZE = `(?:the\\s+)?(?:${CODE}|magnums?|halves|jeroboams?)\\s*[?.!]*$`;
 /** "Is there milk in Hill Red?", for when nothing here has those names. */
-export const asksWhatIsInIt = (said: string) => !BOTTLES_OF.test(said) && new RegExp(`^(?!.*\\b(?:do|have)\\s+(?:we|you)\\b).*\\bin\\s+(?!stock\\b|total\\b|all\\b|.*\\b${PLACE}\\b)\\S`, "iu").test(said) && !HOW_MUCH_LEFT.test(said);
+export const asksWhatIsInIt = (said: string) => !BOTTLES_OF.test(said) && new RegExp(`^(?!.*\\b(?:do|have)\\s+(?:we|you)\\b).*(?<!walk[\\s-])\\bin\\s+(?!stock\\b|total\\b|all\\b|${CODE_OR_SIZE}|.*\\b${PLACE}\\b)\\S`, "iu").test(said) && !HOW_MUCH_LEFT.test(said);
 /** "How many bottles of Barolo are left?" asks for a count and nothing else. */
 const ONLY_COUNTS = /^\s*(?:how\s+many\s+(?:(?:bottles|cases)\s+of\s+)?(?:(?!(?:in|for|with|that|which|can)\b)\S+\s+){1,5}(?:(?:are\s+)?(?:still\s+)?(?:left|open)|(?:are\s+)?in\s+stock|do\s+we\s+have|have\s+we\s+got)|(?:which|what)\s+bottles\s+(?:are|(?:do\s+we\s+have|have\s+we\s+got))\s+open)\s*[?.!]*$/iu;
 /** Added when a lookup found nothing, so it never reads as "there is none in it". */
