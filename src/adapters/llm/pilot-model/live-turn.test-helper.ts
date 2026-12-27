@@ -67,6 +67,9 @@ export function schemaFollower(goal: Goal) {
   return { bodies, fetchImpl };
 }
 
+/** The made-up wines these turns name, as the question gate reads them. */
+export const readTestNames = async () => ({ wines: [{ producer: "Synthetic Estate", name: "Synthetic Reserve" }, { producer: "Synthetic Estate", name: "Merlot" }], places: [] });
+
 /** Plays provider replies in order and keeps every request. */
 export function scriptedProvider(replies: readonly unknown[]) {
   const bodies: WireBody[] = [];

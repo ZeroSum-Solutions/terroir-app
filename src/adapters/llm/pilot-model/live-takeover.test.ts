@@ -8,7 +8,7 @@ import { createReadToolRegistry } from "@/domains/agents/tools";
 import { catalogEntry, fakePorts, identity } from "@/domains/agents/tools/fixtures.test-helper";
 import { createGuidedTakeover } from "./guided-takeover";
 import { createLivePilotModel } from "./index";
-import { BAD_REPLIES, callOf, recordingWriter, scriptedProvider } from "./live-turn.test-helper";
+import { BAD_REPLIES, callOf, readTestNames, recordingWriter, scriptedProvider } from "./live-turn.test-helper";
 import { ANTHROPIC_CFG, jsonResponse, makePolicy } from "./pilot-model.test-helper";
 
 const at = { businessId: BUSINESS, venueId: VENUE };
@@ -42,7 +42,7 @@ describe("a guided takeover after the live model looked up another wine", () => 
     };
     const record = recordingWriter();
     const run = vi.fn(tools().run);
-    const model = createLivePilotModel({ config: ANTHROPIC_CFG, policyPort: { check: async () => makePolicy() }, fallbackModel: createGuidedDemoModel(), fetchImpl });
+    const model = createLivePilotModel({ config: ANTHROPIC_CFG, policyPort: { check: async () => makePolicy() }, fallbackModel: createGuidedDemoModel(), fetchImpl, readNames: readTestNames });
     const result = await runTurn({ context: turnContext({ capabilities: ["can_view_catalog", "can_receive"] }), message: "Receive 6 bottles of Synthetic Reserve",
       history: [], model, tools: { list: tools().list, run }, writer: record.writer });
     // The guided model looked the named wine up itself.
@@ -84,29 +84,21 @@ describe("createGuidedTakeover", () => {
 });
 
 describe("a question that can't be sent whole", () => {
-  const long = `${"a@b.co ".repeat(285)}Do not prepare anything.`;
+  const long = "Move twelve bottles of Synthetic Estate Synthetic Reserve 2019 750 ml from the wine fridge to the box room please";
   const ask = async (maxOutboundChars: number) => {
     const provider = scriptedProvider([{ content: [{ type: "text", text: "Nothing prepared." }] }]);
     const reserveSpend = vi.fn(() => true);
     const player = guidedPlayer([{ kind: "say", text: "Which wine?" }]);
     const model = createLivePilotModel({ config: ANTHROPIC_CFG, policyPort: { check: async () => makePolicy({ maxOutboundChars, reserveSpend }) },
-      fallbackModel: player.model, fetchImpl: provider.fetchImpl });
-    const result = await runTurn({ context: turnContext(), message: long, history: [{ role: "user", text: "Before" }, { role: "assistant", text: "Reply" }],
+      fallbackModel: player.model, fetchImpl: provider.fetchImpl,
+      readNames: async () => ({ ...await readTestNames(), places: ["Wine Fridge", "Box Room"] }) });
+    const result = await runTurn({ context: turnContext(), message: long, history: [{ role: "user", text: "What’s in stock?" }, { role: "assistant", text: "Reply" }],
       model, tools: { list: () => [], run: async () => ({}) as never }, writer: recordingWriter().writer });
     return { provider, reserveSpend, model, result, player };
   };
 
-  it("sends every word, and its last instruction, though the redacted text is longer than what was typed", async () => {
-    expect(long.length).toBe(2_019);
-    const { provider } = await ask(12_000);
-    const sent = String(provider.bodies[0].messages.at(-1)!.content);
-    expect(sent.match(/\[redacted-email\]/g)).toHaveLength(285);
-    expect(sent.endsWith("Do not prepare anything.")).toBe(true);
-    expect(sent).not.toContain("a@b.co");
-  });
-
   it("asks no provider and spends nothing when it doesn't fit, and says a simpler assistant answered", async () => {
-    const { provider, reserveSpend, model, result, player } = await ask(3_000);
+    const { provider, reserveSpend, model, result, player } = await ask(200);
     expect(provider.bodies).toHaveLength(0);
     expect(reserveSpend).not.toHaveBeenCalled();
     expect(model.report!()).toMatchObject({ fallback: "question_too_long", simpler: true, costCents: 0 });

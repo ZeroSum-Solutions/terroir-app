@@ -2,20 +2,23 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { resolveAgentContextForScope } from "@/adapters/agents/context";
 import { createGuidedDemoModel, GUIDED_DEMO_MODEL_ID } from "@/adapters/agents/demo-model";
-import { createAgentReadToolRegistry } from "@/adapters/agents/tools";
+import { createAgentToolPorts, custodyScope } from "@/adapters/agents/tools";
+import { readVenueNames } from "@/adapters/agents/tools/venue-names";
 import {
   createFailClosedPolicyPort,
   createLivePilotModel,
   LIVE_PILOT_MODEL_ID,
+  type LivePilotModelOptions,
   resolveServerProviderConfig,
   type ProviderPolicyPort,
   type ServerProviderConfig,
 } from "@/adapters/llm/pilot-model";
+import { readVenuePlaces } from "@/adapters/pilot/venue-places";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import type { AgentContext, AgentConversation, AgentEntity } from "@/domains/agents/context";
 import type { ModelTurnReport, TurnModel } from "@/domains/agents/conversation/ports";
 import { ScriptedModel, type ModelPort } from "@/domains/agents/model";
-import type { ToolRegistry } from "@/domains/agents/tools";
+import { createReadToolRegistry, type ToolPorts, type ToolRegistry } from "@/domains/agents/tools";
 import type { ResolvedProposalScope } from "@/lib/pilot/agent-proposal-http";
 
 /** What the route knows when it asks for a context: resolved server-side, never from the body alone. */
@@ -67,6 +70,8 @@ export type TurnAssistantOptions = {
   policyPort?: ProviderPolicyPort;
   /** HTTP transport seam for live provider turns. */
   fetchImpl?: typeof fetch;
+  /** Names seam for live provider turns; defaults to the venue's own, read as the signed-in person. */
+  readNames?: LivePilotModelOptions["readNames"];
   /** Server provider config seam for live turns; defaults to `resolveServerProviderConfig()`. */
   providerConfig?: ServerProviderConfig | null;
 };
@@ -76,7 +81,7 @@ export type TurnAssistantOptions = {
  *
  * - Model: the scripted model port by default, `guided-demo` when selected, or
  *   the live provider model with guided-demo fallback when `TERROIR_AGENT_MODEL=live`.
- * - Tools: `createAgentReadToolRegistry(client)`, the read tools.
+ * - Tools: the read tools over `createAgentToolPorts(client)`.
  * - Context: slice 1's resolver (`resolveAgentContextForScope`) over the
  *   route's own scope resolution, with a conversation resolver that returns
  *   the conversation the route already verified.
@@ -86,7 +91,7 @@ export type TurnAssistantOptions = {
  * propose-only writer, which is a second client on the same cookies. No
  * service-role client exists on this path.
  */
-function defaultTurnModel(options: TurnAssistantOptions): TurnModel {
+function defaultTurnModel(options: TurnAssistantOptions, ports: ToolPorts, readPlaces: Parameters<typeof readVenueNames>[3]): TurnModel {
   if (process.env.TERROIR_AGENT_MODEL === GUIDED_DEMO_MODEL_ID) {
     return unpriced(createGuidedDemoModel(), "guided");
   }
@@ -97,15 +102,17 @@ function defaultTurnModel(options: TurnAssistantOptions): TurnModel {
       policyPort: options.policyPort ?? createFailClosedPolicyPort("tenant_consent_unconfigured"),
       fallbackModel: createGuidedDemoModel(),
       fetchImpl: options.fetchImpl,
+      readNames: options.readNames ?? ((context, said) => readVenueNames(ports, context, said, readPlaces)),
     });
   }
   return unpriced(createOfflineModel(), "offline");
 }
 
 export function resolveTurnAssistant(client: SupabaseClient, options: TurnAssistantOptions = {}): TurnAssistant | null {
-  const tools = options.tools ?? createAgentReadToolRegistry(client as unknown as ReceivingDb);
+  const ports = createAgentToolPorts(client as unknown as ReceivingDb);
+  const tools = options.tools ?? createReadToolRegistry(ports);
   return {
-    model: options.model ?? defaultTurnModel(options),
+    model: options.model ?? defaultTurnModel(options, ports, async (scope) => (await readVenuePlaces(client as unknown as ReceivingDb, scope.actorUserId, custodyScope(scope))).places.filter((place) => place.active).map((place) => place.name)),
     tools,
     async buildContext({ pilot, conversation, screen }) {
       const verified: AgentConversation = { id: conversation.id, turn: conversation.turn };

@@ -55,6 +55,8 @@ export type ModelTurnReport = Readonly<{
   simpler: boolean;
   /** What the turn reserved for provider calls: an estimate, not a bill. */
   costCents: number;
+  /** The live model's word on the question: true once it was taken as stock work, false when it was refused, which ends the turn. */
+  accepted?: boolean;
   /** The calls whose results the model behind the latest step didn't get in full. The person is told that records were left out. */
   cutCallIds?: readonly string[];
 }>;
@@ -80,12 +82,14 @@ export function endedTurn(signal: AbortSignal | undefined): Extract<TurnResult, 
 export type EvidenceGroup = { callId: string; tool: string; refs: EvidenceRef[]; observed: number; dropped: number; trimmed: boolean };
 
 /** Earlier turns a caller may replay to the model. Tool output is never accepted from outside. */
-export type TurnHistoryMessage = { role: "user" | "assistant"; text: string };
+export type TurnHistoryMessage = { role: "user" | "assistant"; text: string; /** On a question a live model took as stock work. */ accepted?: true };
 
 export type TurnInput = {
   context: TurnContext;
   message: string;
   history: readonly TurnHistoryMessage[];
+  /** Whether the question right before this one never got an answer, so `history` leaves it out. */
+  unansweredBefore?: boolean;
   model: TurnModel;
   tools: TurnTools;
   /**
@@ -100,6 +104,7 @@ export type TurnInput = {
 
 /** Why a turn asked for something it may not have. Nothing was written. */
 export type TurnRefusal =
+  | "question_not_taken"
   | "capability_missing"
   | "intent_invalid"
   | "intent_identity_supplied"
@@ -137,8 +142,10 @@ export type TurnResult =
     readState?: ReadState;
     /** Set when the simpler, guided assistant answered in the live model's place. The person is told. */
     simpler?: true;
+    /** Set when a live model took the question as stock work. Stored with the reply, so a later turn can go on from it. */
+    accepted?: true;
   }
-  | { kind: "proposal"; proposal: ProposalView | CountProposalView; text: string; simpler?: true }
+  | { kind: "proposal"; proposal: ProposalView | CountProposalView; text: string; simpler?: true; accepted?: true }
   | {
     kind: "refused";
     reason: TurnRefusal;

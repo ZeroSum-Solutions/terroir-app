@@ -6,7 +6,7 @@ import { BUSINESS, turnContext, VENUE } from "@/domains/agents/conversation/turn
 import { createReadToolRegistry } from "@/domains/agents/tools";
 import { bottle, catalogEntry, fakePorts, id, identity, lot } from "@/domains/agents/tools/fixtures.test-helper";
 import { createLivePilotModel } from "./index";
-import { BAD_REPLIES, callOf, recordingWriter, sayOf, schemaFollower, scriptedProvider, type WireBody } from "./live-turn.test-helper";
+import { BAD_REPLIES, callOf, readTestNames, recordingWriter, sayOf, schemaFollower, scriptedProvider, type WireBody } from "./live-turn.test-helper";
 import { ANTHROPIC_CFG, makeFallback, makePolicy } from "./pilot-model.test-helper";
 import { ENTITY_ID_KEYS, normalizeKey } from "./ref-map";
 
@@ -31,8 +31,8 @@ function ask(fetchImpl: typeof fetch, options: { tools?: TurnTools; message?: st
   guided?: ModelStep[]) {
   const record = recordingWriter();
   const fallback = guided ? scriptedFallback(guided) : makeFallback();
-  const model = createLivePilotModel({ config: ANTHROPIC_CFG, policyPort: { check: async () => makePolicy({ maxOutboundChars: LIMIT }) }, fallbackModel: fallback.model, fetchImpl });
-  const result = runTurn({ context: turnContext({ capabilities: options.capabilities ?? EVERYONE }), message: options.message ?? "How much reserve is left?",
+  const model = createLivePilotModel({ config: ANTHROPIC_CFG, policyPort: { check: async () => makePolicy({ maxOutboundChars: LIMIT }) }, fallbackModel: fallback.model, fetchImpl, readNames: readTestNames });
+  const result = runTurn({ context: turnContext({ capabilities: options.capabilities ?? EVERYONE }), message: options.message ?? "How much Synthetic Reserve is left?",
     history: options.history ?? [], model, tools: options.tools ?? realTools(), writer: record.writer });
   return { result, fallback, model, ...record };
 }
@@ -139,7 +139,7 @@ describe("a reply the turn can't use", () => {
     const provider = scriptedProvider([sayOf("Four.")]);
     const model = createLivePilotModel({ config: ANTHROPIC_CFG, policyPort: { check: async () => makePolicy(policy) },
       fallbackModel: scriptedFallback([{ kind: "say", text: "Four." }]).model, fetchImpl: provider.fetchImpl });
-    const result = await runTurn({ context: turnContext(), message: "How many?", history: [], model, tools: realTools(), writer: recordingWriter().writer });
+    const result = await runTurn({ context: turnContext(), message: "How many bottles do we have?", history: [], model, tools: realTools(), writer: recordingWriter().writer });
     expect(provider.bodies).toHaveLength(0);
     expect(model.report!()).toMatchObject({ fallback, simpler: told, costCents: 0 });
     expect(turnResultMessage(result).includes("so a simpler one did.")).toBe(told);
@@ -201,9 +201,9 @@ const wideStock = (count: number): TurnTools => ({
 
 describe("a result too big to send", () => {
   it("keeps the question, valid JSON and the limit for 200 groups, and says rows were left out", async () => {
-    const question = `How much is left? ${"Please check every rack. ".repeat(150)}`.slice(0, 3_900);
+    const question = "How much Merlot is left?";
     const provider = scriptedProvider([callOf("stock_on_hand", {}), sayOf("Some of it.")]);
-    const history = Array.from({ length: 10 }, (_, n) => ({ role: (n % 2 ? "assistant" : "user") as "user" | "assistant", text: `Earlier words ${n}. ${"x".repeat(900)}` }));
+    const history = Array.from({ length: 10 }, (_, n) => ({ role: (n % 2 ? "assistant" : "user") as "user" | "assistant", text: n % 2 ? `Earlier words ${n}. ${"x".repeat(1_800)}` : "What’s in stock?", ...(n % 2 ? {} : { accepted: true as const }) }));
     await ask(provider.fetchImpl, { tools: wideStock(200), message: question, history }).result;
     const { messages } = provider.bodies[1];
     expect(messages).toHaveLength(3);
@@ -212,7 +212,7 @@ describe("a result too big to send", () => {
     const sent = JSON.parse(lastText(provider.bodies[1]));
     expect(sent.truncated).toBe(true);
     expect(sent.data.groups.length).toBeGreaterThan(5);
-    expect(sent.data.groups.length).toBeLessThan(40);
+    expect(sent.data.groups.length).toBeLessThan(60);
     expect(sent.data.groups[0]).toMatchObject({ wine: "Synthetic wine number 0", evidenceIds: [expect.stringMatching(/^stock_lot:ref_\d+@ref_\d+$/)] });
     expect(JSON.stringify(messages).length).toBeLessThanOrEqual(LIMIT);
     // The first request had room for the newest history, and still began with the person.
@@ -305,7 +305,7 @@ describe("tokens in what the model writes", () => {
       const [wine] = JSON.parse(lastText(provider.bodies[1])).data.wines;
       return new Response(JSON.stringify(callOf("terroir_propose", { intent: { kind: "receive.commit", approvalId: wine.approvalId, packageId: wine.packageId, packageCount: "6", sourceRef } }, "b")));
     };
-    const turn = ask(fetchImpl, { message: `6 bottles of synthetic reserve came in, reference ${sourceRef}.` });
+    const turn = ask(fetchImpl, { message: `6 bottles of synthetic reserve came in.` });
     expect(await turn.result).toMatchObject({ kind: "proposal" });
     expect(turn.receives).toEqual([expect.objectContaining({ approvalId: id(801), packageId: RESERVE.packageId, sourceRef })]);
   });

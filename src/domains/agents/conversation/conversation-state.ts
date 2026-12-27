@@ -1,5 +1,5 @@
 import type { TurnHistoryMessage, TurnResult } from "./ports";
-import { historyReply } from "./read-labels";
+import { historyReply, wasAccepted } from "./read-labels";
 
 /**
  * Conversation state the server keeps, as pure rules. Migration 0171 applies
@@ -123,7 +123,8 @@ export function historyFromTurns(turns: readonly StoredTurn[], beforeTurn: numbe
     .sort((a, b) => a.turn - b.turn)
     .slice(-HISTORY_TURN_LIMIT);
   return answered.flatMap((turn) => [
-    { role: "user" as const, text: clip(turn.personText) },
+    // A question that had to be cut is never marked, so nobody goes on from half of one.
+    { role: "user" as const, text: clip(turn.personText), ...(wasAccepted(turn.replyText!) && clip(turn.personText) === turn.personText ? { accepted: true as const } : {}) },
     { role: "assistant" as const, text: historyReply(turn.replyText!, (words) => clip(words)) },
   ]);
 }

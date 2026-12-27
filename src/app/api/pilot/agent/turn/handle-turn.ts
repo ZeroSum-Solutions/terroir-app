@@ -123,7 +123,10 @@ const madeBy = ({ request, owner, key }: Turn) => lookUpProposal(request.client,
 async function answerFrom(turn: Turn, writer: TurnWriter): Promise<TurnResult | Response> {
   const { request, expected, key, body, store, assistant, signal, trace } = turn;
   try {
-    const history = historyFromTurns(await unlessStopped(signal, () => store.history(expected.scope, key.conversationId, key.turn)), key.turn);
+    const answered = await unlessStopped(signal, () => store.history(expected.scope, key.conversationId, key.turn));
+    const history = historyFromTurns(answered, key.turn);
+    // History leaves out a turn with no answer, and a follow-up may not skip over one.
+    const unansweredBefore = key.turn > 1 && answered.at(-1)?.turn !== key.turn - 1;
     const built = await unlessStopped(signal, () => assistant.buildContext({
       pilot: structuredClone(request.pilot), conversation: { id: key.conversationId, turn: key.turn }, screen: structuredClone(body.screen),
     }));
@@ -133,7 +136,7 @@ async function answerFrom(turn: Turn, writer: TurnWriter): Promise<TurnResult | 
       noteFailure(null, "ASSISTANT_CONTEXT_MISMATCH");
       return pilotJson(ASSISTANT_UNAVAILABLE, 503);
     }
-    return await runTurn({ context, message: body.message, history, model: assistant.model, tools: trace.tools(assistant.tools), writer, signal });
+    return await runTurn({ context, message: body.message, history, unansweredBefore, model: assistant.model, tools: trace.tools(assistant.tools), writer, signal });
   } catch (error) {
     if (signal.aborted) return endedTurn(signal);
     throw error;

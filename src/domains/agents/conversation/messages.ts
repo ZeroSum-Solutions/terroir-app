@@ -1,9 +1,11 @@
 import { COUNT_PROPOSAL_KIND, proposalFailureMessage } from "../proposal";
 import { TURN_STOPPED_TEXT } from "./conversation-state";
+import { QUESTION_REFUSED_TEXT } from "../question-gate/refusal";
 import type { TurnFailure, TurnRefusal, TurnResult } from "./ports";
-import { SIMPLER_NOTICE, readNotice, withNotice } from "./read-labels";
+import { ACCEPTED_NOTICE, SIMPLER_NOTICE, readNotice, withNotice } from "./read-labels";
 
 const REFUSALS: Partial<Record<TurnRefusal, string>> = {
+  question_not_taken: QUESTION_REFUSED_TEXT,
   capability_missing: "Receiving is not assigned to you here, so a delivery can’t be prepared.",
   intent_invalid: "That didn’t fit a delivery or a count, so nothing was prepared.",
   intent_identity_supplied: "That couldn’t be prepared. Ask again.",
@@ -65,9 +67,9 @@ const FAILURES: Record<TurnFailure, string> = {
 export function turnResultMessage(result: TurnResult): string {
   switch (result.kind) {
     case "answer":
-      return withNotice(result.text, [readNotice(result), result.simpler ? SIMPLER_NOTICE : null].filter(Boolean).join(" ") || null);
+      return withNotice(result.text, [readNotice(result), result.simpler ? SIMPLER_NOTICE : null, result.accepted ? ACCEPTED_NOTICE : null].filter(Boolean).join(" ") || null);
     case "proposal":
-      return withNotice(result.text, result.simpler ? SIMPLER_NOTICE : null);
+      return withNotice(result.text, [result.simpler ? SIMPLER_NOTICE : null, result.accepted ? ACCEPTED_NOTICE : null].filter(Boolean).join(" ") || null);
     case "refused":
       return refusalMessage(result);
     case "failed":

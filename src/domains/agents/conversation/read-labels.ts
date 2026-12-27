@@ -81,6 +81,13 @@ const WINE_FACTS_TOOL = "find_wines";
 /** Said last when the guided assistant stood in for the live model. */
 export const SIMPLER_NOTICE = "The main assistant couldn’t answer, so a simpler one did.";
 
+/**
+ * Said last when a live model took the question as stock work. It is also the
+ * stored mark of that: a turn without it counts as refused for the turns after it.
+ */
+export const ACCEPTED_NOTICE = "Taken as a stock question.";
+export const wasAccepted = (reply: string) => reply.endsWith(`\n\n${ACCEPTED_NOTICE}`) || reply.endsWith(` ${ACCEPTED_NOTICE}`);
+
 export function uncountedNotice(count: number): string {
   return count === 1 ? "1 tracked bottle is at a place this read does not cover."
     : `${count} tracked bottles are at places this read does not cover.`;
@@ -185,10 +192,10 @@ const SUFFIX = new RegExp(`${escaped(BREAK)}(?:${escaped(READ_NOTICES.no_read)}|
  * break, is removed; anything else is returned unchanged. A model paragraph
  * identical to such a suffix is removed too; that ambiguity is accepted. A
  * count above Number.MAX_SAFE_INTEGER is never built, so a suffix with one stays.
- * WINE_FACTS_NOTICE and SIMPLER_NOTICE go too, in that order, alone after the break or last after such a suffix.
+ * WINE_FACTS_NOTICE, SIMPLER_NOTICE and ACCEPTED_NOTICE go too, in that order, alone after the break or last after such a suffix.
  */
 export function stripReadLabels(reply: string): string {
-  const last = [SIMPLER_NOTICE, WINE_FACTS_NOTICE].find((notice) => reply.endsWith(notice));
+  const last = [ACCEPTED_NOTICE, SIMPLER_NOTICE, WINE_FACTS_NOTICE].find((notice) => reply.endsWith(notice));
   if (last !== undefined && reply.endsWith(`${BREAK}${last}`)) return reply.slice(0, -(BREAK.length + last.length));
   if (last !== undefined && reply.endsWith(` ${last}`)) {
     const labelled = reply.slice(0, -(last.length + 1));

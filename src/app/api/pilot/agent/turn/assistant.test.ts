@@ -7,7 +7,9 @@ import { OFFLINE_MODEL_TEXT, resolveTurnAssistant } from "./assistant";
 
 const registry = vi.hoisted(() => ({ list: () => [], run: async () => { throw new Error("not used"); } }));
 const createRegistryMock = vi.hoisted(() => vi.fn(() => registry));
-vi.mock("@/adapters/agents/tools", () => ({ createAgentReadToolRegistry: createRegistryMock }));
+const createPortsMock = vi.hoisted(() => vi.fn(() => ({ ports: "of this client" })));
+vi.mock("@/adapters/agents/tools", () => ({ createAgentToolPorts: createPortsMock }));
+vi.mock("@/domains/agents/tools", async (original) => ({ ...await original<object>(), createReadToolRegistry: createRegistryMock }));
 
 const CONVERSATION = { id: "00000000-0000-4000-8000-00000000c0c1", turn: 3 };
 const request = () => new Request(`http://127.0.0.1:3140/api/pilot/agent/turn?businessId=${IDS.business}&venueId=${IDS.venue}`);
@@ -16,6 +18,7 @@ const originalAgentModel = process.env.TERROIR_AGENT_MODEL;
 
 beforeEach(() => {
   createRegistryMock.mockClear();
+  createPortsMock.mockClear();
   delete process.env.TERROIR_AGENT_MODEL;
 });
 
@@ -29,7 +32,8 @@ describe("resolveTurnAssistant: the composition the route runs", () => {
     const { client } = fakeClient(world([grant({})]));
     const assistant = resolveTurnAssistant(client);
     expect(createRegistryMock).toHaveBeenCalledTimes(1);
-    expect(createRegistryMock.mock.calls[0]).toEqual([client]);
+    expect(createPortsMock.mock.calls).toEqual([[client]]);
+    expect(createRegistryMock.mock.calls[0]).toEqual([createPortsMock.mock.results[0].value]);
     expect(assistant?.tools).toBe(registry);
   });
 

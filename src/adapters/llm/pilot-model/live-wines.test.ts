@@ -4,7 +4,7 @@ import { createGuidedDemoModel } from "@/adapters/agents/demo-model";
 import { toolsWith } from "@/adapters/agents/demo-model/wine-finder/wine-tools.test-helper";
 import { runTurn, turnResultMessage } from "@/domains/agents/conversation";
 import { TurnTimedOut, type TurnTools } from "@/domains/agents/conversation/ports";
-import { READ_NOTICES, SIMPLER_NOTICE, WINE_FACTS_NOTICE, stripReadLabels } from "@/domains/agents/conversation/read-labels";
+import { ACCEPTED_NOTICE, READ_NOTICES, SIMPLER_NOTICE, WINE_FACTS_NOTICE, stripReadLabels } from "@/domains/agents/conversation/read-labels";
 import { turnContext } from "@/domains/agents/conversation/turn-fakes.test-helper";
 import { wine } from "@/domains/wine-knowledge/wines.test-helper";
 import { createLivePilotModel, DEFAULT_ALLOWED_DATA_CLASSES } from "./index";
@@ -23,7 +23,7 @@ function ask(replies: readonly unknown[], options: { wines?: number; allowed?: b
   const allowedDataClasses = options.allowed === false ? DEFAULT_ALLOWED_DATA_CLASSES : [...DEFAULT_ALLOWED_DATA_CLASSES, "wine_facts" as const];
   const model = createLivePilotModel({ config: ANTHROPIC_CFG, policyPort: { check: async () => makePolicy({ maxOutboundChars: options.limit ?? 12_000, allowedDataClasses }) },
     fallbackModel: createGuidedDemoModel(), fetchImpl: provider.fetchImpl });
-  const result = runTurn({ context: turnContext({ capabilities: ["can_view_catalog"] }), message: options.message ?? "What goes with lamb?", history: options.history ?? [], model, tools,
+  const result = runTurn({ context: turnContext({ capabilities: ["can_view_catalog"] }), message: options.message ?? "What’s in stock?", history: options.history ?? [], model, tools,
     writer: recordingWriter().writer, signal: options.signal });
   return { result, bodies: provider.bodies };
 }
@@ -42,7 +42,7 @@ describe("find_wines in a live turn", () => {
     expect(JSON.stringify(turn.bodies)).not.toMatch(UUID);
     expect(resultIn(turn.bodies[1]).data.wines.map((row) => row.packageId)).toEqual(["ref_1", "ref_2"]);
     expect(JSON.stringify(turn.bodies[1].messages)).toContain('"openOnly":true');
-    expect(message).toBe(`Hill Syrah 1.\n\n${WINE_FACTS_NOTICE}`);
+    expect(message).toBe(`Hill Syrah 1.\n\n${WINE_FACTS_NOTICE} ${ACCEPTED_NOTICE}`);
   });
 
   it("is cut by whole wines at the outbound limit, and the person is told", async () => {
@@ -54,7 +54,7 @@ describe("find_wines in a live turn", () => {
     expect(some.data.wines.length).toBeGreaterThan(0);
     expect(some.data.wines.length).toBeLessThan(all.data.wines.length);
     expect(some.data.wines).toEqual(all.data.wines.slice(0, some.data.wines.length));
-    expect(message).toBe(`Hill Syrah 1.\n\n${READ_NOTICES.cut} ${WINE_FACTS_NOTICE}`);
+    expect(message).toBe(`Hill Syrah 1.\n\n${READ_NOTICES.cut} ${WINE_FACTS_NOTICE} ${ACCEPTED_NOTICE}`);
     expect(stripReadLabels(message)).toBe("Hill Syrah 1.");
   });
 
@@ -68,17 +68,17 @@ describe("find_wines in a live turn", () => {
 
   it("keeps an earlier wine answer back, and still marks the reply after it", async () => {
     const history = [{ role: "user" as const, text: "What goes with lamb?" }, { role: "assistant" as const, text: `Hill Syrah, full body.\n\n${WINE_FACTS_NOTICE}` }];
-    const turn = ask([sayOf("Hello.")], { allowed: false, history, message: "Thanks" });
+    const turn = ask([sayOf("Hello.")], { allowed: false, history, message: "What’s in stock?" });
     const message = turnResultMessage(await turn.result);
     expect(JSON.stringify(turn.bodies)).not.toContain("full body");
-    expect(message).toBe(`Hello.\n\n${READ_NOTICES.no_read} ${WINE_FACTS_NOTICE}`);
+    expect(message).toBe(`Hello.\n\n${READ_NOTICES.no_read} ${WINE_FACTS_NOTICE} ${ACCEPTED_NOTICE}`);
   });
 
   it("is asked again by the guided assistant when it stands in, and both sentences are said", async () => {
     const turn = ask([callOf("find_wines", { query: "What goes with oysters?" }), BAD_REPLIES.malformed_step, BAD_REPLIES.malformed_step]);
     const message = turnResultMessage(await turn.result);
-    expect(message).toContain("2 wines in stock fit");
-    expect(message.endsWith(`${WINE_FACTS_NOTICE} ${SIMPLER_NOTICE}`)).toBe(true);
+    expect(message).toContain("There’s no stock on record here.");
+    expect(message.endsWith(`${WINE_FACTS_NOTICE} ${SIMPLER_NOTICE} ${ACCEPTED_NOTICE}`)).toBe(true);
     expect(stripReadLabels(message)).not.toContain(WINE_FACTS_NOTICE);
   });
 

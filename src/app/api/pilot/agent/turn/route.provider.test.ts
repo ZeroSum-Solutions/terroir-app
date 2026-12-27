@@ -20,7 +20,7 @@ import {
   fakeVenueGrant,
 } from "@/test/fixtures/pilot-scope-client";
 import { resetConversationStore } from "./conversation-store.test-helper";
-import { FIRST_TURN, ISSUED, placedContext } from "./turn-route.test-helper";
+import { FIRST_TURN, ISSUED, placedContext, readSampleNames } from "./turn-route.test-helper";
 
 const createClientMock = vi.hoisted(() => vi.fn());
 const transportClientMock = vi.hoisted(() => vi.fn());
@@ -114,7 +114,7 @@ describe("POST /api/pilot/agent/turn with live provider model", () => {
     };
 
     resolveAssistantMock.mockImplementation((client) => {
-      const built = actual.resolveTurnAssistant(client, { tools, providerConfig: config, policyPort, fetchImpl })!;
+      const built = actual.resolveTurnAssistant(client, { tools, providerConfig: config, policyPort, fetchImpl, readNames: readSampleNames })!;
       // A delivery is offered only to a person who may also look up the wine it names.
       const context = placedContext();
       return { ...built, buildContext: async () => ({ ...context, actor: { ...context.actor, capabilities: ["can_receive", "can_view_catalog"] } }) };
@@ -177,7 +177,7 @@ describe("POST /api/pilot/agent/turn with live provider model", () => {
       const built = actual.resolveTurnAssistant(client, { tools: fakeTools(), providerConfig: config, policyPort, fetchImpl: fetchSpy })!;
       return { ...built, buildContext: async () => placedContext() };
     });
-    const resA = await POST(postTurn({ ...FIRST_TURN, message: "help" }));
+    const resA = await POST(postTurn({ ...FIRST_TURN, message: "What’s in stock?" }));
     expect(resA.status).toBe(200);
     expect(await resA.json()).toMatchObject({ conversation: { id: ISSUED, turn: 1 }, result: { kind: "answer", text: "Tenant A live OpenAI answer." } });
     expect(fetchSpy).toHaveBeenCalledTimes(1);

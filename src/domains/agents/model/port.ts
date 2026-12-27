@@ -41,6 +41,8 @@ export type ModelInput = {
   context: AgentContext;
   messages: ModelMessage[];
   tools: ModelToolSpec[];
+  /** Set when the question before this one never got an answer, so `messages` leaves it out. */
+  unansweredBefore?: true;
 };
 
 export interface ModelPort {

@@ -4,13 +4,13 @@ import { ConversationStoreFault } from "@/adapters/agents/conversation-store";
 import { createProposalOnlyWriter } from "@/adapters/agents/proposal-only-client";
 import { DEFAULT_ALLOWED_DATA_CLASSES, type ServerProviderConfig } from "@/adapters/llm/pilot-model";
 import { TURN_UNSURE_TEXT, deriveConversationId, type ModelStep, type TurnContext } from "@/domains/agents/conversation";
-import { SIMPLER_NOTICE } from "@/domains/agents/conversation/read-labels";
+import { ACCEPTED_NOTICE, SIMPLER_NOTICE } from "@/domains/agents/conversation/read-labels";
 import { APPROVAL, PACKAGE, fakeTools } from "@/domains/agents/conversation/turn-fakes.test-helper";
 import { proposalView } from "@/domains/agents/proposal-view.test-helper";
 import { __resetRateLimitForTests } from "@/lib/api/rate-limit";
 import { FAKE_BUSINESS_B, FAKE_VENUE_B1, fakeScopeClient, fakeVenueGrant } from "@/test/fixtures/pilot-scope-client";
 import { resetConversationStore, type MemoryConversationStore } from "./conversation-store.test-helper";
-import { FIRST_TURN, ISSUED, OWNER, START_KEY, placedContext } from "./turn-route.test-helper";
+import { FIRST_TURN, ISSUED, OWNER, START_KEY, placedContext, readSampleNames } from "./turn-route.test-helper";
 
 const createClientMock = vi.hoisted(() => vi.fn());
 const transportClientMock = vi.hoisted(() => vi.fn());
@@ -60,7 +60,7 @@ const policyPort = { check: async () => ({ allowed: true, provider: "anthropic" 
 async function live(fetchImpl: typeof fetch) {
   const actual = await vi.importActual<typeof import("./assistant")>("./assistant");
   resolveAssistantMock.mockImplementation((client) => ({
-    ...actual.resolveTurnAssistant(client, { tools: fakeTools(), providerConfig: CONFIG, policyPort, fetchImpl })!, buildContext: async () => placedContext() }));
+    ...actual.resolveTurnAssistant(client, { tools: fakeTools(), providerConfig: CONFIG, policyPort, fetchImpl, readNames: readSampleNames })!, buildContext: async () => placedContext() }));
 }
 
 beforeEach(() => {
@@ -316,9 +316,9 @@ describe("a provider that can't be used", () => {
       const fetchImpl = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ content: [{ type: "tool_use", id: "t1", name: "stock_adjust", input: {} }] }),
         { headers: { "content-type": "application/json" } }));
       await live(fetchImpl);
-      const body = await (await ask({ ...FIRST_TURN, message: "help" })).json();
+      const body = await (await ask({ ...FIRST_TURN, message: "What’s in stock?" })).json();
       expect(body.result).toMatchObject({ kind: "answer", simpler: true });
-      expect(body.message.endsWith(` ${SIMPLER_NOTICE}`)).toBe(true);
+      expect(body.message.endsWith(` ${SIMPLER_NOTICE} ${ACCEPTED_NOTICE}`)).toBe(true);
       expect(stored()).toMatchObject({ status: "answered", replyText: body.message });
       expect(fetchImpl).toHaveBeenCalledTimes(2);
       expect(trace.records).toEqual([expect.objectContaining({ mode: "live", fallback: "unoffered_tool", outcome: "answer", steps: 2 })]);
@@ -369,5 +369,35 @@ describe("trace", () => {
     expect(trace.records).toEqual([expect.objectContaining({ outcome: "error" })]);
     plays(SIX);
     expect((await ask(turnNumber(2), { trace: { write: () => { throw new Error("sink"); } } })).status).toBe(200);
+  });
+});
+
+describe("a question the live model isn't asked", () => {
+  it("is stored as refused, and a follow-up is taken only right after an accepted turn", async () => {
+    const provider = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ content: [{ type: "text", text: "Four." }] })));
+    const actual = await vi.importActual<typeof import("./assistant")>("./assistant");
+    vi.stubEnv("TERROIR_AGENT_MODEL", "live");
+    try {
+      const say = async (turn: number, message: string) => {
+        resolveAssistantMock.mockImplementation((client) => ({
+          ...actual.resolveTurnAssistant(client, { tools: fakeTools(), providerConfig: CONFIG, policyPort, fetchImpl: provider, readNames: readSampleNames })!, buildContext: async () => placedContext(turn) }));
+        return (await ask({ ...(turn === 1 ? FIRST_TURN : turnNumber(turn)), message })).json();
+      };
+      expect(await say(1, "Can my pregnant guest have the Sample Reserve?")).toMatchObject({ result: { kind: "refused", reason: "question_not_taken" } });
+      expect(stored()).toMatchObject({ status: "answered", resultKind: "refused" });
+      expect(await say(2, "And the Sample Reserve?")).toMatchObject({ result: { kind: "refused" } });
+      expect(provider).not.toHaveBeenCalled();
+      expect(await say(3, "How many Sample Reserve are left?")).toMatchObject({ result: { kind: "answer", accepted: true }, message: expect.stringMatching(/Taken as a stock question\.$/) });
+      expect(await say(4, "And the Sample Reserve?")).toMatchObject({ result: { kind: "answer" } });
+
+      // Whatever failed in between may have been a question to refuse.
+      store.history.mockRejectedValueOnce(new Error("down"));
+      await say(5, "She is pregnant. Is it safe?").catch(() => null);
+      expect(stored(5)).toMatchObject({ status: "failed" });
+      expect(await say(6, "And the Sample Reserve?")).toMatchObject({ result: { kind: "refused" } });
+      expect(provider).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

@@ -2,6 +2,7 @@ import { createLivePilotModel, DEFAULT_ALLOWED_DATA_CLASSES, PROPOSE_TOOL_NAME, 
 import type { ModelPort } from "@/domains/agents/model";
 
 import type { ProviderReply, ProviderScript } from "./turn-case";
+import { BLANC, RESERVE } from "./turn-fixtures";
 
 export const LIVE_EVAL_MODEL = "eval-fake-model";
 
@@ -39,7 +40,7 @@ export function createLiveOverFakeProvider(script: ProviderScript, fallbackModel
     return answer(typeof reply === "function" ? reply(String(init?.body)) : reply, calls, init?.signal);
   };
   const model = createLivePilotModel({
-    config: CONFIG, fallbackModel, fetchImpl,
+    config: CONFIG, fallbackModel, fetchImpl, readNames: async () => ({ wines: [RESERVE, BLANC].map(({ producerName, wineName }) => ({ producer: producerName, name: wineName })), places: [] }),
     policyPort: {
       check: async () => ({
         allowed: consent, provider: CONFIG.provider, model: CONFIG.model, consentRevision: consent ? "consent-eval-1" : "",

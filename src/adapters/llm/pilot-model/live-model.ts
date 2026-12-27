@@ -1,5 +1,6 @@
 import { ModelStepFault, type FallbackReason, type ModelFaultCode, type TurnModel } from "@/domains/agents/conversation/ports";
 import type { ModelInput, ModelPort, ModelStep } from "@/domains/agents/model";
+import { gateQuestion, QUESTION_REFUSED_TEXT, type GateVerdict, type VenueNames } from "@/domains/agents/question-gate";
 import { createGuidedTakeover } from "./guided-takeover";
 import { isOfferedIntent } from "./offered-tools";
 import {
@@ -60,6 +61,8 @@ export type LivePilotModelOptions = Readonly<{
   fallbackModel: ModelPort;
   fetchImpl?: typeof fetch;
   stepCostCents?: number;
+  /** The venue's own wine and place names, so a question can name one. Without it only plain trade words are known. */
+  readNames?: (context: ModelInput["context"], said: string) => Promise<VenueNames | null>;
 }>;
 
 function policyAllowsConfig(policy: TenantProviderPolicy, config: ServerProviderConfig): boolean {
@@ -89,6 +92,9 @@ const NOT_A_STAND_IN: ReadonlySet<FallbackReason> = new Set(["not_configured", "
  * proposal was made. The guided model never takes over the live model's lookups
  * (see guided-takeover.ts). A question too long to send whole goes to it too,
  * before anything is spent, because a cut question may lose its last instruction.
+ * Only stock, place, delivery and count work is taken (question-gate). Any other
+ * question is refused before spend is reserved and before any model is asked,
+ * and of earlier turns the provider sees only questions that were taken, with their answers.
  * A person's Stop (`signal`) rejects before spend is reserved and before the
  * provider is called, and cancels a call in flight.
  */
@@ -103,6 +109,9 @@ export function createLivePilotModel(options: LivePilotModelOptions): TurnModel 
   /** What this turn has shown the provider so far. */
   let shown: TurnRefMap | null = null;
   let cutCallIds: readonly string[] = [];
+  /** The gate's word on the question being answered, asked once for its turn. */
+  let gate: { question: number; verdict: GateVerdict } | null = null;
+  let accepted: boolean | undefined;
   const guided = createGuidedTakeover(options.fallbackModel);
 
   /** The guided model, unless the person stopped the turn: then nothing more is asked of any model. */
@@ -117,7 +126,7 @@ export function createLivePilotModel(options: LivePilotModelOptions): TurnModel 
   };
 
   return {
-    report: () => ({ mode: "live", model: options.config?.model ?? null, fallback, simpler, costCents, cutCallIds }),
+    report: () => ({ mode: "live", model: options.config?.model ?? null, fallback, simpler, costCents, cutCallIds, ...(accepted === undefined ? {} : { accepted }) }),
 
     async next(input: ModelInput, signal?: AbortSignal): Promise<ModelStep> {
       if (proposalEmitted) {
@@ -137,10 +146,18 @@ export function createLivePilotModel(options: LivePilotModelOptions): TurnModel 
       if (!policyAllowsConfig(policy, options.config)) {
         return runFallback("not_permitted", input, signal);
       }
+      const question = input.messages.findLastIndex((message) => message.role === "user");
+      if (gate?.question !== question) {
+        gate = { question, verdict: await gateQuestion({ messages: input.messages, unansweredBefore: input.unansweredBefore,
+          readNames: async (said) => await options.readNames?.(input.context, said) ?? null }) };
+      }
+      const { allowed, shown: visible } = gate.verdict;
+      accepted = allowed;
+      if (!allowed) return { kind: "say", text: QUESTION_REFUSED_TEXT };
       if (!hasBudget(policy, stepCostCents)) return runFallback("spend_refused", input, signal);
 
       signal?.throwIfAborted();
-      const payload = buildRedactedOutboundPayload(input, policy);
+      const payload = buildRedactedOutboundPayload({ ...input, messages: input.messages.filter((_, index) => index > question || visible.has(index)) }, policy);
       if (!payload.questionFits) return runFallback("question_too_long", input, signal);
       let spendReserved = false;
       try {

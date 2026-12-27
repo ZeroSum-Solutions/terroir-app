@@ -67,6 +67,8 @@ import { classifyToolError, type ToolCallRefusal } from "./tool-outcome";
  *   the Stop before it sends anything says so (`TurnStopped`). Once a proposal
  *   write is sent it is finished and its outcome is returned. A signal aborted
  *   with `TurnTimedOut` ends the turn the same way, as `timed_out`.
+ * - Question: a model that refused the question (`report`) ends the turn as
+ *   `refused`, whatever its text. One that took it marks the result `accepted`.
  * - Simpler: a model that says the guided assistant stood in for it on the
  *   deciding step (`report`) marks the answer or proposal `simpler`.
  */
@@ -164,6 +166,16 @@ function readsAsSeen(reads: readonly TurnRead[], model: TurnInput["model"]): Tur
   return reads.map((entry) => (cut.has(entry.callId) ? { ...entry, truncated: true } : { ...entry }));
 }
 
+/** The model's word on the question. A report that can't be read says nothing. */
+function questionTaken(model: TurnInput["model"]): boolean | undefined {
+  try {
+    return model.report?.().accepted;
+  } catch {
+    return undefined;
+  }
+}
+const acceptedFrom = (model: TurnInput["model"]): { accepted?: true } => (questionTaken(model) === true ? { accepted: true } : {});
+
 export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const context = snapshotTurnContext(input.context);
   if (!context) return { kind: "failed", reason: "context_invalid" };
@@ -171,7 +183,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   if (!specs) return { kind: "failed", reason: "tools_unavailable" };
   const known = new Set(specs.map((spec) => spec.name));
   const cap = capOf(context.limits.maxToolCalls);
-  const messages: ModelMessage[] = [...input.history.map(({ role, text }) => ({ role, text })), { role: "user", text: input.message }];
+  const messages: ModelMessage[] = [...input.history.map(({ role, text, accepted }) => ({ role, text, ...(accepted ? { accepted } : {}) })), { role: "user", text: input.message }];
   const heardWineFacts = input.model.repeatsHistory !== false && wineFactReplies(input.history).size > 0;
   const evidence = evidenceCollector();
   const refusals: ToolCallRefusal[] = [];
@@ -196,7 +208,8 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     let raw: unknown;
     try {
       raw = await unlessStopped(input.signal, () => input.model.next(
-        { context: adapterCopy(context), messages: messages.map((message) => ({ ...message })), tools: structuredClone(specs) }, input.signal));
+        { context: adapterCopy(context), messages: messages.map((message) => ({ ...message })), tools: structuredClone(specs),
+          ...(input.unansweredBefore ? { unansweredBefore: true as const } : {}) }, input.signal));
     } catch (error) {
       if (input.signal?.aborted) return endedTurn(input.signal);
       if (!(error instanceof ModelStepFault)) return { kind: "failed", reason: "model_unavailable" };
@@ -214,10 +227,11 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     }
     const step = parsed.data;
     if (step.kind === "say") {
+      if (questionTaken(input.model) === false) return { kind: "refused", reason: "question_not_taken" };
       const kept = evidence.result();
       const answer: Extract<TurnResult, { kind: "answer" }> & ReadLabels = { kind: "answer", text: step.text, grounded: kept.evidence.length > 0,
         ...kept, refusals: refusals.map((entry) => ({ ...entry })), reads: readsAsSeen(reads, input.model),
-        readState: readStateOf(reads, refusals.length, lookupFaults), ...(lookupFaults > 0 ? { lookupFaults } : {}), ...(heardWineFacts ? { heardWineFacts } : {}), ...simplerFrom(input.model) };
+        readState: readStateOf(reads, refusals.length, lookupFaults), ...(lookupFaults > 0 ? { lookupFaults } : {}), ...(heardWineFacts ? { heardWineFacts } : {}), ...simplerFrom(input.model), ...acceptedFrom(input.model) };
       return answer;
     }
     if (step.kind === "propose") {
@@ -226,7 +240,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       const last = stoppableWriter(input.writer, input.signal);
       const proposed = await proposeFromTurn(context, intent.value, last.writer, offered, counted);
       if (last.unsent()) return endedTurn(input.signal);
-      return proposed.kind === "proposal" ? { ...proposed, ...simplerFrom(input.model) } : proposed;
+      return proposed.kind === "proposal" ? { ...proposed, ...simplerFrom(input.model), ...acceptedFrom(input.model) } : proposed;
     }
 
     if (toolCalls >= cap) return { kind: "failed", reason: "tool_call_limit" };
