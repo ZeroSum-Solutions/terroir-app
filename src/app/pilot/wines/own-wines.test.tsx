@@ -1,0 +1,123 @@
+import { act } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { WINES_REFUSALS } from "@/domains/pilot/wines/port";
+import { cleanup, click, mount } from "@/test/render";
+import { OwnWines } from "./own-wines";
+import { ADA, BEN, button, installWinesServer, later, LINKED, own, refusal, server, uuid, visible, WINE } from "./wines.test-helper";
+
+installWinesServer();
+afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); });
+const open = () => { server.account = ADA; return mount(<OwnWines wineId={WINE} accountId={ADA} check={0} />); };
+const rows = (page: Element) => [...page.querySelectorAll("li p:first-child")].map((one) => one.textContent);
+const venue = { owner: { tenantId: ADA, venueId: uuid(50) }, venueName: "Larkfield House" };
+const row = (act: string, n: number, place = "Your own cellar") => `${act}: Clos Exemple, Bottle ${n}, 2019, ${place}, 750 ml`;
+
+describe("the reader's own bottles of a wine", () => {
+  it("shows a restaurant's and a private one, each with its place", async () => {
+    server.wines = [own(1, { ...venue, wine: LINKED, canLink: false }), own(2, { wine: LINKED, volumeMl: 1500, vintage: null }), own(3)];
+    const page = await open(), text = visible(page);
+    expect(rows(page)).toEqual(["Clos Exemple, Bottle 1, 2019", "Clos Exemple, Bottle 2"]);
+    expect(text).toContain("Larkfield House, 750 ml");
+    expect(text).toContain("Your own cellar, 1500 ml");
+    // Who may only look gets no button.
+    expect(page.querySelectorAll("li button")).toHaveLength(1);
+  });
+
+  it("links the wine that was picked, and only that one", async () => {
+    server.wines = [own(1), own(2, venue)];
+    const page = await open();
+    expect(visible(page)).toContain("None of your wines is linked to this page.");
+    await click(button(page, "Link one of your wines"));
+    await click(button(page, row("This one", 2, "Larkfield House")));
+    expect(server.sent).toEqual([{ kind: "link", owner: venue.owner, packageId: uuid(2), wineId: WINE }]);
+    expect(rows(page)).toEqual(["Clos Exemple, Bottle 2, 2019"]);
+    expect(document.activeElement!.textContent).toBe("Linked. Only people who can already see that wine see the link.");
+    expect(visible(page)).not.toContain("Which of your wines is this?");
+  });
+
+  it("takes a link back", async () => {
+    server.wines = [own(1, { wine: LINKED })];
+    const page = await open();
+    await click(button(page, row("Remove link", 1)));
+    expect(server.sent).toEqual([{ kind: "unlink", owner: own(1).owner, packageId: uuid(1), wineId: WINE }]);
+    expect(rows(page)).toEqual([]);
+    expect(document.activeElement!.textContent).toContain("The link is gone.");
+  });
+
+  it("sends one press at a time", async () => {
+    server.wines = [own(1, { wine: LINKED }), own(2, { wine: LINKED })];
+    const page = await open(), gate = later();
+    server.onSend = async (reply) => { await gate.wait; return reply(); };
+    const [first, second] = [button(page, row("Remove link", 1)), button(page, row("Remove link", 2))];
+    await act(async () => { first.click(); second.click(); first.click(); });
+    expect(second.disabled).toBe(true);
+    await gate.release();
+    expect(server.sent).toHaveLength(1);
+    expect(rows(page)).toEqual(["Clos Exemple, Bottle 2, 2019"]);
+  });
+
+  it("shows what is stored when no answer came", async () => {
+    server.wines = [own(1, { wine: LINKED })];
+    const page = await open();
+    server.onSend = async (reply) => { reply(); throw new TypeError("Network lost"); };
+    await click(button(page, row("Remove link", 1)));
+    expect(page.querySelector('[role="alert"]')!.textContent).not.toBe("");
+    // It was saved, and the list says so.
+    expect(rows(page)).toEqual([]);
+  });
+
+  it("says why a link was refused, and keeps the choice open", async () => {
+    server.wines = [own(1)];
+    const page = await open();
+    server.onSend = async () => refusal("WINES_OWN_NOT_FOUND");
+    await click(button(page, "Link one of your wines"));
+    await click(button(page, row("This one", 1)));
+    expect(page.querySelector('[role="alert"]')!.textContent).toBe(WINES_REFUSALS.WINES_OWN_NOT_FOUND.message);
+    expect(visible(page)).toContain("Which of your wines is this?");
+  });
+
+  it("asks who is here when someone else is signed in now", async () => {
+    server.wines = [own(1, { wine: LINKED })];
+    const page = await open(), asked = vi.fn();
+    window.addEventListener("terroir:session-changed", asked);
+    server.account = BEN;
+    // The list is read again after the press, and that answer is Ben's.
+    await click(button(page, row("Remove link", 1)));
+    window.removeEventListener("terroir:session-changed", asked);
+    expect(asked).toHaveBeenCalled();
+    expect(server.wines[0].wine).toEqual(LINKED);
+  });
+
+  it("adds the next part of a long list, and nothing twice", async () => {
+    server.wines = [own(1), own(2), own(3)];
+    server.limit = 2;
+    const page = await open();
+    await click(button(page, "Link one of your wines"));
+    expect(rows(page)).toHaveLength(2);
+    server.wines = [own(0), ...server.wines];
+    await click(button(page, "Show more"));
+    expect(rows(page)).toEqual([1, 2, 3].map((n) => `Clos Exemple, Bottle ${n}, 2019`));
+    expect(button(page, "Show more")).toBeUndefined();
+  });
+
+  it("keeps the list when the next part fails, and tries again from there", async () => {
+    server.wines = [own(1), own(2), own(3)];
+    server.limit = 2;
+    const page = await open();
+    await click(button(page, "Link one of your wines"));
+    server.onRead = async () => Response.json({}, { status: 503 });
+    await click(button(page, "Show more"));
+    expect(rows(page)).toHaveLength(2);
+    server.onRead = async (reply) => reply();
+    await click(button(page, "Try again"));
+    expect(rows(page)).toHaveLength(3);
+  });
+
+  it("offers nothing where it isn't built", async () => {
+    server.onRead = async () => Response.json({ code: "not_ready", message: "This isn't ready yet." }, { status: 503 });
+    const page = await open();
+    expect(visible(page)).toContain("This isn't ready yet.");
+    expect(page.querySelector("button")).toBeNull();
+  });
+});
