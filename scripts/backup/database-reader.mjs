@@ -93,7 +93,7 @@ export const MEMBER_PHOTOS_SQL = `select coalesce(pg_catalog.jsonb_agg(pg_catalo
 /**
  * Every stored file that a backup holds, and what must be true of it. `left_out` counts the other files in member-media:
  * of deleted photos that no open report holds, which the app itself removes at any moment, and of uploads that never
- * finished. Without the table of members' photos, as before 0205, nothing says which files may be left out, so none is.
+ * finished. They stand in `optional`, because a backup from before this rule holds them. Without the table of members' photos, as before 0205, nothing says which files may be left out, so none is.
  */
 export function readInventory(serviceFile, snapshot, step = run) {
   const read = (sql) => readJson(serviceFile, snapshot, sql, step);
@@ -101,8 +101,9 @@ export function readInventory(serviceFile, snapshot, step = run) {
   const recorded = read(HAS_MEMBER_PHOTOS_SQL);
   const memberPhotos = recorded ? read(MEMBER_PHOTOS_SQL) : [];
   const kept = new Set(memberPhotos.map(({ path }) => path));
-  const objects = inventory.objects.filter(({ bucket, path }) => !recorded || bucket !== "member-media" || kept.has(path));
-  return { ...inventory, objects, member_photos: memberPhotos, left_out: inventory.objects.length - objects.length };
+  const isNeeded = ({ bucket, path }) => !recorded || bucket !== "member-media" || kept.has(path);
+  const optional = inventory.objects.filter((object) => !isNeeded(object));
+  return { ...inventory, objects: inventory.objects.filter(isNeeded), optional, member_photos: memberPhotos, left_out: optional.length };
 }
 
 /** Every storage row as it is now, for a second look after the copy. */

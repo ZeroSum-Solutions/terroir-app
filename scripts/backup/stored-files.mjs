@@ -57,9 +57,10 @@ export function missingPhotos(inventory) {
 export function storedFileFailures({ inventory, entries, accepted = [] }) {
   const failures = [];
   const copied = new Map(entries.map((entry) => [keyOf(entry), entry]));
-  const stored = new Set(inventory.objects.map(keyOf));
+  const optional = inventory.optional ?? [];
+  const stored = new Set([...inventory.objects, ...optional].map(keyOf));
   if (copied.size !== entries.length) failures.push("the file list names one stored file twice");
-  for (const object of inventory.objects) {
+  for (const object of [...inventory.objects, ...optional.filter((left) => copied.has(keyOf(left)))]) {
     const entry = copied.get(keyOf(object));
     if (!entry) failures.push(`stored file is missing: ${keyOf(object)}`);
     else if (object.bytes !== null && object.bytes !== entry.bytes) {

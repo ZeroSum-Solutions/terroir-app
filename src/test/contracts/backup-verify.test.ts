@@ -9,7 +9,7 @@ import { parseVerifyArgs } from "../../../scripts/backup/backup-verify.mjs";
 import { readBackupFolder, restoreImage } from "../../../scripts/backup/backup-files.mjs";
 import { ledgerFailures } from "../../../scripts/backup/database-reader.mjs";
 import { DROP_EVENT_TRIGGERS_SQL } from "../../../scripts/backup/scratch-database.mjs";
-import { IMAGE, PHOTO, backUp, copyBackup, digest, fakeTools, makePlaces, makeWorld, verify, type Places, type World } from "../backup-fixture";
+import { DELETED_PHOTO, IMAGE, PHOTO, backUp, copyBackup, digest, fakeTools, makePlaces, makeWorld, verify, type Places, type World } from "../backup-fixture";
 import { runBounded } from "../bounded-child";
 
 let world: World;
@@ -58,6 +58,17 @@ describe("backup:verify", () => {
     const old = await backUp(world, places);
     expect(old.error).toBeNull();
     expect((await verify(world, places, old.folder)).report).toMatchObject({ ok: true, member_photos: 0, stored_files: 3 });
+  });
+
+  it("still verifies a backup from an older tool that kept an unfinished member's photo, and checks its size", async () => {
+    const now = structuredClone(world);
+    world.contents[`member-media/${DELETED_PHOTO}`] = "going bytes";
+    world.memberPhotos = null; // the older tool didn't know these photos, so it kept every file
+    const old = await backUp(world, places);
+    expect(old.error).toBeNull();
+    expect((await verify(now, places, old.folder)).report).toMatchObject({ ok: true, failures: [], member_photos: 1, stored_files: 5 });
+    for (const object of now.inventory.objects) if (object.bucket === "member-media") object.bytes = Number(object.bytes) + 1;
+    expect((await verify(now, places, copyBackup(old.folder, places, "resized"))).report.failures.join("\n")).toMatch(/member-media/);
   });
 
   const restored: Array<[string, (restored: World) => void, RegExp]> = [
