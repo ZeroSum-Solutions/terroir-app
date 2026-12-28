@@ -24,6 +24,7 @@ export const BROWSER_SPECS = Object.freeze([
   "e2e/pilot-proposal-receiving.test.ts",
   "e2e/pilot-people.test.ts",
   "e2e/pilot-safety.test.ts",
+  "e2e/pilot-wines.test.ts",
   "e2e/pilot-storage.test.ts",
   "e2e/pilot-inbox.test.ts",
   "e2e/pilot-clubs.test.ts",
