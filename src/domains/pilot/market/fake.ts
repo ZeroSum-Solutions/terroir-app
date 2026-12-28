@@ -13,8 +13,7 @@ import {
 
 /**
  * Market in memory: the rules of `port.ts` with no database, for screens and tests until the real adapter exists. It holds invented
- * people and bottles, and forgets everything when the process ends. What other lanes own (people, blocks, bottles, wine pages,
- * chats and notices) is stood in for by the plain methods of `MarketWorld`. It is not a permission boundary.
+ * people and bottles, and forgets them when the process ends. The plain methods of `MarketWorld` stand in for other lanes. No permission boundary.
  */
 
 /** What a test or a screen needs around the port. The live tests build the same one on the local database. People go by account id. */
