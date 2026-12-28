@@ -57,7 +57,8 @@ import { NOTICE_KINDS } from "./rules";
  *   hold the other's profile while its own is changed: it locks the rows of its chats in the order of their ids, and then
  *   changes either side. In one chat every message is later than the one before, by a microsecond if need be. So a page that
  *   has seen a message has been given every earlier one it may see.
- * Order of `send`. INBOX_SELF; then INBOX_NOT_FOUND for a chat that isn't there or a member id that is unknown, blocked or
+ * Order of `send`. INBOX_PROFILE_CHANGED; the writer's own standing (`assert_standing`, first in `accept` as well), so that
+ *   nobody who may not write learns who is there; INBOX_SELF; then INBOX_NOT_FOUND for a chat that isn't there or a member id that is unknown, blocked or
  *   unreachable (`./rules`); INBOX_CLOSED; INBOX_REQUEST_WAITS. Then `assert_can_act`, once, with the action that
  *   `nextMessage` gives, because it counts the use. Only then the page of a first message, the photos and the wine.
  * Deleting removes the words, the wine and the photos (`detach_media`) for both, and leaves the row with its time. No key
@@ -66,7 +67,8 @@ import { NOTICE_KINDS } from "./rules";
  *   the photos of `item_photos_for_report`, and the rows of INBOX_HOURLY_ALLOWANCES. `can_contact` does not change. `can_see`
  *   says yes to each of the two people who has not left, while the message is not deleted or hidden, no block closes the chat,
  *   and its writer's consent is not withdrawn (this last one not for the writer). A photo's address goes by it. `could_open`,
- *   for a report, looks past leaving, blocks and consent. `item_facts`: the author is the writer, not shared; the words are the
+ *   for a report, looks past leaving, blocks and consent. It goes by person: whoever closed a profile and joined again may
+ *   still report what the earlier one was sent. `item_facts`: the author is the writer, not shared; the words are the
  *   text, then on its own line the wine as `name_wine` answers it, and an empty text, never null, when there is neither.
  * open_chat(p_from uuid, p_to uuid) returns uuid, internal, member ids. For a lane where BOTH have asked for contact: in Market
  *   when the seller answers an enquiry, never when it is sent. Both have said yes from then on, in the pair's newest chat,

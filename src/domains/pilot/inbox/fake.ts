@@ -126,6 +126,12 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
     });
   }
 
+  /** `assert_standing`: who the person is, and nothing about anybody else. */
+  function assertStanding(me: Profile): void {
+    const { ageConfirmed, consent, suspended } = accountOf(me);
+    const refusal = actRefusal({ signedIn: true, joined: true, ageConfirmed, consented: consent === "given", suspended, switchedOn: true, underAllowance: true });
+    if (refusal !== null) refuse(isInboxRefusal(refusal) ? refusal : "INBOX_REQUEST_INVALID");
+  }
   /** `assert_can_act`. The answer records the use, once nothing else can refuse. */
   function assertCanAct(me: Profile, action: keyof typeof INBOX_HOURLY_ALLOWANCES): () => void {
     const account = accountOf(me);
@@ -174,6 +180,7 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
 
   function send(me: Profile, { to, text, wine, photos: attached }: Command<"send">) {
     if (to.kind === "member" && to.from !== me.memberId) refuse("INBOX_PROFILE_CHANGED");
+    assertStanding(me);
     const reached = to.kind === "member" ? reach(me, to.memberId) : within(me, to.chatId);
     const { them, found, next } = reached;
     if (next === "wait") refuse("INBOX_REQUEST_WAITS");
@@ -213,6 +220,7 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
     return true;
   }
   function accept(me: Profile, { chatId }: Command<"accept">): boolean {
+    assertStanding(me);
     const { mine, state } = chatFor(me, chatId);
     if (state !== "request") return false;
     assertCanAct(me, "accept_chat")();

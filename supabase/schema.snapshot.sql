@@ -27793,7 +27793,6 @@ language sql stable security definer set search_path='' as $$
  from (select 1) x left join lateral (select c.* from (select m.chat_id from public.conversation_members m join public.conversations k on k.chat_id=m.chat_id
    where m.member_id=p_mine.member_id and m.other_id=p_other order by k.opened desc limit 1) l cross join lateral member_internal.chats_of(p_mine.member_id,l.chat_id) c) n on true $$;
 
--- The commands that name one id beside their kind.
 create function member_internal.inbox_command(p_key uuid,p_command jsonb,p_kind text,p_ids text[]) returns void
 language plpgsql immutable set search_path='' as $$
 begin
@@ -27821,10 +27820,11 @@ begin
  mine:=member_internal.writer_profile();
  prior:=member_internal.replay('INBOX',mine.actor_id,'send_message',p_operation_key,p_command);
  if prior is not null then return prior;end if;
- -- Whoever is not there for the writer is refused before anything is waited for, and all is asked again under the locks.
+ -- A closed profile took its keys with it, so what it may have sent already doesn't go out again under the next one.
+ if (goes->>'from')::uuid<>mine.member_id then raise exception using errcode='PT409',message='INBOX_PROFILE_CHANGED';end if;
+ -- The writer's own standing says nothing about anybody else. Then whoever is not there for them, before any wait. The locks ask all again.
+ perform member_internal.assert_standing(mine.actor_id);
  if goes->>'kind'='member' then
-  -- A closed profile took its keys with it, so what it may have sent already doesn't go out again under the next one.
-  if (goes->>'from')::uuid<>mine.member_id then raise exception using errcode='PT409',message='INBOX_PROFILE_CHANGED';end if;
   them:=(goes->>'memberId')::uuid;
   if exists(select 1 from public.member_profiles p where p.member_id=them and p.actor_id=mine.actor_id) then raise exception using errcode='22023',message='INBOX_SELF';end if;
   if not member_internal.can_reach(mine.actor_id,them) then raise exception using errcode='42501',message='INBOX_NOT_FOUND';end if;
@@ -27877,6 +27877,7 @@ begin
  prior:=member_internal.replay('INBOX',mine.actor_id,'accept_chat',p_operation_key,p_command);
  if prior is not null then return prior;end if;
  chat:=(p_command->>'chatId')::uuid;
+ perform member_internal.assert_standing(mine.actor_id);
  if not exists(select 1 from member_internal.chats_of(mine.member_id,chat) c where c.state is not null) then raise exception using errcode='42501',message='INBOX_NOT_FOUND';end if;
  perform member_internal.hold_chat(mine,chat);
  select c.state into stands from member_internal.chats_of(mine.member_id,chat) c;
@@ -28009,7 +28010,6 @@ end $$;
 create function public.read_my_chats(p_after text) returns jsonb language sql stable security definer set search_path='' as $$select member_internal.chat_list('chats',p_after)$$;
 create function public.read_my_requests(p_after text) returns jsonb language sql stable security definer set search_path='' as $$select member_internal.chat_list('requests',p_after)$$;
 
--- There are no notices yet, so there are none that are new.
 create function public.read_inbox_counts() returns jsonb language plpgsql stable security definer set search_path='' as $$
 declare mine public.member_profiles%rowtype:=member_internal.inbox_reader();
 begin

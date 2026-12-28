@@ -517,8 +517,10 @@ function chatRules(createWorld: () => InboxWorld | Promise<InboxWorld>) {
       await refused(bo.accept(first.chatId), code);
       expect((await bo.leave(second.chatId)).outcome).toBe("done");
       expect((await bo.drop(messageId)).outcome).toBe("done");
-      // Before anything is said about a person they have not written to.
+      // Before anything is said about anybody else: a private page, a person or a chat that isn't there.
       await refused(bo.write(await world.join({ audience: "only_me" }), "Hi"), code);
+      await refused(bo.write({ accountId: crypto.randomUUID(), memberId: crypto.randomUUID() }, "Hi"), code);
+      await refused(bo.accept(crypto.randomUUID()), code);
       const views = [{ view: "counts" }, { view: "chats" }, { view: "requests" }, { view: "received" }, { view: "notices" }, { view: "with", id: cy.memberId }, { view: "chat", id: chatId }] as const;
       for (const query of views) {
         if ("ageConfirmed" in standing) await refused(bo.read(query), "PEOPLE_AGE_NEEDED");
@@ -624,7 +626,7 @@ function chatRules(createWorld: () => InboxWorld | Promise<InboxWorld>) {
       await world.set(ana.accountId, { suspended: true, ageConfirmed: false });
       await world.switchOn(false);
       await again();
-      await refused(ana.reply(chatId, "Something else"), "INBOX_NOT_FOUND");
+      await refused(ana.reply(chatId, "Something else"), "PEOPLE_AGE_NEEDED");
     });
 
     it("loses its words, wine and photos for both when its writer deletes it, and keeps its place", async () => {
