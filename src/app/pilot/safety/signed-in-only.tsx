@@ -8,6 +8,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { heldAccount, useSignedInAccount } from "../account/use-signed-in-account";
 import { HeldScreen } from "../setup/held-screen";
 import { CARD, PRIMARY_LINK } from "../setup/setup-api";
+import { useSheetsAside } from "../setup/use-sheets-aside";
 import { mayPass, type Refused } from "./safety-api";
 import styles from "./safety.module.css";
 
@@ -26,6 +27,10 @@ export function SignedInOnly({ why, children }: { /** What signing in gives. */ 
     setLast(named === null ? null : { accountId: named, session });
   }
   const known = named ?? (last?.session === session ? last.accountId : null);
+  const words = state.kind === "unavailable" ? "We can’t show which account is signed in right now." : null;
+  const held = state.kind === "ready" ? null : { message: words };
+  // An open sheet would take the press on "Try again" below.
+  const content = useSheetsAside(held);
 
   if (state.kind === "signed-out") {
     return (
@@ -37,9 +42,12 @@ export function SignedInOnly({ why, children }: { /** What signing in gives. */ 
       </section>
     );
   }
-  const words = state.kind === "unavailable" ? "We can’t show which account is signed in right now." : null;
   if (known === null) return words ? <Failed words={words} onRetry={reload} /> : <p role="status" className="text-control text-ink-soft">Checking who is signed in…</p>;
-  return <HeldScreen held={state.kind === "ready" ? null : { message: words }} onRetry={reload}>{children(known, checked.count, state.kind !== "ready")}</HeldScreen>;
+  return (
+    <div ref={content} tabIndex={-1} className="outline-none">
+      <HeldScreen held={held} onRetry={reload}>{children(known, checked.count, held !== null)}</HeldScreen>
+    </div>
+  );
 }
 
 /** Stands in place of what could not be read, with the way on where there is one. */

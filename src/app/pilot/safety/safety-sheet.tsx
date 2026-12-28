@@ -1,18 +1,16 @@
 "use client";
 
-import { useContext, useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react";
 
-import { HeldForGood } from "../setup/held-screen";
 import { focusIsFree } from "./free-focus";
 import styles from "./safety.module.css";
 import { useSettledPress } from "./settled-press";
 
 /**
- * A native modal dialog, open for as long as it is mounted, but not while the page under it is held without an answer. Escape
- * and a press on the backdrop close it, but not while something is being sent: the answer has to be seen. Focus starts on the
- * title, so a held Enter confirms nothing, and moves there again when the title changes. The browser gives it back to the
- * opener at the end. `notice` is anything else that moves what is on the sheet, such as a problem: right after that, and after
- * it opens, a press does nothing.
+ * A native modal dialog, open for as long as it is mounted. Escape and a press on the backdrop close it, but not while
+ * something is being sent: the answer has to be seen. Focus starts on the title, so a held Enter confirms nothing, and moves
+ * there again when the title changes. The browser gives it back to the opener at the end. `notice` is anything else that
+ * moves what is on the sheet, such as a problem: right after that, and after it opens, a press does nothing.
  */
 export function SafetySheet({ title, notice = null, busy = false, onClose, children }: {
   title: string; notice?: string | null; busy?: boolean; onClose: () => void; children: ReactNode;
@@ -23,10 +21,8 @@ export function SafetySheet({ title, notice = null, busy = false, onClose, child
   const leaving = useRef(false);
   const settledPress = useSettledPress(`${title} ${notice}`);
   const titleId = useId();
-  const held = useContext(HeldForGood);
 
   useLayoutEffect(() => {
-    if (held) return;
     const dialog = ref.current;
     leaving.current = false;
     dialog?.showModal();
@@ -34,7 +30,7 @@ export function SafetySheet({ title, notice = null, busy = false, onClose, child
       leaving.current = true;
       dialog?.close();
     };
-  }, [held]);
+  }, []);
   useEffect(() => { heading.current?.focus(); }, [title]);
 
   const close = () => { if (!busy) onClose(); };

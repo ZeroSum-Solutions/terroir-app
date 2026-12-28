@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { Refused } from "./setup-api";
 
@@ -21,9 +21,6 @@ export function heldBy({ checked, failed }: Confirmed, check: number): Held | nu
 export function mayPass(sent: Refused): boolean {
   return sent.status === 0 || sent.status === 408 || sent.status === 429 || sent.status >= 500;
 }
-
-/** True below a held page that says why and offers another try. An open sheet there would block that button, hidden or not. */
-export const HeldForGood = createContext(false);
 
 /**
  * Hides a page while the server hasn't said whose it is, and keeps what was typed in it. Someone else may have signed
@@ -70,7 +67,7 @@ export function HeldScreen({ held, onRetry, onClear, children }: { held: Held | 
             ? <PressButton onClick={() => { onClear(); setCleared(true); reason.current?.focus(); }}>Clear what I typed</PressButton> : null}
         </div>
       ) : null}
-      <div ref={content} tabIndex={-1} hidden={hidden} inert={hidden} className="outline-none"><HeldForGood value={held !== null && held.message !== null}>{children}</HeldForGood></div>
+      <div ref={content} tabIndex={-1} hidden={hidden} inert={hidden} className="outline-none">{children}</div>
     </>
   );
 }
