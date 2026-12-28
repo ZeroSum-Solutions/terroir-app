@@ -99,13 +99,13 @@ export function finishCommands({ bottleId, state, gone }: Pick<OwnBottle, "bottl
 
 /**
  * The command that undoes this entry, or null when it can't be undone: a pour or waste of a bottle that is open and not gone, or the
- * taking out of one that is still gone. A screen looks at `canService` before it offers a command of the ledger, so this doesn't, and
+ * taking out of one that is still gone, when nothing came after it. A screen looks at `canService` before it offers a command of the ledger, so this doesn't, and
  * putting back doesn't need it. What wouldn't fit in the bottle can't be put back: somebody measured it since. A later `count`
  * forbids an undo that would fit too, but isn't seen here: the ledger then answers BOTTLES_UNDO_UNAVAILABLE. The command says that the same bottle is still here, so ask the person that first.
  */
 export function undoCommand({ bottleId, state, capacityMl, gone }: Pick<OwnBottle, "bottleId" | "state" | "capacityMl" | "gone">, entry: HistoryEntry): StockCommand | null {
   if (entry.kind === "take_out") {
-    return entry.undone || !gone ? null : { kind: "put_back", bottleId, expectedVersion: state.version, undoesKey: entry.operationKey, sameBottleHere: true };
+    return entry.undone || !gone || state.status !== "sealed" || entry.version !== state.version ? null : { kind: "put_back", bottleId, expectedVersion: state.version, undoesKey: entry.operationKey, sameBottleHere: true };
   }
   if ((entry.kind !== "pour" && entry.kind !== "waste") || entry.undone || gone || state.status !== "open") return null;
   const { amountMl, operationKey } = entry;
