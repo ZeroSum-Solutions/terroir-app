@@ -1,7 +1,7 @@
 -- Down 0220: the schema as it was before. It stops while anyone watches a wine: each person chose theirs, and nothing else holds them.
 -- Only the first lock waits. If another is busy, the file stops with 55P03 before it changes anything: run it again.
 lock table public.actors in access exclusive mode;
-lock table public.member_profiles,public.lesson_versions,public.wine_watches,member_internal.requests in access exclusive mode nowait;
+lock table public.member_profiles,public.wine_pages,public.lesson_versions,public.wine_watches,member_internal.requests in access exclusive mode nowait;
 do $$begin
  if exists(select 1 from public.wine_watches) then
   raise exception using errcode='55000',message='WINE_WATCHES_DOWN_REQUIRES_NO_ROWS';end if;

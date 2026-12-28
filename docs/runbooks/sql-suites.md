@@ -171,7 +171,7 @@ run fails with `ROUND_TRIP_LEFT_RUNNER_TRANSACTION`. Then the script prints
 lines never ran. Neither undoes a commit. What came after it is rolled back, because psql runs
 with `AUTOCOMMIT` off. After a commit, rebuild the stack ([local-stack.md](local-stack.md)).
 
-A pair may also say what its down file must refuse over (`REFUSALS`, so far 0217). For each such row the run
+A pair may also say what its down file must refuse over (`REFUSALS`, so far 0217 and 0220). For each such row the run
 empties the tables, writes the row, sends the real down file and wants its `*_DOWN_REQUIRES_*` error. Another
 error, or none, fails the run. Each try is a transaction of its own that never commits.
 

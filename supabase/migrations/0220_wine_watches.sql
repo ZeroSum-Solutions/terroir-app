@@ -137,7 +137,7 @@ language plpgsql volatile security definer set search_path='' as $$
 declare most constant integer:=200;answer text:='story_'||p_kind;req jsonb:=jsonb_build_object('kind',p_kind,'wineId',p_wine_id);
  mine public.member_profiles%rowtype;prior jsonb;page uuid;ids uuid[];started timestamptz;did boolean:=false;
 begin
- if p_operation_key is null or p_wine_id is null or not coalesce(p_kind in ('watch','unwatch'),false) then raise exception using errcode='22023',message='STORY_REQUEST_INVALID';end if;
+ if p_operation_key is null or p_wine_id is null or coalesce(answer not in ('story_watch','story_unwatch'),true) then raise exception using errcode='22023',message='STORY_REQUEST_INVALID';end if;
  mine:=member_internal.writer_profile();
  prior:=member_internal.replay('STORY',mine.actor_id,answer,p_operation_key,req);
  if prior is not null then return prior;end if;
