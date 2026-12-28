@@ -27,6 +27,8 @@ import { NOTICE_KINDS } from "./rules";
  *   second one only after they took back the first, by deleting it or by leaving. After a no it is stored and answered in the
  *   same way, and shown to nobody else. A no is to the person: given on an older request, it goes for the newest one as well,
  *   unless they had said yes to that one. Only who said no ends it, by writing to them or through `open_chat`.
+ *   A request whose message was deleted or is hidden is INBOX_NOT_FOUND to the one who was asked, also for `accept` and for a
+ *   message into it, until there is a message to see again. Writing to that person by member id still opens the chat.
  * One chat. The pair's newest chat is the one that counts (`nextMessage`). When somebody who had said yes leaves, by writing
  *   first too, that chat is over: nobody can write in it, and the next message starts a new one. If both had said yes, the
  *   other can still read it. After somebody left, a message to them is a request again, also when they follow the writer. So a
@@ -57,10 +59,12 @@ import { NOTICE_KINDS } from "./rules";
  *   hold the other's profile while its own is changed: it locks the rows of its chats in the order of their ids, and then
  *   changes either side. In one chat every message is later than the one before, by a microsecond if need be. So a page that
  *   has seen a message has been given every earlier one it may see.
- * Order of `send`. INBOX_PROFILE_CHANGED; the writer's own standing (`assert_standing`, first in `accept` as well), so that
- *   nobody who may not write learns who is there; INBOX_SELF; then INBOX_NOT_FOUND for a chat that isn't there or a member id that is unknown, blocked or
- *   unreachable (`./rules`); INBOX_CLOSED; INBOX_REQUEST_WAITS. Then `assert_can_act`, once, with the action that
- *   `nextMessage` gives, because it counts the use. Only then the page of a first message, the photos and the wine.
+ * Order of `send`. INBOX_PROFILE_CHANGED; the writer's own standing (`assert_standing`, first in `accept` as well) and
+ *   SAFETY_NOT_OPEN while messages are off, so that nobody who may not write learns who is there; INBOX_SELF; then
+ *   INBOX_NOT_FOUND for a chat that isn't there or a member id that is unknown, blocked or unreachable (`./rules`);
+ *   INBOX_CLOSED; INBOX_REQUEST_WAITS; the page of a first message, INBOX_NOT_FOUND too, so that a spent allowance doesn't tell a
+ *   private page from a block. Then `assert_can_act`, once, with the action that `nextMessage` gives, because it counts the use.
+ *   Only then the photos and the wine.
  * Deleting removes the words, the wine and the photos (`detach_media`) for both, and leaves the row with its time. No key
  *   and no stored answer holds what a message said: S's `request_digest` is enough. A deleted message can't be reported.
  * Safety. This migration adds the kind `message` to the switches (off), `can_see`, `could_open`, `item_facts`, `is_party` and
@@ -281,8 +285,8 @@ export type Notice = z.infer<typeof noticeSchema>;
  * time while somebody pages goes to the top, so it can be missing from a later page, and is on the first one when asked again.
  */
 export const INBOX_VIEWS = {
-  /** Chats with something unread, requests that wait, and new notices. Cheap enough to ask often. */
-  counts: read("counts", { chats: count, requests: count, notices: count }),
+  /** Chats with something unread, requests that wait, and new notices. Cheap enough to ask often. `me`: the reader's own member id. */
+  counts: read("counts", { me: memberIdSchema, chats: count, requests: count, notices: count }),
   /** The reader's `open`, `waiting` and `closed` chats, newest first. */
   chats: read("chats", { rows: chatRows, next }),
   /** The reader's `request` chats, newest first, while the first message can be seen. */
@@ -295,10 +299,12 @@ export const INBOX_VIEWS = {
    * what was deleted leaves those too, and so do the messages of somebody who withdrew consent after the chat had closed and
    * their name was hidden.
    * When an open page gets INBOX_NOT_FOUND, nobody can write there any more, but it keeps what it shows until it is closed, each
-   * message with its report button: whoever sends abuse must not stop the report with a block.
+   * message with its report button: whoever sends abuse must not stop the report with a block. It does so only while `counts`
+   * names the same `me`, because a new profile on the account may not read what an earlier one did, and a request only while
+   * `received` lists its message, because one that was deleted leaves the page.
    */
   chat: read("chat", {
-    chat: chatSchema, messages: z.array(messageSchema).max(INBOX_PAGE), next,
+    me: memberIdSchema, chat: chatSchema, messages: z.array(messageSchema).max(INBOX_PAGE), next,
     /** The newest of the reader's own messages that the other person has seen. Null until both have said yes, and without a name. */
     seenByOther: uuid.nullable(),
   }),

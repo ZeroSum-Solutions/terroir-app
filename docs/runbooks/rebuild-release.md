@@ -591,6 +591,13 @@ The Inbox and its place in the menu come with the code. Until the switch is on, 
 To stop new messages at once: `update public.surface_switches set is_on = false, changed_at = clock_timestamp() where kind = 'message';`
 Chats stay readable, and deleting, leaving, reporting and blocking go on.
 
+Two things are not there yet, so promise neither:
+
+- **Sharing a wine in a message.** `send_message` takes a wine, and the form sends none.
+- **Reporting from the inbox after a block.** Somebody can write, and block the other before that person opens the chat. The chat is
+  gone then. `read_received_messages` still lists the message for 30 days, but no screen shows that list. A chat that was open on
+  the page stays there to be reported.
+
 ### Opening the Feed: posts and comments
 
 The Feed's pages and its place in the menu (Home) come with the code. Writing stays off until the owner of the database switches it
