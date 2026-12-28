@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import type { Post } from "@/domains/pilot/feed/port";
@@ -53,6 +53,9 @@ function OnePost({ id, kit }: { id: string; kit: Kit }) {
   const [text, setText] = useState(""), [replyTo, setReplyTo] = useState<ReplyTo | null>(null);
   const draft = { text, setText, replyTo, setReplyTo, writing: useWriting(sender, `comment:${id}`) };
   const { readAgain: readListAgain } = list;
+  const { settle } = sender, isDeleted = shown?.state === "deleted";
+  // The page says what became of a delete without an answer.
+  useEffect(() => { if (isDeleted) settle(`delete:${id}`); }, [isDeleted, settle, id]);
   const allAgain = () => { readAgain(); readListAgain(); };
   // Either answer is enough. The other one may be older, or may not have come.
   const isMissing = refused?.code === "FEED_NOT_FOUND" || list.refused?.code === "FEED_NOT_FOUND";

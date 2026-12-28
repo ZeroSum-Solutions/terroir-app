@@ -26,7 +26,7 @@ export function OwnPost({ post, sender, onChanged, onDeleted }: { post: Post; se
           onYes={async () => {
             const outcome = await sender.send(slot, { kind: "delete_post", postId: post.postId });
             // Without a clear answer it may be gone: the page is read again.
-          if (outcome?.ok) onDeleted(); else if (outcome) onChanged();
+            if (outcome?.ok) onDeleted(); else if (outcome) onChanged();
             return outcome;
           }} />
       </div>

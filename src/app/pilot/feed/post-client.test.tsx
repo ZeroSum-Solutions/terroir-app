@@ -258,6 +258,16 @@ describe("what a writer takes back", () => {
     expect(visible(page)).toContain("This post was deleted.");
     expect(visible(page)).not.toContain("A cold morning");
   });
+  it("leaves nothing unknown once the page says that the post is deleted", async () => {
+    const { page } = await open({ mine: true });
+    feed.next = ["lost"];
+    await click(labelled(page, "Delete this post")); await click(button(page, "Delete it"));
+    expect(visible(page)).toContain("This post was deleted.");
+    server.account = null;
+    await sessionChanged();
+    expect(visible(page)).toContain("Sign in to read what people share");
+    expect(visible(page)).not.toContain("before we knew");
+  });
   it("takes what was deleted off the screen when nothing can be read then", async () => {
     const { page } = await open({ mine: true });
     feed.nextRead = ["offline", "offline"];

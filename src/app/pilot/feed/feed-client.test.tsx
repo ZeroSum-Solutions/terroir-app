@@ -119,6 +119,16 @@ describe("a further page", () => {
     expect(feed.reads).toHaveLength(before + 1);
     expect(cards(page)).toHaveLength(3);
   });
+  it("asks once for two presses while the list is read again", async () => {
+    const { page } = await open(three), wait = later(), more = button(page, "Show earlier posts")!;
+    feed.nextRead = [wait.wait];
+    await backToTab();
+    const before = feed.reads.length;
+    await act(async () => { more.click(); more.click(); });
+    await wait.release();
+    expect(feed.reads).toHaveLength(before + 2);
+    expect(cards(page)).toHaveLength(3);
+  });
   it("gives the focus to the list when there is no further row", async () => {
     const { page } = await open(three);
     feed.posts[2].deleted = true;

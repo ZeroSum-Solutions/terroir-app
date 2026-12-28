@@ -115,7 +115,7 @@ test("a post with a photo is read and answered, and a moderator, a block and its
   await visitor.waitForURL(({ pathname }) => pathname !== "/pilot/age");
   const older = await readsFor(visitor, postId);
   expect(older.status).toEqual([403, 403, 403]);
-  expect(older.text).toContain("SAFETY_NOT_OPEN");
+  expect(older.text.match(/SAFETY_NOT_OPEN/gu)).toHaveLength(3);
   expect(older.text).not.toContain(tag);
   expect(await photoFor(visitor, mediaId)).toBe(404);
   expect([await photoFor(beaPage, mediaId), await photoFor(moPage, mediaId)]).toEqual([200, 200]);
@@ -165,6 +165,7 @@ test("a post with a photo is read and answered, and a moderator, a block and its
   await beaPage.goto(`/pilot/feed/post?id=${postId}`);
   await expect(beaPage.getByText(words)).toBeVisible();
   for (const each of [said, answer]) await expect(comments(beaPage).filter({ hasText: each })).toHaveCount(1);
+  await expect(comments(beaPage)).toHaveCount(2);
   moderators.dismiss(mo.handle);
 
   // Ada blocks Bea from her comment: neither has the other's words, and the photo that Bea saw is closed to her.

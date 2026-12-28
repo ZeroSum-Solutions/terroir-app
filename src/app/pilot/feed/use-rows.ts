@@ -87,7 +87,8 @@ export function useRows<R>(read: (after: string | null, signal: AbortSignal) => 
     setGrowing(true);
     setRefused(null);
     // What is on screen is being replaced, so nothing goes behind it now: the new read brings the further page too.
-    if (reading.current) { readAgain(); return; }
+    // The placeholder turns a second press in this moment away; the new read clears it.
+    if (reading.current) { readAgain(); reading.current = { controller: new AbortController(), isWhole: false }; return; }
     const controller = new AbortController(), { signal } = controller;
     reading.current = { controller, isWhole: false };
     const answer = await readOne(shown.next, signal);
