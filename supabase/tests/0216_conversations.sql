@@ -171,6 +171,7 @@ select is(pg_temp.after($$select pg_temp.act(2,50,'leave',pg_temp.id('chat'));se
  'max waiting 0 >Please | none | 0 0 0 | 1 1 | 2','and in a new chat too');
 select is(pg_temp.after($$select pg_temp.act(2,50,'leave',pg_temp.id('chat'));select pg_temp.write(2,51,1,'Well then')$$,$$select concat_ws(' | ',pg_temp.chat(1,pg_temp.id('chat')),pg_temp.chat(2,pg_temp.id('chat')))$$),'open 1 / >Hello max Well then | open 1 / Hello max >Well then','who said no may still write, and that is a yes');
 select is(pg_temp.after($$select pg_temp.act(1,51,'delete',pg_temp.id('first'))$$,$$select concat_ws(' | ',pg_temp.list(2,'requests'),pg_temp.counts(2),pg_temp.way(1,2))$$),'none | 0 0 0 | as_request chat member','a request that was taken back is not listed');
+select is(pg_temp.after($$select pg_temp.act(1,51,'delete',pg_temp.id('first'));select pg_temp.write(2,52,1,'Who are you?')$$,$$select concat_ws(' | ',pg_temp.chat(1,pg_temp.id('chat')),(select count(*) from public.conversations))$$),'open 1 / >- Who are you? | 1','who was asked can still write to that person, and that opens the chat');
 -- Nobody says yes to nothing: a request with no message to see isn't there for who was asked, and still is for its writer.
 create function pg_temp.hide(p_message uuid,p_author integer) returns void language sql as $$ insert into public.moderation_actions(kind,item_id,number,action,rule,note,reports_seen,moderator_actor_id,moderator_member_id,author_actor_id)
  values('message',p_message,1,'hide','spam','x',1,pg_temp.actor(7),pg_temp.member(7),pg_temp.actor(p_author)) $$;

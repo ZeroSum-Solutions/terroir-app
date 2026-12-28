@@ -545,6 +545,16 @@ describe("who may read a chat", () => {
     expect(page.textContent).toContain("We can’t find that chat");
   });
 
+  it("shows nothing of a request to an earlier profile", async () => {
+    const { chatId } = await write(server.world, server.ana, server.bo, "Only for the old profile");
+    await open(chatId);
+    expect(messages()).toEqual(["Ana: Only for the old profile"]);
+    await server.world.close(server.bo.accountId);
+    await server.world.join({ accountId: server.bo.accountId });
+    await again();
+    expect(messages()).toEqual([]);
+  });
+
   it("keeps the page of a request that is gone while its message can be reported, and no longer than that", async () => {
     const { chatId, messageId } = await write(server.world, server.ana, server.bo, "Rude");
     await open(chatId);

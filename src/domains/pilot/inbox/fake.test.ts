@@ -687,6 +687,8 @@ function chatRules(createWorld: () => InboxWorld | Promise<InboxWorld>) {
       for (const no of [cy.chat(request.chatId), cy.accept(request.chatId), cy.reply(request.chatId, "Yes?")]) await refused(no, "INBOX_NOT_FOUND");
       expect((await ana.chat(request.chatId)).chat.state).toBe("waiting");
       await refused(ana.write(cy, "Rude again"), "INBOX_REQUEST_WAITS");
+      expect(await cy.with(ana)).toMatchObject({ chatId: null, message: "at_once" });
+      expect(await cy.write(ana, "Who are you?")).toMatchObject({ chatId: request.chatId, state: "open" });
       expect((await ana.drop(request.messageId)).outcome).toBe("done");
     });
 
