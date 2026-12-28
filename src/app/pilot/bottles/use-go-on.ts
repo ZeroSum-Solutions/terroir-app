@@ -4,7 +4,7 @@ import { useEffect, useState, type RefObject } from "react";
  * Whether an answer may move the focus to `place`. It may while the focus is where it was at the press, or on something around
  * `place`: the page itself, because a pressed button loses it while it is busy, or what is around a pressed button, where Safari puts it.
  */
-function focusIsFree(place: Element | null, atPress: Element | null): boolean {
+export function focusIsFree(place: Element | null, atPress: Element | null): boolean {
   const active = document.activeElement ?? document.body;
   return place !== null && (active === atPress || active.contains(place));
 }
