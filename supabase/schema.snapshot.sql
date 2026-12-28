@@ -26798,7 +26798,7 @@ language sql stable security definer set search_path='' as $$
   from public.pilot_packages k join public.pilot_releases r on r.id=k.release_id join public.pilot_wines w on w.id=r.wine_id join public.pilot_producers m on m.id=w.producer_id
   where k.id in (select l.package_id from public.stock_lots l where l.owner_tenant_id=p_tenant_id))
  select b.id,b.custody_location_id,b.state_version,b.status='sealed' and not b.retired,x.words,x.bottle||jsonb_build_object('bottleId',b.id)
- from public.physical_bottles b join public.stock_lots l on l.id=b.lot_id join wines x on x.id=l.package_id where b.owner_tenant_id=p_tenant_id and b.venue_id is null $$;
+ from public.physical_bottles b join public.stock_lots l on l.id=b.lot_id and l.owner_tenant_id=p_tenant_id join wines x on x.id=l.package_id where b.owner_tenant_id=p_tenant_id and b.venue_id is null $$;
 
 create function member_internal.storage_unit(p_reader uuid,u public.storage_units) returns jsonb language sql stable security definer set search_path='' as $$
  select jsonb_build_object('unitId',u.unit_id,'unitVersion',u.version,'name',u.name,'look',u.look,'place',member_internal.storage_place(u.owner_tenant_id,u.place_id),'rows',u.rows,

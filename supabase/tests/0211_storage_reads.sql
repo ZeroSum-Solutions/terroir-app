@@ -63,7 +63,7 @@ create function pg_temp.read(who integer,q jsonb) returns jsonb language plpgsql
 create function pg_temp.look(who integer,q jsonb) returns text language sql as $$ select pg_temp.said(format('select pg_temp.read(%s,%L)',who,q)) $$;
 create function pg_temp.keys(j jsonb) returns text language sql as $$ select string_agg(k,' ' order by k) from jsonb_object_keys(j) k $$;
 -- The rows of an answer by the names that s_id gives their bottles.
-create function pg_temp.rows(j jsonb) returns text language sql as $$ select string_agg((select s.what from s_id s where s.id=(x#>>'{bottle,bottleId}')::uuid),' ' order by n) from jsonb_array_elements(j->'rows') with ordinality l(x,n) $$;
+create function pg_temp.rows(j jsonb) returns text language sql as $$ select string_agg(coalesce((select s.what from s_id s where s.id=(x#>>'{bottle,bottleId}')::uuid),x#>>'{bottle,bottleId}','no bottle'),' ' order by n) from jsonb_array_elements(j->'rows') with ordinality l(x,n) $$;
 create function pg_temp.find(t text) returns text language sql as $$ select pg_temp.rows(pg_temp.read(1,jsonb_build_object('view','find','text',t))) $$;
 -- A wine with its own words, and one bottle of it.
 create function pg_temp.own(k integer,producer text,wine text,vintage text,year integer,place text default 'kitchen') returns uuid language sql as $$ select (pg_temp.add(1,k+500,(pg_temp.stock(1,k,jsonb_build_object('kind','identity',
@@ -104,7 +104,7 @@ insert into s_id values('chateau',pg_temp.own(100,'Château Exemple','Cuvée d�
 select is(pg_temp.find(t),want,'finds: '||translate(t,U&'\2028\3000','  ')) from (values('chateau','chateau'),('EXEMPLE d''ete','chateau'),('2019 cuvee','chateau'),('nv','nv'),('brut zebra','nv'),('100%','unknown'),('_','unknown'),('%','unknown'),(U&'\039D\0391\039F\03A5\03A3','greek'),
  (U&'zebra\3000brut','nv'),(U&'zebra\2028brut','nv'),('nothing like it',null),('zebra 2019',null),(U&'\0301 2019','chateau')) v(t,want);
 select is(jsonb_array_length(pg_temp.read(1,jsonb_build_object('view','find','text',U&'\0301'))->'rows'),16,'accents alone match every bottle');
-select is((select string_agg(distinct x#>>'{bottle,producerName}','|') from jsonb_array_elements(pg_temp.read(1,'{"view":"find","text":"a"}')->'rows') x),'alpha|Château Exemple|Made up|Zebra','every wine with an a in its words');
+select is((select string_agg(distinct x#>>'{bottle,producerName}' collate "C",'|') from jsonb_array_elements(pg_temp.read(1,'{"view":"find","text":"a"}')->'rows') x),'Château Exemple|Made up|Zebra|alpha','every wine with an a in its words');
 select is((select array_agg(x#>>'{bottle,producerName}' order by n) from jsonb_array_elements(pg_temp.read(1,jsonb_build_object('view','find','text',U&'\0301'))->'rows') with ordinality l(x,n) where n in (1,2,3,4,16)),array['alpha','Château Exemple','Demo','Made up','Zebra'],'by the folded words, not by capitals');
 select is((select x-'bottle' from jsonb_array_elements(pg_temp.read(1,'{"view":"find","text":"hill"}')->'rows') x where x#>>'{bottle,bottleId}'=pg_temp.id('b1')::text),jsonb_build_object('bottleVersion',0,'place',jsonb_build_object('placeId',pg_temp.id('cellar'),'path',array['Cellar']),
  'spot',jsonb_build_object('unitId',pg_temp.id('rack'),'unitName','Rack','slotName','Row 2, column 1, back','row',2,'column',1,'place',2)),'where it is');
@@ -115,7 +115,7 @@ select is(pg_temp.read(2,'{"view":"find","text":"chateau"}'),'{"rows":[],"next":
 select is(pg_temp.rows(pg_temp.read(1,jsonb_build_object('view','loose','id',pg_temp.id('fridge')))),'unknown chateau greek nv','those in the kitchen');
 select is(pg_temp.rows(pg_temp.read(1,jsonb_build_object('view','loose','id',pg_temp.id('fridge'),'text','zebra'))),'nv','and one of them');
 select is(jsonb_array_length(pg_temp.read(1,jsonb_build_object('view','loose','id',pg_temp.id('rack')))->'rows'),7,'without those that have a slot');
-select is((select count(*)::integer from jsonb_array_elements(pg_temp.read(1,jsonb_build_object('view','loose','id',pg_temp.id('rack')))->'rows') x where x->'spot'<>'null'),0,'so none has one');
+select is((select count(*)::integer from jsonb_array_elements(pg_temp.read(1,jsonb_build_object('view','loose','id',pg_temp.id('rack')))->'rows') x where x->'spot' is distinct from 'null'),0,'so none has one');
 
 -- Only sealed bottles that are still here.
 set local session_replication_role=replica;
@@ -155,7 +155,8 @@ select is((select jsonb_array_length(j->'path')||' '||(j#>>'{path,0}')||' '||(j#
 create temporary table s_places(n integer,id text) on commit drop;
 do $$declare j jsonb;last text;turn integer:=0;begin
  loop turn:=turn+1;j:=pg_temp.read(1,jsonb_build_object('view','places')||case when last is null then '{}' else jsonb_build_object('after',last) end);
-  insert into s_places select turn,x->>'placeId' from jsonb_array_elements(j->'rows') x;last:=j->>'next';exit when last is null or turn>9;end loop;end $$;
+  insert into s_places select turn,x->>'placeId' from jsonb_array_elements(j->'rows') x;last:=j->>'next';exit when last is null or turn>9;end loop;
+ if last is not null or jsonb_array_length(j->'rows')=0 then raise exception 'a page with rows said that more follow, and none did';end if;end $$;
 select is((select count(*)||' '||count(distinct id)||' '||max(n) from s_places),'109 109 3','three pages have every place once');
 set local session_replication_role=replica;
 delete from public.custody_locations where id in(select pg_temp.uid('f2116000',n) from generate_series(1,105) n);
@@ -166,7 +167,8 @@ select is(jsonb_array_length(pg_temp.add(1,130,pg_temp.id('wine'),pg_temp.id('ki
 create temporary table s_found(n integer generated always as identity,turn integer,id uuid,words text);
 do $$declare j jsonb;last text;turn integer:=0;begin
  loop turn:=turn+1;j:=pg_temp.read(1,'{"view":"find","text":"e"}'::jsonb||case when last is null then '{}' else jsonb_build_object('after',last) end);
-  insert into s_found(turn,id,words) select turn,(x#>>'{bottle,bottleId}')::uuid,member_internal.folded(x#>>'{bottle,producerName}') from jsonb_array_elements(j->'rows') with ordinality l(x,i) order by i;last:=j->>'next';exit when last is null or turn>9;end loop;end $$;
+  insert into s_found(turn,id,words) select turn,(x#>>'{bottle,bottleId}')::uuid,member_internal.folded(x#>>'{bottle,producerName}') from jsonb_array_elements(j->'rows') with ordinality l(x,i) order by i;last:=j->>'next';exit when last is null or turn>9;end loop;
+ if last is not null or jsonb_array_length(j->'rows')=0 then raise exception 'a page with rows said that more follow, and none did';end if;end $$;
 select is((select string_agg(c::text,' ' order by turn) from (select turn,count(*) c from s_found group by turn) x),'50 50 6','a hundred and six bottles on three pages');
 select is((select count(distinct id)::integer from s_found),106,'each once');
 select is((select bool_and(n=want) from (select n,row_number() over(order by words collate "C",id) want from s_found) x),true,'in one order');
@@ -176,7 +178,7 @@ select is(pg_temp.look(who,q),want,format('%s %s',who,q)) from (values(1,jsonb_b
  (2,jsonb_build_object('view','loose','id',pg_temp.id('rack')),'42501 STORAGE_NOT_FOUND'),(3,'{"view":"units"}','42501 STORAGE_CELLAR_CLOSED'),(2,jsonb_build_object('view','find','text','a','after',pg_temp.id('b1')),'22023 STORAGE_REQUEST_INVALID'),
  (2,jsonb_build_object('view','places','after',pg_temp.id('cellar')),'22023 STORAGE_REQUEST_INVALID'),(1,jsonb_build_object('view','loose','id',pg_temp.id('rack'),'after',pg_temp.key(999)),'22023 STORAGE_REQUEST_INVALID'),(2,'{"view":"units"}','ok')) v(who,q,want);
 select pg_temp.as_actor(2);
-select is(pg_temp.said(format('select public.read_storage(%L,%L)',t,'{"view":"units"}')),'42501 STORAGE_CELLAR_CLOSED','not somebody else''s cellar, a restaurant or none') from unnest(array[pg_temp.cellar(1),pg_temp.key(999),'f1533000-0000-4000-8000-000000000001']) t;
+select is(pg_temp.said(format('select public.read_storage(%L,%L)',t,'{"view":"units"}')),'42501 STORAGE_CELLAR_CLOSED','not somebody else''s cellar, a restaurant or none') from unnest(array[pg_temp.cellar(1),pg_temp.key(999),'f1534000-0000-4000-8000-000000000001']) t;
 select is(pg_temp.said(q||';select pg_temp.read(1,''{"view":"units"}'')'),'42501 '||want,want||' after '||left(q,30)) from (values(format('update public.scope_grants set revoked_at=now(),revoked_by_actor_id=actor_id where tenant_id=%L',pg_temp.cellar(1)),'STORAGE_CELLAR_CLOSED'),
  (format('update public.scope_grants set can_manage_collection=false where tenant_id=%L',pg_temp.cellar(1)),'STORAGE_CELLAR_CLOSED'),(format('update public.tenants set archived_at=now() where id=%L',pg_temp.cellar(1)),'STORAGE_CELLAR_CLOSED'),
  (format('update public.actors set disabled_at=now() where id=%L',pg_temp.actor(1)),'SETUP_ACTOR_DISABLED')) v(q,want);
