@@ -26,12 +26,12 @@ export function useDoubt(): (sent: Sent<unknown>) => void {
 /**
  * One read, asked again when `check` changes and with `reload`. After no answer the old one stays, beside words that say so. After
  * a refusal it goes. `stale` is true from a `reload` until a read that began after it is answered: what is saved can be something
- * else than the page shows.
+ * else than the page shows. `old` is true from a return to the tab until the read that it starts is answered.
  */
 export function useStorageRead<Q extends StorageQuery>(query: Q, { accountId, check }: Cellar) {
-  type Held = { asked: string; value: StorageRead<Q["view"]> | null; refused: Refused | null; /** The `again` that the value is from. */ at: number };
+  type Held = { asked: string; value: StorageRead<Q["view"]> | null; refused: Refused | null; /** The `again` and the `check` that the value is from. */ at: number; from: number };
   const asked = JSON.stringify(query);
-  const [held, setHeld] = useState<Held>({ asked, value: null, refused: null, at: 0 });
+  const [held, setHeld] = useState<Held>({ asked, value: null, refused: null, at: 0, from: check });
   const [again, setAgain] = useState(0);
   const doubt = useDoubt();
 
@@ -39,8 +39,8 @@ export function useStorageRead<Q extends StorageQuery>(query: Q, { accountId, ch
     const stop = new AbortController();
     void readStorage(JSON.parse(asked) as Q, accountId, stop.signal).then((sent) => {
       if (stop.signal.aborted) return;
-      setHeld((last) => sent.ok ? { asked, value: sent.value, refused: null, at: again }
-        : { asked, value: sent.code === "unknown" && last.asked === asked ? last.value : null, refused: sent, at: last.at });
+      setHeld((last) => sent.ok ? { asked, value: sent.value, refused: null, at: again, from: check }
+        : { asked, value: sent.code === "unknown" && last.asked === asked ? last.value : null, refused: sent, at: last.at, from: last.from });
       doubt(sent);
     }, () => undefined);
     return () => stop.abort();
@@ -48,7 +48,7 @@ export function useStorageRead<Q extends StorageQuery>(query: Q, { accountId, ch
 
   const reload = useCallback(() => { setHeld((last) => ({ ...last, refused: null })); setAgain((value) => value + 1); }, []);
   const { value, refused } = held.asked === asked ? held : { value: null, refused: null };
-  return { value, refused, stale: value !== null && held.at < again, reload };
+  return { value, refused, stale: value !== null && held.at < again, old: value !== null && held.from !== check, reload };
 }
 
 /** These are said before the server looks whether it has done the command already, so they say nothing about the time before. */

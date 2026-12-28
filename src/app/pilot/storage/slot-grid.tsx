@@ -36,12 +36,12 @@ const NUMBERS_EVERY = 10;
 /**
  * The openings of a unit, as many in a row as it has. It is one stop for the Tab key: the arrows go to the next opening, Home and End to
  * the ends of the row. A wide unit scrolls sideways, and the row numbers stay in view. `rowPress` makes the numbers buttons too, and
- * `gaps` shows the places without an opening, both for the page that changes the rows. While it is `waiting`, a press does nothing and
- * the focus stays. What sticks to the top of the screen gives its height as `--under`, and the opening with the focus stays clear of it.
+ * `gaps` shows the places without an opening, both for the page that changes the rows. While it is `waiting`, a press only tells
+ * `onWaiting`, and the focus stays. What sticks to the top of the screen gives its height as `--under`, and the opening with the focus stays clear of it.
  */
-export function SlotGrid({ label, rows, show, onPress, rowPress, gaps = false, focus = null, disabled = false, waiting = false }: {
+export function SlotGrid({ label, rows, show, onPress, rowPress, gaps = false, focus = null, disabled = false, waiting = false, onWaiting }: {
   label: string; rows: readonly Row[]; show: (at: Opening) => OpeningLook; onPress: (at: Opening) => void;
-  rowPress?: { selected: number; onSelect: (row: number) => void }; gaps?: boolean; focus?: GridFocus | null; disabled?: boolean; waiting?: boolean;
+  rowPress?: { selected: number; onSelect: (row: number) => void }; gaps?: boolean; focus?: GridFocus | null; disabled?: boolean; waiting?: boolean; onWaiting?: () => void;
 }) {
   const grid = useRef<HTMLDivElement>(null);
   const [stop, setStop] = useState<Opening>(focus?.at ?? { row: 1, column: rowPress ? 0 : 1 });
@@ -83,7 +83,7 @@ export function SlotGrid({ label, rows, show, onPress, rowPress, gaps = false, f
   }
   const button = (at: Opening, press: () => void) => ({
     type: "button" as const, disabled, tabIndex: at.row === tab.row && at.column === tab.column ? 0 : -1, "data-opening": `${at.row}/${at.column}`, onFocus: () => setStop(at),
-    "aria-disabled": waiting || undefined, onClick: () => { if (!waiting) press(); },
+    "aria-disabled": waiting || undefined, onClick: () => { if (waiting) onWaiting?.(); else press(); },
   });
 
   return (
