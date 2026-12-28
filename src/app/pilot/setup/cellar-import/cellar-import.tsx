@@ -43,13 +43,21 @@ function useFileDrop(take: ((file: File) => void) | null): boolean {
   return over && take !== null;
 }
 
-export function CellarImport({ account, businessId, venueId, venueName, listedWines, cleared, onSaved }: {
+export function CellarImport({ account, businessId, venueId, venueName, listedWines, cleared, onSaved, onUnfinished }: {
   account: string; businessId: string; venueId: string; venueName: string; listedWines: number; cleared: number; onSaved: () => void;
+  /** True while a save is on its way or stopped halfway: another venue must not take the place of this one. */
+  onUnfinished?: (unfinished: boolean) => void;
 }) {
   const { step, take, rename, chooseCurrency, save, reopen, clear } = useCellarImport({ account, businessId, venueId, onSaved });
   const input = useRef<HTMLInputElement>(null);
+  const section = useRef<HTMLElement>(null);
   const saving = step.kind === "saving";
   const open = step.kind === "idle" || step.kind === "done";
+  const unfinished = saving || step.kind === "stopped";
+  useEffect(() => { onUnfinished?.(unfinished); return () => onUnfinished?.(false); }, [unfinished, onUnfinished]);
+  // The long list gives way to a few lines, so the page would jump away from them. Keep them in sight.
+  const kind = step.kind;
+  useEffect(() => { if (kind === "saving" || kind === "stopped" || kind === "done") section.current?.scrollIntoView?.({ block: "center" }); }, [kind]);
   const over = useFileDrop(open || step.kind === "review" ? (file) => void take(file) : null);
   const held = useLeaveGuardWithWords(!open, saving
     ? "Your cellar is still being saved. Wait for the result."
@@ -60,7 +68,7 @@ export function CellarImport({ account, businessId, venueId, venueName, listedWi
 
   const choose = () => input.current?.click();
   return (
-    <section aria-labelledby="cellar-import" className="grid gap-md">
+    <section ref={section} aria-labelledby="cellar-import" className="grid gap-md">
       <input ref={input} type="file" className="sr-only" tabIndex={-1} aria-label="Spreadsheet of your cellar" accept=".xlsx,.csv,.tsv,.txt"
         onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void take(file); }} />
       {open || step.kind === "reading" ? (

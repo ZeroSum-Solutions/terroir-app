@@ -36,6 +36,7 @@ export function SetupClient() {
 function SetupAt({ link }: { link: ReturnType<typeof useLinkedPlace> }) {
   const session = useSessionRevision();
   const [reload, setReload] = useState(0);
+  const [importing, setImporting] = useState(false);
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [businessId, setBusinessId] = useState<string | null>(link.businessId);
   const [venueId, setVenueId] = useState<string | null>(link.venueId);
@@ -143,14 +144,14 @@ function SetupAt({ link }: { link: ReturnType<typeof useLinkedPlace> }) {
         <h2 id="setup-restaurant" className="mt-xs font-serif text-subheading break-words">{business.businessName}</h2>
         {status.owned.length > 1 ? (
           <label className="mt-md block text-control">Restaurant
-            <SelectField className={INPUT} value={business.businessId} onChange={(event) => { setBusinessId(event.target.value); setVenueId(null); }}>
+            <SelectField className={INPUT} value={business.businessId} disabled={importing} onChange={(event) => { setBusinessId(event.target.value); setVenueId(null); }}>
               {status.owned.map((item) => <option key={item.businessId} value={item.businessId}>{item.businessName}</option>)}
             </SelectField>
           </label>
         ) : null}
         {business.venues.length > 1 ? (
           <label className="mt-md block text-control">Venue
-            <SelectField className={INPUT} value={venue.venueId} onChange={(event) => setVenueId(event.target.value)}>
+            <SelectField className={INPUT} value={venue.venueId} disabled={importing} onChange={(event) => setVenueId(event.target.value)}>
               {business.venues.map((item) => <option key={item.venueId} value={item.venueId}>{item.venueName}</option>)}
             </SelectField>
           </label>
@@ -170,7 +171,7 @@ function SetupAt({ link }: { link: ReturnType<typeof useLinkedPlace> }) {
             ? `${venue.listedWines} ${venue.listedWines === 1 ? "wine is" : "wines are"} on the list for ${venue.venueName}. Add more any time.`
             : `Add the wines you buy for ${venue.venueName}. Deliveries can only bring in wines that are on this list.`}
         </p>
-        <div className="mt-md"><CellarImport key={venue.venueId} account={account} businessId={business.businessId} venueId={venue.venueId} venueName={venue.venueName} listedWines={venue.listedWines} cleared={cleared} onSaved={refresh} /></div>
+        <div className="mt-md"><CellarImport onUnfinished={setImporting} key={venue.venueId} account={account} businessId={business.businessId} venueId={venue.venueId} venueName={venue.venueName} listedWines={venue.listedWines} cleared={cleared} onSaved={refresh} /></div>
         <div className="mt-md"><WineEntry key={venue.venueId} account={account} businessId={business.businessId} venueId={venue.venueId} venueName={venue.venueName} cleared={cleared} onSaved={refresh} /></div>
       </section>
 

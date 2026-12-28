@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { CELLAR_HEADINGS, workbook, zip } from "@/test/fixtures/workbook";
 import { cellarBatches, cellarLineSchema, importCellarRequestSchema, type CellarLine } from "./contract";
-import { minorUnits, planCellar, readCellarFile, renameProducer, type PlanLine } from "./plan";
+import { amountText, minorUnits, otherCurrency } from "./amounts";
+import { planCellar, readCellarFile, renameProducer, type PlanLine } from "./plan";
 import { numberText } from "./xlsx";
 
 const file = (content: BlobPart, name = "cellar.xlsx") => new File([content], name);
@@ -70,6 +71,41 @@ describe("a cellar sheet", () => {
     await expect(plan(content as BlobPart, name)).rejects.toThrow(words);
   });
 
+  it("doesn't take a total under the list for a wine", async () => {
+    const result = await plan("Wine,Quantity\nRouge,6\nBlanc,4\nTotal,10\nGrand total:,10\nTotal Eclipse,3\n", "a.csv");
+    expect(result.lines.map((item) => [item.row, item.bottles])).toEqual([[2, 6], [3, 4], [6, 3]]);
+    expect(result.leftOut.map((item) => item.row)).toEqual([4, 5]);
+  });
+
+  it("leaves out a row whose numbers may have moved, and saves no cost in another currency", async () => {
+    const result = await plan("Wine,Quantity,Cost\nRouge,1,200,15\nBlanc,6,€12.50\nBrut,6,$12.50,\n", "a.csv");
+    expect(result.leftOut).toMatchObject([{ row: 2, reason: expect.stringContaining("more columns than the headings") }]);
+    expect(result.lines.map((item) => [item.row, item.costMinor, item.notes.map((note) => note.kind)])).toEqual([[3, null, ["cost_unread"]], [4, "1250", []]]);
+  });
+
+  it("reads a number that could mean two things as neither", async () => {
+    const result = await plan("Wine;Quantity;Cost\nRouge;0,750;1,234\nBlanc;12;1.234,50\n", "a.csv");
+    expect(result.lines.map((item) => [item.bottles, item.costMinor, item.notes.map((note) => note.kind)])).toEqual([[0, null, ["part_bottle", "cost_unread"]], [12, "123450", []]]);
+  });
+
+  it("tells a date and a currency from a plain number by the cell's format, and names the sheets it didn't read", async () => {
+    const cells = (row: number, ...values: string[]) => `<row r="${row}">${values.join("")}</row>`;
+    const words = (at: string, text: string) => `<c r="${at}" t="inlineStr"><is><t>${text}</t></is></c>`;
+    const result = await plan(zip({
+      "xl/workbook.xml": '<workbook><sheets><sheet name="Red" r:id="a"/><sheet name="White" r:id="b"/><sheet name="Empty" r:id="c"/></sheets></workbook>',
+      "xl/_rels/workbook.xml.rels": '<Relationships><Relationship Id="a" Target="worksheets/1.xml"/><Relationship Id="b" Target="worksheets/2.xml"/><Relationship Id="c" Target="worksheets/3.xml"/></Relationships>',
+      "xl/styles.xml": '<styleSheet><numFmts><numFmt numFmtId="164" formatCode="[$€-407]#,##0.00"/><numFmt numFmtId="165" formatCode="[Red]&quot;USD&quot; #,##0.00"/></numFmts><cellStyleXfs><xf numFmtId="14"/></cellStyleXfs><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="164"/><xf numFmtId="165"/></cellXfs></styleSheet>',
+      "xl/worksheets/1.xml": `<worksheet><sheetData>${cells(1, words("A1", "Wine"), words("B1", "Quantity"), words("C1", "Cost"))}${cells(2, words("A2", "Rouge"), '<c r="B2" s="1"><v>45292</v></c><c r="C2" s="3"><v>12.5</v></c>')}${cells(3, words("A3", "Brut"), '<c r="B3" s="0"><v>6</v></c><c r="C3" s="2"><v>12.5</v></c>')}</sheetData></worksheet>`,
+      "xl/worksheets/2.xml": `<worksheet><sheetData>${cells(1, words("A1", "Wine"), words("B1", "Quantity"))}</sheetData></worksheet>`,
+      "xl/worksheets/3.xml": "<worksheet><sheetData/></worksheet>",
+    }));
+    expect(result.otherSheets).toEqual(["White"]);
+    expect(result.lines.map((item) => [item.bottles, item.costMinor, item.notes.map((note) => note.text)])).toEqual([
+      [0, "1250", ['"2024-01-01" is not a number of bottles, so none are added.']],
+      [6, null, ["The cost is €12.5, but costs are saved in USD. None is saved."]],
+    ]);
+  });
+
   it("reads 1,300 rows in well under a second", async () => {
     const places = ["Chablis", "Pommard", "Volnay", "Meursault"];
     const rows = Array.from({ length: 1_300 }, (_, index) => [2000 + index % 20, null, `Domaine Exemple${String.fromCharCode(97 + index % 26)} ${places[index % 4]}`, 6, 10, 60]);
@@ -85,6 +121,14 @@ it("turns a cost into the currency's smallest unit by its digits", () => {
   expect(minorUnits("10.005", 2)).toEqual({ minor: BigInt(1_001), rounded: true });
   expect(minorUnits("1500", 0)).toEqual({ minor: BigInt(1_500), rounded: false });
   expect(numberText("33.340000000000003")).toBe("33.34");
+});
+
+it.each([["$1,234.50", false, "1234.50"], ["1 234,5 €", true, "1234.5"], ["USD 12", false, "12"], ["12,50", false, "12.50"], ["1,234", false, "1234"], ["1,234", true, null], ["1.234", true, null], ["12.50", true, "12.50"], ["12 each", false, null]] as const)(
+  "reads %s (semicolons: %s) as %s", (text, commas, amount) => { expect(amountText(text, commas)).toBe(amount); });
+
+it("knows a mark that can't be the currency of the costs", () => {
+  expect([["$5", "USD"], ["$5", "CAD"], ["US$5", "USD"], ["5 EUR", "EUR"], ["¥5", "JPY"], ["5", "USD"]].map(([text, currency]) => otherCurrency(text, currency))).toEqual(Array(6).fill(null));
+  expect([["€5", "USD"], ["$5", "EUR"], ["US$5", "CAD"], ["5 GBP", "USD"], ["¥5", "USD"]].map(([text, currency]) => otherCurrency(text, currency))).toEqual(["€", "$", "US$", "GBP", "¥"]);
 });
 
 describe("a producer put right by hand", () => {
@@ -110,10 +154,9 @@ describe("what is sent", () => {
     expect(long.length).toBeGreaterThan(1);
     expect(Math.max(...long.map((batch) => new TextEncoder().encode(JSON.stringify(batch)).length))).toBeLessThan(91_000);
   });
-  it("cleans the file name and refuses a row twice", () => {
-    const body = { businessId: "00000000-0000-4000-8000-000000000001", venueId: "00000000-0000-4000-8000-000000000002", fileSha256: "a".repeat(64), fileName: " a\u0007b.xlsx ", currency: "USD", lines: [sent(2)] };
-    expect(importCellarRequestSchema.parse(body).fileName).toBe("a b.xlsx");
-    expect(importCellarRequestSchema.parse({ ...body, fileName: "\u0000" }).fileName).toBe("Cellar list");
+  it("refuses a row twice, and a line that says two things", () => {
+    const body = { businessId: "00000000-0000-4000-8000-000000000001", venueId: "00000000-0000-4000-8000-000000000002", fileSha256: "a".repeat(64), currency: "USD", lines: [sent(2)] };
+    expect(importCellarRequestSchema.safeParse(body).success).toBe(true);
     expect(importCellarRequestSchema.safeParse({ ...body, lines: [sent(2), sent(2)] }).success).toBe(false);
     expect(cellarLineSchema.safeParse(sent(2, { vintageYear: 2015 })).success).toBe(false);
     expect(cellarLineSchema.safeParse(sent(2, { costMinor: "10000000001" })).success).toBe(false);

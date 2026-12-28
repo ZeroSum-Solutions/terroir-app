@@ -1,10 +1,12 @@
 /**
  * Reads the cell text of an .xlsx workbook in the browser, so a cellar sheet shows up at once and nothing is sent
  * before the person has checked it. Only what a wine list needs: shared and inline strings, numbers and the last
- * saved answer of a formula. Formats, dates, macros and links are ignored, and nothing in the file is run.
+ * saved answer of a formula. A format is read only to tell a date or a currency from a plain number. Macros and links are
+ * ignored, and nothing in the file is run.
  */
 export type SheetRow = { row: number; cells: string[] };
-export type Sheet = { name: string; rows: SheetRow[] };
+/** `text` says how a text file separates its columns; a workbook has none. */
+export type Sheet = { name: string; rows: SheetRow[]; text?: "plain" | "semicolons" };
 
 export class SheetError extends Error {
   constructor(message: string) { super(message); this.name = "SheetError"; }
@@ -111,7 +113,28 @@ export function numberText(stored: string): string {
   return text.includes("e") ? stored : text;
 }
 
-function sheetRows(xml: string, shared: string[]): SheetRow[] {
+/** What each cell style shows: "date", a currency's own mark such as "€", or nothing special. */
+function cellFormats(xml: string): string[] {
+  const codes = new Map([...xml.matchAll(/<(?:\w+:)?numFmt(\s[^>]*?)\/?>/g)].map(([, attributes]) => [attribute(attributes, "numFmtId"), plain(attribute(attributes, "formatCode") ?? "")]));
+  const styles = /<(?:\w+:)?cellXfs[\s>][\s\S]*?<\/(?:\w+:)?cellXfs>/.exec(xml)?.[0] ?? "";
+  return [...styles.matchAll(/<(?:\w+:)?xf(\s[^>]*?)?\/?>/g)].map(([, attributes = ""]) => {
+    const id = attribute(attributes, "numFmtId") ?? "0";
+    const code = codes.get(id);
+    if (code === undefined) return /^(1[4-9]|2[0-2]|4[5-7])$/.test(id) ? "date" : "";
+    if (/[ymdhs]/i.test(code.replace(/"[^"]*"|\\.|\[(?![hms]+\])[^\]]*\]/gi, ""))) return "date";
+    return /\[\$([^\-\]]+)/.exec(code)?.[1].trim() ?? /[€£¥]/.exec(code)?.[0] ?? "";
+  });
+}
+
+function shownNumber(stored: string, format: string): string {
+  const text = numberText(stored);
+  if (text === "" || format === "") return text;
+  if (format !== "date") return `${format}${text}`;
+  const day = new Date(Date.UTC(1899, 11, 30) + Number(stored) * 86_400_000);
+  return Number.isNaN(day.getTime()) ? "a date" : day.toISOString().slice(0, 10);
+}
+
+function sheetRows(xml: string, shared: string[], formats: string[]): SheetRow[] {
   const rows: SheetRow[] = [];
   let previous = 0;
   for (const match of xml.matchAll(/<(?:\w+:)?row(\s[^>]*?)?(?:\/>|>([\s\S]*?)<\/(?:\w+:)?row>)/g)) {
@@ -128,7 +151,7 @@ function sheetRows(xml: string, shared: string[]): SheetRow[] {
       const type = attribute(attributes, "t") ?? "n";
       const content = cell[2] ?? "";
       const stored = /<(?:\w+:)?v(?:\s[^>]*)?>([^<]*)<\/(?:\w+:)?v>/.exec(content)?.[1] ?? "";
-      const text = type === "s" ? shared[Number(stored)] ?? "" : type === "inlineStr" ? runs(content) : type === "n" ? numberText(stored) : plain(stored);
+      const text = type === "s" ? shared[Number(stored)] ?? "" : type === "inlineStr" ? runs(content) : type === "n" ? shownNumber(stored, formats[Number(attribute(attributes, "s") ?? -1)] ?? "") : plain(stored);
       while (cells.length < column) cells.push("");
       cells[column] = text.trim();
     }
@@ -140,17 +163,18 @@ function sheetRows(xml: string, shared: string[]): SheetRow[] {
 export async function readXlsx(bytes: Uint8Array): Promise<Sheet[]> {
   try {
     const read = unpacker(bytes);
-    const [workbook, links, strings] = [await read("xl/workbook.xml"), await read("xl/_rels/workbook.xml.rels"), await read("xl/sharedStrings.xml")];
+    const [workbook, links, strings, styles] = [await read("xl/workbook.xml"), await read("xl/_rels/workbook.xml.rels"), await read("xl/sharedStrings.xml"), await read("xl/styles.xml")];
     if (workbook === null || links === null) throw new SheetError(DAMAGED);
     const targets = new Map([...links.matchAll(/<(?:\w+:)?Relationship(\s[^>]*?)\/?>/g)].map(([, attributes]) => [attribute(attributes, "Id"), attribute(attributes, "Target")]));
     const shared = [...(strings ?? "").matchAll(/<(?:\w+:)?si(?:\s[^>]*?)?(?:\/>|>([\s\S]*?)<\/(?:\w+:)?si>)/g)].map((match) => runs(match[1] ?? ""));
+    const formats = cellFormats(styles ?? "");
     const sheets: Sheet[] = [];
     for (const [, attributes] of workbook.matchAll(/<(?:\w+:)?sheet(\s[^>]*?)\/?>/g)) {
       if ((attribute(attributes, "state") ?? "visible") !== "visible") continue;
       const target = targets.get(attribute(attributes, "\\w+:id"));
       if (!target) continue;
       const xml = await read(target.startsWith("/") ? target.slice(1) : `xl/${target}`);
-      if (xml !== null) sheets.push({ name: plain(attribute(attributes, "name") ?? ""), rows: sheetRows(xml, shared) });
+      if (xml !== null) sheets.push({ name: plain(attribute(attributes, "name") ?? ""), rows: sheetRows(xml, shared, formats) });
     }
     return sheets;
   } catch (error) {

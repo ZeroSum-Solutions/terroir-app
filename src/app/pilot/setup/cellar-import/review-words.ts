@@ -26,6 +26,7 @@ export function totalsOf(lines: PlanLine[]): Totals {
 export function fileNotes(plan: CellarPlan, lines: PlanLine[]): string[] {
   const assumed = lines.filter((line) => line.assumedSize).length;
   return [
+    ...(plan.otherSheets.length > 0 ? [`Only the sheet ${plan.sheet} is read. Also in this file: ${plan.otherSheets.join(", ")}.`] : []),
     ...(plan.hasBottles ? [] : ["No column says how many bottles there are. The wines go on the list without stock."]),
     ...(plan.hasCost ? [] : ["No column gives a cost, so none is saved."]),
     ...(assumed > 0 ? [`${counted(assumed, "wine")} without a size ${assumed === 1 ? "is" : "are"} saved as 750 ml.`] : []),

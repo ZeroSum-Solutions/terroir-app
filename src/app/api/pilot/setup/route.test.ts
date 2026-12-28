@@ -266,7 +266,7 @@ describe("request bodies", () => {
 
 describe("bring in a cellar", () => {
   const line = { row: 2, producer: "Domaine Exemple", wine: "Village Rouge", vintageKind: "year", vintageYear: 2015, volumeMl: 750, bottles: 6, costMinor: "4250" };
-  const body = { businessId: id(1), venueId: id(2), fileSha256: "a".repeat(64), fileName: "Cellar list.xlsx", currency: "USD", lines: [line] };
+  const body = { businessId: id(1), venueId: id(2), fileSha256: "a".repeat(64), currency: "USD", lines: [line] };
   const saved = { version: 1, kind: "import_cellar", businessId: id(1), venueId: id(2), lines: 1, deliveries: 1, bottles: 6, savedBefore: 0 };
   const send = (value: unknown) => CELLAR(post("/api/pilot/setup/cellar-import", value));
 
@@ -275,7 +275,7 @@ describe("bring in a cellar", () => {
     const response = await send(body);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(saved);
-    expect(mocks.rpc).toHaveBeenCalledWith("pilot_import_cellar", { p_business_id: id(1), p_venue_id: id(2), p_source: { sha256: body.fileSha256, name: body.fileName, currency: "USD" }, p_lines: [line] });
+    expect(mocks.rpc).toHaveBeenCalledWith("pilot_import_cellar", { p_business_id: id(1), p_venue_id: id(2), p_source: { sha256: body.fileSha256, currency: "USD" }, p_lines: [line] });
   });
   it.each([
     ["no rows", { ...body, lines: [] }], ["a cost with a fraction", { ...body, lines: [{ ...line, costMinor: "42.5" }] }],

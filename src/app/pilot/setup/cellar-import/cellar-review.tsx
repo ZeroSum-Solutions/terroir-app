@@ -50,10 +50,9 @@ export function CellarReview({ review, venueName, listedWines, onRename, onCurre
       <LeftOutRows rows={plan.leftOut} />
       {noted.length > 0 ? (
         <Fold title={`Read differently · ${noted.length.toLocaleString("en")}`}>
-          <ul className="border-t border-rule">{noted.slice(0, ROWS_SHOWN).map((line) => (
+          <Rows className="border-t border-rule" rows={noted}>{(line) => (
             <li key={line.row} className="border-b border-rule py-xs text-control"><span className="block break-words font-medium">Row {line.row}: {line.producer} · {line.wine}</span>{line.notes.map((note) => <span key={note.kind} className="block break-words text-ink-soft">{note.text}</span>)}</li>
-          ))}</ul>
-          <More total={noted.length} />
+          )}</Rows>
         </Fold>
       ) : null}
       <Fold title="See every wine"><EveryWine lines={lines} currency={currency} /></Fold>
@@ -78,15 +77,29 @@ function Fold({ title, children }: { title: string; children: React.ReactNode })
   );
 }
 
-const More = ({ total }: { total: number }) => total > ROWS_SHOWN ? <p className="text-control text-ink-soft">{`Showing ${ROWS_SHOWN} of ${total.toLocaleString("en")}.`}</p> : null;
+/** The first hundred rows, and the next hundred each time somebody asks. */
+function Rows<T>({ rows, className, children }: { rows: T[]; className: string; children: (row: T) => React.ReactNode }) {
+  const [shown, setShown] = useState(ROWS_SHOWN);
+  const rest = rows.length - shown;
+  return (
+    <>
+      <ul className={className}>{rows.slice(0, shown).map(children)}</ul>
+      {rest > 0 ? (
+        <div className="flex flex-wrap items-center gap-sm text-control text-ink-soft">
+          <PressButton onClick={() => setShown(shown + ROWS_SHOWN)}>Show {Math.min(rest, ROWS_SHOWN)} more</PressButton>
+          {`Showing ${shown.toLocaleString("en")} of ${rows.length.toLocaleString("en")}.`}
+        </div>
+      ) : null}
+    </>
+  );
+}
 
 function LeftOutRows({ rows }: { rows: LeftOut[] }) {
   if (rows.length === 0) return null;
   return (
     <section aria-labelledby="cellar-left-out" className="rounded-card border border-risk-ink bg-risk-wash p-md">
       <h4 id="cellar-left-out" className="text-control font-medium text-risk-ink">{counted(rows.length, "row")} won&apos;t be saved</h4>
-      <ul className="mt-xs grid gap-2xs text-control">{rows.slice(0, ROWS_SHOWN).map((row) => <li key={row.row} className="break-words">Row {row.row}: {row.text} — {row.reason}</li>)}</ul>
-      <More total={rows.length} />
+      <Rows className="mt-xs grid gap-2xs text-control" rows={rows}>{(row) => <li key={row.row} className="break-words">Row {row.row}: {row.text} — {row.reason}</li>}</Rows>
     </section>
   );
 }
@@ -127,16 +140,15 @@ function EveryWine({ lines, currency }: { lines: PlanLine[]; currency: string | 
   return (
     <>
       <label className="block text-control">Find a wine or producer<input className={INPUT} type="search" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-      <ul className="border-t border-rule">
-        {found.slice(0, ROWS_SHOWN).map((line) => (
+      <Rows key={query} className="border-t border-rule" rows={found}>
+        {(line) => (
           <li key={line.row} className="border-b border-rule py-xs text-control">
             <span className="block break-words font-medium">{line.producer} · {line.wine}</span>
             <span className="block tabular-nums text-ink-soft">{[describeVintage(line), describeVolume(line.volumeMl), counted(line.bottles, "bottle"), ...(line.costMinor !== null && currency ? [`${valueWords(BigInt(line.costMinor), currency)} each`] : [])].join(" · ")}</span>
           </li>
-        ))}
-      </ul>
+        )}
+      </Rows>
       {found.length === 0 ? <p className="text-control">Nothing matches.</p> : null}
-      <More total={found.length} />
     </>
   );
 }

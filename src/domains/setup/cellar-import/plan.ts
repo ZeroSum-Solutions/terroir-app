@@ -1,5 +1,6 @@
 import { setupNameSchema } from "../onboarding-contract";
 import { DEFAULT_VOLUME_ML, parseVintage, parseVolume, readRecords } from "../wine-csv";
+import { amountText, currencyDigits, minorUnits, otherCurrency } from "./amounts";
 import { findColumns, type Columns } from "./columns";
 import { CELLAR_BOTTLES_MAX, CELLAR_COST_MAX, type CellarLine } from "./contract";
 import { foldName, splitProducers } from "./producer-split";
@@ -12,7 +13,7 @@ import { readXlsx, SheetError, SHEET_FILE_LIMIT, type Sheet, type SheetRow } fro
 export type NoteKind = "part_bottle" | "no_bottles" | "no_cost" | "cost_rounded" | "cost_unread" | "total_differs" | "vintage_unread" | "bottles_unread";
 export type PlanLine = CellarLine & { full: string | null; sure: boolean; assumedSize: boolean; notes: { kind: NoteKind; text: string }[] };
 export type LeftOut = { row: number; text: string; reason: string };
-export type CellarPlan = { sheet: string; unread: string[]; lines: PlanLine[]; leftOut: LeftOut[]; repeats: number; hasBottles: boolean; hasCost: boolean };
+export type CellarPlan = { sheet: string; otherSheets: string[]; unread: string[]; lines: PlanLine[]; leftOut: LeftOut[]; repeats: number; hasBottles: boolean; hasCost: boolean };
 export type CellarFile = { name: string; sha256: string; sheets: Sheet[] };
 
 export const CELLAR_ROW_LIMIT = 5_000;
@@ -44,39 +45,24 @@ function textSheets(bytes: Uint8Array): Sheet[] {
     if (record.trouble) throw new SheetError(`Row ${record.row}: ${record.trouble}`);
     return { row: record.row, cells: record.cells };
   });
-  return [{ name: "", rows }];
+  return [{ name: "", rows, text: semicolons ? "semicolons" : "plain" }];
 }
 
-/** "$1,234.50" → 1234.50 as text. Null when it isn't an amount. */
-function amountText(value: string): string | null {
-  const text = value.replace(/[\s\u00a0]/g, "").replace(/^(?:US)?[$€£¥]|(?:USD|EUR|GBP|[$€£¥])$/gi, "");
-  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(text)) return text.replace(/,/g, "");
-  if (/^\d+,\d{1,2}$/.test(text)) return text.replace(",", ".");
-  return /^(\d+(\.\d*)?|\.\d+)$/.test(text) ? text : null;
-}
-
-/** An amount in the currency's smallest unit, by its digits and never as a fraction, so no cent is lost on the way. */
-export function minorUnits(text: string, digits: number): { minor: bigint; rounded: boolean } {
-  const [whole, part = ""] = text.split(".");
-  const kept = part.slice(0, digits).padEnd(digits, "0");
-  const rest = part.slice(digits);
-  const minor = BigInt(`${whole || "0"}${kept}`) + (rest !== "" && rest[0] >= "5" ? BigInt(1) : BigInt(0));
-  return { minor, rounded: /[1-9]/.test(rest) };
-}
-
-export function currencyDigits(currency: string): number {
-  return new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits ?? 2;
-}
+/** "Total", "Grand total:", "Total bottles": a sum under the list, not a wine. */
+const SUM_ROW = /^(?:(?:grand|sub)[ -]?)?totals?(?: (?:bottles|wines|cost|value|stock|inventory))*:?$/i;
 
 type Read = Omit<PlanLine, "producer" | "wine" | "sure" | "full"> & { name: string; producerCell: string };
 
-function readRow({ row, cells }: SheetRow, { at }: Columns, digits: number): Read | LeftOut | null {
+type Rules = { currency: string; digits: number; commas: boolean; width: number };
+function readRow({ row, cells }: SheetRow, { at }: Columns, { currency, digits, commas, width }: Rules): Read | LeftOut | null {
   const cell = (field: keyof Columns["at"]) => (at[field] === undefined ? "" : (cells[at[field]] ?? "").replace(/\s+/g, " ").trim());
   const [name, producerCell, vintage, size, bottles, cost, total] = [cell("wine"), cell("producer"), cell("vintage"), cell("volume"), cell("bottles"), cell("cost"), cell("total")];
   const shown = [producerCell, name, vintage, size, bottles, cost, total].filter(Boolean).join(" · ");
   if (shown === "") return null;
   const out = (reason: string): LeftOut => ({ row, text: shown, reason });
   if (name === "" && producerCell === "") return out("There is no wine name in this row.");
+  if (producerCell === "" && vintage === "" && SUM_ROW.test(name)) return out("This is a total of other rows, not a wine.");
+  if (cells.slice(width).some((extra) => extra.trim() !== "")) return out("This row has more columns than the headings, so its numbers can't be told apart.");
   const volume = parseVolume(size);
   if (volume === "invalid") return out(`"${size}" is not a bottle size.`);
   const notes: PlanLine["notes"] = [];
@@ -84,7 +70,7 @@ function readRow({ row, cells }: SheetRow, { at }: Columns, digits: number): Rea
   const year = parseVintage(vintage.replace(/^(\d{4})\.0+$/, "$1"));
   if (!year) note("vintage_unread", `"${vintage}" is not a year, so the vintage is saved as not known.`);
 
-  const amount = bottles === "" ? null : amountText(bottles);
+  const amount = bottles === "" ? null : amountText(bottles, commas);
   const count = amount === null ? 0 : Math.floor(Number(amount));
   if (count > CELLAR_BOTTLES_MAX) return out(`${bottles} bottles is more than one row can hold.`);
   if (at.bottles !== undefined) {
@@ -94,14 +80,16 @@ function readRow({ row, cells }: SheetRow, { at }: Columns, digits: number): Rea
   }
 
   let costMinor: string | null = null;
-  const price = cost === "" ? null : amountText(cost);
+  const mark = cost === "" ? null : otherCurrency(cost, currency);
+  const price = cost === "" || mark !== null ? null : amountText(cost, commas);
   if (price !== null) {
     const { minor, rounded } = minorUnits(price, digits);
     if (minor > CELLAR_COST_MAX) return out(`A cost of ${cost} is more than one bottle can have.`);
     costMinor = String(minor);
     if (rounded) note("cost_rounded", `The cost ${cost} is rounded.`);
-  } else if (at.cost !== undefined) note(cost === "" ? "no_cost" : "cost_unread", cost === "" ? "The sheet gives no cost." : `"${cost}" is not a cost, so none is saved.`);
-  const sum = total === "" ? null : amountText(total);
+  } else if (mark !== null) note("cost_unread", `The cost is ${cost}, but costs are saved in ${currency}. None is saved.`);
+  else if (at.cost !== undefined) note(cost === "" ? "no_cost" : "cost_unread", cost === "" ? "The sheet gives no cost." : `"${cost}" is not a cost, so none is saved.`);
+  const sum = total === "" ? null : amountText(total, commas);
   if (sum !== null && price !== null && amount !== null && Math.abs(Number(price) * Number(amount) - Number(sum)) > 0.011) {
     note("total_differs", `The sheet's total is ${total}, but ${bottles} × ${cost} is ${(Number(price) * Number(amount)).toFixed(digits)}. The cost per bottle is used.`);
   }
@@ -112,11 +100,12 @@ export function planCellar(file: CellarFile, currency: string): CellarPlan {
   const picked = file.sheets.map((sheet) => ({ sheet, columns: findColumns(sheet.rows) })).find((item) => item.columns !== null);
   if (!picked?.columns) throw new SheetError("No row names the columns. The sheet needs a heading such as Wine Name, with Vintage, Quantity or Cost beside it.");
   const { sheet, columns } = picked;
-  const digits = currencyDigits(currency);
+  const rules: Rules = { currency, digits: currencyDigits(currency), commas: sheet.text === "semicolons", width: sheet.text ? sheet.rows[columns.header].cells.length : Infinity };
+  const otherSheets = file.sheets.filter((item) => item !== sheet && item.rows.some((row) => row.cells.some(Boolean))).map((item) => item.name);
   const leftOut: LeftOut[] = [];
   const read: Read[] = [];
   for (const row of sheet.rows.slice(columns.header + 1)) {
-    const result = readRow(row, columns, digits);
+    const result = readRow(row, columns, rules);
     if (result === null) continue;
     if ("reason" in result) leftOut.push(result);
     else read.push(result);
@@ -142,7 +131,7 @@ export function planCellar(file: CellarFile, currency: string): CellarPlan {
     seen.add(identity);
     lines.push(line);
   }
-  return { sheet: sheet.name, unread: columns.unread, lines, leftOut: leftOut.sort((a, b) => a.row - b.row), repeats, hasBottles: columns.at.bottles !== undefined, hasCost: columns.at.cost !== undefined };
+  return { sheet: sheet.name, otherSheets, unread: columns.unread, lines, leftOut: leftOut.sort((a, b) => a.row - b.row), repeats, hasBottles: columns.at.bottles !== undefined, hasCost: columns.at.cost !== undefined };
 }
 
 /**

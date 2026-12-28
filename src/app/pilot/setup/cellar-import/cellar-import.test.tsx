@@ -6,15 +6,16 @@ import { CellarImport } from "./cellar-import";
 
 const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
 const place = { businessId: id(1), venueId: id(2) };
-const settings = (currency: string | null) => ({ version: 1, ...place, settingsVersion: 1, timeZone: null, dayStartHour: null, currency, updatedAt: null, canEdit: true, recordedCurrencies: [], accountId: id(90) });
-const saves: { fileName: string; currency: string; lines: { row: number; producer: string; wine: string }[] }[] = [];
+const settings = (currency: string | null) => ({ version: 1, ...place, settingsVersion: 1, timeZone: null, dayStartHour: null, currency, updatedAt: null, canEdit: true, recordedCurrencies: recorded, accountId: id(90) });
+const saves: { currency: string; lines: { row: number; producer: string; wine: string }[] }[] = [];
+let recorded: string[] = [];
 let answer: (body: (typeof saves)[number]) => Response, currency: string | null, root: Root, container: HTMLElement;
 const onSaved = vi.fn();
 const ok = (body: (typeof saves)[number]) => Response.json({ version: 1, kind: "import_cellar", ...place, lines: body.lines.length, deliveries: body.lines.length, bottles: body.lines.length * 6, savedBefore: 0 });
 
 beforeEach(async () => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  saves.length = 0; onSaved.mockClear(); answer = ok; currency = "USD";
+  saves.length = 0; onSaved.mockClear(); answer = ok; currency = "USD"; recorded = [];
   vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
     if (init?.method !== "POST") return Response.json(settings(currency));
     const body = JSON.parse(String(init.body)); saves.push(body);
@@ -46,7 +47,7 @@ it("takes a file dropped anywhere on the page, shows it and saves it in order on
   expect(saves).toHaveLength(0);
   await press("Save 450 wines");
   await wait("450 wines and 2,700 bottles saved for Dining room.");
-  expect(saves.map((body) => [body.lines.length, body.lines[0].row, body.fileName])).toEqual([[200, 2, "Cellar list.xlsx"], [200, 202, "Cellar list.xlsx"], [50, 402, "Cellar list.xlsx"]]);
+  expect(saves.map((body) => [body.lines.length, body.lines[0].row])).toEqual([[200, 2], [200, 202], [50, 402]]);
   expect(onSaved).toHaveBeenCalledTimes(1);
 });
 
@@ -110,4 +111,41 @@ it("says why a file can't be read, and takes the next one", async () => {
   await wait("Terroir reads .xlsx and CSV files.");
   await drop(cellar(1));
   await wait("Check before saving");
+});
+
+it("takes the one currency a venue's costs are already in", async () => {
+  currency = null; recorded = ["USD"];
+  await mount(1);
+  await drop(cellar(1));
+  await wait("USD 60.00");
+  expect(button("Save 1 wine").disabled).toBe(false);
+});
+
+it("shows every wine, a hundred at a time", async () => {
+  await mount();
+  await drop(cellar(250));
+  await wait("Check before saving");
+  const every = [...container.querySelectorAll("details")].at(-1)!;
+  await act(async () => { every.open = true; every.dispatchEvent(new Event("toggle")); });
+  expect(every.querySelectorAll("li")).toHaveLength(100);
+  await press("Show 100 more");
+  await press("Show 50 more");
+  expect(every.querySelectorAll("li")).toHaveLength(250);
+  expect(button("more")).toBeUndefined();
+});
+
+it("tells the page while a save is on its way or stopped, so the venue stays", async () => {
+  const unfinished = vi.fn();
+  await act(async () => root.render(<CellarImport account={id(90)} {...place} venueName="Dining room" listedWines={0} cleared={0} onSaved={onSaved} onUnfinished={unfinished} />));
+  await drop(cellar(1));
+  await wait("Check before saving");
+  expect(unfinished).toHaveBeenLastCalledWith(false);
+  answer = () => Response.json({ code: "STOCK_OPERATION_CONFLICT", message: "Saved with other details." }, { status: 409 });
+  await press("Save 1 wine");
+  await wait("Saved with other details.");
+  expect(unfinished).toHaveBeenLastCalledWith(true);
+  answer = ok;
+  await press("Send again");
+  await wait("1 wine and 6 bottles saved");
+  expect(unfinished).toHaveBeenLastCalledWith(false);
 });

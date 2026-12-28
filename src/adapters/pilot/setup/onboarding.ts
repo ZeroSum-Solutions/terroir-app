@@ -91,9 +91,9 @@ export function addWines(client: ReceivingDb, input: { requestKey: string; busin
   }, addWinesResultSchema, options);
 }
 
-export function importCellar(client: ReceivingDb, input: { businessId: string; venueId: string; fileSha256: string; fileName: string; currency: string; lines: CellarLine[] }, options?: SetupRpcOptions) {
+export function importCellar(client: ReceivingDb, input: { businessId: string; venueId: string; fileSha256: string; currency: string; lines: CellarLine[] }, options?: SetupRpcOptions) {
   return call(client, "pilot_import_cellar", {
-    p_business_id: input.businessId, p_venue_id: input.venueId, p_source: { sha256: input.fileSha256, name: input.fileName, currency: input.currency }, p_lines: input.lines,
+    p_business_id: input.businessId, p_venue_id: input.venueId, p_source: { sha256: input.fileSha256, currency: input.currency }, p_lines: input.lines,
   }, importCellarResultSchema, options);
 }
 

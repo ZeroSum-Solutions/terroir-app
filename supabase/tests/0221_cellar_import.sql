@@ -16,7 +16,7 @@ grant all on s_place to authenticated;
 create function pg_temp.line(p_row integer,p_wine text,p_bottles integer,p_cost text,p_more jsonb default '{}') returns jsonb language sql immutable as $$
  select jsonb_build_object('row',p_row,'producer','Domaine Exemple','wine',p_wine,'vintageKind','year','vintageYear',2015,'volumeMl',750,'bottles',p_bottles,'costMinor',p_cost)||p_more $$;
 create function pg_temp.source(p_more jsonb default '{}') returns jsonb language sql immutable as $$
- select jsonb_build_object('sha256',repeat('a',64),'name','Cellar list.xlsx','currency','USD')||p_more $$;
+ select jsonb_build_object('sha256',repeat('a',64),'currency','USD')||p_more $$;
 create function pg_temp.bring(who integer,p_lines jsonb,p_source jsonb default null) returns jsonb language plpgsql as $$
 begin perform pg_temp.as_user(who);
  return public.pilot_import_cellar((select business from pg_temp.s_place where s_place.who=1),(select venue from pg_temp.s_place where s_place.who=1),coalesce(p_source,pg_temp.source()),p_lines);end $$;
@@ -58,9 +58,7 @@ select throws_ok(format('select pg_temp.bring(1,%L::jsonb,%L::jsonb)',lines,sour
  (jsonb_build_array(pg_temp.line(2,'A',1,null,'{"note":"x"}')),pg_temp.source(),'a field it doesn''t know'),
  (jsonb_build_array(pg_temp.line(2,' A',1,null)),pg_temp.source(),'a name with a space in front'),
  (pg_temp.file(),pg_temp.source('{"sha256":"abc"}'),'a fingerprint that is none'),
- (pg_temp.file(),pg_temp.source('{"currency":"usd"}'),'a currency in small letters'),
- (pg_temp.file(),pg_temp.source('{"name":""}'),'a file without a name'),
- (pg_temp.file(),pg_temp.source('{"name":"a\u0007b"}'),'a file name with a control character')
+ (pg_temp.file(),pg_temp.source('{"currency":"usd"}'),'a currency in small letters')
 ) t(lines,source,what);
 
 -- A send: every row is a listed wine, and those with bottles are deliveries with their cost.
@@ -75,9 +73,9 @@ create temporary view s_saved as select r.id,r.source_ref,l.received_packages bo
  join public.pilot_wines w on w.id=rel.wine_id join public.pilot_producers p on p.id=w.producer_id
  left join public.receipt_money_components m on m.receipt_id=r.id where r.owner_tenant_id=(select business from s_place where who=1);
 select results_eq('select source_ref,bottles::integer,ml,wine,producer,vintage_kind,vintage_year::integer,amount_minor,currency from s_saved order by source_ref',
- $$values('Cellar list.xlsx, row 2',6,750,'Village Rouge','Domaine Exemple','year',2015,4250::bigint,'USD'),
-  ('Cellar list.xlsx, row 5',3,750,'Village Rouge','Domaine Exemple','year',2015,null,null),
-  ('Cellar list.xlsx, row 6',12,1500,'Brut','Domaine Exemple','non_vintage',null,0,'USD')$$,'each row with bottles is one delivery, with the wine, the size and the cost the file gives');
+ $$values('Cellar file, row 2',6,750,'Village Rouge','Domaine Exemple','year',2015,4250::bigint,'USD'),
+  ('Cellar file, row 5',3,750,'Village Rouge','Domaine Exemple','year',2015,null,null),
+  ('Cellar file, row 6',12,1500,'Brut','Domaine Exemple','non_vintage',null,0,'USD')$$,'each row with bottles is one delivery, with the wine, the size and the cost the file gives');
 select is((select count(*)::integer from public.pilot_catalog_approvals where business_id=(select business from s_place where who=1)),3,'the wine without bottles is listed too, and one wine on two rows once');
 select is((select sum(quantity)::integer from public.stock_balances where owner_tenant_id=(select business from s_place where who=1) and quantity>0),21,'the stock is the bottles of the file');
 

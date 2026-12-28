@@ -23,8 +23,6 @@ export type CellarLine = z.infer<typeof cellarLineSchema>;
 export const importCellarRequestSchema = z.object({
   businessId: UUID, venueId: UUID,
   fileSha256: z.string().regex(/^[0-9a-f]{64}$/),
-  // Kept with each delivery, so it is cleaned rather than refused: a file name can hold anything.
-  fileName: z.string().transform((name) => Array.from(name.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim()).slice(0, 200).join("").trim() || "Cellar list"),
   currency: z.string().regex(/^[A-Z]{3}$/),
   lines: z.array(cellarLineSchema).min(1).max(SETUP_WINE_BATCH_LIMIT)
     .refine((lines) => new Set(lines.map((line) => line.row)).size === lines.length),

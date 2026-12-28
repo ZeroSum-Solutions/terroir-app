@@ -209,7 +209,10 @@ test.describe("pilot receiving journey", () => {
       await expect(page.getByRole("heading", { name: "Check before saving" })).toBeVisible();
       await expect(page.getByText("USD 15,750.00")).toBeVisible();
       await page.getByRole("button", { name: "Save 250 wines" }).click();
-      await expect(page.getByText("250 wines and 1,500 bottles saved for Cellar room.")).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByRole("progressbar", { name: "Wines saved" })).toBeInViewport();
+      const saved = page.getByText("250 wines and 1,500 bottles saved for Cellar room.");
+      await expect(saved).toBeVisible({ timeout: 30_000 });
+      await expect(saved).toBeInViewport();
     };
     const inStock = async () => {
       const read = await page.request.get(`/api/pilot/stock?businessId=${businessId}&venueId=${venueId}`);
@@ -235,9 +238,9 @@ test.describe("pilot receiving journey", () => {
     await expect(page.getByText("250 wines are on the list for Cellar room.")).toBeVisible();
     const stock = await inStock();
 
-    await page.getByLabel("Spreadsheet of your cellar").setInputFiles({ name: "Cellar list.xlsx", mimeType: "application/octet-stream", buffer: sheet });
+    // The same file under another name, with no currency to choose: the venue's costs already have one.
+    await page.getByLabel("Spreadsheet of your cellar").setInputFiles({ name: "Cellar list (1).xlsx", mimeType: "application/octet-stream", buffer: sheet });
     await expect(page.getByText("Cellar room already has 250 wines.")).toBeVisible();
-    if (await page.getByLabel("Currency of the costs").count()) await page.getByLabel("Currency of the costs").selectOption("USD");
     await save();
     expect(await inStock()).toBe(stock);
   });

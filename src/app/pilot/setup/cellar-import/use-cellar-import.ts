@@ -57,9 +57,11 @@ export function useCellarImport({ account, businessId, venueId, onSaved }: Place
       const view: Sent<VenueSettingsView> = await settings;
       if (late()) return;
       if (!view.ok) { setStep({ kind: "idle", problem: view.message }); return; }
-      const { currency, recordedCurrencies } = view.data;
+      const choices = currencyChoices(view.data.currency, view.data.recordedCurrencies ?? []);
+      // A venue whose costs are all in one currency has made that choice already.
+      const currency = view.data.currency ?? (choices.length === 1 ? choices[0] : null);
       const plan = planCellar(read, currency ?? "USD");
-      setStep({ kind: "review", review: { file: read, plan, lines: plan.lines, currency, choices: currencyChoices(currency, recordedCurrencies ?? []), doubts: doubtsIn(plan.lines) } });
+      setStep({ kind: "review", review: { file: read, plan, lines: plan.lines, currency, choices, doubts: doubtsIn(plan.lines) } });
     } catch (error) {
       if (!late()) setStep({ kind: "idle", problem: error instanceof SheetError ? error.message : "Terroir can't read this file. Save the list as .xlsx or CSV and try again." });
     }
@@ -83,7 +85,7 @@ export function useCellarImport({ account, businessId, venueId, onSaved }: Place
   });
 
   async function sendBatch(review: Review, lines: CellarLine[], late: () => boolean) {
-    const body = { businessId, venueId, fileSha256: review.file.sha256, fileName: review.file.name, currency: review.currency ?? "USD", lines };
+    const body = { businessId, venueId, fileSha256: review.file.sha256, currency: review.currency ?? "USD", lines };
     for (let attempt = 0; ; attempt += 1) {
       const sent = await sendSetup(CELLAR_IMPORT_API, importCellarResultSchema, { body, signal: AbortSignal.timeout(SEND_LIMIT_MS) });
       // A sign-in answer won't change by asking again.
