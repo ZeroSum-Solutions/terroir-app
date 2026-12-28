@@ -1,7 +1,7 @@
 import { act, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { STORAGE_REFUSALS, type StorageUnit } from "@/domains/pilot/storage/port";
+import { type StorageUnit } from "@/domains/pilot/storage/port";
 import { cleanup, click, mount } from "@/test/render";
 import { FindBottle } from "./find-bottle";
 import { alerts, button, command, fill, plainRow, pretendStorage, settle, submit } from "./storage-test-helpers";
@@ -93,10 +93,10 @@ describe("searching", () => {
     await server.world.addBottles(server.cellar, kitchen, wine("Amber"), 60);
     const shown = await search("test");
     expect(lines(shown)).toEqual(["50 or more bottles found.", "Château Test, Amber 2015", "50 or more bottles in Test kitchen without a slot"]);
-    server.nextRead = [Response.json({ code: "STORAGE_REQUEST_INVALID", message: STORAGE_REFUSALS.STORAGE_REQUEST_INVALID.message }, { status: 400 })];
+    server.nextRead = ["lost"];
     await click(button("Show more"));
     await wait();
-    expect(alerts()).toEqual([STORAGE_REFUSALS.STORAGE_REQUEST_INVALID.message]);
+    expect([alerts().length, lines(shown)[0]]).toEqual([1, "50 or more bottles found."]);
     await click(button("Try again"));
     await wait();
     expect(alerts()).toEqual([]);

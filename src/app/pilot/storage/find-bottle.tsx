@@ -49,6 +49,7 @@ export function FindBottle({ cellar, units }: { cellar: Cellar; units: readonly 
 function Results({ cellar, search, twice }: { cellar: Cellar; search: string; twice: Set<string> }) {
   const pages = useBottlePages({ view: "find", tenantId: cellar.tenantId, text: search }, cellar);
   const found = useRef<HTMLParagraphElement>(null);
+  const list = useRef<HTMLUListElement>(null);
   const { rows, next, refused } = pages;
   const all = rows ?? [];
   const wines = byWine(all);
@@ -57,11 +58,11 @@ function Results({ cellar, search, twice }: { cellar: Cellar; search: string; tw
   return (
     <>
       <p ref={found} tabIndex={-1} role="status" className="text-control text-ink-soft outline-none">{words}</p>
-      <ul className="grid gap-md">
+      <ul ref={list} className="grid gap-md">
         {wines.map((wine) => {
           const many = (bottles: number) => (next !== null && goesOn(wine.rows, all) ? `${bottles.toLocaleString("en")} or more bottles` : count(bottles, "bottle", "bottles"));
           return (
-            <li key={wine.packageId} className="grid gap-2xs text-control">
+            <li key={wine.packageId} tabIndex={-1} className="focus-ring grid gap-2xs text-control">
               <p className="font-medium wrap-anywhere">{wine.words}</p>
               <ul>
                 {inSlots(wine.rows).map(({ spot, place, bottles: [first, ...others] }) => {
@@ -80,7 +81,7 @@ function Results({ cellar, search, twice }: { cellar: Cellar; search: string; tw
           );
         })}
       </ul>
-      <MoreBottles pages={pages} count={found} />
+      <MoreBottles pages={pages} count={found} list={list} />
     </>
   );
 }
