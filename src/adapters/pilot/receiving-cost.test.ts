@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { canReceiveCost, commitPreparedCost, readCostRecord } from "./receiving-cost";
 import { FAKE_ACTOR, FAKE_BUSINESS_A, FAKE_USER, FAKE_VENUE_A1, fakeScopeClient, fakeVenueGrant } from "@/test/fixtures/pilot-scope-client";
 import type { ReceivingDb } from "./receiving-catalog";
@@ -23,6 +23,32 @@ describe("C8 authenticated cost recovery adapter", () => {
     expect(fake.rpcCalls[0].name).toBe("pilot_read_receiving_cost_draft");
     const invalid = fakeScopeClient({ rpc: { data: { amount: "private" }, error: null } });
     await expect(readCostRecord(invalid as unknown as ReceivingDb, scope, id)).rejects.toThrow("cost_record_unreadable");
+  });
+});
+
+describe("reading a kept cost entry while a grant is changing", () => {
+  const busy = { data: null, error: { code: "40001", message: "SCOPE_GRANTS_RETRY_TRANSACTION" } };
+  const answering = (...answers: unknown[]) => {
+    const rpc = vi.fn(); answers.forEach((answer) => rpc.mockResolvedValueOnce(answer));
+    return { rpc, client: { rpc } as unknown as ReceivingDb };
+  };
+
+  it("asks again and gives the answer", async () => {
+    const { rpc, client } = answering(busy, busy, { data: null, error: null });
+    expect(await readCostRecord(client, scope, null)).toBeNull();
+    expect(rpc).toHaveBeenCalledTimes(3);
+  });
+
+  it("gives up after four tries", async () => {
+    const { rpc, client } = answering(busy, busy, busy, busy);
+    await expect(readCostRecord(client, scope, null)).rejects.toThrow();
+    expect(rpc).toHaveBeenCalledTimes(4);
+  });
+
+  it("doesn't repeat a refusal", async () => {
+    const { rpc, client } = answering({ data: null, error: { code: "42501", message: "STOCK_PERMISSION_DENIED" } });
+    await expect(readCostRecord(client, scope, null)).rejects.toThrow();
+    expect(rpc).toHaveBeenCalledTimes(1);
   });
 });
 
