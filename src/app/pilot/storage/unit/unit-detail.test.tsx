@@ -401,6 +401,46 @@ describe("changing its rows", () => {
     expect(server.sent).toEqual([]);
   });
 
+  it("asks again when a bottle that is to lose its slot was moved to another opening that goes too", async () => {
+    await open();
+    await press("Change");
+    await opening("1/1");
+    await opening("1/2");
+    const slot = (column: number) => ({ row: 1, column, place: 1 });
+    await command(server, { kind: "arrange", unitId, expectedVersion: 1, moves: [{ bottleId: bottles[0], from: { unitId, ...slot(2) }, to: slot(1) }] });
+    await comeBack();
+    server.sent = [];
+    await send();
+    expect([server.sent, document.activeElement?.textContent?.includes("Press the button again")]).toEqual([[], true]);
+    await send();
+    expect(server.sent).toHaveLength(1);
+  });
+
+  it("says that the next press saves only while that is so", async () => {
+    const pile = await command(server, { kind: "create_unit", name: "Test bin", look: "diamond", placeId: kitchen, rows: [{ ...plainRow, columns: 2, holds: 12, pile: true }], photo: null });
+    const to = { row: 1, column: 1, place: null };
+    const put = (bottleId: string) => command(server, { kind: "arrange", unitId: pile, expectedVersion: 1, moves: [{ bottleId, from: null, to }] });
+    const again = () => document.body.textContent!.includes("Press the button again to save it like this.");
+    await open(pile);
+    await press("Change");
+    await opening("1/1");
+    await put(bottles[1]);
+    await comeBack();
+    await send();
+    expect(again()).toBe(true);
+    await put(bottles[2]);
+    await comeBack();
+    expect(again()).toBe(false);
+    await send();
+    expect(again()).toBe(true);
+    const read = await server.world.reader(server.cellar.accountId).read({ view: "unit", tenantId: server.cellar.tenantId, id: pile });
+    if (!read.ok) throw new Error(read.refusal);
+    const { rows, place, look } = read.value.unit;
+    await command(server, { kind: "change_unit", unitId: pile, expectedVersion: 1, name: "Theirs", look, placeId: place.placeId, photo: null, takesOut: 0, rows: rows.map((one) => ({ ...one, from: { row: 1, shift: 0 } })) });
+    await comeBack();
+    expect([again(), alerts()]).toEqual([false, [STORAGE_REFUSALS.STORAGE_UNIT_STALE.message]]);
+  });
+
   it("says that the unit is another one by now as soon as it was read, and still what these rows would take out", async () => {
     await open();
     await press("Change");

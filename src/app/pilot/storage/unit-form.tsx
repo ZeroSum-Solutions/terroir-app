@@ -44,8 +44,8 @@ function sizeProblems(draft: Draft): Problems {
   };
 }
 const tooMany = (slots: number) => `That makes ${count(slots, "slot", "slots")}. A rack can have up to ${STORAGE_SLOTS_MAX.toLocaleString("en")} here. Use fewer rows or openings.`;
-/** The bottles that these rows take out of their slots, by id. */
-const losers = ({ unit, bottles }: Opened, rows: NewRow[]) => outcome(unit.rows, rows, bottles).lost.map(({ bottle }) => bottle.bottleId);
+/** The bottles that these rows take out of their slots, each with the slot it is in. In another slot it is another loss. */
+const losers = ({ unit, bottles }: Opened, rows: NewRow[]) => outcome(unit.rows, rows, bottles).lost.map(({ bottle, row, column, place }) => `${bottle.bottleId} ${row}/${column}/${place}`);
 function gridProblems({ unit, bottles }: Opened, rows: NewRow[]): Problems {
   const { slots, tooFull, tooMany: over } = outcome(unit.rows, rows, bottles);
   if (tooFull) return { grid: `${slotName(rows, tooFull)} has more bottles in it than it would hold. Take some out first.` };
@@ -176,9 +176,10 @@ export function UnitForm({ cellar, opened = null, aside = false, onSaved, onClos
   const { slots } = sizeOf(draft);
   const lost = seen ? losers(seen, rows) : [];
   // One that stays after all is no longer agreed to: the warning went, so it is said again if that bottle comes back.
-  if (agreed.some((bottleId) => !lost.includes(bottleId))) setAgreed(agreed.filter((bottleId) => lost.includes(bottleId)));
+  if (agreed.some((one) => !lost.includes(one))) setAgreed(agreed.filter((one) => lost.includes(one)));
   if (lost.length === 0 && asked > 0) setAsked(0);
   const takesOut = lost.length;
+  const isAgreed = lost.every((one) => agreed.includes(one));
   const result = missed.names.length > 0 ? checked(full, photos, seen, rows) : null;
   const problems: Problems = result && "problems" in result ? Object.fromEntries(Object.entries(result.problems).filter(([name]) => missed.names.includes(name))) : {};
   /** The only place stays the chosen one from the first typing on. The places can be read again, and be others then. */
@@ -192,7 +193,7 @@ export function UnitForm({ cellar, opened = null, aside = false, onSaved, onClos
     setRows(next);
     setHeld(0);
     setAsked(0);
-    if (seen) setAgreed(losers(seen, next).filter((bottleId) => agreed.includes(bottleId) || !lost.includes(bottleId)));
+    if (seen) setAgreed(losers(seen, next).filter((one) => agreed.includes(one) || !lost.includes(one)));
   }
   const field = (name: keyof Draft) => ({
     id: `${id}-${name}`, value: full[name], problem: problems[name], onChange: ({ target }: { target: { value: string } }) => set({ [name]: target.value }),
@@ -212,7 +213,7 @@ export function UnitForm({ cellar, opened = null, aside = false, onSaved, onClos
     setMissed(({ turn }) => ({ names, turn: turn + 1 }));
     // A field can also say itself what is wrong with it.
     if (!("command" in ready) || form.current?.querySelector("[data-unfinished]")) return;
-    if (lost.some((bottleId) => !agreed.includes(bottleId))) {
+    if (!isAgreed) {
       setAgreed(lost);
       return setAsked((times) => times + 1);
     }
@@ -292,7 +293,7 @@ export function UnitForm({ cellar, opened = null, aside = false, onSaved, onClos
       {/* Always there, so that a screen reader hears the words arrive. */}
       {unit ? (
         <p ref={warning} tabIndex={-1} role="status" className="wrap-anywhere text-control font-medium outline-none">
-          {takesOut > 0 ? losing(takesOut, unit.place.path) : ""}{takesOut > 0 && asked > 0 ? " That has changed since you changed the rows. Press the button again to save it like this." : ""}
+          {takesOut > 0 ? losing(takesOut, unit.place.path) : ""}{takesOut > 0 && asked > 0 && isAgreed && !isOld ? " That has changed since you changed the rows. Press the button again to save it like this." : ""}
         </p>
       ) : null}
       <div className="flex flex-wrap gap-sm">
