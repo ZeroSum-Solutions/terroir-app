@@ -6725,6 +6725,40 @@ export type Database = {
           },
         ]
       }
+      wine_watches: {
+        Row: {
+          member_id: string
+          seen_until: string
+          since: string
+          wine_id: string
+        }
+        Insert: {
+          member_id: string
+          seen_until: string
+          since?: string
+          wine_id: string
+        }
+        Update: {
+          member_id?: string
+          seen_until?: string
+          since?: string
+          wine_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "wine_watches_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "wine_watches_wine_id_fkey"
+            columns: ["wine_id"]
+            referencedRelation: "wine_pages"
+            referencedColumns: ["wine_id"]
+          },
+        ]
+      }
       wines: {
         Row: {
           alert_snoozed_until: string | null
@@ -7660,6 +7694,10 @@ export type Database = {
         Args: { p_command: Json; p_operation_key: string }
         Returns: Json
       }
+      mark_story_read: {
+        Args: { p_operation_key: string; p_read_to: string; p_wine_id: string }
+        Returns: Json
+      }
       match_lwin: {
         Args: { p_name: string; p_producer: string; p_threshold?: number }
         Returns: {
@@ -8141,6 +8179,10 @@ export type Database = {
         Args: { p_edition_id: string; p_wine_id: string }
         Returns: Json
       }
+      public_wine_story: {
+        Args: { p_after: string; p_edition_id: string; p_wine_id: string }
+        Returns: Json
+      }
       read_case: {
         Args: { p_after: string; p_item: string; p_kind: string }
         Returns: Json
@@ -8191,6 +8233,16 @@ export type Database = {
       read_received_messages: { Args: { p_after: string }; Returns: Json }
       read_storage: {
         Args: { p_query: Json; p_tenant_id: string }
+        Returns: Json
+      }
+      read_watched_wines: { Args: never; Returns: Json }
+      read_wine_story: {
+        Args: {
+          p_after: string
+          p_edition_id: string
+          p_only: string
+          p_wine_id: string
+        }
         Returns: Json
       }
       reclaim_stuck_invoice_extract_jobs: {
@@ -8372,6 +8424,10 @@ export type Database = {
           isOneToOne: false
           isSetofReturn: true
         }
+      }
+      set_wine_watch: {
+        Args: { p_kind: string; p_operation_key: string; p_wine_id: string }
+        Returns: Json
       }
       show_limit: { Args: never; Returns: number }
       show_trgm: { Args: { "": string }; Returns: string[] }

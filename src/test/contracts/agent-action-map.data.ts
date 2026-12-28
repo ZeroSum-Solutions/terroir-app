@@ -105,6 +105,9 @@ export const actionRows: readonly ActionRow[] = [
   { action: "Mark a lesson as done or not done, or write, change or remove a lesson as a moderator", handler: "src/app/api/pilot/learn/route.ts", method: "POST", changes: ["other"],
     domainFunction: "`createLearnCommands` (`save_lesson_progress`, `write_lesson`)", pages: "`/pilot/learn`, `/pilot/learn/lesson`", assistantCanPropose: false, kinds: [],
     note: "Person action. `finish` and `unfinish` write only which lessons the signed-in person finished, which nobody else can see. `publish`, `revise` and `remove` are for a moderator alone, who writes for Terroir: a new lesson, a new version of one, or the end of one with the words of all its versions. The first two are refused while the switch for lessons is off. A lesson by a producer is refused until producers have pages. Each command also keeps its answer, so that a repeated request gets the same one." },
+  { action: "Watch a wine, stop watching it, or mark its story as read", handler: "src/app/api/pilot/story/route.ts", method: "POST", changes: ["other"],
+    domainFunction: "`createStoryCommands` (`set_wine_watch`, `mark_story_read`)", pages: "`/pilot/story`, `/pilot/wines`", assistantCanPropose: false, kinds: [],
+    note: "Person action. `watch` and `unwatch` write only which wines the signed-in person watches, and `mark_read` how far they have read the story of one of them. Nobody else can see any of it, and the story itself is only read. Each needs a joined member. Each command but `mark_read` also keeps its answer, so that a repeated request gets the same one." },
   { action: "Map one's own racks and fridges, or say which bottle is in which slot", handler: "src/app/api/pilot/storage/route.ts", method: "POST", changes: ["other"],
     domainFunction: "`createStorageCommands` (`run_storage_command`)", pages: "`/pilot/storage`, `/pilot/storage/unit`", assistantCanPropose: false, kinds: [],
     note: "Person action. `create_unit`, `change_unit` and `delete_unit` write the map of one rack, fridge or bin in the signed-in person's own cellar, with its photo. `arrange` puts bottles in slots, moves them or takes them out. A change that removes slots, or deleting the map, takes their bottles out too. Each step goes into the bottle's slot history. A photo that was replaced, or whose map was deleted, is deleted when nothing else uses it. Each command also keeps its answer, so that a repeated request gets the same one. None of them changes stock: a bottle stays in the place where the collection recorded it, and deleting a map deletes no bottle." },
@@ -180,7 +183,6 @@ export const consumerRoutes: Readonly<Record<string, "not connected" | "reads">>
   market: "not connected",
   producers: "not connected",
   reviews: "not connected",
-  story: "not connected",
 };
 const CONSUMER = {
   "not connected": "Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.",

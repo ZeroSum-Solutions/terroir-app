@@ -1,3 +1,3 @@
 import type { LaneEntry } from "../shell/lane-entry";
 
-export const entry: LaneEntry = { path: "/pilot/story", label: "Story", ready: false };
+export const entry: LaneEntry = { path: "/pilot/story", label: "Story", ready: true };
