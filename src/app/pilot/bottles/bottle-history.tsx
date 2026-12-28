@@ -77,7 +77,12 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen }: { acco
   // A return to the tab reads again by itself, and then nobody has pressed the button.
   useEffect(() => { if (retry.current !== null && retry.current === document.activeElement) beforeRetry(); }, [check]);
   useEffect(() => {
-    if (!said?.entryId || task !== null) return;
+    if (!said?.entryId) return;
+    if (task !== null) {
+      // The button went with its form, and the new line comes only with this read.
+      if (document.activeElement === document.body) told.current?.focus({ preventScroll: true });
+      return;
+    }
     // After a failed read the list is still the old one, so the line can yet come.
     if (problem !== null) {
       if (document.activeElement === document.body) (acting.current ?? heading.current)?.focus();
@@ -185,8 +190,6 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen }: { acco
         onDone={(words, entryId) => {
           setStock(null);
           setSaid({ words, entryId });
-          // The button goes with its form, and the new line comes only with the next read.
-          setTimeout(() => { if (document.activeElement === document.body) told.current?.focus({ preventScroll: true }); });
           void read("all");
         }}
         onRefused={(isOver, isLater) => {
