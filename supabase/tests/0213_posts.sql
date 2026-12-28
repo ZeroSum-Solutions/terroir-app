@@ -257,10 +257,14 @@ set local session_replication_role=replica;
 create temporary table s_kept as select * from public.content_reports where kind='post';
 select is((select count(*)>0 from s_kept),true,'a report of a post is there to put back');
 delete from public.content_reports where kind='post';
+create temporary table s_aside as select * from public.posts where deleted_at is not null;
+delete from public.posts where deleted_at is not null;
+select is((select count(*)>0 from s_aside)||' '||(select count(*)>0 from public.posts),'true true','deleted posts are set aside, and others are left');
 select throws_ok($down$do $$begin
  if exists(select 1 from public.posts) or exists(select 1 from public.content_reports where kind='post') then raise exception using errcode='55000',message='POSTS_DOWN_REQUIRES_NO_ROWS';end if;
-end $$;$down$,'55000','POSTS_DOWN_REQUIRES_NO_ROWS','a post is there');
-delete from public.posts where deleted_at is null;
+end $$;$down$,'55000','POSTS_DOWN_REQUIRES_NO_ROWS','only a post that is there');
+delete from public.posts;
+insert into public.posts select * from s_aside;
 select is((select count(*)>0 from public.posts),true,'a deleted one is left');
 select throws_ok($down$do $$begin
  if exists(select 1 from public.posts) or exists(select 1 from public.content_reports where kind='post') then raise exception using errcode='55000',message='POSTS_DOWN_REQUIRES_NO_ROWS';end if;
