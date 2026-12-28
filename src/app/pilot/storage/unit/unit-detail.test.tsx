@@ -124,6 +124,34 @@ describe("changing it", () => {
     expect(lines.filter((one) => one.isConnected).map((one) => one.textContent)).toContain("Your changes are saved.");
   });
 
+  it("starts another photo without the corners of the last one", async () => {
+    const before = (await stored())!.photo!;
+    await open();
+    await press("Change");
+    await press("Remove");
+    await click(field("I took them myself"));
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    await act(async () => {
+      Object.defineProperty(input, "files", { configurable: true, value: [new File(["x"], "rack.jpg", { type: "image/jpeg" })] });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await settle();
+    await send();
+    const after = (await stored())!.photo!;
+    expect([before.corners === null, after.mediaId === before.mediaId, after.corners]).toEqual([false, false, null]);
+  });
+
+  it("holds the page while nobody knows whether an unchanged form was saved", async () => {
+    await open();
+    await press("Change");
+    server.next = ["done but lost"];
+    await send();
+    await act(async () => { expect(requestWorkspaceNavigation("/pilot/discovery")).toBe(false); });
+    expect(alerts()).toEqual(["We don’t know if this was saved. Send it again, or press See what is saved, before you leave."]);
+    await press("Send again");
+    expect(requestWorkspaceNavigation("/pilot/discovery")).toBe(true);
+  });
+
   it("takes the photo away", async () => {
     await open();
     await press("Change");
@@ -183,6 +211,17 @@ describe("until what is saved is on the page", () => {
     await press("See what is saved");
   }
 
+  it("says that it is loading, and its buttons look as if they can't be used", async () => {
+    await open();
+    await press("Change");
+    server.next = ["lost"];
+    await send();
+    server.nextRead = [new Promise(() => {})];
+    await press("See what is saved");
+    expect([...document.querySelectorAll('[role="status"]')].map((one) => one.textContent)).toContain("Loading what is saved…");
+    expect([button("Change"), button("Delete")].map((one) => [one.getAttribute("aria-disabled"), one.className.includes("aria-disabled:border-rule")])).toEqual([["true", true], ["true", true]]);
+  });
+
   it.each([["Change", "Cancel"], ["Delete", "Keep it"]])("can be used at once after %s and %s, because nothing was sent", async (part, stop) => {
     await open();
     await press(part);
@@ -221,9 +260,12 @@ describe("until what is saved is on the page", () => {
   it("says that it is gone when another phone deleted it while the form was open", async () => {
     const shown = await open();
     await press("Change");
+    await fill({ Name: "Mine" });
     await command(server, { kind: "delete_unit", unitId, expectedVersion: 1, takesOut: 1 });
     await send();
     expect(alerts()).toEqual([STORAGE_REFUSALS.STORAGE_NOT_FOUND.message]);
+    await act(async () => { requestWorkspaceNavigation("/pilot/discovery"); });
+    expect(alerts()).toEqual(["This is gone, so it can’t be saved. Press Cancel before you leave."]);
     await press("Cancel");
     expect([alerts(), document.querySelector("form"), shown.querySelector("h1")!.textContent]).toEqual([[STORAGE_REFUSALS.STORAGE_NOT_FOUND.message], null, "Storage unit"]);
     expect(document.activeElement).toBe(why());
@@ -236,10 +278,41 @@ describe("until what is saved is on the page", () => {
     const name = field("Name");
     await command(server, { kind: "delete_unit", unitId, expectedVersion: 1, takesOut: 1 });
     await comeBack();
-    expect([alerts(), field("Name") === name, name.value]).toEqual([[STORAGE_REFUSALS.STORAGE_NOT_FOUND.message], true, "Mine"]);
+    const kept = () => [field("Name") === name, name.value];
+    expect([alerts(), kept()]).toEqual([[STORAGE_REFUSALS.STORAGE_NOT_FOUND.message], [true, "Mine"]]);
+    // Also while it looks again, and when that brings no answer.
+    let answer = () => {};
+    server.nextRead = [new Promise((done) => { answer = () => done("lost"); })];
+    await press("Try again");
+    expect([alerts(), kept()]).toEqual([[], [true, "Mine"]]);
+    await act(async () => answer());
+    await settle();
+    expect([alerts(), kept()]).toEqual([["We couldn’t load this. Check the connection, then try again."], [true, "Mine"]]);
+    await press("Try again");
+    expect([alerts(), kept()]).toEqual([[STORAGE_REFUSALS.STORAGE_NOT_FOUND.message], [true, "Mine"]]);
+    await act(async () => button("Cancel").focus());
     await press("Cancel");
     expect([alerts(), document.querySelector("form"), document.activeElement === why()]).toEqual([[STORAGE_REFUSALS.STORAGE_NOT_FOUND.message], null, true]);
   });
+});
+
+it("never shows the unit again after a refusal that isn't about the unit, also while it asks again", async () => {
+  const shown = await open();
+  await press("Change");
+  await fill({ Name: "Mine" });
+  const no = () => Response.json({ code: "PEOPLE_NOT_JOINED", message: "From the server." }, { status: 403 });
+  // One for the places in the form, and one for the unit.
+  server.nextRead = [no(), no(), "lost"];
+  await comeBack();
+  expect([alerts(), document.querySelector("form")]).toEqual([["From the server."], null]);
+  await press("Try again");
+  expect([document.querySelector("form"), shown.textContent?.includes("Test rack")]).toEqual([null, false]);
+});
+
+it("keeps the way back while the server isn't ready", async () => {
+  server.nextRead = [Response.json({ code: "not_ready", message: "x" }, { status: 503 })];
+  const shown = await open();
+  expect([shown.textContent?.includes("not ready yet"), shown.querySelector("a")?.getAttribute("href")]).toEqual([true, list()]);
 });
 
 describe("deleting it", () => {
@@ -300,9 +373,41 @@ describe("deleting it", () => {
     await server.world.reader(server.cellar.accountId).run(request);
     await comeBack();
     expect([await stored(), alerts(), taken.name]).toEqual([null, [], "Test rack"]);
+    await act(async () => { expect(requestWorkspaceNavigation("/pilot/discovery")).toBe(false); });
+    expect(alerts()).toEqual(["This is still being deleted. Wait for the answer before you leave."]);
     await act(async () => answer());
     await settle();
     expect([page.went, alerts()]).toEqual([[list()], []]);
+  });
+
+  it("goes to the way on when the page found it gone first, and the answer was lost after that", async () => {
+    await open();
+    await press("Delete");
+    let answer = () => {};
+    server.next = [new Promise((done) => { answer = () => done("done but lost"); })];
+    await click(button("Delete it"));
+    await act(async () => { expect(requestWorkspaceNavigation("/pilot/discovery")).toBe(false); });
+    expect(alerts()).toEqual(["This is still being deleted. Wait for the answer before you leave."]);
+    const [request] = server.sent;
+    await server.world.reader(server.cellar.accountId).run(request);
+    await comeBack();
+    await act(async () => (document.activeElement as HTMLElement | null)?.blur());
+    await act(async () => answer());
+    await settle();
+    expect([document.activeElement?.getAttribute("role"), button("Send again")]).toEqual(["alert", expect.anything()]);
+  });
+
+  it("says after it what the person agreed to, whatever the page has read since", async () => {
+    await command(server, { kind: "arrange", unitId, expectedVersion: 1, moves: [{ bottleId: bottles[0], from: { unitId, row: 1, column: 2, place: 1 }, to: null }] });
+    const slot = { row: 1, column: 1, place: 1 };
+    const move = (into: boolean) => command(server, { kind: "arrange", unitId, expectedVersion: 1, moves: [{ bottleId: bottles[1], from: into ? null : { unitId, ...slot }, to: into ? slot : null }] });
+    await open();
+    await press("Delete");
+    await move(true);
+    await comeBack();
+    await move(false);
+    await press("Delete it");
+    expect([page.went, wordsFor(server.cellar)]).toEqual([[list()], "Test rack is deleted."]);
   });
 
   it("can be sent again after the person left the tab, when only the answer was lost", async () => {

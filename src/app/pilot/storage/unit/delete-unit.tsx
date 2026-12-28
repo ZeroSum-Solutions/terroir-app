@@ -1,27 +1,25 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { StorageUnit } from "@/domains/pilot/storage/port";
-import { CARD, useLeaveGuard } from "../../setup/setup-api";
+import { CARD } from "../../setup/setup-api";
 import { losing } from "../unit-words";
 import type { Command } from "../use-storage";
 
 /**
  * Asks once more before the map goes. The bottles never go: it says how many lose their slot, and where they stay. `command` belongs to
- * the page, because a page that is read again meanwhile finds nothing any more, and the good answer still has to arrive.
+ * the page, because a page that is read again meanwhile finds nothing any more, and the good answer still has to arrive. `unit` is what
+ * the person read when they opened this, and agrees to. When a later read finds more in it, the server refuses this one.
  */
-export function DeleteUnit({ command, unit: opened, done, onDeleted, onClose }: {
+export function DeleteUnit({ command, unit, done, onDeleted, onClose }: {
   command: Command; unit: StorageUnit; /** It is deleted, and the next page is on its way. */ done: boolean; onDeleted: () => void;
   /** With whether the page has to read again what is saved. */ onClose: (again: boolean) => void;
 }) {
-  /** The person agrees to what they read here. When a later read finds more in it, the server refuses this one. */
-  const [unit] = useState(opened);
   const { send, resend, clear, busy, problem, unsure } = command;
   const title = useRef<HTMLHeadingElement>(null);
   const answer = useRef<HTMLParagraphElement>(null);
-  useLeaveGuard(busy);
   useEffect(() => { title.current?.focus(); }, []);
   useEffect(() => { if (problem) answer.current?.focus(); }, [problem]);
 

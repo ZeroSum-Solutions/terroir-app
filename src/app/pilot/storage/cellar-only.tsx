@@ -141,6 +141,9 @@ const NoCellar = () => (
 /** A heading, for as long as the page has no other. */
 export const Named = ({ title, children }: { title: string; children: ReactNode }) => <div className="grid gap-md"><h1 className="font-serif">{title}</h1>{children}</div>;
 
+/** A button that can't be used for a moment looks so, and keeps the focus. */
+export const OFF = "aria-disabled:translate-y-0 aria-disabled:cursor-not-allowed aria-disabled:border-rule aria-disabled:[background:var(--t-surface-sunken)] aria-disabled:text-ink-disabled aria-disabled:shadow-none aria-disabled:backdrop-blur-none";
+
 /** What could not be shown, or is not known, and the way to ask again. With `onCancel` it stands in for something the person opened, so it takes the focus and has a way back. */
 export function Failed({ words, onRetry, onCancel, verb = "Try again" }: { words: string; onRetry: () => void; onCancel?: () => void; verb?: string }) {
   const box = useRef<HTMLDivElement>(null);

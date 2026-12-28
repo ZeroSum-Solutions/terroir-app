@@ -9,14 +9,11 @@ import type { StorageCommand, StorageUnit } from "@/domains/pilot/storage/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { Photo } from "../media/photo";
 import { CARD } from "../setup/setup-api";
-import { CellarOnly, Failed } from "./cellar-only";
+import { CellarOnly, Failed, OFF } from "./cellar-only";
 import { forgetWords, wordsFor } from "./parting-words";
 import { UnitForm } from "./unit-form";
 import { filledWords, sizeWords, unitHref, whereWords } from "./unit-words";
 import { useStorageRead, type Cellar } from "./use-storage";
-
-/** A button that can't be used for a moment looks so, and keeps the focus. */
-const OFF = "aria-disabled:translate-y-0 aria-disabled:cursor-not-allowed aria-disabled:border-rule aria-disabled:[background:var(--t-surface-sunken)] aria-disabled:text-ink-disabled aria-disabled:shadow-none aria-disabled:backdrop-blur-none";
 
 /** The racks, fridges and bins of one cellar, and the way to add one. */
 export function StorageList() {

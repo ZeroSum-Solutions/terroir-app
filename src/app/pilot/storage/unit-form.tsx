@@ -105,8 +105,8 @@ export function UnitForm({ cellar, opened = null, aside = false, onSaved, onClos
   const typed = (one: Draft, pictures: readonly { mediaId: string; description: string | null }[]) =>
     JSON.stringify([{ ...one, placeId: one.placeId === only ? "" : one.placeId }, pictures.map(({ mediaId, description }) => [mediaId, description])]);
   const dirty = photos === null || typed(draft, photos.photos) !== typed(start.draft, start.photos);
-  useLeaveGuard(!aside && !done && (dirty || busy), () => { setHeld((times) => times + 1); return true; });
-  useTyping(!aside && dirty && !busy && !done, () => onClose(problem !== null, unclear()));
+  useLeaveGuard(!aside && !done && (dirty || busy || unsure), () => { setHeld((times) => times + 1); return true; });
+  useTyping(!aside && (dirty || unsure) && !busy && !done, () => onClose(problem !== null, unclear()));
   // The button that opened this is gone, and so is what stood here before. When it comes back, it says first why it is still here.
   const nowhere = places?.length === 0 && !begun;
   if (places !== null && places.length > 0 && !begun) setBegun(true);
@@ -183,6 +183,7 @@ export function UnitForm({ cellar, opened = null, aside = false, onSaved, onClos
   /** Why a link on the page was turned away. */
   const staying = busy ? "This is still being sent. Wait for the answer before you leave."
     : isOld ? "This was changed after you opened it, so it can’t be saved. Press See what is saved before you leave."
+    : problem?.code === "STORAGE_NOT_FOUND" ? "This is gone, so it can’t be saved. Press Cancel before you leave."
     : unsure ? "We don’t know if this was saved. Send it again, or press See what is saved, before you leave." : `This isn’t saved yet. ${unit ? "Save" : "Add"} it, or cancel, before you leave.`;
 
   return (
@@ -203,8 +204,8 @@ export function UnitForm({ cellar, opened = null, aside = false, onSaved, onClos
             </SelectField>
           )}
         </Field>
-        {/* A small phone cuts a long choice off, and the end is what tells two shelves apart. */}
-        {stands && placeWords(stands.path).length > 14 ? <p className="wrap-anywhere text-control text-ink-soft">{placeWords(stands.path)}</p> : null}
+        {/* A small phone cuts a choice of more than ten wide letters off, and the end is what tells two shelves apart. */}
+        {stands && placeWords(stands.path).length > 10 ? <p className="wrap-anywhere text-control text-ink-soft">{placeWords(stands.path)}</p> : null}
         {/* The places from before may still be here, but one that was added since is not. Nothing can be chosen while the fields are off. */}
         {trouble && !off ? (
           <div className="grid justify-items-start gap-sm">

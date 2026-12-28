@@ -6,10 +6,11 @@ import { useEffect, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { guarded } from "@/lib/pilot/guarded-link";
+import type { StorageUnit } from "@/domains/pilot/storage/port";
 import { Photo } from "../../media/photo";
 import styles from "../../service/pilot-flow.module.css";
-import { CARD } from "../../setup/setup-api";
-import { CellarOnly, Failed, Named } from "../cellar-only";
+import { CARD, useLeaveGuardWithWords } from "../../setup/setup-api";
+import { CellarOnly, Failed, Named, OFF } from "../cellar-only";
 import { leaveWords } from "../parting-words";
 import { UnitForm } from "../unit-form";
 import { count, filledWords, placeWords, sizeWords, storageHref, whereWords } from "../unit-words";
@@ -35,6 +36,9 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
   /** The last picture of it, for what is said once it is gone. */
   const [seen, setSeen] = useState(value);
   if (value && value !== seen) setSeen(value);
+  /** What the person read when they opened the question to delete it. The answer, and the words after it, are about this one. */
+  const [doomed, setDoomed] = useState<StorageUnit | null>(null);
+  const stay = useLeaveGuardWithWords(removal.busy, "This is still being deleted. Wait for the answer before you leave.");
   /** The part that was closed last, so its button takes the focus back. */
   const closed = useRef<"change" | "delete" | null>(null);
   const buttons = useRef<HTMLDivElement>(null);
@@ -48,23 +52,26 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
   const unread = stale && refused !== null && !saved;
   useEffect(() => { if (unread && buttons.current?.contains(document.activeElement)) showWhy(); }, [unread]);
 
-  /** Gone, but what the person typed stays until they stop. The server saves nothing for it any more. */
-  const shown = value ?? (doing === "change" && refused?.code === "STORAGE_NOT_FOUND" ? seen : null);
-  const missing = !shown && refused !== null && seen !== null;
+  /** Gone, but what the person typed stays until they stop, also while it is looked for again. The server saves nothing for it any more. */
+  const shown = value ?? (doing === "change" ? seen : null);
+  // Any other refusal can mean that they may not see it any more, so the form goes for good.
+  if (!value && doing === "change" && refused && refused.code !== "STORAGE_NOT_FOUND" && refused.code !== "unknown") setDoing(null);
+  // While it is being deleted there is nothing to go to yet.
+  const missing = !shown && refused !== null && seen !== null && !removal.busy && !gone;
   // What had the focus went with the unit.
   useEffect(() => { if (missing && (document.activeElement ?? document.body) === document.body) showWhy(); }, [missing]);
 
   const all = storageHref(cellar.tenantId);
   const back = <Link href={all} onClick={guarded(all)} className="inline-flex min-h-11 items-center text-control underline focus-ring">All storage</Link>;
-  if (refused?.code === "not_ready") return <Named title={TITLE}><p className="text-control text-ink-soft">{refused.words}</p></Named>;
+  if (refused?.code === "not_ready") return <Named title={TITLE}><p className="text-control text-ink-soft">{refused.words}</p><p>{back}</p></Named>;
   function deleted() {
     setGone(true);
-    if (seen) leaveWords(cellar, `${seen.unit.name} is deleted.${seen.unit.filled > 0 ? ` Its bottles stay in ${placeWords(seen.unit.place.path)}.` : ""}`);
+    if (doomed) leaveWords(cellar, `${doomed.name} is deleted.${doomed.filled > 0 ? ` Its bottles stay in ${placeWords(doomed.place.path)}.` : ""}`);
     router.push(all);
   }
   if (!shown) {
     // It can be deleted already while the answer is still on its way.
-    if (removal.busy || gone) return <Named title={TITLE}><p role="status" className="text-control text-ink-soft">{gone ? "Deleted" : "Deleting…"}</p></Named>;
+    if (removal.busy || gone) return <Named title={TITLE}><p role="status" className="text-control text-ink-soft">{gone ? "Deleted" : "Deleting…"}</p>{stay}</Named>;
     if (!refused) return <Named title={TITLE}><p role="status" className="text-control text-ink-soft">Loading…</p></Named>;
     // It can be the person's own delete that took it, and only the answer was lost. Sent again, the server says so.
     const again = async () => { if (await removal.resend()) deleted(); };
@@ -83,11 +90,12 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
   const close = (again: boolean, done = false) => { closed.current = doing; setDoing(null); setSaved(done); if (again) reload(); };
   /** What is saved comes first. Until it is there the buttons do nothing, and keep the focus. */
   const begin = (part: "change" | "delete") => ({
-    "data-for": part, "aria-disabled": stale || undefined, className: "aria-disabled:cursor-not-allowed aria-disabled:text-ink-disabled",
+    "data-for": part, "aria-disabled": stale || undefined, className: OFF,
   });
   function start(part: "change" | "delete") {
     if (stale) return refused ? showWhy() : undefined;
     setSaved(false);
+    if (part === "delete" && value) setDoomed(value.unit);
     setDoing(part);
   }
   return (
@@ -107,11 +115,12 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
           </p>
         </section>
         {doing === "change" ? <UnitForm cellar={cellar} opened={unit} onSaved={() => close(true, true)} onClose={(again) => close(again)} />
-          : doing === "delete" ? <DeleteUnit command={removal} unit={unit} done={gone} onDeleted={deleted} onClose={close} />
+          : doing === "delete" ? <DeleteUnit command={removal} unit={doomed ?? unit} done={gone} onDeleted={deleted} onClose={close} />
             : unit.photo ? <Photo photo={unit.photo} /> : null}
+        {stay}
         <div className="grid gap-sm">
           {/* Always there, so that a screen reader hears the words arrive. */}
-          <p role="status" className="text-control font-medium">{saved ? "Your changes are saved." : ""}</p>
+          <p role="status" className="text-control font-medium">{saved ? "Your changes are saved." : (stale || !value) && !refused ? "Loading what is saved…" : ""}</p>
           {doing === null ? (
             <div ref={buttons} className="flex flex-wrap gap-sm">
               <PressButton {...begin("change")} onClick={() => start("change")}>Change</PressButton>
