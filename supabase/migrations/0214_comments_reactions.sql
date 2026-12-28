@@ -36,10 +36,10 @@ insert into public.surface_switches(kind,is_on) values('comment',false);
 insert into public.write_allowances(action,hourly) values('comment',120);
 
 -- What a writer's comments below one post mean for a viewer: a block between the writer and the post's author closes them to
--- everybody, and so does a writer's withdrawn agreement or an account that is off, except to the writer.
+-- everybody, and so does a writer's withdrawn agreement or an account that is off. The withdrawn agreement leaves them open to the writer.
 create function member_internal.writer_opens(p_viewer uuid,p_writer uuid,p_post uuid) returns boolean
 language sql stable security definer set search_path='' as $$
- select coalesce((select not member_internal.blocked_between(a.actor_id,w.actor_id) and (coalesce(a.actor_id=p_viewer,false)
+ select coalesce((select not member_internal.blocked_between(a.actor_id,w.actor_id) and (coalesce(a.actor_id=p_viewer and (a.closed_at is not null or s.joined),false)
    or not (member_internal.blocked_between(p_viewer,a.actor_id) or s.consent_withdrawn or (a.closed_at is null and not s.joined)))
   from public.member_profiles a cross join lateral member_internal.standing(a.member_id) s
    join public.posts t on t.post_id=p_post join public.member_profiles w on w.member_id=t.author_member_id

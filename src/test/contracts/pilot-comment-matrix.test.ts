@@ -20,10 +20,10 @@ const STATES: Record<string, Pair> = {
   writer_withdrawn: { comment: { withdrawn: true } }, writer_off: { comment: { withdrawn: true } }, apart: { comment: { apart: true } },
   post_hidden: { post: { hidden: true } }, post_deleted: { post: { deleted: true } }, post_withdrawn: { post: { withdrawn: true } }, post_off: { post: { withdrawn: true } },
 };
-/** What only a reader in a state has: the two whom the block separates, and those whose own account is off. */
+/** What only a reader in a state has: the two whom the block separates, and those whose own account is off, who then have nothing as their own. */
 const BOTH: Record<string, Pair> = {
   "writer, apart": { post: { blocked: true } }, "author, apart": { comment: { blocked: true } },
-  "writer, writer_off": { post: { viewer: "not_joined" } }, "author, post_off": { post: { viewer: "not_joined" } },
+  "writer, writer_off": { comment: { own: false }, post: { viewer: "not_joined" } }, "author, post_off": { post: { own: false, viewer: "not_joined" } },
 };
 
 const suite = readFileSync("supabase/tests/0214_comments_reactions.sql", "utf8");
