@@ -13,7 +13,7 @@ vi.mock("next/headers", () => ({ cookies: async () => jar }));
 
 const ORIGIN = "http://127.0.0.1:3100", SERVER_KEY = "synthetic-server-key";
 const rpc = (name: string) => `POST /rest/v1/rpc/${name}`;
-const [ADD, ADD_VINTAGE, LINK, UNLINK, PAGE, MINE, ME] = ["add_wine_page", "add_wine_vintage", "link_own_wine", "unlink_own_wine", "public_wine_page", "read_my_wines", "read_my_membership"].map(rpc);
+const [FIND, CHOICES, ADD, ADD_VINTAGE, LINK, UNLINK, PAGE, MINE, ME] = ["public_find_wines", "public_wine_choices", "add_wine_page", "add_wine_vintage", "link_own_wine", "unlink_own_wine", "public_wine_page", "read_my_wines", "read_my_membership"].map(rpc);
 const [wineId, editionId, packageId, tenantId, operationKey, third] = ["a1", "a2", "b1", "b2", "e1", "c3"].map((end) => `00000000-0000-4000-8000-0000000000${end}`);
 
 const raise = (message: string, code = "42501", status = 403) => () => Response.json({ code, message, details: null, hint: null }, { status });
@@ -210,6 +210,45 @@ describe("a wine's page", () => {
   });
 });
 
+describe("finding a wine", () => {
+  const row = { from: "page", wineId, checked: false, origin, producer: "Clos Exemple", name: "Cuvée Modèle", style: "red", country: "France", region: null, years: { first: 2019, last: 2019 }, fit: "exact" };
+  const found = { wines: [row], next: "next page", catalogs: [] };
+  const choices = { styles: [{ value: "red", wines: 1 }], countries: [{ value: "France", wines: 1 }], regions: [], grapes: [{ value: "Gamay", wines: 1 }], years: { first: 2019, last: 2019 } };
+
+  it.each([
+    ["?view=find", "find", FIND, found, { p_query: { view: "find" } }],
+    ["?view=find&text=%20Clos%0AExemple%20&style=red&country=France&grape=Gamay&fromYear=2015&toYear=2020&order=newest&cursor=next%20page", "find", FIND, found,
+      { p_query: { view: "find", text: "Clos Exemple", style: "red", country: "France", grape: "Gamay", fromYear: 2015, toYear: 2020, order: "newest", cursor: "next page" } }],
+    ["?view=choices", "choices", CHOICES, choices, { p_country: null }],
+    ["?view=choices&country=France", "choices", CHOICES, choices, { p_country: "France" }],
+  ])("is one answer for everyone who confirmed their age, read with the server's own key: %s", async (query, view, name, body, args) => {
+    replies.set(name, says(body));
+    expect(await get(query)).toMatchObject({ status: 403, code: "age_needed" });
+    expect(calls).toEqual([]);
+    expect(await get(query, saidYes())).toEqual({ status: 200, version: 1, accountId: null, view, body });
+    expect(calls).toEqual([{ what: name, token: SERVER_KEY, apikey: SERVER_KEY, body: args }]);
+    await signIn();
+    expect(await get(query, saidYes())).toEqual({ status: 200, version: 1, accountId: alice.id, view, body });
+    expect(calls.at(-1)).toMatchObject({ what: name, token: SERVER_KEY, body: args });
+  });
+
+  it("refuses a place in the list that has gone, and is no answer when it isn't whole or not there yet", async () => {
+    replies.set(FIND, raise("WINES_REQUEST_INVALID"));
+    expect(await get("?view=find&cursor=old", saidYes())).toEqual({ status: 400, code: "WINES_REQUEST_INVALID", message: "Something in this request isn't right." });
+    replies.set(FIND, says({ ...found, wines: [{ ...row, addedBy: third }] }));
+    expect(await get("?view=find", saidYes())).toMatchObject({ status: 503 });
+    for (const [view, name] of [["find", FIND], ["choices", CHOICES]] as const) {
+      replies.set(name, missing(name.split("/").at(-1)!));
+      expect(await get(`?view=${view}`, saidYes())).toMatchObject({ status: 503, code: "not_ready" });
+    }
+  });
+
+  it.each(["?view=find&text=%20", "?view=find&from=catalog", "?view=find&fromYear=2020&toYear=2015", "?view=find&fromYear=abc", "?view=find&order=random", "?view=choices&text=x"])("asks nothing for a broken question: %s", async (query) => {
+    expect(await get(query, saidYes())).toMatchObject({ status: 400, code: "WINES_REQUEST_INVALID" });
+    expect(calls).toEqual([]);
+  });
+});
+
 describe("one's own wines", () => {
   it.each([["?view=mine", { view: "mine" }], [`?view=mine&id=${wineId}`, { view: "mine", id: wineId }], ["?view=mine&linked=yes&cursor=next%20page", { view: "mine", linked: "yes", cursor: "next page" }]])("are read as their owner, without an age answer: %s", async (query, asks) => {
     expect(await get(query)).toMatchObject({ status: 401, code: "SETUP_AUTH_REQUIRED" });
@@ -230,7 +269,7 @@ describe("one's own wines", () => {
 });
 
 describe("a read that nothing answers", () => {
-  it.each(["?view=find", "?view=find&text=clos&fromYear=2015", "?view=choices", "?view=merges", "?view=mine&text=clos"])("is not ready: %s", async (query) => {
+  it.each(["?view=merges", "?view=mine&text=clos"])("is not ready: %s", async (query) => {
     await signIn();
     expect(await get(query, saidYes())).toMatchObject({ status: 503, code: "not_ready" });
     expect(calls).toEqual([]);

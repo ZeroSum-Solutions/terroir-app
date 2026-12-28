@@ -1,7 +1,7 @@
 import { commandWines } from "./wines-http";
 import { readWines } from "./wines-reads";
 
-/** Wines: one page for each wine, its vintages, and the links from people's own wines to it. Finding a wine is not connected yet. */
+/** Wines: one page for each wine, its vintages, and the links from people's own wines to it. */
 export async function GET(request: Request): Promise<Response> {
   return readWines(request);
 }
