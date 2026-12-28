@@ -548,7 +548,7 @@ Safety: four know the new kind, and a report, a decision and the check before a 
 - **Posts start switched off.** Until the row `post` of `surface_switches` is on, nobody can write one. Reading and deleting need no
   switch. Switch it on only once people can report and block from the pages, and a moderator can hide a post.
 - **A profile that closes erases the words of its posts and takes the photos off them**, in the same transaction. That can't be undone.
-  A photo that is on a rack too stays there, and one that an open report names is kept for the case.
+  A photo that is on a rack too stays there if the account stays, and one that an open report names is kept for the case.
 - **The undo stops once a post exists**, also a deleted one, or a report of one, with `POSTS_DOWN_REQUIRES_NO_ROWS`. From then on,
   repair forward.
 

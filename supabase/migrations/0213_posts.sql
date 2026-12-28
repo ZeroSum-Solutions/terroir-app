@@ -40,7 +40,7 @@ insert into public.write_allowances(action,hourly) values('post',30);
 -- withdrawn consent, a missing follow.
 create function member_internal.post_opens(p_viewer uuid,p_post uuid,p_report boolean) returns boolean
 language sql stable security definer set search_path='' as $$
- select coalesce((select not member_internal.is_hidden('post',p.post_id) and (coalesce(a.actor_id=p_viewer,false) or (
+ select coalesce((select not member_internal.is_hidden('post',p.post_id) and (coalesce(a.actor_id=p_viewer and (a.closed_at is not null or s.joined),false) or (
    (p_report or not (member_internal.blocked_between(p_viewer,a.actor_id) or s.consent_withdrawn or (a.closed_at is null and not s.joined)))
    and (p.audience='everyone' or (v.joined and v.age_confirmed and (p.audience='members'
     or (p.audience='followers' and (p_report or member_internal.relation(p_viewer,a.member_id)->>'iFollow'='yes')))))))
@@ -169,10 +169,9 @@ begin
  refusal:=member_internal.review_refusal(mine.actor_id,p_kind,p_item);
  if refusal is not null then raise exception using errcode='42501',message=refusal;end if;
  perform member_internal.lock_case(mine.actor_id,p_kind,p_item);
- if p_action in ('suspend','lift') then
-  for person in select x from unnest(array[mine.actor_id,(member_internal.case_facts(p_kind,p_item)).author_actor_id]) x where x is not null order by x loop
-   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('safety_person:'||person,202));end loop;
- end if;
+ -- The moderator's own standing holds until the end, so none decides after they were suspended.
+ for person in select x from unnest(array[mine.actor_id,case when p_action in ('suspend','lift') then (member_internal.case_facts(p_kind,p_item)).author_actor_id end]) x where x is not null order by x loop
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('safety_person:'||person,202));end loop;
  refusal:=member_internal.review_refusal(mine.actor_id,p_kind,p_item);
  if refusal is not null then raise exception using errcode='42501',message=refusal;end if;
  select * into c from member_internal.case_facts(p_kind,p_item);
@@ -192,6 +191,9 @@ end $$;
 create or replace function member_internal.assert_can_act(p_actor uuid,p_action text,p_kind text) returns void
 language plpgsql volatile security definer set search_path='' as $$
 begin
+ -- Saving a profile changes this row after it asked here. A decision about the person holds the row first and then their lock, so the
+ -- row comes first here too, or the two would wait for each other.
+ if p_action='profile' then perform 1 from public.member_profiles p where p.actor_id=p_actor and p.closed_at is null for no key update;end if;
  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('safety_person:'||p_actor,202));
  perform member_internal.assert_standing(p_actor);
  if p_kind is not null then
@@ -224,7 +226,8 @@ begin
  or not (p_command->'asPage'='null' or ((p_command->'asPage')::text ~ uuid_shape and p_command->'audience'<>'"only_me"'))
  or not (p_command->'text'='null' or (jsonb_typeof(p_command->'text')='string' and member_internal.words_ok(p_command->>'text',5000)))
  or (case when jsonb_typeof(p_command->'wines')='array' then jsonb_array_length(p_command->'wines')>12 else true end)
- or jsonb_typeof(p_command->'photos') not in ('null','object') or coalesce(p_command#>'{photos,shown}','[]')<>'[]' then raise exception using errcode='22023',message='FEED_REQUEST_INVALID';end if;
+ or jsonb_typeof(p_command->'photos') not in ('null','object') or (jsonb_typeof(p_command->'photos')='object' and ((p_command->'photos')-array['photos','shown']<>'{}'
+  or p_command#>'{photos,shown}' is distinct from '[]' or jsonb_typeof(p_command#>'{photos,photos}') is distinct from 'array')) then raise exception using errcode='22023',message='FEED_REQUEST_INVALID';end if;
  mine:=member_internal.writer_profile();
  prior:=member_internal.replay('FEED',mine.actor_id,'create_post',p_operation_key,p_command);
  if prior is not null then return prior;end if;
@@ -235,7 +238,10 @@ begin
  if p_command->'asPage'<>'null' or p_command->'wines'<>'[]' then raise exception using errcode='42501',message='SAFETY_NOT_OPEN';end if;
  if p_command->'text'='null' and coalesce(p_command#>'{photos,photos}','[]')='[]' then raise exception using errcode='PT422',message='FEED_POST_EMPTY';end if;
  insert into public.posts(author_member_id,audience,text) values(mine.member_id,p_command->>'audience',p_command->>'text') returning post_id into made;
- if p_command->'photos'<>'null' then perform member_internal.attach_media(mine.actor_id,'post',made,p_command->'photos');end if;
+ if p_command->'photos'<>'null' then
+  begin perform member_internal.attach_media(mine.actor_id,'post',made,p_command->'photos');
+  exception when invalid_parameter_value then raise exception using errcode='22023',message='FEED_REQUEST_INVALID';end;
+ end if;
  return member_internal.remember(mine.actor_id,'create_post',p_operation_key,p_command,
   jsonb_build_object('version',1,'operationKey',p_operation_key,'kind','create_post','postId',made,'postVersion',1));
 end $$;

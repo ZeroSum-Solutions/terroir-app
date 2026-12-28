@@ -92,6 +92,8 @@ select is(pg_temp.said(format('select pg_temp.write(1,51,%L)',c)),'22023 FEED_RE
  (pg_temp.command('  ','everyone'),'only spaces'),(pg_temp.command(repeat('x',5001),'everyone'),'too long'),(pg_temp.command('a'||chr(7),'everyone'),'a control character'),
  (pg_temp.command('x','everyone','{"text":5}'),'a number for words'),(pg_temp.command('x','everyone','{"more":1}'),'one field too many'),(pg_temp.command('x','everyone','{"wines":null}'),'no list of wines'),
  (pg_temp.command('x','everyone','{"photos":[]}'),'photos in another shape'),(pg_temp.command('x','everyone','{"photos":{"photos":[],"shown":["f2134000-0000-4000-8000-000000000001"]}}'),'a photo that a new post showed before'),(pg_temp.command('x','only_me','{"asPage":"f2134000-0000-4000-8000-000000000001"}'),'a page for only me'),
+ (pg_temp.command('x','everyone','{"photos":{"photos":[]}}'),'photos without what was shown'),(pg_temp.command('x','everyone','{"photos":{"shown":[]}}'),'and without photos'),
+ (pg_temp.command(null,'everyone','{"photos":{"photos":[],"shown":[],"more":1}}'),'one part too many'),(pg_temp.command('x','everyone','{"photos":{"photos":[{"mediaId":"x","description":null}],"shown":[]}}'),'a photo with no id'),
  (pg_temp.command('x','everyone','{"kind":"delete_post"}'),'another kind'),('[]'::jsonb,'no object'),(null,'nothing')) v(c,w);
 select is(pg_temp.said($$select public.create_post(null,pg_temp.command('x','everyone'))$$),'22023 FEED_REQUEST_INVALID','no key');
 select is(pg_temp.said($$select pg_temp.write(9,52,pg_temp.command('x','everyone'))$$),'42501 PEOPLE_NOT_JOINED','whoever has not joined');
@@ -101,14 +103,14 @@ select is(pg_temp.after($$select pg_temp.as_user(1);select public.set_member_con
 select is(pg_temp.after($$insert into member_internal.allowance_uses(actor_id,action) select pg_temp.actor(8),'post' from generate_series(1,30)$$,$$select pg_temp.said('select pg_temp.write(8,52,pg_temp.command(''x'',''everyone''))')$$),'54000 SAFETY_SLOW_DOWN','thirty in this hour');
 
 -- Who sees what. Readers by posts of ana's to everyone, members, followers and only me: y or n. `reports` looks past what she can cause.
-create temporary table s_matrix(reader text,state text,sees text,reports text);
+create temporary table s_matrix(reader text,state text,sees text,reports text,primary key(reader,state));
 insert into s_matrix values
  -- matrix
  ('own','plain','yyyy','nnnn'),
  ('own','hidden','nnnn','nnnn'),
  ('own','deleted','nnnn','nnnn'),
  ('own','withdrawn','yyyy','nnnn'),
- ('own','off','yyyy','nnnn'),
+ ('own','off','nnnn','nnnn'),
  ('member','plain','yynn','yyyn'),
  ('member','hidden','nnnn','nnnn'),
  ('member','deleted','nnnn','nnnn'),
@@ -248,20 +250,27 @@ select is((select p.prosrc ~ 'writer_profile.*replay.*author_member_id=mine.memb
 select is((select p.prosrc ~ 'replay.*report_refusal.*lock_case.*report_refusal.*item_facts' from pg_proc p where p.oid='public.report_content(uuid,text,uuid,text,text)'::regprocedure),true,'a report asks before it waits, and again after');
 select is((select p.prosrc ~ 'replay.*review_refusal.*lock_case.*safety_person.*review_refusal.*case_facts' from pg_proc p where p.oid='public.decide_case(uuid,text,uuid,text,text,integer,text,integer,integer,integer)'::regprocedure),true,'and so does a decision');
 select is((select p.prosrc ~ 'case_facts.*lock_pair.*lock_item' from pg_proc p where p.oid='member_internal.lock_case(uuid,text,uuid)'::regprocedure),true,'the writer before the item');
-select is((select p.prosrc ~ 'safety_person.*assert_standing.*w.is_on for share.*use_allowance' from pg_proc p where p.oid='member_internal.assert_can_act(uuid,text,text)'::regprocedure),true,'whoever writes holds the switch and their standing');
+select is((select p.prosrc ~ 'profile.*for no key update.*safety_person.*assert_standing.*w.is_on for share.*use_allowance' from pg_proc p where p.oid='member_internal.assert_can_act(uuid,text,text)'::regprocedure),true,'whoever writes holds the switch and their standing');
 
 -- Going down stops while a post is there. Word for word the check of the down file.
+set local session_replication_role=replica;
+create temporary table s_kept as select * from public.content_reports where kind='post';
+select is((select count(*)>0 from s_kept),true,'a report of a post is there to put back');
+delete from public.content_reports where kind='post';
 select throws_ok($down$do $$begin
  if exists(select 1 from public.posts) or exists(select 1 from public.content_reports where kind='post') then raise exception using errcode='55000',message='POSTS_DOWN_REQUIRES_NO_ROWS';end if;
-end $$;$down$,'55000','POSTS_DOWN_REQUIRES_NO_ROWS','the down file refuses');
+end $$;$down$,'55000','POSTS_DOWN_REQUIRES_NO_ROWS','a post is there');
 delete from public.posts where deleted_at is null;
+select is((select count(*)>0 from public.posts),true,'a deleted one is left');
 select throws_ok($down$do $$begin
  if exists(select 1 from public.posts) or exists(select 1 from public.content_reports where kind='post') then raise exception using errcode='55000',message='POSTS_DOWN_REQUIRES_NO_ROWS';end if;
-end $$;$down$,'55000','POSTS_DOWN_REQUIRES_NO_ROWS','also when only a deleted post is left');
+end $$;$down$,'55000','POSTS_DOWN_REQUIRES_NO_ROWS','only a deleted one');
 delete from public.posts;
+insert into public.content_reports overriding system value select * from s_kept;
 select throws_ok($down$do $$begin
  if exists(select 1 from public.posts) or exists(select 1 from public.content_reports where kind='post') then raise exception using errcode='55000',message='POSTS_DOWN_REQUIRES_NO_ROWS';end if;
-end $$;$down$,'55000','POSTS_DOWN_REQUIRES_NO_ROWS','and when only a report of one is');
+end $$;$down$,'55000','POSTS_DOWN_REQUIRES_NO_ROWS','only a report of one');
+set local session_replication_role=origin;
 select is((select count(distinct r.kind)::integer from member_internal.requests r where r.kind in ('create_post','delete_post')),2,'an answer of each kind is there');
 delete from member_internal.requests where kind in ('create_post','delete_post');
 select is((select count(*)::integer from member_internal.requests r where r.kind in ('create_post','delete_post')),0,'and none after the down file');
