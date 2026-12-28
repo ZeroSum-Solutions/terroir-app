@@ -301,7 +301,8 @@ export const FEED_REFUSALS = {
   /** From `attach_media`. */
   MEDIA_NOT_FOUND: { status: 409, message: "One of these photos isn't available any more. Take it out and try again. Nothing was saved." },
   MEDIA_ITEM_FULL: MEDIA_REFUSALS.MEDIA_ITEM_FULL,
-  FEED_REQUEST_INVALID: { status: 400, message: "Something in this request isn't right. Nothing was saved." },
+  /** Also for a read, so it says nothing about saving. */
+  FEED_REQUEST_INVALID: { status: 400, message: "Something in this request isn't right." },
   FEED_KEY_CONFLICT: { status: 409, message: "This request was already used for something else. Nothing new was saved." },
   /** One answer for missing, deleted, hidden, private and blocked. */
   FEED_NOT_FOUND: { status: 404, message: "We can't find that. It may have been removed." },
@@ -339,6 +340,11 @@ export interface FeedPort {
  * To `service_role` alone, for a visitor after Platform's age check: public_feed (`latest`, `person`, `producer`, `wine`) and
  *   public_post in `posts`, public_comments in `comments_reactions`. They pass null as the reader and find only what is open to
  *   everyone.
+ *
+ * IN STEPS. The first `posts` has create_post without wines, delete_post, `latest` without years and read_post. The first
+ *   `comments_reactions` has add_comment, delete_comment and read_comments, and brings in the deleted post. All the rest comes in later
+ *   migrations: the other commands and views, wines, years, notices and visitors. Until its own is there, each is SAFETY_NOT_OPEN,
+ *   also for a visitor, and never left out in silence: a post with wines is refused, not saved without them.
  *
  * SAFETY learns two kinds, both switched off until their matrix rows are green. `can_see`, `could_open`, `item_facts` and
  *   `is_party` take `post` and then `comment`, by `./rules`. `item_facts` gives a post's words, then a line for each wine as an
