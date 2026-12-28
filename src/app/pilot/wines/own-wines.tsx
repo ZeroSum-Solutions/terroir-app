@@ -62,7 +62,9 @@ function useMine(id: string | null, { check, version }: Asked) {
   useRetryOnReconnect(refused !== null && mayPass(refused), retry);
   /** Whether the list is what is stored now, as far as this page knows. */
   const current = list?.stamp === stamp;
-  return { list, current, refused, retry, more: () => setPlace((before) => ({ ...before, stamp, cursor: list?.next ?? null })) };
+  /** A wine that this page itself took off the list, before the list is read again. */
+  const drop = (key: string) => setRead((before) => before && { ...before, wines: before.wines.filter((wine) => keyOf(wine) !== key) });
+  return { list, current, refused, retry, drop, more: () => setPlace((before) => ({ ...before, stamp, cursor: list?.next ?? null })) };
 }
 
 /** The reader's own bottles of this wine, and a way to say that another of theirs is this wine: the next move until one is linked. The server decides what they may see and link. */
@@ -72,10 +74,12 @@ export function OwnWines({ wineId, accountId, check }: { wineId: string; account
   const sending = useRef(false), here = useRef(true), line = useRef<HTMLParagraphElement>(null), leaving = useRef(false);
   const asked = { check, version }, linked = useMine(wineId, asked), title = useId();
   // The button waits for the list, and is drawn anew when its tone changes: fading from white to red, its words can't be read.
-  const next = linked.list?.wines.length === 0 ? "primary" : "secondary";
+  const none = linked.current && linked.list?.wines.length === 0, next = none ? "primary" : "secondary";
   // The row that was pressed goes away or is switched off, and the focus with it. Someone who has gone on elsewhere keeps theirs.
-  // A tap on a phone moves no focus: it is still on the heading of the choice that the press was in.
-  useEffect(() => { if (said && (focusIsFree() || document.activeElement!.matches(said.kind === "link" ? ":disabled, h3" : ":disabled"))) line.current?.focus(); }, [said]);
+  // A tap on a phone moves no focus: it is still on the heading of the choice that the press was in, or on a row.
+  useEffect(() => { if (said && (focusIsFree() || document.activeElement!.matches(said.kind === "link" ? ":disabled, h3, li" : ":disabled, li"))) line.current?.focus(); }, [said]);
+  // Where there is no button yet to go back to, the focus stays where the person goes next.
+  useEffect(() => { if (!choosing) leaving.current = false; }, [choosing]);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
 
   async function send(kind: LinkCommand["kind"], wine: OwnWine) {
@@ -90,6 +94,7 @@ export function OwnWines({ wineId, accountId, check }: { wineId: string; account
     if (!sent.ok && (sent.code === ACCOUNT_CHANGED || sent.status === 401)) recheckAccount();
     // The choice may have been opened while a link was being taken back.
     if (sent.ok && kind === "link") setChoosing(false);
+    if (sent.ok && kind === "unlink") linked.drop(keyOf(wine));
     setSaid(sent.ok ? { tone: "ok", text: DONE[kind], kind } : { tone: "risk", text: sent.message, kind });
     // Also after a refusal or no answer: the list then shows what is stored.
     setVersion((value) => value + 1);
@@ -111,7 +116,7 @@ export function OwnWines({ wineId, accountId, check }: { wineId: string; account
         </div>
       ) : linked.list || linked.refused ? (
         <div ref={(part) => { if (part && leaving.current) { leaving.current = false; if (focusIsFree()) part.querySelector("button")?.focus(); } }}>
-          <PressButton key={next} tone={next} className="mt-md" onClick={() => { setSaid(null); setChoosing(true); }}>{linked.list?.wines.length ? "Link another wine" : "Link one of your wines"}</PressButton>
+          <PressButton key={next} tone={next} className="mt-md" onClick={() => { setSaid(null); setChoosing(true); }}>{linked.list && !none ? "Link another wine" : "Link one of your wines"}</PressButton>
         </div>
       ) : null}
     </section>
@@ -131,24 +136,26 @@ function Wines({ mine: { list, current, refused, retry, more }, empty, busy, act
 }) {
   // Rows from before a press that can't be read again may be wrong now. While that read is under way they can't be pressed.
   const shown = current || !refused ? list : null;
-  const part = useRef<HTMLUListElement>(null), pressed = useRef<{ list: typeof list; row: number } | null>(null);
-  /** The pressed button goes away, or is below the new rows, so the first of those takes over. */
+  const part = useRef<HTMLDivElement>(null), pressed = useRef<{ list: typeof list; row: number } | null>(null);
+  /** The pressed button goes away, or is below the new rows, so the first of those takes over. After no answer, "Try again" does. */
   const press = (act: () => void) => { pressed.current = { list, row: shown?.wines.length ?? 0 }; act(); };
   useEffect(() => {
     const was = pressed.current;
-    if (!was || !list || list === was.list) return;
-    pressed.current = null;
-    if (focusIsFree() || document.activeElement!.hasAttribute("data-reads")) (part.current?.children[was.row] as HTMLElement | undefined)?.focus();
-  }, [list]);
+    if (!was || (list === was.list && !refused)) return;
+    const button = part.current?.querySelector<HTMLElement>(":scope > [data-reads]"), rows = part.current?.querySelectorAll("li") ?? [];
+    if (!refused) pressed.current = null;
+    // Someone who has gone on to the other list keeps their focus.
+    if (focusIsFree() || document.activeElement === button) (refused ? button : rows[was.row] ?? rows[rows.length - 1])?.focus();
+  }, [list, refused]);
   return (
-    <div className="mt-md grid justify-items-start gap-sm">
+    <div ref={part} className="mt-md grid justify-items-start gap-sm">
       {shown && shown.wines.length > 0 ? (
-        <ul ref={part} className="w-full divide-y divide-rule">
+        <ul className="w-full divide-y divide-rule">
           {shown.wines.map((wine) => {
             const words = wineWords(wine), key = keyOf(wine), place = wine.venueName ?? "Your own cellar";
             const attributes = { "aria-label": `${act}: ${words}, ${place}, ${wine.volumeMl} ml`, disabled: busy !== null || !current, onClick: () => onAct(wine) };
             return (
-              <li key={key} tabIndex={-1} className="flex flex-wrap items-center justify-between gap-sm py-sm outline-none">
+              <li key={key} tabIndex={-1} className="flex flex-wrap items-center justify-between gap-sm py-sm focus-ring">
                 <div className="min-w-0 flex-1 basis-48">
                   <p className="font-medium wrap-anywhere">{words}</p>
                   <p className="text-body-sm text-ink-soft wrap-anywhere">{place}, {wine.volumeMl} ml</p>

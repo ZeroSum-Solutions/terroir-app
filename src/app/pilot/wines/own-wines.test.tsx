@@ -117,6 +117,7 @@ describe("the reader's own bottles of a wine", () => {
     server.onRead = async (reply) => { await gate.wait; return reply(); };
     await click(button(page, row("Remove link", 1)));
     expect([button(page, "Show more").disabled, button(page, row("Remove link", 2)).disabled]).toEqual([true, true]);
+    expect(rows(page), "nor shows the wine whose link is gone").toEqual(["Clos Exemple, Bottle 2, 2019"]);
     await gate.release();
     expect(rows(page)).toEqual([2, 3].map((n) => `Clos Exemple, Bottle ${n}, 2019`));
   });
@@ -212,14 +213,31 @@ describe("the reader's own bottles of a wine", () => {
     expect(document.activeElement).toBe(page.querySelectorAll("li")[2]);
   });
 
+  it("leaves the focus on the other list when a part arrives late", async () => {
+    server.wines = [1, 2, 3].flatMap((n) => [own(n, { wine: LINKED }), own(n + 10)]);
+    server.limit = 2;
+    const page = await open(), gate = later();
+    await click(button(page, "Link another wine"));
+    const [mine, others] = [...page.querySelectorAll("button")].filter(({ textContent }) => textContent === "Show more");
+    server.onRead = async (reply) => { await gate.wait; return reply(); };
+    mine.focus();
+    await click(mine);
+    others.focus();
+    await gate.release();
+    expect(rows(page)).toHaveLength(5);
+    expect(document.activeElement).toBe(others);
+  });
+
   it("keeps the list when the next part fails, and tries again from there", async () => {
     server.wines = [own(1), own(2), own(3)];
     server.limit = 2;
     const page = await open();
     await click(button(page, "Link one of your wines"));
     server.onRead = async () => Response.json({}, { status: 503 });
+    button(page, "Show more").focus();
     await click(button(page, "Show more"));
     expect(rows(page)).toHaveLength(2);
+    expect(document.activeElement).toBe(button(page, "Try again"));
     server.onRead = async (reply) => reply();
     await click(button(page, "Try again"));
     expect(rows(page)).toHaveLength(3);

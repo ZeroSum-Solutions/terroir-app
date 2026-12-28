@@ -150,6 +150,16 @@ describe("whose page it is", () => {
     expect(visible(page)).not.toContain("Checking your account…");
   });
 
+  it("shows no failure of a first read while it asks again", async () => {
+    server.onRead = async () => Response.json({}, { status: 503 });
+    const page = await open(), gate = later();
+    server.onRead = async (reply) => { await gate.wait; return reply(); };
+    await backToTab();
+    expect(visible(page)).toBe("WineLoading…");
+    await gate.release();
+    expect(visible(page)).toContain("Cuvée Modèle");
+  });
+
   it("doesn't repeat an old failure while it asks again", async () => {
     withBottle();
     const page = await open(), gate = later();

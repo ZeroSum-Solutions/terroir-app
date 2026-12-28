@@ -84,7 +84,8 @@ export function WineClient({ id, edition, brokenEdition = false }: { id: string 
           : <PressButton onClick={readAgain}>Try again</PressButton>}
     </div>
   ) : null;
-  if (!shown) return <><Head name="Wine" />{failed ?? <p role="status" className="text-control text-ink-soft">Loading…</p>}</>;
+  // While the page asks again who is here, the failure from before says nothing.
+  if (!shown) return <><Head name="Wine" />{(refused?.check === checks ? failed : null) ?? <p role="status" className="text-control text-ink-soft">Loading…</p>}</>;
 
   const { page, accountId } = shown;
   const chosen = page.vintages.find(({ editionId }) => editionId === edition) ?? null;

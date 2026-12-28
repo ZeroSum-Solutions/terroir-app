@@ -13,7 +13,7 @@ import { refuse, unavailable, words } from "./wines-answers";
 const BODY_LIMIT = 32768;
 /** Only about this try: an earlier one with the same key may have been saved, and its answer lost. */
 const NOTHING_SAVED = "Terroir can't answer right now, and this try saved nothing. Try again in a moment.";
-const MAYBE_SAVED = "We don't know if this was saved. Send it again in a moment. Nothing is saved twice.";
+const MAYBE_SAVED = "We don't know if this was saved. Look at the wine again before you send another request.";
 
 /** The app may reach a server before the migration that brings the function (0208 and 0209). Then nothing ran. */
 const isMissing = (error: unknown): boolean => error instanceof MemberCallFailed && (error.cause as { code?: unknown } | undefined)?.code === "PGRST202";
