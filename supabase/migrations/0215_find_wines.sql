@@ -60,7 +60,15 @@ create index wine_page_editions_year_idx on public.wine_page_editions(year,wine_
 -- Every word that some page has or had, once. A typed word is compared with these, not with each page that has them. None is taken
 -- away: a word without a page finds nothing.
 create table member_internal.wine_words (word text collate "C" primary key);
-create index wine_words_end_idx on member_internal.wine_words(reverse(word) collate "C");
+-- A word of five letters or more, as it is and with each one of its letters left out. Two words that are one slip apart have one of
+-- these in common, so a slip is looked up, and never compared with every word that begins or ends the same.
+create table member_internal.wine_word_gaps (
+ gap text collate "C" not null,
+ word text collate "C" not null references member_internal.wine_words(word) on delete cascade,
+ primary key(gap,word)
+);
+create function member_internal.word_gaps(p text) returns setof text language sql immutable rows 10 set search_path='' as $$
+ select p union select left(p,i-1)||substr(p,i+1) from generate_series(1,char_length(p)) i $$;
 -- Every word a page can be found by, in each form it can be typed in. `named` has a bit for each word of the two names, and a 1 for
 -- those that this is a form of, so that the words nobody typed can be counted.
 create table member_internal.wine_page_words (
@@ -87,7 +95,10 @@ language sql volatile security definer set search_path='' as $$
   cross join (select repeat('0',count(*)::integer)::varbit zero from part) z
   cross join lateral (select case when f.n is null then z.zero else set_bit(z.zero,f.n-1,1) end bits) b group by f.word,z.zero;
  -- In one order, so that two pages with the same new words don't wait for each other.
- insert into member_internal.wine_words(word) select w.word from member_internal.wine_page_words w where w.wine_id=p.wine_id order by w.word on conflict do nothing $$;
+ with fresh as (
+  insert into member_internal.wine_words(word) select w.word from member_internal.wine_page_words w where w.wine_id=p.wine_id order by w.word on conflict do nothing returning word)
+ insert into member_internal.wine_word_gaps(gap,word) select g.gap,f.word from fresh f cross join lateral member_internal.word_gaps(f.word) g(gap)
+ where char_length(f.word)>=5 and f.word collate "default" ~ '^[[:alpha:]]+$' $$;
 create function member_internal.wine_page_changed() returns trigger language plpgsql volatile security definer set search_path='' as $$
 begin
  perform member_internal.index_wine_page(new);
@@ -104,27 +115,21 @@ language sql stable security definer set search_path='' as $$
   then not member_internal.is_hidden('wine_page',p_wine_id) else true end $$;
 
 -- How well each page fits the words: fitOf. A year fits a page with that vintage, and "nv" one with a non-vintage. A word is near
--- when it is the start of one, or one slip away from one of five letters or more. One slip leaves the first or the last letters
--- as they are, so the two indexes find them all. A word typed twice counts twice.
+-- when it is the start of one, or one slip away from one of five letters or more. A word typed twice counts twice.
 -- However much is typed, a word that many pages have is compared once, and a page's word is read once: each typed word is a bit,
 -- `same` has those that are this word and `any` those that are near too.
 create function member_internal.fit_wines(p_text text) returns table(wine_id uuid,fit text,missing integer,others integer)
 language sql stable security definer set search_path='' as $$
  with typed as (select x.word collate "C" word,x.n::integer n,count(*) over()::integer total from unnest(member_internal.find_words(p_text,true)) with ordinality x(word,n)
  ), asked as materialized (
-  select t.word,bit_or(set_bit(repeat('0',t.total)::varbit,t.n-1,1)) bits,repeat('0',t.total)::varbit zero,t.word collate "default" ~ '^[[:alpha:]]+$' letters,
-   char_length(t.word) size,greatest(2,(char_length(t.word)-1)/2) sure from typed t group by t.word,t.total
+  select t.word,bit_or(set_bit(repeat('0',t.total)::varbit,t.n-1,1)) bits,repeat('0',t.total)::varbit zero,t.word collate "default" ~ '^[[:alpha:]]+$' letters,char_length(t.word) size from typed t group by t.word,t.total
  ), near as (
   select a.bits same,a.bits any_bits,v.word from asked a join member_internal.wine_words v on v.word=a.word
   union all
   select a.zero,a.bits,v.word from asked a join member_internal.wine_words v on v.word>a.word and v.word<a.word||chr(1114111) where a.letters and a.size>1
   union all
-  select a.zero,a.bits,v.word from asked a join member_internal.wine_words v on v.word>=left(a.word,a.sure) and v.word<left(a.word,a.sure)||chr(1114111)
-  where a.letters and a.size>=4 and char_length(v.word) between greatest(5,a.size-1) and a.size+1 and v.word collate "default" ~ '^[[:alpha:]]+$' and member_internal.one_letter_slip(a.word,v.word)
-  union all
-  select a.zero,a.bits,v.word from asked a join member_internal.wine_words v on reverse(v.word) collate "C">=left(reverse(a.word),a.sure) collate "C"
-   and reverse(v.word) collate "C"<(left(reverse(a.word),a.sure)||chr(1114111)) collate "C"
-  where a.letters and a.size>=4 and char_length(v.word) between greatest(5,a.size-1) and a.size+1 and v.word collate "default" ~ '^[[:alpha:]]+$' and member_internal.one_letter_slip(a.word,v.word)
+  select a.zero,a.bits,v.word from asked a cross join lateral member_internal.word_gaps(a.word) g(gap) join member_internal.wine_word_gaps v on v.gap=g.gap
+  where a.letters and a.size>=4 and member_internal.one_letter_slip(a.word,v.word)
  ), meant as materialized (select n.word,bit_or(n.same) same,bit_or(n.any_bits) any_bits from near n group by n.word
  ), hit as (
   select w.wine_id,m.same,m.any_bits,w.named from meant m join member_internal.wine_page_words w on w.word=m.word
@@ -232,8 +237,10 @@ begin
 end $$;
 
 alter table member_internal.wine_words enable row level security;
+alter table member_internal.wine_word_gaps enable row level security;
 alter table member_internal.wine_page_words enable row level security;
 revoke all on member_internal.wine_words from public,anon,authenticated,service_role;
+revoke all on member_internal.wine_word_gaps from public,anon,authenticated,service_role;
 revoke all on member_internal.wine_page_words from public,anon,authenticated,service_role;
 revoke all on all functions in schema member_internal from public,anon,authenticated,service_role;
 revoke all on function public.public_find_wines(jsonb),public.public_wine_choices(text),public.start_label_reading() from public,anon,authenticated,service_role;

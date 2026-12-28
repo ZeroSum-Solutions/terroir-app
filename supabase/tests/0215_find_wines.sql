@@ -40,9 +40,9 @@ select is((select string_agg(r||' '||p.proname,', ' order by r,p.proname) from p
  and p.proname in ('public_find_wines','public_wine_choices','start_label_reading') and has_function_privilege(r,p.oid,'execute')),
  'authenticated start_label_reading, service_role public_find_wines, service_role public_wine_choices','one role for each function');
 select is((select count(*)::integer from pg_proc p,unnest(array['anon','authenticated','service_role']) r where p.pronamespace='member_internal'::regnamespace and has_function_privilege(r,p.oid,'execute')),0,'and none for the inner ones');
-select is((select string_agg(r||' '||p||' '||t,', ') from unnest(array['anon','authenticated','service_role']) r,unnest(array['select','insert','update','delete']) p,unnest(array['wine_words','wine_page_words']) t
+select is((select string_agg(r||' '||p||' '||t,', ') from unnest(array['anon','authenticated','service_role']) r,unnest(array['select','insert','update','delete']) p,unnest(array['wine_words','wine_word_gaps','wine_page_words']) t
  where has_table_privilege(r,'member_internal.'||t,p)),null,'nobody reads or writes the words');
-select is((select bool_and(relrowsecurity) from pg_class where oid in ('member_internal.wine_words'::regclass,'member_internal.wine_page_words'::regclass)),true,'row security is on');
+select is((select bool_and(relrowsecurity) from pg_class where oid in ('member_internal.wine_words'::regclass,'member_internal.wine_word_gaps'::regclass,'member_internal.wine_page_words'::regclass)),true,'row security is on');
 select is((select string_agg(p.proname,' ' order by p.proname) from pg_proc p where p.pronamespace='public'::regnamespace and p.proconfig @> array['statement_timeout=4s']),'public_find_wines public_wine_choices','a search has a time limit');
 
 -- Nothing is there yet.
@@ -117,6 +117,10 @@ select is((select concat_ws(' ',f.fit,f.missing,f.others) from member_internal.f
  r.words||' for '||r.key) from s_fit r;
 -- What bounds the work of a search: each word is there once, however many pages have it.
 select is((select string_agg(w.word,' ') from member_internal.wine_page_words w where not exists(select 1 from member_internal.wine_words v where v.word=w.word)),null,'every word of a page is one that typed words are compared with');
+select is((select string_agg(v.word,' ') from member_internal.wine_words v where char_length(v.word)>=5 and v.word collate "default" ~ '^[[:alpha:]]+$'
+ and (select count(*) from member_internal.wine_word_gaps g where g.word=v.word)<>(select count(*) from member_internal.word_gaps(v.word))),null,'and has each form with a letter left out');
+select is((select string_agg(x.typed,' ') from unnest(array['chateu','chateaux','chatexu','chaetau','hcateau','chatea','xchateau','hateau']) x(typed)
+ where not exists(select 1 from member_internal.word_gaps(x.typed) a(gap) join member_internal.word_gaps('chateau') b(gap) using(gap))),null,'a letter less, more, other or swapped has a form in common');
 select is((select concat_ws(' ',f.fit,f.missing,f.others) from member_internal.fit_wines((select string_agg('chatea'||chr(96+i),' ') from generate_series(1,25) i)) f where f.wine_id=pg_temp.wine('orsay')),'close 0 3','twenty-five words near the same one');
 select is((select concat_ws(' ',f.fit,f.missing,f.others) from member_internal.fit_wines(rtrim(repeat('orsay ',30)||repeat('hill ',29))) f where f.wine_id=pg_temp.wine('orsay')),'part 29 3','each time a word is typed counts');
 select is((select count(*)::integer from (select f.wine_id from s_fit r cross join lateral member_internal.fit_wines(r.words) f group by r.words,f.wine_id having count(*)>1) x),0,'a page is in a list once');
