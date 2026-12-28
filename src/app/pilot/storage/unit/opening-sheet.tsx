@@ -14,11 +14,11 @@ import { Sheet } from "./sheet";
 
 /**
  * What is in one opening. Each bottle can be moved or taken out. While a bottle is being moved, it asks which slot of a deep opening
- * that one goes to.
+ * that one goes to. While what was read is `old` nothing can be done, and `failed` says that it couldn't be read again.
  */
-export function OpeningSheet({ cellar, opened: { unit, bottles }, at, moving, place, busy, trouble, arrange, onMove, onPut, onClose }: {
-  cellar: Cellar; opened: StorageRead<"unit">; at: Opening; moving: InSlot | null; place: string; busy: boolean; trouble: ReactNode;
-  arrange: (moves: Move[], words: string) => void; onMove: (bottle: InSlot) => void; onPut: (to: Address) => void; onClose: () => void;
+export function OpeningSheet({ cellar, opened: { unit, bottles }, at, moving, busy, old, failed, trouble, arrange, onMove, onPut, onReload, onClose }: {
+  cellar: Cellar; opened: StorageRead<"unit">; at: Opening; moving: InSlot | null; busy: boolean; old: boolean; failed: boolean; trouble: ReactNode;
+  arrange: (moves: Move[], words: string) => void; onMove: (bottle: InSlot) => void; onPut: (to: Address) => void; onReload: () => void; onClose: () => void;
 }) {
   const { pile, holds } = unit.rows[at.row - 1];
   const here = inOpening(bottles, at);
@@ -26,7 +26,7 @@ export function OpeningSheet({ cellar, opened: { unit, bottles }, at, moving, pl
   const lines = pile ? byWine(here).map(({ words, rows }) => ({ words, bottle: rows[0], about: count(rows.length, "bottle", "bottles") }))
     : here.map((one) => ({ words: wineWords(one.bottle), bottle: one, about: holds > 1 ? depthName(unit.rows, one) : null }));
   const takeOut = ({ bottle }: (typeof lines)[number]) => arrange(
-    [{ bottleId: bottle.bottle.bottleId, from: { unitId: unit.unitId, ...addressOf(bottle) }, to: null }], `${shortWords(bottle)} is out of its slot. It stays in ${place}.`,
+    [{ bottleId: bottle.bottle.bottleId, from: { unitId: unit.unitId, ...addressOf(bottle) }, to: null }], `${shortWords(bottle)} is out of its slot.`,
   );
   const inside = lines.length === 0 ? <p className="text-control text-ink-soft">{holds > 1 ? `Empty. It holds ${count(holds, "bottle", "bottles")}.` : "Empty."}</p> : (
     <ul className="grid gap-md">
@@ -50,7 +50,13 @@ export function OpeningSheet({ cellar, opened: { unit, bottles }, at, moving, pl
   return (
     <Sheet title={openingName(at)} busy={busy} check={cellar.check} onClose={onClose}>
       {trouble}
-      <fieldset disabled={busy || trouble !== null} className="grid min-w-0 gap-lg">
+      {failed && !trouble && !busy ? (
+        <div className="grid justify-items-start gap-sm rounded-md bg-risk-wash p-sm text-control text-risk-ink">
+          <p role="alert">We couldn’t load this slot again. Check the connection.</p>
+          <PressButton size="sm" onClick={({ currentTarget }) => { currentTarget.closest("dialog")?.querySelector<HTMLElement>("h2")?.focus(); onReload(); }}>Try again</PressButton>
+        </div>
+      ) : null}
+      <fieldset disabled={busy || old || trouble !== null} className="grid min-w-0 gap-lg">
         {moving ? (
           <>
             <p className="text-control wrap-anywhere">Moving {wineWords(moving.bottle)} from {slotName(unit.rows, moving)}. Where does it go?</p>
@@ -75,7 +81,7 @@ export function OpeningSheet({ cellar, opened: { unit, bottles }, at, moving, pl
       {/* The list above can be long, and what is being sent always shows. */}
       <div className={cn("flex flex-wrap items-center gap-md", busy && styles.sending)}>
         <PressButton disabled={busy} onClick={onClose}>Close</PressButton>
-        <p role="status" className="text-control text-ink-soft">{busy ? "Saving…" : ""}</p>
+        <p role="status" className="text-control text-ink-soft">{busy ? "Saving…" : old && !failed && !trouble ? "Loading what is saved…" : ""}</p>
       </div>
     </Sheet>
   );

@@ -9,7 +9,7 @@ import { guarded } from "@/lib/pilot/guarded-link";
 import type { StorageUnit } from "@/domains/pilot/storage/port";
 import { Photo } from "../../media/photo";
 import styles from "../../service/pilot-flow.module.css";
-import { CARD, useLeaveGuardWithWords } from "../../setup/setup-api";
+import { CARD, useLeaveGuard, useLeaveGuardWithWords } from "../../setup/setup-api";
 import { CellarOnly, Failed, Named, OFF } from "../cellar-only";
 import { leaveWords } from "../parting-words";
 import { UnitForm } from "../unit-form";
@@ -29,10 +29,14 @@ export function UnitDetail() {
 
 function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
   const router = useRouter();
-  const { value, refused, stale, reload } = useStorageRead({ view: "unit", tenantId: cellar.tenantId, id }, cellar);
+  const { value, refused, stale, old, reload } = useStorageRead({ view: "unit", tenantId: cellar.tenantId, id }, cellar);
   /** What is sent from the slots. */
   const command = useStorageCommand(cellar);
   const [last, setLast] = useState<Step | null>(null);
+  // Here, because the slots can go off the page before the answer comes.
+  useLeaveGuard(command.busy);
+  /** A change of the slots had been saved, as its second try says, before the unit went. */
+  const [settled, setSettled] = useState(false);
   const removal = useStorageCommand(cellar);
   const [doing, setDoing] = useState<"change" | "delete" | null>(null);
   const [saved, setSaved] = useState(false);
@@ -81,10 +85,15 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
     if (!refused) return <Named title={TITLE}><p role="status" className="text-control text-ink-soft">Loading…</p></Named>;
     // It can be the person's own delete that took it, and only the answer was lost. Sent again, the server says so.
     const again = async () => { if (await removal.resend()) deleted(); };
+    // The same goes for a change of its slots.
+    const slotsAgain = async () => { if (await command.resend()) setSettled(true); };
+    if (command.busy) return <Named title={TITLE}><p role="status" className="text-control text-ink-soft">Saving…</p></Named>;
     return (
       <Named title={TITLE}>
         <div ref={page}>
-          {removal.problem && removal.unsure ? <Failed words={removal.problem.words} onRetry={again} verb="Send again" /> : <Failed words={refused.words} onRetry={reload} />}
+          {removal.problem && removal.unsure ? <Failed words={removal.problem.words} onRetry={again} verb="Send again" />
+            : command.unsure && refused.code === "STORAGE_NOT_FOUND" ? <Failed words={command.problem!.words} onRetry={slotsAgain} verb="Send again" />
+              : <Failed words={`${settled ? "Your last change was saved. " : command.problem && !command.unsure ? "Your last change wasn’t saved. " : ""}${refused.words}`} onRetry={reload} />}
         </div>
         <p>{back}</p>
       </Named>
@@ -125,7 +134,7 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
         {doing === "change" ? <UnitForm cellar={cellar} opened={shown} onSaved={() => close(true, true)} onClose={(again) => close(again)} reload={reload} />
           : doing === "delete" ? <DeleteUnit command={removal} unit={doomed ?? unit} done={gone} onDeleted={deleted} onClose={close} /> : (
             <>
-              <SlotMap cellar={cellar} opened={shown} command={command} last={last} setLast={setLast} stale={stale} refused={refused} reload={reload} />
+              <SlotMap cellar={cellar} opened={shown} command={command} last={last} setLast={setLast} stale={stale} old={old} refused={refused} reload={reload} />
               {unit.photo ? <Photo photo={unit.photo} /> : null}
             </>
           )}

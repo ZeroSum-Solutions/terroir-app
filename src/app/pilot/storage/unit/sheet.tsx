@@ -15,7 +15,8 @@ function settle(event: Pick<MouseEvent, "detail" | "preventDefault" | "stopPropa
  * A native modal dialog for as long as it is mounted. Escape and a press beside it close it, but not while something is sent: the
  * answer has to be seen. The focus starts on the title, and the browser gives it back at the end. The second half of a double tap does
  * nothing, in the sheet and on what lies under it. A modal keeps the rest of the page from being pressed, so it steps aside while the page is held for an account check, and
- * comes back when `check` says that the account was confirmed again.
+ * comes back when `check` says that the account was confirmed again. Then it starts on its title once more: a second press of the key that
+ * asked for the check would land on the button that had the focus before.
  */
 export function Sheet({ title, busy, check, onClose, children }: { title: string; busy: boolean; check: number; onClose: () => void; children: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -24,18 +25,14 @@ export function Sheet({ title, busy, check, onClose, children }: { title: string
   const beside = useRef(false);
   /** The page closed it itself: for good, or until the account is confirmed. */
   const aside = useRef(false);
-  /** What had the focus last. */
-  const focused = useRef<HTMLElement | null>(null);
   const id = useId();
 
   useLayoutEffect(() => {
     const shown = dialog.current;
     if (!shown || shown.open) return;
-    const before = focused.current;
     aside.current = false;
     shown.showModal();
-    // When it comes back, a long list stays where the person was in it.
-    (before?.isConnected ? before : heading.current)?.focus({ preventScroll: before !== null });
+    heading.current?.focus();
     opened.current = performance.now();
   }, [check]);
   useLayoutEffect(() => {
@@ -63,7 +60,6 @@ export function Sheet({ title, busy, check, onClose, children }: { title: string
     // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions
     <dialog
       ref={dialog} className={styles.sheet} aria-labelledby={id} onClickCapture={(event) => settle(event, opened.current)}
-      onFocus={({ target }) => { focused.current = target; }}
       onCancel={(event) => { event.preventDefault(); close(); }}
       onClose={({ currentTarget }) => {
         // A browser may close it whatever the page says, on a second Escape for example.

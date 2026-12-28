@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { STORAGE_REFUSALS } from "@/domains/pilot/storage/port";
 import { cleanup, mount } from "@/test/render";
 import { alerts, button, settle } from "../storage-test-helpers";
-import { at, inSheet, opening, press, pressNamed, pressSlot, RED, sheet, status, testRack, WHITE } from "./slot-map-test-kit";
+import { at, inSheet, opening, press, pressNamed, pressSlot, RED, sheet, status, testRack, WHITE } from "./slot-map-test-helpers";
 import { UnitDetail } from "./unit-detail";
 
 const page = vi.hoisted(() => ({ query: "" }));
@@ -150,14 +150,14 @@ describe("moving and taking out", () => {
     expect([status(), sheet(), rack.server.sent]).toEqual([[], null, []]);
   });
 
-  it("takes one out of a pile, and it stays in its place", async () => {
+  it("takes one out of a pile", async () => {
     for (const bottleId of [rack.red[0], rack.red[1], rack.white[0]]) await rack.put(bottleId, at(3, 1, null));
     await open();
     await pressSlot("3/1");
     expect(inSheet()).toEqual([RED, "2 bottles", WHITE, "1 bottle"]);
     await pressNamed(`Take one out: ${RED}`);
     expect(await rack.saved()).toHaveLength(2);
-    expect(status()).toEqual([`${RED} is out of its slot. It stays in Test kitchen.`]);
+    expect(status()).toEqual([`${RED} is out of its slot.`]);
   });
 });
 

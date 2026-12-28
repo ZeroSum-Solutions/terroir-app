@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { STORAGE_REFUSALS } from "@/domains/pilot/storage/port";
 import { cleanup, click, mount } from "@/test/render";
 import { alerts, button, plainRow, settle, submit } from "../storage-test-helpers";
-import { at, comeBack, opening, press, pressNamed, pressSlot, quiet, RED, sheet, status, testRack } from "./slot-map-test-kit";
+import { at, comeBack, opening, press, pressNamed, pressSlot, quiet, RED, sheet, status, testRack } from "./slot-map-test-helpers";
 import { UnitDetail } from "./unit-detail";
 
 /** What happens on another phone, on a slow connection or behind the page while a person works on the slots. */
@@ -74,6 +74,22 @@ describe("when another phone changes the rows", () => {
   });
 });
 
+describe("when another phone moves the bottles", () => {
+  it.each([["to another slot", at(1, 3)], ["out of the rack", null]] as const)("stops moving a bottle that went %s, so it doesn't change places from there", async (_, to) => {
+    await rack.put(rack.red[0], at(1, 1));
+    await rack.put(rack.white[0], at(1, 2));
+    await open();
+    await pressSlot("1/1");
+    await pressNamed(`Move ${RED}`);
+    await rack.put(rack.red[0], to, at(1, 1));
+    await comeBack();
+    expect(status()[0]).toMatch(to ? /so it isn’t being moved\. Press its slot to start again\.$/ : /has no slot here any more/);
+    rack.server.sent = [];
+    await pressSlot("1/2");
+    expect([rack.server.sent, sheet()?.querySelector("h2")?.textContent]).toEqual([[], "Row 1, column 2"]);
+  });
+});
+
 describe("while a change is on its way", () => {
   it("says so, and nothing else can start", async () => {
     await rack.put(rack.red[0], at(1, 1));
@@ -92,6 +108,43 @@ describe("while a change is on its way", () => {
     expect((await rack.saved()).map(([, slot]) => slot)).toEqual([at(1, 2)]);
     await press("Change");
     expect(document.querySelector("form")).not.toBeNull();
+  });
+
+  it("keeps an unclear change when the person looks at what is saved, because it can still arrive", async () => {
+    await rack.put(rack.red[0], at(1, 1));
+    await open();
+    await pressSlot("1/1");
+    await pressNamed(`Move ${RED}`);
+    rack.server.sent = [];
+    rack.server.next = ["lost"];
+    await pressSlot("1/2");
+    await press("See what is saved");
+    await pressSlot("1/3");
+    expect([sheet(), rack.server.sent.length, alerts()[0]]).toEqual([null, 1, expect.stringContaining("we don’t know if this was saved")]);
+    await press("Send again");
+    expect(new Set(rack.server.sent.map(({ operationKey }) => operationKey)).size).toBe(1);
+    expect([await rack.saved(), alerts()]).toEqual([[[rack.red[0], at(1, 2)]], []]);
+  });
+
+  it("holds the page and keeps the answer, also when the rack was deleted meanwhile", async () => {
+    await rack.put(rack.red[0], at(1, 1));
+    const shown = await mount(<><UnitDetail /><a href="#collection">Collection</a></>);
+    await settle();
+    await pressSlot("1/1");
+    await pressNamed(`Move ${RED}`);
+    const sent = held(Response.json({}, { status: 503 }));
+    rack.server.next = [sent.promise];
+    await pressSlot("1/2");
+    rack.server.nextRead = [Response.json({ code: "STORAGE_NOT_FOUND", message: "Gone" }, { status: 404 })];
+    await comeBack();
+    expect([opening("1/2"), status()]).toEqual([null, ["Saving…"]]);
+    const leaving = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leaving);
+    expect(leaving.defaultPrevented).toBe(true);
+    await sent.arrive();
+    expect(alerts()[0]).toContain("we don’t know if this was saved");
+    await press("Send again");
+    expect(shown.textContent).toContain(`Your last change was saved. ${STORAGE_REFUSALS.STORAGE_NOT_FOUND.message}`);
   });
 
   it("keeps an unclear answer on the screen, whatever else is pressed", async () => {
@@ -188,5 +241,48 @@ describe("when the page is held for an account check", () => {
     rack.server.workspaces = null;
     await comeBack();
     expect(document.activeElement).toBe(opening("1/2"));
+  });
+
+  it("starts the sheet on its title again, so a second Enter on Try again takes nothing out", async () => {
+    await rack.put(rack.red[0], at(1, 2));
+    await open();
+    await pressSlot("1/2");
+    document.querySelector<HTMLElement>(`button[aria-label="Take out ${RED}"]`)!.focus();
+    await comeBack();
+    expect(document.activeElement).toBe(sheet()!.querySelector("h2"));
+  });
+
+  it("lets nothing be done in the sheet until the slot was read again, and says there when it can't be", async () => {
+    await rack.put(rack.red[0], at(1, 2));
+    await open();
+    await pressSlot("1/2");
+    const read = held(Response.json({}, { status: 503 }));
+    rack.server.nextRead = [read.promise];
+    await comeBack();
+    const off = () => sheet()!.querySelector("fieldset")!.disabled;
+    expect([off(), sheet()!.textContent]).toEqual([true, expect.stringContaining("Loading what is saved…")]);
+    await read.arrive();
+    expect([off(), sheet()!.querySelector('[role="alert"]')!.textContent]).toEqual([true, "We couldn’t load this slot again. Check the connection."]);
+    const again = [...sheet()!.querySelectorAll("button")].find((one) => one.textContent === "Try again")!;
+    await click(again);
+    await settle();
+    expect([off(), sheet()!.querySelector('[role="alert"]'), document.activeElement]).toEqual([false, null, sheet()!.querySelector("h2")]);
+  });
+
+  it("takes the focus to a refusal that came behind the check once the page is shown", async () => {
+    await rack.put(rack.red[0], at(1, 1));
+    await open();
+    await pressSlot("1/1");
+    await pressNamed(`Move ${RED}`);
+    const sent = held(Response.json({ code: "STORAGE_BOTTLE_MOVED", message: "Moved" }, { status: 409 }));
+    rack.server.next = [sent.promise];
+    await pressSlot("1/2");
+    noAccountCheck();
+    await comeBack();
+    await sent.arrive();
+    expect((document.activeElement as HTMLElement).dataset.why).toBeUndefined();
+    rack.server.workspaces = null;
+    await comeBack();
+    expect(document.activeElement?.textContent).toBe(STORAGE_REFUSALS.STORAGE_BOTTLE_MOVED.message);
   });
 });

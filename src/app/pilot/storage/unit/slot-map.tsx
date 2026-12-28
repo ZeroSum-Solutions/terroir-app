@@ -5,12 +5,12 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { slotName, type Address, type StorageRead } from "@/domains/pilot/storage/port";
 import { useSettledPress } from "../../safety/settled-press";
-import { CARD, useLeaveGuard } from "../../setup/setup-api";
+import { CARD } from "../../setup/setup-api";
 import { SlotGrid, type GridFocus, type Opening, type OpeningLook } from "../slot-grid";
 import { addressOf, byWine, inOpening, isDeep, markOf, openingName, openingOf, reversed, roomIn, sameSlot, shortWords, wineWords, type InSlot, type Move } from "../slots";
 import type { Refused } from "../storage-api";
 import styles from "../storage.module.css";
-import { count, placeWords } from "../unit-words";
+import { count } from "../unit-words";
 import type { Cellar, Command } from "../use-storage";
 import { OpeningSheet } from "./opening-sheet";
 import { Trouble } from "./trouble";
@@ -51,16 +51,16 @@ function useClear() {
 /**
  * The slots of a unit with their bottles. A press on an opening shows what is in it, and the way to move it or take it out. `command`
  * belongs to the page, so that nothing else can start while a change is on its way. While what was read is `stale` nothing can be changed,
- * because it can show something else than what is saved.
+ * because it can show something else than what is saved. The same goes for an open sheet while it is `old`.
  */
-export function SlotMap({ cellar, opened, command, last, setLast, stale, refused, reload }: {
-  cellar: Cellar; opened: Opened; command: Command; stale: boolean; refused: Refused | null; reload: () => void;
+export function SlotMap({ cellar, opened, command, last, setLast, stale, old, refused, reload }: {
+  cellar: Cellar; opened: Opened; command: Command; stale: boolean; old: boolean; refused: Refused | null; reload: () => void;
   /** The change that was sent last. It belongs to the command, which can wait for an answer while the slots are off the page. */ last: Step | null; setLast: (step: Step) => void;
 }) {
   const { unit, bottles } = opened;
   const { send, resend, busy, problem, unsure, clear } = command;
   const [open, setOpen] = useState<{ at: Opening; version: number } | null>(null);
-  const [mover, setMover] = useState<{ bottleId: string; words: string } | null>(null);
+  const [mover, setMover] = useState<{ bottleId: string; words: string; from: Address; version: number } | null>(null);
   /** The change that the words above the slots are about. */
   const [said, setSaid] = useState<Step | null>(null);
   const [focus, setFocus] = useState<GridFocus | null>(null);
@@ -70,9 +70,10 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, refused
   const at = open?.version === unit.unitVersion ? open.at : null;
   const lost = open && !at ? `${open.at.row}/${open.at.column}` : null;
   const find = (bottleId: string | null | undefined) => bottles.find(({ bottle }) => bottle.bottleId === bottleId) ?? null;
-  const moving = find(mover?.bottleId);
+  const found = find(mover?.bottleId);
+  /** Only from where the person saw it. When it went to another slot meanwhile, two bottles could change places that they never meant. */
+  const moving = found && mover && mover.version === unit.unitVersion && sameSlot(found, mover.from) ? found : null;
   const waiting = busy || problem !== null || stale;
-  useLeaveGuard(busy);
   // The slots can come under a finger that pressed Cancel twice. A sheet that closes has a guard of its own.
   const settled = useSettledPress(null);
   // The sheet that had the focus was closed by the page. The opening can be gone too, and then it is the one that the Tab key goes to.
@@ -107,10 +108,10 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, refused
   }
   const arrange = (step: Step) => { void carryOut(step, send({ kind: "arrange", unitId: unit.unitId, expectedVersion: step.version, moves: step.moves })); };
   const change = (moves: Move[], words: string) => arrange({ version: unit.unitVersion, moves, words, undo: true });
-  /** After an answer that saved nothing, or that never came, the page shows what is saved now. */
+  /** After an answer that saved nothing, or that never came, the page shows what is saved now. One that never came can still be carried out, so it stays until the same is sent again. */
   function look() {
     focusOn(at ?? moving ?? (last && openingOf(last.moves)));
-    clear();
+    if (!unsure) clear();
     settle();
     setSaid(null);
     reload();
@@ -155,7 +156,7 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, refused
     return { words: `${openingName(to)}: ${inside}${about}`, text: markOf(unit.rows[to.row - 1], here.length), lit, look: here.length === 0 ? "empty" : here.length < holds ? "part" : "full" };
   }
 
-  const trouble = problem ? <Trouble problem={problem} onAgain={unsure ? () => { if (last) void carryOut(last, resend()); } : null} onLook={look} /> : null;
+  const trouble = problem ? <Trouble problem={problem} check={cellar.check} onAgain={unsure ? () => { if (last) void carryOut(last, resend()); } : null} onLook={look} /> : null;
   /** Whether the slots still show what a change did. Another phone can have changed them since, also before an answer that came late. */
   const stands = ({ version, moves }: Step) => version === unit.unitVersion && moves.every(({ bottleId, to }) => { const now = find(bottleId); return to && now ? sameSlot(now, to) : !to && !now; });
   /** The one thing to say above the slots, with what can be done about it. `more` is said after it, and goes again. */
@@ -166,7 +167,7 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, refused
       const again = <PressButton size="sm" onClick={() => { focusOn(last && openingOf(last.moves)); reload(); }}>Try again</PressButton>;
       return { words: `${said ? `${said.words} But we` : "We"} couldn’t load the slots again. Check the connection.`, button: again };
     }
-    if (mover && !moving) return { words: `${mover.words} has no slot here any more, so there is nothing to move.` };
+    if (mover && !moving) return { words: found ? `${mover.words} or its rows were changed meanwhile, so it isn’t being moved. Press its slot to start again.` : `${mover.words} has no slot here any more, so there is nothing to move.` };
     if (moving) return { words: said && stands(said) ? said.words : `Moving ${mover!.words}. Press where it goes.`, strong: true, button: <PressButton size="sm" onClick={stop}>Don’t move it</PressButton> };
     if (open && !at) return { words: "The rows were changed meanwhile, so that slot was closed. Press it again." };
     if (!said) return stale ? { words: "Loading what is saved…" } : null;
@@ -200,8 +201,8 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, refused
       </div>
       {at ? (
         <OpeningSheet
-          cellar={cellar} opened={opened} at={at} moving={moving} busy={busy} trouble={trouble} arrange={change} place={placeWords(unit.place.path)}
-          onMove={(bottle) => { focusOn(at); setOpen(null); setMover({ bottleId: bottle.bottle.bottleId, words: shortWords(bottle) }); }}
+          cellar={cellar} opened={opened} at={at} moving={moving} busy={busy} old={stale || old} failed={refused !== null} trouble={trouble} arrange={change} onReload={reload}
+          onMove={(bottle) => { focusOn(at); setOpen(null); setMover({ bottleId: bottle.bottle.bottleId, words: shortWords(bottle), from: addressOf(bottle), version: unit.unitVersion }); }}
           onPut={(to) => { if (moving) put(moving, to); }} onClose={() => { if (problem) return look(); focusOn(at); setOpen(null); }}
         />
       ) : null}
