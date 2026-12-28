@@ -89,6 +89,29 @@ describe("finding a wine", () => {
     expect(button(page, "Show more")).toBeUndefined();
   });
 
+  it("offers no other try for more wines when that would end the same, and the way to the age answer when that is missing", async () => {
+    server.rows = [1, 2, 3].map((n) => row(n));
+    server.limit = 2;
+    for (const [code, ways] of [["SETUP_ACTOR_DISABLED", []], ["PEOPLE_AGE_NEEDED", ["Answer on Your profile"]]] as const) {
+      server.onRead = async (reply) => reply();
+      const page = await open();
+      server.onRead = async () => Response.json({ code, message: "No." }, { status: 403 });
+      await click(button(page, "Show more"));
+      expect(page.querySelectorAll("li")).toHaveLength(2);
+      expect(page.querySelector("[role=alert]")!.textContent).toBe("No.");
+      expect([button(page, "Try again"), button(page, "Show more")]).toEqual([undefined, undefined]);
+      expect(links(page).map(([words]) => words).filter((words) => words === "Answer on Your profile")).toEqual(ways);
+      await cleanup();
+    }
+  });
+
+  it("says a style and the usual order in words, also when no wine has that style", async () => {
+    const page = await open(askedOf({ style: "fortified", order: "best" }));
+    const style = field(page, "Style") as HTMLSelectElement;
+    expect([style.value, style.selectedOptions[0].textContent, field(page, "Order").value]).toEqual(["fortified", "Fortified", ""]);
+    expect(page.textContent).not.toContain("best");
+  });
+
   it("keeps the parts that were opened over a return to the tab, and asks again after another sign-in", async () => {
     server.rows = [1, 2, 3].map((n) => row(n));
     server.limit = 2;

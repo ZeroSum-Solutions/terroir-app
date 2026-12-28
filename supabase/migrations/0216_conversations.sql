@@ -9,7 +9,6 @@
 -- A PROFILE THAT CLOSES, by any path, leaves its chats in the same transaction. What it wrote stays for the other person.
 -- LOCKS: the account, one's own profile, the pair, the chat's row, then the person (assert_can_act) and the photos. A closing has its profile
 -- first and then the rows of its chats in the order of their ids. A command holds both profiles before it takes a chat, so they never cross.
---
 -- Refusals (SQLSTATE, message): 22023 INBOX_REQUEST_INVALID and INBOX_SELF, 23505 INBOX_KEY_CONFLICT, 42501 INBOX_NOT_FOUND and
 -- INBOX_WINE_NOT_FOUND, PT409 INBOX_REQUEST_WAITS, INBOX_CLOSED, INBOX_PHOTOS_LATER, INBOX_ANSWERED and INBOX_PROFILE_CHANGED, and those of 0199 to 0206.
 do $$begin
@@ -69,13 +68,14 @@ language sql immutable set search_path='' as $$
   when p_other_joined then 'same_chat' when p_taken_back then 'same_request' else 'wait' end $$;
 
 -- Every chat that has a side for this member id, or one of them, as that person finds it. `silent`: the other person's consent is
--- withdrawn, so nothing they wrote is read. A block is asked only while both profiles are open.
+-- withdrawn, so nothing they wrote is read. A block is asked only while both profiles are open. A request is there while its message can be seen: nobody says yes to nothing.
 create function member_internal.chats_of(p_member uuid,p_chat uuid) returns table(chat_id uuid,at timestamptz,opened bigint,other_id uuid,other_actor uuid,joined boolean,left_at timestamptz,
  seen_at timestamptz,other_joined boolean,other_left_at timestamptz,other_seen_at timestamptz,other_open boolean,silent boolean,state text)
 language sql stable security definer set search_path='' as $$
  select c.chat_id,c.at,c.opened,m.other_id,them.actor_id,m.joined,m.left_at,m.seen_at,o.joined,o.left_at,o.seen_at,them.closed_at is null,s.consent_withdrawn,
-  member_internal.chat_state(m.joined,m.left_at is not null,o.joined,o.left_at is not null,
-   me.closed_at is null and them.closed_at is null and member_internal.blocked_between(me.actor_id,them.actor_id),not s.joined or s.consent_withdrawn)
+  case when m.joined or exists(select 1 from public.messages t where t.chat_id=c.chat_id and t.deleted_at is null and not member_internal.is_hidden('message',t.message_id))
+   then member_internal.chat_state(m.joined,m.left_at is not null,o.joined,o.left_at is not null,
+    me.closed_at is null and them.closed_at is null and member_internal.blocked_between(me.actor_id,them.actor_id),not s.joined or s.consent_withdrawn) end
  from public.conversation_members m join public.conversations c on c.chat_id=m.chat_id join public.conversation_members o on o.chat_id=m.chat_id and o.member_id=m.other_id
   join public.member_profiles me on me.member_id=m.member_id join public.member_profiles them on them.member_id=m.other_id
   cross join lateral member_internal.standing(m.other_id) s
@@ -222,8 +222,9 @@ begin
  if prior is not null then return prior;end if;
  -- A closed profile took its keys with it, so what it may have sent already doesn't go out again under the next one.
  if (goes->>'from')::uuid<>mine.member_id then raise exception using errcode='PT409',message='INBOX_PROFILE_CHANGED';end if;
- -- The writer's own standing says nothing about anybody else. Then whoever is not there for them, before any wait. The locks ask all again.
+ -- The writer's own standing and the switch say nothing about anybody else. Then whoever is not there for them, before any wait. The locks ask all again.
  perform member_internal.assert_standing(mine.actor_id);
+ if not exists(select 1 from public.surface_switches w where w.kind='message' and w.is_on) then raise exception using errcode='42501',message='SAFETY_NOT_OPEN';end if;
  if goes->>'kind'='member' then
   them:=(goes->>'memberId')::uuid;
   if exists(select 1 from public.member_profiles p where p.member_id=them and p.actor_id=mine.actor_id) then raise exception using errcode='22023',message='INBOX_SELF';end if;
@@ -246,8 +247,8 @@ begin
  if chat is not null and (n.chat_id<>chat or n.next like 'new%') then raise exception using errcode='42501',message='INBOX_NOT_FOUND';end if;
  if n.next='wait' then raise exception using errcode='PT409',message='INBOX_REQUEST_WAITS';end if;
  asks:=n.next in ('new_request','same_request');
- perform member_internal.assert_can_act(mine.actor_id,case when asks then 'message_request' else 'message' end,'message');
  if n.next<>'same_chat' and member_internal.profile_access(mine.actor_id,them) is null then raise exception using errcode='42501',message='INBOX_NOT_FOUND';end if;
+ perform member_internal.assert_can_act(mine.actor_id,case when asks then 'message_request' else 'message' end,'message');
  if asks and pictures<>'[]' then raise exception using errcode='PT409',message='INBOX_PHOTOS_LATER';end if;
  if wine<>'null' and member_internal.name_wine((wine->>'wineId')::uuid,(wine->>'editionId')::uuid) is null then raise exception using errcode='42501',message='INBOX_WINE_NOT_FOUND';end if;
  -- Later than every message before it, and than a no, also when the clock steps back.
@@ -389,12 +390,11 @@ create function member_internal.chat_view(p_mine public.member_profiles,p_chat u
  select jsonb_build_object('chatId',c.chat_id,'other',member_internal.name_in_chat(p_mine.actor_id,c.other_id,c.other_joined),'state',c.state,'at',member_internal.moment(c.at),
   'unread',member_internal.unread(p_mine,c.chat_id)) from member_internal.chats_of(p_mine.member_id,p_chat) c $$;
 
--- The ids behind one of the two lists. A request is there while its message can be seen, and never from somebody muted.
+-- The ids behind one of the two lists. No request from somebody muted is in there.
 create function member_internal.listed_chats(p_mine public.member_profiles,p_requests boolean) returns table(chat_id uuid,at timestamptz,silent boolean)
 language sql stable security definer set search_path='' as $$
  select c.chat_id,c.at,c.silent from member_internal.chats_of(p_mine.member_id,null) c where c.state is not null and (c.state='request')=p_requests
-  and (not p_requests or (not member_internal.has_muted(p_mine.actor_id,c.other_actor)
-   and exists(select 1 from public.messages t where t.chat_id=c.chat_id and t.deleted_at is null and not member_internal.is_hidden('message',t.message_id)))) $$;
+  and not (p_requests and member_internal.has_muted(p_mine.actor_id,c.other_actor)) $$;
 create function member_internal.chat_list(p_view text,p_after text) returns jsonb language plpgsql stable security definer set search_path='' as $$
 declare mine public.member_profiles%rowtype;place record;body jsonb;
 begin
@@ -413,7 +413,7 @@ create function public.read_my_requests(p_after text) returns jsonb language sql
 create function public.read_inbox_counts() returns jsonb language plpgsql stable security definer set search_path='' as $$
 declare mine public.member_profiles%rowtype:=member_internal.inbox_reader();
 begin
- return member_internal.inbox_answer('counts',jsonb_build_object('notices',0,
+ return member_internal.inbox_answer('counts',jsonb_build_object('me',mine.member_id,'notices',0,
   'chats',(select count(*) from (select 1 from member_internal.listed_chats(mine,false) l where member_internal.unread(mine,l.chat_id)>0 limit 100) x),
   'requests',(select count(*) from (select 1 from member_internal.listed_chats(mine,true) limit 100) x)));
 end $$;
@@ -429,7 +429,7 @@ begin
  with found as (select t.* from public.messages t where t.chat_id=p_chat_id and (t.writer_id=mine.member_id or not c.silent)
    and (p_before is null or (t.written_at,t.message_id)<(place.at,place.id)) order by t.written_at desc limit 51),
   page as (select * from found f order by f.written_at desc limit 50)
- select jsonb_build_object('chat',member_internal.chat_view(mine,p_chat_id),
+ select jsonb_build_object('me',mine.member_id,'chat',member_internal.chat_view(mine,p_chat_id),
   'messages',(select coalesce(jsonb_agg(member_internal.message_view(mine,g::public.messages) order by g.written_at),'[]') from page g),
   'next',case when (select count(*) from found)>50 then (select member_internal.moment(g.written_at)||' '||g.message_id from page g order by g.written_at limit 1) end,
   'seenByOther',case when c.joined and c.other_joined and member_internal.person(c.other_id)->>'state'='member' then

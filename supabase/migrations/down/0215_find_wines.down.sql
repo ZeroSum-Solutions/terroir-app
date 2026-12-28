@@ -4,7 +4,7 @@
 lock table public.wine_pages in access exclusive mode;
 lock table public.wine_page_editions,public.write_allowances,member_internal.allowance_uses,member_internal.wine_words,member_internal.wine_word_gaps,member_internal.wine_page_words in access exclusive mode nowait;
 do $$begin
- if exists(select 1 from member_internal.allowance_uses u where u.action='read_label' and u.used_at>now()-interval '1 hour') then
+ if exists(select 1 from member_internal.allowance_uses where action='read_label' and used_at>current_timestamp-interval '1 hour') then
   raise exception using errcode='55000',message='FIND_WINES_DOWN_REQUIRES_NO_READING';end if;
 end $$;
 drop function public.start_label_reading(),public.public_wine_choices(text),public.public_find_wines(jsonb),member_internal.fit_wines(text),member_internal.wine_listed(uuid,uuid);

@@ -108,6 +108,13 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
     else go();
   }
 
+  /** They may be blocked or muted now. Only the server knows, so all of it is read again. */
+  function maybeOut({ chatId, at }: ChatRow) {
+    setUnsure({ chatId, at, answer: "no" });
+    onAnswered();
+    void read("all");
+  }
+
   function opened(chatId: string) {
     // Going there would take away a sheet that is open on any of them.
     if (isHeld()) answered(chatId, "You said yes. The chat is with your chats now.");
@@ -136,7 +143,8 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
             <li key={rowId(row)} data-row={rowId(row)} data-at={row.at} tabIndex={-1} className="focus-ring">
               {"noticeId" in row ? <NoticeLink row={row} isNew={row.isNew || fresh.has(row.noticeId)} /> : view === "chats" ? <ChatLink row={row} /> : <RequestCard row={row} accountId={accountId} onYes={() => whileHere(() => opened(row.chatId))}
                 onUnsure={(answer) => setUnsure({ chatId: row.chatId, at: row.at, answer })} onGone={(why) => answered(row.chatId, why)}
-                onBlocked={() => answered(row.chatId, "They are blocked, and their message is out of your inbox.")} />}
+                onBlocked={() => answered(row.chatId, "They are blocked, and their message is out of your inbox.")}
+                onMuted={() => answered(row.chatId, "They are muted, and their request is out of your list.")} onMaybeOut={() => maybeOut(row)} />}
             </li>
           ))}
         </ul>

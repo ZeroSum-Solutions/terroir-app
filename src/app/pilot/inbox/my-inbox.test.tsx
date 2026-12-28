@@ -804,6 +804,47 @@ describe("requests", () => {
     expect(tab("Requests").textContent).toBe("Requests");
   });
 
+  it("takes the request of somebody muted away at once, and reads all of it again when a mute may have been saved", async () => {
+    await open("requests");
+    await press("Block or mute");
+    const answers = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (url === "/api/pilot/safety") throw new TypeError("Failed to fetch");
+      return answers(url, init);
+    });
+    await pressInSheet("Mute instead");
+    const before = server.reads.length;
+    await pressInSheet("Not now");
+    // It wasn't saved, so the request is still there.
+    expect(server.reads.slice(before).sort()).toEqual(["counts", "requests"]);
+    expect(rows()).toHaveLength(1);
+    vi.mocked(fetch).mockImplementation(answers);
+    await press("Block or mute");
+    await pressInSheet("Mute instead");
+    await server.world.mute(server.bo, server.ana);
+    expect(rows()).toHaveLength(1);
+    await pressInSheet("Close");
+    expect(server.safety.at(-1)).toEqual({ kind: "mute", memberId: server.ana.memberId });
+    expect(rows()).toEqual([]);
+    expect(document.activeElement?.textContent).toBe("They are muted, and their request is out of your list.");
+    expect(tab("Requests").textContent).toBe("Requests");
+  });
+
+  it("takes the request away when a mute without an answer was saved after all", async () => {
+    await open("requests");
+    await press("Block or mute");
+    const answers = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (url !== "/api/pilot/safety") return answers(url, init);
+      await server.world.mute(server.bo, server.ana);
+      throw new TypeError("Failed to fetch");
+    });
+    await pressInSheet("Mute instead");
+    await pressInSheet("Not now");
+    expect([rows(), tab("Requests").textContent]).toEqual([[], "Requests"]);
+    expect(document.body.textContent).toContain("That request isn’t waiting any more.");
+  });
+
   it("does nothing for a press right after the list has moved", async () => {
     await open("requests");
     vi.spyOn(performance, "now").mockReturnValue(10_000);

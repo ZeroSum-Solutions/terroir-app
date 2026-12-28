@@ -107,7 +107,7 @@ describe("what a reader is told", () => {
       expect(inboxQuerySchema.safeParse({ view, ...rest }).success, view).toBe(true);
       expect(inboxQuerySchema.safeParse({ view, ...rest, accountId: id(1) }).success, view).toBe(false);
     }
-    const counts = { version: 1, accountId: id(1), view: "counts", chats: 1, requests: 0, notices: 100 };
+    const counts = { version: 1, accountId: id(1), view: "counts", me: id(2), chats: 1, requests: 0, notices: 100 };
     expect(INBOX_VIEWS.counts.safeParse(counts).success).toBe(true);
     expect(INBOX_VIEWS.counts.safeParse({ ...counts, accountId: undefined }).success).toBe(false);
   });

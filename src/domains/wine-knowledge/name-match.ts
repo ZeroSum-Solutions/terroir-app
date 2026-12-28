@@ -29,8 +29,10 @@ export function hasPhrase(words: readonly string[], phrase: string): boolean {
 }
 
 /** One letter added, missing, changed or swapped with its neighbour. */
-export function isOneLetterSlip(a: string, b: string): boolean {
-  if (a === b || Math.abs(a.length - b.length) > 1) return false;
+export function isOneLetterSlip(one: string, other: string): boolean {
+  if (one === other) return false;
+  const a = [...one], b = [...other];
+  if (Math.abs(a.length - b.length) > 1) return false;
   let start = 0;
   while (start < a.length && a[start] === b[start]) start++;
   let endA = a.length, endB = b.length;

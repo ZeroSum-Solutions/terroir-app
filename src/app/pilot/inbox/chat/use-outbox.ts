@@ -87,7 +87,7 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
       const isIn = setOff(operationKey, answer);
       const sent = await answer;
       isIn();
-      const outcome = outcomeOf(sent, wasTried);
+      const outcome = outcomeOf(sent, wasTried, command.to.kind);
       // Without a clear answer it stays in the tab's storage, and the next page sends it again with the same key.
       answered({ accountId, operationKey, command, sent, outcome });
       if (page.current !== mine) return;

@@ -145,6 +145,9 @@ select is(pg_temp.said($$select pg_temp.write(1,41,2,'Other')$$),'23505 INBOX_KE
 select is((select count(*)::integer from member_internal.requests r where to_jsonb(r)::text like '%Hello max%'),0,'no stored answer holds the words');
 select is(pg_temp.list(1,'chats')||' | '||pg_temp.list(1,'requests')||' | '||pg_temp.counts(1),'max waiting 0 >Hello max | none | 0 0 0','it waits for ana');
 select is(pg_temp.list(2,'chats')||' | '||pg_temp.list(2,'requests')||' | '||pg_temp.counts(2),'none | ana request 0 Hello max | 0 1 0','max has a request, and nothing unread');
+create function pg_temp.names(who integer) returns text language plpgsql as $$
+begin perform pg_temp.as_user(who);return concat_ws(' ',public.read_inbox_counts()->>'me'=pg_temp.member(who)::text,public.read_chat(pg_temp.id('chat'),null)->>'me'=pg_temp.member(who)::text);end $$;
+select is(pg_temp.names(1)||' '||pg_temp.names(2),'t t t t','a chat and the counts say which profile they are for');
 select is(pg_temp.chat(1,pg_temp.id('chat'))||', '||pg_temp.chat(2,pg_temp.id('chat')),'waiting 0 / >Hello max, request 0 / Hello max','each may open it');
 select is(pg_temp.said($$select pg_temp.write(1,42,2,'Again')$$)||', '||pg_temp.said($$select pg_temp.send(1,42,pg_temp.letter(pg_temp.to_chat(pg_temp.id('chat')),'Again'))$$),'PT409 INBOX_REQUEST_WAITS, PT409 INBOX_REQUEST_WAITS','one message until there is an answer');
 select is(pg_temp.way(1,2)||', '||pg_temp.way(2,1),'wait chat member, at_once chat member','what each may do now');
@@ -168,6 +171,15 @@ select is(pg_temp.after($$select pg_temp.act(2,50,'leave',pg_temp.id('chat'));se
  'max waiting 0 >Please | none | 0 0 0 | 1 1 | 2','and in a new chat too');
 select is(pg_temp.after($$select pg_temp.act(2,50,'leave',pg_temp.id('chat'));select pg_temp.write(2,51,1,'Well then')$$,$$select concat_ws(' | ',pg_temp.chat(1,pg_temp.id('chat')),pg_temp.chat(2,pg_temp.id('chat')))$$),'open 1 / >Hello max Well then | open 1 / Hello max >Well then','who said no may still write, and that is a yes');
 select is(pg_temp.after($$select pg_temp.act(1,51,'delete',pg_temp.id('first'))$$,$$select concat_ws(' | ',pg_temp.list(2,'requests'),pg_temp.counts(2),pg_temp.way(1,2))$$),'none | 0 0 0 | as_request chat member','a request that was taken back is not listed');
+select is(pg_temp.after($$select pg_temp.act(1,51,'delete',pg_temp.id('first'));select pg_temp.write(2,52,1,'Who are you?')$$,$$select concat_ws(' | ',pg_temp.chat(1,pg_temp.id('chat')),(select count(*) from public.conversations))$$),'open 1 / >- Who are you? | 1','who was asked can still write to that person, and that opens the chat');
+-- Nobody says yes to nothing: a request with no message to see isn't there for who was asked, and still is for its writer.
+create function pg_temp.hide(p_message uuid,p_author integer) returns void language sql as $$ insert into public.moderation_actions(kind,item_id,number,action,rule,note,reports_seen,moderator_actor_id,moderator_member_id,author_actor_id)
+ values('message',p_message,1,'hide','spam','x',1,pg_temp.actor(7),pg_temp.member(7),pg_temp.actor(p_author)) $$;
+select is(pg_temp.after(q,$$select concat_ws(' | ',pg_temp.said('select pg_temp.chat(2,pg_temp.id(''chat''))'),pg_temp.said('select pg_temp.act(2,53,''accept'',pg_temp.id(''chat''))'),
+  pg_temp.said('select pg_temp.send(2,54,pg_temp.letter(pg_temp.to_chat(pg_temp.id(''chat'')),''Yes?''))'),pg_temp.said('select pg_temp.act(2,55,''seen'',pg_temp.id(''chat''),pg_temp.id(''first''))'),pg_temp.chat(1,pg_temp.id('chat')))$$),
+ '42501 INBOX_NOT_FOUND | 42501 INBOX_NOT_FOUND | 42501 INBOX_NOT_FOUND | 42501 INBOX_NOT_FOUND | waiting 0 / >-','no yes to a request that '||w)
+ from (values($$select pg_temp.act(1,51,'delete',pg_temp.id('first'))$$,'was taken back'),($$select pg_temp.hide(pg_temp.id('first'),1)$$,'a moderator hid')) v(q,w);
+select is(pg_temp.after($$select pg_temp.act(1,51,'delete',pg_temp.id('first'));select pg_temp.write(1,52,2,'Once more')$$,$$select pg_temp.list(2,'requests')||' | '||(pg_temp.act(2,53,'accept',pg_temp.id('chat'))->>'outcome')$$),'ana request 0 Once more | done','and there is one again with the next message');
 select is(pg_temp.after($$select pg_temp.act(1,51,'leave',pg_temp.id('chat'));select pg_temp.write(1,52,2,'Second');select pg_temp.act(2,53,'leave',pg_temp.id('chat'))$$,$$select pg_temp.list(2,'requests')||' | '||pg_temp.list(1,'chats')$$),'none | max waiting 0 >Second','a no given on an older request goes for the newest');
 select is(pg_temp.after($$select pg_temp.act(1,51,'leave',pg_temp.id('chat'));select pg_temp.write(1,52,2,'Second');select pg_temp.act(2,53,'no',pg_temp.id('chat'))$$,$$select concat_ws(' | ',pg_temp.act(2,53,'no',pg_temp.id('chat'))->>'replayed',pg_temp.list(2,'requests'),pg_temp.list(1,'chats'))$$),'true | none | max waiting 0 >Second','and so does one that is only for a request');
 
@@ -228,6 +240,14 @@ select is(pg_temp.said(format('select pg_temp.%s',q)),a,q) from (values('list(nu
 select is(pg_temp.after(format('insert into member_internal.allowance_uses(actor_id,action) select pg_temp.actor(1),%L from generate_series(1,%s)',a,n),format('select pg_temp.said(%L)',q)),'54000 SAFETY_SLOW_DOWN',a||' has its limit') from (values
  ('message',300,'select pg_temp.write(1,96,2,''x'')'),('message_request',20,'select pg_temp.write(1,96,5,''x'')')) v(a,n,q);
 select is(pg_temp.after($$insert into member_internal.allowance_uses(actor_id,action) select pg_temp.actor(1),'message_request' from generate_series(1,20)$$,$$select pg_temp.write(1,96,2,'x')->>'state'$$),'open','no more requests, but the chats go on');
+-- Nor does a spent allowance tell who has blocked the writer: whoever can't be written to is like nobody, before it is counted.
+select is(pg_temp.after(format($$insert into member_internal.allowance_uses(actor_id,action) select pg_temp.actor(1),'message_request' from generate_series(1,20);%s$$,first),format('select pg_temp.said(%L)',q)),a,'with no requests left, '||w) from (values
+ ('select 1','select pg_temp.write(1,96,5,''x'')','54000 SAFETY_SLOW_DOWN','a member who can be written to'),
+ ('select 1','select pg_temp.send(1,96,pg_temp.letter(pg_temp.to_one(2)||jsonb_build_object(''memberId'',pg_temp.key(903)),''x''))','42501 INBOX_NOT_FOUND','a member id that is not there'),
+ ('update public.member_profiles set audience=''only_me'' where member_id=pg_temp.member(5)','select pg_temp.write(1,96,5,''x'')','42501 INBOX_NOT_FOUND','a private member'),
+ ('update public.member_profiles set audience=''only_me'' where member_id=pg_temp.member(5);select pg_temp.block(5,195,''block'',1)','select pg_temp.write(1,96,5,''x'')','42501 INBOX_NOT_FOUND','a private member who blocked the writer'),
+ ('insert into public.moderation_actions(kind,item_id,number,action,rule,note,reports_seen,moderator_actor_id,moderator_member_id,author_actor_id) values(''member_profile'',pg_temp.member(5),1,''hide'',''spam'',''x'',1,pg_temp.actor(7),pg_temp.member(7),pg_temp.actor(5))',
+  'select pg_temp.write(1,96,5,''x'')','42501 INBOX_NOT_FOUND','a member whose name is hidden')) v(first,q,a,w);
 -- Suspended: reads, leaves, says no and deletes, and writes or accepts nothing.
 insert into s_id select 'held',(pg_temp.write(5,97,10,'Hello dan')->>'chatId')::uuid;
 insert into s_id select 'held_first',t.message_id from public.messages t where t.chat_id=pg_temp.id('held');
@@ -235,12 +255,17 @@ create function pg_temp.suspend(i integer) returns void language sql as $$ inser
  values('member_profile',pg_temp.member(i),1,'suspend','spam','x',1,now()+interval '7 days',pg_temp.actor(7),pg_temp.member(7),pg_temp.actor(i)) $$;
 select is(pg_temp.after('select pg_temp.suspend(10)',$$select concat_ws(' | ',pg_temp.list(10,'requests'),pg_temp.said('select pg_temp.act(10,98,''accept'',pg_temp.id(''held''))'),pg_temp.said('select pg_temp.write(10,98,5,''x'')'),pg_temp.act(10,98,'leave',pg_temp.id('held'))->>'outcome')$$),
  'cleo request 0 Hello dan | 42501 SAFETY_SUSPENDED | 42501 SAFETY_SUSPENDED | done','a suspended person reads and says no');
--- Whoever may not write learns nothing about anybody else: the same answer for a person or a chat that is there and for one that isn't.
-create function pg_temp.asks(who integer) returns text language sql as $$ select string_agg(distinct pg_temp.said(q),', ') from unnest(array[format('select pg_temp.write(%s,196,1,''x'')',who),
- format('select pg_temp.send(%s,196,pg_temp.letter(pg_temp.to_one(1,%s)||jsonb_build_object(''memberId'',pg_temp.key(903)),''x''))',who,who),
- format('select pg_temp.act(%s,196,''accept'',pg_temp.id(''held''))',who),format('select pg_temp.act(%s,196,''accept'',pg_temp.id(''chat''))',who),format('select pg_temp.act(%s,196,''accept'',pg_temp.key(903))',who)]) q $$;
-select is(pg_temp.after(q,format('select pg_temp.asks(%s)',i)),a,'one answer to everything: '||a) from (values('select 1',6,'42501 PEOPLE_AGE_NEEDED'),('select pg_temp.suspend(10)',10,'42501 SAFETY_SUSPENDED'),('select pg_temp.block(1,195,''block'',10);select pg_temp.suspend(10)',10,'42501 SAFETY_SUSPENDED'),
- ('select pg_temp.as_user(10);select public.set_member_consent(pg_temp.key(99),false,''membership-test-1'')',10,'42501 PEOPLE_CONSENT_NEEDED')) v(q,i,a);
+-- Whoever may not write learns nothing about anybody else: one answer for a person who is there, one who blocked them, one who doesn't exist, and any chat.
+create function pg_temp.writes(who integer) returns text[] language sql as $$ select array[format('select pg_temp.send(%s,196,pg_temp.letter(pg_temp.to_one(1,%s)||jsonb_build_object(''memberId'',pg_temp.key(903)),''x''))',who,who),
+ format('select pg_temp.write(%s,196,1,''x'')',who)] $$;
+create function pg_temp.accepts(who integer) returns text[] language sql as $$ select array_agg(format('select pg_temp.act(%s,196,''accept'',%s)',who,id)) from unnest(array['pg_temp.id(''held'')','pg_temp.id(''chat'')','pg_temp.key(903)']) id $$;
+create function pg_temp.answers(q text[]) returns text language sql as $$ select string_agg(distinct pg_temp.said(one),', ') from unnest(q) one $$;
+select is(pg_temp.after(v.first,'select pg_temp.answers(pg_temp.writes(10))'),v.a,'who may write hears the difference, '||v.w) from (values('select 1','42501 INBOX_NOT_FOUND, ok','so these rows would show it'),
+ ('select pg_temp.block(1,195,''block'',10)','42501 INBOX_NOT_FOUND','and a block is like nobody')) v(first,a,w);
+select is(pg_temp.after(b.first||v.first,format('select pg_temp.answers(pg_temp.writes(%s)%s)',v.i,case when v.a<>'42501 SAFETY_NOT_OPEN' then format('||pg_temp.accepts(%s)',v.i) end)),v.a,'one answer to everything'||b.w||': '||v.a)
+ from (values('select 1',6,'42501 PEOPLE_AGE_NEEDED'),('select pg_temp.suspend(10)',10,'42501 SAFETY_SUSPENDED'),('update public.surface_switches set is_on=false where kind=''message''',10,'42501 SAFETY_NOT_OPEN'),
+  ('select pg_temp.as_user(10);select public.set_member_consent(pg_temp.key(99),false,''membership-test-1'')',10,'42501 PEOPLE_CONSENT_NEEDED')) v(first,i,a)
+ cross join lateral (values('',''),(format('select pg_temp.block(1,195,''block'',%s);',v.i),', also from one who blocked them')) b(first,w);
 select is(pg_temp.after('select pg_temp.suspend(5)',$$select pg_temp.act(5,98,'delete',pg_temp.id('held_first'))->>'outcome'$$),'done','and deletes what they wrote');
 select is(pg_temp.after($$select pg_temp.as_user(5);select public.set_member_consent(pg_temp.key(99),false,'membership-test-1')$$,$$select concat_ws(' | ',pg_temp.said('select pg_temp.write(5,98,2,''x'')'),pg_temp.act(5,98,'leave',pg_temp.id('held'))->>'outcome',pg_temp.act(5,197,'delete',pg_temp.id('held_first'))->>'outcome')$$),'42501 PEOPLE_CONSENT_NEEDED | done | done','so does who withdrew consent');
 select is(pg_temp.after($$insert into public.age_confirmations(member_id,rule_version,country,data_region) values(pg_temp.member(5),'age-0','US','local-synthetic')$$,$$select concat_ws(' | ',pg_temp.act(5,98,'leave',pg_temp.id('held'))->>'outcome',pg_temp.act(5,197,'delete',pg_temp.id('held_first'))->>'outcome')$$),'done | done','and an old age answer');
@@ -305,8 +330,6 @@ create function pg_temp.opens() returns text language sql as $$ select string_ag
  member_internal.could_open(pg_temp.actor(1),'message',pg_temp.id('first')),member_internal.could_open(pg_temp.actor(2),'message',pg_temp.id('first')),
  member_internal.can_see(pg_temp.actor(8),'message',pg_temp.id('first')) or member_internal.could_open(pg_temp.actor(8),'message',pg_temp.id('first')) or member_internal.can_see(pg_temp.actor(7),'message',pg_temp.id('first')) or member_internal.could_open(pg_temp.actor(7),'message',pg_temp.id('first'))
   or member_internal.can_see(null,'message',pg_temp.id('first')) or member_internal.could_open(null,'message',pg_temp.id('first'))]) with ordinality x(a,o) $$;
-create function pg_temp.hide(p_message uuid,p_author integer) returns void language sql as $$ insert into public.moderation_actions(kind,item_id,number,action,rule,note,reports_seen,moderator_actor_id,moderator_member_id,author_actor_id)
- values('message',p_message,1,'hide','spam','x',1,pg_temp.actor(7),pg_temp.member(7),pg_temp.actor(p_author)) $$;
 select is(pg_temp.after(q,'select pg_temp.opens()'),a,w) from (values
  ('select 1','yyyyn','both people, and no one else'),($$select pg_temp.hide(pg_temp.id('first'),1)$$,'nnnnn','hidden by a moderator'),($$select pg_temp.act(1,140,'delete',pg_temp.id('first'))$$,'nnnnn','deleted'),
  ($$select pg_temp.act(2,140,'leave',pg_temp.id('chat'))$$,'ynyyn','max left'),($$select pg_temp.act(1,140,'leave',pg_temp.id('chat'))$$,'nyyyn','ana left'),($$select pg_temp.block(2,140,'block',1)$$,'nnyyn','blocked'),
@@ -366,7 +389,7 @@ begin perform pg_temp.as_user(12);
 select is(pg_temp.walk_mine(),'2 60 60','the records too');
 
 -- Order of the locks and checks, which one session can't show.
-select is((select p.prosrc ~ 'writer_profile.*replay.*can_reach.*hold_pair.*can_reach.*next_with.*assert_can_act.*profile_access.*insert into public.conversations.*insert into public.messages.*attach_media.*remember' from pg_proc p where p.oid='public.send_message(uuid,jsonb)'::regprocedure),true,'a message asks before it waits and again under the locks');
+select is((select p.prosrc ~ 'writer_profile.*replay.*assert_standing.*surface_switches.*can_reach.*hold_pair.*can_reach.*next_with.*profile_access.*assert_can_act.*insert into public.conversations.*insert into public.messages.*attach_media.*remember' from pg_proc p where p.oid='public.send_message(uuid,jsonb)'::regprocedure),true,'a message asks before it waits and again under the locks');
 select is((select p.prosrc ~ 'for share.*lock_pair.*for update' from pg_proc p where p.proname='hold_pair'),true,'one''s profile, the pair, then the chats');
 
 -- To delete and to leave, once without an undo: the down file finds an answer of each.

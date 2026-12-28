@@ -453,7 +453,7 @@ function guardedTables(text) {
   const guards = [...blocks.matchAll(/ if ((?:(?! then\b)[\s\S])*) then\s+raise exception using errcode='55000',message='[A-Z]+(?:_[A-Z]+)*_DOWN_REQUIRES_[A-Z_]+';end if;/g)];
   for (const [where, sign] of [[text, /_down_requires_/gi], [blocks, /\braise\s+exception\b/gi]]) assert.equal(guards.length, [...where.matchAll(sign)].length, "a guard that this test can't read");
   return guards.flatMap(([, condition]) => condition.split(" or ").map((part) => {
-    const table = /^exists\(select 1 from ([a-z_]+\.[a-z_]+)(?: [a-z])?(?: where (?:(?!\b(?:select|from|table)\b)(?:now\(\)|[^()]))*)?\)$/i.exec(part)?.[1];
+    const table = /^exists\(select 1 from ([a-z_]+\.[a-z_]+)(?: where (?:(?!\b(?:select|from|table)\b)[^()])*)?\)$/i.exec(part)?.[1];
     assert.ok(table, `a guard that this test can't read: ${part}`);
     return table;
   }));

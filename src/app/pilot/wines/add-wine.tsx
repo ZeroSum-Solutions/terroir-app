@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { guarded } from "@/lib/pilot/guarded-link";
@@ -11,7 +11,7 @@ import { HeldScreen } from "../setup/held-screen";
 import { CARD, PRIMARY_LINK } from "../setup/setup-api";
 import { AddForm } from "./add-form";
 import { ADD_ADDRESS } from "./find-address";
-import { dropDraft } from "./last-draft";
+import { dropDraft, dropDraftUnlessOf } from "./last-draft";
 import { signInTo } from "./wines-api";
 
 const FIND = "/pilot/wines";
@@ -41,6 +41,9 @@ function SignedIn() {
   if (state.kind === "signed-out" ? last !== null : named !== null && (last?.accountId !== named || last.session !== session)) {
     setLast(named === null ? null : { accountId: named, session });
   }
+  // An answer that never came says nothing about them here either.
+  const isOut = state.kind === "signed-out";
+  useEffect(() => { if (isOut || named !== null) dropDraftUnlessOf(named); }, [isOut, named]);
   /** Drops what was typed, which would otherwise stop somebody from leaving. */
   const [cleared, setCleared] = useState(0);
 
