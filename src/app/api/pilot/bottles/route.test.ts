@@ -42,8 +42,12 @@ const seen = { bottleId, expectedVersion: 4 };
 const open = { kind: "open", ...seen, preservation: "argon" };
 const pour = { kind: "pour", ...seen, remainingMl: 600, amountMl: 150 };
 const same = { version: 1, operationKey, actorId, tenantId, venueId: null, bottleId, lotId, wineId, capturedCapacityMl: 750, expectedVersion: 4 };
-const receipt = (status: string, remainingMl: number, more: object = {}, post: object = {}) => ({
-  version: 1, kind: "physical_service", actorId, tenantId, venueId: null, operationKey, canonicalPayload: "{}", eventId, replayed: false,
+/** The ledger repeats the command in its own order of the fields (`service_canonical`, 0155). */
+const ORDER = ["version", "operationKey", "actorId", "tenantId", "venueId", "bottleId", "lotId", "wineId", "capturedCapacityMl", "expectedVersion", "expectedRemainingMl",
+  "expectedStatus", "kind", "preservationMethod", "amountMl", "reason", "reversalOfOperationKey", "restoreMl", "confirmsSameBottlePresent"];
+const repeated = (ledger: object, more: object = {}) => JSON.stringify({ ...same, ...ledger, ...more }, ORDER);
+const answerOf = (status: string, remainingMl: number, more: object = {}, post: object = {}) => ({
+  version: 1, kind: "physical_service", actorId, tenantId, venueId: null, operationKey, canonicalPayload: "", eventId, replayed: false,
   postState: { tenantId, venueId: null, bottleId, lotId, wineId, capturedCapacityMl: 750, status, remainingMl, stateVersion: 5, ...post }, ...more,
 });
 
@@ -67,6 +71,8 @@ describe("what a person does with a bottle", () => {
       { expectedRemainingMl: 600, expectedStatus: "open", kind: "undo", reversalOfOperationKey: undoesKey, restoreMl: 150, confirmsSameBottlePresent: true }, "open", 750],
   ])("becomes one command of the ledger, with their token and their key: $0.kind", async (command, ledger, status, remainingMl) => {
     const token = await signIn();
+    const canonicalPayload = repeated(ledger);
+    const receipt = (toStatus: string, toMl: number, more: object = {}, post: object = {}) => answerOf(toStatus, toMl, { canonicalPayload, ...more }, post);
     replies.set(RUN, says(receipt(status, remainingMl)));
     const { status: answered, ...answer } = await post(command) as { status: number };
     expect(answered).toBe(200);
@@ -76,13 +82,17 @@ describe("what a person does with a bottle", () => {
     expect(calls.map((call) => [call.what, call.token])).toEqual([["GET user", token], [READ, token], [BOTTLE, token], [CONTEXT, token], [RUN, token]]);
     expect(calls[4].body).toEqual({ p_tenant_id: tenantId, p_venue_id: null, p_operation_key: operationKey, p_command: { ...same, ...ledger } });
 
+    // The answer was lost, and by now the bottle is at the version that this command gave it. The ledger gets the same again.
+    replies.set(READ, says({ ...history, bottle: { ...history.bottle, state: { status, remainingMl, version: 5 } } }));
     replies.set(RUN, says(receipt(status, remainingMl, { replayed: true })));
-    expect(await post(command)).toMatchObject({ status: 200, replayed: true });
+    expect(await post(command)).toEqual({ status: 200, ...answer, replayed: true });
+    expect(calls.at(-1)).toMatchObject({ what: RUN, body: calls[4].body });
     // A whole and valid receipt for something else is no answer.
     for (const wrong of [
       receipt(status, remainingMl, { operationKey: other }), receipt(status, remainingMl, { actorId: other }), receipt(status, remainingMl, { tenantId: other }),
       receipt(status, remainingMl, {}, { bottleId: other }), receipt(status, remainingMl, {}, { stateVersion: 6 }),
-      receipt(status, remainingMl + 1), receipt("sealed", remainingMl), { ...receipt(status, remainingMl), venueId: other },
+      receipt(status, remainingMl + 1), receipt("sealed", remainingMl), receipt(status, remainingMl, { canonicalPayload: repeated(ledger, { expectedVersion: 3 }) }),
+      receipt(status, remainingMl, { canonicalPayload: "{}" }), { ...receipt(status, remainingMl), venueId: other },
     ]) {
       replies.set(RUN, says(wrong));
       expect(await post(command)).toEqual({ status: 503, code: "BOTTLES_UNCONFIRMED", message: BOTTLES_REFUSALS.BOTTLES_UNCONFIRMED.message });
@@ -110,10 +120,22 @@ describe("what a person does with a bottle", () => {
     expect(calls.map(({ what }) => what)).toEqual(["GET user", READ]);
   });
 
-  it("doesn't put back more than the bottle can hold", async () => {
+  it("lets the ledger say what an undo of too much is, because it knows whether the key was used before", async () => {
     await signIn();
-    expect(await post({ ...pour, kind: "undo", remainingMl: 700, undoesKey, sameBottleHere: true })).toMatchObject({ status: 409, code: "BOTTLES_UNDO_UNAVAILABLE" });
-    expect(calls.map(({ what }) => what)).not.toContain(RUN);
+    const tooMuch = { ...pour, kind: "undo", remainingMl: 700, undoesKey, sameBottleHere: true };
+    for (const [raised, code] of [["PHYSICAL_OPERATION_CONFLICT", "BOTTLES_KEY_CONFLICT"], ["PHYSICAL_REVERSAL_INVALID", "BOTTLES_UNDO_UNAVAILABLE"]] as const) {
+      replies.set(RUN, raise(raised));
+      expect(await post(tooMuch)).toEqual({ code, ...BOTTLES_REFUSALS[code] });
+    }
+  });
+
+  it("takes every id that the port takes", async () => {
+    await signIn();
+    const key = "11111111-1111-1111-1111-111111111111";
+    replies.set(RUN, says(answerOf("open", 750, {
+      operationKey: key, eventId: key, canonicalPayload: repeated({ expectedRemainingMl: 750, expectedStatus: "sealed", kind: "open", preservationMethod: "argon" }, { operationKey: key }),
+    })));
+    expect(await post(open, { operationKey: key })).toMatchObject({ status: 200, operationKey: key, entryId: key });
   });
 
   it("says that nothing was saved only when that is sure", async () => {

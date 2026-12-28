@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import {
-  bottleReceiptSchema, bottleStateSchema, BOTTLES_VIEWS, isBottlesRefusal,
+  bottleIdSchema, bottleReceiptSchema, bottleStateSchema, BOTTLES_VIEWS, isBottlesRefusal,
   type BottleReceipt, type BottleRequest, type BottlesAnswer, type BottlesRefusalCode, type StockCommand,
 } from "@/domains/pilot/bottles/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
@@ -29,12 +29,14 @@ const LEDGER: Readonly<Record<string, BottlesRefusalCode>> = {
   PHYSICAL_EXPLICIT_WASTE_REQUIRED: "BOTTLES_CHANGED",
 };
 
-const bottleRow = z.strictObject({ owner_tenant_id: z.uuid(), lot_id: z.uuid(), wine_id: z.uuid(), captured_capacity_ml: z.number().int().positive() });
-const contextRow = z.strictObject({ owner_actor_id: z.uuid() });
+/** Any id that the port takes and PostgreSQL gives. `z.uuid()` refuses some of them, and a receipt that is refused looks unsaved. */
+const id = bottleIdSchema;
+const bottleRow = z.strictObject({ owner_tenant_id: id, lot_id: id, wine_id: id, captured_capacity_ml: z.number().int().positive() });
+const contextRow = z.strictObject({ owner_actor_id: id });
 /** None of these ever changes, so a retry builds the same command. */
 type Facts = { tenantId: string; lotId: string; wineId: string; capturedCapacityMl: number; actorId: string };
 
-/** The ledger's command has exactly these fields. `after` is what the bottle must hold when it is done. */
+/** The ledger's command has exactly these fields, in the order in which its receipt repeats them. `after` is what the bottle must hold when it is done. */
 function ledgerCommand({ operationKey, command }: ServiceRequest, { tenantId, lotId, wineId, capturedCapacityMl, actorId }: Facts) {
   const of = (expectedStatus: "sealed" | "open", expectedRemainingMl: number, more: Record<string, unknown>, status: "open" | "closed", remainingMl: number) => ({
     sent: {
@@ -55,10 +57,10 @@ function ledgerCommand({ operationKey, command }: ServiceRequest, { tenantId, lo
 
 /** The ledger's receipt for a bottle without a venue. */
 const ledgerReceipt = z.object({
-  version: z.literal(1), kind: z.literal("physical_service"), actorId: z.uuid(), tenantId: z.uuid(), venueId: z.null(), operationKey: z.uuid(),
-  eventId: z.uuid(), replayed: z.boolean(),
+  version: z.literal(1), kind: z.literal("physical_service"), actorId: id, tenantId: id, venueId: z.null(), operationKey: id,
+  canonicalPayload: z.string(), eventId: id, replayed: z.boolean(),
   postState: z.object({
-    tenantId: z.uuid(), venueId: z.null(), bottleId: z.uuid(), lotId: z.uuid(), wineId: z.uuid(), capturedCapacityMl: z.number().int(),
+    tenantId: id, venueId: z.null(), bottleId: id, lotId: id, wineId: id, capturedCapacityMl: z.number().int(),
     status: z.string(), remainingMl: z.number().int(), stateVersion: z.number().int(),
   }),
 });
@@ -93,11 +95,9 @@ export function createBottleCommands({ accountId, rpc, row }: { accountId: strin
       if (!read.ok) return read;
       const facts = read.value;
       const { sent, after } = ledgerCommand(request, facts);
-      // More than fits was never in this bottle. The port can't see that, and the ledger's receipt couldn't hold it.
-      if (after.remainingMl > facts.capturedCapacityMl) return { ok: false, refusal: command.kind === "undo" ? "BOTTLES_UNDO_UNAVAILABLE" : "BOTTLES_CHANGED" };
       const result = await callMember(rpc, "pilot_commit_physical_service",
         { p_tenant_id: facts.tenantId, p_venue_id: null, p_operation_key: operationKey, p_command: sent },
-        ledgerReceipt.refine(({ postState: post, ...receipt }) => receipt.operationKey === operationKey && receipt.actorId === facts.actorId
+        ledgerReceipt.refine(({ postState: post, ...receipt }) => receipt.operationKey === operationKey && receipt.canonicalPayload === JSON.stringify(sent) && receipt.actorId === facts.actorId
           && receipt.tenantId === facts.tenantId && post.tenantId === facts.tenantId && post.bottleId === command.bottleId && post.lotId === facts.lotId
           && post.wineId === facts.wineId && post.capturedCapacityMl === facts.capturedCapacityMl
           && post.status === after.status && post.remainingMl === after.remainingMl && post.stateVersion === after.version),
