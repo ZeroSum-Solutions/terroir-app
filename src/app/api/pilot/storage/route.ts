@@ -1,10 +1,10 @@
-import { notReady } from "@/lib/pilot/not-ready";
+import { commandStorage, readStorage } from "./storage-http";
 
-/** Storage: racks, slots and where a bottle is. Not connected yet. */
-export async function GET(): Promise<Response> {
-  return notReady();
+/** Storage: a person's own racks, fridges and bins, and which bottle is in which slot. */
+export async function GET(request: Request): Promise<Response> {
+  return readStorage(request);
 }
 
-export async function POST(): Promise<Response> {
-  return notReady();
+export async function POST(request: Request): Promise<Response> {
+  return commandStorage(request);
 }
