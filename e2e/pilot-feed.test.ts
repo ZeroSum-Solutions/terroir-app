@@ -82,6 +82,9 @@ test("a post with a photo is read and answered, and a moderator, a block and its
   // Ada shares words and a photo from a phone, and both are there after a reload.
   await expectSoundPage(adaPage, "/pilot/feed", "Feed");
   await adaPage.setViewportSize({ width: 390, height: 844 });
+  await adaPage.goto("/pilot/people/me");
+  await press(adaPage, adaPage.getByRole("navigation", { name: "Workspace sections" }).getByRole("link", { name: "Home" }));
+  await adaPage.waitForURL(({ pathname }) => pathname === "/pilot/feed");
   await press(adaPage, button(adaPage, "Write a post"));
   await assertNoSeriousA11yViolations(adaPage, "writing a post");
   const form = adaPage.getByRole("form", { name: "Write a post" });

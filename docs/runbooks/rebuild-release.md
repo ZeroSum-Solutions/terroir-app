@@ -564,6 +564,23 @@ own-interest check of Safety, so they know comments.
 - **The undo stops once a comment exists**, also a deleted one, or a report of one, with `COMMENTS_REACTIONS_DOWN_REQUIRES_NO_ROWS`.
   From then on, repair forward.
 
+### Opening the Feed: posts and comments
+
+The Feed's pages and its place in the menu (Home) come with the code. Writing stays off until the owner of the database switches it
+on, once per environment. No migration does this.
+
+1. The database is at 0214 or later, and the code that runs has `/pilot/feed` and `/pilot/safety/desk`.
+2. `e2e/pilot-feed.test.ts` passed for this commit on a local stack. It covers reporting, hiding, blocking and deleting, and asks for
+   the photo again after each.
+3. Somebody is a moderator and looks at the desk. 0204 above says how to make one.
+4. As `postgres`:
+   `update public.surface_switches set is_on = true, changed_at = clock_timestamp() where kind in ('post', 'comment') and exists (select 1 from public.moderator_grants where revoked_at is null);`
+   It must say `UPDATE 2`. `UPDATE 0` means that nobody is a moderator.
+
+To stop all writing at once: `update public.surface_switches set is_on = false, changed_at = clock_timestamp() where kind in ('post', 'comment');`
+What was written stays readable, and deleting, reporting and blocking go on. Until step 4 the page opens, and a post is refused
+with a reason in words.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
