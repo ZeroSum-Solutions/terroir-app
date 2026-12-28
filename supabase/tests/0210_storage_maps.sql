@@ -158,7 +158,26 @@ select is(pg_temp.try(1,44,pg_temp.change('rack',3,0,jsonb_build_array(pg_temp.w
 select is(pg_temp.run(1,44,pg_temp.change('rack',3,1,jsonb_build_array(pg_temp.was(pg_temp.row(4),1),pg_temp.was(pg_temp.row(3,2),2),pg_temp.was(pg_temp.row(2,4,true),3))))->>'unitVersion','4','the last of a row that got less deep');
 select is(pg_temp.past('b9'),'placed Row 2, column 1, back; left Row 2, column 1, back unit_changed','is out');
 
--- What the ledger does. Only the collection's own move exists for a private bottle; the rest is written here as another command would.
+-- What the ledger does: first through its own commands, with its own checks at the end of each.
+update public.scope_grants set can_service=true where tenant_id=pg_temp.cellar(1);
+create function pg_temp.serve(k integer,bottle text,extra jsonb) returns text language plpgsql as $$ declare b public.physical_bottles%rowtype;j jsonb;begin
+ perform pg_temp.as_actor(1);select * into b from public.physical_bottles where id=pg_temp.id(bottle);
+ j:=public.pilot_commit_physical_service(pg_temp.cellar(1),null,pg_temp.key(k),jsonb_build_object('version',1,'operationKey',pg_temp.key(k),'actorId',pg_temp.actor(1),'tenantId',pg_temp.cellar(1),'venueId',null,'bottleId',b.id,'lotId',b.lot_id,'wineId',b.wine_id,
+  'capturedCapacityMl',b.captured_capacity_ml,'expectedVersion',b.state_version,'expectedRemainingMl',b.remaining_ml,'expectedStatus',b.status)||extra);
+ set constraints all immediate;set constraints all deferred;
+ return j#>>'{postState,status}'||' '||(j#>>'{postState,remainingMl}');end $$;
+select is(pg_temp.run(1,45,pg_temp.arrange(4,pg_temp.move('b10',null,'[1,4,1]')))->>'kind','arrange','a bottle to drink');
+select is(pg_temp.serve(46,'b10','{"kind":"open","preservationMethod":"none"}'),'open 750','is opened');
+select is(pg_temp.at('b10'),null,'and its slot is empty');
+select is(pg_temp.serve(47,'b10','{"kind":"pour","amountMl":150}'),'open 600','poured from');
+select is(pg_temp.serve(48,'b10',jsonb_build_object('kind','undo','reversalOfOperationKey',pg_temp.key(47),'restoreMl',150,'confirmsSameBottlePresent',true)),'open 750','not after all');
+select is(pg_temp.serve(49,'b10','{"kind":"pour","amountMl":750}'),'open 0','drunk');
+select is(pg_temp.serve(55,'b10','{"kind":"close"}'),'closed 0','and finished');
+select is(pg_temp.past('b10'),'placed Row 1, column 4; left Row 1, column 4 opened','it left its slot once');
+select is((select bottle_version from public.slot_events where bottle_id=pg_temp.id('b10') and kind='left'),1::bigint,'with the version of the opening');
+select is(pg_temp.said('set constraints all immediate'),'ok','the ledger agrees');
+set constraints all deferred;
+-- Then as other commands would write it.
 select is(pg_temp.stock(1,50,jsonb_build_object('kind','move','bottleId',pg_temp.id('b2'),'locationId',pg_temp.id('kitchen'),'expectedVersion',0))->>'action','move','the ledger moves a bottle');
 select is(pg_temp.at('b2'),null,'and its slot is empty');
 select is((select reason||' '||bottle_version from public.slot_events where bottle_id=pg_temp.id('b2') order by at desc,kind desc limit 1),'moved 1','which says why, and the version of the move');
@@ -186,9 +205,21 @@ select is((select string_agg(kind||' '||to_char(at,'YYYY US'),', ' order by at,k
 
 -- Photos.
 insert into public.member_media(media_id,owner_actor_id,operation_key,source_sha256,source_bytes,rights,rights_version,stored_at,sha256,stored_bytes,width,height)
- select pg_temp.photo(n),pg_temp.actor(who),pg_temp.key(1000+n),repeat('a',64),9,'took_it','media-rights-test-1',now(),repeat('b',64),1000+n,640,480 from (values(1,1),(2,1),(3,2),(4,1)) v(n,who);
-create function pg_temp.used() returns text language sql as $$ select string_agg(right(u.media_id::text,1),' ' order by u.position) from public.member_media_uses u where u.kind='storage_unit' $$;
+ select pg_temp.photo(n),pg_temp.actor(who),pg_temp.key(1000+n),repeat('a',64),9,'took_it','media-rights-test-1',now(),repeat('b',64),1000+n,640,480 from (values(1,1),(2,1),(3,2),(4,1),(5,1)) v(n,who);
+create function pg_temp.used(unit text default 'rack') returns text language sql as $$ select string_agg(right(u.media_id::text,1)||coalesce(' '||u.description,''),' ' order by u.position) from public.member_media_uses u where u.kind='storage_unit' and u.item_id=pg_temp.id(unit) $$;
 create function pg_temp.again(v integer,photo jsonb) returns jsonb language sql as $$ select pg_temp.change('rack',v,0,jsonb_build_array(pg_temp.was(pg_temp.row(4),1),pg_temp.was(pg_temp.row(3,2),2),pg_temp.was(pg_temp.row(2,4,true),3)),photo=>photo) $$;
+-- A second unit, made with a photo, and a bottle that goes from it to the first.
+insert into s_id select 'fridge',(pg_temp.run(1,64,pg_temp.unit(jsonb_build_array(pg_temp.row(2)),photo=>pg_temp.shot(5)||'{"description":"By the door"}',name=>'Fridge'))->>'unitId')::uuid;
+select is(pg_temp.used('fridge'),'5 By the door','made with a photo and its words');
+select is(pg_temp.run(1,65,pg_temp.arrange(1,pg_temp.move('b12',null,'[1,2,1]','fridge'))||jsonb_build_object('unitId',pg_temp.id('fridge')))->>'unitVersion','1','a bottle in it');
+select is(pg_temp.try(1,66,pg_temp.arrange(4,pg_temp.move('b12','[1,1,1]','[1,3,1]','fridge'))),'PT409 STORAGE_BOTTLE_MOVED '||pg_temp.id('b12'),'not from another slot of it');
+select is(pg_temp.run(1,66,pg_temp.arrange(4,pg_temp.move('b12','[1,2,1]','[1,3,1]','fridge')))->>'kind','arrange','goes to the other unit');
+select is((select string_agg(e.kind||' '||e.unit_name||', '||e.slot_name||' '||(e.unit_id=pg_temp.id(case when e.unit_name='Fridge' then 'fridge' else 'rack' end)),'; ' order by e.at,e.kind) from public.slot_events e where e.bottle_id=pg_temp.id('b12')),
+ 'placed Fridge, Row 1, column 2 true; left Fridge, Row 1, column 2 true; placed Rack, Row 1, column 3 true','each event names its own unit');
+select is(pg_temp.run(1,67,pg_temp.arrange(4,pg_temp.move('b12','[1,3,1]',null)))->>'kind','arrange','and out');
+select is(pg_temp.run(1,68,jsonb_build_object('kind','delete_unit','unitId',pg_temp.id('fridge'),'expectedVersion',1,'takesOut',0))->'unitVersion','null'::jsonb,'the second unit goes');
+select is(pg_temp.used('fridge'),null,'with its photo');
+
 select is(pg_temp.try(1,60,pg_temp.again(4,pg_temp.shot(3))),'42501 MEDIA_NOT_FOUND','not somebody else''s photo');
 select is(pg_temp.run(1,60,pg_temp.again(4,pg_temp.shot(1,'[{"x":0,"y":0},{"x":9000,"y":0},{"x":9000,"y":9000},{"x":0,"y":9000}]')))->>'unitVersion','5','a photo with its corners');
 select is(pg_temp.used()||' '||(select photo_id=pg_temp.photo(1) and corners->2='{"x":9000,"y":9000}' from public.storage_units),'1 true','is on the unit');
@@ -220,7 +251,6 @@ select is((select count(*)::integer from public.physical_bottles where owner_ten
 select is(pg_temp.try(1,74,pg_temp.arrange(8,pg_temp.move('b9',null,'[1,2,1]'))),'42501 STORAGE_NOT_FOUND','a deleted unit');
 
 -- The most one cellar and one hour hold.
-insert into public.surface_switches(kind,is_on) values('post',true) on conflict (kind) do nothing;
 select public.join_terroir(pg_temp.key(75),'rae_0210b','Rae',true,'age-1','US',true,'membership-test-1') is not null;
 insert into public.storage_units(owner_tenant_id,place_id,name,look,rows) select pg_temp.cellar(1),pg_temp.id('cellar'),'Unit '||n,'other',jsonb_build_array(pg_temp.row(1)) from generate_series(1,99) n;
 select is(pg_temp.try(1,76,pg_temp.unit(jsonb_build_array(pg_temp.row(3)))),'ok','a hundredth unit');
