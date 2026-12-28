@@ -22,11 +22,9 @@ export const editHref = (pageId: string) => `${MANAGE}?edit=${pageId}`;
 export type ClaimsState = Extract<ProducerQuery, { view: "claims" }>["state"];
 export const claimsHref = (state: ClaimsState, pageId: string | null) => `${MANAGE}?${new URLSearchParams({ claims: state, ...(pageId === null ? {} : { of: pageId }) })}`;
 
-/** What a review says of somebody on the team. The claim and the invitation both tell it before the person says yes. */
-export const LABEL_WORDS = "Your reviews of wines that name this producer, also those you already wrote, get a label that says you work or worked there. They stop counting in the average. The label also shows while the page is hidden and after you leave the team.";
 export const ROLE_WORDS: Record<ProducerRole, { a: string; does: string }> = {
-  manager: { a: "a manager", does: "A manager changes the page, runs the team and posts as the page." },
-  writer: { a: "a writer", does: "A writer posts as the page and answers its messages." },
+  manager: { a: "a manager", does: "A manager changes the page and runs the team." },
+  writer: { a: "a writer", does: "A writer sees the team and what was done for the page. Only a manager can change them." },
 };
 export const CLAIM_WORDS: Record<ClaimState, string> = {
   waiting: "Waiting for a moderator.",

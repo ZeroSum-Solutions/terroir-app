@@ -46,18 +46,18 @@ describe("ending a team, and taking a false claim away", () => {
     await write("Somebody took it over.");
     await press("End the team");
     expect([alertText(), server.sent]).toEqual(["Choose what is wrong first.", []]);
-    await reason("What the team wrote stays.");
+    await reason("What the team wrote on the page stays.");
     expect(dialog()!.textContent).toContain("Everybody on the team loses their place, and the page can be claimed again. This can’t be undone.");
     await press("End the team");
     expect(server.sent.at(-1)?.command).toEqual({ kind: "end_team", claimId, falseClaim: false, note: "Somebody took it over." });
     expect([status(), await stateOf(ana)]).toEqual([["The team of Bodega Ejemplo has ended."], ["ended"]]);
     await open("past");
     await pressLabelled("Take it away: Bodega Ejemplo, @ana_test");
-    for (const words of ["Words and photos of that team that are still on the page go too, and its earlier words come back.", "This can’t be undone."]) expect(dialog()!.textContent).toContain(words);
+    for (const words of ["what that team wrote on the page goes, and its earlier words come back.", "This can’t be undone."]) expect(dialog()!.textContent).toContain(words);
     await write("It was false from the start.");
     await press("Take it away");
     expect(server.sent.at(-1)?.command).toEqual({ kind: "end_team", claimId, falseClaim: true, note: "It was false from the start." });
-    expect([await stateOf(ana), rows()[0]]).toEqual([["taken_away"], expect.stringContaining("It was false, and what its team wrote is gone.")]);
+    expect([await stateOf(ana), rows()[0]]).toEqual([["taken_away"], expect.stringContaining("It was false, and what its team wrote on the page is gone.")]);
     expect(rows()[0]).not.toMatch(/Take it away$/);
   });
 
@@ -78,7 +78,7 @@ describe("ending a team, and taking a false claim away", () => {
     }
     await press("End the team");
     expect(server.sent.map(({ command }) => command)).toEqual(Array(3).fill({ kind: "end_team", claimId, falseClaim: true, note: "They never worked there." }));
-    expect([status(), await stateOf(ana)]).toEqual([["You took away what this team wrote."], ["taken_away"]]);
+    expect([status(), await stateOf(ana)]).toEqual([["You took away what this team wrote on the page."], ["taken_away"]]);
   });
 
   it("doesn't say that a decision was kept when somebody else had made another one", async () => {
@@ -86,7 +86,7 @@ describe("ending a team, and taking a false claim away", () => {
     await open("accepted");
     await pressLabelled("End the team: Bodega Ejemplo, @ana_test");
     await run(server.world, mod.accountId, { kind: "end_team", claimId, falseClaim: true, note: "A lie." });
-    await reason("What the team wrote stays.");
+    await reason("What the team wrote on the page stays.");
     await write("Honest, but somebody took it over.");
     await press("End the team");
     expect([dialog(), status()]).toEqual([null, ["This was already decided. Your choice and your reason were not saved. Look under “Past”."]]);

@@ -39,7 +39,7 @@ export function TeamHistory({ pageId, accountId, check }: { pageId: string; acco
   return (
     <section aria-labelledby="team-history" className={CARD}>
       <h2 id="team-history" className="font-serif text-subheading">What was done</h2>
-      <p className="mt-xs mb-md text-control text-ink-soft">What this team did for the page, and who did it. Answers to messages aren’t listed. Readers don’t see this list.</p>
+      <p className="mt-xs mb-md text-control text-ink-soft">What this team did for the page, and who did it. Readers don’t see this list.</p>
       <ProducerList rows={rows} list={list} rowKey={(row) => row.id} empty={<p className="text-control">Nothing yet.</p>}>
         {(row) => (
           <div className="px-md py-sm">

@@ -96,8 +96,8 @@ export function DecideSheet({ opened, now, accountId, onStale, onClose, onDone, 
 
 type Why = "false" | "ended";
 const WHY: Record<Why, string> = {
-  false: "The claim was false. Nobody sees any more what this team wrote as the page. Its photos on the page go, and the page gets its earlier words back.",
-  ended: "The claim was true, but somebody took the team over, or no manager can act. What the team wrote stays.",
+  false: "The claim was false. What this team wrote on the page goes, and the page gets its earlier words back.",
+  ended: "The claim was true, but somebody took the team over, or no manager can act. What the team wrote on the page stays.",
 };
 
 /** Ends a team that runs a page, or finds that a claim was false, also after its team ended. */
@@ -121,13 +121,13 @@ export function EndSheet({ opened, now, accountId, onStale, onClose, onDone, ...
     const result = await send(command);
     if (!result) onStale();
     else if (result.outcome === "unchanged") onDone("This was already decided. Your choice and your reason were not saved. Look under “Past”.");
-    else onDone(why === "false" ? "You took away what this team wrote." : `The team of ${page.name} has ended.`);
+    else onDone(why === "false" ? "You took away what this team wrote on the page." : `The team of ${page.name} has ended.`);
   }
   if (now?.state !== opened.state && busy === null) return <Gone name={page.name} onClose={onClose} />;
   return (
     <SafetySheet title={over ? "Was this claim false?" : "End this team?"} notice={`${missing} ${unsaid} ${problem?.words} ${hidden}`} busy={busy !== null} onClose={onClose}>
       <p className="wrap-anywhere">The claim of <PersonName person={person} /> on <b className="font-semibold">{page.name}</b>.</p>
-      {over ? <p>Its team has ended. If the claim was false, nobody sees any more what that team wrote as the page. Words and photos of that team that are still on the page go too, and its earlier words come back. This also happens while another team runs the page. That team stays.</p> : (
+      {over ? <p>Its team has ended. If the claim was false, what that team wrote on the page goes, and its earlier words come back. This also happens while another team runs the page. That team stays.</p> : (
         <fieldset ref={choices} disabled={busy !== null} aria-describedby={unsaid ? "end-unsaid" : undefined}>
           <legend className="text-control font-semibold">What is wrong?</legend>
           {(Object.keys(WHY) as Why[]).map((one) => (

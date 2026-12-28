@@ -147,11 +147,14 @@ describe("the moderators' list of claims", () => {
     expect(await note()).toBe("Their site names them.");
     server.accountDown = true;
     await comeBack();
-    expect([dialog(), alertText()]).toEqual([null, "We can’t show which account is signed in right now."]);
+    // An open sheet would block the button that asks again.
+    expect([dialog()!.open, alertText()]).toEqual([false, "We can’t show which account is signed in right now."]);
     server.accountDown = false;
     await click(button("Try again")!);
     await settle();
-    expect(await note()).toBe("Their site names them.");
+    // The sheet is back as it was.
+    expect([dialog()!.open, dialog()!.querySelector("textarea")!.value]).toEqual([true, "Their site names them."]);
+    await press("Not now");
     await run(server.world, mod.accountId, { kind: "decide_claim", claimId, accept: true, note: "Fits.", claimsSeen: 1 });
     await draw("accepted", null);
     expect(await note("End the team")).toBe("");

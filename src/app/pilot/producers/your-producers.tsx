@@ -13,7 +13,7 @@ import { CARD } from "../setup/setup-api";
 import { LeaveSheet } from "./leave-team";
 import { OwnProblem } from "./own-problem";
 import { ProducerList } from "./producer-list";
-import { CLAIM_WORDS, LABEL_WORDS, manageHref, PersonName, producerHref, ROLE_WORDS, when } from "./producer-words";
+import { CLAIM_WORDS, manageHref, PersonName, producerHref, ROLE_WORDS, when } from "./producer-words";
 import { useFocusHome } from "./use-focus-home";
 import { useOwnRead } from "./use-own-read";
 import { useProducerCommand } from "./use-producer-command";
@@ -132,8 +132,7 @@ function AnswerSheet({ opened, now, accountId, onStale, onClose, onDone }: {
         <>
           <p className="wrap-anywhere">You would be {ROLE_WORDS[role].a} of <b className="font-semibold">{name}</b>. {ROLE_WORDS[role].does}</p>
           <ul className="grid list-disc gap-xs pl-md text-control text-ink-soft">
-            <li>The team sees your name and what you do for the page. Readers see only “posted by a team member”. If something is reported, moderators see who wrote it.</li>
-            <li>{LABEL_WORDS}</li>
+            <li>The team sees your name and what you do for the page. Readers never see who is on it. If the page is reported, moderators see who changed it last.</li>
           </ul>
         </>
       )}

@@ -11,7 +11,6 @@ const router = vi.hoisted(() => ({ replace: vi.fn() }));
 vi.mock("next/navigation", async (original) => ({ ...await original<typeof import("next/navigation")>(), useRouter: () => router }));
 
 /** What the claim and the invitation have to say before a yes. */
-const LABEL = "get a label that says you work or worked there. They stop counting in the average. The label also shows while the page is hidden and after you leave the team.";
 const MAYBE_SAVED = "We didn’t get a clear answer, so we don’t know if this was saved. Check the connection and send it again. Nothing is saved twice.";
 let server: ReturnType<typeof pretendProducers>;
 let ana: Who, bo: Who;
@@ -28,11 +27,11 @@ const invite = (pageId: string) => run(server.world, ana.accountId, { kind: "inv
 const open = (element: Parameters<typeof show>[1], who: Who | null = bo) => show(server, element, who);
 
 describe("claiming a page", () => {
-  it("says first what a yes does to the person's own reviews, sends the words, and then waits", async () => {
+  it("says first who reads the words, sends the words, and then waits", async () => {
     const pageId = await add();
     await open(<ProducerPage id={pageId} />);
     await press("Claim this page");
-    for (const words of [LABEL, "Only moderators read what you write here."]) expect(dialog()?.textContent).toContain(words);
+    for (const words of ["Readers never see who is on the team of a page.", "Only moderators read what you write here."]) expect(dialog()?.textContent).toContain(words);
     await submit();
     expect([alertText(), document.activeElement?.tagName, server.sent]).toEqual(["Say how you work there first.", "TEXTAREA", []]);
     await type(document.querySelector("textarea")!, "  I prune\tthe vines. \r\nBo\u0000 ");

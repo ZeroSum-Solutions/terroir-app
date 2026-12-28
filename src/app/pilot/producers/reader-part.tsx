@@ -11,7 +11,7 @@ import { SaidLine } from "../people/use-me";
 import { focusIsFree } from "../safety/free-focus";
 import { SafetySheet, SheetProblem } from "../safety/safety-sheet";
 import { CARD, INPUT } from "../setup/setup-api";
-import { LABEL_WORDS, MANAGE, manageHref, ROLE_WORDS } from "./producer-words";
+import { MANAGE, manageHref, ROLE_WORDS } from "./producer-words";
 import { tidyWords, type Refused } from "./producers-api";
 import { useProducerCommand } from "./use-producer-command";
 import { useSaid } from "./use-said";
@@ -100,7 +100,7 @@ function Claim({ page, waits, accountId, said, taking, onTakeBack, onOpen, onCha
         </>
       ) : (
         <>
-          <p className="text-control text-ink-soft">Claim this page to look after it and to post as it. A moderator decides.</p>
+          <p className="text-control text-ink-soft">Claim this page to look after its words and its team. A moderator decides.</p>
           <PressButton onClick={() => { onOpen(); setOpen(true); }}>Claim this page</PressButton>
         </>
       )}
@@ -146,7 +146,7 @@ function ClaimSheet({ name, sent, statement, onType, busy, problem, onClose, onS
         <form noValidate onSubmit={submit} className="grid gap-md">
           <ul className="grid list-disc gap-xs pl-md text-control text-ink-soft">
             <li>Only moderators read what you write here.</li>
-            <li>{LABEL_WORDS} That starts when a moderator says yes.</li>
+            <li>Readers never see who is on the team of a page.</li>
             <li>This is a test. Nobody checks papers yet.</li>
           </ul>
           <div>

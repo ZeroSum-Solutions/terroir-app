@@ -10,7 +10,6 @@ import { askForAge } from "@/lib/pilot/age-visit";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { confirmAccount } from "@/lib/pilot/page-account";
 import { useSignedInAccount } from "../account/use-signed-in-account";
-import { FollowButton } from "../feed/follow-button";
 import { Photo } from "../media/photo";
 import { RISK_NOTICE } from "../people/form-parts";
 import { focusIsFree } from "../safety/free-focus";
@@ -120,9 +119,7 @@ function Producer({ id }: { id: string }) {
         <p className={RISK_NOTICE}>A moderator hid this page. The reason: {REASONS[reader.me.hiddenFor]}. Only its team sees it until it is restored.</p>
       ) : null}
       <div className="flex flex-wrap items-center gap-xs empty:hidden">
-        {/* A page that is hidden already can be neither followed nor reported. Nobody is kept from ending a follow. */}
-        {reader.me && (reader.me.hiddenFor === null || reader.me.iFollow === "yes")
-          ? <FollowButton target={{ kind: "producer_page", id }} state={reader.me.iFollow} accountId={reader.accountId} onChanged={refresh} /> : null}
+        {/* A page that is hidden already can’t be reported again. */}
         {reader.me?.hiddenFor ? null : <ReportButton item={{ kind: "producer_page", id }} accountId={reader.me ? reader.accountId : null} />}
       </div>
       {page.about === null ? null : <p className="max-w-prose text-body whitespace-pre-line wrap-anywhere">{page.about}</p>}

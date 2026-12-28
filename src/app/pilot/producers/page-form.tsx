@@ -4,12 +4,10 @@ import Link from "next/link";
 import { useState, type FormEvent } from "react";
 
 import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
-import type { AttachedPhotos } from "@/domains/pilot/media/port";
 import {
   mayAct, PRODUCER_NAME_MAX, PRODUCER_REFUSALS, PRODUCER_REGION_MAX, PRODUCER_WORDS_MAX, producerNameKey, type ProducerRead,
 } from "@/domains/pilot/producers/port";
 import { guarded } from "@/lib/pilot/guarded-link";
-import { PhotoPicker } from "../media/photo-picker";
 import { RISK_NOTICE, TextField } from "../people/form-parts";
 import { SaidLine } from "../people/use-me";
 import { SheetProblem } from "../safety/safety-sheet";
@@ -30,7 +28,7 @@ const FIELDS = ["name", "region", "about"] as const;
 type Typed = Partial<Record<(typeof FIELDS)[number], string>>;
 const NOT_A_MANAGER: Refused = { ok: false, code: "PRODUCER_MANAGERS_ONLY", words: PRODUCER_REFUSALS.PRODUCER_MANAGERS_ONLY.message };
 
-/** A manager changes the page's own words and photos. */
+/** A manager changes the page's own words. */
 export function PageForm({ id }: { id: string }) {
   return (
     <WhileSignedIn why="Sign in to change this page.">
@@ -46,8 +44,6 @@ function Own({ id, accountId, check }: { id: string; accountId: string; check: n
   /** The page that the form stands on. Each new `start` is a form without changes. */
   const [form, setForm] = useState<{ page: Page; start: number } | null>(null);
   const [typed, setTyped] = useState<Typed>({});
-  /** Undefined until the photos are touched: then they stay as they are. */
-  const [photos, setPhotos] = useState<AttachedPhotos | null | undefined>(undefined);
   /** The form starts over with a read that comes after this one and has this version at least. */
   const [awaited, setAwaited] = useState<{ after: Page | null; least: number; words?: string } | null>(null);
 
@@ -57,14 +53,13 @@ function Own({ id, accountId, check }: { id: string; accountId: string; check: n
 
   const manages = mayAct(value?.me?.role ?? null, "edit");
   const newest = value && manages ? value.page : null;
-  const unsaved = awaited === null && (photos !== undefined || FIELDS.some((field) => typed[field] !== undefined && typed[field] !== (form?.page[field] ?? "")));
+  const unsaved = awaited === null && FIELDS.some((field) => typed[field] !== undefined && typed[field] !== (form?.page[field] ?? ""));
   const unsure = problem?.code === "unknown";
   // Nobody loses what they typed to somebody else's save, and nobody starts to type on an old page.
   const follows = awaited ? newest !== awaited.after && (newest?.pageVersion ?? 0) >= awaited.least : !unsaved && busy === null && !unsure;
   if (newest && newest !== form?.page && (form === null || follows)) {
     setForm({ page: newest, start: form === null || awaited || newest.pageVersion !== form.page.pageVersion ? (form?.start ?? 0) + 1 : form.start });
     setTyped({});
-    setPhotos(undefined);
     setAwaited(null);
     if (awaited?.words) say(awaited.words);
   }
@@ -87,12 +82,11 @@ function Own({ id, accountId, check }: { id: string; accountId: string; check: n
       {value?.me?.hiddenFor ? <p className={RISK_NOTICE}>A moderator hid this page. Only its team sees it until it is restored. You can still change it.</p> : null}
       <SaidLine said={said} />
       <Form
-        page={page} start={start} accountId={accountId} typed={typed} photos={photos} unsaved={unsaved} waiting={awaited !== null} busy={busy !== null} problem={problem} back={back}
+        page={page} start={start} typed={typed} unsaved={unsaved} waiting={awaited !== null} busy={busy !== null} problem={problem} back={back}
         onType={(field, text) => { setTyped({ ...typed, [field]: text }); unsay(); }}
-        onPhotos={(next) => { setPhotos(next); if (next !== undefined) unsay(); }}
         onSave={async (words) => {
           setSentFrom(start);
-          const result = await send({ kind: "save_page", pageId: id, expectedVersion: page.pageVersion, ...words, ...(photos ? { photos } : {}) });
+          const result = await send({ kind: "save_page", pageId: id, expectedVersion: page.pageVersion, ...words });
           if (!result) return;
           say("The page is saved.");
           startOver(result.pageVersion ?? page.pageVersion + 1);
@@ -108,9 +102,9 @@ function Own({ id, accountId, check }: { id: string; accountId: string; check: n
 
 type Words = { name: string; region: string | null; about: string | null };
 
-function Form({ page, start, accountId, typed, photos, unsaved, waiting, busy, problem, back, onType, onPhotos, onSave, onDrop }: {
-  page: Page; start: number; accountId: string; typed: Typed; photos: AttachedPhotos | null | undefined; unsaved: boolean; /** What is there now is being read. */ waiting: boolean;
-  busy: boolean; problem: Refused | null; back: [string, string]; onType: (field: keyof Typed, text: string) => void; onPhotos: (photos: AttachedPhotos | null | undefined) => void;
+function Form({ page, start, typed, unsaved, waiting, busy, problem, back, onType, onSave, onDrop }: {
+  page: Page; start: number; typed: Typed; unsaved: boolean; /** What is there now is being read. */ waiting: boolean;
+  busy: boolean; problem: Refused | null; back: [string, string]; onType: (field: keyof Typed, text: string) => void;
   onSave: (words: Words) => void; /** Drops what was typed and starts from what is there now. */ onDrop: () => void;
 }) {
   const { problems, refuse, line } = useFieldProblems(start);
@@ -122,14 +116,9 @@ function Form({ page, start, accountId, typed, photos, unsaved, waiting, busy, p
   const now = (field: keyof Typed) => typed[field] ?? page[field] ?? "";
   const field = (name: keyof Typed) => ({ id: "page", name, problems, value: now(name), readOnly: locked, autoComplete: "off", autoCapitalize: "words" });
 
-  /** The picker also reports the list that it started with. */
-  function photosNow(next: AttachedPhotos | null) {
-    const same = next !== null && JSON.stringify(next.photos) === JSON.stringify(page.photos.map(({ mediaId, description }) => ({ mediaId, description })));
-    onPhotos(same ? undefined : next);
-  }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || waiting || photos === null) return;
+    if (busy || waiting) return;
     const name = tidyName(now("name"));
     const wrong = producerNameKey(name) === producerNameKey(page.name) ? nameProblem(name) : `Keep the name “${page.name}”. You can change its capitals, accents and signs, but not its words.`;
     if (refuse(event.currentTarget, { name: wrong })) return;
@@ -144,22 +133,17 @@ function Form({ page, start, accountId, typed, photos, unsaved, waiting, busy, p
         <label htmlFor="page-about" className="text-control">About (optional)</label>
         <textarea id="page-about" name="about" rows={8} value={now("about")} onChange={(event) => onType("about", event.target.value)} maxLength={PRODUCER_WORDS_MAX} readOnly={locked} className={`${INPUT} py-sm`} />
       </div>
-      <div className="grid gap-sm">
-        <PhotoPicker key={start} accountId={accountId} opened={page.photos} disabled={locked} onChange={photosNow} />
-        <p className="text-control text-ink-soft">Use new uploads. A photo that you used somewhere else can’t go here, or it would show who you are.</p>
-      </div>
       {problem ? (
         <div className="grid justify-items-start gap-sm">
           <SheetProblem>{problem.words}</SheetProblem>
           {unsure ? <p className="text-control text-ink-soft">Until that is clear, you can’t change the words.</p> : <WayOn code={problem.code} />}
         </div>
       ) : null}
-      {photos === null ? <p className="text-control text-ink-soft">You can save once the photos above are in order.</p> : null}
       {line}
       {held}
       {(problem || held) && !busy ? <div><PressButton disabled={waiting} onClick={onDrop}>Drop my changes and show the newest</PressButton></div> : null}
       <div className="flex flex-wrap gap-xs">
-        <PressButton type="submit" tone="primary" size="lg" busy={busy || waiting} disabled={photos === null}>{busy ? "Saving…" : "Save page"}</PressButton>
+        <PressButton type="submit" tone="primary" size="lg" busy={busy || waiting}>{busy ? "Saving…" : "Save page"}</PressButton>
         <Link href={back[0]} onClick={guarded(back[0])} className={SECONDARY_LINK}>{back[1]}</Link>
       </div>
     </form>

@@ -7,7 +7,6 @@ import { cleanup, click } from "@/test/render";
 import { accept, alertText, button, comeBack, dialog, endTest, holdAnswers, labelled, lost, press, pretendProducers, refusal, run, settle, show, status, text, title, type Who } from "./producers-test-helpers";
 import { YourProducers } from "./your-producers";
 
-const LABEL = "get a label that says you work or worked there. They stop counting in the average. The label also shows while the page is hidden and after you leave the team.";
 const MAYBE_SAVED = "We didn’t get a clear answer, so we don’t know if this was saved. Check the connection and send it again. Nothing is saved twice.";
 let server: ReturnType<typeof pretendProducers>;
 let ana: Who, bo: Who;
@@ -25,13 +24,13 @@ const open = (element: Parameters<typeof show>[1], who: Who | null = bo) => show
 const mine = () => server.world.as(bo.accountId).read({ view: "mine" });
 
 describe("your producers", () => {
-  it("asks before joining a team, with what it does to the person's reviews, and joins", async () => {
+  it("asks before joining a team, with who sees the person there, and joins", async () => {
     const pageId = await team();
     await invite(pageId);
     await open(<YourProducers />);
     expect(text()).toContain("As a writer, from Name of ana_test @ana_test");
     await click(labelled("Answer the invitation: Bodega Ejemplo"));
-    for (const words of [LABEL, "The team sees your name", "moderators see who wrote it", "If you say no, the team sees that the invitation is gone."]) expect(dialog()?.textContent).toContain(words);
+    for (const words of ["Readers never see who is on it", "The team sees your name", "moderators see who changed it last", "If you say no, the team sees that the invitation is gone."]) expect(dialog()?.textContent).toContain(words);
     await press("Join the team");
     expect([dialog(), status(), document.activeElement?.textContent]).toEqual([null, ["You are on the team of Bodega Ejemplo now."], "You are on the team of Bodega Ejemplo now."]);
     expect(document.querySelector("#own-invites")).toBeNull();

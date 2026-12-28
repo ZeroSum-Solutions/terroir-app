@@ -90,7 +90,7 @@ function Top({ team: { page, hiddenFor, role } }: { team: Team }) {
       </header>
       {hiddenFor ? (
         <p className={RISK_NOTICE}>
-          A moderator hid this page. The reason: {REASONS[hiddenFor]}. Until it is restored, nobody can post as it or join its team.{manager ? " You can still change it." : ""}
+          A moderator hid this page. The reason: {REASONS[hiddenFor]}. Until it is restored, only its team sees it, and nobody can join.{manager ? " You can still change it." : ""}
         </p>
       ) : null}
     </>
@@ -185,7 +185,7 @@ function PlaceSheet({ pageId, opened, now, accountId, onStale, onClose, onDone }
     <SafetySheet title={place.kind === "invite" ? "Take this invitation back?" : isMe ? "What you do on the team" : "What they do on the team"} notice={`${role} ${problem?.words}`} busy={busy !== null} onClose={onClose}>
       <p><PersonName person={person} /> {place.kind === "invite" ? "was asked to join as" : "is"} {ROLE_WORDS[role].a}.</p>
       {place.kind === "invite" ? null : <p className="text-control text-ink-soft">{ROLE_WORDS[other].does}{isMe ? " Only another manager can make you a manager again." : ""}</p>}
-      {place.kind === "invite" || isMe ? null : <p className="text-control text-ink-soft">Somebody you remove can’t act for the page any more, starting now. What they wrote as the page stays.</p>}
+      {place.kind === "invite" || isMe ? null : <p className="text-control text-ink-soft">Somebody you remove can’t act for the page any more, starting now. What they wrote on the page stays.</p>}
       {place.kind === "member" && role === "manager" ? <p className="text-control text-ink-soft">Invitations that {isMe ? "you" : "they"} sent and nobody has answered end too.</p> : null}
       {problem ? <><SheetProblem>{problem.words}</SheetProblem><WayOn code={problem.code} /></> : null}
       <div className="flex flex-wrap gap-xs">

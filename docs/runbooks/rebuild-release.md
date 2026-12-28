@@ -663,7 +663,8 @@ and `member_blocks`. It replaces `item_facts`, `can_see`, `could_open` and `is_p
   outside Terroir, and writes down why. The person sees the note.
 - **A moderator who ever claimed a page or worked on it can't decide its claims.** About a report of it, neither can whoever added it.
   Somebody else has to.
-- **A page can't be deleted.** Hiding it at the desk takes it out of every list, and the team can't edit it while it's hidden.
+- **A page can't be deleted.** Hiding it at the desk takes it out of every list and from every reader but its team. A manager can still change its words, but nobody
+  can claim it, be invited or join.
 - **The undo stops once a page exists**, or a report or a decision about one, with `PRODUCER_PAGES_DOWN_REQUIRES_NO_ROWS`. From then on,
   repair forward.
 

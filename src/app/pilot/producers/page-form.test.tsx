@@ -2,11 +2,11 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PRODUCER_REFUSALS, type ProducerRole } from "@/domains/pilot/producers/port";
-import { cleanup, click } from "@/test/render";
+import { cleanup } from "@/test/render";
 
 import ManageProducersPage from "./manage/page";
 import { PageForm } from "./page-form";
-import { accept, alertText, button, comeBack, endTest, holdAnswers, labelled, leaves, lost, press, pressLabelled, pretendProducers, refusal, run, settle, show, status, submit, text, type, type Who } from "./producers-test-helpers";
+import { accept, alertText, button, comeBack, endTest, holdAnswers, leaves, lost, press, pretendProducers, refusal, run, settle, show, status, submit, text, type, type Who } from "./producers-test-helpers";
 
 let server: ReturnType<typeof pretendProducers>;
 let ana: Who, bo: Who, pageId: string;
@@ -30,7 +30,7 @@ const keys = () => new Set(server.sent.map(({ operationKey }) => operationKey)).
 describe("changing the page", () => {
   const save = () => server.sent.map(({ command }) => command);
 
-  it("saves the words, leaves the photos alone, and goes on from the new version", async () => {
+  it("saves the words, sends no photos, and goes on from the new version", async () => {
     await open(<PageForm id={pageId} />);
     await type(field("region"), " Valle de\tMuestra ");
     await type(field("about"), "We pick by hand.\r\nSlowly.");
@@ -55,26 +55,6 @@ describe("changing the page", () => {
     expect(alertText()).toBe(PRODUCER_REFUSALS.PRODUCER_NOT_FOUND.message);
     await at("/pilot/producers/manage");
     expect(document.querySelector("#own-teams")).not.toBeNull();
-  });
-
-  it("sends the photos only when they were changed, and nothing while they aren't in order", async () => {
-    const mediaId = await server.world.addPhoto(ana.accountId);
-    await run(server.world, ana.accountId, {
-      kind: "save_page", pageId, expectedVersion: 1, name: "Bodega Ejemplo", region: null, about: null, photos: { photos: [{ mediaId, description: "The cellar" }], shown: [] },
-    });
-    await open(<PageForm id={pageId} />);
-    const words = [...document.querySelectorAll("label")].find((label) => label.textContent?.includes("What photo 1 shows"))!.querySelector("input")!;
-    await type(words, "\u0007");
-    expect([button("Save page")!.disabled, await leaves()]).toEqual([true, false]);
-    await submit();
-    expect(save()).toEqual([]);
-    await type(words, "The cellar");
-    expect([button("Save page")!.disabled, await leaves()]).toEqual([false, true]);
-    await pressLabelled("Remove photo 1");
-    expect(await leaves()).toBe(false);
-    await submit();
-    expect(save()).toMatchObject([{ kind: "save_page", photos: { photos: [], shown: [mediaId] } }]);
-    expect([document.activeElement?.textContent, await leaves(), document.querySelector("img")]).toEqual(["The page is saved.", true, null]);
   });
 
   it("lets nobody type between a save and the new version", async () => {
@@ -118,19 +98,6 @@ describe("changing the page", () => {
     expect([field("region").readOnly, await leaves()]).toEqual([true, false]);
     await go();
     expect(status()).toEqual(["The page is saved."]);
-  });
-
-  it("starts the photos over with the words, and locks them while nobody knows", async () => {
-    const mediaId = await server.world.addPhoto(ana.accountId);
-    await run(server.world, ana.accountId, { kind: "save_page", pageId, expectedVersion: 1, name: "Bodega Ejemplo", region: null, about: null, photos: { photos: [{ mediaId, description: null }], shown: [] } });
-    await open(<PageForm id={pageId} />);
-    await click(labelled("Remove photo 1"));
-    await leaves();
-    await press("Drop my changes and show the newest");
-    await type(field("region"), "Valle");
-    server.nextSend = [lost()];
-    await submit();
-    expect((labelled("Remove photo 1") as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("lets go of somebody who clears what they typed while the account can't be confirmed", async () => {

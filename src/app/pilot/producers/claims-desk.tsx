@@ -29,7 +29,7 @@ const LISTS: Record<ClaimsState, { label: string; empty: string }> = {
 const BECAME: Record<ClaimRow["state"], string> = {
   waiting: "It waits for a moderator.", accepted: "It was accepted, and its team runs the page now.", declined: "It was declined.",
   closed: "It closed, because another claim was accepted.", withdrawn: "The person took it back.",
-  ended: "It was accepted, and its team has ended.", taken_away: "It was false, and what its team wrote is gone.",
+  ended: "It was accepted, and its team has ended.", taken_away: "It was false, and what its team wrote on the page is gone.",
 };
 
 /** For moderators: who says they work for a producer, which claims run a page, and what was decided. The server decides who may read it. */
