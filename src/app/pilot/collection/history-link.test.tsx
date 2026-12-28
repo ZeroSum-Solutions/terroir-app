@@ -15,6 +15,7 @@ const bottle: CollectionWorkspace["bottles"][number] = {
   identity: { package_id: id(7), wine_id: id(8), producer_name: "Casa Verde", wine_name: "Tinto", vintage_kind: "year", vintage_year: 2016, volume_ml: 750 },
 };
 const data: CollectionWorkspace = { actorUserId: id(1), scope: { actorId: id(2), tenantId: id(3) }, tenantName: "Private", bottles: [bottle], locations: [], identities: [], photos: [] };
+const page = `/pilot/bottles?id=${bottle.id}&tenantId=${data.scope.tenantId}`;
 const show = (locked = false, selected = false) =>
   mount(<BottleRow bottle={bottle} data={data} place="Hall" tail="05" locked={locked} selected={selected} onChoose={() => {}} />);
 const links = () => [...document.querySelectorAll("a")];
@@ -32,19 +33,19 @@ describe("the way from the collection to where its bottles have been", () => {
   it.each([[false, false], [true, false], [false, true]])("is on every bottle, also while a change waits or the bottle is chosen (%s, %s)", async (locked, selected) => {
     await show(locked, selected);
     expect(links().map((one) => [one.getAttribute("href"), one.textContent, one.getAttribute("aria-label")])).toEqual([
-      [`/pilot/bottles?id=${bottle.id}`, "Where it has been", "Where it has been, Casa Verde, Tinto, 2016, 750 ml, Hall, 05"],
+      [page, "Where it has been", "Where it has been, Casa Verde, Tinto, 2016, 750 ml, Hall, 05"],
     ]);
   });
 
   it("asks before it leaves, because the page can hold a photo or a change that isn't saved", async () => {
     await show();
-    let asked: string[] = [];
+    let [asked, stayed]: [string[], boolean[]] = [[], []];
     const hold = (event: Event) => { event.preventDefault(); asked = [...asked, (event as CustomEvent<{ destination: string }>).detail.destination]; };
     window.addEventListener("terroir:workspace-navigation", hold);
     for (const link of links()) {
-      await act(async () => { link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); });
+      await act(async () => { stayed = [...stayed, !link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))]; });
     }
     window.removeEventListener("terroir:workspace-navigation", hold);
-    expect(asked).toEqual([`/pilot/bottles?id=${bottle.id}`]);
+    expect([asked, stayed]).toEqual([[page], [true]]);
   });
 });

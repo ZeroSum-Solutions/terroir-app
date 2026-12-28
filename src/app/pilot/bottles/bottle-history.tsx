@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { ActionDialog } from "@/components/action-dialog";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { bottleIdSchema, type BottlesRefusalCode, type BottleState, type HistoryEntry, type OwnBottle } from "@/domains/pilot/bottles/port";
+import { PILOT_UUID } from "@/lib/pilot/scope-context";
 
 import { useLeaveGuard, useLeaveGuardWithWords, useOnClear } from "../setup/setup-api";
 import { leaveWords, RISK } from "./form-parts";
@@ -19,15 +20,16 @@ import { useBottleCommand } from "./use-bottle-command";
 import { useBottlePages } from "./use-bottle-pages";
 import { focusIsFree, useGoOn } from "./use-go-on";
 
-/** One of the reader's own bottles and everything that is known of it, from the oldest line to the newest. */
-export function BottleHistory({ bottleId }: { bottleId: string | null }) {
+/** One of the reader's own bottles and everything that is known of it, from the oldest line to the newest. `tenantId` only names the collection to go back to. */
+export function BottleHistory({ bottleId, tenantId = null }: { bottleId: string | null; tenantId?: string | null }) {
+  const from = PILOT_UUID.safeParse(tenantId).data ?? null;
   /** Whether a form is open, so there is something to clear while nobody knows who is here. `cleared` grows each time they do. */
   const [isOpen, setOpen] = useState(false);
   const [cleared, setCleared] = useState(0);
-  if (bottleId === null || !bottleIdSchema.safeParse(bottleId).success) return <Elsewhere words="This address doesn’t name a bottle." />;
+  if (bottleId === null || !bottleIdSchema.safeParse(bottleId).success) return <Elsewhere words="This address doesn’t name a bottle." from={from} />;
   return (
-    <SignedInOnly title="Bottle history" back={`/pilot/bottles?id=${bottleId}`} onClear={isOpen ? () => setCleared((value) => value + 1) : undefined}>
-      {(accountId, check, isHeld) => <History key={`${accountId}:${bottleId}`} accountId={accountId} bottleId={bottleId} check={check} isHeld={isHeld} cleared={cleared} onOpen={setOpen} />}
+    <SignedInOnly title="Bottle history" back={`/pilot/bottles?id=${bottleId}${from === null ? "" : `&tenantId=${from}`}`} onClear={isOpen ? () => setCleared((value) => value + 1) : undefined}>
+      {(accountId, check, isHeld) => <History key={`${accountId}:${bottleId}`} accountId={accountId} bottleId={bottleId} check={check} isHeld={isHeld} cleared={cleared} onOpen={setOpen} from={from} />}
     </SignedInOnly>
   );
 }
@@ -35,15 +37,15 @@ export function BottleHistory({ bottleId }: { bottleId: string | null }) {
 /** Refusals after which the bottle on screen can't stand as it is. */
 const ABOUT_THE_BOTTLE: ReadonlySet<string> = new Set<BottlesRefusalCode>(["BOTTLES_CHANGED", "BOTTLES_NOT_FOUND", "SETUP_ACTOR_DISABLED"]);
 
-const Elsewhere = ({ words }: { words: string }) => (
+const Elsewhere = ({ words, from }: { words: string; from: string | null }) => (
   <>
     <h1 className="font-serif">Bottle history</h1>
     <p className="mt-md mb-md text-control">{words}</p>
-    <ToCollection words="Go to your collection" />
+    <ToCollection words="Go to your collection" from={from} />
   </>
 );
 
-function History({ accountId, bottleId, check, isHeld, cleared, onOpen }: { accountId: string; bottleId: string; check: number; isHeld: boolean; cleared: number; onOpen: (isOpen: boolean) => void }) {
+function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: { accountId: string; bottleId: string; check: number; isHeld: boolean; cleared: number; onOpen: (isOpen: boolean) => void; from: string | null }) {
   const { held, task, problem, read, begun } = useBottlePages({ view: "bottle", id: bottleId }, accountId, check);
   const heading = useRef<HTMLHeadingElement>(null), list = useRef<HTMLOListElement>(null), retry = useRef<HTMLButtonElement>(null);
   const acting = useRef<HTMLButtonElement>(null), refused = useRef<HTMLParagraphElement>(null), unsure = useRef<HTMLParagraphElement>(null), told = useRef<HTMLParagraphElement>(null);
@@ -176,9 +178,9 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen }: { acco
     </header>
   );
   if (refusal === "BOTTLES_NOT_FOUND" || refusal === "not_ready" || refusal === "SETUP_ACTOR_DISABLED") {
-    return <>{head}<p role="alert" className="mb-md text-control">{problem?.refused.words}</p>{staying}<ToCollection words="Go to your collection" /></>;
+    return <>{head}<p role="alert" className="mb-md text-control">{problem?.refused.words}</p>{staying}<ToCollection words="Go to your collection" from={from} /></>;
   }
-  if (isBarred) return <>{head}<p role="alert" className="mb-md text-control">{against.words}</p>{failed}{staying}<ToCollection words="Go to your collection" /></>;
+  if (isBarred) return <>{head}<p role="alert" className="mb-md text-control">{against.words}</p>{failed}{staying}<ToCollection words="Go to your collection" from={from} /></>;
   if (held === null || bottle === null) return <>{head}{failed ?? <p role="status" className="text-control text-ink-soft">Loading…</p>}{staying}</>;
   const rows = newestLines(held.rows);
   return (
@@ -220,7 +222,7 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen }: { acco
           {failed}
           {held.last.next !== null && problem?.task !== "more" && refusal !== "BOTTLES_REQUEST_INVALID"
             ? <PressButton busy={task === "more"} disabled={task !== null} onClick={() => { goOn(); void read("more"); }}>Show later lines</PressButton> : null}
-          <ToCollection words="Back to your collection" />
+          <ToCollection words="Back to your collection" from={from} />
         </div>
       </section>
       <ActionDialog

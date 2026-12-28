@@ -17,16 +17,18 @@ async function collect(page: Page, command: object): Promise<Record<string, unkn
   return (await sent.json() as { receipt: Record<string, unknown> }).receipt;
 }
 const SAID = { sourceRef: "Read off the label", consent: true, consentVersion: "collection-v1" };
-/** Bottles of invented wines, in one place. The first wine records the consent that a place needs. */
-async function stock(page: Page, wines: readonly { wineName: string; vintageYear: number; bottles: number }[]): Promise<void> {
+/** Bottles of invented wines, in one place, and their ids in that order. The first wine records the consent that a place needs. */
+async function stock(page: Page, wines: readonly { wineName: string; vintageYear: number; bottles: number }[]): Promise<string[]> {
   const packages: unknown[] = [];
   for (const { wineName, vintageYear } of wines) {
     packages.push((await collect(page, { kind: "identity", producerName: "Domaine Exemple", wineName, vintageKind: "year", vintageYear, volumeMl: 750, rights: "owner-created", ...SAID })).packageId);
   }
   const { locationId } = await collect(page, { kind: "location", name: "Kitchen", parentLocationId: null, locationKind: "personal_cellar" });
+  const ids: string[] = [];
   for (const [index, { bottles }] of wines.entries()) {
-    await collect(page, { kind: "add", packageId: packages[index], packageCount: bottles, locationId, ...SAID });
+    ids.push(...(await collect(page, { kind: "add", packageId: packages[index], packageCount: bottles, locationId, ...SAID })).bottleIds as string[]);
   }
+  return ids;
 }
 
 /** Nothing on the page takes a press for a moment after what is around it changed. */
@@ -42,17 +44,26 @@ test("a visitor can open storage and one unit", async ({ page }) => {
   await expectSoundPage(page, "/pilot/storage/unit?id=unit-1", "Storage unit");
 });
 
-/** Each run leaves one invented member with one open bottle. */
+/** Each run leaves one invented member with two bottles of one wine, one of them open. */
 test("a collector opens a bottle, pours from it, and finds that in its history after a reload", async ({ openSession }) => {
   test.setTimeout(180_000);
   const page = await openSession(), bea = newcomer("Bea Example");
   await page.setViewportSize({ width: 320, height: 568 });
   await signUp(page, bea);
   await signIn(page, bea);
-  await stock(page, [{ wineName: "Vallée", vintageYear: 2020, bottles: 1 }]);
+  const added = await stock(page, [{ wineName: "Vallée", vintageYear: 2020, bottles: 2 }]);
 
   await page.goto("/pilot/collection");
-  await page.getByRole("link", { name: /^Where it has been, .*Vallée/ }).click();
+  const links = page.getByRole("link", { name: /^Where it has been, .*Vallée/ });
+  await expect(links).toHaveCount(2);
+  const second = links.nth(1), box = await second.boundingBox();
+  expect(Math.min(box!.width, box!.height)).toBeGreaterThanOrEqual(44);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  const target = new URL((await second.getAttribute("href"))!, page.url()).searchParams.get("id")!;
+  expect(added).toContain(target);
+  await second.focus();
+  await page.keyboard.press("Enter");
+  await page.waitForURL((url) => url.pathname === "/pilot/bottles" && url.searchParams.get("id") === target);
   await expect(page.getByRole("heading", { level: 1, name: "Vallée", exact: true })).toBeVisible();
   await expect(page.getByText("Sealed, 750 ml", { exact: true })).toBeVisible();
   const lines = page.getByRole("region", { name: "Where it has been" }).getByRole("listitem");
@@ -74,4 +85,12 @@ test("a collector opens a bottle, pours from it, and finds that in its history a
   await expect(lines.getByRole("heading", { name: "Opened", exact: true })).toHaveCount(1);
   const history = new URL(page.url());
   await expectSoundPage(page, `${history.pathname}${history.search}`, "Vallée");
+
+  // The other bottle of the same wine is as it was, and the way back is to the same collection.
+  await page.getByRole("link", { name: "Back to your collection", exact: true }).click();
+  await page.waitForURL((url) => url.pathname === "/pilot/collection" && url.searchParams.get("tenantId") === history.searchParams.get("tenantId"));
+  await expect(links).toHaveCount(2);
+  await links.nth(0).click();
+  await page.waitForURL((url) => url.pathname === "/pilot/bottles" && url.searchParams.get("id") !== target);
+  await expect(page.getByText("Sealed, 750 ml", { exact: true })).toBeVisible();
 });

@@ -86,14 +86,15 @@ export function CollectionClient({ selector }: {
     const hidden = request.visibility && !available;
     return <><section hidden={available}><p role="status">{notice || "Checking your access…"}</p>{resolved?.revision === request.revision && <PressButton onClick={refresh}>Try again</PressButton>}</section>
         <div ref={surface} hidden={hidden} inert={hidden} aria-hidden={hidden || undefined}>
-            <WorkspaceAccessContext.Provider value={lease}><CollectionWorkspaceView key={`${data.value.actorUserId}:${data.value.scope.actorId}:${data.value.scope.tenantId}`} data={data.value} refresh={refresh} available={available}/></WorkspaceAccessContext.Provider>
+            <WorkspaceAccessContext.Provider value={lease}><CollectionWorkspaceView key={`${data.value.actorUserId}:${data.value.scope.actorId}:${data.value.scope.tenantId}`} data={data.value} refresh={refresh} available={available} rereading={!request.visibility && resolved?.revision !== request.revision}/></WorkspaceAccessContext.Provider>
         </div></>;
 }
 
-function CollectionWorkspaceView({ data, refresh, available }: {
+function CollectionWorkspaceView({ data, refresh, available, rereading }: {
     data: CollectionWorkspace;
     refresh: () => void;
     available: boolean;
+    rereading: boolean;
 }) {
     const accessCurrent = useWorkspaceAccess();
     const operation = useCollectionOperation(data, refresh);
@@ -224,8 +225,8 @@ function CollectionWorkspaceView({ data, refresh, available }: {
         e.preventDefault();
         setNotice("Keep this page open until your change is saved on this device.");
     } }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [operation.blocked, detailBlocked, detailUnreadable]);
-    // While the form can’t be used the photo can’t be removed either, so it must not hold anyone on the page.
-    useEffect(() => { if (!file || !available) return; const guard = (e: Event) => { if (e.defaultPrevented) return; e.preventDefault(); setNotice(PHOTO_HELD); }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [file, available]);
+    // When the collection can’t be read the photo can’t be removed either, so then it must not hold anyone on the page. A read on its way still does.
+    useEffect(() => { if (!file || !available && !rereading) return; const guard = (e: Event) => { if (e.defaultPrevented) return; e.preventDefault(); setNotice(PHOTO_HELD); }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [file, available, rereading]);
     useEffect(() => { if (!operation.pending && !file)
         return; const guard = (e: BeforeUnloadEvent) => e.preventDefault(); window.addEventListener("beforeunload", guard); return () => window.removeEventListener("beforeunload", guard); }, [operation.pending, file]);
     async function submit(command: CollectionCommand) { if (!accessCurrent() || locked)
