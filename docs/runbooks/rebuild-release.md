@@ -652,12 +652,36 @@ A new moderator who has written none of them puts it right.
 To stop new lessons and revisions at once: `update public.surface_switches set is_on = false, changed_at = clock_timestamp() where kind = 'lesson';`
 What was published stays readable, and can still be finished, reported, hidden and removed.
 
+### Migration 0219 on a database in use
+
+0219 adds three empty tables for listings, enquiries and offers, and triggers on `physical_bottles`, `member_blocks` and
+`member_profiles`. It replaces `item_facts`, `can_see`, `could_open` and `is_party` of 0217, so they know listings and enquiries.
+
+- **Listings and enquiries start switched off**, by the rows `listing` and `listing_enquiry` of `surface_switches`. The first covers
+  listing a bottle, the second asking, answering and offering. Reading, ending a listing, declining and taking back need no switch.
+- **A listing changes no stock.** The trigger on `physical_bottles` only marks the listing of a bottle that was opened or taken out,
+  and ends its waiting offers. It refuses no stock change. A stock change of a listed bottle waits for an offer on it that is being accepted.
+- **Nothing here takes a payment or ships.** The two people finish the sale outside Terroir, and the seller takes the bottle out of
+  their collection. An accepted offer opens a chat between them, in the tables of 0216. Writing in it needs the switch `message`.
+- **The wording that both sides agree to is test text** (`market-terms-test-1`). The owner supplies the real one before people outside
+  the team use Market. It is in `market_terms()` and in the app's `MARKET_TERMS`, and both change together.
+- **The undo stops once a listing exists**, also one that ended, or a report or a decision about one, with
+  `MARKET_LISTINGS_DOWN_REQUIRES_NO_ROWS`. From then on, repair forward.
+
+To open Market, once per environment. The database is at 0219 or later, the code that runs has `/pilot/market` and
+`/pilot/safety/desk`, messages are switched on ("Opening the Inbox" above), and somebody is a moderator and looks at the desk. As `postgres`:
+`update public.surface_switches set is_on = true, changed_at = clock_timestamp() where kind in ('listing', 'listing_enquiry') and exists (select 1 from public.moderator_grants g where g.revoked_at is null and member_internal.moderator_refusal(g.actor_id) is null);`
+It must say `UPDATE 2`. `UPDATE 0` means that nobody can work at the desk.
+
+To stop new listings, enquiries and offers at once: `update public.surface_switches set is_on = false, changed_at = clock_timestamp() where kind in ('listing', 'listing_enquiry');`
+What was listed stays readable, and can still be ended, reported, hidden and blocked.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216` and `0217`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217` and `0219`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
