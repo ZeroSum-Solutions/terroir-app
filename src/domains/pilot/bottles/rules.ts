@@ -29,7 +29,8 @@ function byVersion(one: Recorded, other: Recorded): number {
 }
 
 /**
- * A bottle's history, oldest first. What was recorded keeps its own order. A claim stands where its date begins in UTC, so "2019"
+ * A bottle's history, oldest first. Give it the whole history: a part of it can come out in another order, so a page or a selection is
+ * cut from the result. What was recorded keeps its own order. A claim stands where its date begins in UTC, so "2019"
  * comes before everything recorded in 2019, and before "2019-01". But it never stands later than the moment its owner first gave that
  * date: today can begin many hours before it does in UTC. Claims that begin at the same moment go by when they were written down, then
  * by id. If the server's clock went back, an entry counts as no earlier than the one before it. A corrected year has no version, because
@@ -70,13 +71,15 @@ export function stateAfter({ state, capacityMl, gone }: Pick<OwnBottle, "state" 
   return command.remainingMl === state.remainingMl && remainingMl >= 0 && remainingMl <= capacityMl ? { ...state, remainingMl, version } : null;
 }
 
-/** Whether a bottle can be in this state just after this command. A receipt has no capacity, so the volume after an opening isn't checked. */
+/** The ledger takes no smaller bottle. */
+const SMALLEST_ML = 50;
+/** Whether a bottle can be in this state just after this command. A receipt has no capacity, so a full bottle only has to hold as much as the smallest one. */
 export function isAfter(command: StockCommand, { status, remainingMl, version }: BottleState): boolean {
   if (version !== command.expectedVersion + 1) return false;
-  if (command.kind === "take_out" || command.kind === "put_back") return status === "sealed";
+  if (command.kind === "take_out" || command.kind === "put_back") return status === "sealed" && remainingMl >= SMALLEST_ML;
   if (command.kind === "close") return status === "closed";
   if (status !== "open") return false;
-  if (command.kind === "open") return remainingMl > 0;
+  if (command.kind === "open") return remainingMl >= SMALLEST_ML;
   return remainingMl === command.remainingMl + (command.kind === "undo" ? command.amountMl : -command.amountMl);
 }
 
@@ -91,14 +94,15 @@ export function finishCommands({ bottleId, state, gone }: Pick<OwnBottle, "bottl
   if (status === "closed" || gone) return [];
   const steps = [
     ...(status === "sealed" ? [{ kind: "open", bottleId, preservation: "none" } as const] : []),
-    ...(remainingMl > 0 ? [{ ...rest, bottleId, remainingMl, amountMl: remainingMl }] : []),
+    // Only the command's own fields: a caller's option can carry more, and the opening would be saved before the rest is refused.
+    ...(remainingMl > 0 ? [{ ...(rest.kind === "waste" ? { kind: rest.kind, reason: rest.reason } : { kind: rest.kind }), bottleId, remainingMl, amountMl: remainingMl }] : []),
     { kind: "close", bottleId } as const,
   ];
   return steps.map((step, index) => ({ ...step, expectedVersion: version + index }));
 }
 
 /**
- * The command that undoes this entry, or null when it can't be undone: a pour or waste of a bottle that is open and not gone, or the
+ * The command that undoes this entry of this bottle's own history (an entry doesn't say whose it is), or null when it can't be undone: a pour or waste of a bottle that is open and not gone, or the
  * taking out of one that is still gone, when nothing came after it. A screen looks at `canService` before it offers a command of the ledger, so this doesn't, and
  * putting back doesn't need it. What wouldn't fit in the bottle can't be put back: somebody measured it since. A later `count`
  * forbids an undo that would fit too, but isn't seen here: the ledger then answers BOTTLES_UNDO_UNAVAILABLE. The command says that the same bottle is still here, so ask the person that first.

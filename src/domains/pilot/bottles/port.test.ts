@@ -193,13 +193,13 @@ describe("receipts", () => {
   it("doesn't match a state that the command can't have made", () => {
     const state = (status: string, remainingMl: number, version = 4) => ({ status, remainingMl, version });
     const cases: [number, unknown, unknown[]][] = [
-      [0, state("open", 750), [state("sealed", 750), state("open", 0), state("closed", 0)]],
+      [0, state("open", 750), [state("open", 49), state("sealed", 750), state("open", 0), state("closed", 0)]],
       [1, state("open", 600), [state("closed", 0), state("open", 599), state("open", 750)]],
       [2, state("open", 600), [state("sealed", 600), state("open", 601)]],
       [3, state("closed", 0), [state("open", 0), state("sealed", 750)]],
       [4, state("open", 900), [state("open", 750), state("open", 600), state("sealed", 900)]],
-      [5, state("sealed", 750), [state("open", 750), state("closed", 0)]],
-      [6, state("sealed", 750), [state("open", 750), state("closed", 0)]],
+      [5, state("sealed", 750), [state("sealed", 49), state("open", 750), state("closed", 0)]],
+      [6, state("sealed", 750), [state("sealed", 49), state("open", 750), state("closed", 0)]],
     ];
     for (const [index, right, wrong] of cases) {
       const asked = bottleRequestSchema.parse(request(COMMANDS[index]));
@@ -259,7 +259,7 @@ describe("reads", () => {
     const odd = "tab\tand blank ";
     const [added, , , waste] = ENTRIES;
     for (const entry of [
-      { ...added, note: odd }, { ...waste, reason: "" }, { ...TOLD, said: { ...claim, words: odd } }, { ...TOLD, said: { ...claim, kind: "other", words: null } }, 
+      { ...added, note: odd }, { ...waste, reason: "" }, { ...TOLD, said: { ...claim, words: odd } }, { ...TOLD, said: { ...claim, kind: "other", words: null } },
       { ...ENTRIES[8], reason: "old", note: odd }, { ...ENTRIES[6], remainingMl: 0 }, { ...TOLD, earlier: Array(CLAIMS_MAX - 1).fill({ ...row, said: claim }) },
     ]) {
       expect(ok(historyEntrySchema, entry)).toBe(true);
@@ -270,6 +270,17 @@ describe("reads", () => {
     expect(ok(historyEntrySchema, { ...TOLD, earlier: Array(CLAIMS_MAX).fill({ ...row, said: claim }) })).toBe(false);
     expect([150, 149].map((remainingMl) => ok(historyEntrySchema, { ...ENTRIES[4], remainingMl }))).toEqual([true, false]);
     expect([29_850, 29_851].map((remainingMl) => ok(stockCommandSchema, { ...COMMANDS[4], remainingMl }))).toEqual([true, false]);
+  });
+
+  it("refuses a stock event at version 0, and a draw from more than a bottle can hold", () => {
+    const at0 = (kind: string) => ok(historyEntrySchema, { ...ENTRIES.find((entry) => entry.kind === kind), version: 0 });
+    for (const kind of ["open", "pour", "waste", "undo", "close", "count", "move", "take_out", "put_back"]) expect(at0(kind), kind).toBe(false);
+    for (const kind of ["placed", "left"]) expect(at0(kind), kind).toBe(true);
+    for (const kind of ["pour", "waste"]) {
+      const draw = ENTRIES.find((entry) => entry.kind === kind);
+      expect(ok(historyEntrySchema, { ...draw, amountMl: 1, remainingMl: 29_999 }), kind).toBe(true);
+      expect(ok(historyEntrySchema, { ...draw, amountMl: 2, remainingMl: 29_999 }), kind).toBe(false);
+    }
   });
 
   it("takes only the reasons that Storage has for leaving a slot", () => {
