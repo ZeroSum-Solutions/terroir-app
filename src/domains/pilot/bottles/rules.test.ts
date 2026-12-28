@@ -157,6 +157,13 @@ describe("finishing a bottle", () => {
   });
 });
 
+describe("a choice on a screen that carries more than the command", () => {
+  it("leaves the rest of it out, so the ledger takes every step", () => {
+    const choice = { kind: "pour" as const, label: "Pour the rest" };
+    for (const command of finishCommands({ bottleId: id(1), gone: false, state: { status: "sealed", remainingMl: 750, version: 0 } }, choice)) expect(stockCommandSchema.parse(command)).toEqual(command);
+  });
+});
+
 describe("a bottle that is gone", () => {
   it("has nothing to finish", () => {
     expect(finishCommands({ bottleId: id(1), gone: true, state: { status: "sealed", remainingMl: 750, version: 4 } }, { kind: "pour" })).toEqual([]);

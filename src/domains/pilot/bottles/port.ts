@@ -131,7 +131,6 @@ export const claimCommandSchema = z.discriminatedUnion("kind", [
 export type ClaimCommand = z.infer<typeof claimCommandSchema>;
 
 const vintageKind = z.enum(["unknown", "non_vintage", "year"]);
-/** As it is stored. */
 const vintageSchema = z.strictObject({ vintageKind, vintageYear: z.number().int().nullable() });
 export type BottleVintage = z.infer<typeof vintageSchema>;
 /** A year has a number, and nothing else has one. No stored vintage breaks this. */
@@ -169,7 +168,7 @@ export const bottleStateSchema = z.strictObject({ status: z.enum(["sealed", "ope
 export type BottleState = z.infer<typeof bottleStateSchema>;
 /**
  * `entryId` is the row that the command wrote; for a taking back no history shows it. `state` is the bottle just after a stock command,
- * (`isAfter`: a state that the command can't have made is no receipt), and null for the others. Only the receipt of a corrected year has `bottles`: how many it goes for.
+ * (`isAfter`: no other state is a receipt), and null for the others. Only the receipt of a corrected year has `bottles`: how many it goes for.
  */
 export const bottleReceiptSchema = z.strictObject({
   version: one, operationKey: id, replayed: z.boolean(), command: bottleCommandSchema, entryId: id, state: bottleStateSchema.nullable(), bottles: z.number().int().min(1).optional(),
@@ -186,8 +185,7 @@ export function matchBottleReceipt(sent: BottleRequest, answer: unknown): Bottle
 
 /* ---------------------------------------------------------------- Reads: the query of GET /api/pilot/bottles */
 
-/** Words already stored. A read never refuses them, so one odd row can't close a page. */
-const stored = z.string();
+const stored = z.string(); // A read never refuses words already stored, so one odd row can't close a page.
 /** The names from the top place down, as they are now, also when a place is no longer in use. */
 const placeSchema = z.strictObject({ locationId: id, path: z.array(stored).min(1) });
 /** Storage keeps the words of the day: the unit may have another name now, or be gone. */
@@ -196,10 +194,11 @@ const slot = { unitId: id, unitName: stored, slotName: stored };
 const wineSchema = z.strictObject({ producerName: stored, wineName: stored, ...vintageSchema.shape });
 
 const entry = { entryId: id, at };
-/** `version` is the bottle's version after a stock event, and at the time of a slot event. */
-const step = { ...entry, version: bottleVersion };
+/** `version` is the bottle's version after a stock event, so never 0. For a slot event it is the version at that time. */
+const step = { ...entry, version: bottleVersion.min(1) };
 /** `undone`: a later `undo` put this amount back. The database says so, because that entry may be on another page. */
 const draw = { ...step, amountMl, remainingMl: levelMl, operationKey: id, undone: z.boolean() };
+const held = (gone: { amountMl: number; remainingMl: number }) => gone.amountMl + gone.remainingMl <= 30_000;
 const claimRow = { ...entry, said: z.strictObject({ ...claimFields, words: stored.nullable() }) };
 /**
  * One line of a history. The ledger's entries have the ledger's words, and Storage's have Storage's. `at` is when Terroir
@@ -209,8 +208,8 @@ export const historyEntrySchema = z.discriminatedUnion("kind", [
   /** The receipt, which stands for "acquired": when the bottle came into Terroir. Bottles added together share it, `count` in all. */
   z.strictObject({ kind: z.literal("added"), ...entry, count: z.number().int().min(1), place: placeSchema, note: stored }),
   z.strictObject({ kind: z.literal("open"), ...step, preservation: preservationSchema }),
-  z.strictObject({ kind: z.literal("pour"), ...draw }),
-  z.strictObject({ kind: z.literal("waste"), ...draw, reason: stored }),
+  z.strictObject({ kind: z.literal("pour"), ...draw }).refine(held),
+  z.strictObject({ kind: z.literal("waste"), ...draw, reason: stored }).refine(held),
   /** `undoes` is the `entryId` of the pour or waste that it put back. */
   z.strictObject({ kind: z.literal("undo"), ...step, amountMl, remainingMl: levelMl, undoes: id }).refine((back) => back.remainingMl >= back.amountMl),
   z.strictObject({ kind: z.literal("close"), ...step }),
@@ -225,8 +224,8 @@ export const historyEntrySchema = z.discriminatedUnion("kind", [
    * Only a stock event raises the version, so each later slot event of a bottle has a later `at`, also when the server's clock went
    * back. Only the two rows of one change of slot share a time, and "left" comes first.
    */
-  z.strictObject({ kind: z.literal("placed"), ...step, ...slot }),
-  z.strictObject({ kind: z.literal("left"), ...step, ...slot, reason: z.enum(SLOT_LEFT_REASONS) }),
+  z.strictObject({ kind: z.literal("placed"), ...step, version: bottleVersion, ...slot }),
+  z.strictObject({ kind: z.literal("left"), ...step, version: bottleVersion, ...slot, reason: z.enum(SLOT_LEFT_REASONS) }),
   /**
    * What the owner says now. `at` is when they wrote that down, and `said.when` is the date they give. `earlier` is what they said
    * before, oldest first. One that was taken back keeps its last words and says when.
@@ -380,9 +379,10 @@ export interface BottlesPort {
  *     of the history, for a listing's fixed copy (Market). It answers all of them or none: BOTTLES_ENTRY_CHANGED for an id that
  *     isn't on the bottle and for a claim that was corrected or taken back, and BOTTLES_NOT_FOUND when the bottle isn't this
  *     actor's. It holds what only the owner sees, and Market leaves all of it out of its copy: every `entryId` and `undoes` (bottles
- *     added together share a receipt, so two listings would show that; the copy numbers its own lines), every place, storage unit and
- *     slot with its id, every `note`, the receipt's `count`, every `operationKey`, every `version` (it counts the moves that the seller
- *     didn't choose), and `earlier`. What a claim says now may be shown, and every corrected year, also after a later one.
+ *     added together share a receipt, so two listings would show that; the copy numbers its own lines), the time of every `at` (its day
+ *     stays, for the same reason), every place, storage unit and slot with its id, every `note`, the receipt's `count`, every
+ *     `operationKey`, every `version` (it counts the moves that the seller didn't choose), and `earlier`. A waste `reason` that isn't one of
+ *     WASTE_REASONS is free text, so the copy says "Another reason". What a claim says now may be shown, and every corrected year.
  *
  * LOCKS. A claim takes the account lock first, since nobody but the owner writes one, and asks for no other. Its reference to the
  *   bottle can still wait for a stock command that is running on that bottle, and the other way round. So nothing that holds a
