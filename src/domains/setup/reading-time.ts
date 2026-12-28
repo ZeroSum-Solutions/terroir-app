@@ -22,9 +22,10 @@ export function readingTime(value: string, now: Date = new Date(), locale?: stri
   if (Number.isNaN(date.getTime())) return "";
   const time = formatFor(locale, { hour: "numeric", minute: "2-digit", timeZone }).format(date);
   const dayKey = (input: Date) => formatFor("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone }).format(input);
-  const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+  // The day before on the calendar. 24 hours earlier is another day than that around a change of the clock.
+  const yesterday = new Date(Date.parse(dayKey(now)) - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   if (dayKey(date) === dayKey(now)) return `Today, ${time}`;
-  if (dayKey(date) === dayKey(yesterday)) return `Yesterday, ${time}`;
+  if (dayKey(date) === yesterday) return `Yesterday, ${time}`;
   const sameYear = dayKey(date).slice(0, 4) === dayKey(now).slice(0, 4);
   const day = formatFor(locale, { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }), timeZone }).format(date);
   return `${day}, ${time}`;
