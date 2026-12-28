@@ -29,15 +29,18 @@ export function useKeyed(accountId: string, onSomeoneElse: (message: string) => 
   const inFlight = useRef(false);
   const answerGuard = useAnswerGuard(), turn = useRef(0);
   const slots = useRef(new Set<string>());
+  /** The same keys for as long as this page is open. The storage of the tab may be full or switched off, and a try again must not do it twice. */
+  const keys = useRef(new Map<string, { key: string; text: string }>());
 
   // A key without an answer holds what was sent, and this may be a shared tablet. The page reads what is stored when it opens.
   useEffect(() => {
-    const kept = slots.current;
+    const kept = slots.current, inMemory = keys.current;
     const forget = () => { for (const slot of kept) finishRequestKey(accountId, slot); kept.clear(); };
     window.addEventListener("pagehide", forget);
     return () => {
       window.removeEventListener("pagehide", forget);
       forget();
+      inMemory.clear();
       // The next account can send at once, and an answer to this one is no news for it.
       turn.current += 1;
       inFlight.current = false;
@@ -52,16 +55,20 @@ export function useKeyed(accountId: string, onSomeoneElse: (message: string) => 
     slots.current.add(slot);
     setSending(true);
     const current = answerGuard(), mine = turn.current;
-    const sent = await send(requestKeyFor(accountId, slot, body));
+    const text = JSON.stringify(body), before = keys.current.get(slot);
+    const key = before?.text === text ? before.key : requestKeyFor(accountId, slot, body);
+    keys.current.set(slot, { key, text });
+    const sent = await send(key);
     if (!current() || turn.current !== mine) return null;
     inFlight.current = false;
     setSending(false);
     settleRequestKey(accountId, slot, sent);
+    if (!outcomeUnknown(sent)) keys.current.delete(slot);
     if (!sent.ok && sent.code === ACCOUNT_CHANGED) { onSomeoneElse(sent.message); return null; }
     return sent;
   }
   /** Ends the key of a command that is known to be over, so that the same body is a new command. */
-  const forget = (slot: string) => finishRequestKey(accountId, slot);
+  const forget = (slot: string) => { keys.current.delete(slot); finishRequestKey(accountId, slot); };
   return { sending, run, forget };
 }
 

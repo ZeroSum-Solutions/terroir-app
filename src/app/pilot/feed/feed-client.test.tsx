@@ -84,14 +84,39 @@ describe("reading", () => {
   });
   it("keeps the list when a further page fails, and reads it all again", async () => {
     const { page } = await open((ada) => { feed.page = 2; for (const text of ["one", "two", "three"]) addPost(ada, text); });
-    feed.nextRead = [undefined, "FEED_REQUEST_INVALID"];
+    feed.nextRead = ["offline"];
     await click(button(page, "Show earlier posts"));
     expect(cards(page)).toHaveLength(2);
-    expect(said(page)).toEqual(["Something in this request isn't right."]);
+    expect(said(page)).toHaveLength(1);
     await click(button(page, "Try again"));
     expect(cards(page)).toHaveLength(3);
     expect(said(page)).toEqual([]);
   });
+});
+
+describe("a further page", () => {
+  const three = (ada: ReturnType<typeof named>) => { feed.page = 2; for (const text of ["one", "two", "three"]) addPost(ada, text); };
+  it("goes behind what is on screen, also when there are new posts above it, and takes the focus there", async () => {
+    const { ada, page } = await open(three);
+    addPost(ada, "four");
+    await click(button(page, "Show earlier posts"));
+    expect(cards(page).map((one) => /one|two|three|four/u.exec(one)?.[0])).toEqual(["three", "two", "one"]);
+    expect(document.activeElement).toBe([...page.querySelectorAll("article")][2].closest("li"));
+  });
+  it("starts from the top when the place to go on from is gone", async () => {
+    const { page } = await open(three);
+    feed.nextRead = ["FEED_REQUEST_INVALID"];
+    await click(button(page, "Show earlier posts"));
+    expect(cards(page)).toHaveLength(3);
+    expect(said(page)).toEqual([]);
+  });
+});
+it("keeps nothing on screen once the answer is that a visitor asks", async () => {
+  const { page } = await open((ada) => { addPost(ada, "Private words"); });
+  feed.nextRead = ["SAFETY_NOT_OPEN"];
+  server.account = null;
+  await backToTab();
+  expect(visible(page)).not.toContain("Private words");
 });
 
 describe("writing a post", () => {
@@ -147,8 +172,10 @@ describe("writing a post", () => {
     expect(said(page)).toEqual(["Some characters here can't be saved. Type the words again."]);
     expect(feed.sent).toEqual([]);
   });
-  it("keeps everything as it was sent after a lost answer, and never posts it twice", async () => {
-    const { page } = await write();
+  it.each(["works", "is full"])("keeps everything as it was sent after a lost answer, and never posts it twice: the tab's storage %s", async (how) => {
+    if (how === "is full") vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
+    const { page } = await write(), photo = { mediaId: uuid(), description: "A vineyard" };
+    await pick({ photos: [photo], shown: [] });
     await type(words(page), "Hello"); await choose(page, "members");
     feed.next = ["lost"];
     await submit(form(page));
@@ -158,7 +185,7 @@ describe("writing a post", () => {
     await click(button(page, "Try again"));
     expect(new Set(keys()).size).toBe(1);
     expect(keys()).toHaveLength(2);
-    expect(feed.posts).toHaveLength(1);
+    expect(feed.posts.map((post) => post.photos)).toEqual([[{ ...photo, width: 40, height: 30 }]]);
     expect(cards(page)).toHaveLength(1);
     expect(page.querySelector("form")).toBeNull();
   });
@@ -174,8 +201,9 @@ describe("writing a post", () => {
     expect(new Set(keys()).size).toBe(2);
     expect(cards(page)).toHaveLength(2);
   });
-  it("keeps the words when the post is refused, and says why", async () => {
-    const { page } = await write();
+  it("keeps the words and the photos when the post is refused, and says why", async () => {
+    const { page } = await write(), photos = { photos: [{ mediaId: uuid(), description: null }], shown: [] };
+    await pick(photos);
     await type(words(page), "Hello"); await choose(page, "members");
     feed.next = ["PEOPLE_CONSENT_NEEDED"];
     await submit(form(page));
@@ -183,12 +211,15 @@ describe("writing a post", () => {
     expect(words(page).readOnly).toBe(false);
     expect([...page.querySelectorAll("a")].map((one) => one.textContent)).toContain("Answer on Your profile");
     expect(document.activeElement!.textContent).toContain("Post");
+    await submit(form(page));
+    expect(feed.sent[1].command).toMatchObject({ text: "Hello", photos });
   });
   it("sends one post for two presses in the same moment", async () => {
     const { page } = await write(), wait = later();
     await type(words(page), "Hello"); await choose(page, "members");
     feed.next = [wait.wait];
-    await submit(form(page)); await submit(form(page));
+    const press = () => form(page).dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await act(async () => { press(); press(); });
     expect(feed.sent).toHaveLength(1);
     await wait.release();
     expect(cards(page)).toHaveLength(1);

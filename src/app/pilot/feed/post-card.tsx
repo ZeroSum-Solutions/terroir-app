@@ -19,7 +19,7 @@ function Head({ post, myId }: { post: Post; myId: string }) {
     <div className="text-control">
       {author.state === "page" ? <p className="font-medium wrap-anywhere"><bdi>{author.name}</bdi></p>
         : <PersonName person={author} isMe={author.state === "member" && author.memberId === myId} />}
-      <p className="text-ink-soft">{when(post.postedAt)}{post.changedAt ? `, changed ${when(post.changedAt)}` : ""}. {POST_AUDIENCE_WORDS[post.audience].told}.</p>
+      <p className="text-ledger text-ink-soft">{when(post.postedAt)}{post.changedAt ? `, changed ${when(post.changedAt)}` : ""}. {POST_AUDIENCE_WORDS[post.audience].told}.</p>
     </div>
   );
 }

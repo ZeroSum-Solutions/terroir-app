@@ -9,23 +9,26 @@ import { AUDIENCES, type Audience } from "@/domains/pilot/people/port";
 import { OK_NOTICE, RefusedLine } from "../people/form-parts";
 import { AskFirst } from "./ask-first";
 import { AudienceField } from "./audience-field";
+import { POST_AUDIENCE_WORDS } from "./feed-words";
 import { postPage } from "./post-card";
 import type { FeedSender } from "./use-feed-command";
 import { useWriting } from "./use-writing";
 
 /** What a writer can do with their own post: show it to fewer people, or delete it. */
 export function OwnPost({ post, sender, onChanged, onDeleted }: { post: Post; sender: FeedSender; onChanged: () => void; onDeleted: () => void }) {
-  const slot = `delete:${post.postId}`;
+  const slot = `delete:${post.postId}`, canNarrow = post.canChange && post.postVersion !== null;
   return (
     <section aria-label="Your post" className="grid justify-items-start gap-md border-t border-rule pt-md">
-      {post.canChange && post.postVersion !== null ? <FewerReaders post={post} version={post.postVersion} sender={sender} onChanged={onChanged} /> : null}
-      <AskFirst name="Delete post" label="Delete this post" ask="Its words and photos go for everybody, and that can't be undone. Comments below it stay." yes="Delete it" keep="Keep it"
-        busy={sender.busy} sending={sender.sending === slot}
-        onYes={async () => {
-          const outcome = await sender.send(slot, { kind: "delete_post", postId: post.postId });
-          if (outcome?.ok) onDeleted();
-          return outcome;
-        }} />
+      {canNarrow && post.postVersion !== null ? <FewerReaders post={post} version={post.postVersion} sender={sender} onChanged={onChanged} /> : null}
+      <div className={canNarrow ? "w-full border-t border-rule pt-md" : "w-full"}>
+        <AskFirst name="Delete post" label="Delete this post" ask="Its words and photos go for everybody, and that can't be undone. Comments below it stay." yes="Delete it" keep="Keep it"
+          busy={sender.busy} sending={sender.sending === slot}
+          onYes={async () => {
+            const outcome = await sender.send(slot, { kind: "delete_post", postId: post.postId });
+            if (outcome?.ok) onDeleted();
+            return outcome;
+          }} />
+      </div>
     </section>
   );
 }
@@ -36,7 +39,9 @@ function FewerReaders({ post, version, sender, onChanged }: { post: Post; versio
   const [problem, setProblem] = useState<string | null>(null);
   const [isSaved, setIsSaved] = useState(false);
   const levels = AUDIENCES.filter((level) => audienceChange(post.audience, level) === "narrower");
-  const said = isSaved ? <p role="status" className={OK_NOTICE}>Saved. The new choice counts from now on.</p> : null;
+  /** The answer was lost, and the page shows now that nobody else can read it any more than was asked. */
+  const { stuck } = writing, isThere = stuck?.kind === "change_audience" && stuck.audience === post.audience;
+  const said = isSaved || isThere ? <p role="status" className={OK_NOTICE}>{isSaved ? "Saved. The new choice counts from now on." : `${POST_AUDIENCE_WORDS[post.audience].told} now.`}</p> : null;
   if (levels.length === 0) return said;
   const audience = picked !== null && levels.includes(picked) ? picked : null;
 
@@ -52,12 +57,12 @@ function FewerReaders({ post, version, sender, onChanged }: { post: Post; versio
   }
   return (
     <details className="w-full border-t-0! pt-0!">
-      <summary className="inline-flex min-h-11 cursor-pointer items-center text-control font-medium underline underline-offset-4 focus-ring">Show it to fewer people</summary>
+      <summary className="min-h-11 cursor-pointer py-2.5 text-control font-medium focus-ring">Show it to fewer people</summary>
       <form onSubmit={(event) => void save(event)} noValidate aria-label="Show it to fewer people" className="mt-sm grid justify-items-start gap-sm">
         <AudienceField id={id} legend="Who can still read it" levels={levels} value={audience} disabled={sender.busy} problem={problem}
           onChange={(level) => { setPicked(level); setProblem(null); setIsSaved(false); writing.forget(); }} />
-        <p className="text-control text-ink-soft">You can&apos;t show it to more people again later. Whoever can&apos;t read it any more loses the comments too.</p>
-        {writing.refused ? <RefusedLine refused={writing.refused} page={postPage(post.postId)} /> : null}
+        <p className="text-control text-ink-soft">You can&apos;t show it to more people again later. Anyone who can no longer read it won&apos;t see its comments either.</p>
+        {writing.refused && !isThere ? <RefusedLine refused={writing.refused} page={postPage(post.postId)} /> : null}
         {said}
         <PressButton type="submit" busy={writing.isSending} disabled={sender.busy}>{writing.isSending ? "Saving…" : "Save"}</PressButton>
       </form>

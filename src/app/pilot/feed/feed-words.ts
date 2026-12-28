@@ -2,9 +2,9 @@ import type { Audience } from "@/domains/pilot/people/port";
 
 /** The four levels for a post: how the writer chooses one, and how a reader is told. */
 export const POST_AUDIENCE_WORDS: Record<Audience, { name: string; line: string; told: string }> = {
-  everyone: { name: "Everyone", line: "Also people without an account, once they say they are old enough.", told: "Shared with everyone" },
+  everyone: { name: "Everyone", line: "Includes people without an account, once they say they are old enough.", told: "Shared with everyone" },
   members: { name: "Members", line: "Anyone who has joined Terroir.", told: "Shared with members" },
-  followers: { name: "Followers", line: "People who follow you, also those who start later.", told: "Shared with followers" },
+  followers: { name: "Followers", line: "People who follow you, and anyone who follows you later.", told: "Shared with followers" },
   only_me: { name: "Only me", line: "Nobody else sees it.", told: "Only you see this" },
 };
 export const UNSTORABLE = "Some characters here can't be saved. Type the words again.";

@@ -106,6 +106,8 @@ test("a post with a photo is read and answered, and a moderator, a block and its
   const mediaId = /"mediaId":"([0-9a-f-]{36})"/.exec(theirs)![1];
 
   // It is for members: a visitor gets neither the post nor its photo.
+  const asVisitor = await visitor.request.get(`/api/pilot/feed?view=post&id=${postId}`);
+  expect([asVisitor.status(), (await asVisitor.json() as { code: string }).code]).toEqual([403, "age_needed"]);
   expect((await readsFor(visitor, postId)).text).not.toContain(tag);
   expect(await photoFor(visitor, mediaId)).not.toBe(200);
   expect([await photoFor(beaPage, mediaId), await photoFor(moPage, mediaId)]).toEqual([200, 200]);
@@ -118,14 +120,14 @@ test("a post with a photo is read and answered, and a moderator, a block and its
   await press(beaPage, button(beaPage, "Send"));
   await expect(beaPage.getByText("Your comment is saved.")).toBeVisible();
   await adaPage.reload();
-  await press(adaPage, button(adaPage, `Answer ${bea.name}`));
-  await adaPage.getByLabel("Your answer").fill(answer);
+  await press(adaPage, button(adaPage, `Reply to ${bea.name}`));
+  await adaPage.getByLabel("Your reply").fill(answer);
   await press(adaPage, button(adaPage, "Send"));
   await expect(adaPage.getByText("Your comment is saved.")).toBeVisible();
   await beaPage.reload();
   const comments = (page: Page) => page.getByRole("list", { name: "Comments" }).getByRole("listitem");
   await expect(comments(beaPage)).toHaveCount(2);
-  await expect(comments(beaPage).filter({ hasText: answer })).toContainText(`In answer to ${bea.name}`);
+  await expect(comments(beaPage).filter({ hasText: answer })).toContainText(`Replying to ${bea.name}`);
   for (const width of [320, 1440]) {
     await beaPage.setViewportSize({ width, height: 800 });
     expect(await beaPage.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -152,6 +154,9 @@ test("a post with a photo is read and answered, and a moderator, a block and its
   await gone(beaPage);
   await decide(moPage, postId, "Bring it back");
   expect(await photoFor(beaPage, mediaId)).toBe(200);
+  await beaPage.goto(`/pilot/feed/post?id=${postId}`);
+  await expect(beaPage.getByText(words)).toBeVisible();
+  await expect(comments(beaPage)).toHaveCount(2);
   moderators.dismiss(mo.handle);
 
   // Ada blocks Bea from her comment: neither has the other's words, and the photo that Bea saw is closed to her.
@@ -162,7 +167,7 @@ test("a post with a photo is read and answered, and a moderator, a block and its
   await sheetSays(adaPage, "Blocked");
   await button(adaPage.getByRole("dialog"), "Close").first().click();
   await expect(adaPage.getByText(said)).toHaveCount(0);
-  await expect(comments(adaPage).filter({ hasText: answer })).toContainText("In answer to a comment that isn't shown");
+  await expect(comments(adaPage).filter({ hasText: answer })).toContainText("Replying to a comment that isn't shown");
   expect((await readsFor(adaPage, postId)).text).not.toContain(said);
   await gone(beaPage);
   // Somebody else still has the post and its photo. A block between the two closes her comment to everybody.
@@ -174,6 +179,8 @@ test("a post with a photo is read and answered, and a moderator, a block and its
   await press(adaPage, button(adaPage, "Delete this post"));
   await press(adaPage, button(adaPage, "Delete it"));
   await expect(adaPage.getByText("Your post is deleted.")).toBeVisible();
+  await expect(adaPage.getByText(words)).toHaveCount(0);
+  await expect(adaPage.getByRole("img", { name: "A bottle on a table" })).toHaveCount(0);
   await moPage.goto(`/pilot/feed/post?id=${postId}`);
   await expect(moPage.getByText("This post was deleted. The comments below it stay.")).toBeVisible();
   await expect(comments(moPage).filter({ hasText: answer })).toBeVisible();

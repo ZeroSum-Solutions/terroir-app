@@ -38,7 +38,7 @@ describe("reading a post", () => {
     const { page, post, first, bo } = await open();
     expect(page.querySelector("article")!.textContent).toContain("A cold morning");
     expect(talk(page)).toEqual(["First", "Second"]);
-    expect(rows(page)[1].textContent).toContain("In answer to Bo");
+    expect(rows(page)[1].textContent).toContain("Replying to Bo");
     // Both buttons of Safety, for what somebody else wrote and never for one's own.
     expect([...page.querySelectorAll("[data-report]")].map((one) => one.getAttribute("data-report"))).toEqual([`post ${post.id}`, `comment ${first.id}`]);
     expect([...page.querySelectorAll("[data-block]")].map((one) => one.getAttribute("data-block"))).toEqual([bo.memberId, bo.memberId]);
@@ -63,14 +63,14 @@ describe("reading a post", () => {
     expect(visible(page)).not.toContain("A cold morning");
     expect(talk(page)).toEqual(["First", "Second"]);
     expect(page.querySelector("form")).toBeNull();
-    expect(button(page, "Answer")).toBeUndefined();
+    expect(button(page, "Reply")).toBeUndefined();
   });
   it("keeps the place of a comment that isn't shown any more", async () => {
     const { page, first } = await open();
     first.state = "gone";
     await backToTab();
     expect(rows(page)[0].textContent).toBe("This comment isn't shown.");
-    expect(rows(page)[1].textContent).toContain("In answer to a comment that isn't shown");
+    expect(rows(page)[1].textContent).toContain("Replying to a comment that isn't shown");
     expect(visible(page)).not.toContain("First");
   });
   it("takes a post away that is closed to the reader now, with all its comments", async () => {
@@ -85,7 +85,8 @@ describe("reading a post", () => {
     feed.nextRead = [undefined, "FEED_NOT_FOUND"];
     await backToTab();
     expect(feed.reads.slice(-2)).toEqual(["post", "comments"]);
-    expect(talk(page)).toEqual([]);
+    expect(visible(page)).toContain("We can't find that post");
+    expect(visible(page)).not.toMatch(/A cold morning|First|Second/u);
   });
   it("opens later comments, and says so to who writes one before that", async () => {
     const { page, post, bo } = await open();
@@ -108,6 +109,16 @@ describe("reading a post", () => {
     await act(async () => { sheet.removeAttribute("open"); sheet.dispatchEvent(new Event("close")); });
     expect(talk(page)[0]).toBe("Changed");
   });
+  it("leaves out an answer from before a block that was made while the sheet was open", async () => {
+    const { page, bo } = await open({ mine: true }), sheet = document.createElement("dialog"), wait = later();
+    rows(page)[1].append(sheet); sheet.setAttribute("open", "");
+    await backToTab();
+    feed.nextRead = [wait.wait, wait.wait];
+    await act(async () => { block(bo.memberId).onBlocked!(); });
+    await act(async () => { sheet.removeAttribute("open"); sheet.dispatchEvent(new Event("close")); });
+    expect(talk(page)).toEqual(["Second"]);
+    await wait.release();
+  });
 });
 
 describe("writing a comment", () => {
@@ -121,15 +132,15 @@ describe("writing a comment", () => {
   });
   it("answers one comment, or decides against it", async () => {
     const { page, first } = await open();
-    await click(labelled(page, "Answer Bo"));
+    await click(labelled(page, "Reply to Bo"));
     expect(document.activeElement).toBe(words(page));
-    expect(form(page).textContent).toContain("In answer to Bo");
-    await click(button(page, "Don't answer them"));
-    expect(form(page).textContent).not.toContain("In answer to");
-    await click(labelled(page, "Answer Bo"));
+    expect(form(page).textContent).toContain("Replying to Bo");
+    await click(button(page, "Cancel reply"));
+    expect(form(page).textContent).not.toContain("Replying to");
+    await click(labelled(page, "Reply to Bo"));
     await type(words(page), "Yes"); await submit(form(page));
     expect(commands()).toMatchObject([{ replyTo: first.id }]);
-    expect(form(page).textContent).not.toContain("In answer to");
+    expect(form(page).textContent).not.toContain("Replying to");
   });
   it("sends nothing empty", async () => {
     const { page } = await open();
@@ -139,7 +150,7 @@ describe("writing a comment", () => {
   });
   it("keeps the words and the comment it answers after a lost answer, and never saves it twice", async () => {
     const { page, first } = await open();
-    await click(labelled(page, "Answer Bo")); await type(words(page), "Yes");
+    await click(labelled(page, "Reply to Bo")); await type(words(page), "Yes");
     feed.next = ["lost"];
     await submit(form(page));
     expect(words(page).readOnly).toBe(true);
@@ -147,6 +158,33 @@ describe("writing a comment", () => {
     expect(new Set(feed.sent.map((one) => one.operationKey)).size).toBe(1);
     expect(commands()[1]).toMatchObject({ replyTo: first.id, text: "Yes" });
     expect(talk(page)).toEqual(["First", "Second", "Yes"]);
+  });
+  it("doesn't answer a comment that is gone, and says so", async () => {
+    const { page, first } = await open();
+    await click(labelled(page, "Reply to Bo")); await type(words(page), "Yes");
+    first.state = "gone";
+    await backToTab();
+    expect(form(page).textContent).toContain("The comment you were replying to isn't shown any more. This will be a comment of its own.");
+    await submit(form(page));
+    expect(commands()).toMatchObject([{ replyTo: null, text: "Yes" }]);
+  });
+  it("lets nobody choose another comment while the last answer is unknown", async () => {
+    const { page } = await open();
+    await type(words(page), "Yes");
+    feed.next = ["lost"];
+    await submit(form(page));
+    expect(labelled(page, "Reply to Bo")).toHaveProperty("disabled", true);
+    await click(button(page, "Change it"));
+    expect(labelled(page, "Reply to Bo")).toHaveProperty("disabled", false);
+  });
+  it("gives the words back when the post is deleted under them", async () => {
+    const { page, post } = await open();
+    await type(words(page), "Half a sentence");
+    post.deleted = true;
+    await backToTab();
+    expect([words(page).value, words(page).readOnly]).toEqual(["Half a sentence", true]);
+    await click(button(page, "Remove them"));
+    expect(words(page)).toBeNull();
   });
   it("takes the post away when it was closed to the writer meanwhile", async () => {
     const { page, post } = await open();
@@ -189,6 +227,15 @@ describe("what a writer takes back", () => {
     expect(said(page)).toEqual(["Your post is deleted."]);
     expect(talk(page)).toEqual(["First", "Second"]);
   });
+  it("takes what was deleted off the screen when nothing can be read then", async () => {
+    const { page } = await open({ mine: true });
+    feed.nextRead = ["offline", "offline"];
+    await click(labelled(page, "Delete your comment")); await click(button(page, "Delete it"));
+    expect(talk(page)).toEqual(["First"]);
+    feed.nextRead = ["offline", "offline"];
+    await click(labelled(page, "Delete this post")); await click(button(page, "Delete it"));
+    expect(visible(page)).not.toContain("A cold morning");
+  });
   it("doesn't tell who deleted a post without comments that it can't be found", async () => {
     const { page } = await open({ mine: true });
     feed.comments = [];
@@ -212,6 +259,13 @@ describe("showing a post to fewer people", () => {
     expect(page.querySelector("article")!.textContent).toContain("Shared with followers.");
     expect(levels(page)).toEqual(["only_me"]);
   });
+  it("says who can read it once that is known after a lost answer", async () => {
+    const { page } = await open({ mine: true });
+    await click(page.querySelector('input[value="followers"]')!);
+    feed.next = ["lost"];
+    await submit(form(page, "Show it to fewer people"));
+    expect(said(page)).toEqual(["Shared with followers now."]);
+  });
   it("reads the post again when it was changed elsewhere, and can go on from there", async () => {
     const { page, post } = await open({ mine: true });
     await click(page.querySelector('input[value="only_me"]')!);
@@ -226,6 +280,19 @@ describe("showing a post to fewer people", () => {
 });
 
 describe("somebody the reader doesn't want to see", () => {
+  it.each(["onBlocked", "onMuted", "onUnsure"] as const)("takes their comments away at once, also when nothing can be read then: %s", async (name) => {
+    const { page, bo } = await open({ mine: true });
+    feed.nextRead = ["offline", "offline"];
+    await act(async () => { block(bo.memberId)[name]!(); });
+    expect(talk(page)).toEqual(["Second"]);
+  });
+  it.each([["onBlocked", false], ["onUnsure", false], ["onMuted", true]] as const)("takes their post away too, but not for a mute: %s", async (name, stays) => {
+    const { page, bo } = await open();
+    feed.nextRead = ["offline", "offline"];
+    await act(async () => { block(bo.memberId)[name]!(); });
+    expect(visible(page).includes("A cold morning")).toBe(stays);
+    expect(visible(page)).not.toContain("First");
+  });
   it.each(["onBlocked", "onMuted"] as const)("reads all of it again after a block or a mute: %s", async (name) => {
     const { page, first, bo } = await open({ mine: true });
     first.state = "gone";

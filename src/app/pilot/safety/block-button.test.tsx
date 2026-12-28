@@ -58,6 +58,20 @@ describe("the block button", () => {
     expect(dialog()!.textContent?.includes("We don’t know if your block before that was saved too.")).toBe(unknown);
   });
 
+  it.each([
+    ["a lost block", ["lost"], ["Block"], "Not now", [0, 0, 1]],
+    ["a refused block", [slowDown()], ["Block"], "Not now", [0, 0, 0]],
+    ["a mute after a lost block", ["lost"], ["Block", "Mute instead"], "Close", [0, 1, 1]],
+    ["a block after a lost block", ["lost"], ["Block", "Block"], "Close", [1, 0, 0]],
+  ] as const)("tells the page when it closes what may have been saved: %s", async (_what, answers, presses, last, calls) => {
+    const told = { onBlocked: vi.fn(), onMuted: vi.fn(), onUnsure: vi.fn() };
+    pretendSafety().next = [...answers];
+    await mount(<BlockButton memberId={member(ana)} accountId={bo} {...told} />);
+    await click(button("Block or mute"));
+    for (const name of [...presses, last]) await click([...dialog()!.querySelectorAll("button")].find((one) => one.textContent === name)!);
+    expect([told.onBlocked, told.onMuted, told.onUnsure].map((one) => one.mock.calls.length)).toEqual(calls);
+  });
+
   it("does nothing when the person decides against it", async () => {
     const server = pretendSafety();
     const onBlocked = vi.fn();

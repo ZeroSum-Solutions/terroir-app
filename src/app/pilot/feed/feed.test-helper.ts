@@ -18,7 +18,7 @@ type Fate = "lost" | "offline" | FeedRefusalCode | Promise<void>;
 
 export const feed = {
   posts: [] as Stored[], comments: [] as Said[],
-  sent: [] as FeedRequest[], next: [] as Fate[], reads: [] as string[], nextRead: [] as (FeedRefusalCode | undefined)[],
+  sent: [] as FeedRequest[], next: [] as Fate[], reads: [] as string[], nextRead: [] as (FeedRefusalCode | "offline" | Promise<void> | undefined)[],
   answers: new Map<string, Response>(), page: 20,
 };
 let ids = 0;
@@ -48,28 +48,33 @@ function viewOf(post: Stored): Post {
 const lineOf = (one: Said): Comment => one.state === "gone" ? { state: "gone", commentId: one.id }
   : { state: "shown", commentId: one.id, author: person(one.writer), isMine: one.writer.account === server.account, text: one.text, replyTo: one.replyTo, at: AT, likes: { count: 0, mine: false } };
 
-function paged<T>(all: T[], after: string | undefined) {
-  const from = Number(after ?? 0), end = from + feed.page;
-  return { rows: all.slice(from, end), next: end < all.length ? String(end) : null };
+/** `after` is the last row that the reader has, as in the database. */
+function paged<T>(all: T[], idOf: (row: T) => string, after: string | undefined) {
+  const from = after ? all.findIndex((row) => idOf(row) === after) + 1 : 0, end = from + feed.page;
+  return { rows: all.slice(from, end), next: end < all.length ? idOf(all[end - 1]) : null };
 }
-function read(url: URL): Response {
+async function read(url: URL): Promise<Response> {
   const query = feedQuerySchema.parse(Object.fromEntries(url.searchParams));
   feed.reads.push(query.view);
   const spoiled = feed.nextRead.shift();
-  if (spoiled) return refusal(spoiled);
+  if (spoiled === "offline") throw new TypeError("offline");
+  if (spoiled instanceof Promise) await spoiled; else if (spoiled) return refusal(spoiled);
   const answer = (body: unknown) => Response.json({ version: 1, accountId: server.account, view: query.view, body });
-  if (query.view === "latest") return answer(paged(feed.posts.filter((post) => !post.deleted).map(viewOf), query.after));
+  if (query.view === "latest") return answer(paged(feed.posts.filter((post) => !post.deleted).map(viewOf), (post) => post.postId, query.after));
   if (query.view !== "post" && query.view !== "comments") throw new Error(`Not read by these screens: ${query.view}`);
   const post = feed.posts.find((one) => one.id === query.id), below = feed.comments.filter((one) => one.postId === query.id);
   if (!post || (post.deleted && below.length === 0)) return refusal("FEED_NOT_FOUND");
-  if (query.view === "comments") return answer(paged(below.map(lineOf), query.after));
+  if (query.view === "comments") return answer(paged(below.map(lineOf), (row) => row.commentId, query.after));
   return answer(post.deleted ? { state: "deleted", postId: post.id } : { state: "shown", post: viewOf(post) });
 }
 
 function carryOut(command: FeedCommand): object | FeedRefusalCode {
   const writer = { account: server.account!, memberId: "", name: "Ada" };
   const mine = feed.posts.find((post) => post.writer.account === server.account)?.writer ?? writers.get(server.account!) ?? writer;
-  if (command.kind === "create_post") return { postId: addPost(mine, command.text, { audience: command.audience }).id, postVersion: 1 };
+  if (command.kind === "create_post") {
+    const photos = (command.photos?.photos ?? []).map((photo) => ({ ...photo, width: 40, height: 30 }));
+    return { postId: addPost(mine, command.text, { audience: command.audience, photos }).id, postVersion: 1 };
+  }
   if (command.kind === "add_comment") {
     const post = feed.posts.find((one) => one.id === command.postId && !one.deleted);
     return post ? { postId: post.id, commentId: addComment(post, mine, command.text, { replyTo: command.replyTo }).id } : "FEED_NOT_FOUND";

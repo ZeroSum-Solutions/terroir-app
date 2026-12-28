@@ -7,7 +7,7 @@ import { feedCommandSchema, POST_TEXT_MAX } from "@/domains/pilot/feed/port";
 import type { AttachedPhotos } from "@/domains/pilot/media/port";
 import { AUDIENCES, type Audience } from "@/domains/pilot/people/port";
 import { PhotoPicker } from "../media/photo-picker";
-import { CARD, useLeaveGuardWithWords } from "../setup/setup-api";
+import { useLeaveGuardWithWords } from "../setup/setup-api";
 import { AudienceField } from "./audience-field";
 import type { Kit } from "./feed-frame";
 import { tidy, UNSTORABLE } from "./feed-words";
@@ -70,7 +70,7 @@ function PostForm({ kit, sender, onPosted, onPutAway }: ComposerProps & { onPutA
     void post(command.data);
   }
   return (
-    <form onSubmit={submit} noValidate aria-label="Write a post" aria-busy={writing.isSending || undefined} className={`${CARD} grid gap-md`}>
+    <form onSubmit={submit} noValidate aria-label="Write a post" aria-busy={writing.isSending || undefined} className="grid gap-md">
       <div className="flex min-h-11 flex-wrap items-center justify-between gap-sm">
         <h2 className="font-serif text-subheading">Write a post</h2>
         {isDirty || writing.isFixed ? null : <PressButton type="button" size="sm" onClick={onPutAway}>Not now</PressButton>}

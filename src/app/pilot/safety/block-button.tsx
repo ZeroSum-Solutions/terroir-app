@@ -18,6 +18,8 @@ export type BlockButtonProps = {
   onBlocked?: () => void;
   /** The same for a mute: they are out of the reader's lists then. */
   onMuted?: () => void;
+  /** Called when the sheet closes and a block or a mute never got a clear answer: it may have been saved. */
+  onUnsure?: () => void;
 };
 
 type Kind = "block" | "mute";
@@ -27,12 +29,12 @@ const DONE = {
 } as const satisfies Record<Kind, { title: string; text: string }>;
 
 /** Blocks a person, or mutes them instead. Shows nothing to a visitor. */
-export function BlockButton({ memberId, accountId, onBlocked, onMuted }: BlockButtonProps) {
+export function BlockButton({ memberId, accountId, ...told }: BlockButtonProps) {
   if (accountId === null) return null;
-  return <Block key={`${accountId} ${memberId}`} memberId={memberId} accountId={accountId} onBlocked={onBlocked} onMuted={onMuted} />;
+  return <Block key={`${accountId} ${memberId}`} memberId={memberId} accountId={accountId} {...told} />;
 }
 
-function Block({ memberId, accountId, onBlocked, onMuted }: { memberId: string; accountId: string } & Pick<BlockButtonProps, "onBlocked" | "onMuted">) {
+function Block({ memberId, accountId, onBlocked, onMuted, onUnsure }: { memberId: string; accountId: string } & Pick<BlockButtonProps, "onBlocked" | "onMuted" | "onUnsure">) {
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState<Kind | null>(null);
   const [asked, setAsked] = useState<Kind | null>(null);
@@ -51,7 +53,9 @@ function Block({ memberId, accountId, onBlocked, onMuted }: { memberId: string; 
     setSaved(null);
     setMaybeBlocked(false);
     reset();
-    if (saved === "block") onBlocked?.(); else if (saved === "mute") onMuted?.();
+    if (saved === "block") { onBlocked?.(); return; }
+    if (saved === "mute") onMuted?.();
+    if (maybeBlocked || (saved === null && code === "unknown")) onUnsure?.();
   }
 
   return (
