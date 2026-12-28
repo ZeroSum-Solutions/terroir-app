@@ -1694,6 +1694,111 @@ export type Database = {
           },
         ]
       }
+      lesson_progress: {
+        Row: {
+          finished_at: string
+          lesson_id: string
+          member_id: string
+          version: number
+        }
+        Insert: {
+          finished_at?: string
+          lesson_id: string
+          member_id: string
+          version: number
+        }
+        Update: {
+          finished_at?: string
+          lesson_id?: string
+          member_id?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lesson_progress_lesson_id_version_fkey"
+            columns: ["lesson_id", "version"]
+            referencedRelation: "lesson_versions"
+            referencedColumns: ["lesson_id", "version"]
+          },
+          {
+            foreignKeyName: "lesson_progress_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
+      lesson_versions: {
+        Row: {
+          content: Json | null
+          lesson_id: string
+          note: string | null
+          published_at: string
+          published_by: string
+          version: number
+        }
+        Insert: {
+          content?: Json | null
+          lesson_id: string
+          note?: string | null
+          published_at?: string
+          published_by: string
+          version: number
+        }
+        Update: {
+          content?: Json | null
+          lesson_id?: string
+          note?: string | null
+          published_at?: string
+          published_by?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lesson_versions_lesson_id_fkey"
+            columns: ["lesson_id"]
+            referencedRelation: "lessons"
+            referencedColumns: ["lesson_id"]
+          },
+          {
+            foreignKeyName: "lesson_versions_published_by_fkey"
+            columns: ["published_by"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
+      lessons: {
+        Row: {
+          author: string
+          lesson_id: string
+          published_at: string
+          removed_at: string | null
+          removed_by: string | null
+        }
+        Insert: {
+          author?: string
+          lesson_id?: string
+          published_at?: string
+          removed_at?: string | null
+          removed_by?: string | null
+        }
+        Update: {
+          author?: string
+          lesson_id?: string
+          published_at?: string
+          removed_at?: string | null
+          removed_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lessons_removed_by_fkey"
+            columns: ["removed_by"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
       lwin_catalog: {
         Row: {
           colour: string | null
@@ -7877,6 +7982,7 @@ export type Database = {
         }
         Returns: Json
       }
+      public_lessons: { Args: { p_query: Json }; Returns: Json }
       public_member_profile: { Args: { p_member_id: string }; Returns: Json }
       public_read_media: { Args: { p_media_id: string }; Returns: boolean }
       public_wine_page: {
@@ -7900,6 +8006,7 @@ export type Database = {
         Args: { p_after: string; p_view: string }
         Returns: Json
       }
+      read_lessons: { Args: { p_query: Json }; Returns: Json }
       read_media: { Args: { p_media_id: string }; Returns: boolean }
       read_member_contact: { Args: { p_member_id: string }; Returns: Json }
       read_member_profile: { Args: { p_member_id: string }; Returns: Json }
@@ -7908,6 +8015,7 @@ export type Database = {
         Args: { p_after: string; p_view: string }
         Returns: Json
       }
+      read_my_lessons: { Args: { p_query: Json }; Returns: Json }
       read_my_media: { Args: { p_after: string }; Returns: Json }
       read_my_membership: { Args: never; Returns: Json }
       read_my_notices: { Args: { p_after: string }; Returns: Json }
@@ -8039,6 +8147,10 @@ export type Database = {
         Args: { p_command: Json; p_operation_key: string; p_tenant_id: string }
         Returns: Json
       }
+      save_lesson_progress: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
+      }
       save_member_profile: {
         Args: {
           p_audience: string
@@ -8139,6 +8251,10 @@ export type Database = {
         Returns: {
           slug: string
         }[]
+      }
+      write_lesson: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
       }
       xwines_search: {
         Args: { p_limit?: number; p_query: string }
