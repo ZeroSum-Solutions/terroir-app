@@ -3,5 +3,10 @@
  * a sheet that is still sending opens itself again then: that is no end of it.
  */
 export function onceClosed(sheet: HTMLDialogElement, then: () => void): void {
-  sheet.addEventListener("close", () => { if (!sheet.open) then(); });
+  const closed = () => {
+    if (sheet.open) return;
+    sheet.removeEventListener("close", closed);
+    then();
+  };
+  sheet.addEventListener("close", closed);
 }
