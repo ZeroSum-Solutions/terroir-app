@@ -154,8 +154,8 @@ describe("taking a sealed bottle out", () => {
     const back = await done(command);
     expect(await look()).toMatchObject({ gone: false, slot: null, place: HOME, state: { status: "sealed", remainingMl: 750, version: 2 } });
     expect((await history()).filter(({ kind }) => kind.endsWith("k") || kind.endsWith("out"))).toMatchObject([{ undone: true }, { kind: "put_back", entryId: back.entryId, undoes: taken.entryId }]);
-    // It is here now, so there is no taking out to undo. Whoever saw it before that is told that it changed.
-    expect(await send(ann, { ...command, expectedVersion: 2 } as StockCommand)).toEqual(refused("BOTTLES_UNDO_UNAVAILABLE"));
+    // It is here now, whichever version the person saw.
+    expect(await send(ann, { ...command, expectedVersion: 2 } as StockCommand)).toEqual(refused("BOTTLES_CHANGED"));
     expect(await send(ann, command)).toEqual(refused("BOTTLES_CHANGED"));
   });
 
@@ -502,10 +502,13 @@ describe("pages", () => {
     for (let count = 0; count < BOTTLES_PAGE_LIMIT - 2; count += 1) await done(tell({ ...GIFT, when: null }));
     const { entryId } = await done(tell({ ...GIFT, when: "2026-05-02" }));
     await done(open(await look()));
-    const all = await pages({ view: "bottle", id: bottle }, () => done({ kind: "correct_claim", bottleId: bottle, entryId, claim: { ...GIFT, when: "1990" } }));
-    expect(all.map((rows) => rows.length)).toEqual([BOTTLES_PAGE_LIMIT, 1]);
+    const all = await pages({ view: "bottle", id: bottle }, async () => {
+      // It goes behind the line that comes next, so counting lines would leave that one out.
+      await done({ kind: "correct_claim", bottleId: bottle, entryId, claim: { ...GIFT, when: new Date(time + DAY).toISOString().slice(0, 10) } });
+    });
+    expect(all[0]).toHaveLength(BOTTLES_PAGE_LIMIT);
     expect(all[0][BOTTLES_PAGE_LIMIT - 1]).toMatchObject({ entryId });
-    expect(all[1]).toMatchObject([{ kind: "open" }]);
+    expect(all[1]).toMatchObject([{ kind: "open" }, { kind: "claim", earlier: [{ entryId }] }]);
   });
 
   it("refuses a place in another read", async () => {
@@ -596,6 +599,26 @@ describe("what other lanes get", () => {
     expect(items(actor(ann), [corrected.entryId])).toEqual(refused("BOTTLES_ENTRY_CHANGED"));
   });
 
+  it("reads a place by its name of now, and writes the name a rack has when a bottle leaves it", async () => {
+    const [other] = fake.add(actor(ann), TINTO);
+    fake.put(bottle, SLOT);
+    fake.move(other, CELLAR);
+    fake.move(other, { ...HOME, path: ["House"] });
+    fake.put(other, { ...SLOT, unitName: "New name", slotName: "Row 2, column 2" });
+    expect(await look()).toMatchObject({ place: { path: ["House"] }, slot: { unitName: "New name" } });
+    await done(open(await look()));
+    const lines = await history();
+    expect(lines[0]).toMatchObject({ kind: "added", place: { path: ["House"] } });
+    expect(lines.filter(({ kind }) => kind === "placed" || kind === "left")).toMatchObject([{ kind: "placed", unitName: SLOT.unitName }, { kind: "left", unitName: "New name" }]);
+  });
+
+  it("answers whole microseconds, whatever the clock says", async () => {
+    time += 0.0625;
+    const [other] = fake.add(actor(ann), TINTO);
+    const answer = await read({ view: "bottle", id: other });
+    expect(answer.rows[0].at).toMatch(/^2026-05-01T12:00:00\.\d{6}Z$/);
+  });
+
   it("keeps and hands out copies", async () => {
     const [slot, place, wine] = [{ ...SLOT }, structuredClone(CELLAR), structuredClone(TINTO)];
     [bottle] = fake.add(actor(ann), wine);
@@ -608,12 +631,13 @@ describe("what other lanes get", () => {
     const first = await send(ann, tell({ ...GIFT, words: `${GIFT.words} ` }), key);
     if (first.ok) first.value.command.bottleId = id(5);
     expect(await send(ann, command, key)).toMatchObject({ ok: true, value: { replayed: true, command } });
-    const before = await read({ view: "bottle", id: bottle });
+    const before = structuredClone(await read({ view: "bottle", id: bottle }));
     const taken = await read({ view: "bottle", id: bottle });
     taken.bottle.place.path[0] = taken.bottle.wine.wineName = "Changed";
     for (const row of taken.rows) Object.assign(row, { at: "Changed" });
     const items = fake.historyItems(actor(ann), bottle, before.rows.map(({ entryId }) => entryId));
-    if (items.ok) for (const item of items.value) Object.assign(item, { at: "Changed" });
+    if (!items.ok) throw new Error(items.refusal);
+    for (const item of items.value) Object.assign(item, { at: "Changed" });
     expect(await read({ view: "bottle", id: bottle })).toEqual(before);
     expect([HOME.path, TINTO.wine.wineName]).toEqual([["Home"], "Tinto"]);
   });

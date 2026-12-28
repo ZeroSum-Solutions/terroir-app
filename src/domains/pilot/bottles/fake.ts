@@ -66,7 +66,7 @@ export function createFakeBottles({ accounts, now = () => Date.now() }: { accoun
   /** The database answers microseconds. No two commands share one here, as Storage promises for its rows. */
   let micros = 0;
   const at = () => {
-    micros = Math.max(now() * 1000, micros + 1);
+    micros = Math.max(Math.round(now() * 1000), micros + 1);
     return new Date(Math.floor(micros / 1000)).toISOString().replace("Z", `${String(micros % 1000).padStart(3, "0")}Z`);
   };
   const row = (time = at()) => ({ entryId: crypto.randomUUID(), at: time });
@@ -79,6 +79,13 @@ export function createFakeBottles({ accounts, now = () => Date.now() }: { accoun
     const bottle = bottles.get(bottleId);
     if (!bottle || bottle.gone) throw new Error("no such bottle");
     return bottle;
+  }
+
+  /** A place is read under the name it has now, also on old lines. The name that came last counts. */
+  function rename({ locationId, path }: Place): void {
+    const all = [...bottles.values()].flatMap(({ place, recorded }) => [place, ...recorded.flatMap((entry) =>
+      (entry.kind === "added" ? [entry.place] : entry.kind === "move" ? [entry.from, entry.to] : []))]);
+    for (const place of all) if (place.locationId === locationId) place.path = [...path];
   }
 
   /** A `slot_events` row, when the bottle is in a slot. */
@@ -113,7 +120,7 @@ export function createFakeBottles({ accounts, now = () => Date.now() }: { accoun
     // While a bottle is gone, no event comes after its last one.
     const out = bottle.recorded.find((entry): entry is Entry<"take_out"> => entry.kind === "take_out" && command.kind === "put_back"
       && entry.operationKey === command.undoesKey && entry.version === state.version);
-    if (command.kind === "put_back" && !out) return refuse("BOTTLES_UNDO_UNAVAILABLE");
+    if (command.kind === "put_back" && bottle.gone && state.status === "sealed" && !out) return refuse("BOTTLES_UNDO_UNAVAILABLE");
     const after = stateAfter(bottle, command);
     if (!after) return refuse("BOTTLES_CHANGED");
     const undone = drawn ?? out;
@@ -255,6 +262,7 @@ export function createFakeBottles({ accounts, now = () => Date.now() }: { accoun
           bottleId, owner, typed, wine: known?.wine ?? wine, capacityMl, place, slot: null, page: linked, gone: false, recorded: [added], claims: [],
           state: { status: "sealed", remainingMl: capacityMl, version: 0 },
         }));
+        rename(place);
         return bottleId;
       });
     },
@@ -264,6 +272,7 @@ export function createFakeBottles({ accounts, now = () => Date.now() }: { accoun
       bottle.state = { ...bottle.state, version: bottle.state.version + 1 };
       bottle.recorded = [...bottle.recorded, structuredClone({ kind: "move", ...row(), version: bottle.state.version, from: bottle.place, to } as const)];
       bottle.place = structuredClone(to);
+      rename(to);
       leave(bottle, "moved");
     },
     put(bottleId, slot) {
@@ -271,6 +280,8 @@ export function createFakeBottles({ accounts, now = () => Date.now() }: { accoun
       if (slot && bottle.state.status !== "sealed") throw new Error("only a sealed bottle can be in a slot");
       leave(bottle, "owner", time);
       if (!slot) return;
+      // A rack has one name. What was written down before keeps the one from then.
+      for (const { slot: other } of bottles.values()) if (other?.unitId === slot.unitId) other.unitName = slot.unitName;
       bottle.slot = structuredClone(slot);
       bottle.recorded = [...bottle.recorded, { kind: "placed", ...row(time), version: bottle.state.version, ...bottle.slot }];
     },
