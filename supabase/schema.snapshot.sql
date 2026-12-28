@@ -27839,7 +27839,7 @@ end $$;
 create function public.write_lesson(p_operation_key uuid,p_command jsonb) returns jsonb
 language plpgsql volatile security definer set search_path='' as $$
 declare what text:=p_command->>'kind';answer text:='lesson_'||what;mine public.member_profiles%rowtype;prior jsonb;lesson uuid;gone timestamptz;
- now_is public.lesson_versions%rowtype;body jsonb:=p_command->'content';unseen jsonb;did boolean:=true;result jsonb;
+ now_is public.lesson_versions%rowtype;body jsonb:=p_command->'content';missing jsonb;sent jsonb;unseen jsonb;kept jsonb;did boolean:=true;result jsonb;
 begin
  if p_operation_key is null or answer not in ('lesson_publish','lesson_revise','lesson_remove') or not coalesce(case what
    when 'publish' then member_internal.keys_are(p_command,array['kind','author','content']) and member_internal.lesson_content_ok(body)
@@ -27879,17 +27879,19 @@ begin
    if now_is.version<>(p_command->>'expectedVersion')::integer then raise exception using errcode='PT409',message='LEARN_LESSON_CHANGED';end if;
   end if;
   if jsonb_array_length(body->'sources')=0 then raise exception using errcode='PT422',message='LEARN_SOURCE_NEEDED';end if;
-  if member_internal.lesson_wines_unseen(body->'wines')<>'[]' then raise exception using errcode='PT422',message='LEARN_WINE_NOT_FOUND';end if;
-  body:=jsonb_set(body,'{wines}',member_internal.lesson_wines_now(body->'wines'));
+  -- One statement, so that a wine hidden meanwhile is refused or kept, and never dropped between two looks.
+  select member_internal.lesson_wines_unseen(body->'wines'),member_internal.lesson_wines_now(body->'wines'),
+   member_internal.lesson_wines_unseen(now_is.content->'wines'),member_internal.lesson_wines_now(now_is.content->'wines') into missing,sent,unseen,kept;
+  if missing<>'[]' then raise exception using errcode='PT422',message='LEARN_WINE_NOT_FOUND';end if;
+  body:=jsonb_set(body,'{wines}',sent);
   if what='publish' then
    insert into public.lessons default values returning lesson_id into lesson;
    insert into public.lesson_versions(lesson_id,version,content,published_at,published_by)
     select l.lesson_id,1,body,l.published_at,mine.member_id from public.lessons l where l.lesson_id=lesson returning * into now_is;
   else
    -- The author was never shown a wine that is hidden now, so it stays, after those that were sent.
-   unseen:=member_internal.lesson_wines_unseen(now_is.content->'wines');
-   body:=jsonb_set(body,'{wines}',jsonb_path_query_array((body->'wines')||unseen,'$[0 to 11]'));
-   did:=body<>jsonb_set(now_is.content,'{wines}',member_internal.lesson_wines_now(now_is.content->'wines')||unseen);
+   body:=jsonb_set(body,'{wines}',jsonb_path_query_array(sent||unseen,'$[0 to 11]'));
+   did:=body<>jsonb_set(now_is.content,'{wines}',kept||unseen);
    if did then insert into public.lesson_versions(lesson_id,version,content,note,published_by)
     values(lesson,now_is.version+1,body,p_command->>'note',mine.member_id) returning * into now_is;end if;
   end if;
