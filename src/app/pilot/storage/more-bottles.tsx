@@ -3,22 +3,33 @@
 import { useEffect, useRef, type MouseEvent, type RefObject } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { OFF } from "./cellar-only";
 import type { BottlePages } from "./use-bottle-pages";
 
 /**
- * The way to the next page of bottles, or to ask again. The button that was pressed can be gone when the answer comes. Then
- * `count` takes the focus, the line that says how many there are, or the reason why there is no answer.
+ * The way to the next page of bottles, or to ask again. After a next page the focus goes to the first line of `list` that is new, or
+ * to the last one if the page only made that longer. Otherwise the button that was pressed can be gone, and then `count` takes the
+ * focus, the line that says how many there are, or the reason why there is no answer.
  */
-export function MoreBottles({ pages: { rows, next, loading, refused, more, retry }, count }: { pages: BottlePages; count: RefObject<HTMLElement | null> }) {
-  const pressed = useRef<HTMLElement | null>(null);
+export function MoreBottles({ pages: { rows, next, loading, old, refused, more, retry }, count, list }: {
+  pages: BottlePages; count: RefObject<HTMLElement | null>; list: RefObject<HTMLElement | null>;
+}) {
+  const pressed = useRef<{ button: HTMLElement; /** The lines that were there, if more will come after them. */ lines: Element[] } | null>(null);
   const reason = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    const gone = !loading && pressed.current?.isConnected === false;
-    if (!loading) pressed.current = null;
+    if (loading || !pressed.current) return;
+    const { button, lines } = pressed.current;
+    pressed.current = null;
+    const now = [...list.current?.children ?? []] as HTMLElement[];
+    const line = reason.current || lines.length === 0 ? null : now.find((one) => !lines.includes(one)) ?? now.at(-1);
+    const free = document.activeElement === document.body || document.activeElement === button;
     // The list stays where it is, with what has just come in view.
-    if (gone && document.activeElement === document.body) (reason.current ?? count.current)?.focus({ preventScroll: true });
-  }, [loading, count]);
-  const press = ({ currentTarget }: MouseEvent<HTMLElement>, ask: () => void) => { pressed.current = currentTarget; ask(); };
+    if (free && (line || !button.isConnected)) (line ?? reason.current ?? count.current)?.focus({ preventScroll: true });
+  }, [loading, count, list]);
+  const press = ({ currentTarget }: MouseEvent<HTMLElement>, ask: () => void) => {
+    pressed.current = { button: currentTarget, lines: old ? [] : [...list.current?.children ?? []] };
+    ask();
+  };
 
   if (refused) {
     return (
@@ -28,5 +39,5 @@ export function MoreBottles({ pages: { rows, next, loading, refused, more, retry
       </div>
     );
   }
-  return rows !== null && next !== null ? <div><PressButton size="sm" aria-disabled={loading} onClick={(event) => press(event, more)}>{loading ? "Loading…" : "Show more"}</PressButton></div> : null;
+  return rows !== null && next !== null ? <div><PressButton size="sm" aria-disabled={loading || undefined} className={OFF} onClick={(event) => press(event, more)}>{loading ? "Loading…" : "Show more"}</PressButton></div> : null;
 }

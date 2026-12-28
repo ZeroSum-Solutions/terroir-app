@@ -197,7 +197,10 @@ describe("when another phone was quicker with a bottle", () => {
     await comeBack();
     expect([field("Which slot").value, status()]).toEqual(["", expect.arrayContaining(["The slot you chose has a bottle in it now. Choose another one."])]);
     expect(button("Put one here").disabled).toBe(true);
+    const asked = field("Which slot");
     await fill({ "Which slot": "2" });
+    // The person is still in it.
+    expect(field("Which slot")).toBe(asked);
     await pressNamed(`Put one here: ${RED}`);
     expect((await rack.saved()).map(([, slot]) => slot)).toEqual(expect.arrayContaining([at(2, 1, 1), at(2, 1, 2)]));
   });
@@ -581,11 +584,30 @@ describe("when the page is held for an account check", () => {
     expect(put().disabled).toBe(false);
     await comeBack();
     expect(put().disabled).toBe(true);
+    // Why it is off stands above the list.
+    expect(sheet()!.querySelector('[role="alert"]')!.compareDocumentPosition(put()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fail = false;
     await click([...sheet()!.querySelectorAll("button")].find((one) => one.textContent === "Try again")!);
     await settle();
     expect(put().disabled).toBe(false);
     expect(server.sent).toEqual([]);
+  });
+
+  it("doesn't say that there is no bottle from a list that is from before the check", async () => {
+    for (const [index, bottleId] of [...rack.red, ...rack.white].entries()) await rack.put(bottleId, index < 3 ? at(3, 1, null) : at(1, index - 2));
+    await open();
+    await pressSlot("1/4");
+    const none = "There is no bottle to put here.";
+    expect(sheet()!.textContent).toContain(none);
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    const read = held(Response.json({}, { status: 503 }));
+    vi.mocked(fetch).mockImplementation((...asked) => (String(asked[0]).includes("view=loose") ? read.promise as Promise<Response> : answer(...asked)));
+    await comeBack();
+    expect(sheet()!.textContent).toContain("Loading what is saved…");
+    expect(sheet()!.textContent).not.toContain(none);
+    await read.arrive();
+    expect(sheet()!.textContent).not.toMatch(/There is no bottle|matches that/);
+    expect([sheet()!.querySelectorAll("input, select").length, sheet()!.querySelectorAll('[role="alert"]').length]).toEqual([0, 1]);
   });
 
   it("takes the focus to a refusal that came behind the check once the page is shown", async () => {

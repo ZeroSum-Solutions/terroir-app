@@ -68,9 +68,13 @@ export function byWine<T extends { bottle: StoredBottle }>(rows: readonly T[]): 
     const { packageId } = one.bottle;
     wines.set(packageId, { packageId, words: wineWords(one.bottle), rows: [...wines.get(packageId)?.rows ?? [], one] });
   }
-  // Recorded twice, it is still one wine to whoever reads the list.
+  // Recorded twice, it is still one wine to whoever reads the list. The words alone don't prove that: a name can have a comma in it.
   const named = new Map<string, { packageId: string; words: string; rows: T[] }>();
-  for (const wine of wines.values()) named.set(wine.words, { ...(named.get(wine.words) ?? wine), rows: [...named.get(wine.words)?.rows ?? [], ...wine.rows] });
+  for (const wine of wines.values()) {
+    const { producerName, wineName, vintageKind, vintageYear, volumeMl } = wine.rows.at(-1)!.bottle;
+    const same = JSON.stringify([producerName, wineName, vintageKind, vintageYear, volumeMl]);
+    named.set(same, { ...(named.get(same) ?? wine), rows: [...named.get(same)?.rows ?? [], ...wine.rows] });
+  }
   return [...named.values()];
 }
 /** Whether the next page can have more of a wine. The pages go by `searchText`, so two sizes of one wine stand mixed. */

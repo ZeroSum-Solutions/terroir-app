@@ -75,6 +75,11 @@ it("shows a wine that was recorded twice as one wine, since nobody can tell the 
   expect(byWine(rows).map(({ words, rows: same }) => [words, same.length])).toEqual([["Test producer, Test wine 2019", 3]]);
 });
 
+it("keeps two wines apart that only read the same", () => {
+  const rows = [wine({ producerName: "Estate, North", wineName: "Reserve" }), wine({ packageId: "two", producerName: "Estate", wineName: "North, Reserve" })].map((bottle) => ({ bottle }));
+  expect(byWine(rows).map(({ packageId, rows: same }) => [packageId, same.length])).toEqual([["one", 1], ["two", 1]]);
+});
+
 it("names a wine by its newest row, when its year was corrected between two pages", () => {
   const rows = [2015, 2020].map((vintageYear) => ({ bottle: wine({ vintageYear }) }));
   const [{ words, rows: same }, ...others] = byWine(rows);

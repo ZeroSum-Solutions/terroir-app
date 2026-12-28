@@ -20,6 +20,8 @@ afterEach(async () => {
   window.dispatchEvent(new Event("terroir:session-changed"));
   vi.unstubAllGlobals();
 });
+/** The line of one wine in the sheet. */
+const lineOf = (words: string) => [...sheet()!.querySelectorAll("li")].find((one) => one.querySelector("p")!.textContent === words);
 async function open() {
   const shown = await mount(<UnitDetail />);
   await settle();
@@ -101,6 +103,7 @@ describe("putting bottles in", () => {
       await fill({ "Search the bottles without a slot in Test kitchen": "whi" });
       await wait(300);
       expect(inSheet()).toEqual([WHITE, "2 without a slot"]);
+      expect(status()).toContain("2 matching bottles of 1 wine without a slot in Test kitchen.");
       await fill({ "Search the bottles without a slot in Test kitchen": "nothing like it" });
       await wait(300);
       expect(sheet()!.textContent).toContain("No bottle without a slot in Test kitchen matches that.");
@@ -120,7 +123,44 @@ describe("putting bottles in", () => {
     expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
     focus.mockRestore();
     expect(inSheet()).toEqual(["Test producer, Amber 2019", "60 without a slot", RED, "3 without a slot", WHITE, "2 without a slot"]);
-    expect(document.activeElement?.textContent).toBe("65 bottles of 3 wines without a slot in Test kitchen.");
+    expect(status()).toContain("65 bottles of 3 wines without a slot in Test kitchen.");
+    expect(document.activeElement).toBe(lineOf(RED));
+  });
+
+  it("goes to the first new wine also when there is more to show, and to the last one when a page only adds to it", async () => {
+    await rack.server.world.addBottles(rack.server.cellar, rack.kitchen, rack.wine("Amber"), 50);
+    await rack.server.world.addBottles(rack.server.cellar, rack.kitchen, rack.wine("Blue"), 110);
+    await open();
+    await pressSlot("1/1");
+    button("Show more").focus();
+    await press("Show more");
+    expect(document.activeElement).toBe(lineOf("Test producer, Blue 2019"));
+    button("Show more").focus();
+    await press("Show more");
+    expect(document.activeElement).toBe(lineOf("Test producer, Blue 2019"));
+    button("Show more").focus();
+    await press("Show more");
+    expect(document.activeElement).toBe(lineOf(RED));
+  });
+
+  it("shows no bottle any more once the answer for the next page is a clear no, and starts again at the first page", async () => {
+    await rack.server.world.addBottles(rack.server.cellar, rack.kitchen, rack.wine("Amber"), 60);
+    await open();
+    await pressSlot("1/1");
+    rack.server.nextRead = [Response.json({ code: "STORAGE_NOT_FOUND", message: "Gone" }, { status: 404 })];
+    button("Show more").focus();
+    await press("Show more");
+    expect([inSheet(), document.activeElement?.getAttribute("role")]).toEqual([[], "alert"]);
+    await press("Try again");
+    expect(inSheet()).toEqual(["Test producer, Amber 2019", "50 or more without a slot"]);
+    expect(rack.server.reads.at(-1)).not.toHaveProperty("after");
+  });
+
+  it("says that a pile takes them all", async () => {
+    await open();
+    await pressSlot("3/1");
+    await fill({ "How many": "3" });
+    expect(status()).toContain("They all go in Row 3, column 1.");
   });
 
   it("counts a bottle once that comes on both pages, because its year was corrected between them", async () => {
@@ -299,6 +339,7 @@ describe("bottles one behind the other", () => {
     expect(status()).toEqual([`${RED} is now in Row 2, column 1, back.`]);
     await pressSlot("2/1");
     expect(() => field("Which slot")).toThrow();
+    expect(sheet()!.textContent).toContain("It goes in Row 2, column 1, front.");
     await pressNamed(`Put one here: ${WHITE}`);
     expect((await rack.saved()).map(([, slot]) => slot)).toContainEqual(at(2, 1, 1));
   });
