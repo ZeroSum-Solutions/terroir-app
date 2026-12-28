@@ -1,0 +1,25 @@
+import type { InboxRead } from "@/domains/pilot/inbox/port";
+
+export type ChatAnswer = InboxRead<"chat">;
+/** What an open page holds of a chat: an unbroken stretch of messages up to the newest one, oldest first. */
+export type HeldChat = Pick<ChatAnswer, "chat" | "messages" | "next" | "seenByOther">;
+
+/**
+ * The stretch after the newest messages were read again. The answer replaces everything from its oldest message on, so what
+ * was deleted leaves the page. The page starts over from the answer when nothing it held is in there, because then something
+ * is missing in between, and when the chat or the other person is not what they were.
+ */
+export function withNewest(held: HeldChat | null, { chat, messages, next, seenByOther }: ChatAnswer): HeldChat {
+  const fresh = { chat, messages, next, seenByOther };
+  if (held === null || held.chat.state !== chat.state || held.chat.other.state !== chat.other.state) return fresh;
+  const known = new Set(held.messages.map(({ messageId }) => messageId));
+  if (!messages.some(({ messageId }) => known.has(messageId))) return fresh;
+  const older = held.messages.filter(({ at }) => at < messages[0].at);
+  return older.length === 0 ? fresh : { ...fresh, messages: [...older, ...messages], next: held.next };
+}
+
+/** The stretch with an older page in front of it. The rest stays: that is read again by itself. */
+export function withOlder(held: HeldChat, { messages, next }: ChatAnswer): HeldChat {
+  const from = held.messages.at(0)?.at;
+  return { ...held, messages: [...messages.filter(({ at }) => from === undefined || at < from), ...held.messages], next };
+}

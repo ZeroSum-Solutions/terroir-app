@@ -1130,6 +1130,73 @@ export type Database = {
           },
         ]
       }
+      conversation_members: {
+        Row: {
+          chat_id: string
+          joined: boolean
+          left_at: string | null
+          member_id: string
+          other_id: string
+          seen_at: string | null
+        }
+        Insert: {
+          chat_id: string
+          joined: boolean
+          left_at?: string | null
+          member_id: string
+          other_id: string
+          seen_at?: string | null
+        }
+        Update: {
+          chat_id?: string
+          joined?: boolean
+          left_at?: string | null
+          member_id?: string
+          other_id?: string
+          seen_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "conversation_members_chat_id_fkey"
+            columns: ["chat_id"]
+            referencedRelation: "conversations"
+            referencedColumns: ["chat_id"]
+          },
+          {
+            foreignKeyName: "conversation_members_chat_id_other_id_fkey"
+            columns: ["chat_id", "other_id"]
+            referencedRelation: "conversation_members"
+            referencedColumns: ["chat_id", "member_id"]
+          },
+          {
+            foreignKeyName: "conversation_members_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
+      conversations: {
+        Row: {
+          at: string
+          chat_id: string
+          kind: string
+          opened: number
+        }
+        Insert: {
+          at: string
+          chat_id?: string
+          kind?: string
+          opened?: never
+        }
+        Update: {
+          at?: string
+          chat_id?: string
+          kind?: string
+          opened?: never
+        }
+        Relationships: []
+      }
       custody_locations: {
         Row: {
           active: boolean
@@ -2157,6 +2224,58 @@ export type Database = {
             columns: ["restaurant_id"]
             referencedRelation: "restaurants"
             referencedColumns: ["id"]
+          },
+        ]
+      }
+      messages: {
+        Row: {
+          chat_id: string
+          deleted_at: string | null
+          edition_id: string | null
+          message_id: string
+          text: string | null
+          wine_id: string | null
+          writer_id: string
+          written_at: string
+        }
+        Insert: {
+          chat_id: string
+          deleted_at?: string | null
+          edition_id?: string | null
+          message_id?: string
+          text?: string | null
+          wine_id?: string | null
+          writer_id: string
+          written_at: string
+        }
+        Update: {
+          chat_id?: string
+          deleted_at?: string | null
+          edition_id?: string | null
+          message_id?: string
+          text?: string | null
+          wine_id?: string | null
+          writer_id?: string
+          written_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "messages_chat_id_writer_id_fkey"
+            columns: ["chat_id", "writer_id"]
+            referencedRelation: "conversation_members"
+            referencedColumns: ["chat_id", "member_id"]
+          },
+          {
+            foreignKeyName: "messages_edition_id_fkey"
+            columns: ["edition_id"]
+            referencedRelation: "wine_page_editions"
+            referencedColumns: ["edition_id"]
+          },
+          {
+            foreignKeyName: "messages_wine_id_fkey"
+            columns: ["wine_id"]
+            referencedRelation: "wine_pages"
+            referencedColumns: ["wine_id"]
           },
         ]
       }
@@ -7140,6 +7259,10 @@ export type Database = {
       }
     }
     Functions: {
+      accept_chat: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
+      }
       add_comment: {
         Args: { p_command: Json; p_operation_key: string }
         Returns: Json
@@ -7312,6 +7435,10 @@ export type Database = {
         Args: { p_command: Json; p_operation_key: string }
         Returns: Json
       }
+      delete_message: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
+      }
       delete_post: {
         Args: { p_command: Json; p_operation_key: string }
         Returns: Json
@@ -7381,6 +7508,10 @@ export type Database = {
         }
         Returns: Json
       }
+      leave_chat: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
+      }
       link_own_wine: {
         Args: { p_command: Json; p_operation_key: string }
         Returns: Json
@@ -7419,6 +7550,10 @@ export type Database = {
           isOneToOne: false
           isSetofReturn: true
         }
+      }
+      mark_chat_seen: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
       }
       match_lwin: {
         Args: { p_name: string; p_producer: string; p_threshold?: number }
@@ -7908,6 +8043,11 @@ export type Database = {
         Args: { p_after: string; p_state: string }
         Returns: Json
       }
+      read_chat: {
+        Args: { p_before: string; p_chat_id: string }
+        Returns: Json
+      }
+      read_chat_with: { Args: { p_member_id: string }; Returns: Json }
       read_comments: {
         Args: { p_after: string; p_post_id: string }
         Returns: Json
@@ -7917,18 +8057,22 @@ export type Database = {
         Args: { p_after: string; p_view: string }
         Returns: Json
       }
+      read_inbox_counts: { Args: never; Returns: Json }
       read_media: { Args: { p_media_id: string }; Returns: boolean }
       read_member_contact: { Args: { p_member_id: string }; Returns: Json }
       read_member_profile: { Args: { p_member_id: string }; Returns: Json }
       read_member_records: { Args: never; Returns: Json }
+      read_my_chats: { Args: { p_after: string }; Returns: Json }
       read_my_follows: {
         Args: { p_after: string; p_view: string }
         Returns: Json
       }
       read_my_media: { Args: { p_after: string }; Returns: Json }
       read_my_membership: { Args: never; Returns: Json }
+      read_my_messages: { Args: { p_after: string }; Returns: Json }
       read_my_notices: { Args: { p_after: string }; Returns: Json }
       read_my_reports: { Args: { p_after: string }; Returns: Json }
+      read_my_requests: { Args: { p_after: string }; Returns: Json }
       read_my_standing: { Args: never; Returns: Json }
       read_my_wines: { Args: { p_query: Json }; Returns: Json }
       read_personal_bottle_history: {
@@ -7936,6 +8080,7 @@ export type Database = {
         Returns: Json
       }
       read_post: { Args: { p_post_id: string }; Returns: Json }
+      read_received_messages: { Args: { p_after: string }; Returns: Json }
       read_storage: {
         Args: { p_query: Json; p_tenant_id: string }
         Returns: Json
@@ -8080,6 +8225,10 @@ export type Database = {
       seed_reason_codes: {
         Args: { p_restaurant_id: string }
         Returns: undefined
+      }
+      send_message: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
       }
       set_member_consent: {
         Args: {

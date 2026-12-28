@@ -99,6 +99,9 @@ export const actionRows: readonly ActionRow[] = [
   { action: "Write a post or a comment, take one's own back, or close a post to fewer readers", handler: "src/app/api/pilot/feed/route.ts", method: "POST", changes: ["other"],
     domainFunction: "`createFeedCommands` (`create_post`, `delete_post`, `change_audience`, `add_comment`, `delete_comment`)", pages: "`/pilot/feed`, `/pilot/feed/post`", assistantCanPropose: false, kinds: [],
     note: "Person action. `create_post` adds one post with its photos, for the readers its author chose, and `add_comment` one comment below a post that its writer can see. Both need a joined member and are refused while a moderator's switch for posts or comments is off. `delete_post` and `delete_comment` take away one's own words and photos. `change_audience` can only choose fewer readers. Each command also keeps its answer, so that a repeated request gets the same one. Changing the words, wines, likes and following are refused until they have a database function." },
+  { action: "Write a private message, answer or leave a chat, or take one's own message back", handler: "src/app/api/pilot/inbox/route.ts", method: "POST", changes: ["other"],
+    domainFunction: "`createInboxCommands` (`send_message`, `accept_chat`, `leave_chat`, `delete_message`, `mark_chat_seen`)", pages: "`/pilot/inbox`, `/pilot/inbox/chat`", assistantCanPropose: false, kinds: [],
+    note: "Person action. `send` adds one message with its photos to the chat between two members, and opens that chat when there is none. To somebody who doesn't follow the writer it is a request: one message until they say yes. It needs a joined member and is refused while a moderator's switch for messages is off. `accept` says yes to a request. `leave` says no, or ends the chat for the person who leaves. `delete` takes away one's own words and photos. `seen` moves the mark of what the person has read. Each command but `seen` also keeps its answer, so that a repeated request gets the same one. `notices_seen` is refused until there are notices." },
   { action: "Map one's own racks and fridges, or say which bottle is in which slot", handler: "src/app/api/pilot/storage/route.ts", method: "POST", changes: ["other"],
     domainFunction: "`createStorageCommands` (`run_storage_command`)", pages: "`/pilot/storage`, `/pilot/storage/unit`", assistantCanPropose: false, kinds: [],
     note: "Person action. `create_unit`, `change_unit` and `delete_unit` write the map of one rack, fridge or bin in the signed-in person's own cellar, with its photo. `arrange` puts bottles in slots, moves them or takes them out. A change that removes slots, or deleting the map, takes their bottles out too. Each step goes into the bottle's slot history. A photo that was replaced, or whose map was deleted, is deleted when nothing else uses it. Each command also keeps its answer, so that a repeated request gets the same one. None of them changes stock: a bottle stays in the place where the collection recorded it, and deleting a map deletes no bottle." },
@@ -171,7 +174,6 @@ const legacyApi = [
  */
 export const consumerRoutes: Readonly<Record<string, "not connected" | "reads">> = {
   clubs: "not connected",
-  inbox: "not connected",
   learn: "not connected",
   market: "not connected",
   producers: "not connected",

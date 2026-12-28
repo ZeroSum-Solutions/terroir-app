@@ -1,0 +1,117 @@
+import { afterEach, describe, expect, it } from "vitest";
+
+import { answered, asked, behind, carryWords, doubt, keepOutbox, moveOutbox, openOutbox, outcomeOf, setOff, toChange, unsentPlaces, withOutcome, type Answered, type Outgoing } from "./outbox";
+
+const me = crypto.randomUUID();
+const chatId = crypto.randomUUID();
+const [chat, person] = [`id=${chatId}`, `with=${crypto.randomUUID()}`] as const;
+const REFUSED = { code: "INBOX_CLOSED", words: "Not now." };
+const photo = { mediaId: crypto.randomUUID(), description: null };
+const message = (text: string | null, more: Partial<Outgoing> = {}, photos: Outgoing["command"]["photos"] = []): Outgoing =>
+  ({ operationKey: crypto.randomUUID(), command: { kind: "send", to: { kind: "chat", chatId }, text, wine: null, photos }, tried: false, refused: null, sentAs: null, ...more });
+/** The answer that one of them has arrived. */
+const ok = ({ operationKey, command }: Outgoing): Answered => {
+  const sent = { ok: true, value: { version: 1, operationKey, replayed: false, kind: "send", chatId, messageId: crypto.randomUUID(), at: "2026-07-01T00:00:00.000Z", state: "open" } } as const;
+  return { accountId: me, operationKey, command, sent, outcome: outcomeOf(sent, false) };
+};
+const texts = (entries: readonly Outgoing[]) => entries.map(({ command }) => command.text);
+
+afterEach(() => sessionStorage.clear());
+
+describe("what waits in the tab", () => {
+  it("moves to another place as it is, in front of what waits there, and leaves nothing behind", () => {
+    const [mine, theirs] = [message("Mine", { tried: true }), message("There")];
+    keepOutbox(me, person, { draft: "a draft", entries: [mine] });
+    keepOutbox(me, chat, { draft: "another", entries: [theirs] });
+    const all = moveOutbox(me, person, chat, openOutbox(me, person));
+    expect(all).toEqual({ draft: "a draft\nanother", entries: [mine, theirs] });
+    expect(openOutbox(me, chat)).toEqual(all);
+    expect(openOutbox(me, person)).toEqual({ draft: "", entries: [] });
+  });
+
+  it("gives another place only words that surely didn't arrive, in order, in front of nothing that was written there", () => {
+    const box = {
+      draft: "and this",
+      entries: [
+        message("Unanswered", { tried: true }), message("In doubt", { tried: true, refused: doubt() }), message("Refused", { refused: REFUSED }),
+        message("With a photo", { refused: REFUSED }, [photo]), message(null, { refused: REFUSED }, [photo]), message("Behind"), message("Arrived", { tried: true, sentAs: crypto.randomUUID() }),
+      ],
+    };
+    keepOutbox(me, person, { draft: "Written before", entries: [] });
+    const stays = carryWords(me, box, person);
+    expect(openOutbox(me, person)).toEqual({ draft: "Written before\nRefused\nWith a photo\nBehind\nand this", entries: [] });
+    expect([stays.draft, texts(stays.entries)]).toEqual(["", ["Unanswered", "In doubt", null, "Arrived"]]);
+  });
+
+  it("takes a message back to be changed with those that were never sent behind it", () => {
+    const [before, one, two, three] = [message("Before", { tried: true, refused: doubt() }), message("One", { refused: REFUSED }), message("Two", {}, [photo]), message("Three", { tried: true })];
+    const entries = [before, one, two, three];
+    expect(texts(behind(entries, one))).toEqual(["Two"]);
+    const changed = toChange({ draft: "more", entries }, one);
+    expect([changed.draft, texts(changed.entries)]).toEqual(["One\nTwo\nmore", ["Before", "Three"]]);
+  });
+
+  it("asks about one that may have arrived in other words than about one that was never sent", () => {
+    const { entries } = asked({ draft: "", entries: [message("Sent", { tried: true }), message("Not sent"), message("Refused", { refused: REFUSED }), message("Arrived", { sentAs: crypto.randomUUID() })] });
+    expect(entries.map(({ refused }) => refused?.code ?? null)).toEqual(["doubt", "untried", "INBOX_CLOSED", null]);
+  });
+
+  it("says where something waits, and lets go of one that arrived late without touching the rest", () => {
+    const [one, two] = [message("One", { tried: true }), message("Two")];
+    const isIn = setOff(one.operationKey, Promise.resolve());
+    keepOutbox(me, chat, { draft: "", entries: [one, two] });
+    keepOutbox(me, person, { draft: "only a draft", entries: [] });
+    // Its answer is on its way. The one behind it never went off.
+    expect(unsentPlaces(me)).toEqual([{ place: chat, how: "untried", words: "Two" }]);
+    keepOutbox(me, chat, { draft: "", entries: [message("Older", { tried: true }), two] });
+    expect(unsentPlaces(me)).toEqual([{ place: chat, how: "untried", words: "Older" }]);
+    keepOutbox(me, chat, { draft: "", entries: [one] });
+    expect(unsentPlaces(me)).toEqual([]);
+    keepOutbox(me, chat, { draft: "typed since", entries: [one, two] });
+    isIn();
+    answered(ok(one));
+    expect(openOutbox(me, chat)).toEqual({ draft: "typed since", entries: [two] });
+    expect(unsentPlaces(me)).toEqual([{ place: chat, how: "untried", words: "Two" }]);
+    keepOutbox(me, chat, { draft: "", entries: [{ ...two, refused: REFUSED }] });
+    expect(unsentPlaces(me)).toEqual([{ place: chat, how: "asks", words: "Two" }]);
+    // A first message is never sent by itself after its page was left.
+    keepOutbox(me, chat, { draft: "", entries: [] });
+    keepOutbox(me, person, { draft: "", entries: [two] });
+    expect(unsentPlaces(me)).toEqual([{ place: person, how: "asks", words: "Two" }]);
+    expect(unsentPlaces(crypto.randomUUID())).toEqual([]);
+  });
+
+  it.each([
+    ["no clear answer", "unknown", false, null],
+    ["a sign-in that ended", "SETUP_AUTH_REQUIRED", false, null],
+    ["a refusal", "INBOX_CLOSED", true, "INBOX_CLOSED"],
+    ["a word that isn't ours, to the first try", "refused", false, "refused"],
+    ["a word that isn't ours, after a try without an answer", "refused", true, "doubt"],
+    ["a closed profile, to the first try", "PEOPLE_NOT_JOINED", false, "PEOPLE_NOT_JOINED"],
+    ["a closed profile, after a try without an answer", "PEOPLE_NOT_JOINED", true, "doubt"],
+  ] as const)("knows what an answer proves: %s", (_what, code, wasTried, why) => {
+    const outcome = outcomeOf({ ok: false, code, words: "Words" }, wasTried);
+    expect(outcome?.refused?.code ?? null).toBe(why);
+    // What was refused for good never arrived, so it can be changed and sent anew.
+    if (outcome) expect(outcome.tried).toBe(why === "doubt");
+  });
+
+  it("keeps a refusal that came after the page was left, wherever the message waits by then, and none once it has arrived", () => {
+    const one = message("One", { tried: true });
+    const sent = { ok: false, code: "INBOX_CLOSED", words: "Not now." } as const;
+    const refused = { ...one, accountId: me, sent, outcome: outcomeOf(sent, false) };
+    keepOutbox(me, person, { draft: "a draft", entries: [one] });
+    answered(refused);
+    expect(openOutbox(me, person)).toEqual({ draft: "a draft", entries: [{ ...one, tried: false, refused: REFUSED }] });
+    const box = { draft: "", entries: [{ ...one, sentAs: crypto.randomUUID() }] };
+    expect(withOutcome(box, one.operationKey, refused.outcome!)).toEqual(box);
+  });
+
+  it("keeps none that has arrived, whatever else is there", () => {
+    const arrived = message("Arrived", { tried: true, sentAs: crypto.randomUUID() });
+    keepOutbox(me, chat, { draft: "a draft", entries: [arrived] });
+    expect(openOutbox(me, chat)).toEqual({ draft: "a draft", entries: [] });
+    keepOutbox(me, chat, { draft: "", entries: [arrived] });
+    expect({ ...sessionStorage }).toEqual({});
+  });
+});
