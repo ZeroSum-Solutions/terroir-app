@@ -9,12 +9,14 @@ import { recheckAccount } from "@/lib/pilot/page-account";
 import { readBottles, type Refused } from "./bottles-api";
 
 type Task = "all" | "more";
-type Held<V extends BottlesView> = { /** The newest page: its bottle or its counts are the newest too. */ last: BottlesRead<V>; rows: BottlesRead<V>["rows"][number][]; pages: number };
+type Held<V extends BottlesView> = { /** The newest page: its bottle or its counts are the newest too. */ last: BottlesRead<V>; rows: BottlesRead<V>["rows"][number][]; pages: number; /** Which read it is from. */ turn: number };
 export type BottlePages<V extends BottlesView> = {
   /** Null until the first read has answered, and after a refusal: this person may not read it now. */
   held: Held<V> | null; task: Task | null; problem: { task: Task; refused: Refused } | null;
   /** Reads from the start again, as far as it was open, or the next page. */
   read: (task: Task) => Promise<void>;
+  /** The number of the read that began last. One with a higher number began after now. */
+  begun: () => number;
 };
 
 /**
@@ -29,12 +31,14 @@ export function useBottlePages<Q extends BottlesQuery>(query: Q, accountId: stri
   const shown = useRef<Held<V> | null>(null);
   const reading = useRef<AbortController | null>(null);
   const asked = useRef(false);
+  const turns = useRef(0);
   const what = JSON.stringify(query);
 
   const load = useCallback(async (kind: Task) => {
     reading.current?.abort();
     const stop = new AbortController();
     reading.current = stop;
+    const turn = turns.current += 1;
     setTask(kind);
     setProblem(null);
     const before = kind === "more" ? shown.current : null;
@@ -60,7 +64,7 @@ export function useBottlePages<Q extends BottlesQuery>(query: Q, accountId: stri
           setTask(null);
           return;
         }
-        found = { last: sent.value, rows: [...(found?.rows ?? []), ...sent.value.rows], pages: (found?.pages ?? 0) + 1 };
+        found = { last: sent.value, rows: [...(found?.rows ?? []), ...sent.value.rows], pages: (found?.pages ?? 0) + 1, turn };
       } while (found.last.next !== null && found.pages < until);
     } catch {
       return; // Stopped by a newer read, or because the page is gone.
@@ -85,5 +89,6 @@ export function useBottlePages<Q extends BottlesQuery>(query: Q, accountId: stri
     return load(kind);
   }, [load]);
 
-  return { held, task, problem, read };
+  const begun = useCallback(() => turns.current, []);
+  return { held, task, problem, read, begun };
 }
