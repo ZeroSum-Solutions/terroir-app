@@ -6,22 +6,26 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { slotName, type Address, type StorageRead } from "@/domains/pilot/storage/port";
 import { cn } from "@/lib/utils";
 import type { Opening } from "../slot-grid";
-import { addressOf, byWine, depthName, inOpening, openingName, shortWords, wineWords, type InSlot, type Move } from "../slots";
+import { addressOf, byWine, depthName, freeFrom, inOpening, isDeep, openingName, roomIn, shortWords, wineWords, type InSlot, type Move } from "../slots";
 import styles from "../storage.module.css";
 import { count } from "../unit-words";
 import type { Cellar } from "../use-storage";
+import { LooseBottles } from "./loose-bottles";
 import { Sheet } from "./sheet";
 
 /**
- * What is in one opening. Each bottle can be moved or taken out. While a bottle is being moved, it asks which slot of a deep opening
- * that one goes to. While what was read is `old` nothing can be done, and `failed` says that it couldn't be read again.
+ * What is in one opening. Each bottle can be moved or taken out, and a bottle without a slot can go where there is room. While a bottle
+ * is being moved, it asks which slot of a deep opening that one goes to. While what was read is `old` nothing can be done, and `failed`
+ * says that it couldn't be read again.
  */
-export function OpeningSheet({ cellar, opened: { unit, bottles }, at, moving, busy, old, failed, trouble, arrange, onMove, onPut, onReload, onClose }: {
-  cellar: Cellar; opened: StorageRead<"unit">; at: Opening; moving: InSlot | null; busy: boolean; old: boolean; failed: boolean; trouble: ReactNode;
+export function OpeningSheet({ cellar, opened: { unit, bottles }, at, moving, place, busy, old, failed, trouble, arrange, onMove, onPut, onReload, onClose }: {
+  cellar: Cellar; opened: StorageRead<"unit">; at: Opening; moving: InSlot | null; place: string; busy: boolean; old: boolean; failed: boolean; trouble: ReactNode;
   arrange: (moves: Move[], words: string) => void; onMove: (bottle: InSlot) => void; onPut: (to: Address) => void; onReload: () => void; onClose: () => void;
 }) {
-  const { pile, holds } = unit.rows[at.row - 1];
+  const row = unit.rows[at.row - 1];
+  const { pile, holds } = row;
   const here = inOpening(bottles, at);
+  const room = roomIn(unit.rows, bottles, at);
   // Nobody can tell the bottles of one wine in a pile apart, so they are one line there.
   const lines = pile ? byWine(here).map(({ words, rows }) => ({ words, bottle: rows[0], about: count(rows.length, "bottle", "bottles") }))
     : here.map((one) => ({ words: wineWords(one.bottle), bottle: one, about: holds > 1 ? depthName(unit.rows, one) : null }));
@@ -76,7 +80,17 @@ export function OpeningSheet({ cellar, opened: { unit, bottles }, at, moving, bu
               })}
             </ul>
           </>
-        ) : inside}
+        ) : (
+          <>
+            {inside}
+            {room.length > 0 ? (
+              <LooseBottles
+                cellar={cellar} unit={unit} place={place} free={freeFrom(unit.rows, bottles, at)} arrange={arrange}
+                deep={isDeep(row) ? room.map((slot) => ({ slot, name: depthName(unit.rows, slot) })) : []}
+              />
+            ) : null}
+          </>
+        )}
       </fieldset>
       {/* The list above can be long, and what is being sent always shows. */}
       <div className={cn("flex flex-wrap items-center gap-md", busy && styles.sending)}>

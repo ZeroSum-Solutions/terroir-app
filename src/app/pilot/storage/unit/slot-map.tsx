@@ -10,7 +10,7 @@ import { SlotGrid, type GridFocus, type Opening, type OpeningLook } from "../slo
 import { addressOf, byWine, inOpening, isDeep, markOf, openingName, openingOf, reversed, roomIn, sameSlot, shortWords, type InSlot, type Move } from "../slots";
 import type { Refused } from "../storage-api";
 import styles from "../storage.module.css";
-import { count } from "../unit-words";
+import { count, placeWords } from "../unit-words";
 import type { Cellar, Command } from "../use-storage";
 import { OpeningSheet } from "./opening-sheet";
 import { Trouble } from "./trouble";
@@ -49,9 +49,9 @@ function useClear() {
 }
 
 /**
- * The slots of a unit with their bottles. A press on an opening shows what is in it, and the way to move it or take it out. `command`
- * belongs to the page, so that nothing else can start while a change is on its way. While what was read is `stale` nothing can be changed,
- * because it can show something else than what is saved. The same goes for an open sheet while it is `old`.
+ * The slots of a unit with their bottles. A press on an opening shows what is in it, and the way to put a bottle there, move it or take
+ * it out. `command` belongs to the page, so that nothing else can start while a change is on its way. While what was read is `stale`
+ * nothing can be changed, because it can show something else than what is saved. The same goes for an open sheet while it is `old`.
  */
 export function SlotMap({ cellar, opened, command, last, setLast, stale, old, refused, reload }: {
   cellar: Cellar; opened: Opened; command: Command; stale: boolean; old: boolean; refused: Refused | null; reload: () => void;
@@ -210,12 +210,12 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
       <div className="mt-md grid gap-md">
         {/* One of these stands here, so the slots move as little as they can. */}
         {moving ? (single === 0 ? null : <p className="text-control text-ink-soft">{single < unit.rows.length ? "In a slot for one bottle, two bottles change places." : "If there is a bottle already, the two change places."}</p>)
-          : now && !(stale && !said) ? null : <p className="text-control text-ink-soft">Press a slot to see what is in it. Row 1 is at the top, and column 1 on the left.</p>}
+          : now && !(stale && !said) ? null : <p className="text-control text-ink-soft">Press a slot to see what is in it, or to put a bottle there. Row 1 is at the top, and column 1 on the left.</p>}
         <SlotGrid label={`Slots of ${unit.name}`} rows={unit.rows} show={show} onPress={press} waiting={waiting} onWaiting={showWhy} focus={focus} />
       </div>
       {at ? (
         <OpeningSheet
-          cellar={cellar} opened={opened} at={at} moving={moving} busy={busy} old={stale || old} failed={refused !== null} trouble={trouble} arrange={change} onReload={reload}
+          cellar={cellar} opened={opened} at={at} moving={moving} place={placeWords(unit.place.path)} busy={busy} old={stale || old} failed={refused !== null} trouble={trouble} arrange={change} onReload={reload}
           onMove={(bottle) => { focusOn(at); setOpen(null); setMover({ bottleId: bottle.bottle.bottleId, words: shortWords(bottle), from: addressOf(bottle), version: unit.unitVersion }); }}
           onPut={(to) => { if (moving) put(moving, to); }} onClose={() => { if (problem) return look(); focusOn(at); setOpen(null); }}
         />

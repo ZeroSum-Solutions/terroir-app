@@ -1,4 +1,6 @@
-import { slotName, type Address, type Row, type StorageCommand, type StorageRead, type StoredBottle } from "@/domains/pilot/storage/port";
+import {
+  searchText, slotName, STORAGE_ARRANGE_MAX, type Address, type Row, type StorageCommand, type StorageRead, type StoredBottle,
+} from "@/domains/pilot/storage/port";
 import type { Opening } from "./slot-grid";
 
 /** What the page of a unit works out from what was read. */
@@ -28,6 +30,16 @@ function freeIn(row: Row, bottles: readonly InSlot[], at: Opening): Address[] {
   if (row.pile) return Array.from({ length: Math.max(row.holds - here.length, 0) }, () => ({ ...at, place: null }));
   return Array.from({ length: row.holds }, (_, index) => ({ ...at, place: index + 1 })).filter(({ place }) => !here.some((one) => one.place === place));
 }
+/** The free slots from this opening on: to the right, then row by row down. Only as many as one command can fill. */
+export function freeFrom(rows: readonly Row[], bottles: readonly InSlot[], from: Opening): Address[] {
+  const free: Address[] = [];
+  for (let row = from.row; row <= rows.length && free.length < STORAGE_ARRANGE_MAX; row += 1) {
+    for (let column = row === from.row ? from.column : 1; column <= rows[row - 1].columns && free.length < STORAGE_ARRANGE_MAX; column += 1) {
+      free.splice(free.length, 0, ...freeIn(rows[row - 1], bottles, { row, column }));
+    }
+  }
+  return free.slice(0, STORAGE_ARRANGE_MAX);
+}
 export const roomIn = (rows: readonly Row[], bottles: readonly InSlot[], at: Opening) => freeIn(rows[at.row - 1], bottles, at);
 
 /** The opening that a change is about, for the focus: where the first bottle went, or where it was taken out. */
@@ -49,15 +61,23 @@ export function shortWords({ bottle }: { bottle: StoredBottle }): string {
   const name = `${bottle.producerName}, ${bottle.wineName}`;
   return name.length > SHORT ? `${name.slice(0, SHORT / 2 - 1).trimEnd()}…${name.slice(-SHORT / 2).trimStart()}${wineWords(bottle).slice(name.length)}` : wineWords(bottle);
 }
-/** The same wine, vintage and size together, in the order they came. */
+/** The same wine, vintage and size together, in the order they came. The year can be corrected between two pages, so the newest row names them. */
 export function byWine<T extends { bottle: StoredBottle }>(rows: readonly T[]): { packageId: string; words: string; rows: T[] }[] {
   const wines = new Map<string, { packageId: string; words: string; rows: T[] }>();
   for (const one of rows) {
     const { packageId } = one.bottle;
-    const wine = wines.get(packageId) ?? { packageId, words: wineWords(one.bottle), rows: [] };
-    wines.set(packageId, { ...wine, rows: [...wine.rows, one] });
+    wines.set(packageId, { packageId, words: wineWords(one.bottle), rows: [...wines.get(packageId)?.rows ?? [], one] });
   }
-  return [...wines.values()];
+  // Recorded twice, it is still one wine to whoever reads the list. The words alone don't prove that: a name can have a comma in it.
+  const named = new Map<string, { packageId: string; words: string; rows: T[] }>();
+  for (const wine of wines.values()) {
+    const { producerName, wineName, vintageKind, vintageYear, volumeMl } = wine.rows.at(-1)!.bottle;
+    const same = JSON.stringify([producerName, wineName, vintageKind, vintageYear, volumeMl]);
+    named.set(same, { ...(named.get(same) ?? wine), rows: [...named.get(same)?.rows ?? [], ...wine.rows] });
+  }
+  return [...named.values()];
 }
+/** Whether the next page can have more of a wine. The pages go by `searchText`, so two sizes of one wine stand mixed. */
+export const goesOn = (wine: readonly { bottle: StoredBottle }[], all: readonly { bottle: StoredBottle }[]) => searchText(wine.at(-1)!.bottle) === searchText(all.at(-1)!.bottle);
 /** What stands in the mark of an opening for more than one bottle. */
 export const markOf = ({ holds, pile }: Pick<Row, "holds" | "pile">, inside: number) => (holds === 1 ? undefined : pile ? String(inside) : `${inside}/${holds}`);

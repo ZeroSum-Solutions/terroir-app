@@ -10,10 +10,11 @@ export function Trouble({ problem, check, onAgain, onLook }: { problem: Refused;
   const answer = useRef<HTMLParagraphElement>(null);
   const told = useRef<Refused | null>(null);
   // The button that was pressed was off while it was sent, so the answer takes the focus. What is hidden takes none, so then it waits.
+  // A link is not off meanwhile. Who went on to one stays there, and hears the alert.
   useEffect(() => {
     if (told.current === problem || !answer.current || answer.current.closest("[hidden], dialog:not([open])")) return;
     told.current = problem;
-    answer.current.focus();
+    if (!document.activeElement?.matches("a[href]")) answer.current.focus();
   }, [problem, check]);
   return (
     <div className="grid justify-items-start gap-sm rounded-md bg-risk-wash p-sm text-control text-risk-ink">
