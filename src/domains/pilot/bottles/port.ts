@@ -262,7 +262,7 @@ export type OwnBottle = z.infer<typeof ownBottleSchema>;
 
 export const BOTTLES_PAGE_LIMIT = 100;
 /** Opaque: send `next` back as `after`. It is null on the last page. */
-const cursor = z.string().min(1).max(200);
+const cursor = z.string().min(1).max(200).regex(/^\P{Cc}*$/u);
 const pageOf = <T extends z.ZodType>(row: T) => ({ rows: z.array(row).max(BOTTLES_PAGE_LIMIT), next: cursor.nullable() });
 const count = z.number().int().min(0);
 /** Every read, by its `view`. Each is for the signed-in person only, and shows their own bottles only. */
