@@ -227,7 +227,7 @@ describe("when another phone was quicker with a bottle", () => {
     if (typed) await fill({ "Search the bottles without a slot in Test kitchen": typed });
     await read.arrive();
     if (typed) expect(document.activeElement === search).toBe(true);
-    else expect(document.activeElement!.textContent).toContain("There is no bottle to put here.");
+    else expect(document.activeElement?.textContent).toMatch(/^There is no bottle to put here\./);
   });
 
   it("puts one in the last free slot, although more were asked for before", async () => {
@@ -249,7 +249,7 @@ describe("when another phone was quicker with a bottle", () => {
     for (const [index, bottleId] of [...rack.red, ...rack.white].entries()) await rack.put(bottleId, index < 3 ? at(3, 1, null) : at(2, index - 2));
     await act(async () => button("Try again").focus());
     await press("Try again");
-    expect(document.activeElement?.textContent).toContain("There is no bottle to put here.");
+    expect(document.activeElement?.textContent).toMatch(/^There is no bottle to put here\./);
   });
 
   it("keeps the focus in the sheet while the person waits for the second answer", async () => {
@@ -263,7 +263,7 @@ describe("when another phone was quicker with a bottle", () => {
     await press("Try again");
     expect(document.activeElement?.textContent).toBe("Looking…");
     await read.arrive();
-    expect(document.activeElement?.textContent).toContain("5 bottles of 2 wines");
+    expect(document.activeElement?.textContent).toMatch(/^5 bottles of 2 wines/);
   });
 
   it("leaves the focus on a link that the person went on to before a change was refused", async () => {
