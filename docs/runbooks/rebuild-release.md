@@ -570,16 +570,17 @@ The Feed's pages and its place in the menu (Home) come with the code. Writing st
 on, once per environment. No migration does this.
 
 1. The database is at 0214 or later, and the code that runs has `/pilot/feed` and `/pilot/safety/desk`.
-2. `e2e/pilot-feed.test.ts` passed for this commit on a local stack. It covers reporting, hiding, blocking and deleting, and asks for
-   the photo again after each.
+2. `e2e/pilot-feed.test.ts` passed for this commit on a local stack. There a post and a comment are each
+   reported and hidden, and the photo is asked for again after hiding, blocking and deleting.
 3. Somebody is a moderator and looks at the desk. 0204 above says how to make one.
 4. As `postgres`:
-   `update public.surface_switches set is_on = true, changed_at = clock_timestamp() where kind in ('post', 'comment') and exists (select 1 from public.moderator_grants where revoked_at is null);`
-   It must say `UPDATE 2`. `UPDATE 0` means that nobody is a moderator.
+   `update public.surface_switches set is_on = true, changed_at = clock_timestamp() where kind in ('post', 'comment') and exists (select 1 from public.moderator_grants g where g.revoked_at is null and member_internal.moderator_refusal(g.actor_id) is null);`
+   It must say `UPDATE 2`. `UPDATE 0` means that nobody can work at the desk: no moderator, or only one who closed their
+   profile, is suspended or has no age answer.
 
-To stop all writing at once: `update public.surface_switches set is_on = false, changed_at = clock_timestamp() where kind in ('post', 'comment');`
-What was written stays readable, and deleting, reporting and blocking go on. Until step 4 the page opens, and a post is refused
-with a reason in words.
+To stop new posts and comments at once: `update public.surface_switches set is_on = false, changed_at = clock_timestamp() where kind in ('post', 'comment');`
+What was written stays readable. Deleting, sharing a post with fewer people, reporting and blocking go on. Until step 4 the page
+opens, and a post is refused with a reason in words.
 
 ## Release approval checklist
 
