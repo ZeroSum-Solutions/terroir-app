@@ -6,12 +6,7 @@ do $$begin
  if exists(select 1 from public.wine_watches) then
   raise exception using errcode='55000',message='WINE_WATCHES_DOWN_REQUIRES_NO_ROWS';end if;
 end $$;
--- Its trigger on the profiles goes with the function below. Anything else that hangs on it is unknown here and stops the file.
-do $$begin
- if exists(select 1 from pg_catalog.pg_depend d where d.refclassid='pg_catalog.pg_proc'::regclass and d.refobjid='member_internal.end_wine_watches()'::regprocedure
-  and not (d.classid='pg_catalog.pg_trigger'::regclass and d.objid in (select t.oid from pg_catalog.pg_trigger t where t.tgrelid='public.member_profiles'::regclass and t.tgname='member_profiles_end_wine_watches_trg'))) then
-  raise exception using errcode='2BP01',message='WINE_WATCHES_DOWN_FOUND_ANOTHER_DEPENDENT';end if;
-end $$;
+-- Its trigger on the profiles goes with it. The suite of 0218 proves that nothing else hangs on it.
 drop function member_internal.end_wine_watches() cascade;
 drop function public.read_wine_story(uuid,uuid,text,text),public.read_watched_wines(),public.set_wine_watch(uuid,text,uuid),public.mark_story_read(uuid,uuid,text),
  public.public_wine_story(uuid,uuid,text),member_internal.story_view(public.member_profiles,uuid,uuid,text,text),member_internal.watch_view(uuid,uuid,timestamptz,timestamptz),

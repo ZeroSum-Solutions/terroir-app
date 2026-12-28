@@ -81,6 +81,9 @@ select is((select string_agg(p.proname||':'||r,' ') from pg_proc p cross join un
  where p.pronamespace='member_internal'::regnamespace and p.proname in ('story_entries','story_view','watch_view','end_wine_watches') and has_function_privilege(r,p.oid,'execute')),null,'the inner ones, nobody');
 select is((select string_agg(r||' '||p,', ') from unnest(array['anon','authenticated','service_role']) r cross join unnest(array['select','insert','update','delete','truncate']) p
  where has_table_privilege(r,'public.wine_watches',p)),null,'nobody reads or writes the table');
+select is((select string_agg(pg_describe_object(d.classid,d.objid,d.objsubid),', ') from pg_depend d
+ where d.refclassid='pg_proc'::regclass and d.refobjid='member_internal.end_wine_watches()'::regprocedure),
+ 'trigger member_profiles_end_wine_watches_trg on table member_profiles','the down file drops this function with cascade, and that takes only its own trigger');
 select ok((select relrowsecurity from pg_class where oid='public.wine_watches'::regclass),'row security is on');
 select is((select count(*)::integer from pg_proc p where p.proname in ('read_wine_story','read_watched_wines','set_wine_watch','mark_story_read','public_wine_story','story_entries','story_view','watch_view','end_wine_watches')
  and not (p.prosecdef and p.proconfig @> array['search_path=""'])),0,'each has an empty search path');
