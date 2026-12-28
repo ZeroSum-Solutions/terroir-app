@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type FormEvent, type Ref } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
 import { flushSync } from "react-dom";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
@@ -31,11 +31,12 @@ type Ends = {
 };
 
 /** What can be done with the bottle now. Each stock command takes the bottle as the person saw it, so one that changed meanwhile is refused, never changed twice. */
-export function StockPanel({ bottle, asked, isPart, isTold, isBehind, isRead, command, first, onAsk, ...ends }: Ends & {
+export function StockPanel({ bottle, asked, isPart, isTold, isBehind, isRead, hasMore, staying, command, first, onAsk, ...ends }: Ends & {
   /** As the page has it now. */ bottle: OwnBottle; asked: StockAsked | null; /** What was refused was the rest of something. */ isPart: boolean;
   /** The page says already that the right to it is gone. */ isTold: boolean;
   /** The ledger has a newer state than the page, so nothing can be done with this one. */ isBehind: boolean;
-  /** The page has read the bottle and its lines, and isn't reading them again. */ isRead: boolean;
+  /** The page has read the bottle and its lines, and isn't reading them again. */ isRead: boolean; /** There are later lines that it hasn't read. */ hasMore: boolean;
+  /** Why the page is held, when the person tried to leave it. */ staying: ReactNode;
   command: Command; /** The first button. */ first: Ref<HTMLButtonElement>; onAsk: (asked: StockAsked) => void;
 }) {
   const { problem, missed } = command;
@@ -49,10 +50,10 @@ export function StockPanel({ bottle, asked, isPart, isTold, isBehind, isRead, co
     reason.current?.scrollIntoView?.({ block: "center" });
   }, [words]);
   const actions = stockActions(bottle);
-  // Its form was cleared, and that held the page before.
-  const staying = useLeaveGuardWithWords(asked === null && command.busy, leaveWords(true, false));
   const row = useRef<HTMLDivElement>(null);
+  const canGoOn = isRead && !hasMore;
   function goOn() {
+    if (!canGoOn) return reason.current?.focus({ preventScroll: true });
     flushSync(command.seen);
     (row.current?.querySelector<HTMLElement>("button") ?? reason.current)?.focus({ preventScroll: true });
   }
@@ -62,7 +63,13 @@ export function StockPanel({ bottle, asked, isPart, isTold, isBehind, isRead, co
       {asked !== null ? <StockForm key={asked.action} {...asked} {...ends} command={command} />
         // Its form was cleared. A new one would have another key, so the same pour could be written twice.
         : command.busy ? <><p role="status" className="text-control">{ON_ITS_WAY}</p>{staying}</>
-        : command.isUnseen ? (isRead ? <PressButton onClick={goOn}>I have looked</PressButton> : null)
+        : command.isUnseen ? (
+          <>
+            {isRead && hasMore ? <p className="text-control">What you recorded can be further down. Show all the later lines first.</p> : null}
+            {/* It stays while the page is read again, so it keeps the focus. */}
+            <PressButton aria-disabled={!canGoOn || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:text-ink-disabled" onClick={goOn}>I have looked</PressButton>
+          </>
+        )
         : isBehind || actions.length === 0 ? null : (
           <div ref={row} className="flex flex-wrap gap-sm">
             {actions.map((action, index) => <PressButton key={action} data-action={action} ref={index === 0 ? first : undefined} tone={index === 0 ? "primary" : "secondary"} onClick={() => onAsk({ action, bottle })}>{NAMES[action]}</PressButton>)}

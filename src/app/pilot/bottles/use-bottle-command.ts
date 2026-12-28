@@ -32,6 +32,8 @@ export function useBottleCommand(accountId: string) {
   const isLeft = useRef(false);
   /** How the last one was refused. The state is only there at the next render. */
   const last = useRef<Refused | null>(null);
+  /** The same as the server said it, also when an earlier try leaves it open whether it was saved. */
+  const heard = useRef<Refused | null>(null);
 
   /** The receipt, or null when there is none. Undefined for a second press that came before the button was drawn as busy: the first one still brings its answer. */
   async function send(command: BottleCommand): Promise<BottleReceipt | null | undefined> {
@@ -51,6 +53,7 @@ export function useBottleCommand(accountId: string) {
     sending.current = false;
     setBusy(false);
     last.current = sent.ok ? null : sent;
+    heard.current = answer.ok ? null : answer;
     if (sent.ok) {
       kept.current = null;
       if (sent.value.state) setState(sent.value.state);
@@ -76,5 +79,5 @@ export function useBottleCommand(accountId: string) {
     setProblem(null);
     if (!isRead) setMissed(problem);
   }
-  return { send, busy, problem, missed, isUnseen, seen, state, reset, leave, last: () => last.current };
+  return { send, busy, problem, missed, isUnseen, seen, state, reset, leave, last: () => last.current, heard: () => heard.current };
 }

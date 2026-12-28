@@ -1,8 +1,8 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { BOTTLES_REFUSALS } from "@/domains/pilot/bottles/port";
-import { mount } from "@/test/render";
+import { BOTTLES_PAGE_LIMIT, BOTTLES_REFUSALS } from "@/domains/pilot/bottles/port";
+import { click, mount } from "@/test/render";
 
 import { BottleHistory } from "./bottle-history";
 import {
@@ -668,11 +668,73 @@ describe("an answer that finds the page another one than at the press", () => {
     // Read once for the cleared form, and once for the return.
     server.next = ["lost", "lost"];
     await clear();
-    expect([alerts()[0], button("I have looked"), button("Pour or throw away"), button("Undo: ")]).toEqual([DOUBT, undefined, undefined, undefined]);
+    const looked = button("I have looked")!;
+    looked.focus();
+    await click(looked);
+    expect([alerts()[0], looked.getAttribute("aria-disabled"), button("Pour or throw away"), button("Undo: ")]).toEqual([DOUBT, "true", undefined, undefined]);
+    looked.focus();
     await press("Try again");
-    expect([facts()?.includes("Open, 600 of 750 ml left"), button("Pour or throw away")]).toEqual([true, undefined]);
+    expect([facts()?.includes("Open, 600 of 750 ml left"), button("Pour or throw away"), looked.isConnected]).toEqual([true, undefined, true]);
     await press("I have looked");
     expect(button("Pour or throw away")).toBeDefined();
+  });
+
+  it("asks for the later lines first when what was sent can be among them", async () => {
+    await drink(server, bottle, BOTTLES_PAGE_LIMIT + 2);
+    await open();
+    await press("Pour or throw away");
+    await choose("pour", { amount: "1" });
+    server.nextSent = ["saved but lost"];
+    await press("Save");
+    await clear();
+    expect([text().includes("Show all the later lines first."), button("I have looked")!.getAttribute("aria-disabled")]).toEqual([true, "true"]);
+    await press("I have looked");
+    expect(button("Pour or throw away")).toBeUndefined();
+    await press("Show later lines");
+    await press("I have looked");
+    expect(button("Pour or throw away")).toBeDefined();
+  });
+
+  it("offers nothing after a refusal when a read from before it is drawn only then", async () => {
+    await pourSome();
+    let [refuse, arrive] = [() => {}, () => {}];
+    server.nextSent = [new Promise((done) => { refuse = () => done(fails("BOTTLES_CHANGED", 409)); })];
+    await press("Save");
+    server.next = [new Promise((done) => { arrive = () => done(null); }), "lost"];
+    await comeBack();
+    // One turn of `act` draws once, at its end: the read has answered by then, and so has the refusal.
+    await act(async () => {
+      arrive();
+      await new Promise((done) => setTimeout(done, 10));
+      refuse();
+      await new Promise((done) => setTimeout(done, 10));
+    });
+    await settle();
+    expect([alerts()[0], button("Pour or throw away")]).toEqual([CHANGED, undefined]);
+  });
+
+  it("hides the bottle also when the refusal leaves an earlier try open", async () => {
+    await pourSome();
+    server.nextSent = ["lost", fails("BOTTLES_NOT_FOUND", 404)];
+    await press("Save");
+    server.next = ["lost"];
+    await press("Send again");
+    expect([text().includes("Tinto"), lines()]).toEqual([false, []]);
+  });
+
+  it("holds the page while something is sent also when the bottle can't be shown any more", async () => {
+    await pourSome();
+    const post = later();
+    server.nextSent = [post.wait];
+    await press("Save");
+    server.next = [fails("PILOT_NOT_READY", 503), Response.json({ code: "BOTTLES_NOT_FOUND", message: "Gone" }, { status: 404 })];
+    await comeBack();
+    await comeBack();
+    expect(text()).not.toContain("Tinto");
+    const link = document.querySelector('a[href="/pilot/collection"]')!;
+    expect([await isKept(link), text()]).toEqual([true, expect.stringContaining("This is still being sent.")]);
+    await post.go();
+    expect(await isKept(link)).toBe(false);
   });
 
   it("offers nothing for a bottle that changed, also when it was read again while the answer was awaited", async () => {
@@ -744,6 +806,19 @@ describe("two presses before the first one is drawn", () => {
     await twice("Yes, undo it");
     expect([server.sent.length, alerts(), button("Send again") !== undefined]).toEqual([1, [UNKNOWN], true]);
   });
+});
+
+it("gives the focus back to the line after its question was away for an account check", async () => {
+  await drink(server, bottle, 2);
+  await open();
+  button("Undo: ")!.focus();
+  await press("Undo: ");
+  server.nextAccount = ["lost"];
+  await comeBack();
+  await press("Try again");
+  await press("Keep it");
+  await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+  expect(document.activeElement).toBe(lines().at(-1));
 });
 
 it("keeps the question about a line through a failed account check, whatever is pressed meanwhile", async () => {
