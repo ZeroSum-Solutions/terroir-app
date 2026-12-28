@@ -660,7 +660,7 @@ and `member_blocks`. It replaces `item_facts`, `can_see`, `could_open` and `is_p
 - **Adding, claiming, editing and inviting start switched off**, by the row `producer_page` of `surface_switches`. Reading, withdrawing,
   saying no, leaving and the moderators' decisions need no switch.
 - **Accepting a claim hands the page to that person.** Nothing proves who somebody is: the moderator reads the statement, checks it
-  outside Terroir, and writes down why. The person sees the note.
+  outside Terroir, and writes down why. Only moderators read it later.
 - **A moderator who ever claimed a page or worked on it can't decide its claims.** About a report of it, neither can whoever added it.
   Somebody else has to.
 - **A page can't be deleted.** Hiding it at the desk takes it out of every list and from every reader but its team. A manager can still change its words, but nobody
