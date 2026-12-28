@@ -14,7 +14,7 @@ const recorded = (r: CollectionRequest) => Response.json({ actorUserId: r.actorU
   receipt: { version: 1, kind: "collection", action: "photo", operationKey: r.operationKey, tenantId: r.scope.tenantId, venueId: null, actorId: r.scope.actorId, eventId: id(25), replayed: false, receiptId: id(26), photoId: id(27), bottleId: id(5), objectPath: r.command.kind === "photo" ? r.command.objectPath : "" } });
 const roots: Root[] = [];
 /** How the server answers when the collection is read. */
-let read: () => Response;
+let read: () => Response | Promise<Response>;
 /** How the server answers a photo it is asked to keep. */
 let keep: (request: CollectionRequest) => Response;
 let kept: CollectionRequest[];
@@ -108,6 +108,85 @@ describe("a photo that was sent", () => {
     await settle(() => !find(container, "Remove photo")!.closest("[hidden]"));
     expect(container.textContent).toContain("Not saved yet: first.png");
     expect(leave()).toBe("stayed");
+  });
+
+  it("holds the page while the collection is read again after another change, when its links are still there", async () => {
+    const container = await mount();
+    await choose(container, "one.png");
+    let answer = () => {};
+    read = () => new Promise((done) => { answer = () => done(Response.json(data)); });
+    keep = (r) => Response.json({ actorUserId: r.actorUserId, scope: r.scope, operationKey: r.operationKey, canonicalRequest: canonicalCollectionRequest(r),
+      receipt: { version: 1, kind: "collection", action: "location", operationKey: r.operationKey, tenantId: r.scope.tenantId, venueId: null, actorId: r.scope.actorId, eventId: id(25), replayed: false, receiptId: id(26), locationId: id(28) } });
+    await press(container, "Grow your collection");
+    const name = field(container, "Place name");
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Hall"); name.dispatchEvent(new Event("input", { bubbles: true })); });
+    await press(container, "Add this place");
+    await settle(() => kept.length === 1);
+    expect(leave()).toBe("stayed");
+    await act(async () => answer());
+    expect(leave()).toBe("stayed");
+  });
+
+  /** Saves a place while a photo is chosen, and leaves the read after it to `read`. */
+  async function saveAPlace(container: ParentNode) {
+    keep = (r) => Response.json({ actorUserId: r.actorUserId, scope: r.scope, operationKey: r.operationKey, canonicalRequest: canonicalCollectionRequest(r),
+      receipt: { version: 1, kind: "collection", action: "location", operationKey: r.operationKey, tenantId: r.scope.tenantId, venueId: null, actorId: r.scope.actorId, eventId: id(25), replayed: false, receiptId: id(26), locationId: id(28) } });
+    await press(container, "Grow your collection");
+    const name = field(container, "Place name");
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Hall"); name.dispatchEvent(new Event("input", { bubbles: true })); });
+    await press(container, "Add this place");
+    await settle(() => kept.length === 1);
+  }
+
+  it.each(["failed", "slow"])("holds the page after another change, and can be removed there (the read after it: %s)", async (outcome) => {
+    const container = await mount();
+    await choose(container, "one.png");
+    read = () => outcome === "slow" ? new Promise(() => {}) : Response.json({}, { status: 503 });
+    await saveAPlace(container);
+    if (outcome === "failed") await settle(() => container.textContent!.includes("Your collection didn’t load."));
+    expect(find(container, "Remove photo")!.closest("[hidden]")).toBeNull();
+    expect(leave()).toBe("stayed");
+    await press(container, "Remove photo");
+    expect(container.textContent).not.toContain("one.png");
+    expect(leave()).toBe("left");
+  });
+
+  it.each(["failed", "slow"])("shows nothing after a return to the tab until a read says whose collection it is (the read after a change: %s)", async (outcome) => {
+    const container = await mount();
+    await act(async () => requestPilotVisibilityCheck());
+    await settle(() => !find(container, "Grow your collection")!.closest("[hidden]"));
+    await choose(container, "one.png");
+    read = () => outcome === "slow" ? new Promise(() => {}) : Response.json({}, { status: 503 });
+    await saveAPlace(container);
+    if (outcome === "failed") await settle(() => container.textContent!.includes("Your collection didn’t load."));
+    // Someone else can have signed in from another window. What can't be seen can't be removed, so it holds nobody.
+    expect(find(container, "Remove photo")!.closest("[hidden]")).not.toBeNull();
+    expect(leave()).toBe("left");
+    if (outcome === "slow") return;
+    read = () => Response.json(data);
+    await press(container, "Try again");
+    await settle(() => !find(container, "Remove photo")!.closest("[hidden]"));
+    expect(container.textContent).toContain("one.png");
+    expect(leave()).toBe("stayed");
+  });
+
+  it("holds nobody when its check ends after the page was hidden and can't be read", async () => {
+    const container = await mount(), answer = vi.mocked(fetch).getMockImplementation()!;
+    let checked = () => {};
+    vi.mocked(fetch).mockImplementation((url, init) => init?.method === "POST" ? new Promise((done) => { checked = () => done(answer(url, init)); }) : answer(url, init));
+    await save(container, "first.png");
+    await settle(() => vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "POST"));
+    // The reason is above the bottles, so it is brought to whoever pressed a link below it.
+    const shown = vi.fn();
+    for (const one of container.querySelectorAll<HTMLElement>('[role="status"]')) one.scrollIntoView = () => shown(one.textContent);
+    expect([leave(), shown.mock.calls.length]).toEqual(["stayed", 1]);
+    read = () => Response.json({}, { status: 503 });
+    await act(async () => requestPilotVisibilityCheck());
+    await settle(() => container.textContent!.includes("Your collection didn’t load."));
+    expect(leave()).toBe("stayed");
+    await act(async () => checked());
+    await settle(() => leave() === "left");
+    expect(kept).toEqual([]);
   });
 
   it("stops asking for a photo to be saved once there is none", async () => {

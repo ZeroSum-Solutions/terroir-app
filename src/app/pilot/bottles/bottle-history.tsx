@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { ActionDialog } from "@/components/action-dialog";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { bottleIdSchema, type BottlesRefusalCode, type BottleState, type HistoryEntry, type OwnBottle } from "@/domains/pilot/bottles/port";
+import { PILOT_UUID } from "@/lib/pilot/scope-context";
 
 import { useLeaveGuard, useLeaveGuardWithWords, useOnClear } from "../setup/setup-api";
 import { leaveWords, RISK } from "./form-parts";
@@ -19,15 +20,19 @@ import { useBottleCommand } from "./use-bottle-command";
 import { useBottlePages } from "./use-bottle-pages";
 import { focusIsFree, useGoOn } from "./use-go-on";
 
-/** One of the reader's own bottles and everything that is known of it, from the oldest line to the newest. */
-export function BottleHistory({ bottleId }: { bottleId: string | null }) {
+/**
+ * One of the reader's own bottles and everything that is known of it, from the oldest line to the newest. `tenantId` only names the
+ * collection to go back to. Without the bottle nobody knows whose that is, so then the way goes to the reader's own.
+ */
+export function BottleHistory({ bottleId, tenantId = null }: { bottleId: string | null; tenantId?: string | null }) {
+  const from = PILOT_UUID.safeParse(tenantId).data ?? null;
   /** Whether a form is open, so there is something to clear while nobody knows who is here. `cleared` grows each time they do. */
   const [isOpen, setOpen] = useState(false);
   const [cleared, setCleared] = useState(0);
   if (bottleId === null || !bottleIdSchema.safeParse(bottleId).success) return <Elsewhere words="This address doesn’t name a bottle." />;
   return (
-    <SignedInOnly title="Bottle history" back={`/pilot/bottles?id=${bottleId}`} onClear={isOpen ? () => setCleared((value) => value + 1) : undefined}>
-      {(accountId, check, isHeld) => <History key={`${accountId}:${bottleId}`} accountId={accountId} bottleId={bottleId} check={check} isHeld={isHeld} cleared={cleared} onOpen={setOpen} />}
+    <SignedInOnly title="Bottle history" back={`/pilot/bottles?id=${bottleId}${from === null ? "" : `&tenantId=${from}`}`} onClear={isOpen ? () => setCleared((value) => value + 1) : undefined}>
+      {(accountId, check, isHeld) => <History key={`${accountId}:${bottleId}`} accountId={accountId} bottleId={bottleId} check={check} isHeld={isHeld} cleared={cleared} onOpen={setOpen} from={from} />}
     </SignedInOnly>
   );
 }
@@ -39,11 +44,11 @@ const Elsewhere = ({ words }: { words: string }) => (
   <>
     <h1 className="font-serif">Bottle history</h1>
     <p className="mt-md mb-md text-control">{words}</p>
-    <ToCollection words="Go to your collection" />
+    <ToCollection words="Go to your collection" from={null} />
   </>
 );
 
-function History({ accountId, bottleId, check, isHeld, cleared, onOpen }: { accountId: string; bottleId: string; check: number; isHeld: boolean; cleared: number; onOpen: (isOpen: boolean) => void }) {
+function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: { accountId: string; bottleId: string; check: number; isHeld: boolean; cleared: number; onOpen: (isOpen: boolean) => void; from: string | null }) {
   const { held, task, problem, read, begun } = useBottlePages({ view: "bottle", id: bottleId }, accountId, check);
   const heading = useRef<HTMLHeadingElement>(null), list = useRef<HTMLOListElement>(null), retry = useRef<HTMLButtonElement>(null);
   const acting = useRef<HTMLButtonElement>(null), refused = useRef<HTMLParagraphElement>(null), unsure = useRef<HTMLParagraphElement>(null), told = useRef<HTMLParagraphElement>(null);
@@ -58,8 +63,9 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen }: { acco
   const [said, setSaid] = useState<{ words: string; entryId: string | null } | null>(null);
   const take = useBottleCommand(accountId), back = useBottleCommand(accountId);
   const isUnsure = back.problem?.code === "unknown";
-  // Its key is only here. The dialog covers the links, so only leaving the page itself has to be held.
-  useLeaveGuard(back.busy || isUnsure);
+  // Its key is only here. The dialog covers the links, so only leaving the page itself has to be held. While the page is hidden the
+  // question can't be closed, so then an answer that never came holds nobody: the history says what was saved.
+  useLeaveGuard(back.busy || isUnsure && !isHeld);
   /** The last read before a refusal that says something of the bottle itself: it is another one by now, or this person may not see it any more. That stands until a read that began after it. */
   const [doubted, setDoubted] = useState<{ turn: number; refused: Refused } | null>(null);
   const against = doubted !== null && held !== null && held.turn <= doubted.turn ? doubted.refused : null;
@@ -172,13 +178,13 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen }: { acco
   const head = (
     <header className={held ? undefined : "mb-md"}>
       <h1 ref={heading} tabIndex={-1} className="wrap-anywhere font-serif focus-ring">{bottle?.wine.wineName ?? "Bottle history"}</h1>
-      {bottle ? <Facts bottle={bottle} /> : null}
+      {bottle ? <Facts bottle={bottle} bottleId={bottleId} /> : null}
     </header>
   );
   if (refusal === "BOTTLES_NOT_FOUND" || refusal === "not_ready" || refusal === "SETUP_ACTOR_DISABLED") {
-    return <>{head}<p role="alert" className="mb-md text-control">{problem?.refused.words}</p>{staying}<ToCollection words="Go to your collection" /></>;
+    return <>{head}<p role="alert" className="mb-md text-control">{problem?.refused.words}</p>{staying}<ToCollection words="Go to your collection" from={null} /></>;
   }
-  if (isBarred) return <>{head}<p role="alert" className="mb-md text-control">{against.words}</p>{failed}{staying}<ToCollection words="Go to your collection" /></>;
+  if (isBarred) return <>{head}<p role="alert" className="mb-md text-control">{against.words}</p>{failed}{staying}<ToCollection words="Go to your collection" from={null} /></>;
   if (held === null || bottle === null) return <>{head}{failed ?? <p role="status" className="text-control text-ink-soft">Loading…</p>}{staying}</>;
   const rows = newestLines(held.rows);
   return (
@@ -220,7 +226,7 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen }: { acco
           {failed}
           {held.last.next !== null && problem?.task !== "more" && refusal !== "BOTTLES_REQUEST_INVALID"
             ? <PressButton busy={task === "more"} disabled={task !== null} onClick={() => { goOn(); void read("more"); }}>Show later lines</PressButton> : null}
-          <ToCollection words="Back to your collection" />
+          <ToCollection words="Back to your collection" from={from} />
         </div>
       </section>
       <ActionDialog
@@ -239,7 +245,7 @@ const newestOf = (read: OwnBottle, states: readonly (BottleState | null)[]) => s
 
 const lineOf = (list: HTMLElement | null, entryId: string) => list?.querySelector<HTMLElement>(`[data-entry="${entryId}"]`) ?? null;
 
-function Facts({ bottle }: { bottle: OwnBottle }) {
+function Facts({ bottle, bottleId }: { bottle: OwnBottle; bottleId: string }) {
   const { wine, place, slot, gone } = bottle;
   return (
     <>
@@ -247,6 +253,8 @@ function Facts({ bottle }: { bottle: OwnBottle }) {
       <p className="mt-md text-control font-semibold">{stateWords(bottle)}</p>
       {gone ? null : <p className="text-control">{slot ? `${placeWords(place)}: ${slot.unitName}, ${slot.slotName}` : placeWords(place)}</p>}
       <p className="text-control text-ink-soft">Only you can see this.</p>
+      {/* The collection has the end of it beside two bottles of one wine. */}
+      <p className="text-control wrap-anywhere text-ink-soft">Bottle ID {bottleId}</p>
     </>
   );
 }
