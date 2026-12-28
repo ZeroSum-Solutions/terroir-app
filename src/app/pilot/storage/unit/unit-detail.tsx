@@ -63,7 +63,7 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
 
   const all = storageHref(cellar.tenantId);
   const back = <Link href={all} onClick={guarded(all)} className="inline-flex min-h-11 items-center text-control underline focus-ring">All storage</Link>;
-  if (refused?.code === "not_ready") return <Named title={TITLE}><p className="text-control text-ink-soft">{refused.words}</p><p>{back}</p></Named>;
+  if (refused?.code === "not_ready") return <Named title={TITLE}><p className="text-control text-ink-soft">{refused.words}</p>{stay}<p>{back}</p></Named>;
   function deleted() {
     setGone(true);
     if (doomed) leaveWords(cellar, `${doomed.name} is deleted.${doomed.filled > 0 ? ` Its bottles stay in ${placeWords(doomed.place.path)}.` : ""}`);

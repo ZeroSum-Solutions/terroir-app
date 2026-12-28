@@ -183,7 +183,7 @@ export function UnitForm({ cellar, opened = null, aside = false, onSaved, onClos
   /** Why a link on the page was turned away. */
   const staying = busy ? "This is still being sent. Wait for the answer before you leave."
     : isOld ? "This was changed after you opened it, so it can’t be saved. Press See what is saved before you leave."
-    : problem?.code === "STORAGE_NOT_FOUND" ? "This is gone, so it can’t be saved. Press Cancel before you leave."
+    : problem?.code === "STORAGE_NOT_FOUND" ? "This, or the place you chose for it, is gone. Choose another place and save, or press Cancel, before you leave."
     : unsure ? "We don’t know if this was saved. Send it again, or press See what is saved, before you leave." : `This isn’t saved yet. ${unit ? "Save" : "Add"} it, or cancel, before you leave.`;
 
   return (

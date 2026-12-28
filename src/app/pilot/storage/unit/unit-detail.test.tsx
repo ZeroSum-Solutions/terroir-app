@@ -148,6 +148,11 @@ describe("changing it", () => {
     await send();
     await act(async () => { expect(requestWorkspaceNavigation("/pilot/discovery")).toBe(false); });
     expect(alerts()).toEqual(["We don’t know if this was saved. Send it again, or press See what is saved, before you leave."]);
+    server.workspaces = () => { throw new TypeError("Failed to fetch"); };
+    await comeBack();
+    expect(button("Clear what I typed")).toBeTruthy();
+    server.workspaces = null;
+    await press("Try again");
     await press("Send again");
     expect(requestWorkspaceNavigation("/pilot/discovery")).toBe(true);
   });
@@ -265,7 +270,7 @@ describe("until what is saved is on the page", () => {
     await send();
     expect(alerts()).toEqual([STORAGE_REFUSALS.STORAGE_NOT_FOUND.message]);
     await act(async () => { requestWorkspaceNavigation("/pilot/discovery"); });
-    expect(alerts()).toEqual(["This is gone, so it can’t be saved. Press Cancel before you leave."]);
+    expect(alerts()).toEqual(["This, or the place you chose for it, is gone. Choose another place and save, or press Cancel, before you leave."]);
     await press("Cancel");
     expect([alerts(), document.querySelector("form"), shown.querySelector("h1")!.textContent]).toEqual([[STORAGE_REFUSALS.STORAGE_NOT_FOUND.message], null, "Storage unit"]);
     expect(document.activeElement).toBe(why());
@@ -316,6 +321,20 @@ it("keeps the way back while the server isn't ready", async () => {
 });
 
 describe("deleting it", () => {
+  it("says why the page is held, also when the server isn't ready while the delete is on its way", async () => {
+    const shown = await open();
+    await press("Delete");
+    let answer = () => {};
+    server.next = [new Promise((done) => { answer = () => done("done but lost"); })];
+    await click(button("Delete it"));
+    server.nextRead = [Response.json({ code: "not_ready", message: "x" }, { status: 503 })];
+    await comeBack();
+    expect(shown.textContent).toContain("not ready yet");
+    await act(async () => { expect(requestWorkspaceNavigation("/pilot/discovery")).toBe(false); });
+    expect(alerts()).toEqual(["This is still being deleted. Wait for the answer before you leave."]);
+    await act(async () => answer());
+  });
+
   it("says what happens to the bottles first, and then deletes the map alone", async () => {
     const shown = await open();
     await press("Delete");

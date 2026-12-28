@@ -557,6 +557,8 @@ describe("where it can stand", () => {
     const words = "Test kitchen / The shelf at the very end";
     const below = () => [...shown.querySelectorAll("form p")].map((one) => one.textContent);
     expect(below()).not.toContain(words);
+    await fill({ "Where it stands": kitchen });
+    expect(below()).toContain("Test kitchen");
     await fill({ "Where it stands": shelf });
     expect(below()).toContain(words);
   });
