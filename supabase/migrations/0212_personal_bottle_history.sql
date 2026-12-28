@@ -1,9 +1,10 @@
 -- 0212: reading where one personal bottle has been. The contract is the view "bottle" of src/domains/pilot/bottles/port.ts, and the
 -- order is orderHistory of rules.ts beside it. Functions only. Requires 0211.
 --
--- read_personal_bottle_history answers a bottle's owner from one snapshot and takes no lock. It asks for no profile and no age:
--- whoever closed their profile still has their bottles. What an owner says of the past, a corrected year and a bottle taken out have
--- no tables yet, so no line of those kinds is answered.
+-- read_personal_bottle_history answers a bottle's owner and takes no lock. All it says of the bottle is from one snapshot; only whether
+-- the account is still signed in is looked up at that moment. It asks for no profile and no age:
+-- whoever closed their profile still has their bottles. What an owner says of the past, a corrected year and a bottle taken out can't
+-- be written yet, so no line of those kinds is answered.
 do $$begin
  if to_regprocedure('member_internal.storage_place(uuid,uuid)') is null then
   raise exception using errcode='55000',message='BOTTLE_HISTORY_REQUIRES_0211';end if;
@@ -15,14 +16,17 @@ create function member_internal.bottle_place(p_tenant_id uuid,p_place_id uuid) r
 
 -- Every line of a bottle's history, numbered from the oldest. Stock events go by the version they made, never by the clock. A slot
 -- event raises no version, so those of one version come after its stock event and go by their time; "left" and "placed" of one move
--- share it. A kind that this doesn't know has a null line.
+-- share it. A kind that this doesn't know has a null line, and so has an event without its operation. What belongs to another
+-- collection is never joined, whatever a broken row points to.
 create function member_internal.bottle_lines(b public.physical_bottles) returns table(n bigint,entry jsonb) language sql stable security definer set search_path='' as $$
  with lines as (
   select 0::bigint version,0 slot,r.received_at at,0 placed,r.id,jsonb_build_object('kind','added','count',l.received_packages,'place',member_internal.bottle_place(b.owner_tenant_id,r.destination_location_id),'note',r.source_ref) entry
-  from public.stock_lots k join public.receipt_line_dispositions d on d.id=k.origin_disposition_id join public.receipt_lines l on l.id=d.receipt_line_id join public.receipts r on r.id=l.receipt_id
-  where k.id=b.lot_id
+  from public.stock_lots k join public.receipt_line_dispositions d on d.id=k.origin_disposition_id and d.owner_tenant_id=k.owner_tenant_id
+   join public.receipt_lines l on l.id=d.receipt_line_id and l.owner_tenant_id=k.owner_tenant_id and l.venue_id is null
+   join public.receipts r on r.id=l.receipt_id and r.owner_tenant_id=k.owner_tenant_id and r.venue_id is null
+  where k.id=b.lot_id and k.owner_tenant_id=b.owner_tenant_id
   union all
-  select x.version,0,e.recorded_at,0,e.id,jsonb_build_object('kind',e.event_kind,'version',x.version)||case
+  select x.version,0,e.recorded_at,0,e.id,jsonb_build_object('kind',e.event_kind,'version',x.version)||case when o.id is null then null
     when e.event_kind='open' then jsonb_build_object('preservation',x.command->'preservationMethod')
     when e.event_kind in ('pour','waste') then jsonb_build_object('amountMl',x.was-x.is_now,'remainingMl',x.is_now,'operationKey',o.operation_key,
      'undone',exists(select 1 from public.physical_stock_events u where u.reverses_event_id=e.id))||case e.event_kind when 'waste' then jsonb_build_object('reason',x.command->'reason') else '{}' end
@@ -31,7 +35,7 @@ create function member_internal.bottle_lines(b public.physical_bottles) returns 
     when e.event_kind='count' then jsonb_build_object('remainingMl',x.is_now)
     when e.event_kind='move' then jsonb_build_object('from',member_internal.bottle_place(b.owner_tenant_id,(e.before_state->>'custodyLocationId')::uuid),
      'to',member_internal.bottle_place(b.owner_tenant_id,(e.after_state->>'custodyLocationId')::uuid)) end
-  from public.physical_stock_events e join public.stock_operations o on o.id=e.operation_id
+  from public.physical_stock_events e left join public.stock_operations o on o.id=e.operation_id and o.owner_tenant_id=b.owner_tenant_id and o.venue_id is null
    cross join lateral (select (e.after_state->>'stateVersion')::bigint version,(e.before_state->>'remainingMl')::integer was,(e.after_state->>'remainingMl')::integer is_now,o.canonical_payload->4 command) x
   where e.bottle_id=b.id
   union all
@@ -52,8 +56,9 @@ begin
   where c.id=b.owner_tenant_id and c.owner_actor_id=a;
  if not found then raise exception using errcode='42501',message='BOTTLES_NOT_FOUND';end if;
  select array_agg(l.entry order by l.n) into lines from member_internal.bottle_lines(b) l;
- -- Each stock event raises the version by one. A gap means that a line is missing, and a history never leaves one out.
- if (select count(*)<>coalesce(max((e.after_state->>'stateVersion')::bigint),0) or count(*)<>count(distinct e.after_state->>'stateVersion') or (count(*)<>b.state_version and not b.retired)
+ -- Each stock event raises the version by one, from 1 on. A gap means that a line is missing. A slot event has no such number, so one
+ -- that was lost can't be seen here. The version of a bottle that is gone can be past its last event, never before it.
+ if (select coalesce(min((e.after_state->>'stateVersion')::bigint),1)<>1 or count(*)<>coalesce(max((e.after_state->>'stateVersion')::bigint),0) or count(*)<>count(distinct e.after_state->>'stateVersion') or case when b.retired then count(*)>b.state_version else count(*)<>b.state_version end
    from public.physical_stock_events e where e.bottle_id=b.id)
   or lines[1]->>'kind' is distinct from 'added' or array_position(lines,null) is not null then
   raise exception using errcode='XX000',message='BOTTLE_HISTORY_INCOMPLETE';end if;

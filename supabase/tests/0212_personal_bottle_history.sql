@@ -24,7 +24,7 @@ insert into public.scope_grants(id,actor_id,tenant_id,tenant_kind,scope_kind,rol
  values(pg_temp.uid('f1546000',2),pg_temp.actor(2),pg_temp.cellar(2),'personal','personal','owner',true,pg_temp.actor(2));
 insert into member_internal.accounts(account_id) values(pg_temp.uid('f1531000',1));
 select pg_temp.as_actor(1);
-select public.join_terroir(pg_temp.key(1),'rae_0212','Rae',true,'age-1','US',true,'membership-test-1') is not null;
+select isnt(public.join_terroir(pg_temp.key(1),'rae_0212','Rae',true,'age-1','US',true,'membership-test-1'),null,'1 joined');
 
 -- The collection's own commands: a wine, two places and twelve bottles for 1, and a bottle for 2.
 create function pg_temp.stock(who integer,k integer,c jsonb) returns jsonb language plpgsql as $$
@@ -67,7 +67,7 @@ update public.scope_grants set can_service=true where tenant_id=pg_temp.cellar(1
 -- Rights.
 select is((select string_agg(r,' ') from unnest(array['anon','authenticated','service_role']) r where has_function_privilege(r,'public.read_personal_bottle_history(uuid,text)','execute')),'authenticated','only signed-in people');
 select is((select count(*)::integer from pg_proc p,unnest(array['anon','authenticated','service_role']) r where p.pronamespace='member_internal'::regnamespace and has_function_privilege(r,p.oid,'execute')),0,'and nobody the inner ones');
-select is((select provolatile::text||' '||prosecdef||' '||array_to_string(proconfig,',') from pg_proc where oid='public.read_personal_bottle_history(uuid,text)'::regprocedure),'s true search_path=""','one moment for the whole answer');
+select is((select provolatile::text||' '||prosecdef||' '||array_to_string(proconfig,',') from pg_proc where oid='public.read_personal_bottle_history(uuid,text)'::regprocedure),'s true search_path=""','it reads only, as its owner');
 
 -- A bottle that nothing has happened to.
 create temporary table s_new as select pg_temp.read(1,'b1') j;
@@ -90,6 +90,13 @@ select is(pg_temp.run(1,22,pg_temp.arrange(1,pg_temp.move('b1','[1,1,1]','[1,3,1
 select is(pg_temp.kinds(pg_temp.read(1,'b1')),'added, placed 0, left 0, placed 0','out of the old slot, then into the new one');
 select is((select string_agg(x->>'slotName',', ' order by n) from jsonb_array_elements(pg_temp.read(1,'b1')->'rows') with ordinality l(x,n)),'Row 1, column 1, Row 1, column 1, Row 1, column 3','each with its slot');
 select is(pg_temp.line(pg_temp.read(1,'b1'),3)->>'at',pg_temp.line(pg_temp.read(1,'b1'),4)->>'at','and those two at one time');
+select matches(pg_temp.line(pg_temp.read(1,'b1'),3)->>'at','^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$','a UTC time with microseconds');
+-- The ids are random. Here "placed" has the lower one, and "left" still comes first.
+set local session_replication_role=replica;
+update public.slot_events set event_id=pg_temp.uid('f2128000',1) where event_id=(select (pg_temp.line(pg_temp.read(1,'b1'),4)->>'entryId')::uuid);
+update public.slot_events set event_id=pg_temp.uid('f2128000',2) where event_id=(select (pg_temp.line(pg_temp.read(1,'b1'),case pg_temp.line(pg_temp.read(1,'b1'),3)->>'kind' when 'left' then 3 else 4 end)->>'entryId')::uuid);
+set local session_replication_role=origin;
+select is(pg_temp.kinds(pg_temp.read(1,'b1')),'added, placed 0, left 0, placed 0','out first, whatever their ids are');
 select is(pg_temp.keys(pg_temp.line(pg_temp.read(1,'b1'),2)),'at entryId kind slotName unitId unitName version','what "placed" says');
 select is(pg_temp.keys(pg_temp.line(pg_temp.read(1,'b1'),3)),'at entryId kind reason slotName unitId unitName version','and "left" has a reason as well');
 
@@ -156,9 +163,9 @@ select is(pg_temp.read(2,'theirs')->'bottle'->'page','null','for that owner alon
 
 -- One that is gone.
 set local session_replication_role=replica;
-update public.physical_bottles set retired=true where id=pg_temp.id('b4');
+update public.physical_bottles set retired=true,state_version=1 where id=pg_temp.id('b4');
 set local session_replication_role=origin;
-select is(pg_temp.read(1,'b4')->'bottle'->'gone','true','one that is gone can still be read');
+select is(pg_temp.read(1,'b4')->'bottle'->'gone','true','one that is gone can still be read, though its version is past its last event');
 select is(pg_temp.read(1,'b4')->'sameWine','12','and still counts');
 
 -- Whose.
@@ -177,9 +184,17 @@ create function pg_temp.broken(q text) returns text language plpgsql as $$ decla
  begin set local session_replication_role=replica;execute q;set local session_replication_role=origin;t:=pg_temp.look(1,'b1');raise exception 'undone';exception when raise_exception then return t;end;end $$;
 select is(pg_temp.broken(q),'XX000 BOTTLE_HISTORY_INCOMPLETE',q) from unnest(array[format('delete from public.physical_stock_events where bottle_id=%L and event_kind=''waste''',pg_temp.id('b1')),
  format('delete from public.physical_stock_events where bottle_id=%L and event_kind=''close''',pg_temp.id('b1')),format('update public.physical_bottles set state_version=9 where id=%L',pg_temp.id('b1')),
+ format('update public.physical_bottles set state_version=5,retired=true where id=%L',pg_temp.id('b1')),
  format('update public.physical_stock_events set event_kind=''sealed_count'' where bottle_id=%L and event_kind=''waste''',pg_temp.id('b1')),
  format('delete from public.receipts r using public.receipt_lines l,public.receipt_line_dispositions d,public.stock_lots k,public.physical_bottles b where l.receipt_id=r.id and d.receipt_line_id=l.id and k.origin_disposition_id=d.id and b.lot_id=k.id and b.id=%L',pg_temp.id('b1'))]) q;
+-- Rows that point to another collection, or to nothing.
+select is(pg_temp.broken(q),'XX000 BOTTLE_HISTORY_INCOMPLETE',q) from unnest(array[
+ format('update public.receipt_lines l set receipt_id=(select r.id from public.receipts r where r.owner_tenant_id=%L) where l.owner_tenant_id=%L',pg_temp.cellar(2),pg_temp.cellar(1)),
+ format('update public.physical_stock_events set operation_id=(select o.id from public.stock_operations o where o.owner_tenant_id=%L limit 1),entry_ordinal=99 where bottle_id=%L and event_kind=''waste''',pg_temp.cellar(2),pg_temp.id('b1')),
+ format('update public.physical_stock_events set operation_id=%L where bottle_id=%L and event_kind=''waste''',pg_temp.key(999),pg_temp.id('b1')),
+ format('update public.physical_stock_events set after_state=after_state||''{"stateVersion":0}'' where bottle_id=%L and event_kind=''open''',pg_temp.id('b1'))]) q;
 select is(pg_temp.broken('select 1'),'ok','and is not there otherwise');
+select is(pg_temp.broken(format('update public.physical_bottles set venue_id=%L where id=%L',pg_temp.key(998),pg_temp.id('b1'))),'42501 BOTTLES_NOT_FOUND','a restaurant''s bottle is not found, whoever owns it');
 
 -- An account that never had anything here.
 insert into auth.users(id,email) values(pg_temp.uid('f1531000',9),'nobody-0212@example.invalid');
@@ -189,6 +204,7 @@ select is(pg_temp.look(9,'b1'),'42501 BOTTLES_NOT_FOUND','and finds nobody''s bo
 -- The person leaves, and signs out.
 select pg_temp.as_actor(1);
 select is(public.close_membership(pg_temp.key(60))->>'deleteAccount','false','1 leaves and keeps the account');
+select is((select count(*)::integer from public.member_profiles m where m.handle='rae_0212' and m.closed_at is null),0,'the profile is closed');
 select is(pg_temp.kinds(pg_temp.read(1,'b1')),pg_temp.kinds((select j from s_b1)),'and still reads it all');
 select set_config('request.jwt.claims','{}',true);
 select is(pg_temp.said(format('select public.read_personal_bottle_history(%L)',pg_temp.id('b1'))),'42501 SETUP_AUTH_REQUIRED','signed out');
