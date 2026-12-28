@@ -98,7 +98,8 @@ test("a post with a photo is read and answered, and a moderator, a block and its
   await expect(card(adaPage).getByText(words)).toBeVisible();
   const photo = card(adaPage).getByRole("img", { name: "A bottle on a table" });
   await expect(photo).toBeVisible();
-  expect(await photo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  // Its place is there before the picture is.
+  await expect.poll(() => photo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   await press(adaPage, card(adaPage).getByRole("link", { name: "Open post (0 comments)" }));
   await adaPage.waitForURL(({ pathname }) => pathname === "/pilot/feed/post");
   const postId = new URL(adaPage.url()).searchParams.get("id")!;
