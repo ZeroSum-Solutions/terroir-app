@@ -25,9 +25,10 @@ create function member_internal.fold_text(p text) returns text language sql immu
  select replace(replace(replace(replace(replace(lower(regexp_replace(normalize(p,NFKD),
   '[\u0300-\u036f\u0483-\u0489\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7\u0610-\u061a\u064b-\u065f\u0670\u0900-\u0903\u093a-\u093c\u093e-\u094f\u0e31\u0e34-\u0e3a\u0e47-\u0e4e\u20d0-\u20f0\u3099\u309a\ufe00-\ufe0f]','','g')),
   'ß','ss'),'œ','oe'),'æ','ae'),'ø','o'),'ł','l') $$;
--- The words in their order. Joined: "d'Orsay" is "dorsay" and the dot of l·l is gone. A word is cut at a hundred letters.
+-- The words in their order. Joined: "d'Orsay" is "dorsay" and the dot of l·l is gone. A word is cut at
+-- three hundred letters, which an index still holds twice in one row. Only a sign that stands for several letters gets a word there.
 create function member_internal.find_words(p text,p_joined boolean) returns text[] language sql immutable set search_path='' as $$
- select coalesce(array_agg(left(w,100) order by n) filter(where w<>''),'{}')
+ select coalesce(array_agg(left(w,300) order by n) filter(where w<>''),'{}')
  from regexp_split_to_table(case when p_joined then regexp_replace(member_internal.fold_text(p),'[''’]|(?<=l)·(?=l)','','g') else member_internal.fold_text(p) end,
   '[^[:alnum:]]+') with ordinality x(w,n) $$;
 -- For comparing a whole value, of which nothing is cut, and for the order of a list.
@@ -94,7 +95,7 @@ language sql volatile security definer set search_path='' as $$
  select p.wine_id,f.word,coalesce(bit_or(b.bits) filter(where f.n is not null),z.zero) from form f
   cross join (select repeat('0',count(*)::integer)::varbit zero from part) z
   cross join lateral (select case when f.n is null then z.zero else set_bit(z.zero,f.n-1,1) end bits) b group by f.word,z.zero;
- -- In one order, so that two pages with the same new words don't wait for each other.
+ -- In one order, so that two pages with the same new words don't wait for each other. That holds for one page in a transaction.
  with fresh as (
   insert into member_internal.wine_words(word) select w.word from member_internal.wine_page_words w where w.wine_id=p.wine_id order by w.word on conflict do nothing returning word)
  insert into member_internal.wine_word_gaps(gap,word) select g.gap,f.word from fresh f cross join lateral member_internal.word_gaps(f.word) g(gap)
