@@ -34,6 +34,7 @@ function held<T>(answer: T) {
   const promise = new Promise<T>((done) => { come = () => done(answer); });
   return { promise, arrive: async () => { await act(async () => come()); await settle(); await quiet(); } };
 }
+const gone = () => Response.json({ code: "STORAGE_NOT_FOUND", message: "Gone" }, { status: 404 });
 const noAccountCheck = () => { rack.server.workspaces = () => { throw new TypeError("Failed to fetch"); }; };
 
 describe("when another phone changes the rows", () => {
@@ -195,10 +196,12 @@ describe("while a change is on its way", () => {
     await pressSlot("1/2");
     await act(async () => opening("1/3").focus());
     await pressSlot("1/3");
-    expect(document.activeElement?.textContent).toContain("we don’t know if this was saved");
+    expect([document.activeElement?.getAttribute("role"), document.activeElement?.textContent]).toEqual(["alert", expect.stringContaining("we don’t know if this was saved")]);
     rack.server.nextRead = ["lost"];
     await press("See what is saved");
     expect(status()).toEqual(["We couldn’t load the slots again. Check the connection."]);
+    await pressSlot("1/3");
+    expect([document.activeElement?.getAttribute("role"), document.activeElement?.textContent]).toEqual(["alert", expect.stringContaining("we don’t know if this was saved")]);
     await press("Try again");
     expect([status(), alerts()[0]]).toEqual([[], expect.stringContaining("we don’t know if this was saved")]);
   });
@@ -212,7 +215,7 @@ describe("while a change is on its way", () => {
     const sent = held(Response.json({}, { status: 503 }));
     rack.server.next = [sent.promise];
     await pressSlot("1/2");
-    rack.server.nextRead = [Response.json({ code: "STORAGE_NOT_FOUND", message: "Gone" }, { status: 404 })];
+    rack.server.nextRead = [gone()];
     await comeBack();
     expect([opening("1/2"), status()]).toEqual([null, ["Saving…"]]);
     const leaving = new Event("beforeunload", { cancelable: true });
@@ -232,12 +235,62 @@ describe("while a change is on its way", () => {
     const sent = held(null);
     rack.server.next = [sent.promise];
     await pressSlot("1/2");
-    const missing = () => Response.json({ code: "STORAGE_NOT_FOUND", message: "Gone" }, { status: 404 });
-    rack.server.nextRead = [missing(), missing()];
+    rack.server.nextRead = [gone(), gone()];
     await comeBack();
     await sent.arrive();
     expect(shown.textContent).toContain(`Your last change was saved. ${STORAGE_REFUSALS.STORAGE_NOT_FOUND.message}`);
     expect((document.activeElement as HTMLElement).dataset.why).toBeDefined();
+  });
+
+  it("says that a change was saved when the rack went between the answer and the next read", async () => {
+    await rack.put(rack.red[0], at(1, 1));
+    const shown = await open();
+    await pressSlot("1/1");
+    await pressNamed(`Move ${RED}`);
+    rack.server.nextRead = [gone()];
+    await pressSlot("1/2");
+    expect(shown.textContent).toContain(`Your last change was saved. ${STORAGE_REFUSALS.STORAGE_NOT_FOUND.message}`);
+  });
+
+  it("can still send an unclear change again when the rack is gone and the next read never comes", async () => {
+    await rack.put(rack.red[0], at(1, 1));
+    const shown = await open();
+    await pressSlot("1/1");
+    await pressNamed(`Move ${RED}`);
+    rack.server.next = ["lost"];
+    await pressSlot("1/2");
+    rack.server.nextRead = [gone()];
+    await comeBack();
+    rack.server.nextRead = ["lost"];
+    await comeBack();
+    await act(async () => { expect(requestWorkspaceNavigation("/pilot/discovery")).toBe(false); });
+    await press("Send again");
+    expect(shown.textContent).toContain("Your last change was saved.");
+    expect(await rack.saved()).toEqual([[rack.red[0], at(1, 2)]]);
+  });
+
+  it("gives the focus to the words of a missing rack when the answer came behind the check", async () => {
+    await rack.put(rack.red[0], at(1, 1));
+    await open();
+    await pressSlot("1/1");
+    await pressNamed(`Move ${RED}`);
+    const sent = held(Response.json({}, { status: 503 }));
+    rack.server.next = [sent.promise];
+    await pressSlot("1/2");
+    rack.server.nextRead = [gone()];
+    await comeBack();
+    noAccountCheck();
+    await comeBack();
+    // What is hidden takes no focus in a browser.
+    const focus = HTMLElement.prototype.focus;
+    const seen = vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (this: HTMLElement, how) { if (!this.closest("[hidden]")) focus.call(this, how); });
+    await sent.arrive();
+    expect(document.activeElement).toBe(document.body);
+    rack.server.workspaces = null;
+    rack.server.nextRead = [gone()];
+    await comeBack();
+    expect((document.activeElement as HTMLElement).dataset.why).toBeDefined();
+    seen.mockRestore();
   });
 
   it("holds the page while an answer is unclear, and says why, but not where it can't be sent again", async () => {

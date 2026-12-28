@@ -107,8 +107,8 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
     if (document.activeElement === document.body) (bar.current?.querySelector<HTMLElement>("[data-why]") ?? section.current?.querySelector<HTMLElement>('[data-opening][tabindex="0"]'))?.focus({ preventScroll: true });
   });
 
-  /** A press while nothing can be changed goes to the reason, when there is one that the person has to answer. */
-  const showWhy = () => { if (problem || refused) bar.current?.querySelector<HTMLElement>("[data-why]")?.focus(); };
+  /** A press while nothing can be changed goes to the reason, when there is one that the person has to answer. A change that is unclear comes before slots that can’t be loaded. */
+  const showWhy = () => { if (problem || refused) bar.current?.querySelector<HTMLElement>(problem ? '[role="alert"][data-why]' : "[data-why]")?.focus(); };
   /** Without an opening it is the first one, or the one that had the focus last. */
   const focusOn = (to: Opening | null) => setFocus((before) => ({ at: { row: to?.row ?? 0, column: to?.column ?? 0 }, turn: (before?.turn ?? 0) + 1 }));
   /** Nothing of a change is under way any more. */

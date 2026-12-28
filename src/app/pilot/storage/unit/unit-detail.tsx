@@ -34,8 +34,8 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
   const command = useStorageCommand(cellar);
   const [last, setLast] = useState<Step | null>(null);
   // Here, because the slots can go off the page before the answer comes.
-  // After any other refusal there is no Send again, so then nothing holds the person here.
-  const canResend = value !== null || refused?.code === "STORAGE_NOT_FOUND";
+  // After any other refusal there is no Send again, so then nothing holds the person here. A read that is on its way, or never came, refuses nothing.
+  const canResend = !refused || refused.code === "STORAGE_NOT_FOUND" || refused.code === "unknown";
   const held = useLeaveGuardWithWords(command.busy || (command.unsure && canResend), command.busy ? "Your change is still being saved. Wait for the answer before you leave."
     : "We don’t know yet if your last change was saved. Press Send again before you leave.");
   const removal = useStorageCommand(cellar);
@@ -67,17 +67,17 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
   const shown = value ?? (doing === "change" ? seen : null);
   // Any other refusal can mean that they may not see it any more, so the form goes for good.
   if (!value && doing === "change" && refused && refused.code !== "STORAGE_NOT_FOUND" && refused.code !== "unknown") setDoing(null);
-  /** The answer to a change of the slots came when they were off the page, and it was saved. */
+  /** The last change of the slots was saved. It is said when they are not there to show it. */
   const [settled, setSettled] = useState(false);
   const [sending, setSending] = useState(command.busy);
   if (sending !== command.busy) {
     setSending(command.busy);
-    setSettled(!command.busy && command.problem === null && !shown);
+    setSettled(!command.busy && command.problem === null);
   }
   // While it is being deleted there is nothing to go to yet.
   const missing = !shown && refused !== null && seen !== null && !removal.busy && !command.busy && !gone;
-  // What had the focus went with the unit.
-  useEffect(() => { if (missing && (document.activeElement ?? document.body) === document.body) showWhy(); }, [missing]);
+  // What had the focus went with the unit. What is hidden for an account check takes none, so then it waits.
+  useEffect(() => { if (missing && (document.activeElement ?? document.body) === document.body) showWhy(); }, [missing, cellar.check]);
 
   const all = storageHref(cellar.tenantId);
   const back = <Link href={all} onClick={guarded(all)} className="inline-flex min-h-11 items-center text-control underline focus-ring">All storage</Link>;
@@ -90,7 +90,7 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
   if (!shown) {
     // It can be deleted already while the answer is still on its way.
     if (removal.busy || gone) return <Named title={TITLE}><p role="status" className="text-control text-ink-soft">{gone ? "Deleted" : "Deleting…"}</p>{stay}</Named>;
-    if (!refused) return <Named title={TITLE}><p role="status" className="text-control text-ink-soft">Loading…</p></Named>;
+    if (!refused) return <Named title={TITLE}><p role="status" className="text-control text-ink-soft">Loading…</p>{held}</Named>;
     // It can be the person's own delete that took it, and only the answer was lost. Sent again, the server says so.
     const again = async () => { if (await removal.resend()) deleted(); };
     // The same goes for a change of its slots.
@@ -100,7 +100,7 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
       <Named title={TITLE}>
         <div ref={page}>
           {removal.problem && removal.unsure ? <Failed words={removal.problem.words} onRetry={again} verb="Send again" />
-            : command.unsure && refused.code === "STORAGE_NOT_FOUND" ? <Failed words={command.problem!.words} onRetry={slotsAgain} verb="Send again" />
+            : command.unsure && canResend ? <Failed words={command.problem!.words} onRetry={slotsAgain} verb="Send again" />
               : <Failed words={`${settled ? "Your last change was saved. " : command.problem && !command.unsure ? "Your last change wasn’t saved. " : ""}${refused.words}`} onRetry={reload} />}
         </div>
         {held}
