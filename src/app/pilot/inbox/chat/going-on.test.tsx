@@ -99,7 +99,7 @@ describe("where the keyboard goes when a button goes", () => {
     server.next = [answer.promise];
     await use(name);
     loseBusy();
-    await run(server.world, server.bo, messageId ? { kind: "delete", messageId } : { kind: "leave", chatId });
+    await run(server.world, server.bo, messageId ? { kind: "delete", messageId } : { kind: "leave", chatId, onlyRequest: false });
     await again();
     const goal = messageId ? /^You: This message was removed/ : /^Ana: Hi Bo/;
     expect(focused()).toMatch(goal);
@@ -165,7 +165,7 @@ describe("where the keyboard goes when a button goes", () => {
     await run(server.world, server.ana, { kind: "send", to: { kind: "chat", chatId }, text: "Hello", wine: null, photos: [] });
     await open(`id=${chatId}`);
     await type("Half a message");
-    await run(server.world, server.ana, { kind: "leave", chatId });
+    await run(server.world, server.ana, { kind: "leave", chatId, onlyRequest: false });
     await again();
     await use("Throw it away");
     expect(focused()).toBe("Ana: Hello");

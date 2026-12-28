@@ -208,6 +208,23 @@ function chatRules(createWorld: () => InboxWorld | Promise<InboxWorld>) {
       expect(await cy.list("requests")).toEqual(["Me again request"]);
     });
 
+    it("given as a no ends only what has no answer yet: a yes from another device stands, and the no reaches a newer request", async () => {
+      const { chatId } = await ana.write(bo, "Hello");
+      await bo.accept(chatId);
+      await refused(bo.sayNo(chatId), "INBOX_ANSWERED");
+      expect([await ana.list("chats"), await bo.list("chats")]).toEqual([["Hello open"], ["Hello open"]]);
+      const first = await cy.write(bo, "One");
+      await cy.leave(first.chatId);
+      const second = await cy.write(bo, "Two");
+      const key = crypto.randomUUID();
+      expect(await bo.sayNo(first.chatId, key)).toMatchObject({ outcome: "done", replayed: false });
+      expect(await bo.sayNo(first.chatId, key)).toMatchObject({ outcome: "done", replayed: true });
+      expect(await bo.list("requests")).toEqual([]);
+      await refused(bo.chat(second.chatId), "INBOX_NOT_FOUND");
+      // The same as before for the one who was refused.
+      expect((await cy.chat(second.chatId)).chat.state).toBe("waiting");
+    });
+
     it("says nothing about a chat they had said yes to, and counts once", async () => {
       const first = await ana.write(bo, "One");
       await ana.leave(first.chatId);
@@ -571,7 +588,7 @@ function chatRules(createWorld: () => InboxWorld | Promise<InboxWorld>) {
       const both = await Promise.all([ana.write(bo, "Hello", {}, key), ana.write(bo, "Hello", {}, key)]);
       expect(both).toEqual([{ ...first, replayed: true }, { ...first, replayed: true }]);
       await refused(ana.write(bo, "Something else", {}, key), "INBOX_KEY_CONFLICT");
-      await refused(ana.run({ kind: "leave", chatId: first.chatId }, key), "INBOX_KEY_CONFLICT");
+      await refused(ana.run({ kind: "leave", chatId: first.chatId, onlyRequest: false }, key), "INBOX_KEY_CONFLICT");
       expect(await bo.says(first.chatId)).toEqual(["Hello"]);
       // The same key of somebody else is another key.
       expect((await cy.write(bo, "Hello", {}, key)).replayed).toBe(false);
@@ -616,7 +633,7 @@ function chatRules(createWorld: () => InboxWorld | Promise<InboxWorld>) {
 
     it("gives the first answer again for a yes, a leave and a deletion too", async () => {
       const { chatId, messageId } = await ana.write(bo, "Hello");
-      for (const [by, command] of [[bo, { kind: "accept", chatId }], [ana, { kind: "delete", messageId }], [ana, { kind: "leave", chatId }]] as const) {
+      for (const [by, command] of [[bo, { kind: "accept", chatId }], [ana, { kind: "delete", messageId }], [ana, { kind: "leave", chatId, onlyRequest: false }]] as const) {
         const key = crypto.randomUUID();
         const first = await by.run(command, key);
         expect(first).toMatchObject({ outcome: "done", replayed: false });
@@ -794,7 +811,7 @@ function chatRules(createWorld: () => InboxWorld | Promise<InboxWorld>) {
   describe("who is asking", () => {
     it("is the signed-in account, never the one a request names", async () => {
       const chatId = await talk();
-      const request = { version: 1 as const, accountId: bo.accountId, operationKey: crypto.randomUUID(), command: { kind: "leave" as const, chatId } };
+      const request = { version: 1 as const, accountId: bo.accountId, operationKey: crypto.randomUUID(), command: { kind: "leave" as const, chatId, onlyRequest: false } };
       expect(await world.reader(ana.accountId).run(request)).toEqual({ ok: false, refusal: "ACCOUNT_CHANGED" });
       expect(await world.reader(null).run(request)).toEqual({ ok: false, refusal: "SETUP_AUTH_REQUIRED" });
       expect(await world.reader(null).read({ view: "counts" })).toEqual({ ok: false, refusal: "SETUP_AUTH_REQUIRED" });

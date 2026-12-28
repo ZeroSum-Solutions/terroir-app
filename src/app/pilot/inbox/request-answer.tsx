@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 
 import { SheetProblem } from "../safety/safety-sheet";
-import { readInbox, type Refused } from "./inbox-api";
+import { readInbox } from "./inbox-api";
 import styles from "./inbox.module.css";
 import { WayOn } from "./stopped";
 import { useInboxCommand } from "./use-inbox-command";
@@ -16,9 +16,6 @@ export type RequestAnswerProps = {
   onYes: () => void; onNo: (words: string) => void; /** An answer that may have been saved. */ onUnsure?: (answer: "yes" | "no") => void;
   /** Answered on another device, and maybe with a yes, or one of the two has blocked the other since. */ onMissing: (words: string, isOpen: boolean) => void;
 };
-
-const OPEN_ALREADY: Refused = { ok: false, code: "INBOX_NOT_FOUND", words: "That chat is open already, so nothing was changed. It is with your chats." };
-const NOT_REACHED: Refused = { ok: false, code: "unknown", words: "We couldn’t reach Terroir, so we didn’t send your no. Check the connection, then try again." };
 
 /** A yes or a no to somebody's first message. The no is asked twice. */
 export function RequestAnswer({ chatId, accountId, name, unsent, rest, onYes, onNo, onUnsure, onMissing }: RequestAnswerProps) {
@@ -36,14 +33,12 @@ export function RequestAnswer({ chatId, accountId, name, unsent, rest, onYes, on
     wasSure.current = sure;
   }, [sure]);
 
-  const read = () => readInbox({ view: "chat", id: chatId }, accountId, new AbortController().signal);
-
   async function sayYes() {
     const sent = await run(async () => {
       const said = await post({ kind: "accept", chatId });
       if (said.ok || said.code !== "unknown") return said;
       // The chat itself may tell what the lost answer would have.
-      const now = await read();
+      const now = await readInbox({ view: "chat", id: chatId }, accountId, new AbortController().signal);
       return now.ok && now.value.chat.state === "open" ? now : said;
     });
     if (sent?.ok) {
@@ -57,17 +52,16 @@ export function RequestAnswer({ chatId, accountId, name, unsent, rest, onYes, on
   async function sayNo() {
     const sent = await run(async () => {
       await rest();
-      // Said yes on another device, or here without an answer: a no would end a chat that is open for both.
-      const now = await read();
-      if (!now.ok) return now.code === "unknown" ? NOT_REACHED : now;
-      return now.value.chat.state === "open" ? OPEN_ALREADY : post({ kind: "leave", chatId });
+      // The server refuses it for a chat that is open by now, and takes it for a newer request of the same person too. So nothing is asked first.
+      return post({ kind: "leave", chatId, onlyRequest: true });
     });
     if (sent?.ok) {
       setIsDone(true);
       return onNo("That request is gone. We didn’t tell them.");
     }
-    if (sent?.code === "INBOX_NOT_FOUND") onMissing(sent === OPEN_ALREADY ? sent.words : "That request isn’t there any more.", sent === OPEN_ALREADY);
-    if (sent?.code === "unknown" && sent !== NOT_REACHED) onUnsure?.("no");
+    if (sent?.code === "INBOX_ANSWERED") onMissing(sent.words, true);
+    if (sent?.code === "INBOX_NOT_FOUND") onMissing("That request isn’t there any more.", false);
+    if (sent?.code === "unknown") onUnsure?.("no");
   }
 
   const isOver = busy || isDone;

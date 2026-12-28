@@ -296,7 +296,7 @@ describe("a first message", () => {
     await answer.arrive();
     // It took back the no, or it is in the chat that ends.
     expect(await chatsOfAna()).toEqual([how.startsWith("leaves") ? "closed: Hi Bo, Hello Ana" : "open: Hi Bo, Hello Ana"]);
-    if (how.includes("list")) expect(page()).toContain("That chat is open already");
+    if (how.includes("list")) expect(page()).toContain("You answered this already");
   });
 
   it.each(["says no there", "says no in the list", "leaves the chat"].flatMap((how) => (["first", "second"] as const).flatMap((lost) => [[how, "before", lost], [how, "after", lost]] as const)))(
@@ -612,7 +612,7 @@ describe("a first message", () => {
 
   it("comes after a chat that has ended", async () => {
     const chatId = await talk();
-    await run(server.world, server.ana, { kind: "leave", chatId });
+    await run(server.world, server.ana, { kind: "leave", chatId, onlyRequest: false });
     const page = await open(`id=${chatId}`);
     expect(page.querySelector(`a[href="/pilot/inbox/chat?with=${server.ana.memberId}"]`)?.textContent).toBe("Write to them again");
   });

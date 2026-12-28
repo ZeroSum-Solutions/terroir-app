@@ -458,7 +458,7 @@ describe("a connection that drops", () => {
     server.next = ["lost", "lost"];
     await send("One");
     await send("Two");
-    await run(server.world, server.ana, { kind: "leave", chatId });
+    await run(server.world, server.ana, { kind: "leave", chatId, onlyRequest: false });
     await press("Try now");
     expect(alertText()).toBe(INBOX_REFUSALS.INBOX_CLOSED.message);
     expect(outgoing()).toEqual(["You: One", "You: Two"]);
@@ -477,7 +477,7 @@ describe("a connection that drops", () => {
     const chatId = await talk();
     await open(`id=${chatId}`);
     await addPhoto();
-    await run(server.world, server.ana, { kind: "leave", chatId });
+    await run(server.world, server.ana, { kind: "leave", chatId, onlyRequest: false });
     await send("This one");
     expect(page()).toContain("If you write to them again, its words go along without the photos.");
     await follows("Write to them again");
@@ -488,7 +488,7 @@ describe("a connection that drops", () => {
     const chatId = await talk();
     await open(`id=${chatId}`);
     await type("I wanted to say");
-    await run(server.world, server.ana, { kind: "leave", chatId });
+    await run(server.world, server.ana, { kind: "leave", chatId, onlyRequest: false });
     await again();
     await follows("Write to them again", { ctrlKey: true });
     expect(page()).toContain("I wanted to say");
@@ -558,7 +558,7 @@ describe("a connection that drops", () => {
     const chatId = await talk();
     const page = await open(`id=${chatId}`);
     await type("I wanted to say");
-    await run(server.world, server.ana, { kind: "leave", chatId });
+    await run(server.world, server.ana, { kind: "leave", chatId, onlyRequest: false });
     await again();
     expect(page.textContent).toContain("You were writing this. It isn’t sent.I wanted to say");
     await press("Throw it away");

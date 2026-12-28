@@ -1,8 +1,6 @@
 -- 0216: private messages between two people. The contract is src/domains/pilot/inbox/port.ts, and its decisions are the plain functions
 -- in inbox/rules.ts: chat_state and next_message are the same two, held to them by the suite's rows. Not here yet: notices, and open_chat.
--- Additive: three tables, one trigger on member_profiles, twelve functions for `authenticated`. Requires 0214, and replaces its item_facts,
--- can_see, could_open and is_party, which learn the kind `message`.
---
+-- Additive: three tables, one trigger on member_profiles, twelve functions for `authenticated`. Requires 0214, and replaces four of its own.
 -- WHO READS A CHAT. Its two people, each through their own side, and nobody else. Every function finds a chat through chats_of, which
 -- starts from the caller's own side: a stranger's id, a left chat and a blocked one all answer as one that does not exist.
 -- A moderator reads one message, once somebody else reported it, and never one of a chat that they are in themselves.
@@ -13,7 +11,7 @@
 -- first and then the rows of its chats in the order of their ids. A command holds both profiles before it takes a chat, so they never cross.
 --
 -- Refusals (SQLSTATE, message): 22023 INBOX_REQUEST_INVALID and INBOX_SELF, 23505 INBOX_KEY_CONFLICT, 42501 INBOX_NOT_FOUND and
--- INBOX_WINE_NOT_FOUND, PT409 INBOX_REQUEST_WAITS, INBOX_CLOSED and INBOX_PHOTOS_LATER, and those of 0199 to 0206.
+-- INBOX_WINE_NOT_FOUND, PT409 INBOX_REQUEST_WAITS, INBOX_CLOSED, INBOX_PHOTOS_LATER, INBOX_ANSWERED and INBOX_PROFILE_CHANGED, and those of 0199 to 0206.
 do $$begin
  if to_regprocedure('public.read_comments(uuid,text)') is null then
   raise exception using errcode='55000',message='CONVERSATIONS_REQUIRES_0214';end if;
@@ -93,7 +91,7 @@ language sql stable security definer set search_path='' as $$
    cross join lateral member_internal.chats_of(p.member_id,t.chat_id) c cross join lateral member_internal.actor_standing(p_viewer) v
   where t.message_id=p_message),false) $$;
 
--- 0214's with messages: the text, and the wine on its own line.
+-- 0214's item_facts, can_see, could_open and is_party, with messages. The words of one are its text, and the wine on its own line.
 create or replace function member_internal.item_facts(p_kind text,p_item uuid,out author_member_id uuid,out author_actor_id uuid,out shared boolean,
  out deleted boolean,out made_at timestamptz,out words text,out photos jsonb) returns setof record
 language sql stable security definer set search_path='' as $$
@@ -114,7 +112,6 @@ language sql stable security definer set search_path='' as $$
    from (select member_internal.name_wine(m.wine_id,m.edition_id) w) n where n.w is not null)),''),''),member_internal.item_photos_for_report('message',m.message_id)
  from public.messages m join public.member_profiles a on a.member_id=m.writer_id where p_kind='message' and m.message_id=p_item $$;
 
--- 0214's with messages.
 create or replace function member_internal.can_see(p_viewer uuid,p_kind text,p_item uuid) returns boolean
 language plpgsql stable security definer set search_path='' as $$
 begin
@@ -135,7 +132,6 @@ begin
  raise exception using errcode='42501',message='SAFETY_NOT_OPEN';
 end $$;
 
--- 0214's with messages.
 create or replace function member_internal.could_open(p_actor uuid,p_kind text,p_item uuid) returns boolean
 language sql stable security definer set search_path='' as $$
  select case p_kind when 'member_profile' then true when 'wine_page' then member_internal.can_see(p_actor,p_kind,p_item)
@@ -143,7 +139,7 @@ language sql stable security definer set search_path='' as $$
   when 'comment' then coalesce((select member_internal.post_opens(p_actor,c.post_id,true) and member_internal.comment_opens(p_actor,c,true) from public.comments c where c.comment_id=p_item),false)
   when 'message' then member_internal.message_opens(p_actor,p_item,true) else false end $$;
 
--- 0214's with messages. Both people of a chat are a party: a moderator who is one of them leaves the case to another.
+-- Both people of a chat are a party: a moderator who is one of them leaves the case to another.
 create or replace function member_internal.is_party(p_actor uuid,p_kind text,p_item uuid) returns boolean
 language plpgsql stable security definer set search_path='' as $$
 begin
@@ -290,11 +286,12 @@ begin
  return member_internal.remember(mine.actor_id,'accept_chat',p_operation_key,p_command,member_internal.inbox_done(p_operation_key,'accept','chatId',chat,stands='request'));
 end $$;
 
--- Never refused for a block, age, consent or suspension.
+-- Never refused for a block, age, consent or suspension. `onlyRequest` is a no: it ends no chat that was said yes to meanwhile.
 create function public.leave_chat(p_operation_key uuid,p_command jsonb) returns jsonb language plpgsql volatile security definer set search_path='' as $$
 declare mine public.member_profiles%rowtype;prior jsonb;chat uuid;side public.conversation_members%rowtype;gone timestamptz;
 begin
- perform member_internal.inbox_command(p_operation_key,p_command,'leave',array['chatId']);
+ if jsonb_typeof(p_command->'onlyRequest') is distinct from 'boolean' then raise exception using errcode='22023',message='INBOX_REQUEST_INVALID';end if;
+ perform member_internal.inbox_command(p_operation_key,p_command-'onlyRequest','leave',array['chatId']);
  mine:=member_internal.writer_profile();
  prior:=member_internal.replay('INBOX',mine.actor_id,'leave_chat',p_operation_key,p_command);
  if prior is not null then return prior;end if;
@@ -302,6 +299,7 @@ begin
  perform member_internal.hold_chat(mine,chat);
  select * into side from public.conversation_members m where m.chat_id=chat and m.member_id=mine.member_id;
  if side.left_at is null then
+  if side.joined and p_command->'onlyRequest'='true' then raise exception using errcode='PT409',message='INBOX_ANSWERED';end if;
   select greatest(clock_timestamp(),max(c.at)) into gone from public.conversations c join public.conversation_members m on m.chat_id=c.chat_id where m.member_id=mine.member_id and m.other_id=side.other_id;
   update public.conversation_members m set left_at=gone where m.chat_id=chat and m.member_id=mine.member_id;
   -- A no goes for what that person asked since as well. The page it was given on may not have shown that yet.

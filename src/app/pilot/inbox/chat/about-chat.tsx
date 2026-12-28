@@ -36,7 +36,7 @@ export function AboutChat({ chat: { chatId, other, state }, accountId, gone, uns
     // The question says that what waits goes with the chat, so none of it may overtake this.
     const sent = await run(async () => {
       await rest();
-      return post({ kind: "leave", chatId });
+      return post({ kind: "leave", chatId, onlyRequest: false });
     });
     if (sent?.ok) onLeft();
   }

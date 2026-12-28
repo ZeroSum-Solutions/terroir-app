@@ -85,7 +85,7 @@ describe("writing in a chat", () => {
     await open(`id=${chatId}`);
     const thread = document.querySelector<HTMLElement>('[aria-label="Messages"]')!.parentElement!;
     expect(thread.style.getPropertyValue("--dock")).not.toBe("");
-    await run(server.world, server.ana, { kind: "leave", chatId });
+    await run(server.world, server.ana, { kind: "leave", chatId, onlyRequest: false });
     await again();
     expect([field(), thread.isConnected, thread.style.getPropertyValue("--dock")]).toEqual([null, true, ""]);
   });
@@ -175,7 +175,7 @@ describe("writing in a chat", () => {
     expect(document.activeElement).toBe(field());
     // The field follows the direction of what is typed.
     expect(field()?.dir).toBe("auto");
-    await run(server.world, server.ana, { kind: "leave", chatId });
+    await run(server.world, server.ana, { kind: "leave", chatId, onlyRequest: false });
     await again();
     expect(() => button("Go to the place to write")).toThrow();
   });

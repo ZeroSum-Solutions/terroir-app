@@ -201,9 +201,10 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
     for (const { mediaId } of had) if (!messages.some((message) => message.photos.some((photo) => photo.mediaId === mediaId))) photos.delete(mediaId);
     return true;
   }
-  function leave(me: Profile, { chatId }: Command<"leave">): boolean {
+  function leave(me: Profile, { chatId, onlyRequest }: Command<"leave">): boolean {
     const { mine, them } = look(me, chats.find((chat) => chat.chatId === chatId)) ?? refuse("INBOX_NOT_FOUND");
     if (mine.leftAt !== null) return false;
+    if (onlyRequest && mine.joined) refuse("INBOX_ANSWERED");
     mine.leftAt = moment();
     // A no goes for what that person asked since as well. The page it was given on may not have shown that yet.
     const asked = mine.joined ? undefined : newestWith(me, them)?.mine;
@@ -239,7 +240,7 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
     switch (command.kind) {
       case "send": return send(me, command);
       case "accept": return { ...command, ...outcome(accept(me, command)) };
-      case "leave": return { ...command, ...outcome(leave(me, command)) };
+      case "leave": return { kind: command.kind, chatId: command.chatId, ...outcome(leave(me, command)) };
       case "seen": return { kind: command.kind, chatId: command.chatId, ...outcome(seen(me, command)) };
       case "notices_seen": return { kind: command.kind, ...outcome(notices.see(me.memberId, command.until)) };
     }

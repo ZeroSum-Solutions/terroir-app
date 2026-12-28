@@ -295,7 +295,7 @@ describe("chats", () => {
     const cai = await server.world.join({ displayName: "Cai" });
     const gone = await server.world.openChat(cai, server.bo);
     await open();
-    const leave = async (chatId: string) => { await run(server.world, server.bo, { kind: "leave", chatId }); await comeBack(); };
+    const leave = async (chatId: string) => { await run(server.world, server.bo, { kind: "leave", chatId, onlyRequest: false }); await comeBack(); };
     document.querySelector<HTMLElement>("li a")!.focus();
     await leave(gone);
     expect([rows().length, focusedName()]).toEqual([2, "Person 1"]);
@@ -520,17 +520,6 @@ describe("requests", () => {
     expect(document.activeElement).toBe(tab("Chats"));
   });
 
-  it("speaks of the yes when the no after it never went off", async () => {
-    const wait = await openWithClock("requests");
-    server.next = ["saved but lost"];
-    server.nextRead = [failure()];
-    for (const name of ["Say yes to Ana", "Say no to Ana"]) { await click(button(name)); await wait(100); }
-    server.nextRead = [failure()];
-    await click(button("Say no"));
-    await wait(11_000);
-    expect([rows(), statusText()]).toEqual([[], "That request isn’t waiting any more. If your yes was saved, the chat is with your chats."]);
-  });
-
   it.each(["a no", "a yes to somebody who has gone"])("keeps a report open that was started while %s was on its way", async (what) => {
     const wait = await openWithClock("requests");
     let arrive = () => {};
@@ -595,18 +584,20 @@ describe("requests", () => {
     await press("Say no");
     expect(await atAna()).toEqual(["open"]);
     expect(rows()).toEqual([]);
-    expect(statusText()).toBe("That chat is open already, so nothing was changed. It is with your chats.");
+    expect(statusText()).toBe("You answered this already, so nothing was changed. It is with your chats.");
   });
 
-  it("says no to nothing while it can't tell how the request stands", async () => {
+  it("says no to the newer request too when the one on the page was taken back meanwhile", async () => {
     await open("requests");
+    const first = await server.world.reader(server.bo.accountId).read({ view: "requests" });
+    if (!first.ok) throw new Error(first.refusal);
+    await run(server.world, server.ana, { kind: "leave", chatId: first.value.rows[0].chatId, onlyRequest: false });
+    await write(server.world, server.ana, server.bo, "Hello again");
     await press("Say no to Ana");
-    server.nextRead = [failure()];
     await press("Say no");
-    expect(server.sent).toEqual([]);
-    expect(alertText()).toBe("We couldn’t reach Terroir, so we didn’t send your no. Check the connection, then try again.");
-    await press("Say no");
-    expect(statusText()).toBe("That request is gone. We didn’t tell them.");
+    expect(server.sent.map(({ command }) => command)).toEqual([{ kind: "leave", chatId: first.value.rows[0].chatId, onlyRequest: true }]);
+    expect(await server.world.reader(server.bo.accountId).read({ view: "requests" })).toMatchObject({ ok: true, value: { rows: [] } });
+    expect([rows(), statusText()]).toEqual([[], "That request is gone. We didn’t tell them."]);
   });
 
   it("shows where to agree to the member terms when a yes needs that", async () => {

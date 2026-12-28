@@ -164,8 +164,10 @@ export const inboxCommandSchema = z.discriminatedUnion("kind", [
    * The reader wants this chat no more: a no to a request, the end of a chat, or taking back one's own request. It leaves their
    * lists for good. Only a request they said no to comes back as the same chat, when they write to that person or
    * through `open_chat`. A block, age, consent or suspension never refuses it. Left before is `unchanged`.
+   * `onlyRequest` is true for a no: when the reader has said yes meanwhile, also on another device, it ends nothing and is
+   * INBOX_ANSWERED. That is looked at under the locks, so no page has to look first.
    */
-  z.strictObject({ kind: z.literal("leave"), chatId: chatIdSchema }),
+  z.strictObject({ kind: z.literal("leave"), chatId: chatIdSchema, onlyRequest: z.boolean() }),
   /**
    * The reader's own message, in any chat, also one they left, and under an earlier profile. Never refused for age, consent,
    * suspension or not having joined. Deleted before is `unchanged`.
@@ -345,6 +347,8 @@ export const INBOX_REFUSALS = {
   INBOX_NOT_FOUND: { status: 404, message: "We can't find that. It may have been removed." },
   INBOX_SELF: { status: 400, message: "That's you. You can't write to yourself." },
   INBOX_REQUEST_WAITS: { status: 409, message: "Your first message has no answer yet. You can write again once they answer." },
+  INBOX_ANSWERED: { status: 409, message: "You answered this already, so nothing was changed. It is with your chats." },
+  INBOX_PROFILE_CHANGED: { status: 409, message: "You have a new profile since you wrote this. Write it again to send it from there." },
   INBOX_CLOSED: { status: 409, message: "You can't write in this chat now. Nothing was sent." },
   INBOX_PHOTOS_LATER: { status: 409, message: "You can send photos once they have answered. Nothing was sent." },
   INBOX_WINE_NOT_FOUND: { status: 404, message: "We can't find that wine. Nothing was sent." },

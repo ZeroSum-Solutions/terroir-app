@@ -63,7 +63,7 @@ describe("what a person does in a chat", () => {
     [send, "send_message", arrived, { ...arrived, kind: "accept" }],
     [{ ...send, to: { kind: "chat", chatId } }, "send_message", { ...arrived, state: "open" }, { ...arrived, chatId: third }],
     [{ kind: "accept", chatId }, "accept_chat", done("accept"), done("accept", { chatId: third })],
-    [{ kind: "leave", chatId }, "leave_chat", done("leave"), done("accept")],
+    [{ kind: "leave", chatId, onlyRequest: false }, "leave_chat", done("leave"), done("accept")],
     [{ kind: "delete", messageId }, "delete_message", done("delete", { messageId }), done("delete", { messageId: third })],
     [{ kind: "seen", chatId, messageId }, "mark_chat_seen", done("seen"), done("seen", { chatId: third })],
   ])("goes whole to its own function, with their token and their key: %j", async (command, name, answer, another) => {
@@ -92,7 +92,7 @@ describe("what a person does in a chat", () => {
 
   it("keeps the words of a refusal", async () => {
     await signIn();
-    for (const code of ["INBOX_NOT_FOUND", "INBOX_REQUEST_WAITS", "INBOX_CLOSED", "INBOX_SELF", "INBOX_KEY_CONFLICT", "INBOX_PHOTOS_LATER", "MEDIA_NOT_FOUND", "SAFETY_SUSPENDED", "SAFETY_NOT_OPEN", "SAFETY_SLOW_DOWN", "PEOPLE_AGE_NEEDED", "SETUP_ACTOR_DISABLED"] as const) {
+    for (const code of ["INBOX_NOT_FOUND", "INBOX_REQUEST_WAITS", "INBOX_ANSWERED", "INBOX_PROFILE_CHANGED", "INBOX_CLOSED", "INBOX_SELF", "INBOX_KEY_CONFLICT", "INBOX_PHOTOS_LATER", "MEDIA_NOT_FOUND", "SAFETY_SUSPENDED", "SAFETY_NOT_OPEN", "SAFETY_SLOW_DOWN", "PEOPLE_AGE_NEEDED", "SETUP_ACTOR_DISABLED"] as const) {
       replies.set(SEND, raise(code));
       expect(await post(send)).toEqual({ status: INBOX_REFUSALS[code].status, code, message: INBOX_REFUSALS[code].message });
     }

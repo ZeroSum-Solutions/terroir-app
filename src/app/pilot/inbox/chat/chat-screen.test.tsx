@@ -636,7 +636,7 @@ describe("what a person can do about a chat", () => {
     await wait(4_000);
     await tap("Report this message");
     await typeInto(document.querySelector("dialog[open] textarea"), "They have done this before");
-    await run(server.world, server.ana, isOld ? { kind: "leave", chatId } : { kind: "delete", messageId });
+    await run(server.world, server.ana, isOld ? { kind: "leave", chatId, onlyRequest: false } : { kind: "delete", messageId });
     arrive();
     await wait(20_000);
     await act(async () => requestPilotVisibilityCheck());
@@ -687,14 +687,14 @@ describe("what a person can do about a chat", () => {
     await open(chatId);
     await press("Say no");
     await run(server.world, server.bo, { kind: "accept", chatId });
-    const why = () => document.body.textContent.split("That chat is open already, so nothing was changed.").length - 1;
+    const why = () => document.body.textContent.split("You answered this already, so nothing was changed.").length - 1;
     let arrive = () => {};
-    server.nextRead = [null, new Promise((done) => { arrive = () => done(null); })];
+    server.nextRead = [new Promise((done) => { arrive = () => done(null); })];
     await press("Say no");
     expect(why()).toBe(1);
     arrive();
     await settle();
-    expect(server.sent.filter(({ command }) => command.kind === "leave")).toEqual([]);
+    expect(await server.world.reader(server.ana.accountId).read({ view: "chat", id: chatId })).toMatchObject({ ok: true, value: { chat: { state: "open" } } });
     expect(buttons()).toContain("Leave chat");
     expect(why()).toBe(1);
     await typeInto(document.querySelector("textarea"), "Hi Ana");
@@ -829,7 +829,7 @@ describe("what a person can do about a chat", () => {
     const page = await open(chatId);
     expect(page.textContent).toContain("They haven’t answered yet.");
     // A no reads the same.
-    await run(server.world, server.ana, { kind: "leave", chatId });
+    await run(server.world, server.ana, { kind: "leave", chatId, onlyRequest: false });
     await again();
     expect(page.textContent).toContain("They haven’t answered yet.");
     await cleanup();
@@ -842,7 +842,7 @@ describe("what a person can do about a chat", () => {
     await cleanup();
     const cy = await server.world.join();
     const empty = await server.world.openChat(cy, server.bo);
-    await run(server.world, cy, { kind: "leave", chatId: empty });
+    await run(server.world, cy, { kind: "leave", chatId: empty, onlyRequest: false });
     expect((await open(empty)).textContent).toMatch(/There is nothing to show here\.You can’t write in this chat now\./);
   });
 });

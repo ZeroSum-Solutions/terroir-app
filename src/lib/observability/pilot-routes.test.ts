@@ -57,7 +57,7 @@ const BODY: Record<string, string> = {
   "POST safety": JSON.stringify(safetyRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "block", memberId: ID } })),
   "POST wines": JSON.stringify(winesRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "add_vintage", wineId: ID, vintage: 2015 } })),
   "POST feed": JSON.stringify(feedRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "delete_post", postId: ID } })),
-  "POST inbox": JSON.stringify(inboxRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "leave", chatId: ID } })),
+  "POST inbox": JSON.stringify(inboxRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "leave", chatId: ID, onlyRequest: false } })),
   "POST storage": JSON.stringify(storageRequestSchema.parse({ version: 1, accountId: ID, tenantId: ID, operationKey: ID, command: { kind: "delete_unit", unitId: ID, expectedVersion: 1, takesOut: 0 } })),
   "POST bottles": JSON.stringify(bottleRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "close", bottleId: ID, expectedVersion: 1 } })),
   "POST session/recovery": JSON.stringify({ email: "guest@example.test" }),

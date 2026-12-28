@@ -12,7 +12,7 @@ const AT = "2026-12-26T12:00:00.000000Z";
 const photo = (n: number) => ({ mediaId: id(n), description: null });
 const send: Extract<InboxCommand, { kind: "send" }> = { kind: "send", to: { kind: "member", memberId: id(5) }, text: "Hello", wine: null, photos: [] };
 const COMMANDS: InboxCommand[] = [
-  send, { kind: "accept", chatId: id(7) }, { kind: "leave", chatId: id(7) }, { kind: "delete", messageId: id(8) },
+  send, { kind: "accept", chatId: id(7) }, { kind: "leave", chatId: id(7), onlyRequest: false }, { kind: "delete", messageId: id(8) },
   { kind: "seen", chatId: id(7), messageId: id(8) }, { kind: "notices_seen", until: AT },
 ];
 const accepts = (command: unknown) => inboxCommandSchema.safeParse(command).success;

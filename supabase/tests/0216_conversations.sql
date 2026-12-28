@@ -40,7 +40,8 @@ create function pg_temp.write(who integer,k integer,p_to integer,p_text text) re
 create function pg_temp.act(who integer,k integer,p_kind text,p_id uuid,p_message uuid default null) returns jsonb language plpgsql as $$
 declare c jsonb:=jsonb_build_object('kind',p_kind)||case when p_kind='delete' then jsonb_build_object('messageId',p_id) when p_kind='seen' then jsonb_build_object('chatId',p_id,'messageId',p_message) else jsonb_build_object('chatId',p_id) end;
 begin perform pg_temp.as_user(who);
- return case p_kind when 'accept' then public.accept_chat(pg_temp.key(k),c) when 'leave' then public.leave_chat(pg_temp.key(k),c) when 'delete' then public.delete_message(pg_temp.key(k),c) else public.mark_chat_seen(pg_temp.key(k),c) end;end $$;
+ if p_kind in ('leave','no') then return public.leave_chat(pg_temp.key(k),c||jsonb_build_object('kind','leave','onlyRequest',p_kind='no'));end if;
+ return case p_kind when 'accept' then public.accept_chat(pg_temp.key(k),c) when 'delete' then public.delete_message(pg_temp.key(k),c) else public.mark_chat_seen(pg_temp.key(k),c) end;end $$;
 create function pg_temp.block(who integer,k integer,p_what text,p_other integer) returns jsonb language plpgsql as $$ begin perform pg_temp.as_user(who);return public.set_member_contact(pg_temp.key(k),p_what,pg_temp.member(p_other));end $$;
 create function pg_temp.follow(a integer,b integer) returns void language sql as $$ insert into public.member_follows(follower_id,followed_id,state) values(pg_temp.member(a),pg_temp.member(b),'yes') $$;
 -- One list, or what one chat shows: each message as its words, or - when it is removed, > in front of the reader's own.
@@ -168,11 +169,14 @@ select is(pg_temp.after($$select pg_temp.act(2,50,'leave',pg_temp.id('chat'));se
 select is(pg_temp.after($$select pg_temp.act(2,50,'leave',pg_temp.id('chat'));select pg_temp.write(2,51,1,'Well then')$$,$$select concat_ws(' | ',pg_temp.chat(1,pg_temp.id('chat')),pg_temp.chat(2,pg_temp.id('chat')))$$),'open 1 / >Hello max Well then | open 1 / Hello max >Well then','who said no may still write, and that is a yes');
 select is(pg_temp.after($$select pg_temp.act(1,51,'delete',pg_temp.id('first'))$$,$$select concat_ws(' | ',pg_temp.list(2,'requests'),pg_temp.counts(2),pg_temp.way(1,2))$$),'none | 0 0 0 | as_request chat member','a request that was taken back is not listed');
 select is(pg_temp.after($$select pg_temp.act(1,51,'leave',pg_temp.id('chat'));select pg_temp.write(1,52,2,'Second');select pg_temp.act(2,53,'leave',pg_temp.id('chat'))$$,$$select pg_temp.list(2,'requests')||' | '||pg_temp.list(1,'chats')$$),'none | max waiting 0 >Second','a no given on an older request goes for the newest');
+select is(pg_temp.after($$select pg_temp.act(1,51,'leave',pg_temp.id('chat'));select pg_temp.write(1,52,2,'Second');select pg_temp.act(2,53,'no',pg_temp.id('chat'))$$,$$select concat_ws(' | ',pg_temp.act(2,53,'no',pg_temp.id('chat'))->>'replayed',pg_temp.list(2,'requests'),pg_temp.list(1,'chats'))$$),'true | none | max waiting 0 >Second','and so does one that is only for a request');
 
 -- Yes.
 select is(pg_temp.act(2,60,'accept',pg_temp.id('chat')),jsonb_build_object('version',1,'operationKey',pg_temp.key(60),'replayed',false,'kind','accept','chatId',pg_temp.id('chat'),'outcome','done'),'max says yes');
 select is(pg_temp.act(2,60,'accept',pg_temp.id('chat'))->>'replayed','true','once');
 select is(pg_temp.act(2,61,'accept',pg_temp.id('chat'))->>'outcome','unchanged','twice changes nothing');
+select is(pg_temp.said($$select pg_temp.act(2,53,'no',pg_temp.id('chat'))$$)||' | '||pg_temp.chat(1,pg_temp.id('chat'))||' | '||pg_temp.chat(2,pg_temp.id('chat')),'PT409 INBOX_ANSWERED | open 0 / >Hello max | open 1 / Hello max','a no that comes after the yes of another device ends nothing');
+select is(pg_temp.after($$select pg_temp.act(2,53,'leave',pg_temp.id('chat'))$$,$$select pg_temp.chat(1,pg_temp.id('chat'))$$),'closed 0 / >Hello max','leaving ends it');
 select is(pg_temp.list(2,'chats')||' | '||pg_temp.list(2,'requests')||' | '||pg_temp.counts(2),'ana open 1 Hello max | none | 1 0 0','now it counts as unread');
 select is(pg_temp.act(2,62,'seen',pg_temp.id('chat'),pg_temp.id('first'))->>'outcome','done','max has seen it');
 select is(pg_temp.act(2,62,'seen',pg_temp.id('chat'),pg_temp.id('first')),jsonb_build_object('version',1,'operationKey',pg_temp.key(62),'replayed',false,'kind','seen','chatId',pg_temp.id('chat'),'outcome','unchanged'),'seeing it twice changes nothing');
@@ -198,7 +202,7 @@ select is(pg_temp.said(format('select pg_temp.send(1,80,%L)',c)),'22023 INBOX_RE
  (pg_temp.letter('"x"','x'),'a word for whom'),(pg_temp.letter('null','x'),'nobody'),(pg_temp.letter('{"kind":"member"}','x'),'a member without an id'),(pg_temp.letter('{"kind":"club","clubId":"x"}','x'),'a club'),
  (pg_temp.letter(pg_temp.to_one(2)||'{"chatId":"x"}','x'),'both a member and a chat'),(pg_temp.letter(pg_temp.to_one(2),'x','{"kind":"leave"}'),'another kind'),('[]'::jsonb,'no object'),(null,'nothing')) v(c,w);
 select is(pg_temp.said(format('select pg_temp.as_user(1);select public.%s(pg_temp.key(80),%L)',f,c)),'22023 INBOX_REQUEST_INVALID',f||' '||coalesce(c::text,'null'))
- from unnest(array['accept_chat','leave_chat','delete_message','mark_chat_seen']) f,unnest(array[null,'[]','{}','{"kind":"send"}','{"kind":"accept","chatId":"x"}','{"kind":"leave","chatId":7}','{"kind":"delete","messageId":null}','{"kind":"seen","chatId":"f2163000-0000-4000-8000-000000000001"}','{"kind":"leave","chatId":"f2163000-0000-4000-8000-000000000001","more":1}']::jsonb[]) c;
+ from unnest(array['accept_chat','leave_chat','delete_message','mark_chat_seen']) f,unnest(array[null,'[]','{}','{"kind":"send"}','{"kind":"accept","chatId":"x"}','{"kind":"leave","chatId":7,"onlyRequest":true}','{"kind":"leave","chatId":"f2163000-0000-4000-8000-000000000001"}','{"kind":"leave","chatId":"f2163000-0000-4000-8000-000000000001","onlyRequest":null}','{"kind":"leave","chatId":"f2163000-0000-4000-8000-000000000001","onlyRequest":"true"}','{"kind":"delete","messageId":null}','{"kind":"seen","chatId":"f2163000-0000-4000-8000-000000000001"}','{"kind":"leave","chatId":"f2163000-0000-4000-8000-000000000001","onlyRequest":true,"more":1}']::jsonb[]) c;
 select is(pg_temp.said($$select public.send_message(null,pg_temp.letter(pg_temp.to_one(2),'x'))$$),'22023 INBOX_REQUEST_INVALID','no key');
 select is(pg_temp.said(format('select pg_temp.as_user(1);select public.%s(%L)',f,c)),'22023 INBOX_REQUEST_INVALID',f||' '||c) from unnest(array['read_my_chats','read_my_requests','read_received_messages','read_my_messages']) f,
  unnest(array['x','','2026-13-40T00:00:00.000000Z f2163000-0000-4000-8000-000000000001','2026-01-01T00:00:00Z f2163000-0000-4000-8000-000000000001']) c;
