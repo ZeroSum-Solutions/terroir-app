@@ -476,31 +476,22 @@ function storageRules(createWorld: () => StorageWorld | Promise<StorageWorld>) {
       await arrange(vera, rack, [{ bottleId: two, from: { unitId: rack, ...at(1, 2) }, to: at(1, 1) }]);
     });
 
-    it("keeps the slot when the bottle is moved to the place where it is", async () => {
-      const vera = await person();
-      const rack = await unit(vera, [row(1)]);
-      const [bottle] = await bottles(vera, 1);
-      await put(vera, rack, [bottle, at(1, 1)]);
-      await world().stock(bottle, { kind: "move", placeId: vera.placeId });
-      expect(await inside(vera, rack)).toEqual([[bottle, at(1, 1)]]);
-    });
-
     it("empties the slot when the bottle goes to another place, and never fills it again by itself", async () => {
       const vera = await person();
       const attic = await world().addPlace(vera, "Attic");
       const rack = await unit(vera, [row(2)]);
       const [bottle] = await bottles(vera, 1);
       await put(vera, rack, [bottle, at(1, 1)]);
-      await world().stock(bottle, { kind: "move", placeId: attic });
-      await world().stock(bottle, { kind: "move", placeId: vera.placeId });
+      // The place where it is already is not another one.
+      for (const placeId of [vera.placeId, attic, vera.placeId]) await world().stock(bottle, { kind: "move", placeId });
       expect(await where(bottle)).toBeNull();
       const events = await past(bottle);
-      expect(events.map(({ reason, bottleVersion }) => [reason, bottleVersion])).toEqual([[null, 0], ["moved", 1]]);
+      expect(events.map(({ reason, bottleVersion }) => [reason, bottleVersion])).toEqual([[null, 0], ["moved", 2]]);
       // A page from before can't put it back either.
       for (const to of [at(1, 2), null]) await refused(arrange(vera, rack, [{ bottleId: bottle, from: { unitId: rack, ...at(1, 1) }, to }]), "STORAGE_BOTTLE_MOVED");
-      expect((await vera.read("find", { text: "exemple" })).rows[0]).toMatchObject({ bottleVersion: 2, spot: null });
+      expect((await vera.read("find", { text: "exemple" })).rows[0]).toMatchObject({ bottleVersion: 3, spot: null });
       await put(vera, rack, [bottle, at(1, 1)]);
-      expect((await past(bottle)).at(-1)).toMatchObject({ kind: "placed", bottleVersion: 2 });
+      expect((await past(bottle)).at(-1)).toMatchObject({ kind: "placed", bottleVersion: 3 });
     });
 
     it("adds nothing for a bottle without a slot, or when an opened one is poured and finished", async () => {
