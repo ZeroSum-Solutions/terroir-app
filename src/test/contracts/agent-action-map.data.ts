@@ -105,6 +105,9 @@ export const actionRows: readonly ActionRow[] = [
   { action: "Mark a lesson as done or not done, or write, change or remove a lesson as a moderator", handler: "src/app/api/pilot/learn/route.ts", method: "POST", changes: ["other"],
     domainFunction: "`createLearnCommands` (`save_lesson_progress`, `write_lesson`)", pages: "`/pilot/learn`, `/pilot/learn/lesson`", assistantCanPropose: false, kinds: [],
     note: "Person action. `finish` and `unfinish` write only which lessons the signed-in person finished, which nobody else can see. `publish`, `revise` and `remove` are for a moderator alone, who writes for Terroir: a new lesson, a new version of one, or the end of one with the words of all its versions. The first two are refused while the switch for lessons is off. A lesson by a producer is refused until producers have pages. Each command also keeps its answer, so that a repeated request gets the same one." },
+  { action: "Watch a wine, stop watching it, or mark its story as read", handler: "src/app/api/pilot/story/route.ts", method: "POST", changes: ["other"],
+    domainFunction: "`createStoryCommands` (`set_wine_watch`, `mark_story_read`)", pages: "`/pilot/story`, `/pilot/wines`", assistantCanPropose: false, kinds: [],
+    note: "Person action. `watch` and `unwatch` write only which wines the signed-in person watches, and `mark_read` how far they have read the story of one of them. Nobody else can see any of it, and the story itself is only read. Each needs a joined member. Each command but `mark_read` also keeps its answer, so that a repeated request gets the same one." },
   { action: "List one of one's own sealed bottles, ask about a listing, or make, take back or answer an offer", handler: "src/app/api/pilot/market/route.ts", method: "POST", changes: ["other"],
     domainFunction: "`createMarketCommands` (`save_listing`, `end_listing`, `send_enquiry`, `answer_enquiry`, `make_offer`, `settle_offer`)", pages: "`/pilot/market`, `/pilot/market/listing`", assistantCanPropose: false, kinds: [],
     note: "Person action. `create_listing`, `change_listing`, `end_listing` and `reopen_listing` write one's own listing of one sealed bottle. They change no stock: a sold bottle is taken out in the collection. `enquire` asks the seller once per listing. `make_offer` and `withdraw_offer` are the buyer's, `decline_offer` and `accept_offer` the seller's. A yes closes the other offers, and like `answer_enquiry` opens a chat between the two. Nothing takes a payment or ships: the two finish the sale outside Terroir. All but ending, declining and taking back need a joined member with a current age answer, and are refused while a moderator's switch for listings or for enquiries is off. Showing entries of the bottle's history is refused until a later migration. Each command also keeps its answer, so that a repeated request gets the same one." },
@@ -182,7 +185,6 @@ export const consumerRoutes: Readonly<Record<string, "not connected" | "reads">>
   clubs: "not connected",
   producers: "not connected",
   reviews: "not connected",
-  story: "not connected",
 };
 const CONSUMER = {
   "not connected": "Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.",

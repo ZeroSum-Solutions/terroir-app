@@ -1866,192 +1866,6 @@ export type Database = {
           },
         ]
       }
-      listing_enquiries: {
-        Row: {
-          asked_at: string
-          buyer_id: string
-          chat_id: string | null
-          deleted_at: string | null
-          enquiry_id: string
-          listing_id: string
-          words: string | null
-        }
-        Insert: {
-          asked_at?: string
-          buyer_id: string
-          chat_id?: string | null
-          deleted_at?: string | null
-          enquiry_id?: string
-          listing_id: string
-          words?: string | null
-        }
-        Update: {
-          asked_at?: string
-          buyer_id?: string
-          chat_id?: string | null
-          deleted_at?: string | null
-          enquiry_id?: string
-          listing_id?: string
-          words?: string | null
-        }
-        Relationships: [
-          {
-            foreignKeyName: "listing_enquiries_buyer_id_fkey"
-            columns: ["buyer_id"]
-            referencedRelation: "member_profiles"
-            referencedColumns: ["member_id"]
-          },
-          {
-            foreignKeyName: "listing_enquiries_chat_id_fkey"
-            columns: ["chat_id"]
-            referencedRelation: "conversations"
-            referencedColumns: ["chat_id"]
-          },
-          {
-            foreignKeyName: "listing_enquiries_listing_id_fkey"
-            columns: ["listing_id"]
-            referencedRelation: "listings"
-            referencedColumns: ["listing_id"]
-          },
-        ]
-      }
-      listing_offers: {
-        Row: {
-          amount_minor: number
-          buyer_terms: string
-          currency: string
-          enquiry_id: string
-          listing_id: string
-          made_at: string
-          offer_id: string
-          seller_terms: string | null
-          settled_at: string | null
-          state: string
-        }
-        Insert: {
-          amount_minor: number
-          buyer_terms: string
-          currency: string
-          enquiry_id: string
-          listing_id: string
-          made_at?: string
-          offer_id?: string
-          seller_terms?: string | null
-          settled_at?: string | null
-          state?: string
-        }
-        Update: {
-          amount_minor?: number
-          buyer_terms?: string
-          currency?: string
-          enquiry_id?: string
-          listing_id?: string
-          made_at?: string
-          offer_id?: string
-          seller_terms?: string | null
-          settled_at?: string | null
-          state?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "listing_offers_enquiry_id_listing_id_fkey"
-            columns: ["enquiry_id", "listing_id"]
-            referencedRelation: "listing_enquiries"
-            referencedColumns: ["enquiry_id", "listing_id"]
-          },
-        ]
-      }
-      listings: {
-        Row: {
-          amount_minor: number | null
-          bottle_gone: boolean
-          bottle_id: string
-          currency: string | null
-          edition_id: string | null
-          ended_at: string | null
-          expires_at: string
-          listed_at: string
-          listing_id: string
-          note: string | null
-          outcome: string | null
-          owner_tenant_id: string
-          seller_id: string
-          size_ml: number
-          version: number
-          wine_id: string
-          wiped_at: string | null
-        }
-        Insert: {
-          amount_minor?: number | null
-          bottle_gone?: boolean
-          bottle_id: string
-          currency?: string | null
-          edition_id?: string | null
-          ended_at?: string | null
-          expires_at: string
-          listed_at?: string
-          listing_id?: string
-          note?: string | null
-          outcome?: string | null
-          owner_tenant_id: string
-          seller_id: string
-          size_ml: number
-          version?: number
-          wine_id: string
-          wiped_at?: string | null
-        }
-        Update: {
-          amount_minor?: number | null
-          bottle_gone?: boolean
-          bottle_id?: string
-          currency?: string | null
-          edition_id?: string | null
-          ended_at?: string | null
-          expires_at?: string
-          listed_at?: string
-          listing_id?: string
-          note?: string | null
-          outcome?: string | null
-          owner_tenant_id?: string
-          seller_id?: string
-          size_ml?: number
-          version?: number
-          wine_id?: string
-          wiped_at?: string | null
-        }
-        Relationships: [
-          {
-            foreignKeyName: "listings_bottle_id_owner_tenant_id_fkey"
-            columns: ["bottle_id", "owner_tenant_id"]
-            referencedRelation: "physical_bottles"
-            referencedColumns: ["id", "owner_tenant_id"]
-          },
-          {
-            foreignKeyName: "listings_bottle_id_owner_tenant_id_fkey"
-            columns: ["bottle_id", "owner_tenant_id"]
-            referencedRelation: "pilot_stock_bottles"
-            referencedColumns: ["bottle_id", "owner_tenant_id"]
-          },
-          {
-            foreignKeyName: "listings_edition_id_fkey"
-            columns: ["edition_id"]
-            referencedRelation: "wine_page_editions"
-            referencedColumns: ["edition_id"]
-          },
-          {
-            foreignKeyName: "listings_seller_id_fkey"
-            columns: ["seller_id"]
-            referencedRelation: "member_profiles"
-            referencedColumns: ["member_id"]
-          },
-          {
-            foreignKeyName: "listings_wine_id_fkey"
-            columns: ["wine_id"]
-            referencedRelation: "wine_pages"
-            referencedColumns: ["wine_id"]
-          },
-        ]
-      }
       lwin_catalog: {
         Row: {
           colour: string | null
@@ -6911,6 +6725,40 @@ export type Database = {
           },
         ]
       }
+      wine_watches: {
+        Row: {
+          member_id: string
+          seen_until: string
+          since: string
+          wine_id: string
+        }
+        Insert: {
+          member_id: string
+          seen_until: string
+          since?: string
+          wine_id: string
+        }
+        Update: {
+          member_id?: string
+          seen_until?: string
+          since?: string
+          wine_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "wine_watches_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "wine_watches_wine_id_fkey"
+            columns: ["wine_id"]
+            referencedRelation: "wine_pages"
+            referencedColumns: ["wine_id"]
+          },
+        ]
+      }
       wines: {
         Row: {
           alert_snoozed_until: string | null
@@ -7570,10 +7418,6 @@ export type Database = {
         Args: { p_command: Json; p_operation_key: string }
         Returns: Json
       }
-      answer_enquiry: {
-        Args: { p_command: Json; p_operation_key: string }
-        Returns: Json
-      }
       answer_follow: {
         Args: {
           p_accept: boolean
@@ -7742,10 +7586,6 @@ export type Database = {
         Args: { p_days?: number; p_wine_id: string }
         Returns: string
       }
-      end_listing: {
-        Args: { p_command: Json; p_operation_key: string }
-        Returns: Json
-      }
       enqueue_invoice_extract_job: {
         Args: { p_restaurant_id: string; p_scan_id: string }
         Returns: {
@@ -7850,12 +7690,12 @@ export type Database = {
           isSetofReturn: true
         }
       }
-      make_offer: {
+      mark_chat_seen: {
         Args: { p_command: Json; p_operation_key: string }
         Returns: Json
       }
-      mark_chat_seen: {
-        Args: { p_command: Json; p_operation_key: string }
+      mark_story_read: {
+        Args: { p_operation_key: string; p_read_to: string; p_wine_id: string }
         Returns: Json
       }
       match_lwin: {
@@ -8339,7 +8179,10 @@ export type Database = {
         Args: { p_edition_id: string; p_wine_id: string }
         Returns: Json
       }
-      read_bottle_to_list: { Args: { p_bottle: string }; Returns: Json }
+      public_wine_story: {
+        Args: { p_after: string; p_edition_id: string; p_wine_id: string }
+        Returns: Json
+      }
       read_case: {
         Args: { p_after: string; p_item: string; p_kind: string }
         Returns: Json
@@ -8357,11 +8200,6 @@ export type Database = {
         Args: { p_after: string; p_post_id: string }
         Returns: Json
       }
-      read_enquiries: {
-        Args: { p_after: string; p_listing: string; p_side: string }
-        Returns: Json
-      }
-      read_enquiry: { Args: { p_enquiry: string }; Returns: Json }
       read_feed: { Args: { p_query: Json }; Returns: Json }
       read_held_members: {
         Args: { p_after: string; p_view: string }
@@ -8369,11 +8207,6 @@ export type Database = {
       }
       read_inbox_counts: { Args: never; Returns: Json }
       read_lessons: { Args: { p_query: Json }; Returns: Json }
-      read_listing: { Args: { p_listing: string }; Returns: Json }
-      read_listings: {
-        Args: { p_after: string; p_seller: string; p_wine: string }
-        Returns: Json
-      }
       read_media: { Args: { p_media_id: string }; Returns: boolean }
       read_member_contact: { Args: { p_member_id: string }; Returns: Json }
       read_member_profile: { Args: { p_member_id: string }; Returns: Json }
@@ -8384,7 +8217,6 @@ export type Database = {
         Returns: Json
       }
       read_my_lessons: { Args: { p_query: Json }; Returns: Json }
-      read_my_listings: { Args: { p_after: string }; Returns: Json }
       read_my_media: { Args: { p_after: string }; Returns: Json }
       read_my_membership: { Args: never; Returns: Json }
       read_my_messages: { Args: { p_after: string }; Returns: Json }
@@ -8401,6 +8233,16 @@ export type Database = {
       read_received_messages: { Args: { p_after: string }; Returns: Json }
       read_storage: {
         Args: { p_query: Json; p_tenant_id: string }
+        Returns: Json
+      }
+      read_watched_wines: { Args: never; Returns: Json }
+      read_wine_story: {
+        Args: {
+          p_after: string
+          p_edition_id: string
+          p_only: string
+          p_wine_id: string
+        }
         Returns: Json
       }
       reclaim_stuck_invoice_extract_jobs: {
@@ -8523,10 +8365,6 @@ export type Database = {
         Args: { p_command: Json; p_operation_key: string }
         Returns: Json
       }
-      save_listing: {
-        Args: { p_command: Json; p_operation_key: string }
-        Returns: Json
-      }
       save_member_profile: {
         Args: {
           p_audience: string
@@ -8551,10 +8389,6 @@ export type Database = {
       seed_reason_codes: {
         Args: { p_restaurant_id: string }
         Returns: undefined
-      }
-      send_enquiry: {
-        Args: { p_command: Json; p_operation_key: string }
-        Returns: Json
       }
       send_message: {
         Args: { p_command: Json; p_operation_key: string }
@@ -8591,8 +8425,8 @@ export type Database = {
           isSetofReturn: true
         }
       }
-      settle_offer: {
-        Args: { p_command: Json; p_operation_key: string }
+      set_wine_watch: {
+        Args: { p_kind: string; p_operation_key: string; p_wine_id: string }
         Returns: Json
       }
       show_limit: { Args: never; Returns: number }

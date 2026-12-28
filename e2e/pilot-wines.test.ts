@@ -165,3 +165,50 @@ test("a member finds no wine, adds it, and a visitor finds it by its words and b
   await press(visitor, "Find wines");
   await expect(row(visitor).getByText("Likely", { exact: true })).toBeVisible();
 });
+
+/**
+ * A wine's story, on the wine's own page: read it, watch the wine, and find it in the watched list when something is new. Nothing in
+ * the database says to a story who added a vintage, so one member can do both halves. Each run leaves one invented member and one page.
+ */
+test("a member watches a wine, sees what is new in its story, and a visitor reads the same story without a watch", async ({ openSession, page: visitor, winePages }) => {
+  expect(winePages, "wine pages are switched on for this test").toBeDefined();
+  test.setTimeout(300_000);
+  const ada = newcomer("Ada Example"), mark = ada.handle.slice(-8), member = await openSession();
+  const producer = `Domaine Exemple ${mark}`, name = "Cuvée Suivie";
+  await signUp(member, ada);
+  await signIn(member, ada);
+  await expectSoundPage(member, "/pilot/story", "Wines you watch");
+  await expect(member.getByRole("heading", { name: "You don’t watch any wines" })).toBeVisible();
+  const id = await addWine(member, producer, name);
+
+  await member.setViewportSize({ width: 390, height: 844 });
+  await member.goto(`/pilot/wines?id=${id}`);
+  const story = member.getByRole("region", { name: "Story" });
+  await expect(story.getByText("This wine was added to Terroir.")).toBeVisible();
+  await expect(story.getByText("The 2019 vintage was added to Terroir.")).toBeVisible();
+  await expect(story.getByText("Added by a member").first()).toBeVisible();
+  await press(member, "Watch this wine");
+  await expect(story.getByText("Nothing is new since you last read its story.", { exact: false })).toBeVisible();
+  await member.goto("/pilot/story");
+  await expect(member.getByRole("heading", { name: "Nothing new" })).toBeVisible();
+
+  const { accountId } = await (await member.request.get("/api/pilot/people?view=me")).json() as { accountId: string };
+  const added = await member.request.post("/api/pilot/wines", { headers: originOf(member), data: {
+    version: 1, accountId, operationKey: crypto.randomUUID(), command: { kind: "add_vintage", wineId: id, vintage: 2016 },
+  } });
+  expect(added.status(), await added.text()).toBe(200);
+  await member.reload();
+  await expect(member.getByRole("heading", { name: "New about this wine" })).toBeVisible();
+  await expect(member.getByRole("listitem").filter({ hasText: producer }).getByText("1 new", { exact: true })).toBeVisible();
+  await assertNoSeriousA11yViolations(member, "the watched wines");
+  // The list takes no press for a moment after it came, as in `press`.
+  await member.waitForTimeout(500);
+  await member.getByRole("link", { name: new RegExp(name) }).click();
+  await expect(story.getByText("The 2016 vintage was added to Terroir.")).toBeVisible();
+
+  await sayAge(visitor, id);
+  await expect(visitor.getByText("The 2016 vintage was added to Terroir.")).toBeVisible();
+  await expect(visitor.getByRole("button", { name: "Watch this wine" })).toHaveCount(0);
+  expect((await visitor.request.get("/api/pilot/story?view=watched")).status()).toBe(401);
+  expect(await (await visitor.request.get(`/api/pilot/story?view=story&wineId=${id}`)).text()).not.toContain(ada.handle);
+});
