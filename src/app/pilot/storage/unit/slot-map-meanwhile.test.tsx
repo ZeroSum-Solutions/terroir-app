@@ -570,6 +570,24 @@ describe("when the page is held for an account check", () => {
     expect([off(), sheet()!.querySelector('[role="alert"]'), document.activeElement]).toEqual([false, null, sheet()!.querySelector("h2")]);
   });
 
+  it("puts no bottle in from a list that is from before the check, also when that can't be read again", async () => {
+    await open();
+    await pressSlot("1/2");
+    const server = rack.server;
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    let fail = true;
+    vi.mocked(fetch).mockImplementation((...asked) => (fail && String(asked[0]).includes("view=loose") ? Promise.resolve(Response.json({}, { status: 503 })) : answer(...asked)));
+    const put = () => document.querySelector<HTMLButtonElement>(`button[aria-label="Put one here: ${RED}"]`)!;
+    expect(put().disabled).toBe(false);
+    await comeBack();
+    expect(put().disabled).toBe(true);
+    fail = false;
+    await click([...sheet()!.querySelectorAll("button")].find((one) => one.textContent === "Try again")!);
+    await settle();
+    expect(put().disabled).toBe(false);
+    expect(server.sent).toEqual([]);
+  });
+
   it("takes the focus to a refusal that came behind the check once the page is shown", async () => {
     await rack.put(rack.red[0], at(1, 1));
     await open();

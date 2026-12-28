@@ -47,7 +47,7 @@ describe("putting bottles in", () => {
     await pressSlot("1/3");
     expect(document.activeElement?.textContent).toBe("Row 1, column 3");
     expect(inSheet()).toEqual([RED, "3 without a slot", WHITE, "2 without a slot"]);
-    expect(status()).toContain("2 wines without a slot in Test kitchen.");
+    expect(status()).toContain("5 bottles of 2 wines without a slot in Test kitchen.");
     await pressNamed(`Put one here: ${WHITE}`);
     expect((await rack.saved()).map(([, slot]) => slot)).toEqual([at(1, 3)]);
     expect(rack.white).toContain((await rack.saved())[0][0]);
@@ -112,6 +112,7 @@ describe("putting bottles in", () => {
     await open();
     await pressSlot("1/1");
     expect(inSheet()).toContain("50 or more without a slot");
+    expect(status()).toContain("The first 50 bottles without a slot in Test kitchen.");
     button("Show more").focus();
     const focus = vi.spyOn(HTMLElement.prototype, "focus");
     await press("Show more");
@@ -119,7 +120,7 @@ describe("putting bottles in", () => {
     expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
     focus.mockRestore();
     expect(inSheet()).toEqual(["Test producer, Amber 2019", "60 without a slot", RED, "3 without a slot", WHITE, "2 without a slot"]);
-    expect(document.activeElement?.textContent).toBe("3 wines without a slot in Test kitchen.");
+    expect(document.activeElement?.textContent).toBe("65 bottles of 3 wines without a slot in Test kitchen.");
   });
 
   it("counts a bottle once that comes on both pages, because its year was corrected between them", async () => {
@@ -300,6 +301,17 @@ describe("bottles one behind the other", () => {
     expect(() => field("Which slot")).toThrow();
     await pressNamed(`Put one here: ${WHITE}`);
     expect((await rack.saved()).map(([, slot]) => slot)).toContainEqual(at(2, 1, 1));
+  });
+
+  it("says where each one goes before two are put in from the back, and puts them there in one change", async () => {
+    await open();
+    await pressSlot("2/1");
+    await fill({ "Which slot": "2", "How many": "2" });
+    expect(status()).toContain("They go in this order: Row 2, column 1, back; Row 2, column 1, front.");
+    const before = rack.server.sent.length;
+    await pressNamed(`Put 2 here: ${RED}`);
+    expect(rack.server.sent.slice(before)).toMatchObject([{ command: { moves: [{ to: { row: 2, column: 1, place: 2 } }, { to: { row: 2, column: 1, place: 1 } }] } }]);
+    expect((await rack.saved()).map(([, slot]) => slot)).toEqual(expect.arrayContaining([at(2, 1, 1), at(2, 1, 2)]));
   });
 
   it("asks where a bottle goes that is being moved there, also within the same opening", async () => {

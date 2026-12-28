@@ -32,29 +32,33 @@ export function LooseBottles({ cellar, unit, place, free, deep, arrange }: {
   const pages = useBottlePages({ view: "loose", tenantId: cellar.tenantId, id: unit.unitId, ...(search && { text: search }) }, cellar);
   const found = useRef<HTMLParagraphElement>(null);
   const id = useId();
-  const { rows, next, refused } = pages;
+  const { rows, next, old, refused } = pages;
   const chosen = deep.find(({ slot }) => slot.place === depth)?.slot;
   const gone = deep.length > 0 && !chosen;
   const slots = chosen ? [chosen, ...free.filter((slot) => !sameSlot(slot, chosen))] : free;
   // With one slot left there is nothing to type, whatever was typed before.
   const many = free.length === 1 ? 1 : /^\d{1,3}$/.test(typed.trim()) && Number(typed) >= 1 && Number(typed) <= free.length ? Number(typed) : null;
   const wines = byWine(rows ?? []);
-  const collection = <Link href={collectionHref(cellar.tenantId)} onClick={guarded(collectionHref(cellar.tenantId))} className="underline focus-ring">your collection</Link>;
+  /** Where they go, in the order in which they are sent. */
+  const going = slots.slice(0, many ?? 1).map((slot) => slotName(unit.rows, slot));
+  const order = going.length === 1 ? `It goes in ${going[0]}.` : `They go in this order: ${going.slice(0, 3).join("; ")}${going.length > 3 ? `; and on, to the right and then down, as far as ${going.at(-1)}` : ""}.`;
+  const collection = <Link href={collectionHref(cellar.tenantId)} onClick={guarded(collectionHref(cellar.tenantId))} className="inline-flex min-h-11 items-center underline focus-ring">your collection</Link>;
 
   function put({ rows: loose }: (typeof wines)[number]) {
     const words = shortWords(loose.at(-1)!);
-    const going = loose.slice(0, many ?? 1);
-    const moves = going.map(({ bottle }, index) => ({ bottleId: bottle.bottleId, from: null, to: slots[index] }));
-    const [first, last] = [openingName(slots[0]), openingName(slots[going.length - 1])];
-    arrange(moves, going.length === 1 ? `${words} is now in ${slotName(unit.rows, slots[0])}.`
-      : `${going.length} bottles of ${words} ${first === last ? `are now in ${first}.` : `have a slot now, from ${first} to ${last}.`}`);
+    const sent = loose.slice(0, many ?? 1);
+    const moves = sent.map(({ bottle }, index) => ({ bottleId: bottle.bottleId, from: null, to: slots[index] }));
+    const [first, last] = [openingName(slots[0]), openingName(slots[sent.length - 1])];
+    arrange(moves, sent.length === 1 ? `${words} is now in ${slotName(unit.rows, slots[0])}.`
+      : `${sent.length} bottles of ${words} ${first === last ? `are now in ${first}.` : `have a slot now, from ${first} to ${last}.`}`);
   }
   /** Then there is nothing to choose or to search. */
   const none = rows?.length === 0 && !search && !refused;
   const matches = none ? <>There is no bottle to put here. Add one, or record that you moved one to {place}, in {collection}.</> : rows === null ? (refused ? "" : "Looking…") : rows.length === 0 ? `No bottle without a slot in ${place} matches that.`
-    : `${count(wines.length, "wine", "wines")}${next === null ? "" : " or more"} without a slot in ${place}.`;
+    : old ? (refused ? "" : "Loading what is saved…") : next !== null ? `The first ${rows.length.toLocaleString("en")} bottles without a slot in ${place}.`
+      : `${count(rows.length, "bottle", "bottles")} of ${count(wines.length, "wine", "wines")} without a slot in ${place}.`;
   return (
-    <section className="grid min-w-0 gap-md" aria-labelledby={`${id}-title`}>
+    <section className="grid min-w-0 gap-md wrap-anywhere" aria-labelledby={`${id}-title`}>
       <h3 id={`${id}-title`} className="text-control font-semibold">Put a bottle here</h3>
       {!none && (deep.length > 1 || gone || depth !== start) ? (
         <div>
@@ -74,7 +78,7 @@ export function LooseBottles({ cellar, unit, place, free, deep, arrange }: {
             aria-invalid={many === null || undefined} aria-describedby={`${id}-help`}
           />
           <p id={`${id}-help`} role="status" className={many === null ? WRONG : "mt-xs text-control text-ink-soft"}>
-            {many === null ? `Use a whole number from 1 to ${free.length}.` : "More than one goes in the next free slots: to the right, then down row by row."}
+            {many === null ? `Use a whole number from 1 to ${free.length}.` : gone ? "" : order}
           </p>
         </div>
       ) : null}
@@ -87,15 +91,15 @@ export function LooseBottles({ cellar, unit, place, free, deep, arrange }: {
       <p ref={found} tabIndex={-1} role="status" className="text-control text-ink-soft outline-none">{matches}</p>
       <ul className="grid gap-md">
         {wines.map((wine) => {
-          const going = Math.min(many ?? 1, wine.rows.length);
-          const words = going === 1 ? "Put one here" : `Put ${going} here`;
+          const amount = Math.min(many ?? 1, wine.rows.length);
+          const words = amount === 1 ? "Put one here" : `Put ${amount} here`;
           return (
             <li key={wine.packageId} className="flex flex-wrap items-center justify-between gap-sm">
               <div className="min-w-0 flex-1 basis-48 text-control">
                 <p className="font-medium wrap-anywhere">{wine.words}</p>
                 <p className="text-ink-soft">{wine.rows.length.toLocaleString("en")}{next !== null && goesOn(wine.rows, rows ?? []) ? " or more" : ""} without a slot</p>
               </div>
-              <PressButton size="sm" disabled={many === null || gone} aria-label={`${words}: ${wine.words}`} onClick={() => put(wine)}>{words}</PressButton>
+              <PressButton size="sm" disabled={many === null || gone || old} aria-label={`${words}: ${wine.words}`} onClick={() => put(wine)}>{words}</PressButton>
             </li>
           );
         })}

@@ -66,8 +66,13 @@ it("knows that the next page can have more of the last wine, in every size", () 
 });
 
 it("puts the same wine, vintage and size together, in the order they came", () => {
-  const rows = ["one", "two", "one"].map((packageId) => ({ bottle: wine({ packageId }) }));
+  const rows = ["one", "two", "one"].map((packageId) => ({ bottle: wine({ packageId, wineName: packageId }) }));
   expect(byWine(rows).map(({ packageId, rows: same }) => [packageId, same.length])).toEqual([["one", 2], ["two", 1]]);
+});
+
+it("shows a wine that was recorded twice as one wine, since nobody can tell the two apart", () => {
+  const rows = ["one", "two", "one"].map((packageId) => ({ bottle: wine({ packageId }) }));
+  expect(byWine(rows).map(({ words, rows: same }) => [words, same.length])).toEqual([["Test producer, Test wine 2019", 3]]);
 });
 
 it("names a wine by its newest row, when its year was corrected between two pages", () => {

@@ -68,7 +68,10 @@ export function byWine<T extends { bottle: StoredBottle }>(rows: readonly T[]): 
     const { packageId } = one.bottle;
     wines.set(packageId, { packageId, words: wineWords(one.bottle), rows: [...wines.get(packageId)?.rows ?? [], one] });
   }
-  return [...wines.values()];
+  // Recorded twice, it is still one wine to whoever reads the list.
+  const named = new Map<string, { packageId: string; words: string; rows: T[] }>();
+  for (const wine of wines.values()) named.set(wine.words, { ...(named.get(wine.words) ?? wine), rows: [...named.get(wine.words)?.rows ?? [], ...wine.rows] });
+  return [...named.values()];
 }
 /** Whether the next page can have more of a wine. The pages go by `searchText`, so two sizes of one wine stand mixed. */
 export const goesOn = (wine: readonly { bottle: StoredBottle }[], all: readonly { bottle: StoredBottle }[]) => searchText(wine.at(-1)!.bottle) === searchText(all.at(-1)!.bottle);
