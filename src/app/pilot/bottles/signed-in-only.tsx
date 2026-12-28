@@ -28,6 +28,7 @@ export function SignedInOnly({ title, back, children }: { /** The heading until 
     retried.current = false;
     if (document.activeElement === document.body) (state.kind === "signed-out" ? signIn.current : known === null ? again.current : content.current?.querySelector("h1"))?.focus({ preventScroll: true });
   }, [known, state]);
+  const askAgain = () => { retried.current = true; recheckAccount(); };
   const titled = (content: ReactNode) => <><h1 className="mb-md font-serif">{title}</h1>{content}</>;
 
   if (state.kind === "signed-out") {
@@ -40,10 +41,10 @@ export function SignedInOnly({ title, back, children }: { /** The heading until 
       </section>,
     );
   }
-  if (known === null && state.kind === "unavailable") return titled(<Failed retry={again} words={UNSURE} onRetry={() => { retried.current = true; recheckAccount(); }} />);
+  if (known === null && state.kind === "unavailable") return titled(<Failed retry={again} words={UNSURE} onRetry={askAgain} />);
   if (known === null) return titled(<p role="status" className="text-control text-ink-soft">Checking who is signed in…</p>);
   return (
-    <HeldScreen held={state.kind === "ready" ? null : { message: state.kind === "unavailable" ? UNSURE : null }} onRetry={recheckAccount}>
+    <HeldScreen held={state.kind === "ready" ? null : { message: state.kind === "unavailable" ? UNSURE : null }} onRetry={askAgain}>
       <div ref={content}>{children(known, last.count)}</div>
     </HeldScreen>
   );

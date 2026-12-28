@@ -351,6 +351,31 @@ describe("whose page it is", () => {
     expect(document.activeElement?.textContent).toBe("Sign in");
   });
 
+  it("goes on at the sign-in link also when the page was shown before", async () => {
+    await open();
+    server.nextAccount = [new Response(null, { status: 500 })];
+    await comeBack();
+    server.signedIn = null;
+    await act(async () => button("Try again")!.focus());
+    await press("Try again");
+    expect(document.activeElement?.textContent).toBe("Sign in");
+  });
+
+  it("leaves the reader where they went while the later lines were on their way", async () => {
+    const { entryId } = await tell({ when: null });
+    await server.run(ana, { kind: "correct_claim", bottleId: bottle, entryId, claim: { ...GIFT, when: null, words: "From an aunt" } });
+    await drink(server, bottle, 101);
+    await open();
+    const read = later();
+    server.next = [read.wait];
+    await act(async () => button("Show later lines")!.focus());
+    await press("Show later lines");
+    const said = document.querySelector("summary")!;
+    await act(async () => said.focus());
+    await read.go();
+    expect([lines().length > 100, document.activeElement === said]).toEqual([true, true]);
+  });
+
   it("goes on at the corrected line when the one with the focus was corrected on another device", async () => {
     const correct = (entryId: string, words: string) => server.run(ana, { kind: "correct_claim", bottleId: bottle, entryId, claim: { ...GIFT, words } });
     const { entryId } = await correct((await tell()).entryId, "From an aunt");
