@@ -61,6 +61,7 @@ describe("the block button", () => {
   it.each([
     ["a lost block", ["lost"], ["Block"], "Not now", [0, 0, 1]],
     ["a refused block", [slowDown()], ["Block"], "Not now", [0, 0, 0]],
+    ["a refused mute after a lost one", ["lost", slowDown()], ["Mute instead", "Mute instead"], "Not now", [0, 0, 1]],
     ["a mute after a lost block", ["lost"], ["Block", "Mute instead"], "Close", [0, 1, 1]],
     ["a block after a lost block", ["lost"], ["Block", "Block"], "Close", [1, 0, 0]],
   ] as const)("tells the page when it closes what may have been saved: %s", async (_what, answers, presses, last, calls) => {

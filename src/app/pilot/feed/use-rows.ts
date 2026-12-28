@@ -31,13 +31,17 @@ const atOnce: Show = (_name, _signal, apply) => apply();
  * then all is read again. `read` and `show` stay the same between two draws.
  */
 export function useRows<R>(read: (after: string | null, signal: AbortSignal) => Promise<Sent<Page<R>>>, me: Joined, show: Show = atOnce) {
-  /** How many pages the reader has opened, and the read of a further one that is under way. */
-  const wanted = useRef(1), further = useRef<AbortController | null>(null);
+  /** How many pages the reader has opened, and the one read that is under way: all of it from the top, or a further page. */
+  const wanted = useRef(1), reading = useRef<{ controller: AbortController; isWhole: boolean } | null>(null);
   const [turn, setTurn] = useState(0);
   const [shown, setShown] = useState<{ rows: R[]; next: string | null; pages: number } | null>(null);
   const [refused, setRefused] = useState<Refused | null>(null);
   const [growing, setGrowing] = useState(false);
   const askWho = useWhoAgain();
+
+  // At once and not with the next draw, so no answer from before a block or a delete can still come through.
+  const stop = useCallback(() => { reading.current?.controller.abort(); reading.current = null; }, []);
+  const readAgain = useCallback(() => { stop(); setTurn((value) => value + 1); }, [stop]);
 
   const readOne = useCallback(async (after: string | null, signal: AbortSignal): Promise<{ page: Page<R>["body"] } | { why: Refused }> => {
     const sent = await read(after, signal);
@@ -46,16 +50,20 @@ export function useRows<R>(read: (after: string | null, signal: AbortSignal) => 
   }, [read, me]);
   const refuse = useCallback((why: Refused, signal: AbortSignal) => {
     const isAsked = askWho(aboutWho(why));
-    show("rows", signal, () => {
+    const apply = () => {
+      reading.current = null;
       setGrowing(false);
       if (closes(why)) setShown(null);
       if (!isAsked) setRefused(why);
-    });
+    };
+    // What is closed goes at once, also with an open sheet over it.
+    if (closes(why)) apply(); else show("rows", signal, apply);
   }, [askWho, show]);
 
   useEffect(() => {
+    stop();
     const controller = new AbortController(), { signal } = controller;
-    further.current?.abort();
+    reading.current = { controller, isWhole: true };
     void (async () => {
       let rows: R[] = [], next: string | null = null, pages = 0;
       do {
@@ -67,21 +75,21 @@ export function useRows<R>(read: (after: string | null, signal: AbortSignal) => 
         pages += 1;
       } while (pages < wanted.current && next !== null);
       askWho(null);
-      show("rows", signal, () => { setRefused(null); setGrowing(false); setShown({ rows, next, pages }); });
+      show("rows", signal, () => { reading.current = null; setRefused(null); setGrowing(false); setShown({ rows, next, pages }); });
     })();
-    return () => controller.abort();
-  }, [readOne, refuse, turn, askWho, show]);
-
-  const readAgain = useCallback(() => setTurn((value) => value + 1), []);
-  useRetryOnReconnect(refused !== null, readAgain);
+    return stop;
+  }, [readOne, refuse, turn, askWho, show, stop]);
+  useRetryOnReconnect(refused !== null && refused.code !== "FEED_NOT_FOUND", readAgain);
 
   async function showMore() {
-    if (shown === null || shown.next === null || growing) return;
-    const controller = new AbortController(), { signal } = controller;
-    further.current = controller;
+    if (shown === null || shown.next === null || growing || reading.current?.isWhole === false) return;
     wanted.current = shown.pages + 1;
     setGrowing(true);
     setRefused(null);
+    // What is on screen is being replaced, so nothing goes behind it now: the new read brings the further page too.
+    if (reading.current) { readAgain(); return; }
+    const controller = new AbortController(), { signal } = controller;
+    reading.current = { controller, isWhole: false };
     const answer = await readOne(shown.next, signal);
     if (signal.aborted) return;
     if ("why" in answer) {
@@ -89,7 +97,7 @@ export function useRows<R>(read: (after: string | null, signal: AbortSignal) => 
       if (answer.why.code === "FEED_REQUEST_INVALID") readAgain(); else refuse(answer.why, signal);
       return;
     }
-    show("rows", signal, () => { setGrowing(false); setShown({ rows: [...shown.rows, ...answer.page.rows], next: answer.page.next, pages: shown.pages + 1 }); });
+    show("rows", signal, () => { reading.current = null; setGrowing(false); setShown({ rows: [...shown.rows, ...answer.page.rows], next: answer.page.next, pages: shown.pages + 1 }); });
   }
   return {
     shown, refused, readAgain,
@@ -100,14 +108,15 @@ export function useRows<R>(read: (after: string | null, signal: AbortSignal) => 
   };
 }
 
-/** For the list itself. The pressed button lost the focus while it was busy, so it goes to the first of the further rows. */
+/** For the list itself. The pressed button lost the focus while it was busy, so it goes to the first of the further rows, or to the list. */
 export function useFirstNew(count: number, growing: boolean) {
   const list = useRef<HTMLUListElement>(null), before = useRef<number | null>(null);
   useEffect(() => {
     if (growing) { before.current ??= count; return; }
-    const first = before.current === null ? null : list.current?.children[before.current];
+    if (before.current === null) return;
+    const first = list.current?.children[before.current];
     before.current = null;
-    if (first instanceof HTMLElement && focusIsFree()) first.focus({ preventScroll: true });
+    if (focusIsFree()) (first instanceof HTMLElement ? first : list.current)?.focus({ preventScroll: true });
   }, [count, growing]);
   return list;
 }

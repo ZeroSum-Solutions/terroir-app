@@ -11,12 +11,14 @@ import type { Show } from "./use-rows";
  */
 export function useBehindSheets() {
   const part = useRef<HTMLDivElement>(null);
-  const waiting = useRef(new Map<string, () => void>());
+  const waiting = useRef(new Map<string, () => void>()), heard = useRef<HTMLDialogElement | null>(null);
   const show: Show = useCallback((name, signal, apply) => {
     const sheet = part.current?.querySelector<HTMLDialogElement>("dialog[open]");
     waiting.current.delete(name);
     if (!sheet) { apply(); return; }
     waiting.current.set(name, () => { if (!signal.aborted) apply(); });
+    if (heard.current === sheet) return;
+    heard.current = sheet;
     sheet.addEventListener("close", () => {
       // One that is still sending opens again by itself.
       if (sheet.open) return;

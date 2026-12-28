@@ -109,8 +109,15 @@ test("a post with a photo is read and answered, and a moderator, a block and its
   // It is for members: a visitor gets neither the post nor its photo.
   const asVisitor = await visitor.request.get(`/api/pilot/feed?view=post&id=${postId}`);
   expect([asVisitor.status(), (await asVisitor.json() as { code: string }).code]).toEqual([403, "age_needed"]);
-  expect((await readsFor(visitor, postId)).text).not.toContain(tag);
-  expect(await photoFor(visitor, mediaId)).not.toBe(200);
+  expect(await photoFor(visitor, mediaId)).toBe(403);
+  await visitor.goto("/pilot/age");
+  await visitor.getByRole("button", { name: "Yes, I'm 21 or older" }).click();
+  await visitor.waitForURL(({ pathname }) => pathname !== "/pilot/age");
+  const older = await readsFor(visitor, postId);
+  expect(older.status).toEqual([403, 403, 403]);
+  expect(older.text).toContain("SAFETY_NOT_OPEN");
+  expect(older.text).not.toContain(tag);
+  expect(await photoFor(visitor, mediaId)).toBe(404);
   expect([await photoFor(beaPage, mediaId), await photoFor(moPage, mediaId)]).toEqual([200, 200]);
 
   // Bea finds it, answers, and Ada answers her.
@@ -157,7 +164,7 @@ test("a post with a photo is read and answered, and a moderator, a block and its
   expect(await photoFor(beaPage, mediaId)).toBe(200);
   await beaPage.goto(`/pilot/feed/post?id=${postId}`);
   await expect(beaPage.getByText(words)).toBeVisible();
-  await expect(comments(beaPage)).toHaveCount(2);
+  for (const each of [said, answer]) await expect(comments(beaPage).filter({ hasText: each })).toHaveCount(1);
   moderators.dismiss(mo.handle);
 
   // Ada blocks Bea from her comment: neither has the other's words, and the photo that Bea saw is closed to her.

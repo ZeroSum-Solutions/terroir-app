@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { Post } from "@/domains/pilot/feed/port";
@@ -12,7 +12,7 @@ import { AudienceField } from "./audience-field";
 import { POST_AUDIENCE_WORDS } from "./feed-words";
 import { postPage } from "./post-card";
 import type { FeedSender } from "./use-feed-command";
-import { useWriting } from "./use-writing";
+import { useFocusAfter, useWriting } from "./use-writing";
 
 /** What a writer can do with their own post: show it to fewer people, or delete it. */
 export function OwnPost({ post, sender, onChanged, onDeleted }: { post: Post; sender: FeedSender; onChanged: () => void; onDeleted: () => void }) {
@@ -25,7 +25,8 @@ export function OwnPost({ post, sender, onChanged, onDeleted }: { post: Post; se
           busy={sender.busy} sending={sender.sending === slot}
           onYes={async () => {
             const outcome = await sender.send(slot, { kind: "delete_post", postId: post.postId });
-            if (outcome?.ok) onDeleted();
+            // Without a clear answer it may be gone: the page is read again.
+          if (outcome?.ok) onDeleted(); else if (outcome) onChanged();
             return outcome;
           }} />
       </div>
@@ -34,13 +35,15 @@ export function OwnPost({ post, sender, onChanged, onDeleted }: { post: Post; se
 }
 
 function FewerReaders({ post, version, sender, onChanged }: { post: Post; version: number; sender: FeedSender; onChanged: () => void }) {
-  const id = useId(), writing = useWriting(sender, `audience:${post.postId}`);
+  const id = useId(), slot = `audience:${post.postId}`, writing = useWriting(sender, slot);
+  const part = useFocusAfter(writing), first = useRef<HTMLInputElement>(null);
   const [picked, setPicked] = useState<Audience | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [isSaved, setIsSaved] = useState(false);
   const levels = AUDIENCES.filter((level) => audienceChange(post.audience, level) === "narrower");
   /** The answer was lost, and the page shows now that nobody else can read it any more than was asked. */
-  const { stuck } = writing, isThere = stuck?.kind === "change_audience" && stuck.audience === post.audience;
+  const { stuck } = writing, isThere = stuck?.kind === "change_audience" && stuck.audience === post.audience, { settle } = sender;
+  useEffect(() => { if (isThere) settle(slot); }, [isThere, settle, slot]);
   const said = isSaved || isThere ? <p role="status" className={OK_NOTICE}>{isSaved ? "Saved. The new choice counts from now on." : `${POST_AUDIENCE_WORDS[post.audience].told} now.`}</p> : null;
   if (levels.length === 0) return said;
   const audience = picked !== null && levels.includes(picked) ? picked : null;
@@ -49,7 +52,7 @@ function FewerReaders({ post, version, sender, onChanged }: { post: Post; versio
     event.preventDefault();
     if (sender.busy) return;
     setIsSaved(false);
-    if (audience === null) return setProblem("Choose who can still read it.");
+    if (audience === null) { writing.change(); setProblem("Choose who can still read it."); first.current?.focus(); return; }
     const outcome = await writing.submit({ kind: "change_audience", postId: post.postId, expectedVersion: version, audience });
     if (outcome === "ok") { setPicked(null); setIsSaved(true); }
     // What is stored now is on the page again, also after a change that somebody else made or an answer that was lost.
@@ -59,12 +62,14 @@ function FewerReaders({ post, version, sender, onChanged }: { post: Post; versio
     <details className="w-full border-t-0! pt-0!">
       <summary className="min-h-11 cursor-pointer py-2.5 text-control font-medium focus-ring">Show it to fewer people</summary>
       <form onSubmit={(event) => void save(event)} noValidate aria-label="Show it to fewer people" className="mt-sm grid justify-items-start gap-sm">
-        <AudienceField id={id} legend="Who can still read it" levels={levels} value={audience} disabled={sender.busy} problem={problem}
+        <AudienceField id={id} legend="Who can still read it" levels={levels} value={audience} disabled={sender.busy} problem={problem} firstRef={first}
           onChange={(level) => { setPicked(level); setProblem(null); setIsSaved(false); writing.forget(); }} />
         <p className="text-control text-ink-soft">You can&apos;t show it to more people again later. Anyone who can no longer read it won&apos;t see its comments either.</p>
-        {writing.refused && !isThere ? <RefusedLine refused={writing.refused} page={postPage(post.postId)} /> : null}
-        {said}
-        <PressButton type="submit" busy={writing.isSending} disabled={sender.busy}>{writing.isSending ? "Saving…" : "Save"}</PressButton>
+        <div ref={part} tabIndex={-1} className="grid w-full justify-items-start gap-sm outline-none">
+          {writing.refused && !isThere ? <RefusedLine refused={writing.refused} page={postPage(post.postId)} /> : null}
+          {said}
+          <PressButton type="submit" busy={writing.isSending} disabled={sender.busy}>{writing.isSending ? "Saving…" : "Save"}</PressButton>
+        </div>
       </form>
     </details>
   );

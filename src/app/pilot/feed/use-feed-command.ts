@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import type { FeedCommand } from "@/domains/pilot/feed/port";
 import type { Refused } from "../people/form-parts";
@@ -30,13 +30,15 @@ export function useFeedCommand(accountId: string, { onSomeoneElse, onUnknown }: 
   async function send(slot: string, command: FeedCommand): Promise<Outcome | null> {
     if (sending) return null;
     const earlier = open.has(slot);
-    setCurrent(slot);
-    const sent = await run(slot, command, (operationKey) => sendFeed(accountId, operationKey, command));
+    // Only what is really sent is named: another press in the same moment is turned away before this.
+    const sent = await run(slot, command, (operationKey) => { setCurrent(slot); return sendFeed(accountId, operationKey, command); });
     if (!sent) return null;
     const maybe = maybeDone(sent);
     if (sent.ok || maybe) setOpen((all) => { const next = new Set(all); if (maybe) next.add(slot); else next.delete(slot); return next; });
     return sent.ok ? { ok: true } : { ok: false, maybe, code: sent.code, message: wordsAfter(earlier, sent) };
   }
-  return { send, busy: sending, sending: sending ? current : null };
+  /** The page has read since what became of it, so nothing is unknown about it any more. */
+  const settle = useCallback((slot: string) => setOpen((all) => all.has(slot) ? new Set([...all].filter((one) => one !== slot)) : all), []);
+  return { send, settle, busy: sending, sending: sending ? current : null };
 }
 export type FeedSender = ReturnType<typeof useFeedCommand>;

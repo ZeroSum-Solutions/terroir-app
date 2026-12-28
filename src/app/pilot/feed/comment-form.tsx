@@ -61,7 +61,7 @@ export function CommentForm({ postId, replyTo, isReplyGone, writing, text, onTex
       ) : null}
       <WritingField id={id} label={replyTo && !isReplyGone ? "Your reply" : "Your comment"} value={text} most={COMMENT_TEXT_MAX} rows={2} problem={problem} readOnly={writing.isFixed} fieldRef={fieldRef}
         onChange={(value) => { onText(value); setProblem(null); setIsSaved(false); writing.forget(); }} />
-      <p className="text-control text-ink-soft">Whoever can read the post can read your comment.</p>
+      <p className="text-control text-ink-soft">Nobody can read your comment who can&apos;t read the post.</p>
       {held}
       <SendRow writing={writing} sender={sender} page={postPage(postId)} name="Send" doing="Sending…" where="with the comments" onAgain={() => { if (writing.stuck) void send(writing.stuck); }} />
       {isSaved ? <p role="status" className={OK_NOTICE}>{hasMore ? "Your comment is saved. It is at the end, after the later comments." : "Your comment is saved."}</p> : null}

@@ -10,6 +10,7 @@ import { FailedRead } from "../people/failed-read";
 import { BlockButton } from "../safety/block-button";
 import { ReportButton } from "../safety/report-button";
 import { CARD } from "../setup/setup-api";
+import type { ReplyTo } from "./comment-form";
 import { Comments, outOf, type Out } from "./comments";
 import { readComments } from "./feed-api";
 import { FeedFrame, type Kit } from "./feed-frame";
@@ -20,6 +21,7 @@ import { useBehindSheets } from "./use-behind-sheets";
 import { useFeedCommand } from "./use-feed-command";
 import { usePost } from "./use-post";
 import { useRows } from "./use-rows";
+import { useWriting } from "./use-writing";
 
 const FEED = "/pilot/feed";
 const BackToFeed = () => <Link href={FEED} onClick={guarded(FEED)} className={`${SECONDARY_LINK} justify-self-start`}>All posts</Link>;
@@ -48,8 +50,8 @@ function OnePost({ id, kit }: { id: string; kit: Kit }) {
   const list = useRows(useCallback((after: string | null, signal: AbortSignal) => readComments(id, after, signal), [id]), me, show);
   /** The reader deleted it here, so a page without it needs no "we can't find it". */
   const [isMyDelete, setIsMyDelete] = useState(false);
-  /** The comment that is being written. It is kept here, so it outlives a post that closes under it. */
-  const [draft, setDraft] = useState("");
+  const [text, setText] = useState(""), [replyTo, setReplyTo] = useState<ReplyTo | null>(null);
+  const draft = { text, setText, replyTo, setReplyTo, writing: useWriting(sender, `comment:${id}`) };
   const { readAgain: readListAgain } = list;
   const allAgain = () => { readAgain(); readListAgain(); };
   // Either answer is enough. The other one may be older, or may not have come.
@@ -76,10 +78,10 @@ function OnePost({ id, kit }: { id: string; kit: Kit }) {
                   : <About post={shown.post} accountId={me.accountId} onOut={onOut} />}
               </div>
             )}
-            <Comments postId={id} me={me} sender={sender} list={list} canWrite={shown.state === "shown"} draft={draft} onDraft={setDraft} onChanged={allAgain} onOut={onOut} />
+            <Comments postId={id} me={me} sender={sender} list={list} canWrite={shown.state === "shown"} draft={draft} onChanged={allAgain} onOut={onOut} />
           </>
         )}
-      {(isMissing || shown?.state === "deleted") && draft.trim() !== "" ? <KeptWords text={draft} onDone={() => { setDraft(""); part.current?.focus(); }} /> : null}
+      {(isMissing || shown?.state === "deleted") && text.trim() !== "" ? <KeptWords text={text} onDone={() => { setText(""); setReplyTo(null); draft.writing.change(); part.current?.focus(); }} /> : null}
     </div>
   );
 }

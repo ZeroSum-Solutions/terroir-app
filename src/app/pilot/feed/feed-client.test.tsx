@@ -103,6 +103,29 @@ describe("a further page", () => {
     expect(cards(page).map((one) => /one|two|three|four/u.exec(one)?.[0])).toEqual(["three", "two", "one"]);
     expect(document.activeElement).toBe([...page.querySelectorAll("article")][2].closest("li"));
   });
+  it("never puts back what a refresh just took away", async () => {
+    const { page } = await open(three), wait = later();
+    feed.nextRead = [wait.wait];
+    await backToTab();
+    feed.posts[0].deleted = true;
+    await click(button(page, "Show earlier posts"));
+    await wait.release();
+    expect(cards(page).join()).not.toContain("three");
+    expect(cards(page)).toHaveLength(2);
+  });
+  it("asks once for two presses in the same moment", async () => {
+    const { page } = await open(three), before = feed.reads.length, more = button(page, "Show earlier posts")!;
+    await act(async () => { more.click(); more.click(); });
+    expect(feed.reads).toHaveLength(before + 1);
+    expect(cards(page)).toHaveLength(3);
+  });
+  it("gives the focus to the list when there is no further row", async () => {
+    const { page } = await open(three);
+    feed.posts[2].deleted = true;
+    await click(button(page, "Show earlier posts"));
+    expect(cards(page)).toHaveLength(2);
+    expect(document.activeElement).toBe(page.querySelector('ul[aria-label="Latest posts"]'));
+  });
   it("starts from the top when the place to go on from is gone", async () => {
     const { page } = await open(three);
     feed.nextRead = ["FEED_REQUEST_INVALID"];

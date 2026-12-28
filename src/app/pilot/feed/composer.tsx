@@ -77,7 +77,7 @@ function PostForm({ kit, sender, onPosted, onPutAway }: ComposerProps & { onPutA
       </div>
       <WritingField id={`${id}-words`} label="Your words" value={text} most={POST_TEXT_MAX} rows={4} problem={wrong("words")} readOnly={writing.isFixed} fieldRef={words}
         onChange={(value) => { setText(value); setProblem(null); writing.forget(); }} />
-      <PhotoPicker accountId={kit.me.accountId} opened={[]} disabled={writing.isFixed} onChange={(value) => { setPhotos(value); setProblem((last) => last?.field === "photos" || (last && value?.photos.length) ? null : last); }} />
+      <PhotoPicker accountId={kit.me.accountId} opened={[]} disabled={writing.isFixed} onChange={(value) => { if (JSON.stringify(value) !== JSON.stringify(photos)) writing.forget(); setPhotos(value); setProblem((last) => last?.field === "photos" || (last && value?.photos.length) ? null : last); }} />
       {wrong("photos") ? <p role="alert" className="text-control text-risk-ink">{wrong("photos")}</p> : null}
       <AudienceField id={`${id}-audience`} legend="Who can read it" levels={AUDIENCES} value={audience} disabled={writing.isFixed} problem={wrong("audience")} firstRef={firstLevel}
         onChange={(value) => { setAudience(value); setProblem(null); writing.forget(); }} />

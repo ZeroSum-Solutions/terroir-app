@@ -16,7 +16,7 @@ import type { Joined } from "./feed-frame";
 import { postPage } from "./post-card";
 import type { FeedSender } from "./use-feed-command";
 import { useFirstNew, type useRows } from "./use-rows";
-import { useWriting } from "./use-writing";
+import type { Writing } from "./use-writing";
 
 type Shown = Extract<Comment, { state: "shown" }>;
 /** How somebody went out of the reader's sight. `unsure`: a block or a mute was sent, and there was no clear answer. */
@@ -24,31 +24,36 @@ export type Out = "blocked" | "muted" | "unsure";
 export const outOf = (memberId: string, onOut: (memberId: string, how: Out) => void) =>
   ({ onBlocked: () => onOut(memberId, "blocked"), onMuted: () => onOut(memberId, "muted"), onUnsure: () => onOut(memberId, "unsure") });
 
+/** The comment that is being written. The page keeps it, so it outlives a post that closes for a while. */
+export type Draft = { text: string; setText: (text: string) => void; replyTo: ReplyTo | null; setReplyTo: (to: ReplyTo | null) => void; writing: Writing };
+
 /** The comments below one post, oldest first. `canWrite` is false below a deleted post. */
-export function Comments({ postId, me, sender, list, canWrite, draft, onDraft, onChanged, onOut }: {
+export function Comments({ postId, me, sender, list, canWrite, draft, onChanged, onOut }: {
   postId: string; me: Joined; sender: FeedSender; list: ReturnType<typeof useRows<Comment>>; canWrite: boolean;
-  draft: string; onDraft: (text: string) => void;
+  draft: Draft;
   /** Something was written or deleted: the post and the list are read again. */
   onChanged: () => void;
   onOut: (memberId: string, how: Out) => void;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
-  const [replyTo, setReplyTo] = useState<ReplyTo | null>(null);
+  const { replyTo, setReplyTo, writing } = draft;
   const [isDeleted, setIsDeleted] = useState(false);
-  const { shown, refused, readAgain, growing, showMore, drop } = list, writing = useWriting(sender, `comment:${postId}`), rows = useFirstNew(shown?.rows.length ?? 0, growing);
+  const { shown, refused, readAgain, growing, showMore, drop } = list, rows = useFirstNew(shown?.rows.length ?? 0, growing);
   const answered = new Map(shown?.rows.map((row) => [row.commentId, row]));
   const isReplyGone = replyTo !== null && shown !== null && answered.get(replyTo.commentId)?.state !== "shown";
 
   async function remove(commentId: string) {
     setIsDeleted(false);
     const outcome = await sender.send(`delete:${commentId}`, { kind: "delete_comment", commentId });
-    if (outcome?.ok) { setIsDeleted(true); if (replyTo?.commentId === commentId) setReplyTo(null); drop((row) => row.commentId === commentId); onChanged(); }
+    if (outcome?.ok) { setIsDeleted(true); if (replyTo?.commentId === commentId) setReplyTo(null); drop((row) => row.commentId === commentId); }
+    // Without a clear answer it may be gone: all is read again.
+    if (outcome) onChanged();
     return outcome;
   }
   return (
     <section aria-labelledby="feed-comments" tabIndex={-1} className="grid gap-md outline-none">
       <h2 id="feed-comments" className="font-serif text-subheading">Comments</h2>
-      {canWrite ? <CommentForm postId={postId} replyTo={replyTo} isReplyGone={isReplyGone} writing={writing} text={draft} onText={onDraft} sender={sender} fieldRef={field} hasMore={shown?.next != null} onKeepReply={() => setReplyTo(null)}
+      {canWrite ? <CommentForm postId={postId} replyTo={replyTo} isReplyGone={isReplyGone} writing={writing} text={draft.text} onText={draft.setText} sender={sender} fieldRef={field} hasMore={shown?.next != null} onKeepReply={() => setReplyTo(null)}
         onSaved={() => { setReplyTo(null); setIsDeleted(false); onChanged(); }} onRefused={onChanged} /> : null}
       {isDeleted ? <p role="status" className={OK_NOTICE}>Your comment is deleted.</p> : null}
       {refused ? <FailedRead refused={refused} page={postPage(postId)} onRetry={readAgain} /> : null}

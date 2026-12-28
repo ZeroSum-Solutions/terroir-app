@@ -40,10 +40,13 @@ function Block({ memberId, accountId, onBlocked, onMuted, onUnsure }: { memberId
   const [asked, setAsked] = useState<Kind | null>(null);
   /** A block in this sheet never got an answer. */
   const [maybeBlocked, setMaybeBlocked] = useState(false);
+  /** The same for a mute. */
+  const [maybeMuted, setMaybeMuted] = useState(false);
   const { send, busy, problem, code, reset } = useSafetyCommand(accountId);
 
   async function choose(kind: Kind) {
     if (asked === "block" && code === "unknown") setMaybeBlocked(true);
+    if (asked === "mute" && code === "unknown") setMaybeMuted(true);
     setAsked(kind);
     if (await send({ kind, memberId })) setSaved(kind);
   }
@@ -52,10 +55,11 @@ function Block({ memberId, accountId, onBlocked, onMuted, onUnsure }: { memberId
     setOpen(false);
     setSaved(null);
     setMaybeBlocked(false);
+    setMaybeMuted(false);
     reset();
     if (saved === "block") { onBlocked?.(); return; }
     if (saved === "mute") onMuted?.();
-    if (maybeBlocked || (saved === null && code === "unknown")) onUnsure?.();
+    if (maybeBlocked || (saved === null && (maybeMuted || code === "unknown"))) onUnsure?.();
   }
 
   return (

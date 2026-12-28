@@ -109,13 +109,20 @@ describe("reading a post", () => {
     await act(async () => { sheet.removeAttribute("open"); sheet.dispatchEvent(new Event("close")); });
     expect(talk(page)[0]).toBe("Changed");
   });
+  it("takes a closed post away at once, also behind an open sheet", async () => {
+    const { page } = await open(), sheet = document.createElement("dialog");
+    rows(page)[0].append(sheet); sheet.setAttribute("open", "");
+    feed.posts = []; feed.comments = [];
+    await backToTab();
+    expect(visible(page)).not.toMatch(/A cold morning|First|Second/u);
+  });
   it("leaves out an answer from before a block that was made while the sheet was open", async () => {
     const { page, bo } = await open({ mine: true }), sheet = document.createElement("dialog"), wait = later();
     rows(page)[1].append(sheet); sheet.setAttribute("open", "");
     await backToTab();
     feed.nextRead = [wait.wait, wait.wait];
-    await act(async () => { block(bo.memberId).onBlocked!(); });
-    await act(async () => { sheet.removeAttribute("open"); sheet.dispatchEvent(new Event("close")); });
+    // In the same moment, as the sheet does it when it is closed with a key.
+    await act(async () => { block(bo.memberId).onBlocked!(); sheet.removeAttribute("open"); sheet.dispatchEvent(new Event("close")); });
     expect(talk(page)).toEqual(["Second"]);
     await wait.release();
   });
@@ -177,6 +184,21 @@ describe("writing a comment", () => {
     await click(button(page, "Change it"));
     expect(labelled(page, "Reply to Bo")).toHaveProperty("disabled", false);
   });
+  it("still sends the same reply when the post was closed for a while after a lost answer", async () => {
+    const { page, post, first } = await open();
+    await click(labelled(page, "Reply to Bo")); await type(words(page), "Yes");
+    feed.next = ["lost"];
+    await submit(form(page));
+    const all = { posts: feed.posts, comments: feed.comments };
+    Object.assign(feed, { posts: [], comments: [] });
+    await backToTab();
+    expect(visible(page)).toContain("You can't comment here any more.");
+    Object.assign(feed, all);
+    await backToTab();
+    await click(button(page, "Try again"));
+    expect(new Set(feed.sent.map((one) => one.operationKey)).size).toBe(1);
+    expect(feed.comments.filter((one) => one.postId === post.id && one.text === "Yes")).toMatchObject([{ replyTo: first.id }]);
+  });
   it("gives the words back when the post is deleted under them", async () => {
     const { page, post } = await open();
     await type(words(page), "Half a sentence");
@@ -227,6 +249,15 @@ describe("what a writer takes back", () => {
     expect(said(page)).toEqual(["Your post is deleted."]);
     expect(talk(page)).toEqual(["First", "Second"]);
   });
+  it("shows what became of a delete without an answer", async () => {
+    const { page } = await open({ mine: true });
+    feed.next = ["lost", "lost"];
+    await click(labelled(page, "Delete your comment")); await click(button(page, "Delete it"));
+    expect(talk(page)).toEqual(["First"]);
+    await click(labelled(page, "Delete this post")); await click(button(page, "Delete it"));
+    expect(visible(page)).toContain("This post was deleted.");
+    expect(visible(page)).not.toContain("A cold morning");
+  });
   it("takes what was deleted off the screen when nothing can be read then", async () => {
     const { page } = await open({ mine: true });
     feed.nextRead = ["offline", "offline"];
@@ -265,6 +296,13 @@ describe("showing a post to fewer people", () => {
     feed.next = ["lost"];
     await submit(form(page, "Show it to fewer people"));
     expect(said(page)).toEqual(["Shared with followers now."]);
+    expect(document.activeElement!.textContent).toContain("Shared with followers now.");
+    await submit(form(page, "Show it to fewer people"));
+    expect(said(page)).toEqual(["Choose who can still read it."]);
+    await click(page.querySelector('input[value="only_me"]')!);
+    feed.next = ["SAFETY_SLOW_DOWN"];
+    await submit(form(page, "Show it to fewer people"));
+    expect(said(page)[0]).not.toContain("We still don't know");
   });
   it("reads the post again when it was changed elsewhere, and can go on from there", async () => {
     const { page, post } = await open({ mine: true });
