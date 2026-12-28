@@ -137,11 +137,13 @@ test("a member finds no wine, adds it, and a visitor finds it by its words and b
   expect(winePages, "wine pages are switched on for this test").toBeDefined();
   test.setTimeout(300_000);
   const ada = newcomer("Ada Example"), mark = ada.handle.slice(-8), member = await openSession();
-  const producer = `Domaine Exemple ${mark}`, name = "Cuvée Trouvée", row = new RegExp(`^${name}`);
+  const producer = `Domaine Exemple ${mark}`, name = "Cuvée Trouvée";
+  // Runs before this one left wines with nearly the same words, so only the mark tells this one apart.
+  const row = (reader: Page) => reader.getByRole("listitem").filter({ hasText: producer });
   await signUp(member, ada);
   await signIn(member, ada);
   await expectSoundPage(member, "/pilot/wines", "Wines");
-  await member.getByLabel("Producer, wine or year").fill(`exemple ${mark}`);
+  await member.getByLabel("Producer, wine or year").fill(mark);
   await press(member, "Find wines");
   await expect(member.getByText("No wine found.")).toBeVisible();
   await member.getByRole("link", { name: "Add a wine", exact: true }).click();
@@ -156,10 +158,10 @@ test("a member finds no wine, adds it, and a visitor finds it by its words and b
 
   await visitor.goto(`/pilot/wines?text=${encodeURIComponent(`${producer} trouvee`)}`);
   await visitor.getByRole("button", { name: "Yes, I'm 21 or older" }).click();
-  await expect(visitor.getByRole("link", { name: row })).toBeVisible();
+  await expect(row(visitor).getByRole("link", { name: new RegExp(`^${name}`) })).toBeVisible();
   await visitor.goto("/pilot/label");
   await expect(visitor.getByText("We can't read photos yet.")).toBeVisible();
   await visitor.getByRole("textbox").fill(`${producer} ${name} 2019`);
   await press(visitor, "Find wines");
-  await expect(visitor.getByText("Likely", { exact: true })).toBeVisible();
+  await expect(row(visitor).getByText("Likely", { exact: true })).toBeVisible();
 });
