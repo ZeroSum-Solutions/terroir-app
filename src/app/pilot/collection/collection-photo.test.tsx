@@ -127,6 +127,46 @@ describe("a photo that was sent", () => {
     expect(leave()).toBe("stayed");
   });
 
+  /** Saves a place while a photo is chosen, and leaves the read after it to `read`. */
+  async function saveAPlace(container: ParentNode) {
+    keep = (r) => Response.json({ actorUserId: r.actorUserId, scope: r.scope, operationKey: r.operationKey, canonicalRequest: canonicalCollectionRequest(r),
+      receipt: { version: 1, kind: "collection", action: "location", operationKey: r.operationKey, tenantId: r.scope.tenantId, venueId: null, actorId: r.scope.actorId, eventId: id(25), replayed: false, receiptId: id(26), locationId: id(28) } });
+    await press(container, "Grow your collection");
+    const name = field(container, "Place name");
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Hall"); name.dispatchEvent(new Event("input", { bubbles: true })); });
+    await press(container, "Add this place");
+    await settle(() => kept.length === 1);
+  }
+
+  it.each([[false, "failed"], [true, "failed"], [false, "slow"], [true, "slow"]])("holds the page after another change, and can be removed there (back on the tab before: %s, the read after it: %s)", async (cameBack, outcome) => {
+    const container = await mount();
+    if (cameBack) { await act(async () => requestPilotVisibilityCheck()); await settle(() => !find(container, "Grow your collection")!.closest("[hidden]")); }
+    await choose(container, "one.png");
+    read = () => outcome === "slow" ? new Promise(() => {}) : Response.json({}, { status: 503 });
+    await saveAPlace(container);
+    if (outcome === "failed") await settle(() => container.textContent!.includes("Your collection didn’t load."));
+    expect(find(container, "Remove photo")!.closest("[hidden]")).toBeNull();
+    expect(leave()).toBe("stayed");
+    await press(container, "Remove photo");
+    expect(container.textContent).not.toContain("one.png");
+    expect(leave()).toBe("left");
+  });
+
+  it("holds nobody when its check ends after the page was hidden and can't be read", async () => {
+    const container = await mount(), answer = vi.mocked(fetch).getMockImplementation()!;
+    let checked = () => {};
+    vi.mocked(fetch).mockImplementation((url, init) => init?.method === "POST" ? new Promise((done) => { checked = () => done(answer(url, init)); }) : answer(url, init));
+    await save(container, "first.png");
+    await settle(() => vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "POST"));
+    read = () => Response.json({}, { status: 503 });
+    await act(async () => requestPilotVisibilityCheck());
+    await settle(() => container.textContent!.includes("Your collection didn’t load."));
+    expect(leave()).toBe("stayed");
+    await act(async () => checked());
+    await settle(() => leave() === "left");
+    expect(kept).toEqual([]);
+  });
+
   it("stops asking for a photo to be saved once there is none", async () => {
     const container = await mount();
     await choose(container, "first.png");

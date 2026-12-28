@@ -67,6 +67,8 @@ export function CollectionClient({ selector }: {
             if (response.ok && parsed.success) {
                 lastContext.current = parsed.data; setRetained(false); setData({ identity, value: parsed.data }); setNotice("");
                 setResolved({ identity, revision: request.revision, current: true });
+                // The account is confirmed, so a later read of the same collection hides nothing.
+                setRequest(value => value.revision === request.revision && value.visibility ? { ...value, visibility: false } : value);
             } else {
                 if (response.status === 401 || response.status === 403) setData(null);
                 setResolved({ identity, revision: request.revision, current: false });
@@ -86,15 +88,16 @@ export function CollectionClient({ selector }: {
     const hidden = request.visibility && !available;
     return <><section hidden={available}><p role="status">{notice || "Checking your access…"}</p>{resolved?.revision === request.revision && <PressButton onClick={refresh}>Try again</PressButton>}</section>
         <div ref={surface} hidden={hidden} inert={hidden} aria-hidden={hidden || undefined}>
-            <WorkspaceAccessContext.Provider value={lease}><CollectionWorkspaceView key={`${data.value.actorUserId}:${data.value.scope.actorId}:${data.value.scope.tenantId}`} data={data.value} refresh={refresh} available={available} rereading={!request.visibility && resolved?.revision !== request.revision}/></WorkspaceAccessContext.Provider>
+            <WorkspaceAccessContext.Provider value={lease}><CollectionWorkspaceView key={`${data.value.actorUserId}:${data.value.scope.actorId}:${data.value.scope.tenantId}`} data={data.value} refresh={refresh} available={available} shown={!hidden}/></WorkspaceAccessContext.Provider>
         </div></>;
 }
 
-function CollectionWorkspaceView({ data, refresh, available, rereading }: {
+function CollectionWorkspaceView({ data, refresh, available, shown }: {
     data: CollectionWorkspace;
     refresh: () => void;
     available: boolean;
-    rereading: boolean;
+    /** Whether the person can see this. After a failed read they can, and then nothing of it can be sent. */
+    shown: boolean;
 }) {
     const accessCurrent = useWorkspaceAccess();
     const operation = useCollectionOperation(data, refresh);
@@ -114,9 +117,9 @@ function CollectionWorkspaceView({ data, refresh, available, rereading }: {
     const [fileKey, setFileKey] = useState(0);
     const [retryFile,setRetryFile]=useState<File|undefined>();
     const [notice, setNotice] = useState("");
-    const photoBusy = useRef(false);
+    const photoBusy = useRef<object | null>(null);
     const [photoPreparing, setPhotoPreparing] = useState(false);
-    useEffect(() => { if (accessCurrent()) { photoBusy.current = false; startTransition(() => setPhotoPreparing(false)); } }, [accessCurrent]);
+    useEffect(() => { if (accessCurrent()) { photoBusy.current = null; startTransition(() => setPhotoPreparing(false)); } }, [accessCurrent]);
     const [expectedVersion, setExpectedVersion] = useState<number | null>(null);
     const [detailReady, setDetailReady] = useState(false);
     const [detailBlocked, setDetailBlocked] = useState(false);
@@ -170,7 +173,7 @@ function CollectionWorkspaceView({ data, refresh, available, rereading }: {
         setDetailBlocked(true);
         setNotice("This device can’t save your changes, so nothing can be sent.");
     } }
-    function chooseFile(next: File | undefined) { if (!accessCurrent()) return; setFile(next); if (file || !next) setPhotoRights(false); if (!next) { setFileKey(value => value + 1); setNotice(said => said === PHOTO_HELD ? "" : said); } }
+    function chooseFile(next: File | undefined) { if (next ? !accessCurrent() : !shown) return; setFile(next); if (file || !next) setPhotoRights(false); if (!next) { setFileKey(value => value + 1); setNotice(said => said === PHOTO_HELD ? "" : said); } }
     const locked = !available || operation.busy || operation.pending || operation.blocked || detailBlocked || !detailReady || photoPreparing || detailRepairBusy;
     const bottle = data.bottles.find(b => b.id === selected);
     const place = resolveCollectionPlaces(data);
@@ -216,7 +219,7 @@ function CollectionWorkspaceView({ data, refresh, available, rereading }: {
         for (const item of data.bottles) for (const id of new Set([item.locationId, ...resolve(item.locationId).ids])) counts.set(id, (counts.get(id) ?? 0) + 1);
         return counts;
     }, [data]);
-    const resultsHeading = useRef<HTMLHeadingElement>(null);
+    const resultsHeading = useRef<HTMLHeadingElement>(null), told = useRef<HTMLParagraphElement>(null);
     function showResults(placeId: string) {
         setLocationFilter(placeId); setQuery(""); setStatusFilter("");
         resultsHeading.current?.focus({ preventScroll: true }); resultsHeading.current?.scrollIntoView({ block: "start" });
@@ -225,14 +228,14 @@ function CollectionWorkspaceView({ data, refresh, available, rereading }: {
         e.preventDefault();
         setNotice("Keep this page open until your change is saved on this device.");
     } }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [operation.blocked, detailBlocked, detailUnreadable]);
-    // When the collection can’t be read the photo can’t be removed either, so then it must not hold anyone on the page. A read on its way still does.
-    useEffect(() => { if (!file || !available && !rereading) return; const guard = (e: Event) => { if (e.defaultPrevented) return; e.preventDefault(); setNotice(PHOTO_HELD); }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [file, available, rereading]);
+    // While the page is hidden the photo can’t be removed, so then it must not hold anyone here.
+    useEffect(() => { if (!file || !shown) return; const guard = (e: Event) => { if (e.defaultPrevented) return; e.preventDefault(); setNotice(PHOTO_HELD); told.current?.scrollIntoView?.({ block: "center" }); }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [file, shown]);
     useEffect(() => { if (!operation.pending && !file)
         return; const guard = (e: BeforeUnloadEvent) => e.preventDefault(); window.addEventListener("beforeunload", guard); return () => window.removeEventListener("beforeunload", guard); }, [operation.pending, file]);
     async function submit(command: CollectionCommand) { if (!accessCurrent() || locked)
         return; setNotice("");const request = collectionRequestSchema.parse({ version: 1, actorUserId: data.actorUserId, scope: data.scope, operationKey: crypto.randomUUID(), command }); operationStarted.current = true; setOperationInitiated(true); await operation.send(request, undefined, () => { sentKey.current = request.operationKey; }); }
     async function upload() { if (!accessCurrent() || !bottle || !file || locked || !photoRights || photoBusy.current)
-        return; photoBusy.current = true;setNotice(""); setPhotoPreparing(true); try {
+        return; const attempt = {}; photoBusy.current = attempt;setNotice(""); setPhotoPreparing(true); try {
         if (file.size < 1 || file.size > 10485760 || !["image/png", "image/jpeg", "image/webp"].includes(file.type))
             throw new Error();
         const bytes = await file.arrayBuffer(); if (!accessCurrent()) return;
@@ -249,7 +252,8 @@ function CollectionWorkspaceView({ data, refresh, available, rereading }: {
         if (accessCurrent()) setNotice("The photo couldn’t be checked, so it wasn’t added. Use your own PNG, JPEG or WebP, up to 10 MB and 16 megapixels, with the date and time it was taken.");
     }
     finally {
-        if (accessCurrent()) { photoBusy.current = false; setPhotoPreparing(false); }
+        // Also when the access went meanwhile: nothing is being checked any more, so it must not hold the page.
+        if (photoBusy.current === attempt) { photoBusy.current = null; setPhotoPreparing(false); }
     } }
     async function retry() {
         if (!accessCurrent() || !operation.journal) return;
@@ -275,14 +279,16 @@ function CollectionWorkspaceView({ data, refresh, available, rereading }: {
         return;
     } if (unsent && !discard) { setSwitchTo(id); return; }
       setSwitchTo(null); setOpened(id); details({ selected: id, destination: "", expectedVersion: data.bottles.find(b => b.id === id)?.stateVersion ?? null, photoKind: "exact_bottle", photoRights: false, photoTime: "" }); setFile(undefined); setFileKey(value => value + 1); setNotice(""); }
+    // A finished change stays busy until the read after it, which can fail. Only one on its way still has the photo.
+    const sending = available && operation.busy;
     const panel = bottle && <BottlePanel bottle={bottle} defaultOpen={opened === bottle.id} onOpenChange={next => { setOpened(next ? bottle.id : null); if (!next && kept && !unsent) resultsHeading.current?.focus(); }}
-        pending={operation.pending} locked={locked} photoHeld={!available || operation.busy || photoPreparing || detailRepairBusy} changed={bottleChanged} placeName={locationWords(bottle.locationId)}
+        pending={operation.pending} locked={locked} photoHeld={!shown || sending || photoPreparing || detailRepairBusy} changed={bottleChanged} placeName={locationWords(bottle.locationId)}
         places={data.locations.map(l => ({ id: l.id, name: locationChoice(l.id), available: place(l.id).available }))} draft={{ destination, photoKind, photoRights, photoTime }} onDraft={details}
         onChecked={() => details({ destination: "", expectedVersion: bottle.stateVersion })} onMove={() => void submit({ version: 1, kind: "move", bottleId: bottle.id, locationId: destination, expectedVersion: expectedVersion ?? bottle.stateVersion })}
         file={file} fileKey={fileKey} onFile={chooseFile} onSavePhoto={() => void upload()}/>;
     const placeTitle = (l: CollectionWorkspace["locations"][number]) => place(l.id).available ? locationChoice(l.id) : `${l.name} · place unavailable`;
     const total = locationFilter ? held.get(locationFilter) ?? 0 : data.bottles.length;
-    return <div className="grid gap-xl"><CollectionHead data={data}/><CollectionForms data={data} locked={locked} repairLocked={operation.busy || operation.pending || operation.blocked && operationInitiated || photoPreparing || detailRepairBusy} submit={submit} reread={operation.reread} confirmed={operation.journal?.status==="confirmed"?operation.journal.request:null}/><p role="status" aria-atomic="true">{notice || operation.notice}</p>{operation.blocked && !operationInitiated && <PressButton onClick={refresh}>Check again</PressButton>}{detailUnreadable && <section className="grid gap-sm rounded-card border border-edge p-md" aria-label="Saved bottle details"><PressButton disabled={detailRepairBusy} onClick={() => { if (accessCurrent()) recheckBottleDetails(); }}>Check again</PressButton><PressButton disabled={operation.busy || operation.pending || photoPreparing || detailRepairBusy || !hasDetailRaw} busy={detailRepairBusy} onClick={() => void repairBottleDetails()}>Keep a copy and start fresh</PressButton><p className="text-control text-ink-soft">A copy is kept on this device first. Only the bottle details form starts over; recorded changes stay as they are.</p></section>}{detailBlocked && !detailUnreadable && <PressButton disabled={operation.busy || photoPreparing} onClick={() => details({})}>Try saving again</PressButton>}{locked&&<p className="text-control text-ink-soft">You can choose a bottle again once the last change is confirmed.</p>}{operation.pending && <section className="grid gap-sm rounded-card border border-edge bg-surface-raised p-md"><h2 className="font-serif text-subheading">Change not confirmed yet</h2><p className="break-all text-control">{operation.journal?.request.command.kind} · {operation.journal?.request.operationKey}</p><p className="text-control">Sending again uses exactly what you entered, so it can’t be recorded twice. If a photo hadn’t finished uploading, choose the same file again.</p>{operation.journal?.request.command.kind === "photo" && <label>Original image for retry<input type="file" accept="image/png,image/jpeg,image/webp" className={COLLECTION_INPUT} disabled={!available} onChange={e => { if (accessCurrent()) setRetryFile(e.target.files?.[0]); }}/></label>}<PressButton busy={operation.busy} disabled={operation.blocked} onClick={() => void retry()}>Check and send again</PressButton>{operation.journal?.status === "rejected" && <PressButton onClick={operation.discardRejected}>Got it, reload my collection</PressButton>}</section>}
+    return <div className="grid gap-xl"><CollectionHead data={data}/><CollectionForms data={data} locked={locked} repairLocked={operation.busy || operation.pending || operation.blocked && operationInitiated || photoPreparing || detailRepairBusy} submit={submit} reread={operation.reread} confirmed={operation.journal?.status==="confirmed"?operation.journal.request:null}/><p ref={told} role="status" aria-atomic="true">{notice || operation.notice}</p>{operation.blocked && !operationInitiated && <PressButton onClick={refresh}>Check again</PressButton>}{detailUnreadable && <section className="grid gap-sm rounded-card border border-edge p-md" aria-label="Saved bottle details"><PressButton disabled={detailRepairBusy} onClick={() => { if (accessCurrent()) recheckBottleDetails(); }}>Check again</PressButton><PressButton disabled={operation.busy || operation.pending || photoPreparing || detailRepairBusy || !hasDetailRaw} busy={detailRepairBusy} onClick={() => void repairBottleDetails()}>Keep a copy and start fresh</PressButton><p className="text-control text-ink-soft">A copy is kept on this device first. Only the bottle details form starts over; recorded changes stay as they are.</p></section>}{detailBlocked && !detailUnreadable && <PressButton disabled={operation.busy || photoPreparing} onClick={() => details({})}>Try saving again</PressButton>}{locked&&<p className="text-control text-ink-soft">You can choose a bottle again once the last change is confirmed.</p>}{operation.pending && <section className="grid gap-sm rounded-card border border-edge bg-surface-raised p-md"><h2 className="font-serif text-subheading">Change not confirmed yet</h2><p className="break-all text-control">{operation.journal?.request.command.kind} · {operation.journal?.request.operationKey}</p><p className="text-control">Sending again uses exactly what you entered, so it can’t be recorded twice. If a photo hadn’t finished uploading, choose the same file again.</p>{operation.journal?.request.command.kind === "photo" && <label>Original image for retry<input type="file" accept="image/png,image/jpeg,image/webp" className={COLLECTION_INPUT} disabled={!available} onChange={e => { if (accessCurrent()) setRetryFile(e.target.files?.[0]); }}/></label>}<PressButton busy={operation.busy} disabled={operation.blocked} onClick={() => void retry()}>Check and send again</PressButton>{operation.journal?.status === "rejected" && <PressButton onClick={operation.discardRejected}>Got it, reload my collection</PressButton>}</section>}
  <section aria-labelledby="bottles-heading" className="grid gap-md"><h2 id="bottles-heading" ref={resultsHeading} tabIndex={-1} className="w-fit font-serif text-[2rem] font-extrabold leading-none tracking-tight focus-ring">Bottles</h2>
   <label className="grid gap-xs"><span className="sr-only">Search wine, vintage, place or bottle ID</span><input className={`${COLLECTION_INPUT} rounded-pill px-lg`} type="search" placeholder="Wine, vintage or place" value={query} onChange={e => setQuery(e.target.value)}/></label>
   <details className="border-0 pt-0"><summary className="flex min-h-11 w-fit items-center text-control font-semibold underline underline-offset-4 focus-ring">Sort or filter</summary><div className="grid gap-md pt-sm sm:grid-cols-3">

@@ -43,7 +43,7 @@ describe("one bottle's history", () => {
     await tell();
     const page = await open();
     expect(headings()).toEqual(["Tinto"]);
-    expect(page.querySelector("header")?.textContent).toBe("TintoCasa Verde, 2016Finished, 750 mlHome, BasementOnly you can see this.");
+    expect(page.querySelector("header")?.textContent).toBe("TintoCasa Verde, 2016Finished, 750 mlHome, BasementOnly you can see this." + `Bottle ID …${bottle.slice(-8)}`);
     expect(document.getElementById(page.querySelector("section")?.getAttribute("aria-labelledby") ?? "")?.textContent).toBe("Where it has been");
     expect(text()).toContain("The oldest line comes first, after any line without a date.");
     expect(titles()).toEqual(["Received as a gift", "Added to your collection", "Moved to Home, Basement", "Put in Hall rack", "Opened", "Left Hall rack", "Threw away 750 ml", "Finished"]);
@@ -300,6 +300,33 @@ describe("whose page it is", () => {
     expect([headings(), document.activeElement]).toEqual([["Bottle history"], button("Try again")]);
     await press("Try again");
     expect([headings(), document.activeElement]).toEqual([["Tinto"], document.querySelector("h1")]);
+  });
+
+  it("holds nobody for an undo whose answer never came, once the page can't be shown", async () => {
+    await drink(server, bottle, 2);
+    await open();
+    const stays = () => { const event = new Event("terroir:workspace-navigation", { cancelable: true }); act(() => { window.dispatchEvent(event); }); return event.defaultPrevented; };
+    await press("Undo: ");
+    server.nextSent = ["lost"];
+    await press("Yes, undo it");
+    expect([button("Send again") !== undefined, stays()]).toEqual([true, true]);
+    server.nextAccount = [new Response(null, { status: 500 })];
+    await comeBack();
+    expect([alerts(), stays()]).toEqual([["We can’t show which account is signed in right now."], false]);
+    await press("Try again");
+    expect([button("Send again") !== undefined, stays()]).toEqual([true, true]);
+  });
+
+  it("goes back to the collection in the address only when the bottle is there", async () => {
+    const way = () => [...document.querySelectorAll("a")].map((one) => [one.textContent, one.getAttribute("href")]);
+    const tenantId = uuid(900);
+    await mount(<BottleHistory bottleId={bottle} tenantId={tenantId} />);
+    await settle();
+    expect(way()).toContainEqual(["Back to your collection", `/pilot/collection?tenantId=${tenantId}`]);
+    await cleanup();
+    await mount(<BottleHistory bottleId={uuid(901)} tenantId={tenantId} />);
+    await settle();
+    expect(way()).toEqual([["Go to your collection", "/pilot/collection"]]);
   });
 
   it("doesn't ask for ever when only a later page is refused", async () => {

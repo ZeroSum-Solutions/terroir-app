@@ -56,16 +56,18 @@ test("a collector opens a bottle, pours from it, and finds that in its history a
   await page.goto("/pilot/collection");
   const links = page.getByRole("link", { name: /^Where it has been, .*Vallée/ });
   await expect(links).toHaveCount(2);
-  const second = links.nth(1), box = await second.boundingBox();
+  const [target, other] = added;
+  /** The link in the row of one bottle, which says how its id ends. */
+  const linkOf = (id: string) => page.getByRole("link", { name: new RegExp(`^Where it has been, .*Vallée.*…${id.slice(-8)}$`) });
+  const box = await linkOf(target).boundingBox();
   expect(Math.min(box!.width, box!.height)).toBeGreaterThanOrEqual(44);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
-  const target = new URL((await second.getAttribute("href"))!, page.url()).searchParams.get("id")!;
-  expect(added).toContain(target);
-  await second.focus();
+  await linkOf(target).focus();
   await page.keyboard.press("Enter");
   await page.waitForURL((url) => url.pathname === "/pilot/bottles" && url.searchParams.get("id") === target);
   await expect(page.getByRole("heading", { level: 1, name: "Vallée", exact: true })).toBeVisible();
   await expect(page.getByText("Sealed, 750 ml", { exact: true })).toBeVisible();
+  await expect(page.getByText(`Bottle ID …${target.slice(-8)}`, { exact: true })).toBeVisible();
   const lines = page.getByRole("region", { name: "Where it has been" }).getByRole("listitem");
   await expect(lines.filter({ hasText: "Added to your collection" })).toHaveCount(1);
   await press(page, "Open it");
@@ -90,7 +92,7 @@ test("a collector opens a bottle, pours from it, and finds that in its history a
   await page.getByRole("link", { name: "Back to your collection", exact: true }).click();
   await page.waitForURL((url) => url.pathname === "/pilot/collection" && url.searchParams.get("tenantId") === history.searchParams.get("tenantId"));
   await expect(links).toHaveCount(2);
-  await links.nth(0).click();
-  await page.waitForURL((url) => url.pathname === "/pilot/bottles" && url.searchParams.get("id") !== target);
+  await linkOf(other).click();
+  await page.waitForURL((url) => url.pathname === "/pilot/bottles" && url.searchParams.get("id") === other);
   await expect(page.getByText("Sealed, 750 ml", { exact: true })).toBeVisible();
 });
