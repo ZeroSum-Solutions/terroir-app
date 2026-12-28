@@ -149,3 +149,21 @@ it("tells the page while a save is on its way or stopped, so the venue stays", a
   await wait("1 wine and 6 bottles saved");
   expect(unfinished).toHaveBeenLastCalledWith(false);
 });
+
+it("starts one save for a double tap, and takes no other file while it runs", async () => {
+  await mount();
+  await drop(cellar(1));
+  await wait("Check before saving");
+  const save = button("Save 1 wine");
+  await act(async () => { save.click(); save.click(); });
+  await wait("1 wine and 6 bottles saved");
+  expect(saves).toHaveLength(1);
+  answer = () => Response.json({ code: "STOCK_OPERATION_CONFLICT", message: "Saved with other details." }, { status: 409 });
+  await drop(cellar(2));
+  await wait("Check before saving");
+  await press("Save 2 wines");
+  await wait("Saved with other details.");
+  expect(container.querySelector<HTMLInputElement>("input[type=file]")?.disabled ?? true).toBe(true);
+  await drop(cellar(3));
+  expect(container.textContent).toContain("Saved with other details.");
+});

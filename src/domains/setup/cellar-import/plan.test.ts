@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CELLAR_HEADINGS, workbook, zip } from "@/test/fixtures/workbook";
 import { cellarBatches, cellarLineSchema, importCellarRequestSchema, type CellarLine } from "./contract";
-import { amountText, minorUnits, otherCurrency } from "./amounts";
+import { markFits, minorUnits, moneyIn, numberIn } from "./amounts";
 import { planCellar, readCellarFile, renameProducer, type PlanLine } from "./plan";
 import { numberText } from "./xlsx";
 
@@ -78,9 +78,45 @@ describe("a cellar sheet", () => {
   });
 
   it("leaves out a row whose numbers may have moved, and saves no cost in another currency", async () => {
-    const result = await plan("Wine,Quantity,Cost\nRouge,1,200,15\nBlanc,6,€12.50\nBrut,6,$12.50,\n", "a.csv");
-    expect(result.leftOut).toMatchObject([{ row: 2, reason: expect.stringContaining("more columns than the headings") }]);
-    expect(result.lines.map((item) => [item.row, item.costMinor, item.notes.map((note) => note.kind)])).toEqual([[3, null, ["cost_unread"]], [4, "1250", []]]);
+    const result = await plan("Wine,Quantity,Cost\nRouge,1,200,15\nBlanc,6,€12.50\nRouge,1,200,\nBrut,6,$12.50\n", "a.csv");
+    expect(result.leftOut).toMatchObject([2, 4].map((row) => ({ row, reason: expect.stringContaining("more columns than the headings") })));
+    expect(result.lines.map((item) => [item.row, item.costMinor, item.notes.map((note) => note.kind)])).toEqual([[3, null, ["cost_unread"]], [5, "1250", []]]);
+    const blank = await plan("Wine,Quantity,Cost,,\nRouge,6,12.50,,\nBlanc,1,200,15,\n", "a.csv");
+    expect([blank.lines.map((item) => item.row), blank.leftOut.map((item) => item.row)]).toEqual([[2], [3]]);
+  });
+
+  it("knows a total in the producer's column, and keeps a wine that only sounds like one", async () => {
+    const result = await plan("Producer,Wine,Vintage,Quantity\nExemple,Rouge,2015,6\nTotal,,,6\nSubtotal,Total,,6\nSum,,,6\n,Total Qty,,6\nExemple,Total,,3\nSummit Exemple,Rouge,,2\n", "a.csv");
+    expect(result.lines.map((item) => item.row)).toEqual([2, 7, 8]);
+    expect(result.leftOut.map((item) => item.reason)).toEqual(Array(4).fill("This is a total of other rows, not a wine."));
+  });
+
+  it.each([["Cost (€)", "EUR"], ["Cost EUR", "EUR"], ["Cost EUR per bottle", "EUR"], ["Unit Cost (US$)", "USD"], ["Cost$", "USD"]])("reads the currency in the heading %s", async (name, code) => {
+    const text = `Wine,Quantity,${name}\nRouge,6,12.50\n`;
+    expect((await plan(text, "a.csv", code)).lines[0]).toMatchObject({ costMinor: "1250", notes: [] });
+    expect((await plan(text, "a.csv", "GBP")).lines[0]).toMatchObject({ costMinor: null, notes: [{ kind: "cost_unread" }] });
+  });
+
+  it("says nothing of a currency before one is chosen", async () => {
+    const result = planCellar(await readCellarFile(file("Wine,Quantity,Cost\nRouge,6,€12.505\n", "a.csv")), null);
+    expect(result.lines[0].notes).toEqual([]);
+  });
+
+  it("finds the headings of a semicolon file under a title with commas, and takes its tabs for spaces", async () => {
+    const result = await plan("Cellar, first floor, left, back\nWine;Quantity;Cost\nRouge\tVieux;6;12,50\n", "a.csv");
+    expect(result.lines[0]).toMatchObject({ row: 3, bottles: 6, costMinor: "1250" });
+    expect(`${result.lines[0].producer} ${result.lines[0].wine}`).toContain("Rouge");
+  });
+
+  it.each([["&quot;EUR&quot; #,##0.00", 164, null], ["[$CA$-1009]#,##0.00", 164, null], ["[$$-409]#,##0.00", 164, "1250"], ["&quot;$&quot;#,##0.00", 164, "1250"], ["0", 44, "1250"], ["0", 31, null]])("reads a cost in the cell format %s (%s)", async (code, format, cost) => {
+    const words = (at: string, text: string) => `<c r="${at}" t="inlineStr"><is><t>${text}</t></is></c>`;
+    const result = await plan(zip({
+      "xl/workbook.xml": '<workbook><sheets><sheet name="Red" r:id="a"/></sheets></workbook>',
+      "xl/_rels/workbook.xml.rels": '<Relationships><Relationship Id="a" Target="worksheets/1.xml"/></Relationships>',
+      "xl/styles.xml": `<styleSheet><numFmts><numFmt numFmtId="164" formatCode="${code}"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="${format}"/></cellXfs></styleSheet>`,
+      "xl/worksheets/1.xml": `<worksheet><sheetData><row r="1">${words("A1", "Wine")}${words("B1", "Cost")}</row><row r="2">${words("A2", "Rouge")}<c r="B2" s="1"><v>12.5</v></c></row></sheetData></worksheet>`,
+    }));
+    expect(result.lines[0].costMinor).toBe(cost);
   });
 
   it("reads a number that could mean two things as neither", async () => {
@@ -123,12 +159,15 @@ it("turns a cost into the currency's smallest unit by its digits", () => {
   expect(numberText("33.340000000000003")).toBe("33.34");
 });
 
-it.each([["$1,234.50", false, "1234.50"], ["1 234,5 €", true, "1234.5"], ["USD 12", false, "12"], ["12,50", false, "12.50"], ["1,234", false, "1234"], ["1,234", true, null], ["1.234", true, null], ["12.50", true, "12.50"], ["12 each", false, null]] as const)(
-  "reads %s (semicolons: %s) as %s", (text, commas, amount) => { expect(amountText(text, commas)).toBe(amount); });
+it.each([["$1,234.50", false, "1234.50"], ["1 234,5 €", true, "1234.5"], ["USD 12", false, "12"], ["12,50", false, "12.50"], ["1,234", false, "1234"], ["1,234", true, null], ["1.234", true, null], ["12.50", true, "12.50"], ["12 each", false, null], ["6 BOX", false, null], ["12 13", false, null], ["$ 1 234.50 CAD", false, "1234.50"], ["-12", false, null], ["XYQ 12", false, null]] as const)(
+  "reads the cost %s (semicolons: %s) as %s", (text, commas, amount) => { expect(moneyIn(text, commas)?.amount ?? null).toBe(amount); });
+
+it.each(["6 BOX", "6 doz", "Jan 2024", "Bin 12", "$42.50", "6 EUR", "-6", "6 12"])("doesn't take %s for a number of bottles", (text) => { expect(numberIn(text)).toBeNull(); });
 
 it("knows a mark that can't be the currency of the costs", () => {
-  expect([["$5", "USD"], ["$5", "CAD"], ["US$5", "USD"], ["5 EUR", "EUR"], ["¥5", "JPY"], ["5", "USD"]].map(([text, currency]) => otherCurrency(text, currency))).toEqual(Array(6).fill(null));
-  expect([["€5", "USD"], ["$5", "EUR"], ["US$5", "CAD"], ["5 GBP", "USD"], ["¥5", "USD"]].map(([text, currency]) => otherCurrency(text, currency))).toEqual(["€", "$", "US$", "GBP", "¥"]);
+  const fits = (text: string, currency: string) => moneyIn(text)!.marks.every((mark) => markFits(mark, currency));
+  expect([["$5", "USD"], ["$5", "CAD"], ["US$5", "USD"], ["CA$ 5", "CAD"], ["$5 CAD", "CAD"], ["5 EUR", "EUR"], ["5 eur", "EUR"], ["¥5", "JPY"], ["5", "USD"]].filter(([text, currency]) => !fits(text, currency))).toEqual([]);
+  expect([["€5", "USD"], ["$5", "EUR"], ["$5", "KWD"], ["US$5", "CAD"], ["CA$5", "USD"], ["$5 CAD", "USD"], ["5 GBP", "USD"], ["¥5", "USD"]].filter(([text, currency]) => fits(text, currency))).toEqual([]);
 });
 
 describe("a producer put right by hand", () => {

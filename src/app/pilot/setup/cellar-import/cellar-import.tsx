@@ -69,7 +69,7 @@ export function CellarImport({ account, businessId, venueId, venueName, listedWi
   const choose = () => input.current?.click();
   return (
     <section ref={section} aria-labelledby="cellar-import" className="grid gap-md">
-      <input ref={input} type="file" className="sr-only" tabIndex={-1} aria-label="Spreadsheet of your cellar" accept=".xlsx,.csv,.tsv,.txt"
+      <input ref={input} type="file" className="sr-only" tabIndex={-1} disabled={unfinished || step.kind === "reading"} aria-label="Spreadsheet of your cellar" accept=".xlsx,.csv,.tsv,.txt"
         onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void take(file); }} />
       {open || step.kind === "reading" ? (
         <div className={cn("grid justify-items-start gap-sm rounded-card border p-md transition-colors", over ? "border-mark bg-surface-sunken" : "border-rule")}>

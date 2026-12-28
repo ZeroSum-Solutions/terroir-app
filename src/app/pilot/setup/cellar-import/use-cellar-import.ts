@@ -13,6 +13,7 @@ const CELLAR_IMPORT_API = "/api/pilot/setup/cellar-import";
 /** A send with no answer after this long is sent again. The server knows each row, so none is saved twice. */
 const SEND_LIMIT_MS = 30_000;
 const RETRY_AFTER_MS = [500, 2_000];
+const UNREADABLE = "Terroir can't read this file. Save the list as .xlsx or CSV and try again.";
 
 export type Review = {
   file: CellarFile; plan: CellarPlan; lines: PlanLine[];
@@ -35,6 +36,20 @@ function doubtsIn(lines: PlanLine[]): number[] {
   return [...first.values()];
 }
 
+/** Which rows can be saved may change with the currency, so the producers to check are looked for again too. */
+const inCurrency = (review: Review, currency: CostCurrency): Review => {
+  const plan = planCellar(review.file, currency);
+  const named = new Map(review.lines.map((line) => [line.row, line]));
+  const lines = plan.lines.map((line) => {
+    const kept = named.get(line.row);
+    return kept ? { ...line, producer: kept.producer, wine: kept.wine, sure: kept.sure } : line;
+  });
+  const producers = new Map(lines.map((line) => [line.row, line.producer]));
+  const doubts = review.doubts.filter((row) => producers.has(row));
+  const listed = new Set(doubts.map((row) => producers.get(row)));
+  return { ...review, plan, lines, currency, doubts: [...doubts, ...doubtsIn(lines.filter((line) => !listed.has(line.producer)))] };
+};
+
 const toSave = ({ row, producer, wine, vintageKind, vintageYear, volumeMl, bottles, costMinor }: PlanLine): CellarLine =>
   ({ row, producer, wine, vintageKind, ...(vintageYear === undefined ? {} : { vintageYear }), volumeMl, bottles, costMinor });
 
@@ -45,8 +60,11 @@ export function useCellarImport({ account, businessId, venueId, onSaved }: Place
   const answerGuard = useAnswerGuard();
   /** Counts what the person started, so the answer to an earlier file never takes the place of a later one. */
   const turn = useRef(0);
+  /** Set at once, before React draws again: a double tap must not start a second save, nor a file take the place of one. */
+  const sending = useRef(false);
 
   async function take(file: File) {
+    if (sending.current || step.kind === "stopped") return;
     const mine = ++turn.current;
     const current = answerGuard();
     const late = () => !current() || turn.current !== mine;
@@ -60,10 +78,10 @@ export function useCellarImport({ account, businessId, venueId, onSaved }: Place
       const choices = currencyChoices(view.data.currency, view.data.recordedCurrencies ?? []);
       // A venue whose costs are all in one currency has made that choice already.
       const currency = view.data.currency ?? (choices.length === 1 ? choices[0] : null);
-      const plan = planCellar(read, currency ?? "USD");
+      const plan = planCellar(read, currency);
       setStep({ kind: "review", review: { file: read, plan, lines: plan.lines, currency, choices, doubts: doubtsIn(plan.lines) } });
     } catch (error) {
-      if (!late()) setStep({ kind: "idle", problem: error instanceof SheetError ? error.message : "Terroir can't read this file. Save the list as .xlsx or CSV and try again." });
+      if (!late()) setStep({ kind: "idle", problem: error instanceof SheetError ? error.message : UNREADABLE });
     }
   }
 
@@ -74,15 +92,11 @@ export function useCellarImport({ account, businessId, venueId, onSaved }: Place
   const rename = (from: string, to: string) => edit((review) => ({ ...review, lines: renameProducer(review.lines, from, to) }));
 
   /** Costs are kept in the currency's smallest unit, so another currency reads them from the sheet again. The names stay as the person left them. */
-  const chooseCurrency = (currency: CostCurrency) => edit((review) => {
-    const plan = planCellar(review.file, currency);
-    const named = new Map(review.lines.map((line) => [line.row, line]));
-    const lines = plan.lines.map((line) => {
-      const kept = named.get(line.row);
-      return kept ? { ...line, producer: kept.producer, wine: kept.wine, sure: kept.sure } : line;
-    });
-    return { ...review, plan, lines, currency };
-  });
+  const chooseCurrency = (currency: CostCurrency) => {
+    if (step.kind !== "review") return;
+    try { setStep({ kind: "review", review: inCurrency(step.review, currency) }); }
+    catch (error) { setStep({ kind: "idle", problem: error instanceof SheetError ? error.message : UNREADABLE }); }
+  };
 
   async function sendBatch(review: Review, lines: CellarLine[], late: () => boolean) {
     const body = { businessId, venueId, fileSha256: review.file.sha256, currency: review.currency ?? "USD", lines };
@@ -96,7 +110,12 @@ export function useCellarImport({ account, businessId, venueId, onSaved }: Place
   }
 
   async function save() {
-    if (step.kind !== "review" && step.kind !== "stopped") return;
+    if (sending.current || (step.kind !== "review" && step.kind !== "stopped")) return;
+    sending.current = true;
+    try { await send(step); } finally { sending.current = false; }
+  }
+
+  async function send(step: Extract<Step, { kind: "review" | "stopped" }>) {
     const { review } = step;
     const mine = ++turn.current;
     const current = answerGuard();

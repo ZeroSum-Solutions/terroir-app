@@ -4,6 +4,8 @@
  * saved answer of a formula. A format is read only to tell a date or a currency from a plain number. Macros and links are
  * ignored, and nothing in the file is run.
  */
+import { currencyMarks } from "./amounts";
+
 export type SheetRow = { row: number; cells: string[] };
 /** `text` says how a text file separates its columns; a workbook has none. */
 export type Sheet = { name: string; rows: SheetRow[]; text?: "plain" | "semicolons" };
@@ -113,6 +115,15 @@ export function numberText(stored: string): string {
   return text.includes("e") ? stored : text;
 }
 
+/** Built-in formats that show a date or a time, those of other languages included, and those that show dollars. */
+const DATE_FORMAT = /^(1[4-9]|2[0-2]|2[7-9]|3[0-6]|4[5-7]|5[0-8])$/;
+const DOLLAR_FORMAT = /^([5-8]|42|44)$/;
+/** The currency a format writes beside the number: [$€-407], "EUR", $. */
+function currencyOf(code: string): string {
+  const written = [...code.matchAll(/\[\$([^\-\]]+)[^\]]*\]|"([^"]*)"|\\(.)|([$€£¥])/g)].map((match) => (match[1] ?? match[2] ?? match[3] ?? match[4]).trim());
+  return written.find((text) => currencyMarks(text).join("") === text.toUpperCase() && text !== "") ?? "";
+}
+
 /** What each cell style shows: "date", a currency's own mark such as "€", or nothing special. */
 function cellFormats(xml: string): string[] {
   const codes = new Map([...xml.matchAll(/<(?:\w+:)?numFmt(\s[^>]*?)\/?>/g)].map(([, attributes]) => [attribute(attributes, "numFmtId"), plain(attribute(attributes, "formatCode") ?? "")]));
@@ -120,9 +131,9 @@ function cellFormats(xml: string): string[] {
   return [...styles.matchAll(/<(?:\w+:)?xf(\s[^>]*?)?\/?>/g)].map(([, attributes = ""]) => {
     const id = attribute(attributes, "numFmtId") ?? "0";
     const code = codes.get(id);
-    if (code === undefined) return /^(1[4-9]|2[0-2]|4[5-7])$/.test(id) ? "date" : "";
+    if (code === undefined) return DATE_FORMAT.test(id) ? "date" : DOLLAR_FORMAT.test(id) ? "$" : "";
     if (/[ymdhs]/i.test(code.replace(/"[^"]*"|\\.|\[(?![hms]+\])[^\]]*\]/gi, ""))) return "date";
-    return /\[\$([^\-\]]+)/.exec(code)?.[1].trim() ?? /[€£¥]/.exec(code)?.[0] ?? "";
+    return currencyOf(code);
   });
 }
 

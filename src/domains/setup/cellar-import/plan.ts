@@ -1,6 +1,6 @@
 import { setupNameSchema } from "../onboarding-contract";
 import { DEFAULT_VOLUME_ML, parseVintage, parseVolume, readRecords } from "../wine-csv";
-import { amountText, currencyDigits, minorUnits, otherCurrency } from "./amounts";
+import { currencyDigits, markFits, minorUnits, moneyIn, numberIn } from "./amounts";
 import { findColumns, type Columns } from "./columns";
 import { CELLAR_BOTTLES_MAX, CELLAR_COST_MAX, type CellarLine } from "./contract";
 import { foldName, splitProducers } from "./producer-split";
@@ -36,33 +36,36 @@ function textSheets(bytes: Uint8Array): Sheet[] {
     catch { text = new TextDecoder("windows-1252").decode(bytes); }
   }
   if (text.includes("\u0000")) throw new SheetError("This file isn't a list Terroir can read. Use .xlsx or CSV.");
-  const first = text.split(/\r\n|\n|\r/).find((line) => line.trim() !== "") ?? "";
-  const count = (mark: string) => first.split(mark).length;
-  const semicolons = count(";") > count(",") && count(";") > count("\t");
-  // The reader knows commas and tabs. A list that uses semicolons has them turned into tabs outside quotes.
-  const source = semicolons ? text.replace(/"(?:[^"]|"")*"|;/g, (part) => (part === ";" ? "\t" : part)) : text;
-  const rows = readRecords(source, semicolons || count("\t") > count(",") ? "\t" : ",").map((record): SheetRow => {
+  // The mark that makes the most columns of the headings, wherever they stand, is the one this file uses.
+  const top = text.split(/\r\n|\n|\r/).filter((line) => line.trim() !== "").slice(0, 20);
+  const named = (mark: string) => Object.keys(findColumns(top.map((line, row) => ({ row, cells: line.split(mark).map((cell) => cell.replace(/^\s*"|"\s*$/g, "")) })))?.at ?? {}).length;
+  const [comma, semicolon, tab] = [named(","), named(";"), named("\t")];
+  const semicolons = semicolon > comma && semicolon > tab;
+  // The reader knows commas and tabs. A list that uses semicolons has them turned into tabs outside quotes, and its own tabs into spaces.
+  const source = semicolons ? text.replace(/"(?:[^"]|"")*"|[;\t]/g, (part) => (part === ";" ? "\t" : part === "\t" ? " " : part)) : text;
+  const rows = readRecords(source, semicolons || tab > comma ? "\t" : ",").map((record): SheetRow => {
     if (record.trouble) throw new SheetError(`Row ${record.row}: ${record.trouble}`);
     return { row: record.row, cells: record.cells };
   });
   return [{ name: "", rows, text: semicolons ? "semicolons" : "plain" }];
 }
 
-/** "Total", "Grand total:", "Total bottles": a sum under the list, not a wine. */
-const SUM_ROW = /^(?:(?:grand|sub)[ -]?)?totals?(?: (?:bottles|wines|cost|value|stock|inventory))*:?$/i;
+/** "Total", "Grand total:", "Sum", "Total bottles": a sum of other rows, not a wine. */
+const SUM_ROW = /^(?:sum|(?:(?:grand|sub)[ -]?)?totals?)(?: (?:of|bottles?|wines?|costs?|values?|stock|inventory|qty|quantity|count|price))* ?:?$/i;
 
 type Read = Omit<PlanLine, "producer" | "wine" | "sure" | "full"> & { name: string; producerCell: string };
 
-type Rules = { currency: string; digits: number; commas: boolean; width: number };
-function readRow({ row, cells }: SheetRow, { at }: Columns, { currency, digits, commas, width }: Rules): Read | LeftOut | null {
+/** `named` is up to the last heading with words, `width` counts the empty ones after it too. */
+type Rules = { currency: string | null; digits: number; commas: boolean; width: number; named: number };
+function readRow({ row, cells }: SheetRow, { at, marks: headed }: Columns, { currency, digits, commas, width, named }: Rules): Read | LeftOut | null {
   const cell = (field: keyof Columns["at"]) => (at[field] === undefined ? "" : (cells[at[field]] ?? "").replace(/\s+/g, " ").trim());
   const [name, producerCell, vintage, size, bottles, cost, total] = [cell("wine"), cell("producer"), cell("vintage"), cell("volume"), cell("bottles"), cell("cost"), cell("total")];
   const shown = [producerCell, name, vintage, size, bottles, cost, total].filter(Boolean).join(" · ");
   if (shown === "") return null;
   const out = (reason: string): LeftOut => ({ row, text: shown, reason });
   if (name === "" && producerCell === "") return out("There is no wine name in this row.");
-  if (producerCell === "" && vintage === "" && SUM_ROW.test(name)) return out("This is a total of other rows, not a wine.");
-  if (cells.slice(width).some((extra) => extra.trim() !== "")) return out("This row has more columns than the headings, so its numbers can't be told apart.");
+  if (vintage === "" && (SUM_ROW.test(producerCell) || (producerCell === "" && SUM_ROW.test(name)))) return out("This is a total of other rows, not a wine.");
+  if (cells.length > width || cells.slice(named).some((extra) => extra.trim() !== "")) return out("This row has more columns than the headings, so its numbers can't be told apart.");
   const volume = parseVolume(size);
   if (volume === "invalid") return out(`"${size}" is not a bottle size.`);
   const notes: PlanLine["notes"] = [];
@@ -70,7 +73,7 @@ function readRow({ row, cells }: SheetRow, { at }: Columns, { currency, digits, 
   const year = parseVintage(vintage.replace(/^(\d{4})\.0+$/, "$1"));
   if (!year) note("vintage_unread", `"${vintage}" is not a year, so the vintage is saved as not known.`);
 
-  const amount = bottles === "" ? null : amountText(bottles, commas);
+  const amount = bottles === "" ? null : numberIn(bottles, commas);
   const count = amount === null ? 0 : Math.floor(Number(amount));
   if (count > CELLAR_BOTTLES_MAX) return out(`${bottles} bottles is more than one row can hold.`);
   if (at.bottles !== undefined) {
@@ -80,27 +83,31 @@ function readRow({ row, cells }: SheetRow, { at }: Columns, { currency, digits, 
   }
 
   let costMinor: string | null = null;
-  const mark = cost === "" ? null : otherCurrency(cost, currency);
-  const price = cost === "" || mark !== null ? null : amountText(cost, commas);
+  const money = cost === "" ? null : moneyIn(cost, commas);
+  const foreign = money !== null && currency !== null && [...money.marks, ...headed].some((mark) => !markFits(mark, currency));
+  const price = money === null || foreign ? null : money.amount;
   if (price !== null) {
     const { minor, rounded } = minorUnits(price, digits);
     if (minor > CELLAR_COST_MAX) return out(`A cost of ${cost} is more than one bottle can have.`);
     costMinor = String(minor);
-    if (rounded) note("cost_rounded", `The cost ${cost} is rounded.`);
-  } else if (mark !== null) note("cost_unread", `The cost is ${cost}, but costs are saved in ${currency}. None is saved.`);
+    if (rounded && currency !== null) note("cost_rounded", `The cost ${cost} is rounded.`);
+  } else if (foreign) note("cost_unread", `The cost is ${[...headed, cost].join(" ")}, but costs are saved in ${currency}. None is saved.`);
   else if (at.cost !== undefined) note(cost === "" ? "no_cost" : "cost_unread", cost === "" ? "The sheet gives no cost." : `"${cost}" is not a cost, so none is saved.`);
-  const sum = total === "" ? null : amountText(total, commas);
+  const sum = total === "" ? null : moneyIn(total, commas)?.amount ?? null;
   if (sum !== null && price !== null && amount !== null && Math.abs(Number(price) * Number(amount) - Number(sum)) > 0.011) {
     note("total_differs", `The sheet's total is ${total}, but ${bottles} × ${cost} is ${(Number(price) * Number(amount)).toFixed(digits)}. The cost per bottle is used.`);
   }
   return { row, name, producerCell, ...(year ?? { vintageKind: "unknown" as const }), volumeMl: volume ?? DEFAULT_VOLUME_ML, assumedSize: volume === null, bottles: count, costMinor, notes };
 }
 
-export function planCellar(file: CellarFile, currency: string): CellarPlan {
+/** Without a currency the costs are only a first reading: choosing one reads the sheet again. */
+export function planCellar(file: CellarFile, currency: string | null): CellarPlan {
   const picked = file.sheets.map((sheet) => ({ sheet, columns: findColumns(sheet.rows) })).find((item) => item.columns !== null);
   if (!picked?.columns) throw new SheetError("No row names the columns. The sheet needs a heading such as Wine Name, with Vintage, Quantity or Cost beside it.");
   const { sheet, columns } = picked;
-  const rules: Rules = { currency, digits: currencyDigits(currency), commas: sheet.text === "semicolons", width: sheet.text ? sheet.rows[columns.header].cells.length : Infinity };
+  // Only a text file can shift: a workbook says itself in which column a cell stands.
+  const headings = sheet.text ? sheet.rows[columns.header].cells : null;
+  const rules: Rules = { currency, digits: currency === null ? 2 : currencyDigits(currency), commas: sheet.text === "semicolons", width: headings?.length ?? Infinity, named: headings ? headings.findLastIndex((name) => name.trim() !== "") + 1 : Infinity };
   const otherSheets = file.sheets.filter((item) => item !== sheet && item.rows.some((row) => row.cells.some(Boolean))).map((item) => item.name);
   const leftOut: LeftOut[] = [];
   const read: Read[] = [];
@@ -146,6 +153,7 @@ export function renameProducer(lines: PlanLine[], from: string, to: string): Pla
     if (line.producer !== from) return line;
     const words = line.full?.split(" ") ?? [];
     const end = words.findIndex((_, index) => foldName(words.slice(0, index + 1).join(" ")) === wanted) + 1;
-    return { ...line, producer, wine: end > 0 && end < words.length ? words.slice(end).join(" ") : line.wine, sure: true };
+    const wine = end > 0 && end < words.length ? words.slice(end).join(" ") : line.wine;
+    return setupNameSchema.safeParse(wine).success ? { ...line, producer, wine, sure: true } : line;
   });
 }

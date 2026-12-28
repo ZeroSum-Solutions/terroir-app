@@ -1,11 +1,13 @@
 "use client";
 
+import { ChevronDown } from "lucide-react";
 import { useMemo, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import type { CostCurrency } from "@/domains/pilot/receiving/cost";
 import type { LeftOut, PlanLine } from "@/domains/setup/cellar-import/plan";
 import { describeVintage, describeVolume } from "@/domains/setup/wine-csv";
+import { cn } from "@/lib/utils";
 import { INPUT } from "../setup-api";
 import { counted, fileNotes, notedLines, totalsOf, valueWords } from "./review-words";
 import type { Review } from "./use-cellar-import";
@@ -71,7 +73,7 @@ function Fold({ title, children }: { title: string; children: React.ReactNode })
   const [open, setOpen] = useState(false);
   return (
     <details onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="flex min-h-11 cursor-pointer items-center text-control font-medium focus-ring">{title}</summary>
+      <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-sm text-control font-medium focus-ring">{title}<ChevronDown size={24} strokeWidth={2} aria-hidden="true" className={cn("shrink-0 text-ink-soft motion-safe:transition-transform motion-safe:duration-200", open && "rotate-180")} /></summary>
       {open ? <div className="mt-xs grid gap-sm">{children}</div> : null}
     </details>
   );
