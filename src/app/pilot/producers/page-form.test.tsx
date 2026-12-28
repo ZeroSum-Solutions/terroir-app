@@ -286,7 +286,9 @@ describe("changing the page", () => {
       server.nextSend = [new Response("<html>", { status })];
       await submit();
     }
+    server.nextSend = [Response.json({ code: "SAFETY_SLOW_DOWN", message: "Wait a moment." }, { status: 429 })];
     await submit();
-    expect([server.sent.length, new Set(server.sent.map((one) => one.operationKey)).size]).toEqual([3, 1]);
+    await submit();
+    expect([server.sent.length, new Set(server.sent.map((one) => one.operationKey)).size]).toEqual([4, 1]);
   });
 });

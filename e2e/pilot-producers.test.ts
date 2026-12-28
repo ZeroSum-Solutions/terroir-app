@@ -38,6 +38,8 @@ test("a member adds and claims a producer, a moderator says yes, and the team ed
   // Ada adds what is missing. The page belongs to nobody yet.
   await adaPage.goto("/pilot/producers");
   await adaPage.getByRole("link", { name: "Add a missing producer" }).click();
+  // The page before it has a search field with the same label.
+  await expect(adaPage.getByRole("heading", { level: 1, name: "Add a producer" })).toBeVisible();
   await adaPage.getByLabel("Name of the producer").fill(producer);
   await adaPage.getByLabel("Country", { exact: true }).selectOption("ES");
   await button(adaPage, "Add producer").click();
