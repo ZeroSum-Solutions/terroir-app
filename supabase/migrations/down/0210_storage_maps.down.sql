@@ -6,7 +6,8 @@ lock table public.tenants,public.personal_contexts,public.custody_locations,publ
 do $$begin
  if exists(select 1 from public.storage_units) or exists(select 1 from public.slot_events) or exists(select 1 from member_internal.requests where kind='storage_map') then raise exception using errcode='55000',message='STORAGE_MAPS_DOWN_REQUIRES_NO_ROWS';end if;
 end $$;
-drop trigger physical_bottles_empty_slot_trg on public.physical_bottles;
+-- Its trigger on the bottles goes with it.
+drop function member_internal.empty_slot() cascade;
 create or replace function member_internal.can_see(p_viewer uuid,p_kind text,p_item uuid) returns boolean
 language plpgsql stable security definer set search_path='' as $$
 begin
@@ -30,7 +31,7 @@ begin
  return gone is not null;
 end $$;
 drop function public.run_storage_command(uuid,uuid,jsonb),member_internal.arrange_bottles(public.storage_units,jsonb,timestamptz),member_internal.assert_storage_place(uuid,uuid),
- member_internal.slots_after(uuid,jsonb),member_internal.bottle_spot(uuid),member_internal.empty_slot(),member_internal.leave_slots(uuid[],text,timestamptz);
+ member_internal.slots_after(uuid,jsonb),member_internal.bottle_spot(uuid),member_internal.leave_slots(uuid[],text,timestamptz);
 drop table public.slot_events,public.slot_placements,public.storage_units;
 drop function member_internal.slot_name(jsonb,integer,integer,integer),member_internal.has_slot(jsonb,integer,integer,integer),member_internal.storage_command_ok(jsonb),
  member_internal.address_ok(jsonb),member_internal.corners_ok(jsonb),member_internal.grid_ok(jsonb,boolean),member_internal.has_keys(jsonb,text[]),
