@@ -702,12 +702,37 @@ It must say `UPDATE 2`. `UPDATE 0` means that nobody can work at the desk.
 To stop new listings, enquiries and offers at once: `update public.surface_switches set is_on = false, changed_at = clock_timestamp() where kind in ('listing', 'listing_enquiry');`
 What was listed stays readable, and can still be ended, reported, hidden and blocked.
 
+### Migration 0220 on a database in use
+
+0220 adds seven empty tables for producer pages, an index on the producer's name of every wine page, and triggers on `member_profiles`
+and `member_blocks`. It stands in front of `item_facts`, `can_see`, `could_open` and `is_party`, which
+keep their text as `item_facts_but_pages` and so on and answer for every other kind. A later migration that adds a kind replaces those.
+
+- **Adding, claiming, editing and inviting start switched off**, by the row `producer_page` of `surface_switches`. Reading, withdrawing,
+  saying no, leaving and the moderators' decisions need no switch.
+- **Accepting a claim hands the page to that person.** Nothing proves who somebody is: the moderator reads the statement, checks it
+  outside Terroir, and writes down why. Only moderators read it later.
+- **A moderator who ever claimed a page or worked on it can't decide its claims.** About a report of it, neither can whoever added it.
+  Somebody else has to.
+- **A page can't be deleted.** Hiding it at the desk takes it out of every list and from every reader but its team. A manager can still change its words, but nobody
+  can claim it, be invited or join.
+- **The undo stops once a page exists**, or a report or a decision about one, with `PRODUCER_PAGES_DOWN_REQUIRES_NO_ROWS`. From then on,
+  repair forward.
+
+To open producer pages, once per environment. The database is at 0220 or later, the code that runs has `/pilot/producers` and
+`/pilot/safety/desk`, and two people are moderators (0204 above says how). As `postgres`:
+`update public.surface_switches set is_on = true, changed_at = clock_timestamp() where kind = 'producer_page' and (select count(*) from public.moderator_grants g where g.revoked_at is null and member_internal.moderator_refusal(g.actor_id) is null) > 1;`
+It must say `UPDATE 1`. `UPDATE 0` means that fewer than two moderators can work at the desk.
+
+To stop new pages, claims and edits at once: `update public.surface_switches set is_on = false, changed_at = clock_timestamp() where kind = 'producer_page';`
+What is there stays readable, and can still be reported and hidden.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218` and `0219`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219` and `0220`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
