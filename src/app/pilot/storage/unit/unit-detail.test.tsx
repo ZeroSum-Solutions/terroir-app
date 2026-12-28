@@ -226,6 +226,19 @@ describe("until what is saved is on the page", () => {
     expect(alerts()).toEqual([STORAGE_REFUSALS.STORAGE_NOT_FOUND.message]);
     await press("Cancel");
     expect([alerts(), document.querySelector("form"), shown.querySelector("h1")!.textContent]).toEqual([[STORAGE_REFUSALS.STORAGE_NOT_FOUND.message], null, "Storage unit"]);
+    expect(document.activeElement).toBe(why());
+  });
+
+  it("keeps what is typed when it finds out by itself that another phone deleted it", async () => {
+    await open();
+    await press("Change");
+    await fill({ Name: "Mine" });
+    const name = field("Name");
+    await command(server, { kind: "delete_unit", unitId, expectedVersion: 1, takesOut: 1 });
+    await comeBack();
+    expect([alerts(), field("Name") === name, name.value]).toEqual([[STORAGE_REFUSALS.STORAGE_NOT_FOUND.message], true, "Mine"]);
+    await press("Cancel");
+    expect([alerts(), document.querySelector("form"), document.activeElement === why()]).toEqual([[STORAGE_REFUSALS.STORAGE_NOT_FOUND.message], null, true]);
   });
 });
 
@@ -254,6 +267,17 @@ describe("deleting it", () => {
     expect(document.activeElement).toBe(button("Delete"));
     await press("Delete");
     expect(shown.textContent).toContain("2 bottles lose their slots and stay in Test kitchen.");
+  });
+
+  it("asks for another look when the page itself has read of more bottles since", async () => {
+    const shown = await open();
+    await press("Delete");
+    await command(server, { kind: "arrange", unitId, expectedVersion: 1, moves: [{ bottleId: bottles[1], from: null, to: { row: 1, column: 1, place: 1 } }] });
+    await comeBack();
+    expect(shown.textContent).toContain("2 of 3 slots filled");
+    expect(shown.textContent).toContain("1 bottle loses its slot");
+    await press("Delete it");
+    expect([alerts(), await stored() === null]).toEqual([[STORAGE_REFUSALS.STORAGE_COUNT_CHANGED.message], false]);
   });
 
   it("keeps it when the person thinks again", async () => {

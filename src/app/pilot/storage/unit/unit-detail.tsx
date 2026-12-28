@@ -48,6 +48,12 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
   const unread = stale && refused !== null && !saved;
   useEffect(() => { if (unread && buttons.current?.contains(document.activeElement)) showWhy(); }, [unread]);
 
+  /** Gone, but what the person typed stays until they stop. The server saves nothing for it any more. */
+  const shown = value ?? (doing === "change" && refused?.code === "STORAGE_NOT_FOUND" ? seen : null);
+  const missing = !shown && refused !== null && seen !== null;
+  // What had the focus went with the unit.
+  useEffect(() => { if (missing && (document.activeElement ?? document.body) === document.body) showWhy(); }, [missing]);
+
   const all = storageHref(cellar.tenantId);
   const back = <Link href={all} onClick={guarded(all)} className="inline-flex min-h-11 items-center text-control underline focus-ring">All storage</Link>;
   if (refused?.code === "not_ready") return <Named title={TITLE}><p className="text-control text-ink-soft">{refused.words}</p></Named>;
@@ -56,7 +62,7 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
     if (seen) leaveWords(cellar, `${seen.unit.name} is deleted.${seen.unit.filled > 0 ? ` Its bottles stay in ${placeWords(seen.unit.place.path)}.` : ""}`);
     router.push(all);
   }
-  if (!value) {
+  if (!shown) {
     // It can be deleted already while the answer is still on its way.
     if (removal.busy || gone) return <Named title={TITLE}><p role="status" className="text-control text-ink-soft">{gone ? "Deleted" : "Deleting…"}</p></Named>;
     if (!refused) return <Named title={TITLE}><p role="status" className="text-control text-ink-soft">Loading…</p></Named>;
@@ -64,12 +70,14 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
     const again = async () => { if (await removal.resend()) deleted(); };
     return (
       <Named title={TITLE}>
-        {removal.problem && removal.unsure ? <Failed words={removal.problem.words} onRetry={again} verb="Send again" /> : <Failed words={refused.words} onRetry={reload} />}
+        <div ref={page}>
+          {removal.problem && removal.unsure ? <Failed words={removal.problem.words} onRetry={again} verb="Send again" /> : <Failed words={refused.words} onRetry={reload} />}
+        </div>
         <p>{back}</p>
       </Named>
     );
   }
-  const { unit, loose } = value;
+  const { unit, loose } = shown;
   const place = placeWords(unit.place.path);
   /** After a save, or an answer that refused it or never came, what is saved is something else than the page shows. */
   const close = (again: boolean, done = false) => { closed.current = doing; setDoing(null); setSaved(done); if (again) reload(); };
