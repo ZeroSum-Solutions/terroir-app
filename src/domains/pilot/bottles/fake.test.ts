@@ -366,9 +366,10 @@ describe("what the owner says about the past", () => {
     const ahead = { ...GIFT, when: "2026-06" };
     for (const command of [tell(ahead), { kind: "correct_claim", bottleId: bottle, entryId, claim: ahead } as const]) expect(await send(ann, command)).toEqual(refused("BOTTLES_DATE_AHEAD"));
     for (const command of finishCommands(await look(), { kind: "pour" })) await done(command);
+    await done(tell({ ...GIFT, when: null }));
     fake.retire(bottle);
     await done(tell({ ...GIFT, when: null }));
-    expect(await kinds()).toEqual(["claim", "claim", "added", "open", "pour", "close"]);
+    expect(await kinds()).toEqual(["claim", "claim", "claim", "added", "open", "pour", "close"]);
   });
 });
 
@@ -508,15 +509,16 @@ describe("pages", () => {
   });
 
   it("refuses a place in another read", async () => {
-    fake.add(actor(ann), { ...TINTO, count: BOTTLES_PAGE_LIMIT, page: { wineId: WINE, editionId: OLD } });
+    const own = fake.add(actor(ann), { ...TINTO, count: BOTTLES_PAGE_LIMIT, page: { wineId: WINE, editionId: OLD } });
     expect((await read({ view: "wine", wineId: WINE })).next).toBeNull();
-    fake.add(actor(ann), { ...TINTO, page: { wineId: WINE, editionId: OLD } });
+    own.push(...fake.add(actor(ann), { ...TINTO, page: { wineId: WINE, editionId: OLD } }));
     const { rows, counts, next } = await read({ view: "wine", wineId: WINE });
     const place = next ?? "";
     expect(counts.sealed).toBe(BOTTLES_PAGE_LIMIT + 1);
     // It goes on from where the last bottle stood, also when that one has another state now.
     await done(open(rows[BOTTLES_PAGE_LIMIT - 1]));
-    expect((await read({ view: "wine", wineId: WINE, after: place })).rows).toHaveLength(1);
+    const left = own.filter((one) => !rows.some(({ bottleId }) => bottleId === one));
+    expect((await read({ view: "wine", wineId: WINE, after: place })).rows.map(({ bottleId }) => bottleId)).toEqual(left);
     for (const query of [{ view: "records" }, { view: "gone" }, { view: "wine", wineId: WINE, editionId: OLD }, { view: "bottle", id: bottle }] as BottlesQuery[]) {
       for (const wrong of [place, "made up"]) expect(await fake.as(ann.accountId).read({ ...query, after: wrong })).toEqual(refused("BOTTLES_REQUEST_INVALID"));
     }

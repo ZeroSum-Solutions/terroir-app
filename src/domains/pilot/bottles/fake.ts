@@ -9,6 +9,9 @@ import {
 /**
  * The Bottles port in memory, for tests and local screens until the migration is connected. It follows the rules that `port.ts`
  * gives the database, and does what the collection page and Storage do to a bottle. It is never a production adapter.
+ *
+ * It is simpler than the database in this: a person has one collection, which stays open to them. It knows no vintages of a wine
+ * page and no merged pages, takes the caller's word that a slot is free, makes no counts, and its clock never goes back.
  */
 
 /** The fake reads an account again on every call, so a test can change it. */
