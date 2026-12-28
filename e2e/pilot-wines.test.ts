@@ -133,7 +133,8 @@ test("a restaurant and a collector link their own wine to one page, and nobody s
 });
 
 /** Finding by words, adding what isn't there, and finding it again. Each run leaves one invented member and one page. */
-test("a member finds no wine, adds it, and a visitor finds it by its words and by its label", async ({ openSession, page: visitor }) => {
+test("a member finds no wine, adds it, and a visitor finds it by its words and by its label", async ({ openSession, page: visitor, winePages }) => {
+  expect(winePages, "wine pages are switched on for this test").toBeDefined();
   test.setTimeout(300_000);
   const ada = newcomer("Ada Example"), mark = ada.handle.slice(-8), member = await openSession();
   const producer = `Domaine Exemple ${mark}`, name = "Cuvée Trouvée", row = new RegExp(`^${name}`);
