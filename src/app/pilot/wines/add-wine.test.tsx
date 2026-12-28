@@ -171,6 +171,41 @@ describe("adding a wine", () => {
     expect(JSON.stringify([{ ...sessionStorage }, { ...localStorage }, window.location.href])).not.toContain("Exemple");
   });
 
+  /** Refused for something to answer elsewhere, so that what was typed is kept. */
+  const refusedOnce = async () => {
+    const page = await open();
+    server.onSend = async () => Response.json({ code: "PEOPLE_NOT_JOINED", message: "Join first." }, { status: 403 });
+    await fill(page, NAMES);
+    await submit(page);
+    server.onSend = async (reply) => reply();
+    return page;
+  };
+
+  it.each(["on the same page", "after coming back"])("forgets what was typed once the wine turns out to be here already, %s", async (where) => {
+    let page = await refusedOnce();
+    if (where === "after coming back") {
+      await cleanup();
+      page = await open();
+      expect(input(page, "name").value).toBe("Cuvée Neuve");
+    }
+    server.same = [row(1, { name: "Cuvée Neuve" })];
+    await submit(page);
+    expect(visible(page)).toContain("Is it one of these?");
+    expect(await follows(page.querySelector("li a")!)).toBe(true);
+    await cleanup();
+    expect(input(await open(), "name").value).toBe("");
+  });
+
+  it("forgets what was typed when the server says that nobody is signed in, though no session change was heard", async () => {
+    const page = await refusedOnce();
+    server.account = null;
+    await backToTab();
+    expect(page.querySelector("form")).toBeNull();
+    server.account = ADA;
+    await backToTab();
+    expect(input(page, "name").value).toBe("");
+  });
+
   it("stops when there are too many wines with the same names, and never forgets one that was looked at", async () => {
     server.same = Array.from({ length: 101 }, (_, n) => row(n + 1, { name: "Cuvée Neuve" }));
     const page = await open();
