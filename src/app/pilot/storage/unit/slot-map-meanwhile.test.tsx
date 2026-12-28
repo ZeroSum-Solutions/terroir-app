@@ -121,6 +121,21 @@ describe("when another phone moves the bottles", () => {
     expect(document.activeElement?.textContent).toMatch(/^That was saved, and the slots were changed again/);
   });
 
+  it("doesn't offer Undo again when the bottle comes back after it was seen elsewhere", async () => {
+    await rack.put(rack.red[0], at(1, 1));
+    await open();
+    await pressSlot("1/1");
+    await pressNamed(`Move ${RED}`);
+    await pressSlot("1/2");
+    expect(button("Undo").disabled).toBe(false);
+    await rack.put(rack.red[0], at(1, 3), at(1, 2));
+    await comeBack();
+    await rack.put(rack.red[0], at(1, 2), at(1, 3));
+    await comeBack();
+    expect(status()[0]).toMatch(/^That was saved, and the slots were changed again/);
+    expect(() => button("Undo")).toThrow();
+  });
+
   it("doesn't say where a bottle is after sending again, until the slots were read", async () => {
     await rack.put(rack.red[0], at(1, 1));
     await open();
@@ -169,6 +184,23 @@ describe("while a change is on its way", () => {
     await press("Send again");
     expect(new Set(rack.server.sent.map(({ operationKey }) => operationKey)).size).toBe(1);
     expect([await rack.saved(), alerts()]).toEqual([[[rack.red[0], at(1, 2)]], []]);
+  });
+
+  it("says it when what is saved can't be loaded beside an unclear change, and takes a press on a slot to the words", async () => {
+    await rack.put(rack.red[0], at(1, 1));
+    await open();
+    await pressSlot("1/1");
+    await pressNamed(`Move ${RED}`);
+    rack.server.next = ["lost"];
+    await pressSlot("1/2");
+    await act(async () => opening("1/3").focus());
+    await pressSlot("1/3");
+    expect(document.activeElement?.textContent).toContain("we don’t know if this was saved");
+    rack.server.nextRead = ["lost"];
+    await press("See what is saved");
+    expect(status()).toEqual(["We couldn’t load the slots again. Check the connection."]);
+    await press("Try again");
+    expect([status(), alerts()[0]]).toEqual([[], expect.stringContaining("we don’t know if this was saved")]);
   });
 
   it("holds the page and keeps the answer, also when the rack was deleted meanwhile", async () => {

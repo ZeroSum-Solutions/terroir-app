@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { STORAGE_REFUSALS } from "@/domains/pilot/storage/port";
 import { cleanup, mount } from "@/test/render";
 import { alerts, button, settle } from "../storage-test-helpers";
-import { at, inSheet, opening, press, pressNamed, pressSlot, RED, sheet, status, testRack, WHITE } from "./slot-map-test-helpers";
+import { at, comeBack, inSheet, opening, press, pressNamed, pressSlot, RED, sheet, status, testRack, WHITE } from "./slot-map-test-helpers";
 import { UnitDetail } from "./unit-detail";
 
 const page = vi.hoisted(() => ({ query: "" }));
@@ -138,6 +138,19 @@ describe("moving and taking out", () => {
     expect(rack.server.sent).toEqual([]);
     expect(status()).toEqual([]);
     expect(document.activeElement).toBe(opening("1/1"));
+  });
+
+  it("doesn't say that a pile is full any more once another phone took a bottle out of it", async () => {
+    for (const bottleId of rack.red) await rack.put(bottleId, at(3, 1, null));
+    await rack.put(rack.white[0], at(1, 1));
+    await open();
+    await pressSlot("1/1");
+    await pressNamed(`Move ${WHITE}`);
+    await pressSlot("3/1");
+    const [[, slot]] = (await rack.saved()).filter(([id]) => id === rack.red[0]);
+    await rack.put(rack.red[0], null, slot);
+    await comeBack();
+    expect(status()).toEqual([`Moving ${WHITE}. Press where it goes.`]);
   });
 
   it("stops moving when the same opening is pressed again", async () => {

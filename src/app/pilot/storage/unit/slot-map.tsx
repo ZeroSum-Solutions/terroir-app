@@ -17,7 +17,7 @@ import { Trouble } from "./trouble";
 
 type Opened = StorageRead<"unit">;
 /** What to say when a change is saved, and the moves that would undo it. They name slots of the rows as they were at `version`. */
-export type Step = { version: number; moves: Move[]; words: string; undo: boolean; /** It was sent again, so other changes can have come after it. */ again?: boolean };
+export type Step = { version: number; moves: Move[]; words: string; undo: boolean; /** It was sent again, so other changes can have come after it. */ again?: boolean; /** Nothing was changed, because this pile is full. */ full?: Opening; /** The slots were seen to be otherwise since. Then it stays past, also when they are the same again. */ past?: boolean };
 /** A closing sheet keeps the page behind it silent for a moment, and a screen reader would miss what appears there then. */
 const QUIET_MS = 60;
 
@@ -75,6 +75,10 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
   const moving = found && mover && mover.version === unit.unitVersion && sameSlot(found, mover.from) && !mover.off ? found : null;
   const off = found ? "moved" : "gone";
   if (mover && !moving && mover.off !== off) setMover({ ...mover, off });
+  /** Whether the slots still show what a change did. Another phone can have changed them since, also before an answer that came late. */
+  const stands = ({ version, moves, full, past }: Step) => !past && version === unit.unitVersion && (!full || roomIn(unit.rows, bottles, full).length === 0)
+    && moves.every(({ bottleId, to }) => { const now = find(bottleId); return to && now ? sameSlot(now, to) : !to && !now; });
+  if (said && !stale && !said.past && !stands(said)) setSaid({ ...said, past: true });
   const waiting = busy || problem !== null || stale;
   // The slots can come under a finger that pressed Cancel twice. A sheet that closes has a guard of its own.
   const settled = useSettledPress(null);
@@ -103,6 +107,8 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
     if (document.activeElement === document.body) (bar.current?.querySelector<HTMLElement>("[data-why]") ?? section.current?.querySelector<HTMLElement>('[data-opening][tabindex="0"]'))?.focus({ preventScroll: true });
   });
 
+  /** A press while nothing can be changed goes to the reason, when there is one that the person has to answer. */
+  const showWhy = () => { if (problem || refused) bar.current?.querySelector<HTMLElement>("[data-why]")?.focus(); };
   /** Without an opening it is the first one, or the one that had the focus last. */
   const focusOn = (to: Opening | null) => setFocus((before) => ({ at: { row: to?.row ?? 0, column: to?.column ?? 0 }, turn: (before?.turn ?? 0) + 1 }));
   /** Nothing of a change is under way any more. */
@@ -147,7 +153,7 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
     if (moving.row === to.row && moving.column === to.column) return stop();
     if (!row.pile) return put(moving, { ...to, place: 1 });
     if (roomIn(unit.rows, bottles, to).length > 0) return put(moving, { ...to, place: null });
-    setSaid({ version: unit.unitVersion, moves: [], undo: false, words: `${openingName(to)} is full. Choose another one, or take a bottle out of it first.` });
+    setSaid({ version: unit.unitVersion, moves: [], undo: false, full: to, words: `${openingName(to)} is full. Choose another one, or take a bottle out of it first.` });
   }
   function stop() {
     focusOn(moving);
@@ -166,17 +172,15 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
   }
 
   const trouble = problem ? <Trouble problem={problem} check={cellar.check} onAgain={unsure ? () => { if (last) void carryOut({ ...last, again: true }, resend()); } : null} onLook={look} /> : null;
-  /** Whether the slots still show what a change did. Another phone can have changed them since, also before an answer that came late. */
-  const stands = ({ version, moves }: Step) => version === unit.unitVersion && moves.every(({ bottleId, to }) => { const now = find(bottleId); return to && now ? sameSlot(now, to) : !to && !now; });
   /** The one thing to say above the slots, with what can be done about it. `more` is said after it, and goes again. */
   const saidWords = said?.again && stale ? "Your change was saved." : said?.words;
   function notice(): { words: string; more?: string; button?: ReactNode; strong?: boolean } | null {
     if (busy) return { words: "Saving…" };
-    if (problem) return null;
     if (stale && refused) {
       const again = <PressButton size="sm" onClick={() => { focusOn(last && openingOf(last.moves)); reload(); }}>Try again</PressButton>;
       return { words: `${said ? `${saidWords} But we` : "We"} couldn’t load the slots again. Check the connection.`, button: again };
     }
+    if (problem) return null;
     if (mover && !moving) return { words: found ? `${mover.words} or its rows were changed meanwhile, so it isn’t being moved. Press its slot to start again.` : `${mover.words} has no slot here any more, so there is nothing to move.` };
     if (moving) return { words: said && stands(said) ? said.words : `Moving ${mover!.words}. Press where it goes.`, strong: true, button: <PressButton size="sm" onClick={stop}>Don’t move it</PressButton> };
     if (open && !at) return { words: "The rows were changed meanwhile, so that slot was closed. Press it again." };
@@ -207,7 +211,7 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
         {/* One of these stands here, so the slots move as little as they can. */}
         {moving ? (single === 0 ? null : <p className="text-control text-ink-soft">{single < unit.rows.length ? "In a slot for one bottle, two bottles change places." : "If there is a bottle already, the two change places."}</p>)
           : now && !(stale && !said) ? null : <p className="text-control text-ink-soft">Press a slot to see what is in it. Row 1 is at the top, and column 1 on the left.</p>}
-        <SlotGrid label={`Slots of ${unit.name}`} rows={unit.rows} show={show} onPress={press} waiting={waiting} focus={focus} />
+        <SlotGrid label={`Slots of ${unit.name}`} rows={unit.rows} show={show} onPress={press} waiting={waiting} onWaiting={showWhy} focus={focus} />
       </div>
       {at ? (
         <OpeningSheet
