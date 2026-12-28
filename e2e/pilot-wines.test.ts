@@ -201,6 +201,8 @@ test("a member watches a wine, sees what is new in its story, and a visitor read
   await expect(member.getByRole("heading", { name: "New about this wine" })).toBeVisible();
   await expect(member.getByRole("listitem").filter({ hasText: producer }).getByText("1 new", { exact: true })).toBeVisible();
   await assertNoSeriousA11yViolations(member, "the watched wines");
+  // The list takes no press for a moment after it came, as in `press`.
+  await member.waitForTimeout(500);
   await member.getByRole("link", { name: new RegExp(name) }).click();
   await expect(story.getByText("The 2016 vintage was added to Terroir.")).toBeVisible();
 
