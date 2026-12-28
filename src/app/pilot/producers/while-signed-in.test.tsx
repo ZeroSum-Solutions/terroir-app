@@ -9,10 +9,10 @@ import { useFocusHome } from "./use-focus-home";
 import { WhileSignedIn } from "./while-signed-in";
 
 const accountId = "00000000-0000-4000-8000-000000000001";
-let down = false;
+let down = false, out = false;
 beforeEach(() => {
-  down = false;
-  vi.stubGlobal("fetch", vi.fn(async () => (down ? new Response("<html>", { status: 502 }) : Response.json({ accountId, email: null }))));
+  down = out = false;
+  vi.stubGlobal("fetch", vi.fn(async () => (down ? new Response("<html>", { status: 502 }) : out ? Response.json({ message: "Sign in again." }, { status: 401 }) : Response.json({ accountId, email: null }))));
 });
 afterEach(async () => {
   await cleanup();
@@ -44,6 +44,16 @@ it("offers to clear what was typed only on a page that is a form", async () => {
     await comeBack(false);
     expect(buttons()).toEqual(typing ? ["Try again", "Clear what I typed"] : ["Try again"]);
   }
+});
+
+it("keeps nothing of somebody who was signed out, also when the next check gets no answer", async () => {
+  await mount(<WhileSignedIn typing why="Sign in.">{() => <p>Words</p>}</WhileSignedIn>);
+  await settle();
+  out = true;
+  await comeBack(true);
+  expect(document.body.textContent).toContain("You’re signed out");
+  await comeBack(false);
+  expect([document.body.textContent!.includes("Words"), buttons()]).toEqual([false, ["Try again"]]);
 });
 
 it("still finds the focus a place when a sheet has come back and its row then goes", async () => {

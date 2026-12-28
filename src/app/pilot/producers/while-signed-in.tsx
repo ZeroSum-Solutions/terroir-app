@@ -23,6 +23,7 @@ export function WhileSignedIn({ why, typing = false, children }: { /** What sign
   const [cleared, setCleared] = useState(0);
   const known = heldAccount(state)?.accountId ?? null;
   if (state.kind === "ready" && held?.state !== state) setHeld({ accountId: state.account.accountId, session, state, checks: (held?.checks ?? 0) + 1 });
+  if (state.kind === "signed-out" && held !== null) setHeld(null);
   useRetryOnReconnect(state.kind === "unavailable", reload);
   const waits = state.kind === "ready" ? null : { message: state.kind === "unavailable" ? NOBODY : null };
   const content = useSheetsAside(waits);

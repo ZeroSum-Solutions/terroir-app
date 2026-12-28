@@ -110,8 +110,10 @@ function Producer({ id }: { id: string }) {
   const keepFocus = useFocusHome(() => title.current);
 
   const problem = refused ? <OwnProblem refused={refused} onRetry={refresh} back={BACK} /> : null;
+  /** A moderator hid it while a sheet is open. The page is as it was until the sheet closes, or until nobody can say who is here. */
+  const justHidden = Boolean(waiting?.answer.me?.hiddenFor);
   // Somebody else may be here now, and a hidden page is for its team alone.
-  if (shown === null || (shown.session !== changes && shown.answer.me?.hiddenFor)) {
+  if (shown === null || (shown.session !== changes && (shown.answer.me?.hiddenFor || justHidden))) {
     return (
       <>
         <Heading title={title} />
@@ -122,6 +124,7 @@ function Producer({ id }: { id: string }) {
   const { page, me } = shown.answer;
   // After a session change nothing about the reader before it is here any more, not even hidden.
   const reader = shown.session === changes && me && shown.accountId ? { me, accountId: shown.accountId } : null;
+  const veiled = held !== null && justHidden;
   const head = (
     <header>
       <h1 ref={title} tabIndex={-1} className="font-serif outline-none wrap-anywhere">{page.name}</h1>
@@ -156,15 +159,16 @@ function Producer({ id }: { id: string }) {
           </HeldScreen>
         ) : (
           <>
-            {head}
+            {veiled ? <Heading title={title} /> : head}
             {held ? null : problem}
-            {words}
+            {veiled ? null : words}
             {shown.accountId === null ? null : (
               <HeldScreen key="shown" held={held} onRetry={refresh}>
                 {reader ? <div className="grid gap-lg">{own}<div className="flex flex-wrap items-center gap-xs"><ReportButton item={{ kind: "producer_page", id }} accountId={reader.accountId} /></div></div> : null}
               </HeldScreen>
             )}
-            <Wines id={id} />
+            {/* What is for everyone can't be read any more. */}
+            {justHidden ? null : <Wines id={id} />}
           </>
         )}
       </div>

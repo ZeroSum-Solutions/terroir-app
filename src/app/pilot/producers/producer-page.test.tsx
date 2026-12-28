@@ -186,6 +186,32 @@ describe("a producer's page", () => {
     expect([dialog(), button("Report"), text()]).toEqual([null, undefined, expect.stringContaining("A moderator hid this page.")]);
   });
 
+  it("shows nothing of a page that was hidden behind an open report, once nobody can say who is here", async () => {
+    const seen = (words: string) => [...document.querySelectorAll("h1, h2, p")].some((part) => part.textContent!.includes(words) && part.closest("[hidden]") === null);
+    const pageId = await add("Bodega Ejemplo");
+    await accept(server.world, ana.accountId, pageId);
+    await run(server.world, ana.accountId, { kind: "save_page", pageId, expectedVersion: 1, name: "Bodega Ejemplo", region: null, about: "Words a moderator hid." });
+    for (const change of [false, true]) {
+      await cleanup();
+      await server.world.setHidden(pageId, false);
+      await open(<ProducerPage id={pageId} />, ana);
+      await press("Report");
+      await server.world.setHidden(pageId, true);
+      await comeBack();
+      expect([dialog()?.open, seen("Words a moderator hid.")]).toEqual([true, true]);
+      // A sheet that goes away asks once more.
+      server.nextRead = change ? [lost(), lost()] : [lost()];
+      if (change) await act(async () => { window.dispatchEvent(new Event("terroir:session-changed")); });
+      else await comeBack();
+      await settle();
+      expect([seen("Bodega Ejemplo"), seen("Words a moderator hid."), seen("Every wine here"), alertText()]).toEqual([false, false, false, NOT_LOADED]);
+      // The sheet waits for the same person, and for nobody else.
+      expect(dialog()?.open).toBe(change ? undefined : false);
+      await press("Try again");
+      expect([seen("Bodega Ejemplo"), alertText()]).toEqual([true, null]);
+    }
+  });
+
   it("hides what is about its reader, and all of a hidden page, until the newest check has named them", async () => {
     const seen = (words: string) => [...document.querySelectorAll("h1, h2, p, button, a")].some((part) => part.textContent!.includes(words) && part.closest("[hidden]") === null);
     const pageId = await add("Bodega Ejemplo");
