@@ -281,6 +281,28 @@ describe("a connection that drops", () => {
     }
   });
 
+  it.each(["id", "with"])("stops trying once the account is turned off, and says that the message may have arrived (%s)", async (by) => {
+    const wait = await openWithClock(by === "id" ? `id=${await talk()}` : `with=${server.ana.memberId}`);
+    server.next = ["lost"];
+    await type("Hello Ana");
+    await click(button("Send"));
+    await wait(100);
+    expect(page()).toContain("we keep trying");
+    await server.world.set(server.bo.accountId, { turnedOff: true });
+    await wait(3_000);
+    expect(keysSent()).toHaveLength(2);
+    expect([outgoing(), alertText()]).toEqual([["You: Hello Ana"], "This account is turned off, and we got no answer before that, so this may have arrived already."]);
+    expect([page()?.includes("we keep trying"), field(), buttons()]).toEqual([false, null, ["Throw it away"]]);
+    await wait(120_000);
+    expect(keysSent()).toHaveLength(2);
+    // Once it is on again, the person may still not send this one a second time.
+    await server.world.set(server.bo.accountId, { turnedOff: false });
+    await act(async () => window.dispatchEvent(new Event("online")));
+    await wait(60_000);
+    expect(keysSent()).toHaveLength(2);
+    expect(buttons()).not.toContain("Send again");
+  });
+
   it.each(["id", "with"])("says that something is kept while its page can't be loaded, and holds the way out (%s)", async (by) => {
     const query = by === "id" ? `id=${await talk()}` : `with=${server.ana.memberId}`;
     await open(query);

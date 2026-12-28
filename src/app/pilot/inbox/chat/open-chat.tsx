@@ -14,14 +14,14 @@ import inbox from "../inbox.module.css";
 import { nameOf, writeHref } from "../inbox-words";
 import { onceClosed } from "../once-closed";
 import { RequestAnswer } from "../request-answer";
-import { stops, Stopped } from "../stopped";
+import { stops } from "../stopped";
 import { useWhileHere } from "../use-inbox-command";
 import { AboutChat } from "./about-chat";
 import styles from "./chat.module.css";
 import { Composer } from "./composer";
 import { MessageList } from "./message-list";
 import { isUnsent } from "./outbox";
-import { KeptHere, OutgoingList } from "./outgoing-list";
+import { KeptHere, OutgoingList, StoppedChat } from "./outgoing-list";
 import { useChat } from "./use-chat";
 import { useChatPress } from "./use-chat-press";
 import { useGoingOn } from "./use-going-on";
@@ -140,7 +140,7 @@ function Open({ chatId, accountId, check, isLed }: OpenProps) {
   const askAgain = useAskAgain(showsNone && held.chat.other.state !== "former" ? held.chat.other.memberId : null, accountId, check);
   const settledPress = useChatPress(`${held?.chat.state} ${held?.messages.at(-1)?.messageId} ${gone} ${askAgain} ${problem?.words}`, entries);
 
-  if (problem && stops(problem)) return <Stopped refused={problem} />;
+  if (problem && stops(problem)) return <StoppedChat refused={problem} outbox={outbox} />;
   if (isMissing && held === null) return <div {...around} className={styles.chat} onClickCapture={settledPress}><OutgoingList {...outgoing} canSend={false} canWrite={false} /><NoChat /></div>;
   const failed = problem && (held === null || problem.task !== "older") ? (
     <div className="grid justify-items-start gap-sm">

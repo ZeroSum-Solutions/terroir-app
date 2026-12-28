@@ -111,6 +111,10 @@ export function outcomeOf(sent: Sent<ResultOf<SendCommand>>, wasTried: boolean, 
   if (sent.ok) return { tried: true, refused: null, sentAs: sent.value.messageId };
   const { code, words } = sent;
   if (code === "unknown") return null;
+  // No other try changes that. It says nothing of a try before it.
+  if (code === "SETUP_ACTOR_DISABLED") {
+    return { tried: wasTried, sentAs: null, refused: { code, words: `This account is turned off, ${wasTried ? "and we got no answer before that, so this may have arrived already." : "so this wasn’t sent."}` } };
+  }
   const isWord = !isInboxRefusal(code) || (Object.hasOwn(KEYS_GONE, code) && (code !== "INBOX_NOT_FOUND" || to === "chat"));
   if (!isWord && !provesNothingDone(code)) return null;
   if (isWord && wasTried) return { tried: true, sentAs: null, refused: { ...doubt(KEYS_GONE[code]), ...(code === "INBOX_PROFILE_CHANGED" ? { code } : null) } };

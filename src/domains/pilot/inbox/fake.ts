@@ -187,8 +187,8 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
     const { them, found, next } = reached;
     if (next === "wait") refuse("INBOX_REQUEST_WAITS");
     const asks = next === "new_request" || next === "same_request";
-    const spend = assertCanAct(me, asks ? "message_request" : "message");
     assertCanOpen(reached);
+    const spend = assertCanAct(me, asks ? "message_request" : "message");
     if (asks && attached.length > 0) refuse("INBOX_PHOTOS_LATER");
     if (attached.some(({ mediaId }) => photos.get(mediaId) !== me.accountId)) refuse("MEDIA_NOT_FOUND");
     if (wine && !wineAt(wine)) refuse("INBOX_WINE_NOT_FOUND");

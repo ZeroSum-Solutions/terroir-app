@@ -570,6 +570,11 @@ function chatRules(createWorld: () => InboxWorld | Promise<InboxWorld>) {
       for (const other of others.slice(1)) await ana.write(other, "Hello");
       await refused(ana.write(others[1], "Hello?"), "INBOX_REQUEST_WAITS");
       await refused(ana.write(extra, "Hello"), "SAFETY_SLOW_DOWN");
+      // Whoever can't be written to is like nobody then too, so that it doesn't tell who has blocked the writer.
+      const [alone, blocker, unnamed] = [await world.join({ audience: "only_me" }), await world.join({ audience: "only_me" }), await world.join()];
+      await world.block(blocker, ana);
+      await world.set(unnamed.accountId, { nameHidden: true });
+      for (const to of [alone, blocker, unnamed, { accountId: crypto.randomUUID(), memberId: crypto.randomUUID() }]) await refused(ana.write(to, "Hello"), "INBOX_NOT_FOUND");
       // An open chat goes on.
       await ana.reply(chatId, "Still here");
     });

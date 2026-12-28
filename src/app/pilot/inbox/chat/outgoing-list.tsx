@@ -4,7 +4,8 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 
 import inbox from "../inbox.module.css";
 import { besidesWords } from "../inbox-words";
-import { WayOn } from "../stopped";
+import type { Refused } from "../inbox-api";
+import { Stopped, WayOn } from "../stopped";
 import styles from "./chat.module.css";
 import { behind, type Outgoing } from "./outbox";
 import type { UseOutbox } from "./use-outbox";
@@ -16,8 +17,8 @@ export type OutgoingListProps = Pick<UseOutbox, "draft" | "write" | "entries" | 
   /** A first message in doubt can be sent again though nothing new can: the server knows it by its key, and says if it arrived. */ canSettle?: boolean;
 };
 
-/** With the same photos in it, or from a profile that is closed, it would be refused again. */
-const NOT_AGAIN = ["INBOX_PHOTOS_LATER", "MEDIA_NOT_FOUND", "INBOX_PROFILE_CHANGED"];
+/** With the same photos in it, or from a profile that is closed or an account that is turned off, it would be refused again. */
+const NOT_AGAIN = ["SETUP_ACTOR_DISABLED", "INBOX_PHOTOS_LATER", "MEDIA_NOT_FOUND", "INBOX_PROFILE_CHANGED"];
 
 /** What becomes of the photos, and of the messages behind this one, when its words are taken somewhere else. */
 function whatIsLost(entries: Outgoing[], entry: Outgoing, takesPhotos: boolean): string | null {
@@ -88,4 +89,11 @@ export function OutgoingList({ draft, write, entries, isStuck, tryNow, stop, sen
       ) : null}
     </>
   );
+}
+
+/** Why the reader can't use the chat now, with what became of the messages that were stopped by it. */
+export function StoppedChat({ refused, outbox }: { refused: Refused; outbox: UseOutbox }) {
+  const isHere = outbox.entries.some((entry) => entry.refused?.code === "SETUP_ACTOR_DISABLED");
+  if (refused.code !== "SETUP_ACTOR_DISABLED" || !isHere) return <Stopped refused={refused} />;
+  return <div className={styles.chat}><Stopped refused={refused} /><OutgoingList {...outbox} canSend={false} canWrite={false} /></div>;
 }

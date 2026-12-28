@@ -247,8 +247,8 @@ begin
  if chat is not null and (n.chat_id<>chat or n.next like 'new%') then raise exception using errcode='42501',message='INBOX_NOT_FOUND';end if;
  if n.next='wait' then raise exception using errcode='PT409',message='INBOX_REQUEST_WAITS';end if;
  asks:=n.next in ('new_request','same_request');
- perform member_internal.assert_can_act(mine.actor_id,case when asks then 'message_request' else 'message' end,'message');
  if n.next<>'same_chat' and member_internal.profile_access(mine.actor_id,them) is null then raise exception using errcode='42501',message='INBOX_NOT_FOUND';end if;
+ perform member_internal.assert_can_act(mine.actor_id,case when asks then 'message_request' else 'message' end,'message');
  if asks and pictures<>'[]' then raise exception using errcode='PT409',message='INBOX_PHOTOS_LATER';end if;
  if wine<>'null' and member_internal.name_wine((wine->>'wineId')::uuid,(wine->>'editionId')::uuid) is null then raise exception using errcode='42501',message='INBOX_WINE_NOT_FOUND';end if;
  -- Later than every message before it, and than a no, also when the clock steps back.

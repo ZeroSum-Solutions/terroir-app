@@ -100,6 +100,15 @@ describe("what waits in the tab", () => {
     if (outcome) expect(outcome.tried).toBe(why === "doubt");
   });
 
+  it.each([[false, "so this wasn’t sent."], [true, "so this may have arrived already."]])("stops at an account that is turned off (tried before: %s)", (wasTried, end) => {
+    for (const to of ["chat", "member"] as const) {
+      const outcome = outcomeOf({ ok: false, code: "SETUP_ACTOR_DISABLED", words: "Words" }, wasTried, to);
+      expect(outcome).toMatchObject({ tried: wasTried, sentAs: null, refused: { code: "SETUP_ACTOR_DISABLED" } });
+      expect(outcome?.refused?.words).toMatch(/^This account is turned off, /);
+      expect(outcome?.refused?.words.endsWith(end)).toBe(true);
+    }
+  });
+
   it("keeps a refusal that came after the page was left, wherever the message waits by then, and none once it has arrived", () => {
     const one = message("One", { tried: true });
     const sent = { ok: false, code: "INBOX_CLOSED", words: "Not now." } as const;

@@ -240,6 +240,14 @@ select is(pg_temp.said(format('select pg_temp.%s',q)),a,q) from (values('list(nu
 select is(pg_temp.after(format('insert into member_internal.allowance_uses(actor_id,action) select pg_temp.actor(1),%L from generate_series(1,%s)',a,n),format('select pg_temp.said(%L)',q)),'54000 SAFETY_SLOW_DOWN',a||' has its limit') from (values
  ('message',300,'select pg_temp.write(1,96,2,''x'')'),('message_request',20,'select pg_temp.write(1,96,5,''x'')')) v(a,n,q);
 select is(pg_temp.after($$insert into member_internal.allowance_uses(actor_id,action) select pg_temp.actor(1),'message_request' from generate_series(1,20)$$,$$select pg_temp.write(1,96,2,'x')->>'state'$$),'open','no more requests, but the chats go on');
+-- Nor does a spent allowance tell who has blocked the writer: whoever can't be written to is like nobody, before it is counted.
+select is(pg_temp.after(format($$insert into member_internal.allowance_uses(actor_id,action) select pg_temp.actor(1),'message_request' from generate_series(1,20);%s$$,first),format('select pg_temp.said(%L)',q)),a,'with no requests left, '||w) from (values
+ ('select 1','select pg_temp.write(1,96,5,''x'')','54000 SAFETY_SLOW_DOWN','a member who can be written to'),
+ ('select 1','select pg_temp.send(1,96,pg_temp.letter(pg_temp.to_one(2)||jsonb_build_object(''memberId'',pg_temp.key(903)),''x''))','42501 INBOX_NOT_FOUND','a member id that is not there'),
+ ('update public.member_profiles set audience=''only_me'' where member_id=pg_temp.member(5)','select pg_temp.write(1,96,5,''x'')','42501 INBOX_NOT_FOUND','a private member'),
+ ('update public.member_profiles set audience=''only_me'' where member_id=pg_temp.member(5);select pg_temp.block(5,195,''block'',1)','select pg_temp.write(1,96,5,''x'')','42501 INBOX_NOT_FOUND','a private member who blocked the writer'),
+ ('insert into public.moderation_actions(kind,item_id,number,action,rule,note,reports_seen,moderator_actor_id,moderator_member_id,author_actor_id) values(''member_profile'',pg_temp.member(5),1,''hide'',''spam'',''x'',1,pg_temp.actor(7),pg_temp.member(7),pg_temp.actor(5))',
+  'select pg_temp.write(1,96,5,''x'')','42501 INBOX_NOT_FOUND','a member whose name is hidden')) v(first,q,a,w);
 -- Suspended: reads, leaves, says no and deletes, and writes or accepts nothing.
 insert into s_id select 'held',(pg_temp.write(5,97,10,'Hello dan')->>'chatId')::uuid;
 insert into s_id select 'held_first',t.message_id from public.messages t where t.chat_id=pg_temp.id('held');
@@ -381,7 +389,7 @@ begin perform pg_temp.as_user(12);
 select is(pg_temp.walk_mine(),'2 60 60','the records too');
 
 -- Order of the locks and checks, which one session can't show.
-select is((select p.prosrc ~ 'writer_profile.*replay.*assert_standing.*surface_switches.*can_reach.*hold_pair.*can_reach.*next_with.*assert_can_act.*profile_access.*insert into public.conversations.*insert into public.messages.*attach_media.*remember' from pg_proc p where p.oid='public.send_message(uuid,jsonb)'::regprocedure),true,'a message asks before it waits and again under the locks');
+select is((select p.prosrc ~ 'writer_profile.*replay.*assert_standing.*surface_switches.*can_reach.*hold_pair.*can_reach.*next_with.*profile_access.*assert_can_act.*insert into public.conversations.*insert into public.messages.*attach_media.*remember' from pg_proc p where p.oid='public.send_message(uuid,jsonb)'::regprocedure),true,'a message asks before it waits and again under the locks');
 select is((select p.prosrc ~ 'for share.*lock_pair.*for update' from pg_proc p where p.proname='hold_pair'),true,'one''s profile, the pair, then the chats');
 
 -- To delete and to leave, once without an undo: the down file finds an answer of each.
