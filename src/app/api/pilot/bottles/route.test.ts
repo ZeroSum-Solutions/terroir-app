@@ -17,8 +17,9 @@ const raise = (message: string, code = "22023", status = 400, hint: string | nul
 const says = (value: unknown) => () => Response.json(value);
 const told = async (response: Response) => {
   expect(response.headers.get("cache-control")).toBe("no-store");
-  // Last, so that nothing in the body stands in for it.
-  return { ...await response.json() as object, status: response.status };
+  const body = await response.json() as object;
+  expect(body).not.toHaveProperty("status");
+  return { ...body, status: response.status };
 };
 const get = async (query: string) => told(await GET(new Request(`${ORIGIN}/api/pilot/bottles${query}`)));
 const whole = (command: object, more: object = {}) => ({ version: 1, accountId: alice.id, operationKey, command, ...more });
