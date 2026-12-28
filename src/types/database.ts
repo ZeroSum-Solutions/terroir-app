@@ -1008,6 +1008,55 @@ export type Database = {
           },
         ]
       }
+      comments: {
+        Row: {
+          author_member_id: string
+          comment_id: string
+          deleted_at: string | null
+          post_id: string
+          reply_to: string | null
+          text: string | null
+          written_at: string
+        }
+        Insert: {
+          author_member_id: string
+          comment_id?: string
+          deleted_at?: string | null
+          post_id: string
+          reply_to?: string | null
+          text?: string | null
+          written_at?: string
+        }
+        Update: {
+          author_member_id?: string
+          comment_id?: string
+          deleted_at?: string | null
+          post_id?: string
+          reply_to?: string | null
+          text?: string | null
+          written_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "comments_author_member_id_fkey"
+            columns: ["author_member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "comments_post_id_fkey"
+            columns: ["post_id"]
+            referencedRelation: "posts"
+            referencedColumns: ["post_id"]
+          },
+          {
+            foreignKeyName: "comments_post_id_reply_to_fkey"
+            columns: ["post_id", "reply_to"]
+            referencedRelation: "comments"
+            referencedColumns: ["post_id", "comment_id"]
+          },
+        ]
+      }
       content_reports: {
         Row: {
           author_actor_id: string | null
@@ -7076,6 +7125,10 @@ export type Database = {
       }
     }
     Functions: {
+      add_comment: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
+      }
       add_manual_overrides: {
         Args: { p_fields: string[]; p_wine_id: string }
         Returns: undefined
@@ -7109,6 +7162,10 @@ export type Database = {
       backfill_wine_identity: {
         Args: { p_restaurant_id?: string }
         Returns: number
+      }
+      change_audience: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
       }
       claim_invoice_extract_job: {
         Args: { p_worker_id: string }
@@ -7229,6 +7286,10 @@ export type Database = {
           p_seen_reports: number
           p_seen_suspensions: number
         }
+        Returns: Json
+      }
+      delete_comment: {
+        Args: { p_command: Json; p_operation_key: string }
         Returns: Json
       }
       delete_invoice_scan: { Args: { p_scan_id: string }; Returns: Json }
@@ -7828,6 +7889,10 @@ export type Database = {
       }
       read_case_desk: {
         Args: { p_after: string; p_state: string }
+        Returns: Json
+      }
+      read_comments: {
+        Args: { p_after: string; p_post_id: string }
         Returns: Json
       }
       read_feed: { Args: { p_query: Json }; Returns: Json }
