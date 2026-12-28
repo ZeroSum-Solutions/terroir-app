@@ -144,6 +144,8 @@ describe("what a person does in Market", () => {
 });
 
 describe("reading Market", () => {
+  /** What the database answers: member_internal.safety_answer puts the account and the view around the body. */
+  const seen = (view: string, body: object, accountId = alice.id) => says({ version: 1, accountId, view, body });
   const READS = [
     ["browse", "?view=browse", "read_listings", { p_wine: null, p_seller: null, p_after: null }],
     ["browse", `?view=browse&wineId=${wineId}&sellerId=${memberId}&after=next%20page`, "read_listings", { p_wine: wineId, p_seller: memberId, p_after: "next page" }],
@@ -156,12 +158,17 @@ describe("reading Market", () => {
 
   it.each(READS)("answers under the reader's own token, and never with the server's key: %s %s", async (view, query, fn, args) => {
     const token = await signIn();
-    replies.set(rpc(fn), says(bodies[view]));
+    replies.set(rpc(fn), seen(view, bodies[view]));
     expect(await get(query)).toEqual({ status: 200, version: 1, accountId: alice.id, view, body: bodies[view] });
     expect(calls.at(-1)).toMatchObject({ what: rpc(fn), token, body: args });
     expect(calls.map((call) => call.token)).not.toContain(SERVER_KEY);
     // More than the port allows, such as what the bottle cost, never reaches a screen.
-    replies.set(rpc(fn), says({ ...bodies[view], cost: price }));
+    replies.set(rpc(fn), seen(view, { ...bodies[view], cost: price }));
+    expect(await get(query)).toMatchObject({ status: 503 });
+    // Nor does an answer for somebody else, or one without its account.
+    replies.set(rpc(fn), seen(view, bodies[view], third));
+    expect(await get(query)).toMatchObject({ status: 503 });
+    replies.set(rpc(fn), says(bodies[view]));
     expect(await get(query)).toMatchObject({ status: 503 });
     replies.set(rpc(fn), missing(fn));
     expect(await get(query)).toMatchObject({ status: 503, code: "not_ready" });
@@ -176,7 +183,7 @@ describe("reading Market", () => {
       ["read_enquiries", bodies.enquiries, "?view=enquiries&side=selling"],
       ["read_enquiries", bodies.enquiries, `?view=enquiries&side=buying&listingId=${third}`],
     ] as const) {
-      replies.set(rpc(fn), says(body));
+      replies.set(rpc(fn), seen(new URLSearchParams(query).get("view")!, body));
       expect(await get(query), query).toMatchObject({ status: 503 });
     }
   });
