@@ -6326,13 +6326,18 @@ export type Database = {
           added_at: string
           added_by: string
           country: string | null
+          country_plain: string | null
           grapes: string[]
+          grapes_plain: string[]
           merged_into: string | null
           name: string
           name_key: string
+          name_plain: string
           producer: string
           producer_key: string
+          producer_plain: string
           region: string | null
+          region_plain: string | null
           style: string | null
           wine_id: string
         }
@@ -6340,13 +6345,18 @@ export type Database = {
           added_at?: string
           added_by: string
           country?: string | null
+          country_plain?: string | null
           grapes?: string[]
+          grapes_plain?: string[]
           merged_into?: string | null
           name: string
           name_key?: string
+          name_plain?: string
           producer: string
           producer_key?: string
+          producer_plain?: string
           region?: string | null
+          region_plain?: string | null
           style?: string | null
           wine_id?: string
         }
@@ -6354,13 +6364,18 @@ export type Database = {
           added_at?: string
           added_by?: string
           country?: string | null
+          country_plain?: string | null
           grapes?: string[]
+          grapes_plain?: string[]
           merged_into?: string | null
           name?: string
           name_key?: string
+          name_plain?: string
           producer?: string
           producer_key?: string
+          producer_plain?: string
           region?: string | null
+          region_plain?: string | null
           style?: string | null
           wine_id?: string
         }
@@ -7877,8 +7892,10 @@ export type Database = {
         }
         Returns: Json
       }
+      public_find_wines: { Args: { p_query: Json }; Returns: Json }
       public_member_profile: { Args: { p_member_id: string }; Returns: Json }
       public_read_media: { Args: { p_media_id: string }; Returns: boolean }
+      public_wine_choices: { Args: { p_country: string }; Returns: Json }
       public_wine_page: {
         Args: { p_edition_id: string; p_wine_id: string }
         Returns: Json
@@ -8101,6 +8118,7 @@ export type Database = {
         Args: { p_days?: number; p_wine_id: string }
         Returns: string
       }
+      start_label_reading: { Args: never; Returns: undefined }
       start_media_upload: {
         Args: { p_command: Json; p_operation_key: string }
         Returns: Json
