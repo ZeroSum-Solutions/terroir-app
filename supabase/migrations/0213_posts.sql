@@ -1,13 +1,15 @@
 -- 0213: posts, the first step of the feed. The contract is src/domains/pilot/feed/port.ts, and "IN STEPS" there says what is not
 -- here yet: a post with wines, a page's post, every other list, and changing a post are SAFETY_NOT_OPEN, never dropped in silence.
 -- Additive: one table, one trigger on member_profiles, four functions. Requires 0212. Replaces four helpers of Safety, which learn
--- the kind `post`: item_facts, could_open and is_party (0208) and can_see (0210).
+-- the kind `post`: item_facts, could_open and is_party (0208) and can_see (0210). And because a post can be private and can go, the
+-- locks of report_content (0203), decide_case (0204) and assert_can_act (0206).
 --
 -- WHO SEES A POST. post_opens is `canSee` of safety/rules.ts for a post. can_see asks it again for every read, also of a photo: so a
 -- block, a hide, a withdrawn consent or a deletion closes the photos of a post at the next request.
 -- A DELETED POST loses its words and photos. The row stays with its author, audience and time, for the comments that come later.
 -- A PROFILE THAT CLOSES, by any path, deletes its posts in the same transaction.
--- LOCKS: the account, one's own profile, the post, photos by id, the row of the post. A profile that closes takes no lock on a post.
+-- LOCKS: the account, one's own profile, the post, photos by id, the row of the post. A profile that closes takes no lock on a post:
+-- whoever acts on one holds the writer's profile first.
 --
 -- Refusals (SQLSTATE, message): 22023 FEED_REQUEST_INVALID, 23505 FEED_KEY_CONFLICT, 42501 FEED_NOT_FOUND, PT422 FEED_POST_EMPTY,
 -- and those of 0199 to 0206.
@@ -27,8 +29,8 @@ create table public.posts (
  deleted_at timestamptz,
  check(deleted_at is null or text is null)
 );
-create index posts_latest_idx on public.posts(posted_at desc,post_id desc) where deleted_at is null;
-create index posts_author_idx on public.posts(author_member_id);
+create index posts_latest_idx on public.posts(posted_at desc,post_id desc) where deleted_at is null and audience in ('everyone','members');
+create index posts_author_idx on public.posts(author_member_id,posted_at desc,post_id desc) where deleted_at is null;
 
 insert into public.surface_switches(kind,is_on) values('post',false);
 insert into public.write_allowances(action,hourly) values('post',30);
@@ -94,12 +96,117 @@ begin
   or exists(select 1 from public.content_reports r where r.kind=p_kind and r.item_id=p_item and r.author_actor_id=p_actor);
 end $$;
 
--- The photos of all of them are locked first, in one order.
+-- Why this person may not report the item, or null.
+create function member_internal.report_refusal(p_actor uuid,p_kind text,p_item uuid) returns text
+language sql stable security definer set search_path='' as $$
+ select case when f.there is null then 'SAFETY_NOT_FOUND' when not f.shared and f.author_actor_id=p_actor then 'SAFETY_SELF'
+  when f.deleted or member_internal.is_hidden(p_kind,p_item) or not member_internal.could_open(p_actor,p_kind,p_item) then 'SAFETY_NOT_FOUND' end
+ from (select 1) x left join lateral (select true there,i.* from member_internal.item_facts(p_kind,p_item) i) f on true $$;
+
+-- What a report and a decision hold: the writer's open profile and the pair, so neither lands after a block or on the post of a
+-- profile that closes at this moment, and then the item. What is shared has no writer to wait for.
+create function member_internal.lock_case(p_actor uuid,p_kind text,p_item uuid) returns void
+language plpgsql volatile security definer set search_path='' as $$
+declare writer uuid:=(member_internal.case_facts(p_kind,p_item)).author_member_id;
+begin
+ if writer is not null then perform member_internal.lock_pair(p_actor,writer);end if;
+ perform member_internal.lock_item(p_kind,p_item);
+end $$;
+
+-- 0203's. Whoever may not report the item waits for nobody, or the wait would tell that it is there. It asks again under the locks.
+create or replace function public.report_content(p_operation_key uuid,p_kind text,p_item uuid,p_reason text,p_note text) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype;req jsonb;prior jsonb;f record;made public.content_reports%rowtype;same boolean;waiting integer;version_digest text;refusal text;outcome text:='unchanged';
+begin
+ if p_operation_key is null or p_item is null or coalesce(p_kind !~ '^[a-z][a-z_]{2,40}$',true) or (p_note is not null and not member_internal.words_ok(p_note,1000))
+ or coalesce(p_reason not in ('spam','harassment','hate','threat','sexual','minor','private_details','impersonation','false_wine','other'),true)
+ or (p_reason='other' and p_note is null) then raise exception using errcode='22023',message='SAFETY_REQUEST_INVALID';end if;
+ mine:=member_internal.writer_profile();
+ req:=jsonb_build_array(p_kind,p_item,p_reason,p_note);
+ prior:=member_internal.replay('SAFETY',mine.actor_id,'report',p_operation_key,req);
+ if prior is not null then return prior;end if;
+ if not (member_internal.standing(mine.member_id)).age_confirmed then raise exception using errcode='42501',message='PEOPLE_AGE_NEEDED';end if;
+ if not exists(select 1 from public.surface_switches w where w.kind=p_kind) then raise exception using errcode='42501',message='SAFETY_NOT_OPEN';end if;
+ refusal:=member_internal.report_refusal(mine.actor_id,p_kind,p_item);
+ if refusal is null then
+  perform member_internal.lock_case(mine.actor_id,p_kind,p_item);
+  refusal:=member_internal.report_refusal(mine.actor_id,p_kind,p_item);
+ end if;
+ if refusal is not null then raise exception using errcode=case refusal when 'SAFETY_SELF' then '22023' else '42501' end,message=refusal;end if;
+ select * into f from member_internal.item_facts(p_kind,p_item);
+ version_digest:=member_internal.request_digest(jsonb_build_array(f.words,f.photos));
+ select count(*),coalesce(bool_or(r.digest=version_digest),false) into waiting,same from public.content_reports r
+  where r.kind=p_kind and r.item_id=p_item and r.reporter_actor_id=mine.actor_id and r.number>member_internal.reports_closed(p_kind,p_item);
+ if same or waiting>=3 then
+  select * into made from public.content_reports r where r.kind=p_kind and r.item_id=p_item and r.reporter_actor_id=mine.actor_id order by r.number desc limit 1;
+ else
+  perform member_internal.use_allowance(mine.actor_id,'report');
+  insert into public.content_reports(kind,item_id,number,reporter_actor_id,author_actor_id,author_member_id,shared,reason,note,item_text,photos,photo_ids,digest)
+   values(p_kind,p_item,1+(select count(*) from public.content_reports r where r.kind=p_kind and r.item_id=p_item),mine.actor_id,f.author_actor_id,f.author_member_id,f.shared,
+    p_reason,p_note,f.words,f.photos,array(select (x->>'mediaId')::uuid from jsonb_array_elements(f.photos) x),version_digest) returning * into made;
+  outcome:='done';
+ end if;
+ return member_internal.remember(mine.actor_id,'report',p_operation_key,req,jsonb_build_object('version',1,'operationKey',p_operation_key,'kind','report',
+  'item',jsonb_build_object('kind',p_kind,'id',p_item),'reportId',made.report_id,'outcome',outcome));
+end $$;
+
+-- 0204's, in the same way.
+create or replace function public.decide_case(p_operation_key uuid,p_kind text,p_item uuid,p_action text,p_rule text,p_days integer,p_note text,
+ p_seen_reports integer,p_seen_decisions integer,p_seen_suspensions integer) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype;req jsonb;prior jsonb;refusal text;person uuid;c record;decision uuid;at timestamptz;
+begin
+ if p_operation_key is null or p_item is null or coalesce(p_kind !~ '^[a-z][a-z_]{2,40}$',true) or not member_internal.words_ok(p_note,1000)
+ or coalesce(p_action not in ('dismiss','hide','restore','warn','suspend','lift'),true) or (p_rule is not null)<>(p_action in ('hide','warn','suspend'))
+ or coalesce(p_rule not in ('spam','harassment','hate','threat','sexual','minor','private_details','impersonation','false_wine','other'),false)
+ or (p_days is not null and (p_action<>'suspend' or p_days not in (1,7,30)))
+ or coalesce(p_seen_reports<1,true) or coalesce(p_seen_decisions<0,true) or coalesce(p_seen_suspensions<0,true) then
+  raise exception using errcode='22023',message='SAFETY_REQUEST_INVALID';end if;
+ mine:=member_internal.writer_profile();
+ req:=jsonb_build_array(p_kind,p_item,p_action,p_rule,p_days,p_note,p_seen_reports,p_seen_decisions,p_seen_suspensions);
+ prior:=member_internal.replay('SAFETY',mine.actor_id,'decide',p_operation_key,req);
+ if prior is not null then return prior;end if;
+ refusal:=member_internal.review_refusal(mine.actor_id,p_kind,p_item);
+ if refusal is not null then raise exception using errcode='42501',message=refusal;end if;
+ perform member_internal.lock_case(mine.actor_id,p_kind,p_item);
+ if p_action in ('suspend','lift') then
+  for person in select x from unnest(array[mine.actor_id,(member_internal.case_facts(p_kind,p_item)).author_actor_id]) x where x is not null order by x loop
+   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('safety_person:'||person,202));end loop;
+ end if;
+ refusal:=member_internal.review_refusal(mine.actor_id,p_kind,p_item);
+ if refusal is not null then raise exception using errcode='42501',message=refusal;end if;
+ select * into c from member_internal.case_facts(p_kind,p_item);
+ if p_seen_reports>c.reports or p_seen_decisions<>c.decisions or (p_action in ('suspend','lift') and p_seen_suspensions<>c.suspensions) then
+  raise exception using errcode='PT409',message='SAFETY_CASE_CHANGED';end if;
+ if not p_action=any(c.actions) then raise exception using errcode='PT409',message='SAFETY_ACTION_UNAVAILABLE';end if;
+ at:=clock_timestamp();
+ insert into public.moderation_actions(kind,item_id,number,action,rule,until,note,reports_seen,moderator_actor_id,moderator_member_id,author_actor_id,item_made_at,created_at)
+  values(p_kind,p_item,c.decisions+1,p_action,p_rule,at+make_interval(days=>p_days),p_note,p_seen_reports,mine.actor_id,mine.member_id,
+   c.author_actor_id,c.made_at,at) returning decision_id into decision;
+ return member_internal.remember(mine.actor_id,'decide',p_operation_key,req,jsonb_build_object('version',1,'operationKey',p_operation_key,'kind','decide',
+  'item',jsonb_build_object('kind',p_kind,'id',p_item),'action',p_action,'decisionId',decision));
+end $$;
+
+-- 0206's. It holds its answer until the end: a suspension takes the same lock on the person, and a switch that goes off waits for the
+-- row. So nothing lands after either, also when the command waits for a photo.
+create or replace function member_internal.assert_can_act(p_actor uuid,p_action text,p_kind text) returns void
+language plpgsql volatile security definer set search_path='' as $$
+begin
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('safety_person:'||p_actor,202));
+ perform member_internal.assert_standing(p_actor);
+ if p_kind is not null then
+  perform 1 from public.surface_switches w where w.kind=p_kind and w.is_on for share;
+  if not found then raise exception using errcode='42501',message='SAFETY_NOT_OPEN';end if;
+ end if;
+ perform member_internal.use_allowance(p_actor,p_action);
+end $$;
+
+-- First it locks all the person's photos in one order, as remove_member_media does after it when the account goes.
 create function member_internal.end_posts() returns trigger
 language plpgsql security definer set search_path='' as $$
 declare mine uuid[]:=array(select p.post_id from public.posts p where p.author_member_id=new.member_id and p.deleted_at is null order by p.post_id);
 begin
- perform 1 from public.member_media m where m.media_id in (select u.media_id from public.member_media_uses u where u.kind='post' and u.item_id=any(mine)) order by m.media_id for update;
+ perform 1 from public.member_media m where m.owner_actor_id=new.actor_id and m.deleted_at is null order by m.media_id for update;
  perform member_internal.detach_media('post',x) from unnest(mine) x;
  update public.posts p set text=null,deleted_at=clock_timestamp() where p.post_id=any(mine) and p.deleted_at is null;
  return null;
@@ -164,7 +271,8 @@ language sql stable security definer set search_path='' as $$
  from (select a.actor_id=p_reader own from public.member_profiles a where a.member_id=p.author_member_id) x $$;
 
 -- The lists of posts, newest first, twenty a page. Only `latest` is there yet: every post that the reader may see, without those by
--- people they muted. A list never says that it left something out.
+-- people they muted. A list never says that it left something out. It looks in three places, so it never walks through what is for
+-- the followers of people that the reader doesn't follow.
 create function public.read_feed(p_query jsonb) returns jsonb
 language plpgsql stable security definer set search_path='' as $$
 declare mine public.member_profiles%rowtype;mark record;most constant integer:=20;answer jsonb;
@@ -176,10 +284,18 @@ begin
  if p_query-'after'<>'{"view":"latest"}' then raise exception using errcode='42501',message='SAFETY_NOT_OPEN';end if;
  if not (member_internal.standing(mine.member_id)).age_confirmed then raise exception using errcode='42501',message='PEOPLE_AGE_NEEDED';end if;
  mark:=member_internal.page_after('FEED',p_query->>'after');
- with found as materialized (select p.* from public.posts p join public.member_profiles a on a.member_id=p.author_member_id
-   where p.deleted_at is null and (p.posted_at,p.post_id)<(mark.at,mark.id) and (p.audience<>'only_me' or p.author_member_id=mine.member_id)
-    and not member_internal.has_muted(mine.actor_id,a.actor_id) and member_internal.can_see(mine.actor_id,'post',p.post_id)
-   order by p.posted_at desc,p.post_id desc limit most+1),
+ with found as materialized (select * from (
+   (select p.* from public.posts p join public.member_profiles a on a.member_id=p.author_member_id where p.deleted_at is null and p.audience in ('everyone','members')
+     and not member_internal.has_muted(mine.actor_id,a.actor_id) and (p.posted_at,p.post_id)<(mark.at,mark.id) and member_internal.can_see(mine.actor_id,'post',p.post_id) order by p.posted_at desc,p.post_id desc limit most+1)
+   union all
+   (select p.* from public.posts p where p.deleted_at is null and p.audience in ('followers','only_me') and p.author_member_id=mine.member_id
+     and (p.posted_at,p.post_id)<(mark.at,mark.id) and member_internal.can_see(mine.actor_id,'post',p.post_id) order by p.posted_at desc,p.post_id desc limit most+1)
+   union all
+   select q.* from public.member_follows f join public.member_profiles a on a.member_id=f.followed_id cross join lateral (
+     select p.* from public.posts p where p.deleted_at is null and p.audience='followers' and p.author_member_id=f.followed_id
+     and (p.posted_at,p.post_id)<(mark.at,mark.id) and member_internal.can_see(mine.actor_id,'post',p.post_id) order by p.posted_at desc,p.post_id desc limit most+1) q
+    where f.follower_id=mine.member_id and f.state='yes' and not member_internal.has_muted(mine.actor_id,a.actor_id)) c
+   order by c.posted_at desc,c.post_id desc limit most+1),
   page as (select * from found f order by f.posted_at desc,f.post_id desc limit most)
  select jsonb_build_object('rows',(select coalesce(jsonb_agg(member_internal.post_view(mine.actor_id,g::public.posts) order by g.posted_at desc,g.post_id desc),'[]') from page g),
   'next',case when (select count(*) from found)>most then (select member_internal.page_mark(g.posted_at,g.post_id) from page g order by g.posted_at,g.post_id limit 1) end) into answer;

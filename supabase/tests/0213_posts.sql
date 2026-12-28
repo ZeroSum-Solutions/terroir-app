@@ -108,6 +108,7 @@ insert into s_matrix values
  ('own','hidden','nnnn','nnnn'),
  ('own','deleted','nnnn','nnnn'),
  ('own','withdrawn','yyyy','nnnn'),
+ ('own','off','yyyy','nnnn'),
  ('member','plain','yynn','yyyn'),
  ('member','hidden','nnnn','nnnn'),
  ('member','deleted','nnnn','nnnn'),
@@ -121,13 +122,22 @@ insert into s_matrix values
  ('blocked','plain','nnnn','yyyn'),
  ('blocked','hidden','nnnn','nnnn'),
  ('blocked','deleted','nnnn','nnnn'),
+ ('blocked','withdrawn','nnnn','yyyn'),
+ ('blocked','off','nnnn','yyyn'),
  ('blocker','plain','nnnn','yyyn'),
+ ('blocker','hidden','nnnn','nnnn'),
+ ('blocker','deleted','nnnn','nnnn'),
  ('blocker','withdrawn','nnnn','yyyn'),
+ ('blocker','off','nnnn','yyyn'),
  ('old_age','plain','ynnn','nnnn'),
  ('old_age','hidden','nnnn','nnnn'),
+ ('old_age','deleted','nnnn','nnnn'),
  ('old_age','withdrawn','nnnn','nnnn'),
+ ('old_age','off','nnnn','nnnn'),
  ('not_joined','plain','ynnn','nnnn'),
+ ('not_joined','hidden','nnnn','nnnn'),
  ('not_joined','deleted','nnnn','nnnn'),
+ ('not_joined','withdrawn','nnnn','nnnn'),
  ('not_joined','off','nnnn','nnnn'),
  ('visitor','plain','ynnn','nnnn'),
  ('visitor','hidden','nnnn','nnnn'),
@@ -235,10 +245,23 @@ select is(pg_temp.after($$update public.actors set disabled_at=now() where id=pg
 select is((select p.prosrc ~ 'writer_profile.*replay.*closed_at is null for share.*assert_can_act.*SAFETY_NOT_OPEN.*insert into public.posts.*attach_media' from pg_proc p where p.oid='public.create_post(uuid,jsonb)'::regprocedure),true,'a post is written while its profile is held open');
 select is((select p.prosrc ~ 'writer_profile.*replay.*author_member_id=mine.member_id.*lock_item.*detach_media.*deleted_at is null' from pg_proc p where p.oid='public.delete_post(uuid,jsonb)'::regprocedure),true,'whose it is comes before the wait');
 
+select is((select p.prosrc ~ 'replay.*report_refusal.*lock_case.*report_refusal.*item_facts' from pg_proc p where p.oid='public.report_content(uuid,text,uuid,text,text)'::regprocedure),true,'a report asks before it waits, and again after');
+select is((select p.prosrc ~ 'replay.*review_refusal.*lock_case.*safety_person.*review_refusal.*case_facts' from pg_proc p where p.oid='public.decide_case(uuid,text,uuid,text,text,integer,text,integer,integer,integer)'::regprocedure),true,'and so does a decision');
+select is((select p.prosrc ~ 'case_facts.*lock_pair.*lock_item' from pg_proc p where p.oid='member_internal.lock_case(uuid,text,uuid)'::regprocedure),true,'the writer before the item');
+select is((select p.prosrc ~ 'safety_person.*assert_standing.*w.is_on for share.*use_allowance' from pg_proc p where p.oid='member_internal.assert_can_act(uuid,text,text)'::regprocedure),true,'whoever writes holds the switch and their standing');
+
 -- Going down stops while a post is there. Word for word the check of the down file.
 select throws_ok($down$do $$begin
  if exists(select 1 from public.posts) or exists(select 1 from public.content_reports where kind='post') then raise exception using errcode='55000',message='POSTS_DOWN_REQUIRES_NO_ROWS';end if;
 end $$;$down$,'55000','POSTS_DOWN_REQUIRES_NO_ROWS','the down file refuses');
+delete from public.posts where deleted_at is null;
+select throws_ok($down$do $$begin
+ if exists(select 1 from public.posts) or exists(select 1 from public.content_reports where kind='post') then raise exception using errcode='55000',message='POSTS_DOWN_REQUIRES_NO_ROWS';end if;
+end $$;$down$,'55000','POSTS_DOWN_REQUIRES_NO_ROWS','also when only a deleted post is left');
+delete from public.posts;
+select throws_ok($down$do $$begin
+ if exists(select 1 from public.posts) or exists(select 1 from public.content_reports where kind='post') then raise exception using errcode='55000',message='POSTS_DOWN_REQUIRES_NO_ROWS';end if;
+end $$;$down$,'55000','POSTS_DOWN_REQUIRES_NO_ROWS','and when only a report of one is');
 select is((select count(distinct r.kind)::integer from member_internal.requests r where r.kind in ('create_post','delete_post')),2,'an answer of each kind is there');
 delete from member_internal.requests where kind in ('create_post','delete_post');
 select is((select count(*)::integer from member_internal.requests r where r.kind in ('create_post','delete_post')),0,'and none after the down file');

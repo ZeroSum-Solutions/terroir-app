@@ -542,11 +542,13 @@ stops with `MEMBER_READS_REQUIRES_NO_USED_PHOTOS` if an item already uses a phot
 
 ### Migration 0213 on a database in use
 
-0213 adds one empty table for posts, and a trigger on `member_profiles`. It replaces four functions of Safety to know the new kind.
+0213 adds one empty table for posts, and a trigger on `member_profiles`. It replaces seven functions of
+Safety: four know the new kind, and a report, a decision and the check before a write hold more locks.
 
 - **Posts start switched off.** Until the row `post` of `surface_switches` is on, nobody can write one. Reading and deleting need no
   switch. Switch it on only once people can report and block from the pages, and a moderator can hide a post.
-- **A profile that closes deletes its posts**, words and photos, in the same transaction. That can't be undone.
+- **A profile that closes erases the words of its posts and takes the photos off them**, in the same transaction. That can't be undone.
+  A photo that is on a rack too stays there, and one that an open report names is kept for the case.
 - **The undo stops once a post exists**, also a deleted one, or a report of one, with `POSTS_DOWN_REQUIRES_NO_ROWS`. From then on,
   repair forward.
 

@@ -16,9 +16,9 @@ const STATES: Record<string, Partial<SeeFacts>> = { plain: {}, hidden: { hidden:
 const suite = readFileSync("supabase/tests/0213_posts.sql", "utf8");
 const rows = [...suite.slice(suite.indexOf("-- matrix\n"), suite.indexOf("-- end of matrix")).matchAll(/\('(\w+)','(\w+)','([yn]{4})','([yn]{4})'\)/g)].map(([, ...row]) => row);
 
-it("has a row for each reader and each state", () => {
-  expect(new Set(rows.map(([reader]) => reader))).toEqual(new Set(Object.keys(READERS)));
-  expect(new Set(rows.map(([, state]) => state))).toEqual(new Set(Object.keys(STATES)));
+it("has one row for each reader in each state", () => {
+  const all = Object.keys(READERS).flatMap((reader) => Object.keys(STATES).map((state) => `${reader}, ${state}`));
+  expect(rows.map(([reader, state]) => `${reader}, ${state}`).sort()).toEqual(all.sort());
 });
 
 it.each(rows)("%s, %s: the rules say the same as the database", (reader, state, sees, reports) => {
