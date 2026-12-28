@@ -412,6 +412,22 @@ describe("reading a chat", () => {
     expect(alertText()).toBeNull();
   });
 
+  it("takes away an old message that was deleted on the other device by itself, and reads the whole page no more often than it must", async () => {
+    const chatId = await talk();
+    const { messageId } = await say(chatId, "ana", "Old secret");
+    for (let index = 0; index < 2 * INBOX_PAGE; index += 1) await say(chatId, "ana", `Message ${index}`);
+    const wait = await openWithClock(chatId);
+    for (let count = 0; count < 2; count += 1) { await click(button("Show earlier messages")); await wait(100); }
+    expect(messages()).toContain("Ana: Old secret");
+    await wait(35_000);
+    await run(server.world, server.ana, { kind: "delete", messageId });
+    server.reads = [];
+    await wait(61_000);
+    expect(messages()).not.toContain("Ana: Old secret");
+    // About fifteen polls, and two of them went back over the three pages.
+    expect(server.reads.length).toBeLessThan(22);
+  });
+
   it("reads no more than the newest messages while a sheet is open, whatever it owes", async () => {
     const chatId = await talk();
     for (let index = 0; index < INBOX_PAGE + 3; index += 1) await say(chatId, "ana", `Message ${index}`);

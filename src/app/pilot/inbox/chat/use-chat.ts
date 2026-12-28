@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { INBOX_PAGE } from "@/domains/pilot/inbox/port";
+
 import { readInbox, type Refused, type Sent } from "../inbox-api";
 import { useRecheckOnce } from "../use-inbox-list";
 import { usePoll, type Pace } from "../use-poll";
@@ -9,6 +11,8 @@ import { withNewest, withOlder, type ChatAnswer, type HeldChat } from "./held-ch
 
 /** Somebody who is busy on the page sees a message within ten seconds, on a line that answers. After two minutes without a touch it can take half a minute. */
 const CHAT_PACE: Pace = { busyMs: 4_000, idleMs: 30_000 };
+/** How often a page that goes further back than one answer is read again whole, so that what was deleted leaves the older part too. */
+const WHOLE_EVERY_MS = 30_000;
 
 /** `quiet` is a read that nobody asked for. `newest` is the same one, and doesn't wait for one that began before. */
 type Task = "all" | "older" | "quiet" | "newest";
@@ -36,6 +40,8 @@ export function useChat(chatId: string, accountId: string, check: unknown, isHel
   const reading = useRef<{ stop: AbortController; kind: Task } | null>(null);
   /** The whole page is to be read again, and no answer to that was kept yet. Until then every read that can be kept goes as far back as the page does. */
   const owes = useRef(false);
+  /** When the whole page was last read. */
+  const wholeAt = useRef(0);
   const recheck = useRecheckOnce();
   const holds = useRef(isHeld);
   useEffect(() => { holds.current = isHeld; });
@@ -51,6 +57,8 @@ export function useChat(chatId: string, accountId: string, check: unknown, isHel
       setProblem(null);
     }
     if (kind === "all") owes.current = true;
+    // The newest answer says nothing of what lies before it.
+    if (kind === "quiet" && (shown.current?.messages.length ?? 0) > INBOX_PAGE && Date.now() - wholeAt.current >= WHOLE_EVERY_MS) owes.current = true;
     const isWhole = owes.current && (kind === "all" || (kind !== "older" && !holds.current()));
     const before = shown.current;
     let next: HeldChat | null = isWhole ? null : before;
@@ -90,7 +98,10 @@ export function useChat(chatId: string, accountId: string, check: unknown, isHel
     setProblem((said) => (kind !== "all" && said?.task === "older" ? said : null));
     // The next read has all of this.
     if (kind !== "older" && holds.current()) return null;
-    if (isWhole) owes.current = false;
+    if (isWhole) {
+      owes.current = false;
+      wholeAt.current = Date.now();
+    }
     setGone(false);
     return next;
   }, [chatId, accountId, recheck]);

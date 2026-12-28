@@ -284,8 +284,9 @@ export const INBOX_VIEWS = {
    * The newest messages, or those before the cursor, oldest first. `next` leads to older ones. A page that is open asks for the
    * newest ones again. The answer replaces all that the page holds from the answer's oldest message on. When nothing the page
    * held is among them, or `chat.state` or `chat.other.state` has changed, it drops everything and starts from this answer. The
-   * older stretches it keeps are read again when the tab is shown again, so what was deleted leaves those too, and so do the
-   * messages of somebody who withdrew consent after the chat had closed and their name was hidden.
+   * older stretches it keeps are read again when the tab is shown again, and about every half minute while it is on screen, so
+   * what was deleted leaves those too, and so do the messages of somebody who withdrew consent after the chat had closed and
+   * their name was hidden.
    * When an open page gets INBOX_NOT_FOUND, nobody can write there any more, but it keeps what it shows until it is closed, each
    * message with its report button: whoever sends abuse must not stop the report with a block.
    */
