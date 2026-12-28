@@ -82,8 +82,9 @@ describe("what a person does with a bottle", () => {
     expect(calls.map((call) => [call.what, call.token])).toEqual([["GET user", token], [READ, token], [BOTTLE, token], [CONTEXT, token], [RUN, token]]);
     expect(calls[4].body).toEqual({ p_tenant_id: tenantId, p_venue_id: null, p_operation_key: operationKey, p_command: { ...same, ...ledger } });
 
-    // The answer was lost, and by now something else was done with the bottle too. The ledger gets the same again, and the answer is the first one.
-    replies.set(READ, says({ ...history, bottle: { ...history.bottle, state: { status: "open", remainingMl: 1, version: 6 } } }));
+    // The answer was lost, and by now something else was done with the bottle too, unless it is closed: nothing comes after that. The ledger gets the same again, and the answer is the first one.
+    const now = status === "closed" ? { status, remainingMl, version: 5 } : { status: "open", remainingMl: 1, version: 6 };
+    replies.set(READ, says({ ...history, bottle: { ...history.bottle, state: now } }));
     replies.set(RUN, says(receipt(status, remainingMl, { replayed: true })));
     expect(await post(command)).toEqual({ status: 200, ...answer, replayed: true });
     expect(calls.at(-1)).toMatchObject({ what: RUN, body: calls[4].body });
@@ -92,7 +93,7 @@ describe("what a person does with a bottle", () => {
       receipt(status, remainingMl, { operationKey: other }), receipt(status, remainingMl, { actorId: other }), receipt(status, remainingMl, { tenantId: other }),
       receipt(status, remainingMl, {}, { bottleId: other }), receipt(status, remainingMl, {}, { stateVersion: 6 }),
       receipt(status, remainingMl + 1), receipt("sealed", remainingMl), receipt(status, remainingMl, { canonicalPayload: repeated(ledger, { expectedVersion: 3 }) }),
-      receipt(status, remainingMl, { canonicalPayload: repeated({ ...ledger, [Object.keys(ledger).at(-1)!]: "other" }) }),
+      receipt(status, remainingMl, { canonicalPayload: repeated({ ...ledger, [Object.keys(ledger).at(-1)!]: ledger.kind === "open" ? "vacuum" : "other" }) }),
       receipt(status, remainingMl, { canonicalPayload: "{}" }), { ...receipt(status, remainingMl), venueId: other },
     ]) {
       replies.set(RUN, says(wrong));
@@ -187,7 +188,7 @@ describe("what a person does with a bottle", () => {
     for (const command of [{ kind: "open" }, { ...open, tenantId }, { ...pour, amountMl: 601 }, { ...pour, amountMl: 0 }, { kind: "toString" }]) {
       expect(await post(command)).toMatchObject({ status: 400, code: "BOTTLES_REQUEST_INVALID" });
     }
-    expect(await get(`?view=bottle&id=${bottleId}&after=%00`)).toMatchObject({ status: 400, code: "BOTTLES_REQUEST_INVALID" });
+    for (const control of ["%00", "%7F", "%C2%85"]) expect(await get(`?view=bottle&id=${bottleId}&after=${control}`)).toMatchObject({ status: 400, code: "BOTTLES_REQUEST_INVALID" });
     expect(await told(await POST(new Request(`${ORIGIN}/api/pilot/bottles`, { method: "POST", headers: { Origin: ORIGIN }, body: "{" })))).toMatchObject({ status: 400, code: "BOTTLES_REQUEST_INVALID" });
     expect(calls).toEqual([]);
   });
