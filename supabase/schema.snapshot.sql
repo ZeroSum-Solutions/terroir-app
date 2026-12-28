@@ -27910,6 +27910,8 @@ create function member_internal.lessons_view(p_reader public.member_profiles,p_q
 language plpgsql stable security definer set search_path='' as $$
 declare most constant integer:=50;mark record;wine uuid;vintage uuid;ids uuid[];answer jsonb;
 begin
+ -- First, because taking keys from a number, a string or a boolean is an error of its own.
+ if jsonb_typeof(p_query) is distinct from 'object' then raise exception using errcode='22023',message='LEARN_REQUEST_INVALID';end if;
  if p_query->'view'='"lesson"' and member_internal.keys_are(p_query,array['view','id']) and member_internal.uuid_ok(p_query->'id') then
   select member_internal.lesson_head(l,v)||(v.content-'wines')||jsonb_build_object('wines',member_internal.lesson_wine_names(v.content->'wines'),'changes',member_internal.lesson_changes(l.lesson_id),
     'mine',case when p_reader.member_id is not null then jsonb_build_object('finished',member_internal.version_at(g.version,g.finished_at),'canChange',member_internal.writes_for_terroir(p_reader.actor_id)) end)
@@ -27958,6 +27960,7 @@ create function public.read_my_lessons(p_query jsonb) returns jsonb
 language plpgsql stable security definer set search_path='' as $$
 declare most constant integer:=50;mine public.member_profiles%rowtype:=member_internal.reader_profile();mark record;writes boolean;answer jsonb;
 begin
+ if jsonb_typeof(p_query) is distinct from 'object' then raise exception using errcode='22023',message='LEARN_REQUEST_INVALID';end if;
  if not coalesce(p_query->'view' in ('"finished"','"authoring"') and p_query-array['view','after']='{}' and (not p_query ? 'after' or jsonb_typeof(p_query->'after')='string'),false) then
   raise exception using errcode='22023',message='LEARN_REQUEST_INVALID';end if;
  mark:=member_internal.page_after('LEARN',p_query->>'after');

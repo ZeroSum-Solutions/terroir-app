@@ -124,6 +124,7 @@ select is((select count(*)::integer from pg_temp.s_member m,(values(pg_temp.less
 select is(pg_temp.said(format('select pg_temp.lessons(2,%L)',q)),'22023 LEARN_REQUEST_INVALID',w) from (values('{"view":"lesson"}'::jsonb,'no id'),('{"view":"lesson","id":"x"}','no such id'),('{"view":"finished"}','a view of the other function'),
  ('{"view":"lessons","after":"x"}','a place that isn''t one'),('{"view":"lessons","after":null}','an empty place'),('{"view":"lessons","more":1}','one field too many'),(jsonb_build_object('view','lessons','editionId',pg_temp.key(1)),'a vintage of no wine'),('[]','no object'),(null,'nothing')) v(q,w);
 select is(pg_temp.said(format('select pg_temp.mine(2,%L)',q)),'22023 LEARN_REQUEST_INVALID',w) from (values('{"view":"lessons"}'::jsonb,'a view of the first function'),('{"view":"finished","after":"x"}','a place that isn''t one'),(null,'nothing')) v(q,w);
+select is(pg_temp.said(format('select pg_temp.%s%L)',f,q)),'22023 LEARN_REQUEST_INVALID',f||' '||q||' is no object') from unnest(array['lessons(2,','mine(2,','visit(']) f,(values('1'::jsonb),('"lessons"'),('true')) v(q);
 
 -- Changing.
 insert into s_lesson select 'beta',(pg_temp.write(1,50,pg_temp.new(pg_temp.content('Beta')))->>'lessonId')::uuid;
