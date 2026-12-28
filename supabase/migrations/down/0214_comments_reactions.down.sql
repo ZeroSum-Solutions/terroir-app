@@ -8,6 +8,15 @@ do $$begin
 end $$;
 -- Its trigger on the profiles goes with it.
 drop function member_internal.end_comments() cascade;
+create or replace function member_internal.post_opens(p_viewer uuid,p_post uuid,p_report boolean) returns boolean
+language sql stable security definer set search_path='' as $$
+ select coalesce((select not member_internal.is_hidden('post',p.post_id) and (coalesce(a.actor_id=p_viewer and (a.closed_at is not null or s.joined),false) or (
+   (p_report or not (member_internal.blocked_between(p_viewer,a.actor_id) or s.consent_withdrawn or (a.closed_at is null and not s.joined)))
+   and (p.audience='everyone' or (v.joined and v.age_confirmed and (p.audience='members'
+    or (p.audience='followers' and (p_report or member_internal.relation(p_viewer,a.member_id)->>'iFollow'='yes')))))))
+  from public.posts p join public.member_profiles a on a.member_id=p.author_member_id
+   cross join lateral member_internal.standing(a.member_id) s cross join lateral member_internal.actor_standing(p_viewer) v
+  where p.post_id=p_post),false) $$;
 create or replace function member_internal.item_facts(p_kind text,p_item uuid,out author_member_id uuid,out author_actor_id uuid,out shared boolean,
  out deleted boolean,out made_at timestamptz,out words text,out photos jsonb) returns setof record
 language sql stable security definer set search_path='' as $$

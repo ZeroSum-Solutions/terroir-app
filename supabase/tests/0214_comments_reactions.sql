@@ -7,7 +7,7 @@ do $forward_suite$ begin if current_setting('terroir.forward_suite', true) is di
 select no_plan();
 
 -- 1 ana writes the posts, 2 max is a member, 3 fay follows her, 4 ben is blocked by her, 5 cleo blocked wes, 6 ada has an old age answer,
--- 7 mia moderates, 8 wes writes the comments, 9 has not joined, 10 dan is one more.
+-- 7 mia moderates, 8 wes writes the comments, 9 has not joined, 10 dan, 11 eva and 12 gil meet only below the last post.
 create function pg_temp.account(i integer) returns uuid language sql immutable as $$ select ('f2141000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid $$;
 create function pg_temp.key(i integer) returns uuid language sql immutable as $$ select ('f2142000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid $$;
 create function pg_temp.as_user(i integer) returns void language sql as $$
@@ -44,10 +44,10 @@ begin
  return answer;
 end $$;
 
-insert into member_internal.accounts(account_id) select pg_temp.account(i) from generate_series(1,10) i where i<>9;
+insert into member_internal.accounts(account_id) select pg_temp.account(i) from generate_series(1,12) i where i<>9;
 insert into auth.users(id,instance_id,aud,role,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,created_at,updated_at)
- select pg_temp.account(i),'00000000-0000-0000-0000-000000000000','authenticated','authenticated','suite-0214-'||i||'@terroir.local','',now(),'{}','{}',now(),now() from generate_series(1,10) i;
-insert into s_member select i,pg_temp.join_as(i,i,h),null from (values(1,'ana_0214'),(2,'max_0214'),(3,'fay_0214'),(4,'ben_0214'),(5,'cleo_0214'),(6,'ada_0214'),(7,'mia_0214'),(8,'wes_0214'),(10,'dan_0214')) v(i,h);
+ select pg_temp.account(i),'00000000-0000-0000-0000-000000000000','authenticated','authenticated','suite-0214-'||i||'@terroir.local','',now(),'{}','{}',now(),now() from generate_series(1,12) i;
+insert into s_member select i,pg_temp.join_as(i,i,h),null from (values(1,'ana_0214'),(2,'max_0214'),(3,'fay_0214'),(4,'ben_0214'),(5,'cleo_0214'),(6,'ada_0214'),(7,'mia_0214'),(8,'wes_0214'),(10,'dan_0214'),(11,'eva_0214'),(12,'gil_0214')) v(i,h);
 update s_member m set actor=p.actor_id from public.member_profiles p where p.member_id=m.id;
 insert into public.actors(auth_user_id) values(pg_temp.account(9)) on conflict do nothing;
 insert into s_member select 9,null,a.id from public.actors a where a.auth_user_id=pg_temp.account(9);
@@ -128,6 +128,16 @@ select is(pg_temp.said(format('select pg_temp.talk(%s,%L)',who,p)),want,w) from 
 select is(pg_temp.said(format('select pg_temp.talk(2,pg_temp.post(''everyone''),%L)',p)),'22023 FEED_REQUEST_INVALID',w) from (values('x','a place that isn''t one'),(pg_temp.key(999)::text,'a comment there is not'),
  (pg_temp.c('members')::text,'one below another post'),('2026-01-01T00:00:00.000000Z_'||pg_temp.c('first'),'a time')) v(p,w);
 select is(pg_temp.talk(3,pg_temp.post('followers')),jsonb_build_object('postId',pg_temp.post('followers'),'rows','[]'::jsonb,'next',null),'nothing said yet');
+-- The place of a page tells nothing: an id that this reader doesn't find is answered like one that is not there.
+create function pg_temp.from_there(p_first text,who integer,p_what text) returns text language sql as $$ select pg_temp.after(p_first,format('select pg_temp.said(%L)',format('select pg_temp.talk(%s,pg_temp.post(%L),%L)',who,'everyone',pg_temp.c(p_what)))) $$;
+select is(pg_temp.from_there(q,who,c),want,'a page after '||w) from (values
+ ('select 1',2,'third','ok','one that is shown'),
+ ('select pg_temp.del(8,65,pg_temp.c(''first''))',2,'first','ok','one that keeps its place'),
+ ('select pg_temp.del(2,65,pg_temp.c(''third''))',3,'third','22023 FEED_REQUEST_INVALID','a deleted one that nobody answered'),
+ ('select pg_temp.as_user(3);select public.set_member_contact(pg_temp.key(65),''mute'',pg_temp.member(2))',3,'third','22023 FEED_REQUEST_INVALID','a muted person''s'),
+ ('select pg_temp.as_user(2);select public.set_member_contact(pg_temp.key(65),''block'',pg_temp.member(3))',3,'third','22023 FEED_REQUEST_INVALID','one by who blocked them'),
+ ('select pg_temp.as_user(2);select public.set_member_consent(pg_temp.key(65),false,''membership-test-1'')',3,'third','22023 FEED_REQUEST_INVALID','one whose writer withdrew consent'),
+ ('insert into public.moderation_actions(kind,item_id,number,action,rule,note,reports_seen,moderator_actor_id,moderator_member_id,author_actor_id) values(''comment'',pg_temp.c(''third''),1,''hide'',''spam'',''x'',1,pg_temp.actor(7),pg_temp.member(7),pg_temp.actor(2))',3,'third','22023 FEED_REQUEST_INVALID','a hidden one')) v(q,who,c,want,w);
 -- An author whose age answer is an old one: their own post opens, and nothing tells about the comments below it.
 create function pg_temp.old_age(i integer) returns text language sql as $$ select format('insert into public.age_confirmations(member_id,rule_version,country,data_region) values(pg_temp.member(%s),''age-0'',''US'',''local-synthetic'')',i) $$;
 select is(pg_temp.after(pg_temp.old_age(1),$$select pg_temp.opened(1,pg_temp.post('everyone'))#>>'{post,comments}'$$),'0','an author with an old age answer gets no number');
@@ -296,6 +306,10 @@ create function pg_temp.state(p text) returns text language sql as $$ select cas
  when 'apart' then 'select pg_temp.as_user(8);select public.set_member_contact(pg_temp.key(70),''block'',pg_temp.member(1))' end $$;
 select is(pg_temp.after(pg_temp.state(m.state),format('select pg_temp.four(%L,false)',m.reader)),m.sees,'sees: '||m.reader||', '||m.state) from s_matrix m;
 select is(pg_temp.after(pg_temp.state(m.state),format('select pg_temp.four(%L,true)',m.reader)),m.reports,'reports: '||m.reader||', '||m.state) from s_matrix m;
+-- Whoever closed their profile and joined again has a new one, and nothing of the old: below their old posts they are a member like others.
+create function pg_temp.again(i integer) returns text language sql as $$ select format('select pg_temp.as_user(%s);select public.close_membership(pg_temp.key(71));update s_member set id=pg_temp.join_as(%s,72,''again_0214'') where i=%s',i,i,i) $$;
+select is(pg_temp.after(pg_temp.again(1),'select pg_temp.four(''author'',false)||'' ''||pg_temp.four(''author'',true)'),(select m.sees||' '||m.reports from s_matrix m where m.reader='member' and m.state='post_deleted'),'an author who joined again reads as any member does');
+select is(pg_temp.after(pg_temp.again(8),'select pg_temp.four(''writer'',false)||'' ''||pg_temp.words(8,pg_temp.post(''everyone''))'),'nnnn - Second Third','a writer who joined again finds nothing of their own');
 -- The page of comments agrees with it, for whoever may ask.
 create function pg_temp.pages(p_reader text) returns text language sql as $$ select string_agg(case when pg_temp.said(format('select pg_temp.talk(pg_temp.reader(%L),pg_temp.post(%L))',p_reader,a))='ok'
  and pg_temp.words(pg_temp.reader(p_reader),pg_temp.post(a)) like '%Matrix%' then 'y' else 'n' end,'' order by o) from unnest(array['everyone','members','followers','only_me']) with ordinality x(a,o) $$;
@@ -354,35 +368,45 @@ select is(pg_temp.after($$select pg_temp.as_user(1);select public.close_membersh
 -- An account that is really removed takes the same way out.
 select is(pg_temp.after('delete from auth.users where id=pg_temp.account(2)',$$select (select count(*) from public.comments c where c.author_member_id=pg_temp.member(2) and c.text is not null)||' '||(select count(*) from public.comments c where c.text is not null)$$),'0 2','and an account that is removed');
 
--- Who is held until the end: every pair, also the two others. Dan wrote the comment by hand, so nothing held him before.
+-- Who is held until the end: every pair, also the two others. The three have met nowhere before, so nothing held them.
 create function pg_temp.held(a integer,b integer) returns boolean language sql as $$ select exists(select 1 from pg_locks l,hashtextextended('member_pair:'||least(pg_temp.actor(a),pg_temp.actor(b))||':'||greatest(pg_temp.actor(a),pg_temp.actor(b)),200) h
  where l.pid=pg_backend_pid() and l.locktype='advisory' and l.objsubid=1 and l.granted and (l.classid::bigint<<32|l.objid::bigint)=h) $$;
-insert into s_post values('held',pg_temp.post_it(1,120,'Held','members'));
-with made as (insert into public.comments(post_id,author_member_id,text) values(pg_temp.post('held'),pg_temp.member(10),'Held') returning comment_id) insert into s_said select 'held',comment_id from made;
+insert into s_post values('held',pg_temp.post_it(11,120,'Held','members'));
+with made as (insert into public.comments(post_id,author_member_id,text) values(pg_temp.post('held'),pg_temp.member(12),'Held') returning comment_id) insert into s_said select 'held',comment_id from made;
+insert into public.content_reports(kind,item_id,number,reporter_actor_id,author_actor_id,author_member_id,shared,reason,item_text,photos,photo_ids,digest)
+ values('comment',pg_temp.c('held'),1,pg_temp.actor(2),pg_temp.actor(12),pg_temp.member(12),false,'spam','Held','[]','{}',repeat('0',64));
 update public.surface_switches set is_on=true where kind='comment';
-select is(pg_temp.held(1,10)||' '||pg_temp.held(2,10)||' '||pg_temp.held(5,1)||' '||pg_temp.held(5,10),'false false false false','nobody holds them yet');
-select is(pg_temp.after($$select pg_temp.add(2,121,pg_temp.say(pg_temp.post('held'),'x',pg_temp.c('held')))$$,'select pg_temp.held(1,10)||'' ''||pg_temp.held(2,10)||'' ''||pg_temp.held(1,2)'),'true true true','an answer holds its writer, the one it answers and the author of the post, each pair');
-select is(pg_temp.after($$select pg_temp.report(5,122,pg_temp.c('held'))$$,'select pg_temp.held(5,1)||'' ''||pg_temp.held(5,10)'),'true true','a case holds the author of the post too');
+create function pg_temp.three(i integer) returns text language sql as $$ select pg_temp.held(i,11)||' '||pg_temp.held(i,12)||' '||pg_temp.held(11,12) $$;
+select is(pg_temp.three(10)||' '||pg_temp.three(7),'false false false false false false','nobody holds them yet');
+select is(pg_temp.after(q,format('select pg_temp.three(%s)',i)),'true true true',w) from (values
+ (10,$$select pg_temp.add(10,121,pg_temp.say(pg_temp.post('held'),'x',pg_temp.c('held')))$$,'an answer holds its writer, the one it answers and the author of the post, each pair'),
+ (10,$$select pg_temp.report(10,122,pg_temp.c('held'))$$,'so does a report'),
+ (7,$$select pg_temp.as_user(7);select public.decide_case(pg_temp.key(123),'comment',pg_temp.c('held'),'hide','spam',null,'Judged',c.reports,c.decisions,c.suspensions) from member_internal.case_facts('comment',pg_temp.c('held')) c$$,'and a decision')) v(i,q,w);
+select is(pg_temp.three(10)||' '||pg_temp.three(7),'false false false false false false','and each case began with none of them held');
 
 -- Order of the locks and checks, which one session can't show.
 select is((select p.prosrc ~ 'writer_profile.*replay.*assert_standing.*can_see.*closed_at is null for share.*lock_people.*lock_item..post.*lock_item..comment.*assert_can_act.*can_see.*insert into public.comments' from pg_proc p where p.oid='public.add_comment(uuid,jsonb)'::regprocedure),true,'a comment asks before it waits and again under the locks');
 
--- The down file. Each reason alone stops it.
+-- The down file. First nothing is there, then each reason alone.
 set local session_replication_role=replica;
-create temporary table s_kept as select * from public.content_reports where kind='comment';
+delete from public.moderation_actions where kind='comment';
 delete from public.content_reports where kind='comment';
-create temporary table s_aside as select * from public.comments where deleted_at is not null;
-delete from public.comments where deleted_at is not null;
+delete from public.comments;
+select lives_ok($down$do $$begin
+ if exists(select 1 from public.comments) or exists(select 1 from public.content_reports where kind='comment') then raise exception using errcode='55000',message='COMMENTS_REACTIONS_DOWN_REQUIRES_NO_ROWS';end if;
+end $$;$down$,'with nothing left it may go');
+insert into public.comments(post_id,author_member_id,text) values(pg_temp.post('held'),pg_temp.member(10),'Only');
 select throws_ok($down$do $$begin
  if exists(select 1 from public.comments) or exists(select 1 from public.content_reports where kind='comment') then raise exception using errcode='55000',message='COMMENTS_REACTIONS_DOWN_REQUIRES_NO_ROWS';end if;
 end $$;$down$,'55000','COMMENTS_REACTIONS_DOWN_REQUIRES_NO_ROWS','only one with its words');
 delete from public.comments;
-insert into public.comments select * from s_aside;
+insert into public.comments(post_id,author_member_id,deleted_at) values(pg_temp.post('held'),pg_temp.member(10),now());
 select throws_ok($down$do $$begin
  if exists(select 1 from public.comments) or exists(select 1 from public.content_reports where kind='comment') then raise exception using errcode='55000',message='COMMENTS_REACTIONS_DOWN_REQUIRES_NO_ROWS';end if;
 end $$;$down$,'55000','COMMENTS_REACTIONS_DOWN_REQUIRES_NO_ROWS','only a deleted one');
 delete from public.comments;
-insert into public.content_reports overriding system value select * from s_kept;
+insert into public.content_reports(kind,item_id,number,reporter_actor_id,author_actor_id,author_member_id,shared,reason,item_text,photos,photo_ids,digest)
+ values('comment',pg_temp.key(998),1,pg_temp.actor(10),pg_temp.actor(12),pg_temp.member(12),false,'spam','x','[]','{}',repeat('0',64));
 select throws_ok($down$do $$begin
  if exists(select 1 from public.comments) or exists(select 1 from public.content_reports where kind='comment') then raise exception using errcode='55000',message='COMMENTS_REACTIONS_DOWN_REQUIRES_NO_ROWS';end if;
 end $$;$down$,'55000','COMMENTS_REACTIONS_DOWN_REQUIRES_NO_ROWS','only a report of one');
