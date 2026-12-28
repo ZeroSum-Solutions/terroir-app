@@ -21,18 +21,20 @@ const KEPT_WITH = [["none", "Nothing"], ["vacuum", "A vacuum stopper"], ["argon"
 const SERVICE_OFF = BOTTLES_REFUSALS.BOTTLES_SERVICE_OFF.message;
 const DOUBT = "We don’t know if that was saved. Look at the bottle and its history once they have loaded, before you record it again.";
 const REFUSED = "What you recorded of the bottle earlier wasn’t saved.";
+const ON_ITS_WAY = "What you recorded earlier is still being sent. You can go on once its answer is here.";
 const PART = "Only a part of finishing the bottle was saved. Look at the bottle and its history before you go on.";
 
 type Command = ReturnType<typeof useBottleCommand>;
 type Ends = {
   /** With the words that say it, and the line that was written last. */ onDone: (words: string, entryId: string) => void; onClose: () => void;
-  /** The bottle isn't as it is on screen. `isOver`: it is known that this was refused. `isLater`: after a part of it was saved. */ onRefused: (isOver: boolean, isLater: boolean) => void;
+  /** The bottle isn't as it is on screen. `isOver`: it was refused, and the form has nothing more to send. `isLater`: after a part of it was saved. */ onRefused: (isOver: boolean, isLater: boolean) => void;
 };
 
 /** What can be done with the bottle now. Each stock command takes the bottle as the person saw it, so one that changed meanwhile is refused, never changed twice. */
-export function StockPanel({ bottle, asked, isPart, isTold, command, first, onAsk, ...ends }: Ends & {
+export function StockPanel({ bottle, asked, isPart, isTold, isBehind, command, first, onAsk, ...ends }: Ends & {
   /** As the page has it now. */ bottle: OwnBottle; asked: StockAsked | null; /** What was refused was the rest of something. */ isPart: boolean;
   /** The page says already that the right to it is gone. */ isTold: boolean;
+  /** The ledger has a newer state than the page, so nothing can be done with this one. */ isBehind: boolean;
   command: Command; /** The first button. */ first: Ref<HTMLButtonElement>; onAsk: (asked: StockAsked) => void;
 }) {
   const { problem, missed } = command;
@@ -50,9 +52,11 @@ export function StockPanel({ bottle, asked, isPart, isTold, command, first, onAs
     <div className="mt-md grid justify-items-start gap-sm empty:hidden">
       {words === null ? null : <p ref={reason} tabIndex={-1} role="alert" className={`${RISK} focus-ring`}>{words}</p>}
       {asked !== null ? <StockForm key={asked.action} {...asked} {...ends} command={command} />
-        : actions.length === 0 ? null : (
+        // Its form was cleared. A new one would have another key, so the same pour could be written twice.
+        : command.busy ? <p role="status" className="text-control">{ON_ITS_WAY}</p>
+        : isBehind || actions.length === 0 ? null : (
           <div className="flex flex-wrap gap-sm">
-            {actions.map((action, index) => <PressButton key={action} ref={index === 0 ? first : undefined} tone={index === 0 ? "primary" : "secondary"} onClick={() => onAsk({ action, bottle })}>{NAMES[action]}</PressButton>)}
+            {actions.map((action, index) => <PressButton key={action} data-action={action} ref={index === 0 ? first : undefined} tone={index === 0 ? "primary" : "secondary"} onClick={() => onAsk({ action, bottle })}>{NAMES[action]}</PressButton>)}
           </div>
         )}
       {bottle.canService || bottle.gone || bottle.state.status === "closed" || words?.endsWith(SERVICE_OFF) || isTold ? null : <p className="text-control text-ink-soft">{SERVICE_OFF}</p>}
@@ -67,7 +71,7 @@ const NOTES: Record<StockAction, string> = {
   finish: "It is recorded with the time now. This can’t be undone, and no earlier pour can be undone after it.",
 };
 
-function StockForm({ action, bottle, command: { send, busy, problem, isUnknown }, onDone, onRefused, onClose }: StockAsked & Ends & { command: Command }) {
+function StockForm({ action, bottle, command: { send, busy, problem, lastCode }, onDone, onRefused, onClose }: StockAsked & Ends & { command: Command }) {
   const id = useId();
   const form = useRef<HTMLFormElement>(null), title = useRef<HTMLHeadingElement>(null), save = useRef<HTMLButtonElement>(null);
   const [problems, setProblems] = useState<StockProblems>({});
@@ -83,7 +87,8 @@ function StockForm({ action, bottle, command: { send, busy, problem, isUnknown }
   const waits = busy || isRunning, unsure = !waits && problem?.code === "unknown" && left !== null;
   const held = useLeaveGuardWithWords(typed || waits || unsure, leaveWords(waits, unsure));
   useEffect(() => { title.current?.focus(); }, []);
-  useEffect(() => { if (unsure && document.activeElement === document.body) save.current?.focus(); }, [unsure]);
+  const isNotSaved = !waits && problem?.code === "not_saved";
+  useEffect(() => { if ((unsure || isNotSaved) && document.activeElement === document.body) save.current?.focus(); }, [unsure, isNotSaved]);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -107,7 +112,8 @@ function StockForm({ action, bottle, command: { send, busy, problem, isUnknown }
       if (receipt && !isLast && !isGone.current) continue;
       setRunning(false);
       if (receipt) onDone(isLast ? savedWords(receipt, DONE[action]) : PART, receipt.entryId);
-      else onRefused(!isUnknown(), rest.isLater);
+      // Nothing at all was saved, so the form can stay as it was typed. After a part of it the bottle is another one.
+      else if (lastCode() !== "not_saved" || rest.isLater || isGone.current) onRefused(lastCode() !== "unknown", rest.isLater);
       return;
     }
   }
@@ -131,7 +137,8 @@ function StockForm({ action, bottle, command: { send, busy, problem, isUnknown }
         </>
       ) : null}
       <p id={`${id}-note`} className="text-control text-ink-soft">{action === "finish" && bottle.state.status === "sealed" ? "It is recorded as opened, emptied and finished. " : null}{NOTES[action]}</p>
-      {unsure ? <p role="alert" className={RISK}>{problem.words}</p> : problem?.code === "unknown" && left === null ? <p role="alert" className={RISK}>{DOUBT}</p> : null}
+      {/* Without `left` the form was drawn anew after the page couldn't be read. It has the bottle as it was, so the ledger takes no second pour from it. */}
+      {unsure || isNotSaved ? <p role="alert" className={RISK}>{problem?.words}</p> : problem?.code === "unknown" && left === null ? <p role="alert" className={RISK}>{DOUBT}</p> : null}
       {isStopped ? <p role="alert" className={RISK}>Nothing was sent. Check the fields marked above.</p> : null}
       {held}
       <div className="flex flex-wrap gap-sm">

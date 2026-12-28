@@ -10,8 +10,8 @@ import { readFetch } from "@/lib/pilot/read-fetch";
 const BOTTLES_API = "/api/pilot/bottles";
 /** After this long without an answer the outcome is unknown, never a failure. */
 const SEND_LIMIT_MS = 20_000;
-/** `unknown`: no answer, or one that this page can't read. A command may have been saved then, and the same one with its key can be sent again. */
-export type Refused = { ok: false; code: BottlesRefusalCode | "not_ready" | "refused" | "unknown"; words: string };
+/** `unknown`: no answer, or one that this page can't read. A command may have been saved then, and the same one with its key can be sent again. `not_saved`: this try saved nothing, and another one can. */
+export type Refused = { ok: false; code: BottlesRefusalCode | "not_ready" | "refused" | "not_saved" | "unknown"; words: string };
 export type Sent<T> = { ok: true; value: T } | Refused;
 
 const NOT_READ: Refused = { ok: false, code: "unknown", words: "We couldn’t load this. Check the connection, then try again." };
@@ -54,6 +54,12 @@ export const UNKNOWN: Refused = {
   ok: false, code: "unknown", words: "We didn’t get a clear answer, so we don’t know if this was saved. Check the connection and send it again. Nothing is saved twice.",
 };
 
+/** The route's own answers to a try that saved nothing and can work later. */
+const NOT_SAVED: Readonly<Record<string, string>> = {
+  REQUEST_TIMEOUT: "This didn’t reach Terroir in time, so it wasn’t saved. Try again.",
+  BOTTLES_UNAVAILABLE: "Terroir can’t answer right now, so this wasn’t saved. Try again in a moment.",
+};
+
 /** Never throws. An answer that doesn't prove that this very request was carried out counts as unknown. */
 export async function sendBottle(request: BottleRequest): Promise<Sent<BottleReceipt>> {
   try {
@@ -68,6 +74,7 @@ export async function sendBottle(request: BottleRequest): Promise<Sent<BottleRec
     const code = codeOf(response.status, payload);
     if (isBottlesRefusal(code) && code !== "BOTTLES_UNCONFIRMED") return { ok: false, code, words: BOTTLES_REFUSALS[code].message };
     if (code === "not_ready") return { ok: false, code, words: "This part of Terroir is not ready yet. Nothing was saved." };
+    if (Object.hasOwn(NOT_SAVED, code)) return { ok: false, code: "not_saved", words: NOT_SAVED[code] };
     if (response.status === 408 || response.status >= 500) return UNKNOWN;
     return { ok: false, code: "refused", words: "Terroir didn’t accept this, so nothing was saved. Reload the page and try again." };
   } catch {

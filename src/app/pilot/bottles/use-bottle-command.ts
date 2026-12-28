@@ -3,6 +3,8 @@
 import { useRef, useState } from "react";
 
 import type { BottleCommand, BottleReceipt, BottlesRefusalCode, BottleState } from "@/domains/pilot/bottles/port";
+import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
+import { recheckAccount } from "@/lib/pilot/page-account";
 
 import { sendBottle, UNKNOWN, type Refused } from "./bottles-api";
 
@@ -14,7 +16,7 @@ const KEY_IS_NEW: ReadonlySet<string> = new Set<BottlesRefusalCode>(["BOTTLES_KE
 /** How a command ended, for the page to say. */
 export const savedWords = ({ replayed }: BottleReceipt, words: string) => (replayed ? "This was already saved, so it wasn’t written again." : words);
 
-/** Sends one command at a time. It keeps its key until a receipt comes, also after a refusal: that says nothing about an earlier try. So the same command is done once. After a refusal the page reads again, and that finds out whether somebody else is signed in. */
+/** Sends one command at a time. It keeps its key until a receipt comes, also after a refusal: that says nothing about an earlier try. So the same command is done once. When the answer puts in doubt who is signed in, the page asks that at once and is hidden meanwhile. */
 export function useBottleCommand(accountId: string) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Refused | null>(null);
@@ -26,31 +28,33 @@ export function useBottleCommand(accountId: string) {
   const sending = useRef(false);
   /** Whether the form of what is on its way is gone. */
   const isLeft = useRef(false);
-  /** Whether the last answer left it open. The state is only there at the next render. */
-  const unknown = useRef(false);
+  /** How the last one was refused. The state is only there at the next render. */
+  const last = useRef<Refused["code"] | null>(null);
 
   async function send(command: BottleCommand): Promise<BottleReceipt | null> {
     // A second press can come before the button is drawn as busy.
     if (sending.current) return null;
     const text = JSON.stringify(command);
     const operationKey = kept.current?.command === text ? kept.current.operationKey : crypto.randomUUID();
-    const isDoubted = unknown.current && kept.current?.command === text;
+    const isDoubted = last.current === "unknown" && kept.current?.command === text;
     kept.current = { command: text, operationKey };
     sending.current = true;
     isLeft.current = false;
     setBusy(true);
     setProblem(null);
     const answer = await sendBottle({ version: 1, accountId, operationKey, command });
+    // Before anything else is made of it: what is on screen can be another person's.
+    if (!answer.ok && (answer.code === ACCOUNT_CHANGED || answer.code === "SETUP_AUTH_REQUIRED")) recheckAccount();
     const sent = isDoubted && !answer.ok && !KEY_IS_NEW.has(answer.code) ? UNKNOWN : answer;
     sending.current = false;
     setBusy(false);
-    unknown.current = !sent.ok && sent.code === "unknown";
+    last.current = sent.ok ? null : sent.code;
     if (sent.ok) {
       kept.current = null;
       if (sent.value.state) setState(sent.value.state);
       return sent.value;
     }
-    if (isLeft.current && !unknown.current) setMissed(sent); else setProblem(sent);
+    if (isLeft.current && last.current !== "unknown") setMissed(sent); else setProblem(sent);
     return null;
   }
   /** For when a question is opened: an old problem is no longer news. The key stays, so the same command is still done once. */
@@ -65,5 +69,5 @@ export function useBottleCommand(accountId: string) {
     setProblem(null);
     if (!isRead) setMissed(problem);
   }
-  return { send, busy, problem, missed, state, reset, leave, isUnknown: () => unknown.current };
+  return { send, busy, problem, missed, state, reset, leave, lastCode: () => last.current };
 }

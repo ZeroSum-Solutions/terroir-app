@@ -8,9 +8,11 @@ export type LineQuestion = {
   /** After a yes, and the line where the reader goes on. */ done: string; goOnAt: (receipt: BottleReceipt) => string; /** When nobody knows if it was done. */ doubt: string;
 };
 
-/** What undoes this pour or waste, or null when it can't be undone. */
-export const undoOf = (entry: HistoryEntry, bottle: OwnBottle): BottleCommand | null =>
-  (bottle.canService && (entry.kind === "pour" || entry.kind === "waste") ? undoCommand(bottle, entry) : null);
+/** What undoes this pour or waste, or null when it can't be undone. A later count of the bottle set its level, so nothing before that can be. `rows` are the lines that were read: a count further down is only known to the ledger. */
+export function undoOf(entry: HistoryEntry, bottle: OwnBottle, rows: readonly HistoryEntry[]): BottleCommand | null {
+  if (!bottle.canService || (entry.kind !== "pour" && entry.kind !== "waste")) return null;
+  return rows.some((later) => later.kind === "count" && later.version > entry.version) ? null : undoCommand(bottle, entry);
+}
 /** The ledger wants to know that it is the same bottle, so the question asks for that. */
 export function undoQuestion(entry: HistoryEntry, command: BottleCommand): LineQuestion {
   return {

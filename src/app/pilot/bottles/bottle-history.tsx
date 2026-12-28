@@ -6,7 +6,7 @@ import { ActionDialog } from "@/components/action-dialog";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { bottleIdSchema, type BottleState, type HistoryEntry, type OwnBottle } from "@/domains/pilot/bottles/port";
 
-import { useOnClear } from "../setup/setup-api";
+import { useLeaveGuard, useOnClear } from "../setup/setup-api";
 import { RISK } from "./form-parts";
 import { HistoryLine } from "./history-line";
 import { newestLines, placeWords, stateWords, vintageWords } from "./history-words";
@@ -54,6 +54,11 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
   const [said, setSaid] = useState<{ words: string; entryId: string | null } | null>(null);
   const take = useBottleCommand(accountId), back = useBottleCommand(accountId);
   const isUnsure = back.problem?.code === "unknown";
+  // Its key is only here. The dialog covers the links, so only leaving the page itself has to be held.
+  useLeaveGuard(back.busy || isUnsure);
+  /** What was on screen when the ledger said that the bottle is another one by now. Nothing can be done with it until a newer read. */
+  const [outdated, setOutdated] = useState<typeof held>(null);
+  const isBehind = outdated !== null && outdated === held;
 
   /** "Try again" goes while the list is read, so the reader waits at the end of it. */
   const beforeRetry = () => ((list.current?.lastElementChild as HTMLElement | null | undefined) ?? heading.current)?.focus({ preventScroll: true });
@@ -97,20 +102,20 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
     for (const command of [take, back]) command.reset();
     if ("stock" in about) setStock(about.stock); else setQuestion(about.question);
   }
-  /** What had the focus goes, so the reader goes on at the line that they were on, or at the first button. */
-  function goBackTo(entry: HistoryEntry | null) {
+  /** What had the focus goes, so the reader goes on at the line that they were on, or at the button that opened the form, or at the first one. */
+  function goBackTo(from: HistoryEntry | StockAsked | null) {
     setTimeout(() => {
-      if (document.activeElement === document.body) ((entry && lineOf(list.current, entry.entryId)) ?? acting.current ?? heading.current)?.focus();
+      if (document.activeElement !== document.body) return;
+      const place = from === null ? null : "action" in from ? acting.current?.parentElement?.querySelector<HTMLElement>(`[data-action="${from.action}"]`) : lineOf(list.current, from.entryId);
+      (place ?? acting.current ?? heading.current)?.focus();
     });
   }
   function end(isRead: boolean) {
     take.leave(isRead);
     setStock(null);
     if (take.problem?.code === "unknown") void read("all");
-    goBackTo(null);
+    goBackTo(stock);
   }
-  /** Closes only the form that sent it: the answer to an older one can come while another is open. */
-  const closeOwn = () => setStock((now) => (now === stock ? null : now));
   function keep({ entry, doubt }: LineQuestion) {
     setQuestion(null);
     if (isUnsure) {
@@ -123,7 +128,8 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
   async function answer({ command, done, goOnAt }: LineQuestion) {
     const receipt = await back.send(command);
     if (receipt) setSaid({ words: done, entryId: goOnAt(receipt) });
-    if (receipt || !back.isUnknown()) setQuestion(null);
+    if (receipt || back.lastCode() !== "unknown") setQuestion(null);
+    if (back.lastCode() === "BOTTLES_CHANGED") setOutdated(held);
     void read("all");
   }
   // The form is drawn only beside the list.
@@ -159,10 +165,15 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
     <>
       {head}
       <StockPanel
-        bottle={bottle} asked={stock} isPart={isPart} isTold={back.problem?.code === "BOTTLES_SERVICE_OFF"} command={take} first={acting}
+        bottle={bottle} asked={stock} isPart={isPart} isTold={back.problem?.code === "BOTTLES_SERVICE_OFF"} isBehind={isBehind} command={take} first={acting}
         onAsk={(asked) => ask({ stock: asked })} onClose={() => end(true)}
-        onDone={(words, entryId) => { closeOwn(); setSaid({ words, entryId }); void read("all"); }}
-        onRefused={(isOver, isLater) => { if (isOver) closeOwn(); setPart(isLater); void read("all"); }}
+        onDone={(words, entryId) => { setStock(null); setSaid({ words, entryId }); void read("all"); }}
+        onRefused={(isOver, isLater) => {
+          if (isOver) setStock(null);
+          if (take.lastCode() === "BOTTLES_CHANGED") setOutdated(held);
+          setPart(isLater);
+          void read("all");
+        }}
       />
       <section
         aria-labelledby="history" className="mt-xl"
@@ -171,13 +182,13 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
         <h2 id="history" className="font-serif text-subheading font-bold">Where it has been</h2>
         <p className="mt-xs text-control text-ink-soft">The oldest line comes first, after any line without a date.</p>
         <div className="my-md grid justify-items-start gap-sm">
-          <p role="status" className="text-control empty:hidden">{said?.words}</p>
+          <p role="status" className="text-control empty:sr-only">{said?.words}</p>
           {back.problem && question === null ? <p ref={refused} tabIndex={-1} role="alert" className={`${RISK} focus-ring`}>{back.problem.words}</p> : null}
         </div>
         <ol ref={list} className="grid gap-sm">
           {rows.map((entry) => {
             // While the list is behind, a line can look as if it wasn't undone yet.
-            const undo = isOpen || bottle.state.version !== held.last.bottle.state.version ? null : undoOf(entry, bottle);
+            const undo = isOpen || take.busy || isBehind || bottle.state.version !== held.last.bottle.state.version ? null : undoOf(entry, bottle, rows);
             return <HistoryLine key={entry.entryId} entry={entry} onUndo={undo && (() => ask({ question: undoQuestion(entry, undo) }))} />;
           })}
         </ol>
