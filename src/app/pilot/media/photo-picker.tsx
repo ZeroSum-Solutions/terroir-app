@@ -219,7 +219,7 @@ export function PhotoPicker({ accountId, opened, most = MEDIA_MAX_PER_ITEM, onCh
         ))}
         <label className={cn(SECONDARY_LINK, "relative mt-xs w-fit cursor-pointer", (disabled || full) && "pointer-events-none border-rule text-ink-disabled [background:var(--t-surface-sunken)] [box-shadow:none]")}>
           {most === 1 ? "Add a photo" : "Add photos"}
-          <input ref={input} type="file" multiple accept={MEDIA_UPLOAD_TYPES.join(",")} className="sr-only" aria-describedby={`${id}-limits`} aria-disabled={full || undefined}
+          <input ref={input} type="file" multiple={most !== 1} accept={MEDIA_UPLOAD_TYPES.join(",")} className="sr-only" aria-describedby={`${id}-limits`} aria-disabled={full || undefined}
             onClick={(event) => { if (full || !rights) { event.preventDefault(); setNotice(full ? "" : `First say whether you may use the ${photos}.`); } }}
             onChange={(event) => { choose([...(event.target.files ?? [])]); event.target.value = ""; }} />
         </label>

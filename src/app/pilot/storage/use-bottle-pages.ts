@@ -14,16 +14,17 @@ type BottleQuery = Extract<StorageQuery, { view: "find" | "loose" }>;
 /**
  * Bottles page after page: the loose ones for a unit, or all that match a search. Another query, or another check of the account,
  * starts at the first page. The old rows stay until that one arrives, unless they answer another query. A bottle whose year was
- * corrected between two pages can come twice, and then the last row counts. `old` is true while the rows are from before the last check.
+ * corrected between two pages can come twice, and then the last row counts. `old` is true while the rows are from before the last check, or from
+ * before the person looked for something else and came back to this.
  * A clear refusal takes the rows away, as it does in `useStorageRead`.
  */
 export function useBottlePages(query: FirstPage<BottleQuery>, { accountId, check }: Cellar) {
-  type Held = { asked: string; turn: object; rows: Found[] | null; next: string | null; refused: Refused | null; /** The `check` that the first page is from. */ from: number | null };
+  type Held = { asked: string; turn: object; rows: Found[] | null; next: string | null; refused: Refused | null; /** The `run` that the first page is from. */ from: number | null };
   const asked = JSON.stringify(query);
   const [held, setHeld] = useState<Held | null>(null);
-  /** A new object for every page to ask for. */
-  const [turn, setTurn] = useState<{ asked: string; check: number; after: string | null }>({ asked, check, after: null });
-  if (turn.asked !== asked || turn.check !== check) setTurn({ asked, check, after: null });
+  /** A new object for every page to ask for. The `run` goes up when the first page has to come again. */
+  const [turn, setTurn] = useState<{ asked: string; check: number; run: number; after: string | null }>({ asked, check, run: 0, after: null });
+  if (turn.asked !== asked || turn.check !== check) setTurn({ asked, check, run: turn.run + 1, after: null });
   const doubt = useDoubt();
 
   useEffect(() => {
@@ -37,7 +38,7 @@ export function useBottlePages(query: FirstPage<BottleQuery>, { accountId, check
         if (!sent.ok) return { asked: turn.asked, turn, rows: before.rows, next: before.next, refused: sent, from: before.from };
         const came = new Set(sent.value.rows.map(({ bottle }) => bottle.bottleId));
         const rows = turn.after === null ? sent.value.rows : [...(before.rows ?? []).filter(({ bottle }) => !came.has(bottle.bottleId)), ...sent.value.rows];
-        return { asked: turn.asked, turn, rows, next: sent.value.next, refused: null, from: turn.after === null ? turn.check : before.from };
+        return { asked: turn.asked, turn, rows, next: sent.value.next, refused: null, from: turn.after === null ? turn.run : before.from };
       });
       doubt(sent);
     }, () => undefined);
@@ -47,9 +48,9 @@ export function useBottlePages(query: FirstPage<BottleQuery>, { accountId, check
   const shown = held?.asked === asked ? held : null;
   const loading = shown?.turn !== turn;
   return {
-    rows: shown?.rows ?? null, next: shown?.next ?? null, loading, old: shown !== null && shown.rows !== null && shown.from !== check, refused: loading ? null : shown?.refused ?? null,
-    more: () => { if (shown?.next && !loading) setTurn({ asked, check, after: shown.next }); },
-    retry: () => setTurn(shown?.rows ? { ...turn } : { asked, check, after: null }),
+    rows: shown?.rows ?? null, next: shown?.next ?? null, loading, old: shown !== null && shown.rows !== null && shown.from !== turn.run, refused: loading ? null : shown?.refused ?? null,
+    more: () => { if (shown?.next && !loading) setTurn({ ...turn, after: shown.next }); },
+    retry: () => setTurn(shown?.rows ? { ...turn } : { ...turn, after: null }),
   };
 }
 export type BottlePages = ReturnType<typeof useBottlePages>;

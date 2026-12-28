@@ -223,6 +223,71 @@ describe("a search that goes on", () => {
     await cleanup();
     expect(lines(await search("test"))).toEqual(expect.arrayContaining(["Test rack in Test attic: Row 1, column 3", "Test rack in Test kitchen: Row 1, column 3"]));
   });
+
+  it("shows no old rows of the same words when the person looked for something else in between", async () => {
+    await put(rack, [red[0], at(1, 3)]);
+    const shown = await search("red");
+    await command(server, { kind: "arrange", unitId: rack, expectedVersion: 1, moves: [{ bottleId: red[0], from: { unitId: rack, ...at(1, 3) }, to: at(1, 1) }] });
+    let arrive = () => {};
+    server.nextRead = [new Promise(() => {}), new Promise((done) => { arrive = () => done(null); })];
+    for (const text of ["white", "red"]) { await fill({ "Find a bottle": text }); await wait(); }
+    expect(lines(shown)).toEqual(["Checking where the bottles are…"]);
+    await act(async () => arrive());
+    await wait();
+    expect(lines(shown)).toContain("Test rack: Row 1, column 1");
+  });
+
+  it.each(["Show more", "Try again"])("keeps the focus near when %s goes because the account is checked again", async (name) => {
+    await server.world.addBottles(server.cellar, kitchen, wine("Amber"), 60);
+    let again = () => {};
+    function Checked() {
+      const [check, setCheck] = useState(1);
+      again = () => setCheck((last) => last + 1);
+      return <FindBottle cellar={{ ...server.cellar, check }} units={units} />;
+    }
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await mount(<Checked />);
+    await fill({ "Find a bottle": "test" });
+    await wait();
+    if (name === "Try again") {
+      server.nextRead = ["lost"];
+      await click(button("Show more"));
+      await wait();
+    }
+    await act(async () => button(name).focus());
+    expect(document.activeElement).toBe(button(name));
+    server.nextRead = [new Promise(() => {})];
+    await act(async () => again());
+    expect(document.activeElement?.textContent).toMatch(/^Checking where the bottles are…$/);
+  });
+
+  it("keeps the focus near when Try again starts a check that failed over", async () => {
+    let again = () => {};
+    function Checked() {
+      const [check, setCheck] = useState(1);
+      again = () => setCheck((last) => last + 1);
+      return <FindBottle cellar={{ ...server.cellar, check }} units={units} />;
+    }
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await mount(<Checked />);
+    await fill({ "Find a bottle": "red" });
+    await wait();
+    server.nextRead = ["lost"];
+    await act(async () => again());
+    await wait();
+    await act(async () => button("Try again").focus());
+    await click(button("Try again"));
+    await wait();
+    expect(document.activeElement?.textContent).toMatch(/^6 bottles found\.$/);
+  });
+
+  it("says which rack it is also when the one with the same name was added after the list was read", async () => {
+    const attic = await server.world.addPlace(server.cellar, "Test attic");
+    const twin = await command(server, { kind: "create_unit", name: "Test rack", look: "rack", placeId: attic, photo: null, rows: [plainRow] });
+    const [up] = await server.world.addBottles(server.cellar, attic, wine("Blue"), 1);
+    await put(twin, [up, at(1, 3)]);
+    expect(lines(await search("blue"))).toContain("Test rack in Test attic: Row 1, column 3");
+  });
 });
 
 describe("the page of the rack that it leads to", () => {
@@ -361,5 +426,14 @@ describe("the page of the rack that it leads to", () => {
     expect(lit()).toEqual([]);
     expect([document.activeElement?.tagName, document.activeElement?.textContent]).toEqual(["P", "The bottle you looked for has no slot here. Look for it again"]);
     expect([...shown.querySelectorAll("a")].find((one) => one.textContent === "Look for it again")!.getAttribute("href")).toBe(`/pilot/storage?tenantId=${server.cellar.tenantId}`);
+  });
+
+  it("keeps the focus on the words when their link goes because the slots are read again", async () => {
+    const shown = await open(red[0]);
+    const linked = [...shown.querySelectorAll("a")].find((one) => one.textContent === "Look for it again")!;
+    await act(async () => linked.focus());
+    server.nextRead = [new Promise(() => {})];
+    await comeBack();
+    expect([linked.isConnected, document.activeElement?.textContent]).toEqual([false, "Where the bottle is now shows once the slots are loaded again."]);
   });
 });

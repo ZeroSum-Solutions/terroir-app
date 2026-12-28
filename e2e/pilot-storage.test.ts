@@ -38,6 +38,7 @@ async function press(page: Page, name: string | RegExp): Promise<void> {
   await page.waitForTimeout(500);
   await button.click();
 }
+const onlyLit = async (page: Page, opening: string) => { await expect(page.locator("[data-lit]")).toHaveCount(1); await expect(page.locator("[data-lit]")).toHaveAttribute("data-opening", opening); };
 const fits = async (page: Page, width: number) => expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
 
 test("a visitor is asked to sign in", async ({ page }) => {
@@ -148,8 +149,10 @@ test("a collector gives twelve bottles a slot, and finds one again after a reloa
   await expect(page.getByText("1 bottle found.")).toBeVisible();
   await page.getByRole("link", { name: "Kitchen rack: Row 2, column 2", exact: true }).click();
   await expect(page.getByText(/ is in Row 2, column 2\. That slot is lit\./)).toBeVisible();
+  await onlyLit(page, "2/2");
   await page.reload();
   await expect(page.getByText(/ is in Row 2, column 2\. That slot is lit\./)).toBeVisible();
+  await onlyLit(page, "2/2");
   const address = new URL(page.url());
   const saved = `${address.pathname}${address.search}`;
   await expectSoundPage(page, saved, "Kitchen rack");

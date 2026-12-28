@@ -35,7 +35,7 @@ export function FindBottle({ cellar, units }: { cellar: Cellar; units: readonly 
   return (
     <section role="search" aria-label="Your bottles" className={`${CARD} grid min-w-0 gap-md`}>
       <SearchField label="Find a bottle" strong hint="Producer, wine or year" value={text} onChange={setText} />
-      {search && text.trim() ? <Results cellar={cellar} search={search} typing={searchWords(text) !== search} twice={sameNames(units)} /> : null}
+      {search && text.trim() ? <Results cellar={cellar} search={search} typing={searchWords(text) !== search} units={units} /> : null}
     </section>
   );
 }
@@ -44,14 +44,15 @@ export function FindBottle({ cellar, units }: { cellar: Cellar; units: readonly 
  * What a search found. While the person is `typing` something else, or the account was checked again, it can be the wrong answer or an
  * old place, so then nothing of it shows until the new one is there.
  */
-function Results({ cellar, search, typing, twice }: { cellar: Cellar; search: string; typing: boolean; twice: Set<string> }) {
+function Results({ cellar, search, typing, units }: { cellar: Cellar; search: string; typing: boolean; units: readonly StorageUnit[] }) {
   const pages = useBottlePages({ view: "find", tenantId: cellar.tenantId, text: search }, cellar);
   const found = useRef<HTMLParagraphElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const { next, old, refused } = pages;
   const rows = typing || old ? null : pages.rows;
   const all = rows ?? [];
-  // A line can have the focus when it goes, and then the words that say what happens take it.
+  const twice = sameNames(units, all);
+  // A line or a button can have the focus when it goes, and then the words that say what happens take it.
   const line = useRef<Element | null>(null);
   useEffect(() => {
     if (!line.current || line.current.isConnected) return;
@@ -64,37 +65,41 @@ function Results({ cellar, search, typing, twice }: { cellar: Cellar; search: st
   return (
     <>
       <p ref={found} tabIndex={-1} role="status" className="text-control text-ink-soft outline-none">{words}</p>
-      <ul ref={list} className="grid gap-md" onFocus={({ target }) => { line.current = target; }} onBlur={({ relatedTarget }) => { if (relatedTarget) line.current = null; }}>
-        {wines.map((wine) => {
-          const many = (bottles: number) => (next !== null && goesOn(wine.rows, all) ? `${bottles.toLocaleString("en")} or more bottles` : count(bottles, "bottle", "bottles"));
-          return (
-            <li key={wine.packageId} tabIndex={-1} className="focus-ring grid gap-2xs text-control">
-              <p className="font-medium wrap-anywhere">{wine.words}</p>
-              <ul>
-                {inSlots(wine.rows).map(({ spot, place, bottles: [first, ...others] }) => {
-                  const href = foundHref(cellar.tenantId, spot.unitId, first);
-                  return (
-                    <li key={first}>
-                      <Link href={href} onClick={guarded(href)} className="inline-flex min-h-11 items-center py-xs underline wrap-anywhere focus-ring">
-                        {spot.unitName}{twice.has(spot.unitName) ? ` in ${place}` : ""}: {spot.slotName}{others.length > 0 ? ` (${many(others.length + 1)})` : ""}
-                      </Link>
-                    </li>
-                  );
-                })}
-                {loose(wine.rows).map(([place, bottles]) => <li key={place} className="flex min-h-11 items-center text-ink-soft wrap-anywhere">{many(bottles)} in {place} without a slot</li>)}
-              </ul>
-            </li>
-          );
-        })}
-      </ul>
-      {typing || (old && !refused) ? null : <MoreBottles pages={pages} count={found} list={list} />}
+      <div className="grid min-w-0 gap-md" onFocus={({ target }) => { line.current = target; }} onBlur={({ relatedTarget }) => { if (relatedTarget) line.current = null; }}>
+        <ul ref={list} className="grid gap-md">
+          {wines.map((wine) => {
+            const many = (bottles: number) => (next !== null && goesOn(wine.rows, all) ? `${bottles.toLocaleString("en")} or more bottles` : count(bottles, "bottle", "bottles"));
+            return (
+              <li key={wine.packageId} tabIndex={-1} className="focus-ring grid gap-2xs text-control">
+                <p className="font-medium wrap-anywhere">{wine.words}</p>
+                <ul>
+                  {inSlots(wine.rows).map(({ spot, place, bottles: [first, ...others] }) => {
+                    const href = foundHref(cellar.tenantId, spot.unitId, first);
+                    return (
+                      <li key={first}>
+                        <Link href={href} onClick={guarded(href)} className="inline-flex min-h-11 items-center py-xs underline wrap-anywhere focus-ring">
+                          {spot.unitName}{twice.has(spot.unitName) ? ` in ${place}` : ""}: {spot.slotName}{others.length > 0 ? ` (${many(others.length + 1)})` : ""}
+                        </Link>
+                      </li>
+                    );
+                  })}
+                  {loose(wine.rows).map(([place, bottles]) => <li key={place} className="flex min-h-11 items-center text-ink-soft wrap-anywhere">{many(bottles)} in {place} without a slot</li>)}
+                </ul>
+              </li>
+            );
+          })}
+        </ul>
+        {typing || (old && !refused) ? null : <MoreBottles pages={pages} count={found} list={list} />}
+      </div>
     </>
   );
 }
 
-/** The names that more than one of the units have, so the place has to say which one it is. */
-function sameNames(units: readonly StorageUnit[]): Set<string> {
-  const names = units.map(({ name }) => name);
+/** The names that more than one unit has, so the place has to say which one it is. One can have been added after the `units` were read. */
+function sameNames(units: readonly StorageUnit[], rows: readonly Found[]): Set<string> {
+  const all = new Map(units.map(({ unitId, name }) => [unitId, name]));
+  for (const { spot } of rows) if (spot) all.set(spot.unitId, spot.unitName);
+  const names = [...all.values()];
   return new Set(names.filter((name, index) => names.indexOf(name) !== index));
 }
 /** Bottles in one pile are one line. The lines go by unit, and in a unit from the first slot to the last. */

@@ -129,6 +129,14 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
     if (document.activeElement === document.body) (bar.current?.querySelector<HTMLElement>("[data-why]") ?? section.current?.querySelector<HTMLElement>('[data-opening][tabindex="0"]'))?.focus({ preventScroll: true });
   });
 
+  /** The link in the words about the bottle goes while the slots are read again. */
+  const link = useRef<Element | null>(null);
+  useEffect(() => {
+    if (!link.current || link.current.isConnected) return;
+    link.current = null;
+    if (document.activeElement === document.body) gone.current?.focus({ preventScroll: true });
+  });
+
   /** A press while nothing can be changed goes to the reason, when there is one that the person has to answer. A change that is unclear comes before slots that can’t be loaded. */
   const showWhy = () => { if (problem || refused) bar.current?.querySelector<HTMLElement>(problem ? '[role="alert"][data-why]' : "[data-why]")?.focus(); };
   /** Without an opening it is the first one, or the one that had the focus last. */
@@ -235,7 +243,8 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
         {/* One of these stands here, so the slots move as little as they can. */}
         {moving ? (single === 0 ? null : <p className="text-control text-ink-soft">{single < unit.rows.length ? "In a slot for one bottle, two bottles change places." : "If there is a bottle already, the two change places."}</p>)
           : now && !(stale && !said) ? null : wanted ? (
-            <p ref={gone} tabIndex={-1} className="text-control font-medium wrap-anywhere outline-none">
+            <p ref={gone} tabIndex={-1} className="text-control font-medium wrap-anywhere outline-none"
+              onFocus={({ target }) => { link.current = target; }} onBlur={({ relatedTarget }) => { if (relatedTarget) link.current = null; }}>
               {!sure ? "Where the bottle is now shows once the slots are loaded again."
                 : sought ? `${wineWords(sought.bottle)} is in ${slotName(unit.rows, sought)}. That slot is lit. Press it to move the bottle or take it out.` : (
                   <>The bottle you looked for has no slot here. <Link href={storageHref(cellar.tenantId)} onClick={guarded(storageHref(cellar.tenantId))} className="flex min-h-11 w-fit items-center underline focus-ring">Look for it again</Link></>
