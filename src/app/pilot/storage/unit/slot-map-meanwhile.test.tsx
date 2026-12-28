@@ -2,6 +2,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { STORAGE_REFUSALS } from "@/domains/pilot/storage/port";
+import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { cleanup, click, mount } from "@/test/render";
 import { alerts, button, plainRow, settle, submit } from "../storage-test-helpers";
 import { at, comeBack, opening, press, pressNamed, pressSlot, quiet, RED, sheet, status, testRack } from "./slot-map-test-helpers";
@@ -88,6 +89,50 @@ describe("when another phone moves the bottles", () => {
     await pressSlot("1/2");
     expect([rack.server.sent, sheet()?.querySelector("h2")?.textContent]).toEqual([[], "Row 1, column 2"]);
   });
+
+  it("doesn't start moving a bottle again when it comes back to its first slot", async () => {
+    await rack.put(rack.red[0], at(1, 1));
+    await rack.put(rack.white[0], at(1, 2));
+    await open();
+    await pressSlot("1/1");
+    await pressNamed(`Move ${RED}`);
+    await rack.put(rack.red[0], at(1, 3), at(1, 1));
+    await comeBack();
+    await rack.put(rack.red[0], at(1, 1), at(1, 3));
+    await comeBack();
+    expect(status()[0]).toContain("so it isn’t being moved");
+    rack.server.sent = [];
+    await pressSlot("1/2");
+    expect([rack.server.sent, sheet()?.querySelector("h2")?.textContent]).toEqual([[], "Row 1, column 2"]);
+  });
+
+  it("gives the focus to the words when they take a focused Undo away", async () => {
+    await rack.put(rack.red[0], at(1, 1));
+    await open();
+    await pressSlot("1/1");
+    await pressNamed(`Move ${RED}`);
+    await pressSlot("1/2");
+    await rack.put(rack.red[0], at(1, 3), at(1, 2));
+    const read = held(null);
+    rack.server.nextRead = [read.promise];
+    await comeBack();
+    await act(async () => button("Undo").focus());
+    await read.arrive();
+    expect(document.activeElement?.textContent).toMatch(/^That was saved, and the slots were changed again/);
+  });
+
+  it("doesn't say where a bottle is after sending again, until the slots were read", async () => {
+    await rack.put(rack.red[0], at(1, 1));
+    await open();
+    await pressSlot("1/1");
+    await pressNamed(`Move ${RED}`);
+    rack.server.next = ["done but lost"];
+    await pressSlot("1/2");
+    await rack.put(rack.red[0], at(1, 3), at(1, 2));
+    rack.server.nextRead = ["lost"];
+    await press("Send again");
+    expect(status()).toEqual(["Your change was saved. But we couldn’t load the slots again. Check the connection."]);
+  });
 });
 
 describe("while a change is on its way", () => {
@@ -145,6 +190,36 @@ describe("while a change is on its way", () => {
     expect(alerts()[0]).toContain("we don’t know if this was saved");
     await press("Send again");
     expect(shown.textContent).toContain(`Your last change was saved. ${STORAGE_REFUSALS.STORAGE_NOT_FOUND.message}`);
+  });
+
+  it("says that a change was saved when the rack went before the answer came", async () => {
+    await rack.put(rack.red[0], at(1, 1));
+    const shown = await open();
+    await pressSlot("1/1");
+    await pressNamed(`Move ${RED}`);
+    const sent = held(null);
+    rack.server.next = [sent.promise];
+    await pressSlot("1/2");
+    const missing = () => Response.json({ code: "STORAGE_NOT_FOUND", message: "Gone" }, { status: 404 });
+    rack.server.nextRead = [missing(), missing()];
+    await comeBack();
+    await sent.arrive();
+    expect(shown.textContent).toContain(`Your last change was saved. ${STORAGE_REFUSALS.STORAGE_NOT_FOUND.message}`);
+    expect((document.activeElement as HTMLElement).dataset.why).toBeDefined();
+  });
+
+  it("holds the page while an answer is unclear, and says why, but not where it can't be sent again", async () => {
+    await rack.put(rack.red[0], at(1, 1));
+    await open();
+    await pressSlot("1/1");
+    await pressNamed(`Move ${RED}`);
+    rack.server.next = ["lost"];
+    await pressSlot("1/2");
+    await act(async () => { expect(requestWorkspaceNavigation("/pilot/discovery")).toBe(false); });
+    expect(alerts()[1]).toBe("We don’t know yet if your last change was saved. Press Send again before you leave.");
+    rack.server.nextRead = [Response.json({ code: "SETUP_ACTOR_DISABLED", message: "Not now" }, { status: 403 })];
+    await comeBack();
+    expect(requestWorkspaceNavigation("/pilot/discovery")).toBe(true);
   });
 
   it("keeps an unclear answer on the screen, whatever else is pressed", async () => {

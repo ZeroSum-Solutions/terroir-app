@@ -7,7 +7,7 @@ import { slotName, type Address, type StorageRead } from "@/domains/pilot/storag
 import { useSettledPress } from "../../safety/settled-press";
 import { CARD } from "../../setup/setup-api";
 import { SlotGrid, type GridFocus, type Opening, type OpeningLook } from "../slot-grid";
-import { addressOf, byWine, inOpening, isDeep, markOf, openingName, openingOf, reversed, roomIn, sameSlot, shortWords, wineWords, type InSlot, type Move } from "../slots";
+import { addressOf, byWine, inOpening, isDeep, markOf, openingName, openingOf, reversed, roomIn, sameSlot, shortWords, type InSlot, type Move } from "../slots";
 import type { Refused } from "../storage-api";
 import styles from "../storage.module.css";
 import { count } from "../unit-words";
@@ -17,7 +17,7 @@ import { Trouble } from "./trouble";
 
 type Opened = StorageRead<"unit">;
 /** What to say when a change is saved, and the moves that would undo it. They name slots of the rows as they were at `version`. */
-export type Step = { version: number; moves: Move[]; words: string; undo: boolean };
+export type Step = { version: number; moves: Move[]; words: string; undo: boolean; /** It was sent again, so other changes can have come after it. */ again?: boolean };
 /** A closing sheet keeps the page behind it silent for a moment, and a screen reader would miss what appears there then. */
 const QUIET_MS = 60;
 
@@ -60,7 +60,7 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
   const { unit, bottles } = opened;
   const { send, resend, busy, problem, unsure, clear } = command;
   const [open, setOpen] = useState<{ at: Opening; version: number } | null>(null);
-  const [mover, setMover] = useState<{ bottleId: string; words: string; from: Address; version: number } | null>(null);
+  const [mover, setMover] = useState<{ bottleId: string; words: string; from: Address; version: number; /** It was somewhere else since. Then it stays where it is, also when it comes back. */ off?: "moved" | "gone" } | null>(null);
   /** The change that the words above the slots are about. */
   const [said, setSaid] = useState<Step | null>(null);
   const [focus, setFocus] = useState<GridFocus | null>(null);
@@ -72,7 +72,9 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
   const find = (bottleId: string | null | undefined) => bottles.find(({ bottle }) => bottle.bottleId === bottleId) ?? null;
   const found = find(mover?.bottleId);
   /** Only from where the person saw it. When it went to another slot meanwhile, two bottles could change places that they never meant. */
-  const moving = found && mover && mover.version === unit.unitVersion && sameSlot(found, mover.from) ? found : null;
+  const moving = found && mover && mover.version === unit.unitVersion && sameSlot(found, mover.from) && !mover.off ? found : null;
+  const off = found ? "moved" : "gone";
+  if (mover && !moving && mover.off !== off) setMover({ ...mover, off });
   const waiting = busy || problem !== null || stale;
   // The slots can come under a finger that pressed Cancel twice. A sheet that closes has a guard of its own.
   const settled = useSettledPress(null);
@@ -92,6 +94,14 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
   useEffect(() => {
     if (kept.current && document.activeElement === document.body) section.current?.querySelector<HTMLElement>(`[data-opening="${kept.current.row}/${kept.current.column}"]`)?.focus({ preventScroll: true });
   }, [cellar.check, section]);
+
+  /** What had the focus above the slots can go with its words, when other ones come from another phone. */
+  const above = useRef<Element | null>(null);
+  useEffect(() => {
+    if (!above.current || above.current.isConnected) return;
+    above.current = null;
+    if (document.activeElement === document.body) (bar.current?.querySelector<HTMLElement>("[data-why]") ?? section.current?.querySelector<HTMLElement>('[data-opening][tabindex="0"]'))?.focus({ preventScroll: true });
+  });
 
   /** Without an opening it is the first one, or the one that had the focus last. */
   const focusOn = (to: Opening | null) => setFocus((before) => ({ at: { row: to?.row ?? 0, column: to?.column ?? 0 }, turn: (before?.turn ?? 0) + 1 }));
@@ -123,9 +133,8 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
     const other = to.place === null ? undefined : inOpening(bottles, to).find(({ place }) => place === to.place);
     const words = shortWords(bottle);
     if (!other) return change([move(bottle, to)], `${words} is now in ${slotName(unit.rows, to)}.`);
-    // Cut short, two wines of one producer can read the same.
-    const [one, two] = shortWords(other) === words ? [wineWords(bottle.bottle), wineWords(other.bottle)] : [words, shortWords(other)];
-    change([move(bottle, to), move(other, addressOf(bottle))], `${one} and ${two} changed places.`);
+    // Cut short, two wines of one producer can read the same. In full they could be higher than the screen.
+    change([move(bottle, to), move(other, addressOf(bottle))], shortWords(other) === words ? "The two bottles changed places." : `${words} and ${shortWords(other)} changed places.`);
   }
   function press(to: Opening) {
     const row = unit.rows[to.row - 1];
@@ -156,16 +165,17 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
     return { words: `${openingName(to)}: ${inside}${about}`, text: markOf(unit.rows[to.row - 1], here.length), lit, look: here.length === 0 ? "empty" : here.length < holds ? "part" : "full" };
   }
 
-  const trouble = problem ? <Trouble problem={problem} check={cellar.check} onAgain={unsure ? () => { if (last) void carryOut(last, resend()); } : null} onLook={look} /> : null;
+  const trouble = problem ? <Trouble problem={problem} check={cellar.check} onAgain={unsure ? () => { if (last) void carryOut({ ...last, again: true }, resend()); } : null} onLook={look} /> : null;
   /** Whether the slots still show what a change did. Another phone can have changed them since, also before an answer that came late. */
   const stands = ({ version, moves }: Step) => version === unit.unitVersion && moves.every(({ bottleId, to }) => { const now = find(bottleId); return to && now ? sameSlot(now, to) : !to && !now; });
   /** The one thing to say above the slots, with what can be done about it. `more` is said after it, and goes again. */
+  const saidWords = said?.again && stale ? "Your change was saved." : said?.words;
   function notice(): { words: string; more?: string; button?: ReactNode; strong?: boolean } | null {
     if (busy) return { words: "Saving…" };
     if (problem) return null;
     if (stale && refused) {
       const again = <PressButton size="sm" onClick={() => { focusOn(last && openingOf(last.moves)); reload(); }}>Try again</PressButton>;
-      return { words: `${said ? `${said.words} But we` : "We"} couldn’t load the slots again. Check the connection.`, button: again };
+      return { words: `${said ? `${saidWords} But we` : "We"} couldn’t load the slots again. Check the connection.`, button: again };
     }
     if (mover && !moving) return { words: found ? `${mover.words} or its rows were changed meanwhile, so it isn’t being moved. Press its slot to start again.` : `${mover.words} has no slot here any more, so there is nothing to move.` };
     if (moving) return { words: said && stands(said) ? said.words : `Moving ${mover!.words}. Press where it goes.`, strong: true, button: <PressButton size="sm" onClick={stop}>Don’t move it</PressButton> };
@@ -173,7 +183,7 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
     if (!said) return stale ? { words: "Loading what is saved…" } : null;
     if (!stale && !stands(said)) return { words: "That was saved, and the slots were changed again after it. This is how they are now." };
     const undo = <PressButton size="sm" disabled={stale} onClick={() => arrange({ version: said.version, moves: reversed(said.moves, unit.unitId), words: "It is as it was before.", undo: false })}>Undo</PressButton>;
-    return { words: said.words, more: stale ? "Loading the slots…" : undefined, button: said.undo ? undo : null };
+    return { words: saidWords!, more: stale ? "Loading the slots…" : undefined, button: said.undo ? undo : null };
   }
   const now = at || quiet ? null : notice();
   const single = unit.rows.filter(({ holds }) => holds === 1).length;
@@ -181,7 +191,7 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
   return (
     <section ref={section} className={`${CARD} min-w-0`} aria-labelledby="slots-title" onClickCapture={settled}>
       <h2 id="slots-title" className="font-serif text-subheading">Slots</h2>
-      <div ref={bar} className={styles.bar}>
+      <div ref={bar} className={styles.bar} onFocus={({ target }) => { above.current = target; }} onBlur={({ relatedTarget }) => { if (relatedTarget) above.current = null; }}>
         {/* Always there, so that a screen reader hears the words arrive, and only the new ones. */}
         <div role="status" aria-atomic="false">
           {now ? (

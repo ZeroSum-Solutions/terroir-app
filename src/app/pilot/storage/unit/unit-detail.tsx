@@ -9,7 +9,7 @@ import { guarded } from "@/lib/pilot/guarded-link";
 import type { StorageUnit } from "@/domains/pilot/storage/port";
 import { Photo } from "../../media/photo";
 import styles from "../../service/pilot-flow.module.css";
-import { CARD, useLeaveGuard, useLeaveGuardWithWords } from "../../setup/setup-api";
+import { CARD, useLeaveGuardWithWords } from "../../setup/setup-api";
 import { CellarOnly, Failed, Named, OFF } from "../cellar-only";
 import { leaveWords } from "../parting-words";
 import { UnitForm } from "../unit-form";
@@ -34,9 +34,10 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
   const command = useStorageCommand(cellar);
   const [last, setLast] = useState<Step | null>(null);
   // Here, because the slots can go off the page before the answer comes.
-  useLeaveGuard(command.busy);
-  /** A change of the slots had been saved, as its second try says, before the unit went. */
-  const [settled, setSettled] = useState(false);
+  // After any other refusal there is no Send again, so then nothing holds the person here.
+  const canResend = value !== null || refused?.code === "STORAGE_NOT_FOUND";
+  const held = useLeaveGuardWithWords(command.busy || (command.unsure && canResend), command.busy ? "Your change is still being saved. Wait for the answer before you leave."
+    : "We don’t know yet if your last change was saved. Press Send again before you leave.");
   const removal = useStorageCommand(cellar);
   const [doing, setDoing] = useState<"change" | "delete" | null>(null);
   const [saved, setSaved] = useState(false);
@@ -66,8 +67,15 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
   const shown = value ?? (doing === "change" ? seen : null);
   // Any other refusal can mean that they may not see it any more, so the form goes for good.
   if (!value && doing === "change" && refused && refused.code !== "STORAGE_NOT_FOUND" && refused.code !== "unknown") setDoing(null);
+  /** The answer to a change of the slots came when they were off the page, and it was saved. */
+  const [settled, setSettled] = useState(false);
+  const [sending, setSending] = useState(command.busy);
+  if (sending !== command.busy) {
+    setSending(command.busy);
+    setSettled(!command.busy && command.problem === null && !shown);
+  }
   // While it is being deleted there is nothing to go to yet.
-  const missing = !shown && refused !== null && seen !== null && !removal.busy && !gone;
+  const missing = !shown && refused !== null && seen !== null && !removal.busy && !command.busy && !gone;
   // What had the focus went with the unit.
   useEffect(() => { if (missing && (document.activeElement ?? document.body) === document.body) showWhy(); }, [missing]);
 
@@ -86,8 +94,8 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
     // It can be the person's own delete that took it, and only the answer was lost. Sent again, the server says so.
     const again = async () => { if (await removal.resend()) deleted(); };
     // The same goes for a change of its slots.
-    const slotsAgain = async () => { if (await command.resend()) setSettled(true); };
-    if (command.busy) return <Named title={TITLE}><p role="status" className="text-control text-ink-soft">Saving…</p></Named>;
+    const slotsAgain = async () => { await command.resend(); };
+    if (command.busy) return <Named title={TITLE}><p role="status" className="text-control text-ink-soft">Saving…</p>{held}</Named>;
     return (
       <Named title={TITLE}>
         <div ref={page}>
@@ -95,6 +103,7 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
             : command.unsure && refused.code === "STORAGE_NOT_FOUND" ? <Failed words={command.problem!.words} onRetry={slotsAgain} verb="Send again" />
               : <Failed words={`${settled ? "Your last change was saved. " : command.problem && !command.unsure ? "Your last change wasn’t saved. " : ""}${refused.words}`} onRetry={reload} />}
         </div>
+        {held}
         <p>{back}</p>
       </Named>
     );
@@ -139,6 +148,7 @@ function Unit({ id, cellar }: { id: string; cellar: Cellar }) {
             </>
           )}
         {stay}
+        {held}
         <div className="grid gap-sm">
           {/* Always there, so that a screen reader hears the words arrive. */}
           <p role="status" className="text-control font-medium">{saved ? "Your changes are saved." : (stale || !value) && !refused ? "Loading what is saved…" : ""}</p>

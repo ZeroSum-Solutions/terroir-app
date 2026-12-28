@@ -101,7 +101,7 @@ describe("moving and taking out", () => {
     now.mockRestore();
   });
 
-  it("names both wines in full when they would read the same", async () => {
+  it("keeps the words short when two wines would read the same in them", async () => {
     const [first, second] = ["Upper Hill", "Lower Hill"].map((hill) => `${hill} Cabernet Sauvignon Reserve`);
     const [one] = await rack.server.world.addBottles(rack.server.cellar, rack.kitchen, { ...rack.wine(first), producerName: "Example Family Vineyards" }, 1);
     const [two] = await rack.server.world.addBottles(rack.server.cellar, rack.kitchen, { ...rack.wine(second), producerName: "Example Family Vineyards" }, 1);
@@ -111,7 +111,7 @@ describe("moving and taking out", () => {
     await pressSlot("1/1");
     await pressNamed(`Move Example Family Vineyards, ${first} 2019`);
     await pressSlot("1/2");
-    expect(status()).toEqual([`Example Family Vineyards, ${first} 2019 and Example Family Vineyards, ${second} 2019 changed places.`]);
+    expect(status()).toEqual(["The two bottles changed places."]);
   });
 
   it("lets two bottles change places", async () => {
