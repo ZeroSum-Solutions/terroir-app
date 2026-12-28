@@ -6,11 +6,12 @@ import { INBOX_PAGE, NOTICE_KINDS, type NoticeKind } from "@/domains/pilot/inbox
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, click, mount } from "@/test/render";
 
+import { SignedInOnly } from "../safety/signed-in-only";
+import { ChatList } from "./chat-list";
 import { button, pretendInbox, settle, type PretendInbox } from "./inbox-test-helpers";
-import { MyInbox } from "./my-inbox";
 import { noticeWords } from "./notice-words";
 
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams("view=notices"), useRouter: () => ({}) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({}) }));
 
 let server: PretendInbox;
 beforeEach(async () => { server = await pretendInbox(); });
@@ -22,15 +23,16 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+/** The list alone: the inbox has no tab for it until the database gives notices. */
 async function open() {
-  const page = await mount(<MyInbox />);
+  const page = await mount(<SignedInOnly why="Sign in.">{(accountId, check) => <ChatList view="notices" accountId={accountId} check={check} onAnswered={() => {}} />}</SignedInOnly>);
   await settle();
   return page;
 }
 const comeBack = async () => { await act(async () => requestPilotVisibilityCheck()); await settle(); };
 const rows = () => [...document.querySelectorAll("li")].map((row) => row.textContent ?? "");
 const areNew = () => rows().map((row) => row.startsWith("New: "));
-const tab = () => [...document.querySelectorAll("nav a")].find((one) => one.textContent?.startsWith("Notices"))?.textContent;
+const waiting = async () => { const answer = await server.world.reader(server.bo.accountId).read({ view: "counts" }); return answer.ok ? answer.value.notices : null; };
 const follows = async (displayName: string) => server.world.notify({ to: server.bo, by: await server.world.join({ displayName }), kind: "followed" });
 
 describe("what a notice says", () => {
@@ -64,7 +66,7 @@ describe("the list of notices", () => {
     await open();
     await comeBack();
     expect(server.sent.map(({ command }) => command.kind)).toEqual(["notices_seen"]);
-    expect(tab()).toBe("Notices");
+    expect(await waiting()).toBe(0);
     expect(areNew()).toEqual([true, true]);
     await follows("Dee");
     await comeBack();
@@ -81,20 +83,20 @@ describe("the list of notices", () => {
     const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
     await open();
     expect(rows()).toHaveLength(1);
-    expect(tab()).toBe("Notices1 new");
+    expect(await waiting()).toBe(1);
     expect(server.sent).toEqual([]);
     hidden.mockReturnValue(false);
     await comeBack();
-    expect(tab()).toBe("Notices");
+    expect(await waiting()).toBe(0);
   });
 
   it("tells the server again when the answer was lost", async () => {
     await follows("Ana");
     server.next = ["lost"];
     await open();
-    expect(tab()).toBe("Notices1 new");
+    expect(await waiting()).toBe(1);
     await comeBack();
-    expect(tab()).toBe("Notices");
+    expect(await waiting()).toBe(0);
   });
 
   it("reads further down", async () => {

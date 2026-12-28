@@ -13,13 +13,13 @@ import { Unsent } from "./unsent";
 import { useCounts } from "./use-counts";
 import type { ListView } from "./use-inbox-list";
 
+/** Notices get their tab here once the database gives any: `ChatList` can show them. */
 const VIEWS = [
   { view: "chats", label: "Chats", href: "/pilot/inbox", waiting: "with new messages" },
   { view: "requests", label: "Requests", href: "/pilot/inbox?view=requests", waiting: "waiting for you" },
-  { view: "notices", label: "Notices", href: "/pilot/inbox?view=notices", waiting: "new" },
 ] as const;
 
-/** The signed-in person's chats, the requests that wait for their yes or no, and their notices. */
+/** The signed-in person's chats, and the requests that wait for their yes or no. */
 export function MyInbox() {
   return (
     <SignedInOnly why="Sign in to read and answer your messages.">

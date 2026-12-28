@@ -310,14 +310,24 @@ describe("chats", () => {
     expect([rows().length, document.activeElement?.getAttribute("role")]).toEqual([0, "status"]);
   });
 
-  it("opens the notices from their tab, and shows no chat there while they are not read yet", async () => {
+  it("offers no notices, because there are none yet, and shows the chats at their address", async () => {
+    await people(1);
+    route.query = "view=notices";
+    await mount(<MyInbox />);
+    await settle();
+    expect([...document.querySelectorAll("nav a")].map((link) => link.textContent)).toEqual(["Chats", "Requests"]);
+    expect([rows().length, tab("Chats").getAttribute("aria-current")]).toEqual([1, "page"]);
+    expect(server.reads).not.toContain("notices");
+  });
+
+  it("opens the requests from their tab, and shows no chat there while they are not read yet", async () => {
     await people(1);
     const turnTo = await openWithTabs();
     expect(rows()).toHaveLength(1);
     let arrive = () => {};
     server.nextRead = [new Promise((done) => { arrive = () => done(null); })];
-    await turnTo("Notices");
-    expect([rows(), tab("Notices").getAttribute("aria-current"), document.querySelector("section")?.getAttribute("aria-label")]).toEqual([[], "page", "Notices"]);
+    await turnTo("Requests");
+    expect([rows(), tab("Requests").getAttribute("aria-current"), document.querySelector("section")?.getAttribute("aria-label")]).toEqual([[], "page", "Requests"]);
     arrive();
     await settle();
     await turnTo("Chats");
