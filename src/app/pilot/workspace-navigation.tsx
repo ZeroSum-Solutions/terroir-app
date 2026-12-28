@@ -8,7 +8,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { workspacesSchema, workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { guarded } from "@/lib/pilot/guarded-link";
-import { installPilotSessionBridge, isPilotVisibilityCheck, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { SIGNED_OUT_EVENT, installPilotSessionBridge, isPilotVisibilityCheck, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { readFetch } from "@/lib/pilot/read-fetch";
 import { useRetryOnReconnect } from "./shell/connection-notice";
 import { AskTerroirButton, GlobalAskDrawer, firstPath, isAskAvailable, isCurrent, manageEntries, publicEntries, sectionsAt, shownWorkspace, TabSections, workEntries, type ConsumerTab, type NavigationEntry } from "./shell";
@@ -51,7 +51,8 @@ export function WorkspaceNavigation() {
       setState((previous) => previous.kind === "signed-out" && isPilotVisibilityCheck(event) ? previous : { kind: "loading" }); setSessionRevision((value) => value + 1);
     };
     window.addEventListener("terroir:session-changed", changed);
-    return () => { disposeBridge(); window.removeEventListener("terroir:session-changed", changed); };
+    window.addEventListener(SIGNED_OUT_EVENT, clearInboxDrafts);
+    return () => { disposeBridge(); window.removeEventListener(SIGNED_OUT_EVENT, clearInboxDrafts); window.removeEventListener("terroir:session-changed", changed); };
   }, []);
 
   useEffect(() => {
@@ -63,7 +64,7 @@ export function WorkspaceNavigation() {
     const failed = () => setState((shown) => shown.kind === "ready" && shown.sessionRevision === sessionRevision ? shown : { kind: "unavailable" });
     void readFetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal }).then(async (response) => {
       if (controller.signal.aborted) return;
-      if (response.status === 401) { clearInboxDrafts(); setState({ kind: "signed-out" }); return; }
+      if (response.status === 401) { setState({ kind: "signed-out" }); return; }
       // Signed in, with no access to anything yet: an answer, not a failure.
       if (response.status === 403) { setState({ kind: "ready", sessionRevision, contexts: [] }); return; }
       const parsed = workspacesSchema.safeParse(await response.json().catch(() => null));

@@ -5,7 +5,7 @@ import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { confirmAccount, sessionCount } from "@/lib/pilot/page-account";
 import { readFetch } from "@/lib/pilot/read-fetch";
 import { signedInAccountSchema, type SignedInAccount } from "@/lib/pilot/account-contract";
-import { clearInboxDrafts, clearSetupStorage } from "../setup/setup-api";
+import { clearSetupStorage } from "../setup/setup-api";
 
 export type HeldAccount = { accountId: string; hasEmail: boolean };
 export type AccountState =
@@ -49,7 +49,6 @@ export function useSignedInAccount(): { state: AccountState; session: number; re
       if (next.kind === "ready" && !confirmAccount(next.account.accountId)) return;
       // Setup typing another account left in this tab goes; this account's own stays.
       if (next.kind === "ready") clearSetupStorage(next.account.accountId);
-      if (next.kind === "signed-out") clearInboxDrafts();
       setState(next);
     });
     return () => controller.abort();
