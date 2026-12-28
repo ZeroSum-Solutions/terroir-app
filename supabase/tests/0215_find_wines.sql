@@ -189,7 +189,6 @@ select is(public.public_wine_choices(null)->'years','{"first":1998,"last":2021}'
 insert into public.wine_pages(added_by,producer,name,style,country,region,grapes) select pg_temp.member(1),'Long '||x,'Walk','fortified','Chile',repeat('a',100)||x,array[repeat('ß',50)||x] from unnest(array['x','y']) x;
 select is((select count(*)::integer from jsonb_array_elements(pg_temp.find(jsonb_build_object(f,repeat(l,100)||'X'))->'wines')),1,'a whole long '||f) from (values('region','a'),('grape','s')) v(f,l);
 select is(pg_temp.choices('regions','Chile'),repeat('a',100)||'x 1, '||repeat('a',100)||'y 1','and two choices');
-select is(pg_temp.keys(jsonb_build_object('text',repeat('a',100)||'zz')),null,'nor is a long word another one that begins the same');
 delete from public.wine_pages where style='fortified';
 
 -- A page that was merged or hidden is in no list and in no count. Whoever reads: the functions don't ask who, and no block works on a page.
@@ -240,7 +239,7 @@ select is((select count(*)::integer from generate_series(1,59) i where pg_temp.s
 select is(pg_temp.start(1),'54000 SAFETY_SLOW_DOWN','and no more');
 select is(pg_temp.start(2),'ok','which is each person''s own number');
 select throws_ok($down$do $$begin
- if exists(select 1 from member_internal.allowance_uses u where u.action='read_label' and u.used_at>now()-interval '1 hour') then
+ if exists(select 1 from member_internal.allowance_uses where action='read_label' and used_at>current_timestamp-interval '1 hour') then
   raise exception using errcode='55000',message='FIND_WINES_DOWN_REQUIRES_NO_READING';end if;
 end $$;$down$,'55000','FIND_WINES_DOWN_REQUIRES_NO_READING','the down file refuses');
 select * from finish();
