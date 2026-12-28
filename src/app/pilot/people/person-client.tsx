@@ -14,13 +14,14 @@ import { BlockButton } from "../safety/block-button";
 import { ReportButton } from "../safety/report-button";
 import styles from "../service/pilot-flow.module.css";
 import { HeldScreen, mayPass } from "../setup/held-screen";
+import { useSheetsAside } from "../setup/use-sheets-aside";
 import { CARD, PRIMARY_LINK, type Refused } from "../setup/setup-api";
 import { useRetryOnReconnect } from "../shell/connection-notice";
 import { PanelBoundary } from "../shell/panel-boundary";
 import { PersonPanels } from "../shell/person-panels";
 import { FailedRead } from "./failed-read";
 import { readPerson, signInTo } from "./people-api";
-import { focusIsFree, useFocusTrail } from "./use-focus-trail";
+import { useFocusTrail } from "./use-focus-trail";
 import { SaidLine, useMe, whileUnknown } from "./use-me";
 import { useWhoAgain } from "./use-who-again";
 
@@ -40,7 +41,7 @@ export function PersonClient({ id }: { id: string | null }) {
   const [last, setLast] = useState<{ accountId: string; second: boolean } | null>(null);
   if (state.kind === "signed-in" && state.me.accountId !== last?.accountId) setLast({ accountId: state.me.accountId, second: last !== null });
   const over = last && (state.kind === "visitor" ? SIGN_IN_OVER : state.kind === "turned-off" ? TURNED_OFF : state.kind === "signed-in" && last.second ? READER_CHANGED : null);
-  const content = useSheetsAside(page.held === null ? "shown" : page.held.message === null ? "asking" : "stuck");
+  const content = useSheetsAside(page.held);
   // Another person starts afresh. Another reader does too, because the page goes away until it is known who they are, and so
   // does one who joined or left meanwhile.
   const myId = state.kind === "signed-in" && state.me.state === "joined" ? state.me.profile.memberId : null;
@@ -52,34 +53,6 @@ export function PersonClient({ id }: { id: string | null }) {
           : <><Head name="Profile" />{whileUnknown(page)}</>}
     </div>
   );
-}
-
-/**
- * An open sheet takes every press, also one on the button that tries again. So the sheets go while that button is the way on,
- * and come back with the page. They aren't told: one that is still sending would open again at once, and one that has an answer
- * would drop it unread. Put the ref on the element around them.
- */
-function useSheetsAside(page: "shown" | "asking" | "stuck"): RefObject<HTMLDivElement | null> {
-  const around = useRef<HTMLDivElement>(null), aside = useRef<HTMLDialogElement[]>([]);
-  useEffect(() => {
-    const part = around.current!;
-    if (page === "shown") {
-      const back = aside.current.filter((sheet) => sheet.isConnected);
-      aside.current = [];
-      // The browser gives the focus back to this when the sheet closes. The button that opened it is forgotten.
-      if (back.length > 0 && focusIsFree()) part.focus({ preventScroll: true });
-      for (const sheet of back) sheet.showModal();
-    }
-    if (page !== "stuck") return;
-    const open = [...part.querySelectorAll<HTMLDialogElement>("dialog[open]")];
-    aside.current = [...aside.current, ...open];
-    for (const sheet of open) {
-      // The browser tells it with the next picture it draws. In a hidden tab that is when the person comes back.
-      sheet.addEventListener("close", (event) => event.stopImmediatePropagation(), { capture: true, once: true });
-      sheet.close();
-    }
-  }, [page]);
-  return around;
 }
 
 function Head({ name, children }: { name: string; children?: ReactNode }) {

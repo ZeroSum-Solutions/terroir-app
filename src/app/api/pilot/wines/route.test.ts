@@ -76,7 +76,7 @@ describe("what a person does with a wine page", () => {
     // A whole and valid answer to another request is no answer.
     for (const wrong of [another, { ...answer, operationKey: third }]) {
       replies.set(name, says(wrong));
-      expect(await post(command)).toMatchObject({ status: 503, code: "WINES_UNAVAILABLE", message: expect.stringMatching(/^We don't know if this was saved\./u) as string });
+      expect(await post(command)).toMatchObject({ status: 503, code: "WINES_UNCONFIRMED", message: expect.stringMatching(/^We don't know if this was saved\./u) as string });
     }
     // Someone else signed in since the page was opened: nothing of theirs is touched.
     calls.length = 0;
@@ -114,7 +114,7 @@ describe("what a person does with a wine page", () => {
     expect(await post(link)).toMatchObject({ status: 503, message: expect.stringContaining("this try saved nothing") as string });
     for (const unsure of [raise("canceling statement", "57014", 500), raise("something nobody named", "P0001", 400)]) {
       replies.set(LINK, unsure);
-      expect(await post(link)).toMatchObject({ status: 503, code: "WINES_UNAVAILABLE", message: expect.stringMatching(/^We don't know if this was saved\./u) as string });
+      expect(await post(link)).toMatchObject({ status: 503, code: "WINES_UNCONFIRMED", message: expect.stringMatching(/^We don't know if this was saved\./u) as string });
     }
   });
 

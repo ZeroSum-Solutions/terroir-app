@@ -180,8 +180,8 @@ export type StorageCommand = z.infer<typeof storageCommandSchema>;
 
 /**
  * `accountId` is the account the page shows. It can only stop the command (ACCOUNT_CHANGED), never choose whose it is.
- * The same key with the same command gives the first answer again with `replayed: true`. Only the lock on grants and whose
- * cellar it is come before that. The same key with another command, or for another cellar that this account may open, is
+ * The same key with the same command gives the first answer again with `replayed: true`. Only the request's
+ * shape, the caller, the lock on grants and whose cellar it is come before that. The same key with another command, or for another cellar that this account may open, is
  * STORAGE_KEY_CONFLICT. A refused command keeps nothing, so its key can be sent again.
  */
 export const storageRequestSchema = z.strictObject({ version, accountId: id, tenantId: id, operationKey: id, command: storageCommandSchema });

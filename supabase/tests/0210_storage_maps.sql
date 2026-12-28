@@ -6,6 +6,8 @@ set local terroir.forward_suite = 'on';
 do $forward_suite$ begin if current_setting('terroir.forward_suite', true) is distinct from 'on' then raise exception 'FORWARD_SUITE_OUTSIDE_TRANSACTION'; end if; end $forward_suite$;
 select no_plan();
 \ir fixtures/0154_physical_stock.sql
+-- Racks that a browser journey left on this database don't count. The rollback brings them back.
+truncate public.slot_placements,public.slot_events,public.storage_units;
 
 create function pg_temp.uid(prefix text,i integer) returns uuid language sql immutable as $$ select (prefix||'-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid $$;
 create function pg_temp.key(i integer) returns uuid language sql immutable as $$ select pg_temp.uid('f2102000',i) $$;

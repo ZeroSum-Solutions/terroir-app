@@ -114,7 +114,7 @@ from unnest(array['can_service=false','can_view_catalog=false,view_cost=false','
 select is(pg_temp.said(format('update public.pilot_catalog_approvals set %s where id=%L;select pg_temp.link(1,41,pg_temp.biz(),pg_temp.a1(),pg_temp.pack(3),pg_temp.id(''hill''));',c,pg_temp.uid('f1537400',3))),'42501 WINES_OWN_NOT_FOUND','needs an approval in force: '||c)
 from unnest(array['effective_from=current_date+1','effective_from=current_date-2,effective_to=current_date-1','withdrawn_at=now(),withdrawn_by=approved_by']) c;
 select is((select count(*)::integer from member_internal.requests where request_key in (select pg_temp.key(i) from generate_series(31,42) i)),0,'a refusal keeps no answer');
-select is((select count(*)::integer from public.wine_page_links where not stands or wine_id<>pg_temp.id('hill')),0,'and changes no link');
+select is((select count(*)::integer from public.wine_page_links where release_id::text like 'f1537200-%' and (not stands or wine_id<>pg_temp.id('hill'))),0,'and changes no link');
 
 -- Service and sight can come from two grants.
 insert into public.scope_grants(id,actor_id,tenant_id,tenant_kind,scope_kind,role_label,can_service,granted_by_actor_id)
