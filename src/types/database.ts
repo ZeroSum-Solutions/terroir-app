@@ -4276,6 +4276,46 @@ export type Database = {
           },
         ]
       }
+      posts: {
+        Row: {
+          audience: string
+          author_member_id: string
+          changed_at: string | null
+          deleted_at: string | null
+          post_id: string
+          posted_at: string
+          text: string | null
+          version: number
+        }
+        Insert: {
+          audience: string
+          author_member_id: string
+          changed_at?: string | null
+          deleted_at?: string | null
+          post_id?: string
+          posted_at?: string
+          text?: string | null
+          version?: number
+        }
+        Update: {
+          audience?: string
+          author_member_id?: string
+          changed_at?: string | null
+          deleted_at?: string | null
+          post_id?: string
+          posted_at?: string
+          text?: string | null
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "posts_author_member_id_fkey"
+            columns: ["author_member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
       pour_events: {
         Row: {
           actor_user_id: string | null
@@ -7172,6 +7212,10 @@ export type Database = {
         }
         Returns: Json
       }
+      create_post: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
+      }
       decide_case: {
         Args: {
           p_action: string
@@ -7189,6 +7233,10 @@ export type Database = {
       }
       delete_invoice_scan: { Args: { p_scan_id: string }; Returns: Json }
       delete_media: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
+      }
+      delete_post: {
         Args: { p_command: Json; p_operation_key: string }
         Returns: Json
       }
@@ -7782,6 +7830,7 @@ export type Database = {
         Args: { p_after: string; p_state: string }
         Returns: Json
       }
+      read_feed: { Args: { p_query: Json }; Returns: Json }
       read_held_members: {
         Args: { p_after: string; p_view: string }
         Returns: Json
@@ -7804,6 +7853,7 @@ export type Database = {
         Args: { p_after?: string; p_bottle_id: string }
         Returns: Json
       }
+      read_post: { Args: { p_post_id: string }; Returns: Json }
       read_storage: {
         Args: { p_query: Json; p_tenant_id: string }
         Returns: Json

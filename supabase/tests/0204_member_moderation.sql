@@ -127,6 +127,7 @@ select is(pg_temp.decide(1,83,pg_temp.member(6),'hide',1,1)->>'action','hide','m
 select is(pg_temp.decide(2,84,pg_temp.member(6),'restore',2,2)->>'action','restore','max restores it, and saw both');
 reset role;
 select is(pg_temp.now(6),'visible 1/2 3 0 dismiss,hide,warn,suspend','a restore closes none');
+select is(pg_temp.holds('safety_person:'||pg_temp.actor(6),202),false,'no lock on number 6, who wrote nothing yet');
 set local role authenticated;
 select is(pg_temp.decide(1,85,pg_temp.member(6),'suspend',1,3)->>'action','suspend','suspended');
 select is(pg_temp.decide(2,86,pg_temp.member(6),'lift',2,4,1)->>'action','lift','and lifted');
@@ -134,15 +135,14 @@ reset role;
 select is(pg_temp.now(6),'visible 1/2 5 2 dismiss,hide,warn,suspend','a lift closes none');
 
 -- A suspension: ben reads, takes back and leaves, but writes nothing.
-select is(pg_temp.holds('safety_person:'||pg_temp.actor(3),202),false,'no lock on ben yet');
 set local role authenticated;
 select throws_ok($$select pg_temp.decide(1,40,pg_temp.member(3),'suspend',3,3,1,7)$$,'PT409','SAFETY_CASE_CHANGED','a suspension that is not there');
 select is(pg_temp.decide(1,41,pg_temp.member(3),'suspend',3,3,0,7)->>'action','suspend','a week');
 reset role;
 select is((select until-created_at=interval '7 days' from public.moderation_actions where action='suspend' and author_actor_id=pg_temp.actor(3)),true,'until a week from now');
 select is(pg_temp.now(3),'visible 0/3 4 1 hide,warn,suspend,lift','the case after it');
-select is((select bool_and(pg_temp.holds(k,202)) from unnest(array['safety_item:member_profile:'||pg_temp.member(3),'safety_person:'||pg_temp.actor(3),'safety_person:'||pg_temp.actor(1)]) k),true,
- 'a suspension holds the item, ben and mia, so two moderators who suspend each other follow each other');
+select is((select bool_and(pg_temp.holds(k,202)) from unnest(array['safety_item:member_profile:'||pg_temp.member(3),'safety_person:'||pg_temp.actor(3),'safety_person:'||pg_temp.actor(6),'safety_person:'||pg_temp.actor(1)]) k),true,
+ 'a suspension holds the item, whoever it is about and mia, so two moderators who suspend each other follow each other');
 select is((select p.prosrc ~ $$in [(]'suspend','lift'[)] then.*order by x loop.*safety_person:.*review_refusal[(]$$ from pg_proc p where p.oid='public.decide_case(uuid,text,uuid,text,text,integer,text,integer,integer,integer)'::regprocedure),true,
  'so does a lift, the smaller actor id first, and whether this moderator may decide is asked after the wait');
 select is(member_internal.moderator_refusal(pg_temp.actor(3)),'SAFETY_NOT_MODERATOR','the desk doesn''t tell him that he is suspended');
