@@ -8,12 +8,16 @@ const identitySchema = z.object({ package_id: adviceId, producer_name: z.string(
   package_kind: z.string().max(50).nullish().catch(null) });
 /** How many wines one read of facts names, so its address stays short. */
 const FACT_WINES = 100;
+/** How many of those reads run together. A cellar past the limit on facts stops after a few of them. */
+const READS_AT_ONCE = 10;
 /** Every recorded fact about these wines, and no others: facts about wines that are gone never count towards the limit. */
 async function readFacts(client: ReceivingDb, scope: AdviceScope, only: string | null, packageIds: readonly string[]): Promise<unknown[]> {
   const groups = Array.from({ length: Math.ceil(packageIds.length / FACT_WINES) }, (_, i) => packageIds.slice(i * FACT_WINES, (i + 1) * FACT_WINES));
   // The groups share one limit, so a venue far past it stops at the limit and not after reading everything.
   const budget = { left: DISCOVER_FACT_LIMIT };
-  const read = await Promise.all(groups.map(ids => pages(client,"pilot_wine_fact_assertions","id,owner_tenant_id,venue_id,package_id,source_kind,source_ref,observed_at,recorded_at,rights,consent,facts","id",scope,only === null ? { packageIds:ids,budget } : { filters:[["package_id",only]],budget })));
+  const read: unknown[][] = [];
+  for (let at = 0; at < groups.length; at += READS_AT_ONCE)
+    read.push(...await Promise.all(groups.slice(at, at + READS_AT_ONCE).map(ids => pages(client,"pilot_wine_fact_assertions","id,owner_tenant_id,venue_id,package_id,source_kind,source_ref,observed_at,recorded_at,rights,consent,facts","id",scope,only === null ? { packageIds:ids,budget } : { filters:[["package_id",only]],budget }))));
   return read.flat();
 }
 /**

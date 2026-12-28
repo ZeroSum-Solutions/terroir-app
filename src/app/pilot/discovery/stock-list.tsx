@@ -9,6 +9,7 @@ import { SHORTLIST_LIMIT, type EvidenceFilter } from "./shortlist";
 import { ReadAs, SearchLimits } from "./search-summary";
 import { FILTER_OPTIONS, plural } from "./discovery-words";
 import { WineRow, type WineRowActions } from "./wine-row";
+import { ROWS, WineRows } from "./wine-rows";
 
 type Props = WineRowActions & {
   stock: AdviceCandidate[]; visible: AdviceCandidate[]; nearest: AdviceCandidate[]; hidden: number; search: WineSearch | null;
@@ -26,8 +27,9 @@ export function StockList({ children, ...p }: Props) {
   const chosen = p.selectionIds.length;
   const missing = p.search?.nearest?.missing ?? [];
   const matches = new Map([...p.search?.matches ?? [], ...p.search?.nearest?.matches ?? []].map(m => [m.packageId, m]));
+  const listed = `${p.filter} ${p.query}`;
   const shown = missing.length
-    ? `No match for ${listWords(missing, "or")}.${p.nearest.length ? ` ${plural(p.nearest.length, "wine comes", "wines come")} near.` : ""}` : `${plural(p.visible.length, "wine", "wines")} shown.`;
+    ? `No match for ${listWords(missing, "or")}.${p.nearest.length ? ` ${plural(p.nearest.length, "wine comes", "wines come")} near.` : ""}` : `${plural(p.visible.length, "wine", "wines")}${p.visible.length > ROWS ? `, ${ROWS} at a time` : " shown"}.`;
   const status = p.adviceOn
     ? `${shown} ${chosen} of ${SHORTLIST_LIMIT} chosen for advice. ${p.selectionNotice || (chosen === SHORTLIST_LIMIT ? "Remove a chosen wine to add another." : "Filtering keeps your choices.")}`
     : shown;
@@ -66,14 +68,14 @@ export function StockList({ children, ...p }: Props) {
     </div>
     <p role="status" aria-atomic="true" className={statusAdds ? "mt-3xs text-control text-ink-soft" : "sr-only"}>{status}</p>
     {p.search ? <ReadAs search={p.search} /> : null}
-    <div className="mt-3xs">{p.visible.map(row)}</div>
+    <WineRows wines={p.visible} listed={listed} openId={openId} row={row} />
     {!p.stock.length ? <p className="mt-sm">No wines are in stock here right now.</p>
       : p.hidden ? <p className="mt-sm">{plural(p.hidden, "wine in stock matches", "wines in stock match")} this search, but the wine facts filter hides {p.hidden === 1 ? "it" : "them"}. Choose “All wines” in the filter to see {p.hidden === 1 ? "it" : "them"}.</p>
       : !p.visible.length && !p.nearest.length ? <p className="mt-sm">No wines match this search{p.canFilter ? " and filter" : ""}.{p.adviceOn ? " Your chosen wines are unchanged." : ""}</p> : null}
     {p.nearest.length ? <section aria-labelledby="discovery-nearest-heading" className="mt-md">
       <h3 id="discovery-nearest-heading" className="font-serif text-subheading">Nearest wines, not {listWords(missing, "or")}</h3>
       <p className="mt-3xs text-control text-ink-soft">These fit the rest of the search. Check the vintage and size of each one.</p>
-      <div className="mt-3xs">{p.nearest.map(row)}</div>
+      <WineRows wines={p.nearest} listed={listed} openId={openId} row={row} />
     </section> : null}
     {p.search ? <SearchLimits search={p.search} stock={p.stock} /> : null}
     {p.stock.length ? <p className="mt-md text-ledger text-ink-soft">Wine facts are what your team recorded from a label, tasting or producer document, with the date they noted it.{p.search ? "" : " Wines are listed A to Z until you search."}</p> : null}
