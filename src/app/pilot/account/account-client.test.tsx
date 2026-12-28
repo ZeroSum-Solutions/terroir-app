@@ -143,6 +143,25 @@ describe("changing the password", () => {
     expect(alertText(container)).toContain("nothing was changed"); expect(container.querySelector('a[href="/login"]')).not.toBeNull();
   });
 
+  it("shows nobody from an earlier check once the sign-in has ended", async () => {
+    const waiting: ((response: Response) => void)[] = [];
+    const wait = () => new Promise<Response>((resolve) => { waiting.push(resolve); });
+    answers.password = wait;
+    const container = await mount(); type(container); await submit(container);
+    answers.account = wait; await cameBack();
+    const [refuse, earlier] = waiting;
+    await act(async () => {
+      refuse(Response.json({ code: "SIGNED_OUT", message: "Your sign-in has ended, so nothing was changed. Sign in again." }, { status: 401 }));
+      await new Promise((settled) => setTimeout(settled));
+      // The page has asked again, and React draws that only when this block ends.
+      earlier(Response.json({ accountId: "a1", email: "first@example.test" }));
+      await new Promise((settled) => setTimeout(settled));
+    });
+    expect([waiting.length, container.textContent!.includes("first@example.test")]).toEqual([3, false]);
+    await act(async () => waiting[2](new Response(null, { status: 401 })));
+    expect(alertText(container)).toContain("nothing was changed"); expect(container.querySelector('a[href="/login"]')).not.toBeNull();
+  });
+
   it("holds the page only while a change is being sent", async () => {
     let done!: (response: Response) => void;
     answers.password = () => new Promise<Response>((resolve) => { done = resolve; });
