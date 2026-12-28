@@ -361,6 +361,26 @@ describe("making an offer", () => {
     expect(page.textContent).not.toContain("the form was closed");
   });
 
+  it("opens no new form while an offer is on its way, so its answer can't clear what is typed there", async () => {
+    const { page, server, listingId } = await openAsked();
+    await write(page, "150");
+    const { answer, come } = later<Response>();
+    server.next = [answer];
+    await press(page, "Send offer");
+    const { operationKey, command } = server.sent[0];
+    const done = await server.world.reader(bea).run({ version: 1, accountId: bea, operationKey, command });
+    await server.world.expire(listingId);
+    server.nextRead = ["lost", null];
+    await back();
+    expect(page.querySelector("form")).toBeNull();
+    await run(server.world, sam, { kind: "change_listing", listingId, seenVersion: 1, price: eur("18000"), note: null, historyIds: [] });
+    server.nextRead = ["lost", null];
+    await back();
+    expect(named(page, "Make an offer") ?? named(page, "Make another offer")).toBeUndefined();
+    await come(Response.json(done.ok && done.value));
+    expect(named(page, "Make an offer") ?? named(page, "Make another offer")).toBeDefined();
+  });
+
   it.each(["cancels", "is stopped by the seller"])("doesn't know whether there is an offer after a lost answer, also when the buyer %s", async (how) => {
     const { page, server, listingId, latest } = await openAsked();
     await write(page, "150");

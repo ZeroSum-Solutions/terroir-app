@@ -101,6 +101,7 @@ test("a member lists a bottle, another asks and offers, and the yes leaves the r
   await expectSoundPage(buyer, "/pilot/market", "Market");
   await buyer.setViewportSize({ width: 390, height: 844 });
   await buyer.getByRole("listitem").filter({ hasText: producer }).getByRole("link").click();
+  await buyer.waitForURL(({ pathname }) => pathname === "/pilot/market/listing");
   await expect(buyer.getByText("EUR 180.00", { exact: true })).toBeVisible();
   await expect(buyer.getByText("Bought on release.", { exact: true })).toBeVisible();
   const read = await buyer.request.get(`/api/pilot/market?view=listing&id=${listingId}`), sent = await read.text();
@@ -108,7 +109,7 @@ test("a member lists a bottle, another asks and offers, and the yes leaves the r
   for (const secret of [listed, PLACE, SOURCE]) expect(sent).not.toContain(secret);
 
   // They ask, and offer.
-  await buyer.getByLabel("Ask the seller", { exact: true }).fill("How did you keep it?");
+  await buyer.getByRole("textbox", { name: "Ask the seller", exact: true }).fill("How did you keep it?");
   await press(buyer, "Send");
   await expect(buyer.getByRole("heading", { name: "Your question", exact: true })).toBeVisible();
   await press(buyer, "Make an offer");

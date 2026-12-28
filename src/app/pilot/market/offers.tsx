@@ -126,7 +126,8 @@ export function MyOffer({ accountId, listing, enquiry, writing, onWriting, typed
           <LeftOver says={isSending ? "We don’t know yet if this was saved:" : "What you typed wasn’t saved:"} words={wordsOf(typed)} isUnsure={isSending} onDrop={() => { onType(EMPTY); title.current?.focus(); }} />
         )}
         <div className="flex flex-wrap items-start gap-sm">
-          {canOffer ? <PressButton onClick={() => { setSent(false); onWriting("yes"); }}>{offer ? "Make another offer" : "Make an offer"}</PressButton> : null}
+          {/* Not while one is on its way: its answer would clear what is typed in the new form. */}
+          {canOffer && !isSending ? <PressButton onClick={() => { setSent(false); onWriting("yes"); }}>{offer ? "Make another offer" : "Make an offer"}</PressButton> : null}
           {offer ? <TakeBack accountId={accountId} enquiry={enquiry} offer={offer} listing={listing} onStart={() => { setSent(false); if (writing === "closed") onWriting("no"); }} onDone={onDone} onTaken={() => title.current?.focus()} /> : null}
         </div>
         </>
