@@ -1,4 +1,4 @@
--- 0220: a wine's story, and the wines a person watches. The contract is src/domains/pilot/story/port.ts. Additive: one table, one index
+-- 0218: a wine's story, and the wines a person watches. The contract is src/domains/pilot/story/port.ts. Additive: one table, one index
 -- on lesson_versions, one trigger on member_profiles, five functions.
 -- Requires 0217.
 --

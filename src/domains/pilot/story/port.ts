@@ -11,7 +11,7 @@ import { startOf, storyOrder } from "./rules";
  * Story port, lane L15: what has been said and done about one wine over time, and the wines a person watches. The only things
  * stored here are a person's watches and how far each was read. Everything else is read from the tables it belongs to.
  *
- * WHAT IS CONNECTED: migration 0220 joins what links to a wine page today. That is the page itself and its vintages, each as a
+ * WHAT IS CONNECTED: migration 0218 joins what links to a wine page today. That is the page itself and its vintages, each as a
  *   `wine_statement` whose source is "Added by a member", dated when it was added, and the lessons by Terroir that name the wine.
  *   Reviews, statements from elsewhere and tastings have no tables yet, and a post names no wine. The rest of this file is what
  *   holds for them once they do.

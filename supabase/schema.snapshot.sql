@@ -28758,8 +28758,8 @@ grant execute on function public.save_lesson_progress(uuid,jsonb),public.write_l
 grant execute on function public.public_lessons(jsonb) to service_role;
 notify pgrst,'reload schema';
 
--- === 0220_wine_watches.sql ===
--- 0220: a wine's story, and the wines a person watches. The contract is src/domains/pilot/story/port.ts. Additive: one table, one index
+-- === 0218_wine_watches.sql ===
+-- 0218: a wine's story, and the wines a person watches. The contract is src/domains/pilot/story/port.ts. Additive: one table, one index
 -- on lesson_versions, one trigger on member_profiles, five functions.
 -- Requires 0217.
 --

@@ -663,9 +663,9 @@ A new moderator who has written none of them puts it right.
 To stop new lessons and revisions at once: `update public.surface_switches set is_on = false, changed_at = clock_timestamp() where kind = 'lesson';`
 What was published stays readable, and can still be finished, reported, hidden and removed.
 
-### Migration 0220 on a database in use
+### Migration 0218 on a database in use
 
-0220 adds one empty table for the wines a member watches, an index on the wines that a lesson names, and a trigger on
+0218 adds one empty table for the wines a member watches, an index on the wines that a lesson names, and a trigger on
 `member_profiles`. It replaces no function.
 
 - **It has no switch.** A watch is private and publishes nothing. A story shows only what is already open to everyone.
@@ -682,7 +682,7 @@ What was published stays readable, and can still be finished, reported, hidden a
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217` and `0220`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217` and `0218`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.

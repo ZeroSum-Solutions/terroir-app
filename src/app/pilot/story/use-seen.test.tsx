@@ -8,6 +8,8 @@ import { ana, bo, button, heldBack, marks, openPanel as open, press, said, settl
 import { SEEN_AFTER_MS } from "./use-seen";
 import { WatchedWines } from "./watched-wines";
 
+/** How much of a line is on the screen when it is first observed. The browser's first word on it says `isIntersecting` for any part. */
+let atFirst = 0;
 /** Stands in for the browser's own, which also tells of each line once at the start. `show` puts lines, or a part of them, on the screen for a while, and `then` tells how that ends. */
 let watching: { lines: Set<Element>; tell: IntersectionObserverCallback; threshold: number }[] = [];
 class Screen {
@@ -15,14 +17,14 @@ class Screen {
   constructor(tell: IntersectionObserverCallback, { threshold }: { threshold: number }) { this.own = { lines: new Set<Element>(), tell, threshold }; watching = [...watching, this.own]; }
   observe(line: Element) {
     this.own.lines.add(line);
-    queueMicrotask(() => { if (this.own.lines.has(line)) this.own.tell([{ target: line, isIntersecting: false } as unknown as IntersectionObserverEntry], {} as IntersectionObserver); });
+    queueMicrotask(() => { if (this.own.lines.has(line)) this.own.tell([{ target: line, isIntersecting: atFirst > 0, intersectionRatio: atFirst } as unknown as IntersectionObserverEntry], {} as IntersectionObserver); });
   }
   unobserve() {}
   disconnect() { this.own.lines.clear(); }
 }
 const show = (lines: Element[], forMs = SEEN_AFTER_MS, part = 1, then?: () => void) => act(async () => {
   const tellAll = (isIntersecting: boolean) => watching.forEach(({ lines: known, tell, threshold }) => {
-    const changes = lines.filter((line) => known.has(line)).map((target) => ({ target, isIntersecting: isIntersecting && part >= threshold }) as IntersectionObserverEntry);
+    const changes = lines.filter((line) => known.has(line)).map((target) => ({ target, isIntersecting: isIntersecting && part >= threshold, intersectionRatio: isIntersecting ? part : 0 }) as IntersectionObserverEntry);
     if (changes.length) tell(changes, {} as IntersectionObserver);
   });
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -34,7 +36,7 @@ const show = (lines: Element[], forMs = SEEN_AFTER_MS, part = 1, then?: () => vo
   vi.useRealTimers();
 });
 
-beforeEach(() => { watching = []; vi.stubGlobal("IntersectionObserver", Screen); });
+beforeEach(() => { watching = []; atFirst = 0; vi.stubGlobal("IntersectionObserver", Screen); });
 afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 /** The reader goes to another page. */
@@ -199,6 +201,19 @@ describe("reading what is new", () => {
     await show(marks(), SEEN_AFTER_MS, 0.9);
     await leave();
     expect(server.sent).toEqual([]);
+  });
+
+  it.each([["a sliver", 0.1, 0], ["the whole line, as a browser may round it", 0.995, 1]])("judges a line that is there from the start by how much of it shows: %s", async (_, part, times) => {
+    const server = await watched((s) => { s.post(); });
+    atFirst = part;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const opened = open();
+    for (let turn = 0; turn < 20; turn += 1) await vi.advanceTimersByTimeAsync(SEEN_AFTER_MS / 4);
+    await opened;
+    vi.useRealTimers();
+    expect(marks()).toHaveLength(1);
+    await leave();
+    expect(server.sent).toHaveLength(times);
   });
 
   it("knows what was on the screen before another vintage or an older page was opened", async () => {

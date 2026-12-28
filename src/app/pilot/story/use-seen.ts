@@ -8,6 +8,8 @@ import { entryKey } from "./use-story";
 
 /** A line that only slid past, or was pushed away while the page was loading, wasn't read. */
 export const SEEN_AFTER_MS = 1_000;
+/** The whole line, with room for how a browser rounds. */
+const WHOLE = 0.99;
 
 /**
  * Calls `onSeen` when the reader leaves the story, if every new entry of the whole wine had been on the screen by then. Not
@@ -33,15 +35,16 @@ export function useSeen(list: RefObject<HTMLElement | null>, rows: StoryEntry[] 
     const fresh = rows.filter((row) => row.isNew && row.arrivedAt <= readTo).map(entryKey);
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
     const observer = new IntersectionObserver((changes) => {
-      for (const { isIntersecting, target } of changes) {
+      for (const { intersectionRatio, target } of changes) {
         const key = (target as HTMLElement).dataset.new!;
         clearTimeout(timers.get(key));
-        if (isIntersecting) timers.set(key, setTimeout(() => {
+        // `isIntersecting` is also true for a sliver, in the first word about each line.
+        if (intersectionRatio >= WHOLE) timers.set(key, setTimeout(() => {
           seen.current.add(key);
           if (fresh.length >= newCount && fresh.every((one) => seen.current.has(one))) due.current = { readTo, count: newCount };
         }, SEEN_AFTER_MS));
       }
-    }, { threshold: 1 });
+    }, { threshold: WHOLE });
     // The line with the date, because a long entry may never fit on a phone.
     const lines = list.current.querySelectorAll("[data-new]");
     const stop = () => { observer.disconnect(); timers.forEach(clearTimeout); };

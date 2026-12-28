@@ -43,6 +43,26 @@ describe("the watched wines", () => {
     expect(document.querySelector("h2")!.textContent).toBe("New about this wine");
   });
 
+  it("clears the list and asks who is here when the session ended, though the answer has no code", async () => {
+    const { server } = await pretendWatched();
+    await open();
+    expect(rows()).toHaveLength(3);
+    const late = heldBack();
+    server.next = [Response.json({ message: "Sign in again to continue." }, { status: 401 }), late.held];
+    server.nextSent = ["lost"];
+    const rechecks = vi.fn();
+    window.addEventListener("terroir:session-changed", rechecks);
+    await stop("Gavi");
+    window.removeEventListener("terroir:session-changed", rechecks);
+    // The rows are gone at once, not only when the account has answered.
+    expect([rows().length, rechecks.mock.calls.length]).toEqual([0, 1]);
+    server.signedIn = null;
+    await late.go();
+    await act(async () => { recheckAccount(); });
+    await settle();
+    expect([rows().length, document.querySelector("h2")!.textContent]).toEqual([0, "You’re signed out"]);
+  });
+
   it("takes a wine off, says so, and keeps the reader's place", async () => {
     await pretendWatched();
     await open();

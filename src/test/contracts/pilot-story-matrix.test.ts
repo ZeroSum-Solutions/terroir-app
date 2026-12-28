@@ -1,12 +1,12 @@
 // Who reads a wine's story and who watches the wine, once in SQL and once in the fake of the port. The rows are those that
-// supabase/tests/0220_wine_watches.sql holds the database to, so a rule that changes on one side only fails here or there.
+// supabase/tests/0218_wine_watches.sql holds the database to, so a rule that changes on one side only fails here or there.
 import { readFileSync } from "node:fs";
 
 import { expect, it } from "vitest";
 
 import { FakeStory, type FakePerson } from "@/domains/pilot/story/fake";
 
-const id = (n: number) => `f2200000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const id = (n: number) => `f2180000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const READER = 1, WINE = 2;
 /** Null is a visitor. A block, a consent that was taken back and a suspension change nothing here: a watch shares nothing, and what is in a story is open to everyone. */
 const READERS: Record<string, { account: number | null; joins?: Partial<FakePerson> }> = {
@@ -15,7 +15,7 @@ const READERS: Record<string, { account: number | null; joins?: Partial<FakePers
 };
 const STATES = ["plain", "hidden", "unknown"];
 
-const suite = readFileSync("supabase/tests/0220_wine_watches.sql", "utf8");
+const suite = readFileSync("supabase/tests/0218_wine_watches.sql", "utf8");
 const rows = [...suite.slice(suite.indexOf("-- matrix\n"), suite.indexOf("-- end of matrix")).matchAll(/\('(\w+)','(\w+)','(\w+)','(\w+)'\)/g)].map(([, ...row]) => row);
 
 it("has one row for each reader in each state", () => {

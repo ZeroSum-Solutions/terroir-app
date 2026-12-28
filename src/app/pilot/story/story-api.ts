@@ -16,6 +16,8 @@ export type Refused = { ok: false; code: StoryRefusalCode | typeof AGE_NEEDED | 
 export type Got<T> = { ok: true; value: T } | Refused;
 
 const NOT_READ: Refused = { ok: false, code: "unknown", words: "We couldn’t load this. Check the connection, then try again." };
+/** The shared reader answers an ended session with 401 and no code. What was read for that person must go, as after the code. */
+const SIGNED_OUT: Refused = { ok: false, code: "SETUP_AUTH_REQUIRED", words: STORY_REFUSALS.SETUP_AUTH_REQUIRED.message };
 const UNKNOWN: Refused = { ok: false, code: "unknown", words: "We didn’t get a clear answer, so we don’t know if this was saved. Check the connection and try again." };
 const refusalSchema = z.object({ code: z.string() });
 const answerSchema = z.strictObject({ version: z.literal(1), accountId: z.string().nullable(), view: z.string(), body: z.unknown() });
@@ -50,7 +52,7 @@ export async function readStory<Q extends StoryQuery>(query: Q, accountId: strin
   try {
     await farewell;
     const response = await readFetch(storyQueryUrl(query), { cache: "no-store", signal });
-    if (!response.ok) return refusedWith(await response.json().catch(() => null), NOT_READ);
+    if (!response.ok) return refusedWith(await response.json().catch(() => null), response.status === 401 ? SIGNED_OUT : NOT_READ);
     const answer = answerSchema.parse(await response.json());
     if (answer.accountId !== accountId) return { ok: false, code: ACCOUNT_CHANGED, words: "Someone else is signed in on this device now." };
     if (answer.view !== query.view) return NOT_READ;

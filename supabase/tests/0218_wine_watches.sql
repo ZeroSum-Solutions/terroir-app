@@ -1,4 +1,4 @@
--- 0220: a wine's story and watched wines. Run as postgres; rollback-only, synthetic rows only. The runner (scripts/db/sql-suites.mjs)
+-- 0218: a wine's story and watched wines. Run as postgres; rollback-only, synthetic rows only. The runner (scripts/db/sql-suites.mjs)
 -- wraps this file in BEGIN ... ROLLBACK. The rows between "matrix" and "end of matrix" are read by
 -- src/test/contracts/pilot-story-matrix.test.ts too, which holds them against the fake of the port.
 \set AUTOCOMMIT off
@@ -10,8 +10,8 @@ truncate public.wine_watches,public.lesson_progress,public.lesson_versions,publi
 
 -- 1 mia, 2 max, 3 ben is blocked by mia, 4 ada has an old age answer, 5 sue is suspended, 6 ned moderates, 7 has not joined,
 -- 8 wes withdrew his consent.
-create function pg_temp.account(i integer) returns uuid language sql immutable as $$ select ('f2201000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid $$;
-create function pg_temp.key(i integer) returns uuid language sql immutable as $$ select ('f2202000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid $$;
+create function pg_temp.account(i integer) returns uuid language sql immutable as $$ select ('f2181000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid $$;
+create function pg_temp.key(i integer) returns uuid language sql immutable as $$ select ('f2182000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid $$;
 create function pg_temp.as_user(i integer) returns void language sql as $$
  select set_config('request.jwt.claims',case when i is null then '{}' else jsonb_build_object('sub',pg_temp.account(i),'role','authenticated')::text end,true) $$;
 create temporary table s_member(i integer primary key,id uuid,actor uuid);
@@ -41,8 +41,8 @@ end $$;
 
 insert into member_internal.accounts(account_id) select pg_temp.account(i) from generate_series(1,8) i where i<>7;
 insert into auth.users(id,instance_id,aud,role,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,created_at,updated_at)
- select pg_temp.account(i),'00000000-0000-0000-0000-000000000000','authenticated','authenticated','suite-0220-'||i||'@terroir.local','',now(),'{}','{}',now(),now() from generate_series(1,8) i;
-insert into s_member select i,pg_temp.join_as(i,i,h),null from (values(1,'mia_0220'),(2,'max_0220'),(3,'ben_0220'),(4,'ada_0220'),(5,'sue_0220'),(6,'ned_0220'),(8,'wes_0220')) v(i,h);
+ select pg_temp.account(i),'00000000-0000-0000-0000-000000000000','authenticated','authenticated','suite-0218-'||i||'@terroir.local','',now(),'{}','{}',now(),now() from generate_series(1,8) i;
+insert into s_member select i,pg_temp.join_as(i,i,h),null from (values(1,'mia_0218'),(2,'max_0218'),(3,'ben_0218'),(4,'ada_0218'),(5,'sue_0218'),(6,'ned_0218'),(8,'wes_0218')) v(i,h);
 update s_member m set actor=p.actor_id from public.member_profiles p where p.member_id=m.id;
 select pg_temp.as_user(1);select public.set_member_contact(pg_temp.key(20),'block',pg_temp.member(3));
 select pg_temp.as_user(8);select public.set_member_consent(pg_temp.key(21),false,'membership-test-1');
@@ -58,7 +58,7 @@ create temporary table s_wine(what text primary key,id uuid);
 create function pg_temp.wine(p_what text) returns uuid language sql as $$ select p.id from pg_temp.s_wine p where p.what=p_what $$;
 insert into s_wine select n,gen_random_uuid() from unnest(array['hill','other','gone','bare','merged','many']) n;
 insert into s_wine values('unknown',pg_temp.key(999));
-insert into public.wine_pages(wine_id,added_by,producer,name,style,added_at) select id,pg_temp.member(2),'Suite 0220',what,'red','2020-01-01' from s_wine where what<>'unknown';
+insert into public.wine_pages(wine_id,added_by,producer,name,style,added_at) select id,pg_temp.member(2),'Suite 0218',what,'red','2020-01-01' from s_wine where what<>'unknown';
 insert into public.wine_page_editions(wine_id,year,added_at) values(pg_temp.wine('hill'),2018,'2020-01-02'),(pg_temp.wine('hill'),2016,'2020-01-03'),(pg_temp.wine('hill'),null,'2020-01-04'),(pg_temp.wine('other'),2018,'2020-01-02');
 create function pg_temp.ed(p_what text,p_year integer) returns uuid language sql as $$ select e.edition_id from public.wine_page_editions e where e.wine_id=pg_temp.wine(p_what) and e.year is not distinct from p_year $$;
 create function pg_temp.w(p_what text,p_edition uuid default null) returns jsonb language sql as $$ select jsonb_build_object('wineId',pg_temp.wine(p_what),'editionId',p_edition) $$;
@@ -115,7 +115,7 @@ select is(pg_temp.after(first,q),answer,w) from (values
 -- What is private never shows, to its owner either: a message that names the wine, a link from an own wine, a bottle.
 set local session_replication_role=replica;
 insert into public.conversations(chat_id,at) values(pg_temp.key(500),now());
-insert into public.messages(chat_id,writer_id,text,wine_id,edition_id,written_at) values(pg_temp.key(500),pg_temp.member(1),'Secret 0220',pg_temp.wine('bare'),null,now());
+insert into public.messages(chat_id,writer_id,text,wine_id,edition_id,written_at) values(pg_temp.key(500),pg_temp.member(1),'Secret 0218',pg_temp.wine('bare'),null,now());
 insert into public.wine_page_links(owner_tenant_id,release_id,wine_id,linked_by) values(pg_temp.key(501),pg_temp.key(502),pg_temp.wine('bare'),pg_temp.actor(1));
 set local session_replication_role=origin;
 select is(pg_temp.short(pg_temp.story(1,pg_temp.wine('bare')))||' / '||pg_temp.short(pg_temp.story(2,pg_temp.wine('bare')))||' / '||pg_temp.short(pg_temp.visit(pg_temp.wine('bare'))),'page / page / page','a message and a link stay out of the story, for everyone');
@@ -137,7 +137,7 @@ select pg_temp.lesson('beta',clock_timestamp(),jsonb_build_array(pg_temp.w('hill
 select is(pg_temp.short(pg_temp.story(1,pg_temp.wine('hill'))),'*beta *2021 alpha non_vintage 2016 2018 page','what came after is new');
 select is(pg_temp.short(pg_temp.story(1,pg_temp.wine('hill'),null,'new'))||' / '||pg_temp.short(pg_temp.story(2,pg_temp.wine('hill'),null,'new')),'*beta *2021 / none','only what is new, and nothing is to who doesn''t watch');
 select is(pg_temp.short(pg_temp.story(2,pg_temp.wine('hill')))||' / '||pg_temp.short(pg_temp.visit(pg_temp.wine('hill'))),'beta 2021 alpha non_vintage 2016 2018 page / beta 2021 alpha non_vintage 2016 2018 page','no mark for anybody else');
-select is((select r->'wine'||jsonb_build_object('n',r#>'{watch,newCount}','count',jsonb_array_length(pg_temp.watched(1))) from jsonb_array_elements(pg_temp.watched(1)) r),'{"producer":"Suite 0220","name":"hill","n":2,"count":1}','the list says how many');
+select is((select r->'wine'||jsonb_build_object('n',r#>'{watch,newCount}','count',jsonb_array_length(pg_temp.watched(1))) from jsonb_array_elements(pg_temp.watched(1)) r),'{"producer":"Suite 0218","name":"hill","n":2,"count":1}','the list says how many');
 select is(pg_temp.after($$select pg_temp.hide('lesson',pg_temp.l('beta'))$$,$$select concat_ws(' ',pg_temp.watched(1)#>>'{0,watch,newCount}',pg_temp.watched(1)#>>'{0,watch,readTo}'=member_internal.moment((select max(added_at) from public.wine_page_editions where wine_id=pg_temp.wine('hill'))))$$),'1 t','a hidden lesson counts for nothing, and its time isn''t told');
 select is(pg_temp.after($$select pg_temp.hide('wine_page',pg_temp.wine('hill'))$$,$$select concat_ws(' ',pg_temp.watched(1)#>'{0,wine}',pg_temp.watched(1)#>>'{0,watch,newCount}',pg_temp.watched(1)#>>'{0,watch,readTo}'=pg_temp.watched(1)#>>'{0,watch,seenUntil}',pg_temp.said('select pg_temp.story(1,pg_temp.wine(''hill''))'),pg_temp.said('select pg_temp.visit(pg_temp.wine(''hill''))'))$$),
  'null 0 t 42501 STORY_NOT_FOUND 42501 STORY_NOT_FOUND','a hidden page keeps its place without its name, and has no story');
@@ -165,16 +165,16 @@ select is(pg_temp.said(q),'22023 STORY_REQUEST_INVALID',w) from (values($$select
  ($$select pg_temp.set(1,null,'watch',pg_temp.wine('hill'))$$,'no key'),($$select pg_temp.story(1,pg_temp.wine('hill'),null,'old')$$,'another filter'),($$select pg_temp.story(1,pg_temp.wine('hill'),null,null,'x')$$,'a cursor that isn''t one')) v(q,w);
 
 -- At most 200, counted by the page that stands.
-insert into public.wine_pages(wine_id,added_by,producer,name,style) select ('f2203000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,pg_temp.member(2),'Suite many',n::text,'red' from generate_series(1,200) n;
+insert into public.wine_pages(wine_id,added_by,producer,name,style) select ('f2183000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,pg_temp.member(2),'Suite many',n::text,'red' from generate_series(1,200) n;
 insert into public.wine_watches(member_id,wine_id,since,seen_until) select pg_temp.member(1),wine_id,now(),now() from public.wine_pages where producer='Suite many';
 select is(pg_temp.said($$select pg_temp.set(1,120,'watch',pg_temp.wine('bare'))$$),'PT409 STORY_WATCHES_FULL','the 201st');
-select is(pg_temp.set(1,121,'watch','f2203000-0000-4000-8000-000000000001')->>'outcome','unchanged','one of them again is fine');
+select is(pg_temp.set(1,121,'watch','f2183000-0000-4000-8000-000000000001')->>'outcome','unchanged','one of them again is fine');
 select is(jsonb_array_length(pg_temp.watched(1)),200,'and all are in the list');
 delete from public.wine_watches;
 
 -- Pages: 45 lessons, three of them at one moment across the edge of a page.
-insert into public.lessons(lesson_id,published_at) select ('f2204000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,timestamptz '2021-01-01'-interval '1 minute'*case when n between 19 and 21 then 20 else n end from generate_series(1,45) n;
-insert into public.lesson_versions(lesson_id,version,content,published_at,published_by) select l.lesson_id,1,pg_temp.content('P',jsonb_build_array(pg_temp.w('many'))),l.published_at,pg_temp.member(1) from public.lessons l where l.lesson_id::text like 'f2204000%';
+insert into public.lessons(lesson_id,published_at) select ('f2184000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,timestamptz '2021-01-01'-interval '1 minute'*case when n between 19 and 21 then 20 else n end from generate_series(1,45) n;
+insert into public.lesson_versions(lesson_id,version,content,published_at,published_by) select l.lesson_id,1,pg_temp.content('P',jsonb_build_array(pg_temp.w('many'))),l.published_at,pg_temp.member(1) from public.lessons l where l.lesson_id::text like 'f2184000%';
 create temporary table s_page(n integer,j jsonb);
 do $$declare mark text;j jsonb;n integer:=0;
 begin

@@ -3,7 +3,7 @@ import { isStoryRefusal, matchesStoryResult, storyResultSchema, type StoryComman
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { callMember, type MemberRpc } from "@/lib/pilot/member-rpc";
 
-/** The function of each command: migration 0220. */
+/** The function of each command: migration 0218. */
 export const STORY_FUNCTIONS = { watch: "set_wine_watch", unwatch: "set_wine_watch", mark_read: "mark_story_read" } as const satisfies Record<StoryCommand["kind"], string>;
 
 /** Runs commands for one person. `rpc` carries their token, from which the database reads who they are, and `accountId` is its owner. */
