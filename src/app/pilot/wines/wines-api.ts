@@ -2,15 +2,17 @@ import {
   matchesWinesResult, winesResultSchema, winesViewAnswerSchema, type PickedWine, type WineOwner, type WinesRequest,
 } from "@/domains/pilot/wines/port";
 import { mayPass } from "../setup/held-screen";
-import { sendSetup, type Sent } from "../setup/setup-api";
+import { sendSetup, type Refused, type Sent } from "../setup/setup-api";
 
 const API = "/api/pilot/wines";
 /** The part is not built yet, which trying again never changes. See `src/lib/pilot/not-ready.ts`. */
 export const NOT_READY = "not_ready";
+/** Another try never changes these. */
+export const isFinal = ({ code }: Refused) => code === NOT_READY || code === "SETUP_ACTOR_DISABLED";
 const READ_FAILED = "Terroir can't answer right now. Try again in a moment.";
 const UNSURE = "We don't know if this was saved. Check the list before you try again.";
-/** The codes that the shared sender makes up when the route gave none. */
-const NO_CODE = /^(?:HTTP_\d+|OFFLINE|SETUP_UNREADABLE)$/;
+/** The route doesn't know what became of the command, or gave no code, and the shared sender made one up. */
+const UNKNOWN = /^(?:WINES_UNCONFIRMED|HTTP_\d+|OFFLINE|SETUP_UNREADABLE)$/;
 /** Without an end, a dead connection would keep the button busy. */
 const GIVE_UP_MS = 30_000;
 
@@ -38,5 +40,5 @@ export type LinkCommand = { kind: "link" | "unlink"; owner: WineOwner; packageId
 export async function sendLink(accountId: string, command: LinkCommand): Promise<Sent<unknown>> {
   const request: WinesRequest = { version: 1, accountId, operationKey: crypto.randomUUID(), command };
   const sent = await sendSetup(API, winesResultSchema.refine((result) => matchesWinesResult(request, result)), { body: request, signal: AbortSignal.timeout(GIVE_UP_MS) });
-  return !sent.ok && mayPass(sent) && NO_CODE.test(sent.code) ? { ...sent, message: UNSURE } : sent;
+  return !sent.ok && mayPass(sent) && UNKNOWN.test(sent.code) ? { ...sent, message: UNSURE } : sent;
 }

@@ -36,7 +36,8 @@ export async function commandWines(request: Request): Promise<Response> {
     return result.ok ? Response.json(result.value, { headers: NO_STORE }) : refuse(result.code);
   } catch (error) {
     if (isMissing(error)) return notReady();
-    return unavailable(error, error instanceof MemberCallFailed && error.nothingDone ? NOTHING_SAVED : MAYBE_SAVED);
+    if (error instanceof MemberCallFailed && error.nothingDone) return unavailable(error, NOTHING_SAVED);
+    return unavailable(error, MAYBE_SAVED, "WINES_UNCONFIRMED");
   }
 }
 

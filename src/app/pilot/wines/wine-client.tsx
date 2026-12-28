@@ -27,12 +27,13 @@ type Shown = { page: WinesRead<"wine">; accountId: string | null; confirmed: Con
 
 /**
  * One wine's page, for a visitor too. Its facts are the same for everyone and stay on screen while the page asks again who is
- * here. What is the reader's own is hidden until the same account is confirmed. A null `id` is a broken link.
+ * here. What is the reader's own is hidden until the same account is confirmed. A null `id` is a broken link, and `brokenEdition` one that
+ * names a vintage in no way we know.
  */
-export function WineClient({ id, edition }: { id: string | null; edition: string | null }) {
+export function WineClient({ id, edition, brokenEdition = false }: { id: string | null; edition: string | null; brokenEdition?: boolean }) {
   const { checks, changes } = useSessionRevision();
   const [shown, setShown] = useState<Shown | null>(null);
-  const [refused, setRefused] = useState<Refused | null>(null);
+  const [refused, setRefused] = useState<(Refused & { check: number }) | null>(null);
   const [again, setAgain] = useState(0);
   const router = useRouter();
   const readAgain = () => setAgain((value) => value + 1);
@@ -57,13 +58,13 @@ export function WineClient({ id, edition }: { id: string | null; edition: string
       // A fault keeps the facts on screen, and says so. A refusal ends the page. Before the age answer the age page opens, and it comes back here.
       if (mayPass(sent) && sent.code !== NOT_READY) setShown((before) => before && { ...before, confirmed: before.confirmed.checked === checks ? before.confirmed : failedAt(checks, sent.message) });
       else setShown(null);
-      setRefused(askForAge(sent.code, router) ? null : sent);
+      setRefused(askForAge(sent.code, router) ? null : { ...sent, check: checks });
     });
     return () => controller.abort();
   }, [id, edition, checks, changes, again, router]);
 
   // After a session change nothing that was confirmed before counts, and only the newest failure says why it takes long.
-  const held = shown === null ? null : shown.session === changes ? heldBy(shown.confirmed, checks) : { message: refused?.message ?? null };
+  const held = shown === null ? null : shown.session === changes ? heldBy(shown.confirmed, checks) : { message: refused?.check === checks ? refused.message : null };
   const content = useSheetsAside(held);
 
   if (id === null || refused?.code === "WINES_NOT_FOUND") return (
@@ -94,7 +95,7 @@ export function WineClient({ id, edition }: { id: string | null; edition: string
       </Head>
       <div ref={content} tabIndex={-1} className="grid gap-lg text-control outline-none">
         {held ? null : failed}
-        {edition !== null && chosen === null && page.editionId === null ? <p role="status" className="text-ink-soft">This page doesn&apos;t list the vintage in that link, so it shows the wine as a whole.</p> : null}
+        {brokenEdition || (edition !== null && chosen === null && page.editionId === null) ? <p role="status" className="text-ink-soft">This page doesn&apos;t list the vintage in that link, so it shows the wine as a whole.</p> : null}
         <Vintages wineId={page.wineId} vintages={page.vintages} chosen={chosen} pageOrigin={page.origin} />
         <Facts facts={page.facts} pageOrigin={page.origin} />
         {/* Another session has nothing of the one before it, so its parts go instead of being hidden. */}
@@ -122,7 +123,7 @@ export function WineClient({ id, edition }: { id: string | null; edition: string
 function Head({ name, producer, children }: { name: string; producer?: string; children?: ReactNode }) {
   return (
     <header className={styles.pageHead}>
-      {producer ? <p className="mb-xs font-medium text-ink wrap-anywhere">{producer}</p> : null}
+      {producer ? <p className="mb-xs font-medium wrap-anywhere">{producer}</p> : null}
       <h1 className="font-serif wrap-anywhere">{name}</h1>
       {children}
     </header>

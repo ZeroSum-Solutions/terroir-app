@@ -150,6 +150,19 @@ describe("whose page it is", () => {
     expect(visible(page)).not.toContain("Checking your account…");
   });
 
+  it("doesn't repeat an old failure while it asks again", async () => {
+    withBottle();
+    const page = await open(), gate = later();
+    server.onRead = async () => Response.json({}, { status: 503 });
+    await sessionChanged();
+    server.onRead = async (reply) => { await gate.wait; return reply(); };
+    await sessionChanged();
+    expect(visible(page)).toContain("Checking your account…");
+    expect(visible(page)).not.toContain("Terroir can't answer right now.");
+    await gate.release();
+    expect(visible(page)).toContain("Private Bottle");
+  });
+
   it("sends a member whose age answer is out of date to their profile", async () => {
     server.onRead = async () => Response.json({ code: "PEOPLE_AGE_NEEDED", message: "Confirm that you are 21 or older to see this." }, { status: 403 });
     const page = await open();
@@ -197,6 +210,10 @@ describe("whose page it is", () => {
 describe("the address", () => {
   const at = async (query: Record<string, string | string[]>) => visible(await mount(await WinesPage({ searchParams: Promise.resolve(query) })));
   it("opens a page by its id", async () => { expect(await at({ id: WINE, edition: "x" })).toContain("Cuvée Modèle"); });
+  it("says so when the vintage in the link can't be read", async () => {
+    for (const edition of ["x", [Y2019, Y2020]]) expect(await at({ id: WINE, edition })).toContain("This page doesn't list the vintage in that link");
+    expect(await at({ id: WINE })).not.toContain("vintage in that link");
+  });
   it("takes no id twice, and none that isn't one", async () => {
     expect(await at({ id: [WINE, OLD_ID] })).toContain("We can't find that wine");
     expect(await at({ id: "7" })).toContain("We can't find that wine");

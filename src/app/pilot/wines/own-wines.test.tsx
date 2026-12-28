@@ -96,10 +96,59 @@ describe("the reader's own bottles of a wine", () => {
     server.onRead = async () => Response.json({}, { status: 503 });
     await click(button(page, name));
     expect(visible(page)).toContain("We don't know if this was saved. Check the list before you try again.");
-    expect(button(page, name).disabled).toBe(true);
+    expect(button(page, name)).toBeUndefined();
     server.onRead = async (reply) => reply();
     await click(button(page, "Try again"));
     expect(button(page, name).disabled).toBe(false);
+  });
+
+  it("doesn't tell someone to send it again when the server doesn't know what became of it", async () => {
+    server.wines = [own(1, { wine: LINKED })];
+    const page = await open();
+    server.onSend = async () => Response.json({ code: "WINES_UNCONFIRMED", message: "Send it again." }, { status: 503 });
+    await click(button(page, row("Remove link", 1)));
+    expect(page.querySelector('[role="alert"]')!.textContent).toBe("We don't know if this was saved. Check the list before you try again.");
+  });
+
+  it("never adds to a list from before a press, nor calls it empty", async () => {
+    server.wines = [own(1, { wine: LINKED }), own(2, { wine: LINKED }), own(3, { wine: LINKED })];
+    server.limit = 2;
+    const page = await open(), gate = later();
+    server.onRead = async (reply) => { await gate.wait; return reply(); };
+    await click(button(page, row("Remove link", 1)));
+    expect([button(page, "Show more").disabled, button(page, row("Remove link", 2)).disabled]).toEqual([true, true]);
+    await gate.release();
+    expect(rows(page)).toEqual([2, 3].map((n) => `Clos Exemple, Bottle ${n}, 2019`));
+  });
+
+  it("doesn't say that nothing is linked right after a link", async () => {
+    server.wines = [own(1)];
+    const page = await open(), gate = later();
+    await click(button(page, "Link one of your wines"));
+    server.onRead = async (reply) => { await gate.wait; return reply(); };
+    await click(button(page, row("This one", 1)));
+    expect(visible(page)).toContain("Linked.");
+    expect(visible(page)).not.toContain("None of your wines");
+    await gate.release();
+    expect(rows(page)).toHaveLength(1);
+  });
+
+  it("keeps a choice open that was opened while a link was taken back, and its focus", async () => {
+    server.wines = [own(1, { wine: LINKED }), own(2)];
+    const page = await open(), gate = later();
+    server.onSend = async (reply) => { await gate.wait; return reply(); };
+    await click(button(page, row("Remove link", 1)));
+    await click(button(page, "Link another wine"));
+    await gate.release();
+    expect(visible(page)).toContain("The link is gone.");
+    expect(document.activeElement!.textContent).toBe("Which of your wines is this?");
+  });
+
+  it("offers nothing to an account that is turned off", async () => {
+    server.onRead = async () => Response.json({ code: "SETUP_ACTOR_DISABLED", message: "This account is turned off." }, { status: 403 });
+    const page = await open();
+    expect(page.querySelector('[role="alert"]')!.textContent).toBe("This account is turned off.");
+    expect(page.querySelector("button")).toBeNull();
   });
 
   it("leaves the focus with someone who has gone on elsewhere", async () => {
@@ -155,9 +204,12 @@ describe("the reader's own bottles of a wine", () => {
     await click(button(page, "Link one of your wines"));
     expect(rows(page)).toHaveLength(2);
     server.wines = [own(0), ...server.wines];
+    button(page, "Show more").focus();
     await click(button(page, "Show more"));
     expect(rows(page)).toEqual([1, 2, 3].map((n) => `Clos Exemple, Bottle ${n}, 2019`));
     expect(button(page, "Show more")).toBeUndefined();
+    // The first new one: the button that had the focus is gone.
+    expect(document.activeElement).toBe(page.querySelectorAll("li")[2]);
   });
 
   it("keeps the list when the next part fails, and tries again from there", async () => {

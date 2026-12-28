@@ -11,11 +11,11 @@ export const metadata: Metadata = { title: "Wines" };
 export default async function WinesPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { id, edition } = await searchParams;
   if (id === undefined) return <NotReadyPage title="Wines" />;
-  const wineId = wineIdSchema.safeParse(id).data ?? null;
+  const wineId = wineIdSchema.safeParse(id).data ?? null, editionId = editionIdSchema.safeParse(edition).data ?? null;
   return (
     <main className={styles.flow}>
       <div className={`${styles.content} ${styles.prose}`}>
-        <WineClient key={wineId} id={wineId} edition={editionIdSchema.safeParse(edition).data ?? null} />
+        <WineClient key={wineId} id={wineId} edition={editionId} brokenEdition={edition !== undefined && editionId === null} />
       </div>
     </main>
   );

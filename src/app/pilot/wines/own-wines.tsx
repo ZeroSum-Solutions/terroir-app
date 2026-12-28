@@ -10,12 +10,12 @@ import { focusIsFree } from "../people/use-focus-trail";
 import { mayPass } from "../setup/held-screen";
 import { CARD, type Refused } from "../setup/setup-api";
 import { useRetryOnReconnect } from "../shell/connection-notice";
-import { NOT_READY, readMine, sendLink, type LinkCommand } from "./wines-api";
+import { isFinal, NOT_READY, readMine, sendLink, type LinkCommand } from "./wines-api";
 
 type OwnWine = WinesRead<"mine">["wines"][number];
 /** `check` is the check of who is here that this is asked for, and `version` grows after each command. */
 type Asked = { check: number; version: number };
-type Said = { tone: "ok" | "risk"; text: string };
+type Said = { tone: "ok" | "risk"; text: string; kind: LinkCommand["kind"] };
 /** One package has a row for each venue. */
 const keyOf = ({ owner, packageId }: OwnWine) => `${owner.tenantId} ${owner.venueId} ${packageId}`;
 /** A second choice, and what is seldom wanted. */
@@ -28,7 +28,8 @@ function useMine(id: string | null, { check, version }: Asked) {
   const [read, setRead] = useState<{ check: number; stamp: string; wines: OwnWine[]; next: string | null } | null>(null);
   // What was read before the latest check of who is here is not shown: a restaurant may have ended their access since.
   const list = read?.check === check ? read : null;
-  const [refused, setRefused] = useState<Refused | null>(null);
+  const [failed, setFailed] = useState<{ stamp: string; refused: Refused } | null>(null);
+  const refused = failed?.stamp === stamp ? failed.refused : null;
   /** Where the next read starts. Another stamp starts from the top. */
   const [place, setPlace] = useState<{ stamp: string; cursor: string | null; again: number }>({ stamp, cursor: null, again: 0 });
   const cursor = place.stamp === stamp ? place.cursor : null, again = place.again;
@@ -39,13 +40,13 @@ function useMine(id: string | null, { check, version }: Asked) {
       // As in `WineClient`: an answer for another session, or for someone else than the page was read for, is never shown.
       if (controller.signal.aborted || started !== sessionCount()) return;
       if (sent.ok && sent.data.accountId !== null && !confirmAccount(sent.data.accountId)) return;
-      setRefused(sent.ok ? null : sent);
+      setFailed(sent.ok ? null : { stamp, refused: sent });
       if (sent.ok) {
         askedWho.current = false;
         const { wines, next } = sent.data.body;
         // A link made meanwhile can move a row, so one that is here already is not added twice.
         setRead((before) => {
-          const kept = cursor === null || !before ? [] : before.wines, had = new Set(kept.map(keyOf));
+          const kept = cursor === null || before?.stamp !== stamp ? [] : before.wines, had = new Set(kept.map(keyOf));
           return { check, stamp, wines: [...kept, ...wines.filter((wine) => !had.has(keyOf(wine)))], next };
         });
       } else if (!mayPass(sent)) {
@@ -73,8 +74,8 @@ export function OwnWines({ wineId, accountId, check }: { wineId: string; account
   // The button waits for the list, and is drawn anew when its tone changes: fading from white to red, its words can't be read.
   const next = linked.list?.wines.length === 0 ? "primary" : "secondary";
   // The row that was pressed goes away or is switched off, and the focus with it. Someone who has gone on elsewhere keeps theirs.
-  // Nobody chooses a part with `tabindex` -1: a tap on a phone leaves the focus where the page put it.
-  useEffect(() => { if (said && (focusIsFree() || document.activeElement!.matches(':disabled, [tabindex="-1"]'))) line.current?.focus(); }, [said]);
+  // A tap on a phone moves no focus: it is still on the heading of the choice that the press was in.
+  useEffect(() => { if (said && (focusIsFree() || document.activeElement!.matches(said.kind === "link" ? ":disabled, h3" : ":disabled"))) line.current?.focus(); }, [said]);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
 
   async function send(kind: LinkCommand["kind"], wine: OwnWine) {
@@ -87,8 +88,9 @@ export function OwnWines({ wineId, accountId, check }: { wineId: string; account
     if (!here.current) return;
     setBusy(null);
     if (!sent.ok && (sent.code === ACCOUNT_CHANGED || sent.status === 401)) recheckAccount();
-    if (sent.ok) setChoosing(false);
-    setSaid(sent.ok ? { tone: "ok", text: DONE[kind] } : { tone: "risk", text: sent.message });
+    // The choice may have been opened while a link was being taken back.
+    if (sent.ok && kind === "link") setChoosing(false);
+    setSaid(sent.ok ? { tone: "ok", text: DONE[kind], kind } : { tone: "risk", text: sent.message, kind });
     // Also after a refusal or no answer: the list then shows what is stored.
     setVersion((value) => value + 1);
   }
@@ -98,14 +100,17 @@ export function OwnWines({ wineId, accountId, check }: { wineId: string; account
       <h2 id={title} className="font-serif text-subheading">Your wines on this page</h2>
       {said ? <p ref={line} tabIndex={-1} role={said.tone === "ok" ? "status" : "alert"} className={`mt-sm rounded-md px-sm py-xs text-control outline-none ${said.tone === "ok" ? "bg-ready-wash text-ready-ink" : "bg-risk-wash text-risk-ink"}`}>{said.text}</p> : null}
       <Wines mine={linked} empty="None of your wines is linked to this page." busy={busy} act="Remove link" quiet onAct={(wine) => void send("unlink", wine)} />
-      {linked.refused?.code === NOT_READY ? null : choosing ? (
+      {linked.refused && isFinal(linked.refused) ? null : choosing ? (
         <div className="mt-lg border-t border-rule pt-md">
-          <h3 ref={takeFocus} tabIndex={-1} className="text-control font-semibold outline-none">Which of your wines is this?</h3>
+          <div className="flex flex-wrap items-center justify-between gap-x-md">
+            <h3 ref={takeFocus} tabIndex={-1} className="text-control font-semibold outline-none">Which of your wines is this?</h3>
+            <button type="button" className={QUIET} onClick={() => { leaving.current = true; setChoosing(false); }}>Not now</button>
+          </div>
+          <p className="mt-xs text-body-sm text-ink-soft">A link counts for every size and every place where the same cellar or restaurant has that wine. It goes by the vintage recorded with it.</p>
           <Choices asked={asked} busy={busy} onAct={(wine) => void send("link", wine)} />
-          <button type="button" className={`mt-md ${QUIET}`} onClick={() => { leaving.current = true; setChoosing(false); }}>Not now</button>
         </div>
       ) : linked.list || linked.refused ? (
-        <div ref={(part) => { if (part && leaving.current) { leaving.current = false; part.querySelector("button")?.focus(); } }}>
+        <div ref={(part) => { if (part && leaving.current) { leaving.current = false; if (focusIsFree()) part.querySelector("button")?.focus(); } }}>
           <PressButton key={next} tone={next} className="mt-md" onClick={() => { setSaid(null); setChoosing(true); }}>{linked.list?.wines.length ? "Link another wine" : "Link one of your wines"}</PressButton>
         </div>
       ) : null}
@@ -124,32 +129,43 @@ function Choices({ asked, busy, onAct }: { asked: Asked; busy: string | null; on
 function Wines({ mine: { list, current, refused, retry, more }, empty, busy, act, quiet = false, onAct }: {
   mine: ReturnType<typeof useMine>; empty: string; busy: string | null; act: string; quiet?: boolean; onAct: (wine: OwnWine) => void;
 }) {
+  // Rows from before a press that can't be read again may be wrong now. While that read is under way they can't be pressed.
+  const shown = current || !refused ? list : null;
+  const part = useRef<HTMLUListElement>(null), pressed = useRef<{ list: typeof list; row: number } | null>(null);
+  /** The pressed button goes away, or is below the new rows, so the first of those takes over. */
+  const press = (act: () => void) => { pressed.current = { list, row: shown?.wines.length ?? 0 }; act(); };
+  useEffect(() => {
+    const was = pressed.current;
+    if (!was || !list || list === was.list) return;
+    pressed.current = null;
+    if (focusIsFree() || document.activeElement!.hasAttribute("data-reads")) (part.current?.children[was.row] as HTMLElement | undefined)?.focus();
+  }, [list]);
   return (
     <div className="mt-md grid justify-items-start gap-sm">
-      {list && list.wines.length > 0 ? (
-        <ul className="w-full divide-y divide-rule">
-          {list.wines.map((wine) => {
+      {shown && shown.wines.length > 0 ? (
+        <ul ref={part} className="w-full divide-y divide-rule">
+          {shown.wines.map((wine) => {
             const words = wineWords(wine), key = keyOf(wine), place = wine.venueName ?? "Your own cellar";
-            const press = { "aria-label": `${act}: ${words}, ${place}, ${wine.volumeMl} ml`, disabled: busy !== null || !current, onClick: () => onAct(wine) };
+            const attributes = { "aria-label": `${act}: ${words}, ${place}, ${wine.volumeMl} ml`, disabled: busy !== null || !current, onClick: () => onAct(wine) };
             return (
-              <li key={key} className="flex flex-wrap items-center justify-between gap-sm py-sm">
+              <li key={key} tabIndex={-1} className="flex flex-wrap items-center justify-between gap-sm py-sm outline-none">
                 <div className="min-w-0 flex-1 basis-48">
                   <p className="font-medium wrap-anywhere">{words}</p>
                   <p className="text-body-sm text-ink-soft wrap-anywhere">{place}, {wine.volumeMl} ml</p>
                 </div>
-                {!wine.canLink ? null : quiet ? <button type="button" aria-busy={busy === key || undefined} className={QUIET} {...press}>{act}</button>
-                  : <PressButton size="sm" busy={busy === key} {...press}>{act}</PressButton>}
+                {!wine.canLink ? null : quiet ? <button type="button" aria-busy={busy === key || undefined} className={QUIET} {...attributes}>{act}</button>
+                  : <PressButton size="sm" busy={busy === key} {...attributes}>{act}</PressButton>}
               </li>
             );
           })}
         </ul>
-      ) : list ? <p className="text-control text-ink-soft">{empty}</p> : refused ? null : <p role="status" className="text-control text-ink-soft">Loading…</p>}
+      ) : shown && current ? <p className="text-control text-ink-soft">{empty}</p> : refused ? null : <p role="status" className="text-control text-ink-soft">Loading…</p>}
       {refused ? (
         <>
           <p role={refused.code === NOT_READY ? undefined : "alert"} className="text-control text-ink-soft">{refused.message}</p>
-          {refused.code === NOT_READY ? null : <PressButton size="sm" onClick={retry}>Try again</PressButton>}
+          {isFinal(refused) ? null : <PressButton size="sm" data-reads onClick={() => press(retry)}>Try again</PressButton>}
         </>
-      ) : list?.next ? <PressButton size="sm" onClick={more}>Show more</PressButton> : null}
+      ) : shown?.next ? <PressButton size="sm" data-reads disabled={busy !== null || !current} onClick={() => press(more)}>Show more</PressButton> : null}
     </div>
   );
 }
