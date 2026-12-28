@@ -31,7 +31,7 @@ export function useBottlePages<Q extends BottlesQuery>(query: Q, accountId: stri
   const asked = useRef(false);
   const what = JSON.stringify(query);
 
-  const read = useCallback(async (kind: Task) => {
+  const load = useCallback(async (kind: Task) => {
     reading.current?.abort();
     const stop = new AbortController();
     reading.current = stop;
@@ -72,12 +72,18 @@ export function useBottlePages<Q extends BottlesQuery>(query: Q, accountId: stri
 
   useEffect(() => {
     let left = false;
-    queueMicrotask(() => { if (!left) void read("all"); });
+    queueMicrotask(() => { if (!left) void load("all"); });
     return () => {
       left = true;
       reading.current?.abort();
     };
-  }, [read, check]);
+  }, [load, check]);
+
+  /** For the person's own press: the session can have ended since the last answer, so a refusal asks again who is here. */
+  const read = useCallback((kind: Task) => {
+    asked.current = false;
+    return load(kind);
+  }, [load]);
 
   return { held, task, problem, read };
 }

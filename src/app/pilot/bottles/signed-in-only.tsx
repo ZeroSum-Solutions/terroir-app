@@ -21,12 +21,12 @@ export function SignedInOnly({ title, back, children }: { /** The heading until 
     else if (state.kind === "signed-out") setLast({ ...last, state, accountId: null });
   }
   const known = last.session === session ? last.accountId : null;
-  const content = useRef<HTMLDivElement>(null), again = useRef<HTMLButtonElement>(null), retried = useRef(false);
-  // The button that asked again is gone while the answer is awaited. After another failure there is a new one.
+  const content = useRef<HTMLDivElement>(null), signIn = useRef<HTMLAnchorElement>(null), again = useRef<HTMLButtonElement>(null), retried = useRef(false);
+  // The button that asked again is gone while the answer is awaited. After another failure there is a new one, and a visitor goes on at the link.
   useEffect(() => {
-    if (!retried.current || (known === null && state.kind !== "unavailable")) return;
+    if (!retried.current || state.kind === "loading") return;
     retried.current = false;
-    if (document.activeElement === document.body) (known === null ? again.current : content.current?.querySelector("h1"))?.focus({ preventScroll: true });
+    if (document.activeElement === document.body) (state.kind === "signed-out" ? signIn.current : known === null ? again.current : content.current?.querySelector("h1"))?.focus({ preventScroll: true });
   }, [known, state]);
   const titled = (content: ReactNode) => <><h1 className="mb-md font-serif">{title}</h1>{content}</>;
 
@@ -36,7 +36,7 @@ export function SignedInOnly({ title, back, children }: { /** The heading until 
         <h2 className="font-serif text-subheading">You’re signed out</h2>
         <p className="mt-xs text-control text-ink-soft">Only you can see your bottles. Sign in to see them.</p>
         {/* Plain link: /login is a document-only entrance. */}
-        <a href={`/login?next=${encodeURIComponent(back)}`} className={`mt-md ${PRIMARY_LINK}`}>Sign in</a>
+        <a ref={signIn} href={`/login?next=${encodeURIComponent(back)}`} className={`mt-md ${PRIMARY_LINK}`}>Sign in</a>
       </section>,
     );
   }

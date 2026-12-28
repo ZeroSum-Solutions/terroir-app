@@ -5,6 +5,7 @@ import { afterEach, expect, it } from "vitest";
 import type { HistoryEntry } from "@/domains/pilot/bottles/port";
 import { cleanup, mount } from "@/test/render";
 
+import styles from "./bottles.module.css";
 import { GIFT, uuid } from "./bottles-test-helpers";
 import { HistoryLine } from "./history-line";
 
@@ -52,5 +53,6 @@ it("keeps what was undone, corrected or taken back in sight, crossed out", async
   expect(back.querySelector("p > bdi")?.textContent).toBe("Date not known");
   // Big enough for a finger.
   expect(back.querySelector("summary")?.className).toContain("min-h-11");
+  expect(back.querySelector("h3")?.className).toContain(styles.title);
   expect(css).toMatch(/\.line\[data-over\] \.title \{[^}]*text-decoration: line-through/);
 });

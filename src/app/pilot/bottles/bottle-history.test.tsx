@@ -336,6 +336,29 @@ describe("whose page it is", () => {
     server.next = [unknown(), unknown(), unknown()];
     await comeBack();
     expect([headings(), alerts(), server.next.length]).toEqual([["Bottle history"], ["Sign in again to continue."], 1]);
+    // By now they are signed out for the account check too, and a press finds that out.
+    server.signedIn = null;
+    await press("Try again");
+    expect([text().includes("You’re signed out"), alerts()]).toEqual([true, []]);
+  });
+
+  it("goes on at the sign-in link when another try finds nobody signed in", async () => {
+    server.nextAccount = [new Response(null, { status: 500 })];
+    server.signedIn = null;
+    await open();
+    await act(async () => button("Try again")!.focus());
+    await press("Try again");
+    expect(document.activeElement?.textContent).toBe("Sign in");
+  });
+
+  it("goes on at the corrected line when the one with the focus was corrected on another device", async () => {
+    const correct = (entryId: string, words: string) => server.run(ana, { kind: "correct_claim", bottleId: bottle, entryId, claim: { ...GIFT, words } });
+    const { entryId } = await correct((await tell()).entryId, "From an aunt");
+    await open();
+    await act(async () => document.querySelector("summary")!.focus());
+    await correct(entryId, "From an uncle");
+    await comeBack();
+    expect([document.activeElement, document.activeElement?.textContent?.includes("From an uncle")]).toEqual([lines().find((line) => line.querySelector("details")), true]);
   });
 
   it("sends a visitor to sign in and back to this bottle", async () => {
@@ -377,9 +400,12 @@ describe("when there is nothing to show", () => {
   });
 
   it("never repeats words about saving for a read", async () => {
-    server.next = [fails("BOTTLES_REQUEST_INVALID", 400)];
+    server.next = [fails("BOTTLES_CHANGED", 409)];
     await open();
     expect(alerts()).toEqual(["We couldn’t load this. Check the connection, then try again."]);
+    server.next = [fails("BOTTLES_REQUEST_INVALID", 400)];
+    await press("Try again");
+    expect(alerts()).toEqual(["We couldn’t load this. Try again to start from the first line."]);
     server.next = [fails("BOTTLES_NOT_FOUND", 404)];
     await press("Try again");
     // The heading has the focus, before and after the answer.

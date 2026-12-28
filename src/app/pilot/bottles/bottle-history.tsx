@@ -38,11 +38,16 @@ function History({ accountId, bottleId, check }: { accountId: string; bottleId: 
   const beforeRetry = () => ((list.current?.lastElementChild as HTMLElement | null | undefined) ?? heading.current)?.focus({ preventScroll: true });
   // A return to the tab reads again by itself, and then nobody has pressed the button.
   useEffect(() => { if (retry.current !== null && retry.current === document.activeElement) beforeRetry(); }, [check]);
-  // The lines went, with what had the focus in them.
-  const had = useRef(false);
+  // What had the focus can go with its line, when that was corrected on another device. The reader goes on at the line that took its place, or at the heading.
+  const reading = useRef<{ at: Element; entryId: string | undefined } | null>(null);
   useEffect(() => {
-    if (held === null && had.current && (document.activeElement ?? document.body) === document.body) heading.current?.focus({ preventScroll: true });
-    had.current = held !== null;
+    const was = reading.current;
+    if (was === null || was.at.isConnected) return;
+    reading.current = null;
+    if ((document.activeElement ?? document.body) !== document.body) return;
+    const now = held?.rows.find((entry) => entry.kind === "claim" && entry.earlier.some(({ entryId }) => entryId === was.entryId));
+    const line = now && list.current?.querySelector<HTMLElement>(`[data-entry="${now.entryId}"]`);
+    (line ?? heading.current)?.focus({ preventScroll: true });
   }, [held]);
 
   const refusal = problem?.refused.code;
@@ -70,7 +75,10 @@ function History({ accountId, bottleId, check }: { accountId: string; bottleId: 
   return (
     <>
       {head}
-      <section aria-labelledby="history" className="mt-xl">
+      <section
+        aria-labelledby="history" className="mt-xl"
+        onFocus={({ target }) => { reading.current = { at: target, entryId: target.closest<HTMLElement>("[data-entry]")?.dataset.entry }; }}
+      >
         <h2 id="history" className="font-serif text-subheading font-bold">Where it has been</h2>
         <p className="mt-xs text-control text-ink-soft">The oldest line comes first, after any line without a date.</p>
         <ol ref={list} className="my-md grid gap-sm">{newestLines(held.rows).map((entry) => <HistoryLine key={entry.entryId} entry={entry} />)}</ol>

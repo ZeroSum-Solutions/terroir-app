@@ -6,7 +6,7 @@ import { readFetch } from "@/lib/pilot/read-fetch";
 
 const BOTTLES_API = "/api/pilot/bottles";
 /** `unknown`: no answer, or one that this page can't read. */
-export type Refused = { ok: false; code: BottlesRefusalCode | "not_ready" | "refused" | "unknown"; words: string };
+export type Refused = { ok: false; code: BottlesRefusalCode | "not_ready" | "unknown"; words: string };
 export type Sent<T> = { ok: true; value: T } | Refused;
 
 const NOT_READ: Refused = { ok: false, code: "unknown", words: "We couldn’t load this. Check the connection, then try again." };
@@ -20,8 +20,8 @@ const codeOf = (status: number, body: unknown) => z.object({ code: z.string() })
 function readRefused(status: number, body: unknown): Refused {
   const code = codeOf(status, body);
   if (code === ACCOUNT_CHANGED) return SOMEONE_ELSE;
-  // The address or the place to go on from is no good any more, so the same again can't help.
-  if (code === "BOTTLES_REQUEST_INVALID") return { ...NOT_READ, code };
+  // The place to go on from is no good any more, so the same again can't help, and the next try starts at the first page.
+  if (code === "BOTTLES_REQUEST_INVALID") return { ok: false, code, words: "We couldn’t load this. Try again to start from the first line." };
   if (code === "not_ready") return { ok: false, code, words: "This part of Terroir is not ready yet." };
   if (code === "SETUP_ACTOR_DISABLED") return { ok: false, code, words: "This account is turned off, so we can’t show its bottles." };
   return isBottlesRefusal(code) && ABOUT_READS.has(code) ? { ok: false, code, words: BOTTLES_REFUSALS[code].message } : NOT_READ;
