@@ -1,12 +1,13 @@
 import { useMemo } from "react";
 
+import { PressButton } from "@/components/terroir-ui/press-button";
 import { ENTRY_SOURCES, type HistoryEntry } from "@/domains/pilot/bottles/port";
 
 import styles from "./bottles.module.css";
 import { earlierWords, entryWords, SOURCE_WORDS } from "./history-words";
 
-/** One line of a history. The date is set apart, so its letters don't turn Terroir's own words around on a right-to-left device. */
-export function HistoryLine({ entry }: { entry: HistoryEntry }) {
+/** One line of a history. The date is set apart, so its letters don't turn Terroir's own words around on a right-to-left device. `onUndo` is null for a line that can't be undone now. */
+export function HistoryLine({ entry, onUndo }: { entry: HistoryEntry; onUndo: (() => void) | null }) {
   // Each time in these words takes the device about ten formatters, and a history can have hundreds of lines. So they are made once for each read.
   const { title, date, details } = useMemo(() => entryWords(entry), [entry]);
   const before = useMemo(() => (entry.kind === "claim" ? entry.earlier.map((one) => ({ entryId: one.entryId, words: earlierWords(one) })) : []), [entry]);
@@ -23,6 +24,7 @@ export function HistoryLine({ entry }: { entry: HistoryEntry }) {
           <ul className="grid gap-xs">{before.map(({ entryId, words }) => <li key={entryId} className="whitespace-pre-line text-control text-ink-soft">{words}</li>)}</ul>
         </details>
       ) : null}
+      {onUndo ? <PressButton size="sm" className="mt-xs justify-self-start" aria-label={`Undo: ${title}, ${date}`} onClick={onUndo}>Undo</PressButton> : null}
     </li>
   );
 }
