@@ -534,8 +534,8 @@ stops with `MEMBER_READS_REQUIRES_NO_USED_PHOTOS` if an item already uses a phot
 
 0210 adds three empty tables for maps of a person's own racks, and a trigger on `physical_bottles`.
 
-- **The trigger runs for every bottle that changes**, a restaurant's too. It looks for the bottle's slot and finds none until someone
-  has placed a bottle. It changes no stock.
+- **The trigger acts only on a bottle of a personal cellar** that moves, is opened, finished or retired. It empties the bottle's slot,
+  if it has one, and changes no stock. A restaurant's bottles are left out.
 - **Nobody sees a map yet.** The reads and the screens come later.
 - **The undo stops once a unit was made or a bottle had a slot**, with `STORAGE_MAPS_DOWN_REQUIRES_NO_ROWS`. From then on, repair forward.
 
