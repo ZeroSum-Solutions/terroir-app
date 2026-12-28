@@ -38,6 +38,12 @@ function History({ accountId, bottleId, check }: { accountId: string; bottleId: 
   const beforeRetry = () => ((list.current?.lastElementChild as HTMLElement | null | undefined) ?? heading.current)?.focus({ preventScroll: true });
   // A return to the tab reads again by itself, and then nobody has pressed the button.
   useEffect(() => { if (retry.current !== null && retry.current === document.activeElement) beforeRetry(); }, [check]);
+  // The lines went, with what had the focus in them.
+  const had = useRef(false);
+  useEffect(() => {
+    if (held === null && had.current && (document.activeElement ?? document.body) === document.body) heading.current?.focus({ preventScroll: true });
+    had.current = held !== null;
+  }, [held]);
 
   const refusal = problem?.refused.code;
   const failed = problem ? (
@@ -70,7 +76,7 @@ function History({ accountId, bottleId, check }: { accountId: string; bottleId: 
         <ol ref={list} className="my-md grid gap-sm">{newestLines(held.rows).map((entry) => <HistoryLine key={entry.entryId} entry={entry} />)}</ol>
         <div className="grid justify-items-start gap-md">
           {failed}
-          {held.last.next !== null && problem?.task !== "more"
+          {held.last.next !== null && problem?.task !== "more" && refusal !== "BOTTLES_REQUEST_INVALID"
             ? <PressButton busy={task === "more"} disabled={task !== null} onClick={() => { goOn(); void read("more"); }}>Show later lines</PressButton> : null}
           <ToCollection words="Back to your collection" />
         </div>

@@ -90,10 +90,15 @@ export function entryWords(entry: HistoryEntry): { title: string; date: string; 
 }
 /** What the owner said happened, inside a sentence, which brings its own full stop: "Bought, May 2019". */
 const saidWords = ({ kind, when }: Said) => `${CLAIM_KINDS[kind]}, ${when === null ? "date not known" : claimDateWords(when).replace(/\.$/, "")}`;
-/** Leaves out what the owner said before when the words that replaced it are here too: they can come on a later page. */
+/**
+ * The rows as they are by the newest page. A later page can hold the words that replaced earlier ones, which are left out then,
+ * or an undo that was made after the page with its line was read.
+ */
 export function newestLines(rows: readonly HistoryEntry[]): HistoryEntry[] {
   const replaced = new Set(rows.flatMap((entry) => (entry.kind === "claim" ? entry.earlier.map(({ entryId }) => entryId) : [])));
-  return rows.filter(({ entryId }) => !replaced.has(entryId));
+  const undone = new Set(rows.flatMap((entry) => (entry.kind === "undo" || entry.kind === "put_back" ? [entry.undoes] : [])));
+  return rows.filter(({ entryId }) => !replaced.has(entryId))
+    .map((entry) => ("undone" in entry && !entry.undone && undone.has(entry.entryId) ? { ...entry, undone: true } : entry));
 }
 /** What was said before a correction. The owner's words stand on a line of their own, apart from what Terroir adds. */
 export const earlierWords = ({ at, said }: { at: string; said: Said }) =>

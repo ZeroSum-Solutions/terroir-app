@@ -10,6 +10,7 @@ export type Refused = { ok: false; code: BottlesRefusalCode | "not_ready" | "ref
 export type Sent<T> = { ok: true; value: T } | Refused;
 
 const NOT_READ: Refused = { ok: false, code: "unknown", words: "We couldn’t load this. Check the connection, then try again." };
+const SOMEONE_ELSE: Refused = { ok: false, code: ACCOUNT_CHANGED, words: "Someone else is signed in on this device now." };
 /** The refusals that say something about a read. The others speak of saving, so for a read they are a failure to load. */
 const ABOUT_READS: ReadonlySet<string> = new Set<BottlesRefusalCode>(["SETUP_AUTH_REQUIRED", "BOTTLES_NOT_FOUND"]);
 
@@ -18,12 +19,15 @@ const codeOf = (status: number, body: unknown) => z.object({ code: z.string() })
 
 function readRefused(status: number, body: unknown): Refused {
   const code = codeOf(status, body);
+  if (code === ACCOUNT_CHANGED) return SOMEONE_ELSE;
+  // The address or the place to go on from is no good any more, so the same again can't help.
+  if (code === "BOTTLES_REQUEST_INVALID") return { ...NOT_READ, code };
   if (code === "not_ready") return { ok: false, code, words: "This part of Terroir is not ready yet." };
   if (code === "SETUP_ACTOR_DISABLED") return { ok: false, code, words: "This account is turned off, so we can’t show its bottles." };
   return isBottlesRefusal(code) && ABOUT_READS.has(code) ? { ok: false, code, words: BOTTLES_REFUSALS[code].message } : NOT_READ;
 }
 
-/** Never throws, except for the caller's own stop. An answer made for another account is never shown. */
+/** Never throws, except for the caller's own stop. An answer made for another account or about another bottle is never shown. */
 export async function readBottles<Q extends BottlesQuery>(query: Q, accountId: string, signal: AbortSignal): Promise<Sent<BottlesRead<Q["view"]>>> {
   try {
     const given = Object.entries(query).filter((entry): entry is [string, string] => entry[1] !== undefined);
@@ -32,7 +36,8 @@ export async function readBottles<Q extends BottlesQuery>(query: Q, accountId: s
     if (!response.ok) return readRefused(response.status, payload);
     const answer = bottlesViewAnswerSchema(query.view).safeParse(payload);
     if (!answer.success) return NOT_READ;
-    if (answer.data.accountId !== accountId) return { ok: false, code: ACCOUNT_CHANGED, words: "Someone else is signed in on this device now." };
+    if (answer.data.accountId !== accountId) return SOMEONE_ELSE;
+    if (query.view === "bottle" && (answer.data.body as BottlesRead<"bottle">).bottle.bottleId !== query.id) return NOT_READ;
     return { ok: true, value: answer.data.body as BottlesRead<Q["view"]> };
   } catch {
     signal.throwIfAborted();

@@ -117,6 +117,52 @@ describe("a long history", () => {
     expect(document.activeElement).toBe(lines().find((line) => !before.includes(line)));
   });
 
+  it("shows a pour as undone when the undo came between two pages", async () => {
+    await open();
+    const first = await server.bottles.as(ana).read({ view: "bottle", id: bottle });
+    const last = await look();
+    if (!first.ok || first.value.next === null) throw new Error("There is no second page.");
+    const rest = await server.bottles.as(ana).read({ view: "bottle", id: bottle, after: first.value.next });
+    const pour = first.value.rows.find((row) => row.kind === "pour");
+    if (!rest.ok || !pour) throw new Error("There is no pour.");
+    const undo = { kind: "undo", entryId: uuid(900), at: "2025-12-01T12:00:00.000000Z", version: last.state.version + 1, amountMl: pour.amountMl, remainingMl: 750, undoes: pour.entryId };
+    server.next = [Response.json({ version: 1, accountId: ana, view: "bottle", body: { ...rest.value, rows: [...rest.value.rows, undo], next: null } })];
+    const line = () => lines().find((one) => one.dataset.entry === pour.entryId)!;
+    expect([line().dataset.over, line().textContent?.includes("ml were left")]).toEqual([undefined, true]);
+    await press("Show later lines");
+    expect(titles()).toContain(`Put back ${pour.amountMl} ml`);
+    expect([line().dataset.over, line().textContent?.includes("This was undone later."), line().textContent?.includes("were left")]).toEqual(["true", true, false]);
+  });
+
+  it("reads from the start when the place to go on from is no good any more", async () => {
+    await open();
+    server.next = [fails("BOTTLES_REQUEST_INVALID", 400)];
+    await press("Show later lines");
+    expect([lines().length, alerts().length, button("Show later lines"), document.activeElement]).toEqual([100, 1, undefined, button("Try again")]);
+    server.reads = [];
+    await press("Try again");
+    expect([server.reads.map((url) => url.includes("after=")), lines().length, alerts()]).toEqual([[false], 100, []]);
+    await press("Show later lines");
+    expect(lines()).toHaveLength(102);
+  });
+
+  it("goes to the heading when the bottle is gone by the time of the next page", async () => {
+    await open();
+    server.next = [fails("BOTTLES_NOT_FOUND", 404)];
+    await act(async () => button("Show later lines")!.focus());
+    await press("Show later lines");
+    expect([lines(), alerts(), document.activeElement]).toEqual([[], ["We can't find this bottle in your collection."], document.querySelector("h1")]);
+  });
+
+  it("never puts another bottle's page under this one", async () => {
+    const [second] = server.bottles.add(actorOf(ana), { ...TINTO, wine: { ...TINTO.wine, wineName: "Blanco" } });
+    const answer = await server.bottles.as(ana).read({ view: "bottle", id: second });
+    await open();
+    server.next = [Response.json({ version: 1, accountId: ana, view: "bottle", body: answer.ok && answer.value })];
+    await press("Show later lines");
+    expect([headings(), lines().length, alerts().length]).toEqual([["Tinto"], 100, 1]);
+  });
+
   it("keeps the lines that are there when the next ones don't come, and goes on at them after another try", async () => {
     await open();
     server.next = ["lost"];
@@ -150,13 +196,17 @@ describe("a long history", () => {
   it("stops an older read for a newer one and when the page goes, and says nothing of it", async () => {
     await open();
     const body = later();
-    server.next = [Object.assign(new Response(), { json: () => body.wait.then(() => { throw new DOMException("", "AbortError"); }) })];
+    const answer = await server.bottles.as(ana).read({ view: "bottle", id: bottle });
+    if (!answer.ok) throw new Error(answer.refusal);
+    // A whole answer that comes too late, with a line that isn't true any more.
+    const late = { version: 1, accountId: ana, view: "bottle", body: { ...answer.value, bottle: { ...answer.value.bottle, wine: { ...TINTO.wine, wineName: "Late" } }, next: null } };
+    server.next = [Object.assign(new Response(), { json: () => body.wait.then(() => late) })];
     await press("Show later lines");
     const stopped = () => vi.mocked(fetch).mock.calls.at(-1)?.[1]?.signal?.aborted;
     const older = vi.mocked(fetch).mock.calls.at(-1)?.[1]?.signal;
     await comeBack();
     await body.go();
-    expect([older?.aborted, alerts(), lines().length]).toEqual([true, [], 100]);
+    expect([older?.aborted, alerts(), lines().length, headings()]).toEqual([true, [], 100, ["Tinto"]]);
     server.next = [later().wait];
     await press("Show later lines");
     expect(stopped()).toBe(false);
@@ -202,6 +252,19 @@ describe("whose page it is", () => {
     await read.go();
     expect(text()).not.toContain("Tinto");
     expect(text()).toContain("We can't find this bottle in your collection.");
+  });
+
+  it("asks who is here when the server says that the account changed, and shows the last person's bottle to nobody", async () => {
+    await drink(server, bottle, 101);
+    await open();
+    server.next = [fails("ACCOUNT_CHANGED", 409)];
+    const account = later();
+    server.nextAccount = [account.wait];
+    server.signedIn = bo;
+    await press("Show later lines");
+    expect(lines()[0].closest("[hidden]")).not.toBeNull();
+    await account.go();
+    expect([lines(), text().includes("Tinto")]).toEqual([[], false]);
   });
 
   it("forgets who it was after a signed-out answer", async () => {

@@ -9,7 +9,7 @@ import { recheckAccount } from "@/lib/pilot/page-account";
 import { readBottles, type Refused } from "./bottles-api";
 
 type Task = "all" | "more";
-type Held<V extends BottlesView> = { /** The newest page: its bottle or its counts are the newest too. */ last: BottlesRead<V>; rows: BottlesRead<V>["rows"][number][]; pages: number; /** The `check` that these rows were read for. */ check: number };
+type Held<V extends BottlesView> = { /** The newest page: its bottle or its counts are the newest too. */ last: BottlesRead<V>; rows: BottlesRead<V>["rows"][number][]; pages: number };
 export type BottlePages<V extends BottlesView> = {
   /** Null until the first read has answered, and after a refusal: this person may not read it now. */
   held: Held<V> | null; task: Task | null; problem: { task: Task; refused: Refused } | null;
@@ -50,15 +50,17 @@ export function useBottlePages<Q extends BottlesQuery>(query: Q, accountId: stri
         if (asking) recheckAccount();
         if (!sent.ok) {
           asked.current = doubted;
+          // There is no going on from the last page, so another try starts at the first one. What is on screen can stay.
+          const lost = sent.code === "BOTTLES_REQUEST_INVALID";
           // The page is hidden while it asks, so what was typed on it can wait for the answer.
-          if (sent.code !== "unknown" && !asking) setHeld(shown.current = null);
+          if (sent.code !== "unknown" && !lost && !asking) setHeld(shown.current = null);
           // The answer raises `check`, and that reads again. So it is still on its way.
           if (asking) return;
-          setProblem({ task: kind, refused: sent });
+          setProblem({ task: lost ? "all" : kind, refused: sent });
           setTask(null);
           return;
         }
-        found = { last: sent.value, rows: [...(found?.rows ?? []), ...sent.value.rows], pages: (found?.pages ?? 0) + 1, check };
+        found = { last: sent.value, rows: [...(found?.rows ?? []), ...sent.value.rows], pages: (found?.pages ?? 0) + 1 };
       } while (found.last.next !== null && found.pages < until);
     } catch {
       return; // Stopped by a newer read, or because the page is gone.
@@ -66,7 +68,7 @@ export function useBottlePages<Q extends BottlesQuery>(query: Q, accountId: stri
     asked.current = false;
     setHeld(shown.current = found);
     setTask(null);
-  }, [what, accountId, check]);
+  }, [what, accountId]);
 
   useEffect(() => {
     let left = false;
@@ -75,7 +77,7 @@ export function useBottlePages<Q extends BottlesQuery>(query: Q, accountId: stri
       left = true;
       reading.current?.abort();
     };
-  }, [read]);
+  }, [read, check]);
 
   return { held, task, problem, read };
 }
