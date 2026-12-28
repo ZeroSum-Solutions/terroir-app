@@ -42,7 +42,8 @@ select ok(
         'member_follows',
         'content_reports',
         'moderator_grants', 'moderation_actions',
-        'member_media', 'member_media_uses', 'wine_pages', 'wine_page_editions', 'wine_page_links'
+        'member_media', 'member_media_uses', 'wine_pages', 'wine_page_editions', 'wine_page_links',
+        'storage_units', 'slot_placements', 'slot_events'
       )
       and not (
         has_table_privilege('service_role', format('%I.%I', schemaname, tablename), 'select')
@@ -109,7 +110,8 @@ select ok(
         'member_follows',
         'content_reports',
         'moderator_grants', 'moderation_actions',
-        'member_media', 'member_media_uses', 'wine_pages', 'wine_page_editions', 'wine_page_links'
+        'member_media', 'member_media_uses', 'wine_pages', 'wine_page_editions', 'wine_page_links',
+        'storage_units', 'slot_placements', 'slot_events'
       )
       and not (
         has_table_privilege('authenticated', format('%I.%I', schemaname, tablename), 'select')
@@ -148,7 +150,8 @@ select ok(
         'member_follows',
         'content_reports',
         'moderator_grants', 'moderation_actions',
-        'member_media', 'member_media_uses', 'wine_pages', 'wine_page_editions', 'wine_page_links'
+        'member_media', 'member_media_uses', 'wine_pages', 'wine_page_editions', 'wine_page_links',
+        'storage_units', 'slot_placements', 'slot_events'
         )
       )
       and has_table_privilege('authenticated', format('%I.%I', schemaname, tablename), 'insert,update,delete')
