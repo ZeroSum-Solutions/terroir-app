@@ -29,7 +29,7 @@ export function StockList({ children, ...p }: Props) {
   const matches = new Map([...p.search?.matches ?? [], ...p.search?.nearest?.matches ?? []].map(m => [m.packageId, m]));
   const listed = `${p.filter} ${p.query}`;
   const shown = missing.length
-    ? `No match for ${listWords(missing, "or")}.${p.nearest.length ? ` ${plural(p.nearest.length, "wine comes", "wines come")} near.` : ""}` : `${plural(p.visible.length, "wine", "wines")} ${p.visible.length > ROWS ? "found" : "shown"}.`;
+    ? `No match for ${listWords(missing, "or")}.${p.nearest.length ? ` ${plural(p.nearest.length, "wine comes", "wines come")} near.` : ""}` : `${plural(p.visible.length, "wine", "wines")}${p.visible.length > ROWS ? `, ${ROWS} at a time` : " shown"}.`;
   const status = p.adviceOn
     ? `${shown} ${chosen} of ${SHORTLIST_LIMIT} chosen for advice. ${p.selectionNotice || (chosen === SHORTLIST_LIMIT ? "Remove a chosen wine to add another." : "Filtering keeps your choices.")}`
     : shown;

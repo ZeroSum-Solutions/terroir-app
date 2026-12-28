@@ -9,8 +9,9 @@ export const ROWS = 100;
 /** Wines in their order, a part at a time. `listed` names the search and filter: another one starts at the top again. The open wine is always drawn. */
 export function WineRows({ wines, listed, openId, row }: { wines: AdviceCandidate[]; listed: string; openId: string | null; row: (c: AdviceCandidate) => ReactNode }) {
   const [reach, setReach] = useState({ listed, rows: ROWS });
-  if (reach.listed !== listed) setReach({ listed, rows: ROWS });
-  const rows = Math.max(reach.rows, wines.findIndex(c => c.packageId === openId) + 1);
+  const rows = Math.max(reach.listed === listed ? reach.rows : ROWS, wines.findIndex(c => c.packageId === openId) + 1);
+  // Kept, so closing the open wine doesn't take it off the screen.
+  if (reach.listed !== listed || reach.rows !== rows) setReach({ listed, rows });
   const rest = wines.length - rows;
   const list = useRef<HTMLDivElement>(null), firstNew = useRef<number | null>(null);
   // The button moves below the new wines or goes, so the first new wine takes the focus.

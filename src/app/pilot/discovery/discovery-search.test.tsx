@@ -63,7 +63,7 @@ describe("finding a wine with no advice service connected", () => {
     expect(names()).toContain("Exemplier 1299");
     await search("exemplier");
     expect(names()).toHaveLength(100);
-    expect(container.textContent).toContain("1300 wines found.");
+    expect(container.textContent).toContain("1300 wines, 100 at a time.");
     await act(async () => more()!.click());
     await search("");
     expect(names()).toHaveLength(100);
