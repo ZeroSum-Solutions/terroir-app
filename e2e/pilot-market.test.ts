@@ -144,7 +144,9 @@ test("a member lists a bottle, another asks and offers, and the yes leaves the r
   expect(await stockOf(seller)).toBe(untouched);
 
   // The other bottle, listed and then opened: the listing says so and takes no more offers.
-  const second = await market(seller, { kind: "create_listing", bottleId: kept, price: null, note: null, historyIds: [] });
+  // The wine as the form names it: the one that both bottles are linked to.
+  const { wineId, editionId } = (JSON.parse(sent) as { body: { wine: { wineId: string; editionId: string | null } } }).body.wine;
+  const second = await market(seller, { kind: "create_listing", bottleId: kept, wine: { wineId, editionId }, price: null, note: null, historyIds: [] });
   expect(second.status).toBe(200);
   const asked = await market(buyer, { kind: "enquire", listingId: second.body.listingId, words: "Is it still there?" });
   expect(asked.status).toBe(200);

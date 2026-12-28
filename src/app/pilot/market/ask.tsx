@@ -7,11 +7,11 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { INPUT } from "../setup/setup-api";
 import { ASKED, ChatOrWait, Said } from "./enquiry-parts";
 import { useFocusAt, useFocusKept } from "./focus";
-import { useCleared, useUnsent } from "./held-words";
+import { LeftOver, useCleared, useUnsent } from "./held-words";
 import { NOTE_MAX, tidyNote } from "./listing-check";
 import { Loaded, Problem } from "./market-answers";
 import { AppLink, RISK_NOTICE } from "./market-parts";
-import { MyOffer, type Writing } from "./offers";
+import { EMPTY, MyOffer, takesOffers, type Writing } from "./offers";
 import type { Listing } from "./one-listing";
 import { useMarketCommand, type MarketSender, type ReadAgain } from "./use-market-command";
 import { useMarketRead } from "./use-market-read";
@@ -33,8 +33,16 @@ export function Asking({ accountId, listing, check, onDone }: { accountId: strin
   if (isKept !== wasKept) setKept(isKept);
   const enquiryId = listing.enquiryId ?? sent;
   if (enquiryId !== null && !isKept && !command.busy) return <Asked key={enquiryId} accountId={accountId} enquiryId={enquiryId} check={check} isNew={sent !== null} takesFocus={sent !== null || tried !== null || wasAsked} listing={listing} onDone={onDone} />;
-  if (enquiryId === null && listing.state !== "open") return null;
   const letGo = () => { setTyped(""); setKept(false); };
+  if (enquiryId === null && !takesOffers(listing)) {
+    const isUnsure = command.busy || command.doubt.ofThis;
+    return (
+      <div className="grid gap-sm">
+        <p role="status" className="text-control">This listing takes no questions now.</p>
+        {words === null ? null : <LeftOver says={isUnsure ? "We don’t know if this was saved:" : "What you typed wasn’t sent:"} words={typed} isUnsure={isUnsure} onDrop={() => { letGo(); command.forget(); }} />}
+      </div>
+    );
+  }
   return (
     <AskForm
       listingId={listing.listingId} command={command} isLate={isLate} typed={typed} onType={setTyped} isTried={words === tried} onTry={setTried} onStale={onDone}
@@ -89,18 +97,18 @@ const OPENS_NOT = "It can’t be opened now.";
 function Asked({ accountId, listing, enquiryId, check, isNew, takesFocus, onDone }: {
   accountId: string; listing: Listing; enquiryId: string; check: number; isNew: boolean; takesFocus: boolean; onDone: ReadAgain;
 }) {
-  const [writing, setWriting] = useState<Writing>("no");
+  const [writing, setWriting] = useState<Writing>("no"), [typed, setTyped] = useState(EMPTY);
   const found = useMarketRead({ view: "enquiry", id: enquiryId }, accountId, check), { body, problem, read } = found;
   const box = useRef<HTMLDivElement>(null), title = useRef<HTMLHeadingElement>(null);
   useFocusAt(title, takesFocus ? 1 : 0);
   useFocusKept(box);
   const both: ReadAgain = async (doubt) => { await Promise.all([read(), onDone(doubt)]); };
-  // An offer that is being written stays when the question can't be read any more. Only its writer lets go of it.
+  // An offer that was begun stays when the question can't be read any more. Only its writer lets go of it.
   const [last, setLast] = useState(body);
   if (body !== null && body !== last) setLast(body);
-  const enquiry = body ?? (writing === "yes" ? last : null);
-  if (writing === "yes" && listing.state !== "open") setWriting("closed");
-  if (writing === "closed" && listing.state === "open") setWriting("no");
+  const enquiry = body ?? (writing === "yes" || typed.amount.trim() !== "" ? last : null);
+  if (writing === "yes" && !takesOffers(listing)) setWriting("closed");
+  if (writing === "closed" && takesOffers(listing)) setWriting("no");
   return (
     <div ref={box} tabIndex={-1} className="grid gap-xl focus-ring">
       <section aria-labelledby="asked" className="grid gap-sm">
@@ -110,7 +118,7 @@ function Asked({ accountId, listing, enquiryId, check, isNew, takesFocus, onDone
           {({ chatId, ...asked }) => <div className="grid justify-items-start gap-sm"><Said enquiry={asked} /><ChatOrWait chatId={chatId} primary={writing !== "yes"} /></div>}
         </Loaded>
       </section>
-      {enquiry ? <MyOffer accountId={accountId} listing={listing} enquiry={enquiry} writing={writing} onWriting={setWriting} onDone={both} /> : null}
+      {enquiry ? <MyOffer accountId={accountId} listing={listing} enquiry={enquiry} writing={writing} onWriting={setWriting} typed={typed} onType={setTyped} onDone={both} /> : null}
     </div>
   );
 }

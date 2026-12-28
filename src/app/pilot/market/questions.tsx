@@ -94,7 +94,7 @@ function Answer({ accountId, enquiry }: { accountId: string; enquiry: Enquiry })
 
   return (
     <div ref={box} className="grid justify-items-start gap-xs">
-      <p role="status" className="text-control empty:hidden">{opened === null ? null : "The chat is open. Write your answer there."}</p>
+      <p role="status" className="text-control empty:hidden">{opened === null ? null : "Your answer goes in your chat with them, unless one of you left it."}</p>
       {chatId === null ? (
         <>
           {problem ? <Problem problem={problem} /> : null}

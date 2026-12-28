@@ -40,7 +40,7 @@ describe("what members asked the seller", () => {
     expect(link.getAttribute("href")).toMatch(/^\/pilot\/inbox\/chat\?id=[0-9a-f-]{36}$/);
     expect(link.getAttribute("aria-label")).toBe("Open the chat, Bea Sample");
     expect(document.activeElement).toBe(link);
-    expect(questions.textContent).toContain("Write your answer there.");
+    expect(questions.textContent).toContain("Your answer goes in your chat with them, unless one of you left it.");
     expect(named(questions, "Answer in a chat")).toBeUndefined();
   });
 

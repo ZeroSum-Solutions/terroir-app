@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { createMarketWorld, type MarketWorld } from "./fake";
 import type { Wine } from "./fake-store";
-import { claim, euros, hands, received, refused, terms, uuid, wine, type Command, type Hands } from "./fixtures.test-helper";
+import { claim, euros, hands, received, refused, terms, uuid, wine, type Command, type Hands, type Short } from "./fixtures.test-helper";
 import { MARKET_HOURLY_ALLOWANCES, MARKET_NOTICES, MARKET_PAGE, type MarketCommand, type MarketResult } from "./port";
 
 /** The rules of `port.ts`. The real adapter's live test runs the same ones on the local database, so they ask for nothing else. */
@@ -42,7 +42,7 @@ function marketRules(createWorld: () => MarketWorld | Promise<MarketWorld>) {
       });
       expect(JSON.stringify(seen)).not.toContain(bottleId);
       expect(JSON.stringify(seen)).not.toContain(entryIds[1]);
-      expect((await sam.read({ view: "listing", id: listingId })).own).toEqual({ bottleId, hidden: false, outcome: null, enquiries: 0, waitingOffers: 0, historyIds: [entryIds[1]] });
+      expect((await sam.read({ view: "listing", id: listingId })).own).toEqual({ bottleId, hidden: false, outcome: null, enquiries: 0, waitingOffers: 0, historyIds: [entryIds[1]], acceptedOfferId: null });
       expect(await bea.browse()).toEqual([listingId]);
     });
 
@@ -679,13 +679,13 @@ function marketRules(createWorld: () => MarketWorld | Promise<MarketWorld>) {
       const { listingId, fromBea, beas, cals } = await bidding();
       await world.set(bea.accountId, { turnedOff: true });
       for (const act of [() => sam.accept(beas), () => sam.answer(fromBea)]) await refused(act(), "MARKET_NOT_FOUND");
-      expect((await sam.read({ view: "enquiry", id: fromBea })).buyer).toEqual({ state: "former" });
+      await refused(sam.read({ view: "enquiry", id: fromBea }), "MARKET_NOT_FOUND");
       await world.set(cal.accountId, { suspended: true });
       await sam.accept(cals);
       expect(await sam.state(listingId)).toBe("agreed");
       await world.set(cal.accountId, { suspended: false });
       await world.set(sam.accountId, { turnedOff: true });
-      expect(await cal.state(listingId)).toBe("agreed");
+      await refused(cal.state(listingId), "MARKET_NOT_FOUND");
       await refused(cal.ask(listingId), "MARKET_NOT_FOUND");
     });
 
@@ -788,7 +788,7 @@ function marketRules(createWorld: () => MarketWorld | Promise<MarketWorld>) {
     it("answers a request that it can't read", async () => {
       const port = world.reader(sam.accountId);
       const invalid = { ok: false, refusal: "MARKET_REQUEST_INVALID" };
-      const request = { version: 1, accountId: sam.accountId, operationKey: uuid(), command: { kind: "reopen_listing", listingId: "x" } };
+      const request = { version: 1, accountId: sam.accountId, operationKey: uuid(), command: { kind: "reopen_listing", listingId: "x", acceptedOfferId: uuid() } };
       expect([await port.run(request as never), await port.read({ view: "browse", sort: "price" } as never)]).toEqual([invalid, invalid]);
     });
 
@@ -827,14 +827,14 @@ function marketRules(createWorld: () => MarketWorld | Promise<MarketWorld>) {
   describe("the same request twice", () => {
     it("gives the first answer again and does it once, and refuses another command under the key", async () => {
       const { bottleId } = await bottleOf(sam);
-      const steps: [Hands, (last: Record<string, string>) => MarketCommand][] = [
+      const steps: [Hands, (last: Record<string, string>) => Short][] = [
         [sam, () => ({ kind: "create_listing", bottleId, price: null, note: null, historyIds: [] })],
         [bea, ({ listingId }) => ({ kind: "enquire", listingId, words: "Hello" })],
         [sam, ({ enquiryId }) => ({ kind: "answer_enquiry", enquiryId })],
         [bea, ({ enquiryId }) => ({ kind: "make_offer", enquiryId, seenVersion: 1, price: euros(90), terms })],
         [sam, ({ offerId }) => ({ kind: "accept_offer", offerId, terms })],
-        [sam, ({ listingId }) => ({ kind: "reopen_listing", listingId })],
-        [sam, ({ listingId }) => ({ kind: "end_listing", listingId, outcome: "taken_down" })],
+        [sam, ({ listingId, offerId }) => ({ kind: "reopen_listing", listingId, acceptedOfferId: offerId })],
+        [sam, ({ listingId }) => ({ kind: "end_listing", listingId, outcome: "taken_down", acceptedOfferId: null })],
       ];
       const known: Record<string, string> = {};
       const again: (() => Promise<void>)[] = [];
@@ -875,7 +875,7 @@ function marketRules(createWorld: () => MarketWorld | Promise<MarketWorld>) {
 
     it("stops a command from a page of somebody else's account", async () => {
       const { bottleId } = await bottleOf(sam);
-      const command: MarketCommand = { kind: "create_listing", bottleId, price: null, note: null, historyIds: [] };
+      const command: MarketCommand = { kind: "create_listing", bottleId, wine: { wineId: uuid(), editionId: null }, price: null, note: null, historyIds: [] };
       const answer = await world.reader(sam.accountId).run({ version: 1, accountId: bea.accountId, operationKey: uuid(), command });
       expect(answer).toEqual({ ok: false, refusal: "ACCOUNT_CHANGED" });
     });

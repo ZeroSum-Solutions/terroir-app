@@ -128,17 +128,26 @@ function Blocked({ bottle: { state, bottleId, listingId, wine, sizeMl }, takesFo
   );
 }
 
-function ListingForm({ bottle: { bottleId, wine, sizeMl, vintageMissing }, command: { send, busy, problem, doubt }, typed, isTried, onType, onTry, onListed, onReadAgain, onDrop }: {
+const idsOf = (wine: Bottle["wine"]) => wine && { wineId: wine.wineId, editionId: wine.editionId };
+function ListingForm({ bottle: { bottleId, wine, sizeMl, vintageMissing }, command: { send, busy, problem, doubt, isUnsure, forget }, typed, isTried, onType, onTry, onListed, onReadAgain, onDrop }: {
   bottle: Bottle; command: MarketSender; typed: ListingTyped; /** This is what was sent last. */ isTried: boolean; onType: (typed: ListingTyped) => void; onTry: (typed: ListingTyped) => void;
   onListed: (listed: Listed) => void; /** Reads the bottle again: it may not be what it was when the page was opened. */ onReadAgain: () => Promise<void>; onDrop: () => void;
 }) {
   const form = useRef<HTMLFormElement>(null);
   const [problems, setProblems] = useState<ListingProblems>({});
+  // The wine that the person lists. Another one takes its place only when they say that they looked at it.
+  const [seen, setSeen] = useState(wine), [triedWine, setTriedWine] = useState(wine);
+  // The same try once more goes out as it was: its key gives the first answer, or a no when the wine is another one now.
+  const isAgain = doubt.ofThis && isTried, isNews = !isAgain && !isSame(idsOf(seen), idsOf(wine));
   useCleared(() => { onDrop(); setProblems({}); });
   const held = useUnsent({ words: typedWords(typed), isUnsure: doubt.ofThis && isTried, busy, leave: "List the bottle or empty the fields before you leave this page." });
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (isNews) {
+      if (!isUnsure) forget();
+      return setSeen(wine);
+    }
     const checked = checkListing(typed);
     setProblems("problems" in checked ? checked.problems : {});
     if ("problems" in checked) {
@@ -146,8 +155,11 @@ function ListingForm({ bottle: { bottleId, wine, sizeMl, vintageMissing }, comma
       form.current?.querySelector<HTMLElement>(`[name="${first}"]`)?.focus();
       return;
     }
+    const listing = idsOf(isAgain ? triedWine : seen);
+    if (listing === null) return void onReadAgain();
     onTry(typed);
-    const listed = await send({ kind: "create_listing", bottleId, ...checked, historyIds: [] }, onReadAgain);
+    if (!isAgain) setTriedWine(seen);
+    const listed = await send({ kind: "create_listing", bottleId, wine: listing, ...checked, historyIds: [] }, onReadAgain);
     if (listed) onListed(listed);
   }
 
@@ -167,10 +179,11 @@ function ListingForm({ bottle: { bottleId, wine, sizeMl, vintageMissing }, comma
         <h2 className="font-serif text-subheading font-bold">Before you list it</h2>
         <p className="text-control">Every member can see the listing for {LISTING_DAYS} days, with your name on it. It shows no history of the bottle and says so. You can take it down at any time, and change it until you accept an offer.</p>
         <p className="text-control">{MARKET_TERMS.words}</p>
+        {isNews ? <p role="status" className="text-control font-semibold">This bottle is linked to another wine or vintage than when you started. Look at it above before you list it.</p> : null}
         {problem ? <Problem problem={problem} /> : null}
         {held}
         <div className="flex flex-wrap gap-sm">
-          <PressButton type="submit" tone="primary" busy={busy}>{busy ? "Listing…" : problem?.code === "unknown" && isTried ? "Send again" : "List this bottle"}</PressButton>
+          <PressButton type="submit" tone="primary" busy={busy}>{busy ? "Listing…" : isNews ? "I’ve looked at it again" : problem?.code === "unknown" && isTried ? "Send again" : "List this bottle"}</PressButton>
           <AppLink href={COLLECTION}>Go to your collection</AppLink>
         </div>
       </div>

@@ -42,11 +42,13 @@ begin perform pg_temp.as_user(who);
 create function pg_temp.try(who integer,k integer,c jsonb) returns text language sql as $$ select pg_temp.said(format('select pg_temp.run(%s,%s,%L)',coalesce(who::text,'null'),k,c)) $$;
 create function pg_temp.price(p_amount text,p_currency text default 'EUR') returns jsonb language sql as $$ select jsonb_build_object('amountMinor',p_amount,'currency',p_currency) $$;
 create function pg_temp.new(p_bottle text,p_price jsonb default pg_temp.price('18000'),p_note text default 'Bought on release') returns jsonb language sql as $$
- select jsonb_build_object('kind','create_listing','bottleId',pg_temp.id(p_bottle),'price',p_price,'note',p_note,'historyIds','[]'::jsonb) $$;
+ select jsonb_build_object('kind','create_listing','bottleId',pg_temp.id(p_bottle),'wine',(select jsonb_build_object('wineId',e.wine_id,'editionId',e.edition_id) from public.wine_page_editions e where e.wine_id=pg_temp.id('hill')),'price',p_price,'note',p_note,'historyIds','[]'::jsonb) $$;
 create function pg_temp.change(p_listing uuid,v integer,p_price jsonb,p_note text) returns jsonb language sql as $$
  select jsonb_build_object('kind','change_listing','listingId',p_listing,'seenVersion',v,'price',p_price,'note',p_note,'historyIds','[]'::jsonb) $$;
-create function pg_temp.finish(p_listing uuid,p_outcome text default 'taken_down') returns jsonb language sql as $$ select jsonb_build_object('kind','end_listing','listingId',p_listing,'outcome',p_outcome) $$;
-create function pg_temp.reopen(p_listing uuid) returns jsonb language sql as $$ select jsonb_build_object('kind','reopen_listing','listingId',p_listing) $$;
+-- Both name the accepted offer that the seller's page shows: unless a test says another, the one that is accepted now.
+create function pg_temp.yes(p_listing uuid) returns uuid language sql as $$ select o.offer_id from public.listing_offers o where o.listing_id=p_listing and o.state='accepted' $$;
+create function pg_temp.finish(p_listing uuid,p_outcome text default 'taken_down') returns jsonb language sql as $$ select jsonb_build_object('kind','end_listing','listingId',p_listing,'outcome',p_outcome,'acceptedOfferId',pg_temp.yes(p_listing)) $$;
+create function pg_temp.reopen(p_listing uuid) returns jsonb language sql as $$ select jsonb_build_object('kind','reopen_listing','listingId',p_listing,'acceptedOfferId',coalesce(pg_temp.yes(p_listing),pg_temp.key(900))) $$;
 create function pg_temp.ask(p_listing uuid,p_words text default 'Is it still there?') returns jsonb language sql as $$ select jsonb_build_object('kind','enquire','listingId',p_listing,'words',p_words) $$;
 create function pg_temp.reply(p_enquiry uuid) returns jsonb language sql as $$ select jsonb_build_object('kind','answer_enquiry','enquiryId',p_enquiry) $$;
 create function pg_temp.offer(p_enquiry uuid,p_price jsonb,v integer default 1,p_terms text default 'market-terms-test-1') returns jsonb language sql as $$
@@ -142,6 +144,8 @@ select is(pg_temp.try(1,42,c),want,w) from (values
  (pg_temp.new('b2','{"amountMinor":18000,"currency":"EUR"}'),'22023 MARKET_REQUEST_INVALID','a price as a number'),(pg_temp.new('b2',pg_temp.price('0')),'22023 MARKET_REQUEST_INVALID','nothing as a price'),
  (pg_temp.new('b2',pg_temp.price('1','XXX')),'22023 MARKET_REQUEST_INVALID','a currency we do not know'),(pg_temp.new('b2',null,' x'),'22023 MARKET_REQUEST_INVALID','a note with a space before it'),
  (pg_temp.new('b2',null,repeat('x',1001)),'22023 MARKET_REQUEST_INVALID','a long note'),(pg_temp.new('b2')||'{"more":1}','22023 MARKET_REQUEST_INVALID','one key more'),(pg_temp.new('b2')-'note','22023 MARKET_REQUEST_INVALID','one key less'),
+ (pg_temp.new('b2')-'wine','22023 MARKET_REQUEST_INVALID','no wine named'),(jsonb_set(pg_temp.new('b2'),'{wine,wineId}',to_jsonb(pg_temp.key(900))),'PT409 MARKET_LISTING_CHANGED','another wine than the bottle is linked to now'),
+ (jsonb_set(pg_temp.new('b2'),'{wine,editionId}','null'),'PT409 MARKET_LISTING_CHANGED','the same wine, but another vintage than the seller saw'),
  ('null','22023 MARKET_REQUEST_INVALID','nothing')) v(c,want,w);
 select is(pg_temp.try(2,42,pg_temp.new('b2')),'42501 MARKET_NOT_FOUND','somebody else''s bottle');
 select is(pg_temp.after('select pg_temp.open(43,''b2'')','select pg_temp.try(1,42,pg_temp.new(''b2''))||'' ''||(pg_temp.bottle(1,pg_temp.id(''b2''))->>''state'')'),'PT409 MARKET_BOTTLE_GONE bottle_gone','one that was opened');
@@ -150,6 +154,10 @@ select is(pg_temp.said(format('select %s',c)),want,w) from (values
  ('pg_temp.browse(5)','42501 PEOPLE_AGE_NEEDED','an old age answer reads nothing'),('pg_temp.browse(7)','42501 PEOPLE_NOT_JOINED','nor whoever has not joined'),('pg_temp.browse(null)','42501 SETUP_AUTH_REQUIRED','nor a visitor'),
  ('pg_temp.look(2,null)','22023 MARKET_REQUEST_INVALID','no listing named'),('pg_temp.browse(2,null,null,''x'')','22023 MARKET_REQUEST_INVALID','a mark that is none'),('pg_temp.asked(2,''both'')','22023 MARKET_REQUEST_INVALID','no such side')) v(c,want,w);
 
+-- A cellar that is no longer the seller's own.
+select is(pg_temp.after(q,'select pg_temp.try(1,42,pg_temp.new(''b2''))'),'42501 MARKET_NOT_FOUND',w) from (values
+ (format('update public.scope_grants set revoked_at=clock_timestamp(),revoked_by_actor_id=actor_id where tenant_id=%L',pg_temp.cellar()),'a grant that was taken back'),(format('update public.tenants set archived_at=clock_timestamp() where id=%L',pg_temp.cellar()),'a cellar that was closed')) v(q,w);
+
 -- What another member gets: these keys and no more.
 select is(jsonb_array_length(pg_temp.browse(2)->'rows'),1,'another member finds it');
 select is(pg_temp.keys(pg_temp.browse(2)),'next rows','a page');
@@ -157,7 +165,7 @@ select is(pg_temp.keys(pg_temp.browse(2)->'rows'->0),'bottleGone expiresAt liste
 select is(pg_temp.keys(pg_temp.look(2,pg_temp.id('l1'))),'bottleGone enquiryId expiresAt history listedAt listingId listingVersion note own price seller sizeMl state wine','the listing');
 select is(pg_temp.look(2,pg_temp.id('l1'))->'own','null','without what is the seller''s');
 select is(position('Secret' in pg_temp.look(2,pg_temp.id('l1'))::text||pg_temp.browse(2)::text)+position(pg_temp.id('b1')::text in pg_temp.look(2,pg_temp.id('l1'))::text||pg_temp.browse(2)::text),0,'no place, no source and not even the bottle''s id');
-select is(pg_temp.look(1,pg_temp.id('l1'))->'own',jsonb_build_object('bottleId',pg_temp.id('b1'),'hidden',false,'outcome',null,'enquiries',0,'waitingOffers',0,'historyIds','[]'::jsonb),'the seller''s part');
+select is(pg_temp.look(1,pg_temp.id('l1'))->'own',jsonb_build_object('bottleId',pg_temp.id('b1'),'hidden',false,'outcome',null,'enquiries',0,'waitingOffers',0,'historyIds','[]'::jsonb,'acceptedOfferId',null),'the seller''s part');
 select is(jsonb_array_length(pg_temp.browse(2,pg_temp.id('hill'))->'rows')||' '||jsonb_array_length(pg_temp.browse(2,pg_temp.key(900))->'rows')||' '||jsonb_array_length(pg_temp.browse(2,null,pg_temp.member(1))->'rows')||' '||jsonb_array_length(pg_temp.browse(2,null,pg_temp.member(2))->'rows'),
  '1 0 1 0','by wine and by seller');
 select is(jsonb_array_length(pg_temp.browse(8)->'rows')||' '||pg_temp.sees(8,pg_temp.id('l1')),'0 MARKET_NOT_FOUND','a blocked person finds nothing');
@@ -198,7 +206,7 @@ insert into s_id select 'o3',(pg_temp.run(3,60,pg_temp.offer(pg_temp.id('q3'),pg
 select is(pg_temp.offers(pg_temp.id('l1')),'withdrawn waiting waiting','a new offer takes the place of one''s last');
 select is(pg_temp.keys(pg_temp.enquiry(1,pg_temp.id('q3'))->'offer'),'madeAt offerId price settledAt state wineChanged','an offer');
 select is(pg_temp.enquiry(1,pg_temp.id('q3'))#>'{offer,price}',pg_temp.price('16000'),'at its price');
-select is(pg_temp.mine(1)#>'{rows,0,own}',jsonb_build_object('bottleId',pg_temp.id('b1'),'hidden',false,'outcome',null,'enquiries',2,'waitingOffers',2),'counted for the seller');
+select is(pg_temp.mine(1)#>'{rows,0,own}',jsonb_build_object('bottleId',pg_temp.id('b1'),'hidden',false,'outcome',null,'enquiries',2,'waitingOffers',2,'acceptedOfferId',null),'counted for the seller');
 select is(pg_temp.try(who,61,c),want,w) from (values(2,pg_temp.accept(pg_temp.id('o2')),'42501 MARKET_NOT_FOUND','the buyer can not accept'),(3,pg_temp.settle('withdraw_offer',pg_temp.id('o2')),'42501 MARKET_NOT_FOUND','nor another withdraw it'),
  (1,pg_temp.accept(pg_temp.id('o0')),'PT409 MARKET_OFFER_GONE','one that was withdrawn'),(1,pg_temp.accept(pg_temp.id('o2'),'old'),'PT409 MARKET_TERMS_CHANGED','old terms')) v(who,c,want,w);
 
@@ -221,6 +229,31 @@ select is(pg_temp.after('select pg_temp.as_user(2);select public.set_member_cont
  'withdrawn closed waiting MARKET_NOT_FOUND 42501 MARKET_NOT_FOUND 1 ok','it ends that offer alone, and the two are gone for each other');
 select is(pg_temp.after(format('select pg_temp.run(1,64,%L);select public.set_member_contact(pg_temp.key(65),''block'',pg_temp.member(2))',pg_temp.accept(pg_temp.id('o2'))),'select pg_temp.offers(pg_temp.id(''l1''))||'' ''||pg_temp.sees(3,pg_temp.id(''l1''))'),
  'withdrawn closed closed open','an accepted one too, and it is on show again');
+
+-- Whoever may not reach the other person waits on none of their rows, so how long a no takes says nothing. A row lock leaves its
+-- mark in xmax, also when it is undone. The rows are written anew first, because the marks of what came before stay on them.
+create function pg_temp.waits_on(who integer,other integer,c jsonb) returns text language plpgsql as $$ declare answer text;person public.member_profiles;listing public.listings;begin
+ set local session_replication_role=replica;
+ delete from public.member_profiles p where p.member_id=pg_temp.member(other) returning * into person;insert into public.member_profiles values(person.*);
+ delete from public.listings l where l.listing_id=pg_temp.id('l1') returning * into listing;insert into public.listings values(listing.*);
+ set local session_replication_role=origin;answer:=pg_temp.try(who,67,c);
+ return answer||(select ' '||(p.xmax<>'0'::xid)||' '||(l.xmax<>'0'::xid) from public.member_profiles p,public.listings l where p.member_id=person.member_id and l.listing_id=listing.listing_id);end $$;
+select is(pg_temp.after(first,format('select pg_temp.waits_on(%s,%s,%L)',who,other,c)),want,w) from (values
+ ('select 1',8,1,pg_temp.ask(pg_temp.id('l1')),'42501 MARKET_NOT_FOUND false false','whom the seller blocked asks'),
+ ('select pg_temp.as_user(1);select public.set_member_contact(pg_temp.key(64),''block'',pg_temp.member(2))',2,1,pg_temp.offer(pg_temp.id('q2'),pg_temp.price('15500')),'42501 MARKET_NOT_FOUND false false','or offers on what they asked before'),
+ ('select pg_temp.as_user(2);select public.set_member_contact(pg_temp.key(64),''block'',pg_temp.member(1))',1,2,pg_temp.accept(pg_temp.id('o2')),'42501 MARKET_NOT_FOUND false false','a seller says yes to who blocked them'),
+ ('select pg_temp.as_user(2);select public.set_member_contact(pg_temp.key(64),''block'',pg_temp.member(1))',1,2,pg_temp.reply(pg_temp.id('q2')),'42501 MARKET_NOT_FOUND false false','or answers them'),
+ ('select 1',4,1,pg_temp.ask(pg_temp.id('l1')),'ok true true','who may ask does take both')) v(first,who,other,c,want,w);
+
+-- The same mark says what a command holds until it is done, so nobody changes it between the check and the save.
+create function pg_temp.holds(t text,k text,v uuid,q text) returns text language plpgsql as $$ declare answer text;kept jsonb;begin
+ set local session_replication_role=replica;execute format('delete from public.%I x where %I=%L returning to_jsonb(x)',t,k,v) into kept;
+ execute format('insert into public.%I select * from jsonb_populate_record(null::public.%I,%L)',t,t,kept);set local session_replication_role=origin;
+ execute q;execute format('select (xmax<>''0''::xid)::text from public.%I where %I=%L',t,k,v) into answer;return answer;end $$;
+select is(pg_temp.after('select 1',format('select pg_temp.holds(%L,%L,%L,%L)',t,k,v,q)),'true',w) from (values
+ ('member_profiles','member_id',pg_temp.member(3),'select pg_temp.as_user(3);select public.set_member_consent(pg_temp.key(78),false,''membership-test-1'')','taking consent back waits for whoever holds the person, such as a yes to their offer'),
+ ('scope_grants','tenant_id',pg_temp.cellar(),format('select pg_temp.run(1,78,%L)',pg_temp.new('b2')),'listing a bottle holds the seller''s right to the cellar'),
+ ('tenants','id',pg_temp.cellar(),format('select pg_temp.run(1,78,%L)',pg_temp.new('b2')),'and the cellar')) v(t,k,v,q,w);
 
 -- The bottle is opened, the real way. Nothing in its way, and the listing is marked.
 select is(pg_temp.after('select pg_temp.open(66,''b1'')','select pg_temp.offers(pg_temp.id(''l1''))||'' ''||pg_temp.sees(2,pg_temp.id(''l1''))||'' ''||(pg_temp.look(1,pg_temp.id(''l1''))->>''bottleGone'')||'' ''||pg_temp.try(1,67,pg_temp.accept(pg_temp.id(''o2'')))
@@ -245,6 +278,31 @@ select is(pg_temp.after('select pg_temp.hide(''listing'',pg_temp.id(''l1''))','s
  'MARKET_NOT_FOUND MARKET_NOT_FOUND true 42501 MARKET_NOT_FOUND ok','a hidden one is gone, says so to its seller, and can only be taken down');
 select is(pg_temp.after('select pg_temp.hide(''listing_enquiry'',pg_temp.id(''q2''))','select jsonb_array_length(pg_temp.asked(1,''selling'')->''rows'')||'' ''||(pg_temp.asked(2,''buying'')#>>''{rows,0,hidden}'')||'' ''||coalesce(pg_temp.asked(2,''buying'')#>>''{rows,0,words}'',''-'')'),'1 true -','a hidden enquiry');
 select is(pg_temp.after('select pg_temp.hide(''wine_page'',pg_temp.id(''hill''))','select jsonb_array_length(pg_temp.browse(2)->''rows'')||'' ''||coalesce(pg_temp.look(2,pg_temp.id(''l1''))#>>''{wine}'',''-'')'),'0 -','a hidden wine page names nothing');
+
+-- A wine whose page is hidden: nobody asks, offers or says yes about a bottle without a name.
+select is(pg_temp.after('select pg_temp.hide(''wine_page'',pg_temp.id(''hill''))',format('select pg_temp.try(%s,78,%L)',who,c)),want,w) from (values
+ (4,pg_temp.ask(pg_temp.id('l1')),'PT409 MARKET_NOT_NOW','no question about a wine that is hidden'),(2,pg_temp.offer(pg_temp.id('q2'),pg_temp.price('15500')),'PT409 MARKET_NOT_NOW','no offer on it'),
+ (1,pg_temp.accept(pg_temp.id('o2')),'PT409 MARKET_NOT_NOW','and no yes to one'),(1,pg_temp.settle('decline_offer',pg_temp.id('o2')),'ok','but a no'),(2,pg_temp.settle('withdraw_offer',pg_temp.id('o2')),'ok','and the buyer takes theirs back')) v(who,c,want,w);
+
+-- Consent that a buyer took back stops the seller's yes and answer.
+select is(pg_temp.after('select pg_temp.as_user(3);select public.set_member_consent(pg_temp.key(78),false,''membership-test-1'')',format('select pg_temp.try(1,79,%L)',c)) like '42501 %',true,w) from (values
+ (pg_temp.accept(pg_temp.id('o3')),'no yes to who took their consent back'),(pg_temp.reply(pg_temp.id('q3')),'nor a chat')) v(c,w);
+
+-- An account that was turned off: its listing and its question are gone for the others in every state, and a report still reaches them.
+create function pg_temp.off(who integer) returns text language sql as $$ select format('update public.actors set disabled_at=clock_timestamp() where id=%L;',pg_temp.actor(who)) $$;
+select is(pg_temp.after(first||pg_temp.off(1),'select pg_temp.sees(2,pg_temp.id(''l1''))||'' ''||jsonb_array_length(pg_temp.browse(4)->''rows'')||'' ''||(pg_temp.asked(2,''buying'')#>>''{rows,0,listing}'' is null)||'' ''||pg_temp.report(2,78,''listing'',pg_temp.id(''l1''))'),'MARKET_NOT_FOUND 0 true reported',w) from (values
+ ('','a seller whose account was turned off'),(format('select pg_temp.run(1,79,%L);',pg_temp.accept(pg_temp.id('o2'))),'also after a yes'),('select pg_temp.open(79,''b1'');','also when the bottle is gone')) v(first,w);
+select is(pg_temp.after(pg_temp.off(2),'select jsonb_array_length(pg_temp.asked(1,''selling'')->''rows'')||'' ''||pg_temp.try(1,79,pg_temp.accept(pg_temp.id(''o2'')))||'' ''||pg_temp.try(1,79,pg_temp.reply(pg_temp.id(''q2'')))'),'1 42501 MARKET_NOT_FOUND 42501 MARKET_NOT_FOUND','a buyer whose account was turned off');
+
+-- An old tab. The seller said yes to bea, bea took it back, and the seller said yes to cal's new offer on another page.
+create function pg_temp.old_tab(c text) returns text language plpgsql as $$ declare answer text;fresh uuid;begin
+ begin perform pg_temp.run(1,85,pg_temp.accept(pg_temp.id('o2')));perform pg_temp.run(2,86,pg_temp.settle('withdraw_offer',pg_temp.id('o2')));
+  fresh:=(pg_temp.run(3,87,pg_temp.offer(pg_temp.id('q3'),pg_temp.price('16500')))->>'offerId')::uuid;perform pg_temp.run(1,88,pg_temp.accept(fresh));
+  answer:=pg_temp.try(1,89,replace(c,'THEN',pg_temp.id('o2')::text)::jsonb)||' '||(pg_temp.yes(pg_temp.id('l1'))=fresh)||' '||(pg_temp.look(1,pg_temp.id('l1'))#>>'{own,acceptedOfferId}'=fresh::text);
+  raise exception using errcode='P0001',message='undo';
+ exception when raise_exception then if sqlerrm<>'undo' then raise;end if;end;return answer;end $$;
+select is(pg_temp.old_tab((jsonb_build_object('kind',k,'listingId',pg_temp.id('l1'),'acceptedOfferId',seen)||coalesce(more,'{}'))::text),'PT409 MARKET_NOT_NOW true true',w) from (values
+ ('end_listing','THEN','{"outcome":"finished"}'::jsonb,'an old tab does not finish the newer sale'),('end_listing','THEN','{"outcome":"taken_down"}','nor take it down'),('end_listing',null,'{"outcome":"taken_down"}','nor one that saw no yes at all'),('reopen_listing','THEN',null,'nor call it off')) v(k,seen,more,w);
 
 -- One is accepted, and the others close.
 create temporary table s_yes as select pg_temp.run(1,80,pg_temp.accept(pg_temp.id('o2'))) j;

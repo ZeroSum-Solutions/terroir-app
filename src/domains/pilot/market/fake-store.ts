@@ -92,14 +92,16 @@ export function createStore(clock: () => number) {
   const blocked = (one: Account, other: Account) => blocks.has(pair(one.accountId, other.accountId)) || blocks.has(pair(other.accountId, one.accountId));
   const isHidden = (kind: string, id: string) => hidden.has(pair(kind, id));
   const offersOn = (listing: Listing) => [...offers.values()].filter(({ enquiry }) => enquiry.listing === listing);
+  const acceptedOn = (listing: Listing) => offersOn(listing).find(({ state }) => state === "accepted")?.id ?? null;
   const stateOf = (listing: Listing) => listingState({
-    ended: listing.outcome !== null, agreed: offersOn(listing).some(({ state }) => state === "accepted"), bottleGone: listing.bottleGone,
+    ended: listing.outcome !== null, agreed: acceptedOn(listing) !== null, bottleGone: listing.bottleGone,
     sellerAway: listing.seller.suspended || listing.seller.turnedOff, expired: listing.expiresAt <= now(),
   });
 
   const seen = (me: Account, writer: Account, deleted: boolean) => ({
     viewer: me.joined && me.ageConfirmed ? "member" as const : "not_joined" as const, own: me === writer, deleted,
-    blocked: blocked(me, writer), withdrawn: writer.consent === "withdrawn",
+    /** An account that was turned off closes its things to others just as a withdrawn consent does, and a report looks past both. */
+    blocked: blocked(me, writer), withdrawn: writer.consent === "withdrawn" || writer.turnedOff,
   });
   const enquiryOf = (me: Account, listing: Listing) => [...enquiries.values()].find((one) => one.listing === listing && one.buyer === me && !one.deleted);
   const seesListing = (me: Account, listing: Listing) => canSeeListing({
@@ -152,7 +154,7 @@ export function createStore(clock: () => number) {
   }
 
   return {
-    accounts, bottles, listings, enquiries, offers, blocks, mutes, hidden, off, now, stamp, newId, notify, forgetNotice, noticesOf, openChat, closeChat, isHidden, offersOn, stateOf,
+    accounts, bottles, listings, enquiries, offers, blocks, mutes, hidden, off, now, stamp, newId, notify, forgetNotice, noticesOf, openChat, closeChat, isHidden, offersOn, acceptedOn, stateOf,
     enquiryOf, seesListing, seesEnquiry, reaches, settle, closeOffers, ownBottle, liveListing, ownListing, wineOf, correctWine, member,
   };
 }

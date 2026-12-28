@@ -2,7 +2,6 @@
 import { act, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { MarketCommand } from "@/domains/pilot/market/port";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { mount } from "@/test/render";
 
@@ -38,7 +37,7 @@ describe("listing a bottle", () => {
     expect(page.querySelector("fieldset [role=status]")?.textContent).toBe("You ask EUR 180.50.");
     await send(page);
     expect(server.sent.map(({ command }) => command)).toEqual([
-      { kind: "create_listing", bottleId, price: { amountMinor: "18050", currency: "EUR" }, note: "Kept lying down.", historyIds: [] },
+      { kind: "create_listing", bottleId, wine: { wineId: terrasses.wineId, editionId: terrasses.editionId }, price: { amountMinor: "18050", currency: "EUR" }, note: "Kept lying down.", historyIds: [] },
     ]);
     expect(document.activeElement?.textContent).toBe("Your bottle is listed");
     expect(page.textContent).toContain("Members can see it until January 25, 2027.");
@@ -191,7 +190,7 @@ describe("listing a bottle", () => {
 });
 
 describe("a bottle that can't be listed", () => {
-  const listed: MarketCommand = { kind: "create_listing", bottleId, price: null, note: null, historyIds: [] };
+  const listed = { kind: "create_listing" as const, bottleId, price: null, note: null, historyIds: [] as string[] };
 
   it.each([
     ["is open", ({ world }: Server) => world.useBottle(bottleId), {}, "This bottle was opened or taken out of your collection", [["Open the bottle", `/pilot/bottles?id=${bottleId}`]]],

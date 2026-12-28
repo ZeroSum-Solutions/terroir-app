@@ -10,7 +10,7 @@ import { usePage, useStaysUntil } from "./held-words";
 import { sendMarket, STILL_UNSURE, type Refused, type ResultOf } from "./market-api";
 
 /** Refusals that come before the server looks for an answer it gave to this key. They say nothing about an earlier try. */
-const ASKED_FIRST: readonly Refused["code"][] = ["not_ready", "refused", "SETUP_AUTH_REQUIRED", "SETUP_ACTOR_DISABLED", ACCOUNT_CHANGED, "MARKET_REQUEST_INVALID"];
+const ASKED_FIRST: readonly Refused["code"][] = ["not_ready", "refused", "SETUP_AUTH_REQUIRED", "SETUP_ACTOR_DISABLED", "PEOPLE_NOT_JOINED", ACCOUNT_CHANGED, "MARKET_REQUEST_INVALID"];
 /** Which of the commands without a clear answer may have been carried out all the same: the one that was sent last, or another one before it. */
 export type Doubt = { ofThis: boolean; ofEarlier: boolean };
 export const NO_DOUBT: Doubt = { ofThis: false, ofEarlier: false };

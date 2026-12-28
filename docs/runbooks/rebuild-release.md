@@ -679,15 +679,16 @@ What was published stays readable, and can still be finished, reported, hidden a
 
 ### Migration 0219 on a database in use
 
-0219 adds three empty tables for listings, enquiries and offers, and triggers on `physical_bottles`, `member_blocks` and
-`member_profiles`. It replaces `item_facts`, `can_see`, `could_open` and `is_party` of 0217, so they know listings and enquiries.
+0219 adds three empty tables for listings, enquiries and offers, and triggers on `physical_bottles`, `member_blocks`,
+`member_profiles` and `member_consents`. It needs 0218, and replaces `item_facts`, `can_see`, `could_open` and `is_party` as 0218 has
+them, so they know listings and enquiries.
 
 - **Listings and enquiries start switched off**, by the rows `listing` and `listing_enquiry` of `surface_switches`. The first covers
   listing a bottle, the second asking, answering and offering. Reading, ending a listing, declining and taking back need no switch.
 - **A listing changes no stock.** The trigger on `physical_bottles` only marks the listing of a bottle that was opened or taken out,
   and ends its waiting offers. It refuses no stock change. A stock change of a listed bottle waits for an offer on it that is being accepted.
-- **Nothing here takes a payment or ships.** The two people finish the sale outside Terroir, and the seller takes the bottle out of
-  their collection. An accepted offer opens a chat between them, in the tables of 0216. Writing in it needs the switch `message`.
+- **Nothing here takes a payment or ships.** The two people finish the sale outside Terroir. The bottle stays in the seller's
+  collection, because no command takes it out after a sale. An accepted offer opens a chat between them, in the tables of 0216. Writing in it needs the switch `message`.
 - **The wording that both sides agree to is test text** (`market-terms-test-1`). The owner supplies the real one before people outside
   the team use Market. It is in `market_terms()` and in the app's `MARKET_TERMS`, and both change together.
 - **The undo stops once a listing exists**, also one that ended, or a report or a decision about one, with

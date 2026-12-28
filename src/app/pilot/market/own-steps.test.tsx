@@ -44,7 +44,7 @@ describe("the steps of a seller at their own listing", () => {
     expect(dialog().textContent).toContain("the offer that you accepted is closed, so the sale is off");
     await press(dialog(), "Not now");
     await press(agreed.page, "The sale is done");
-    expect(dialog().textContent).toContain("The two of you can still read it.");
+    expect(dialog().textContent).toContain("You and the buyer can still read all of it. Others who asked about it still see the listing, without your note.");
   });
 
   it.each([["", () => null], [" also when an accepted offer hides that", agree]])("promises a suspended seller nothing about listing it again%s", async (_, prepare) => {
@@ -241,12 +241,14 @@ describe("the steps of a seller at their own listing", () => {
     const enquiryId = rows.ok ? rows.value.rows[0].enquiryId : "";
     const { offerId } = await run(server.world, bea, { kind: "make_offer", enquiryId, seenVersion: 1, price: { amountMinor: "14000", currency: "EUR" }, terms: "market-terms-test-1" });
     await run(server.world, sam, { kind: "accept_offer", offerId, terms: "market-terms-test-1" });
+    // This page can't be read again, so it still shows the first yes.
+    server.nextRead = Array<"lost">(4).fill("lost");
     await press(page, "Show it again");
-    server.nextRead = ["lost", "lost"];
     await press(dialog(), "Show it again");
     expect(server.sent[1]).toEqual(server.sent[0]);
     expect(page.textContent).toContain("Your first try was saved.");
     expect(page.textContent).not.toContain("Done.");
+    server.nextRead = [];
     await back();
     expect(page.textContent).toContain("Your first try was saved, and this was changed again after that. Nothing was saved now.");
     server.next = [refusal("SAFETY_SLOW_DOWN", 429)];

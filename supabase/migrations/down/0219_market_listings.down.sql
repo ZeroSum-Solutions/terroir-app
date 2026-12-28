@@ -1,17 +1,18 @@
--- Down 0219: 0217 as it was. It stops while anything was ever listed, also an ended one, or a report or a decision names one.
+-- Down 0219: 0218 as it was. It stops while anything was ever listed, also an ended one, or a report or a decision names one.
 -- Only the first lock waits. If another is busy, the file stops with 55P03 before it changes anything: run it again.
 -- A chat that a seller's yes opened belongs to 0216, and no chat is there without a listing.
 lock table public.actors in access exclusive mode;
-lock table public.member_profiles,public.member_blocks,public.physical_bottles,public.wine_pages,public.wine_page_editions,public.conversations,public.content_reports,public.moderation_actions,public.listings,public.listing_enquiries,public.listing_offers,
+lock table public.member_profiles,public.member_blocks,public.member_consents,public.physical_bottles,public.wine_pages,public.wine_page_editions,public.conversations,public.content_reports,public.moderation_actions,public.listings,public.listing_enquiries,public.listing_offers,
  public.surface_switches,public.write_allowances,member_internal.allowance_uses,member_internal.requests in access exclusive mode nowait;
 do $$begin
  if exists(select 1 from public.listings) or exists(select 1 from public.content_reports where kind like 'listing%') or exists(select 1 from public.moderation_actions where kind like 'listing%') then
   raise exception using errcode='55000',message='MARKET_LISTINGS_DOWN_REQUIRES_NO_ROWS';end if;
 end $$;
--- Their triggers on the bottles, the blocks and the profiles go with them.
+-- Their triggers on the bottles, the blocks, the profiles and the consents go with them.
 drop function member_internal.flag_listing() cascade;
 drop function member_internal.end_offers() cascade;
 drop function member_internal.end_listings() cascade;
+drop function member_internal.hold_consent() cascade;
 create or replace function member_internal.item_facts(p_kind text,p_item uuid,out author_member_id uuid,out author_actor_id uuid,out shared boolean,
  out deleted boolean,out made_at timestamptz,out words text,out photos jsonb) returns setof record
 language sql stable security definer set search_path='' as $$

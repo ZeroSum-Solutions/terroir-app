@@ -129,7 +129,7 @@ describe("the seller's answer to an offer", () => {
   it("declines one after a second yes", async () => {
     const { page, latest } = await openAsked({ reader: sam, offer: eur("15000") });
     await press(page, "Decline");
-    expect(dialog().textContent).toContain("They’re told, and can make another offer while your listing is on show.");
+    expect(dialog().textContent).toContain("They see that at their question, and can make another offer while your listing is on show.");
     await press(dialog(), "Decline");
     expect((await latest())?.state).toBe("declined");
     expect(theirs(page).textContent).toContain("You declined EUR 150.00.");

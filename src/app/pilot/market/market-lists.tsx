@@ -137,7 +137,7 @@ function Hidden({ accountId, listing, onDone }: { accountId: string; listing: Ro
     <div ref={box} className="grid justify-items-start gap-sm">
       <WineHead wine={listing.wine} sizeMl={listing.sizeMl} />
       <p className="text-control">A moderator hid this listing, so nobody can open it. {listing.state === "ended" || listing.state === "agreed" ? ownStateWords(listing, listing.own.outcome) : ""}</p>
-      <ListingSteps isHidden accountId={accountId} listing={listing} about={listing.wine?.name ?? "a bottle without a wine page"} steps={sellerSteps(listing).filter((step) => step === "finish" || step === "take_down")} onDone={onDone} onTaken={() => box.current?.closest("li")?.focus()}>
+      <ListingSteps isHidden accountId={accountId} listing={listing} accepted={listing.own.acceptedOfferId} about={listing.wine?.name ?? "a bottle without a wine page"} steps={sellerSteps(listing).filter((step) => step === "finish" || step === "take_down")} onDone={onDone} onTaken={() => box.current?.closest("li")?.focus()}>
         <AppLink href="/pilot/safety">See the decision</AppLink>
       </ListingSteps>
     </div>

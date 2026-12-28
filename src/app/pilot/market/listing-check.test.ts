@@ -41,7 +41,7 @@ describe("what a seller types", () => {
     const pasted = "\tKept cool\u0000\r\nin the\tcellar\ud83c 🍷\u0085";
     expect(tidyNote(pasted)).toBe("Kept cool\nin the cellar 🍷");
     const listing = checkListing({ amount: "", currency: "", note: pasted });
-    expect(marketCommandSchema.safeParse({ kind: "create_listing", bottleId: "00000000-0000-4000-8000-000000000001", ...listing, historyIds: [] }).success).toBe(true);
+    expect(marketCommandSchema.safeParse({ kind: "create_listing", bottleId: "00000000-0000-4000-8000-000000000001", wine: { wineId: "00000000-0000-4000-8000-000000000002", editionId: null }, ...listing, historyIds: [] }).success).toBe(true);
   });
 });
 

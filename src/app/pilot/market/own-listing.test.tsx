@@ -138,7 +138,7 @@ describe("the seller's own listing", () => {
   it("says before a change what it does to offers that wait", async () => {
     const { page } = await openListing({ prepare: askAndOffer });
     await press(page, "Change it");
-    expect(page.querySelector("form")!.textContent).toContain("If members then read anything new, offers that wait are closed and the buyers are told.");
+    expect(page.querySelector("form")!.textContent).toContain("If members then read anything new, offers that wait are closed.");
   });
 
   it("tells the seller that the bottle was opened after the yes", async () => {

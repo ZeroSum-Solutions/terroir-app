@@ -70,7 +70,7 @@ function pageOf<R, T>(rows: R[], time: (row: R) => number, after: string | undef
 export function createMarketWorld(clock: () => number = () => Date.now()): MarketWorld {
   const {
     accounts, bottles, listings, enquiries, offers, blocks, mutes, hidden, off, now, stamp, newId, notify, forgetNotice, noticesOf, openChat, closeChat, isHidden,
-    offersOn, stateOf, enquiryOf, seesListing, seesEnquiry, reaches, settle, closeOffers, ownBottle, liveListing, ownListing, wineOf, correctWine, member,
+    offersOn, acceptedOn, stateOf, enquiryOf, seesListing, seesEnquiry, reaches, settle, closeOffers, ownBottle, liveListing, ownListing, wineOf, correctWine, member,
   } = createStore(clock);
   const answers = new Map<string, { command: MarketCommand; result: MarketResult }>();
   let uses: { by: Account; action: string; at: number }[] = [];
@@ -81,8 +81,9 @@ export function createMarketWorld(clock: () => number = () => Date.now()): Marke
     if (!sellerSteps({ state: stateOf(listing), bottleGone: listing.bottleGone }).includes(step)) refuse("MARKET_NOT_NOW");
   }
 
-  function contents(bottle: Bottle, { price, note, historyIds }: Command<"create_listing" | "change_listing">): Shown & { historyIds: string[] } {
+  function contents(bottle: Bottle, { price, note, historyIds, ...command }: Command<"create_listing" | "change_listing">): Shown & { historyIds: string[] } {
     const wine = wineOf(bottle.wine) ?? refuse("MARKET_WINE_NEEDED");
+    if (command.kind === "create_listing" && !same(command.wine, { wineId: wine.wineId, editionId: wine.editionId })) return refuse("MARKET_LISTING_CHANGED");
     const entries = bottle.history.filter(({ entryId, current }) => current && historyIds.includes(entryId));
     if (entries.length !== historyIds.length) return refuse("MARKET_HISTORY_CHANGED");
     return { wine, price, note, history: entries.map(({ copy }) => copy), historyIds: entries.map(({ entryId }) => entryId) };
@@ -120,6 +121,7 @@ export function createMarketWorld(clock: () => number = () => Date.now()): Marke
     if (command.kind === "reopen_listing" && !seesListing(me, listing)) return refuse("MARKET_NOT_FOUND");
     const step = command.kind === "reopen_listing" ? "reopen" : command.outcome === "finished" ? "finish" : "take_down";
     assertStep(listing, step);
+    if (acceptedOn(listing) !== command.acceptedOfferId) return refuse("MARKET_NOT_NOW");
     if (step !== "finish") closeOffers(listing, { accepted: true, notice: true });
     if (command.kind === "end_listing") listing.outcome = command.outcome;
     return { listingId: listing.id };
@@ -131,6 +133,7 @@ export function createMarketWorld(clock: () => number = () => Date.now()): Marke
     if (listing.seller === me) return refuse("MARKET_SELF");
     if (!reaches(me, listing.seller)) return refuse("MARKET_NOT_FOUND");
     if (enquiryOf(me, listing)) return refuse("MARKET_ENQUIRED");
+    if (!wineOf(listing.wine)) return refuse("MARKET_NOT_NOW");
     const enquiry: Asked = { id: newId(), listing, buyer: me, words, askedAt: stamp(), chatId: null, deleted: false };
     enquiries.set(enquiry.id, enquiry);
     notify(listing.seller, "enquiry_received", listing, me);
@@ -151,7 +154,7 @@ export function createMarketWorld(clock: () => number = () => Date.now()): Marke
     if (enquiry?.buyer !== me) return refuse("MARKET_NOT_FOUND");
     const { listing } = enquiry;
     assertBetween(me, enquiry, listing.seller);
-    if (stateOf(listing) !== "open") return refuse("MARKET_NOT_NOW");
+    if (stateOf(listing) !== "open" || !wineOf(listing.wine)) return refuse("MARKET_NOT_NOW");
     if (listing.version !== seenVersion) return refuse("MARKET_LISTING_CHANGED");
     if (terms !== MARKET_TERMS.version) return refuse("MARKET_TERMS_CHANGED");
     if (listing.price && listing.price.currency !== price.currency) return refuse("MARKET_REQUEST_INVALID");
@@ -178,6 +181,7 @@ export function createMarketWorld(clock: () => number = () => Date.now()): Marke
     assertBetween(me, enquiry, enquiry.buyer);
     if (offer.state !== "waiting") return refuse("MARKET_OFFER_GONE");
     assertStep(listing, "accept");
+    if (!wineOf(listing.wine)) return refuse("MARKET_NOT_NOW");
     if (terms !== MARKET_TERMS.version) return refuse("MARKET_TERMS_CHANGED");
     settle(offer, "accepted", "offer_accepted");
     closeOffers(listing, { accepted: false, notice: true });
@@ -267,7 +271,7 @@ export function createMarketWorld(clock: () => number = () => Date.now()): Marke
   function own(me: Account, listing: Listing) {
     const rows = asked(me, "selling", listing.id).map((enquiry) => row(me, enquiry));
     return {
-      bottleId: listing.bottle.bottleId, hidden: isHidden("listing", listing.id), outcome: listing.outcome,
+      bottleId: listing.bottle.bottleId, hidden: isHidden("listing", listing.id), outcome: listing.outcome, acceptedOfferId: acceptedOn(listing),
       enquiries: rows.length, waitingOffers: rows.filter(({ offer }) => offer?.state === "waiting").length,
     };
   }

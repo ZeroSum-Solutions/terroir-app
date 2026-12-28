@@ -17,10 +17,12 @@ import { LISTING_STATES } from "./rules";
  *   actor id. Nobody lists as a producer page, a club or a restaurant.
  * The bottle. One of the caller's own, by the rule in `bottles/port.ts`, never a restaurant's, also when the caller works there or
  *   owns it. It is sealed and not retired. A bottle has at most one listing that hasn't ended. A listing changes no stock, and ending
- *   one doesn't either: its owner takes a sold bottle out with Bottles' own command. Readers never get the bottle's id.
- * The wine. The caller never sends one. Each save takes the page that the owner linked the bottle's wine to, and on it the bottle's
- *   own vintage (`linked_wine`, Wines), so a listing can't claim another wine than the bottle. The listing keeps the two ids. A read
- *   names them with `name_wine`. When that answers null, because a moderator hid the page, `browse` leaves the listing out. The page may lack
+ *   one doesn't either: a sold bottle stays in its owner's collection, and nothing here takes it out. Readers never get the bottle's id.
+ * The wine. Each save takes the page that the owner linked the bottle's wine to, and on it the bottle's
+ *   own vintage (`linked_wine`, Wines), so a listing can't claim another wine than the bottle. A new listing says which
+ *   wine its form showed, only so that another one is refused and never listed unseen. The listing keeps the two ids. A read
+ *   names them with `name_wine`. When that answers null, because a moderator hid the page, `browse` leaves the listing out, and nobody asks,
+ *   offers or accepts on it: MARKET_NOT_NOW. The page may lack
  *   the bottle's own vintage: then the listing would show none, and `vintageMissing` tells the seller before they list it.
  * A price is what the seller asks, as they gave it. Nothing compares, converts, sums or suggests prices, and no list is sorted or
  *   filtered by one. No amount here is ever paid, held or owed through Terroir, and no table may gain a column that says so.
@@ -147,9 +149,9 @@ const details = {
  * `MARKET_ACTS`, the caller can't see it.
  */
 export const marketCommandSchema = z.discriminatedUnion("kind", [
-  /** MARKET_BOTTLE_GONE, MARKET_BOTTLE_LISTED, MARKET_WINE_NEEDED, and MARKET_HISTORY_CHANGED: an entry isn't on the
-   * bottle, or its owner corrected it or took it back. */
-  z.strictObject({ kind: z.literal("create_listing"), bottleId: id, ...details }),
+  /** `wine`: the one that the form showed. MARKET_BOTTLE_GONE, MARKET_BOTTLE_LISTED, MARKET_WINE_NEEDED, MARKET_LISTING_CHANGED: the bottle
+   * is linked to another wine now, and MARKET_HISTORY_CHANGED: an entry isn't on the bottle, or its owner corrected it or took it back. */
+  z.strictObject({ kind: z.literal("create_listing"), bottleId: id, wine: z.strictObject({ wineId: id, editionId: id.nullable() }), ...details }),
   /**
    * Also lists an expired one again. `seenVersion` is the listing's as the page showed it.
    * MARKET_NOT_NOW, MARKET_LISTING_CHANGED, MARKET_WINE_NEEDED, MARKET_HISTORY_CHANGED.
@@ -157,11 +159,12 @@ export const marketCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("change_listing"), listingId: id, seenVersion: listingVersion, ...details }),
   /**
    * `finished`: the seller says that the sale went through, and the accepted offer stays accepted. `taken_down`: no sale, and every
-   * offer that waits or is accepted is closed. An ended listing never opens again. The bottle can be listed anew. MARKET_NOT_NOW.
+   * offer that waits or is accepted is closed. An ended listing never opens again. The bottle can be listed anew.
+   * `acceptedOfferId`: the agreement that the seller saw, or null. If it isn't the one that stands now, MARKET_NOT_NOW.
    */
-  z.strictObject({ kind: z.literal("end_listing"), listingId: id, outcome }),
+  z.strictObject({ kind: z.literal("end_listing"), listingId: id, outcome, acceptedOfferId: id.nullable() }),
   /** The agreement fell through. The accepted offer is closed, and those that were closed for it don't come back. MARKET_NOT_NOW. */
-  z.strictObject({ kind: z.literal("reopen_listing"), listingId: id }),
+  z.strictObject({ kind: z.literal("reopen_listing"), listingId: id, acceptedOfferId: id }),
   /** MARKET_SELF, then `can_contact` for the seller, whose no is MARKET_NOT_FOUND, then MARKET_ENQUIRED. */
   z.strictObject({ kind: z.literal("enquire"), listingId: id, words }),
   /**
@@ -279,6 +282,8 @@ export type ListingCard = z.infer<typeof listingCardSchema>;
  */
 const ownSchema = z.strictObject({
   bottleId: id, hidden: z.boolean(), outcome: outcome.nullable(), enquiries: count, waitingOffers: count,
+  /** The offer that the seller accepted, also when its enquiry doesn't open for them. */
+  acceptedOfferId: id.nullable(),
 });
 
 /** `closed`: something else ended it. The listing's state usually says what. No answer names a block, but a buyer can work one out, as in Safety. */

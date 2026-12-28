@@ -58,7 +58,7 @@ describe("one's own listings", () => {
     expect(named(page, "Take it down").getAttribute("aria-label")).toBe("Take it down, Les Terrasses");
     await press(page, "Take it down");
     await press(dialog(), "Take it down");
-    expect(server.sent[0].command).toEqual({ kind: "end_listing", listingId, outcome: "taken_down" });
+    expect(server.sent[0].command).toEqual({ kind: "end_listing", listingId, outcome: "taken_down", acceptedOfferId: null });
     expect(rows(page)[0].textContent).toContain("You took this down.");
     expect(page.querySelector("button")).toBeNull();
     expect(document.activeElement).toBe(rows(page)[0]);
@@ -80,7 +80,7 @@ describe("one's own listings", () => {
     await press(rows(page)[1], "The sale is done");
     expect(dialog().textContent).toContain("The listing ends for good. The bottle stays in your collection.");
     await press(dialog(), "The sale is done");
-    expect(server.sent[0].command).toEqual({ kind: "end_listing", listingId: ids[0], outcome: "finished" });
+    expect(server.sent[0].command).toEqual({ kind: "end_listing", listingId: ids[0], outcome: "finished", acceptedOfferId: expect.any(String) });
     expect(rows(page)[1].textContent).toContain("You said that the sale is done.");
   });
 

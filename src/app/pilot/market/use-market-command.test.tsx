@@ -101,9 +101,9 @@ describe("sending a command", () => {
 
   it("never says that nothing was saved while a first try is in doubt", async () => {
     const { server, offer } = await open();
-    server.next = ["saved but lost", Response.json({ message: "Request not allowed." }, { status: 403 }), refused("not_ready", 503), refused("SETUP_AUTH_REQUIRED", 401)];
+    server.next = ["saved but lost", Response.json({ message: "Request not allowed." }, { status: 403 }), refused("not_ready", 503), refused("SETUP_AUTH_REQUIRED", 401), refused("PEOPLE_NOT_JOINED", 403)];
     await press(offer());
-    for (const code of ["refused", "not_ready", "SETUP_AUTH_REQUIRED"]) {
+    for (const code of ["refused", "not_ready", "SETUP_AUTH_REQUIRED", "PEOPLE_NOT_JOINED"]) {
       await press(offer());
       expect(hook.problem).toMatchObject({ code, words: STILL_UNSURE });
       expect(hook.isUnsure).toBe(true);

@@ -24,7 +24,7 @@ export function AskedSteps({ accountId, of, state, about, steps, onStart, onDone
 }) {
   const [asked, setAsked] = useState<AskedStep | null>(null);
   // What was carried out is over, also when it can't be read again: its buttons stay away until the next read. `isReplay`: that was at an earlier try.
-  const [over, setOver] = useState<{ of: object; command: MarketCommand; isReplay: boolean } | null>(null);
+  const [over, setOver] = useState<{ of: object; button: string; isReplay: boolean } | null>(null);
   const [taken, setTaken] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   const { send, busy, problem, isUnsure, know, forget } = useMarketCommand(accountId);
@@ -36,7 +36,7 @@ export function AskedSteps({ accountId, of, state, about, steps, onStart, onDone
     setTaken(taken + 1);
   }
   // The page shows what the first try did, so that needs no words any more, also when the same step can be taken again later.
-  if (over?.isReplay && over.of !== of && !offers(over.command)) setOver(null);
+  if (over?.isReplay && over.of !== of && !steps.some(({ button }) => button === over.button)) setOver(null);
 
   const latest = useRef(of), sent = useRef<MarketCommand | null>(null);
   /** How often the state has changed since the last no. */
@@ -68,7 +68,7 @@ export function AskedSteps({ accountId, of, state, about, steps, onStart, onDone
     const done = await send(step.command, onDone, (isDoubt) => { moved.current.times = 0; onRefused?.(isDoubt); });
     setAsked(null);
     if (!done) return;
-    setOver({ of: latest.current, command: step.command, isReplay: done.replayed });
+    setOver({ of: latest.current, button: step.button, isReplay: done.replayed });
     setTaken((count) => count + 1);
     void onDone();
   }

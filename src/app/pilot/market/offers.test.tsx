@@ -171,6 +171,11 @@ describe("making an offer", () => {
     expect(await latest()).toBeNull();
     expect(page.textContent).toContain("EUR 200.00");
     expect(page.querySelector<HTMLInputElement>("[name=amount]")!.value).toBe("150");
+    // The first press only says that the buyer has seen it.
+    await press(page, "I’ve looked at it again");
+    expect(await latest()).toBeNull();
+    expect(server.sent).toHaveLength(1);
+    expect(alertOf(page)).toBeUndefined();
     await press(page, "Send offer");
     expect(await latest()).toEqual({ state: "waiting", price: eur("15000") });
   });
@@ -185,7 +190,7 @@ describe("making an offer", () => {
     expect(page.querySelector<HTMLInputElement>("[name=amount]")!.value).toBe("150");
   });
 
-  it("shows a changed listing also when the answer got lost, and calls the next one a new offer", async () => {
+  it("sends a lost offer again only as it was, and on a changed listing only after another look", async () => {
     const { page, server, listingId, latest } = await openAsked();
     await write(page, "150");
     server.next = ["lost"];
@@ -195,9 +200,12 @@ describe("making an offer", () => {
     await change(server, listingId, eur("20000"));
     await press(page, "Send again");
     expect(mine(page).textContent).toContain("The seller changed this listing after you started.");
-    expect(named(page, "Send again")).toBeUndefined();
+    await press(page, "Send again");
+    expect(server.sent[2]).toEqual(server.sent[0]);
+    expect(await latest()).toBeNull();
+    await press(page, "I’ve looked at it again");
     await press(page, "Send offer");
-    expect(server.sent.map(({ command }) => "seenVersion" in command && command.seenVersion)).toEqual([1, 1, 2]);
+    expect(server.sent.map(({ command }) => "seenVersion" in command && command.seenVersion)).toEqual([1, 1, 1, 2]);
     expect(await latest()).toEqual({ state: "waiting", price: eur("15000") });
   });
 
@@ -229,6 +237,7 @@ describe("making an offer", () => {
     expect(page.querySelector("[aria-invalid]")).toBeNull();
     expect(mine(page).textContent).toContain("JPY, Japanese Yen");
     expect(mine(page).textContent).toContain("The seller asks in another currency now, so write your amount again.");
+    await press(page, "I’ve looked at it again");
     await press(page, "Send offer");
     expect(server.sent).toEqual([]);
     await type(page, "amount", "25000");
@@ -248,6 +257,7 @@ describe("making an offer", () => {
     await back();
     expect(amountOf(page)).toBe("150");
     expect(page.querySelector<HTMLSelectElement>("[name=currency]")?.value).toBe(chosen);
+    await press(page, "I’ve looked at it again");
     await press(page, "Send offer");
     expect((await latest())?.price).toEqual(eur("15000"));
   });
@@ -329,6 +339,12 @@ describe("making an offer", () => {
     expect(mine(page).textContent).toContain("This listing takes no offers now, so the form was closed. You haven’t made one.");
     expect(focused()).toBe("Your offer");
     expect(primaries(page)).toEqual([]);
+    // What was typed stays until the buyer drops it.
+    expect(mine(page).textContent).toContain("What you typed wasn’t saved:Your offer of 150 EUR");
+    await act(async () => { expect(requestWorkspaceNavigation("/pilot/market")).toBe(false); });
+    await press(page, "Drop what I typed");
+    expect(mine(page).textContent).not.toContain("150");
+    expect(focused()).toBe("Your offer");
     expect(requestWorkspaceNavigation("/pilot/market")).toBe(true);
     await run(server.world, sam, { kind: "reopen_listing", listingId });
     await back();

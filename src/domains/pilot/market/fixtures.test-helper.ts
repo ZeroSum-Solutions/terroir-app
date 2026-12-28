@@ -16,11 +16,27 @@ export const received: SharedEntry = { kind: "added", source: "receipt", when: "
 export const claim: SharedEntry = { kind: "bought", source: "paper", when: "2019", words: "From the estate, by the case.", confidence: "sure" };
 export const terms = MARKET_TERMS.version;
 
+/** A command as a test writes it: what its page would name beside it may be left out. */
+export type Short = MarketCommand | Omit<Command<"create_listing">, "wine"> | Omit<Command<"end_listing">, "acceptedOfferId"> | Omit<Command<"reopen_listing">, "acceptedOfferId">;
+/** The command with what a page that is up to date names: the wine it showed, or the offer that is accepted. */
+export async function asOnPage(world: MarketWorld, accountId: string | null, command: Short): Promise<MarketCommand> {
+  const port = world.reader(accountId);
+  if (command.kind === "create_listing" && !("wine" in command)) {
+    const found = await port.read({ view: "bottle", id: command.bottleId }), shown = found.ok ? found.value.wine : null;
+    return { ...command, wine: { wineId: shown?.wineId ?? nobody, editionId: shown?.editionId ?? null } };
+  }
+  if ((command.kind === "end_listing" || command.kind === "reopen_listing") && !("acceptedOfferId" in command)) {
+    const mine = await port.read({ view: "mine" }), accepted = mine.ok ? mine.value.rows.find(({ listingId }) => listingId === command.listingId)?.own.acceptedOfferId ?? null : null;
+    return command.kind === "end_listing" ? { ...command, acceptedOfferId: accepted } : { ...command, acceptedOfferId: accepted ?? nobody };
+  }
+  return command as MarketCommand;
+}
+
 /** One account's hands on the port. Every answer must fit its schema and prove its request. A refusal is thrown as its code. */
 export function hands(world: MarketWorld, accountId: string | null, memberId = "") {
   const port = world.reader(accountId);
-  async function run(command: MarketCommand, operationKey = uuid()): Promise<MarketResult> {
-    const request = marketRequestSchema.parse({ version: 1, accountId: accountId ?? nobody, operationKey, command });
+  async function run(command: Short, operationKey = uuid()): Promise<MarketResult> {
+    const request = marketRequestSchema.parse({ version: 1, accountId: accountId ?? nobody, operationKey, command: await asOnPage(world, accountId, command) });
     const answer = await port.run(request);
     if (!answer.ok) throw new Error(answer.refusal);
     expect(matchesMarketResult(request, marketResultSchema.parse(answer.value))).toBe(true);
@@ -32,7 +48,7 @@ export function hands(world: MarketWorld, accountId: string | null, memberId = "
     expect(MARKET_VIEWS[query.view].parse(answer.value)).toEqual(answer.value);
     return answer.value;
   }
-  const idOf = async (command: MarketCommand, name: "listingId" | "enquiryId" | "offerId") => (await run(command) as unknown as Record<string, string>)[name];
+  const idOf = async (command: Short, name: "listingId" | "enquiryId" | "offerId") => (await run(command) as unknown as Record<string, string>)[name];
   return {
     accountId: accountId ?? nobody, memberId, run, read,
     list: (bottleId: string, change: Partial<Command<"create_listing">> = {}) =>

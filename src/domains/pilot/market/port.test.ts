@@ -13,11 +13,11 @@ const AT = "2026-12-26T12:00:00.000000Z";
 const price = { amountMinor: "18000", currency: "EUR" } as const;
 const details = { price, note: "Bought on release. Kept lying down.", historyIds: [id(31), id(32)] };
 const commands: MarketCommand[] = [
-  { kind: "create_listing", bottleId: id(1), ...details },
+  { kind: "create_listing", bottleId: id(1), wine: { wineId: id(5), editionId: null }, ...details },
   { kind: "change_listing", listingId: id(2), seenVersion: 3, price: null, note: null, historyIds: [] },
-  { kind: "end_listing", listingId: id(2), outcome: "finished" },
-  { kind: "end_listing", listingId: id(2), outcome: "taken_down" },
-  { kind: "reopen_listing", listingId: id(2) },
+  { kind: "end_listing", listingId: id(2), outcome: "finished", acceptedOfferId: id(4) },
+  { kind: "end_listing", listingId: id(2), outcome: "taken_down", acceptedOfferId: null },
+  { kind: "reopen_listing", listingId: id(2), acceptedOfferId: id(4) },
   { kind: "enquire", listingId: id(2), words: "Is the label clean?" },
   { kind: "answer_enquiry", enquiryId: id(3) },
   { kind: "make_offer", enquiryId: id(3), seenVersion: 3, price, terms: MARKET_TERMS.version },
@@ -48,12 +48,12 @@ describe("commands", () => {
     }
   });
 
-  it("never lets the caller say who is asking, which wine it is, or what the history says", () => {
+  it("never lets the caller say who is asking, or what the history says", () => {
     const request = { version: 1, accountId: id(8), operationKey: id(9), command: of("create_listing") };
     expect(marketRequestSchema.safeParse(request).success).toBe(true);
     expect(marketRequestSchema.safeParse({ ...request, version: 2 }).success).toBe(false);
     for (const extra of [{ actorId: id(7) }, { memberId: id(7) }]) expect(marketRequestSchema.safeParse({ ...request, ...extra }).success).toBe(false);
-    for (const extra of [{ wineId: id(7) }, { history: [] }, { sizeMl: 750 }]) expect(accepts({ ...of("create_listing"), ...extra })).toBe(false);
+    for (const extra of [{ wineId: id(7) }, { wine: undefined }, { history: [] }, { sizeMl: 750 }]) expect(accepts({ ...of("create_listing"), ...extra })).toBe(false);
   });
 
   it.each([
@@ -130,7 +130,7 @@ describe("reads", () => {
   const wine = { wineId: id(40), editionId: id(41), producer: "Clos Exemple", name: "Les Terrasses", vintage: 2019, style: "red" };
   const person = { state: "member", memberId: id(50), handle: "vera_01", displayName: "Vera" };
   const card = { listingId: id(2), sizeMl: 750, price, wine, seller: person, state: "open", listedAt: AT, expiresAt: AT, bottleGone: false };
-  const own = { bottleId: id(1), hidden: false, outcome: null, enquiries: 2, waitingOffers: 1, historyIds: [] };
+  const own = { bottleId: id(1), hidden: false, outcome: null, enquiries: 2, waitingOffers: 1, acceptedOfferId: null, historyIds: [] };
   const listing = { ...card, listingVersion: 1, note: null, history: [], own: null, enquiryId: null };
   const good = (view: keyof typeof MARKET_VIEWS, body: unknown) => MARKET_VIEWS[view].safeParse(body).success;
 

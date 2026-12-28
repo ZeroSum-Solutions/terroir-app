@@ -51,7 +51,7 @@ export function sellerSteps({ state, bottleGone }: { state: ListingState; bottle
   return (Object.keys(can) as SellerStep[]).filter((step) => can[step]);
 }
 
-/** As in Safety. A listing's audience is always `members`, so nobody chooses one and a follow opens nothing. */
+/** As in Safety, and `withdrawn` also stands for an account that was turned off. A listing's audience is always `members`, so nobody chooses one and a follow opens nothing. */
 type Seen = Omit<SeeFacts, "audience" | "follows">;
 const asMembers = (facts: Seen): SeeFacts => ({ ...facts, audience: "members", follows: false });
 

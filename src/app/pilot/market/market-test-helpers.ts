@@ -2,6 +2,7 @@ import { act, type ReactElement } from "react";
 import { afterEach, beforeEach, vi } from "vitest";
 
 import { createMarketWorld, type MarketWorld } from "@/domains/pilot/market/fake";
+import { asOnPage, type Short } from "@/domains/pilot/market/fixtures.test-helper";
 import { MARKET_REFUSALS, MARKET_TERMS, type MarketAnswer, type MarketCommand, type MarketQuery, type MarketRequest, type MarketResult } from "@/domains/pilot/market/port";
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, click, mount } from "@/test/render";
@@ -51,8 +52,8 @@ export async function pretendMarket(signedIn: string | null = sam) {
 export type Server = Awaited<ReturnType<typeof pretendMarket>>;
 
 /** Does something as one person, past the screen. */
-export async function run<K extends MarketCommand["kind"]>(world: MarketWorld, accountId: string, command: Extract<MarketCommand, { kind: K }>) {
-  const answer = await world.reader(accountId).run({ version: 1, accountId, operationKey: crypto.randomUUID(), command });
+export async function run<K extends MarketCommand["kind"]>(world: MarketWorld, accountId: string, command: Extract<Short, { kind: K }>) {
+  const answer = await world.reader(accountId).run({ version: 1, accountId, operationKey: crypto.randomUUID(), command: await asOnPage(world, accountId, command) });
   if (!answer.ok) throw new Error(answer.refusal);
   return answer.value as Extract<MarketResult, { kind: K }>;
 }

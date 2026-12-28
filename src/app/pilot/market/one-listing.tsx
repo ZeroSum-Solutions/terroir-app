@@ -77,7 +77,7 @@ function Bottle({ listing }: { listing: Listing }) {
   );
 }
 
-function Past({ listing: { history, own, state, seller, enquiryId } }: { listing: Listing }) {
+function Past({ listing: { history, own, state, seller, enquiryId, wine } }: { listing: Listing }) {
   const isOwn = own !== null;
   const readers = state === "open" && seller.state === "member" ? "Members read it like this."
     : own?.outcome === "finished" && seller.state === "member" ? "Only you and the buyer can still read this." : own?.outcome ? "Only you can still read this." : null;
@@ -100,7 +100,7 @@ function Past({ listing: { history, own, state, seller, enquiryId } }: { listing
           })}
         </ol>
       ) : <p className="mt-xs text-control">{isOwn ? "You show no history of this bottle." : state === "ended" ? "No history of this bottle is shown here."
-        : `The seller shows no history of this bottle. There may still be something to know${state === "open" && enquiryId === null ? ", so ask" : ""}.`}</p>}
+        : `The seller shows no history of this bottle. There may still be something to know${state === "open" && wine !== null && enquiryId === null ? ", so ask" : ""}.`}</p>}
     </section>
   );
 }

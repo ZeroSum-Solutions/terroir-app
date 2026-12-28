@@ -38,7 +38,7 @@ const card = {
   listingId, sizeMl: 750, price, wine: { wineId, editionId: null, producer: "Clos Exemple", name: "Les Terrasses", vintage: null, style: null },
   seller: person(memberId, "seller_sample"), state: "open", listedAt: at, expiresAt: at, bottleGone: false,
 };
-const own = { bottleId, hidden: false, outcome: null, enquiries: 1, waitingOffers: 0 };
+const own = { bottleId, hidden: false, outcome: null, enquiries: 1, waitingOffers: 0, acceptedOfferId: null };
 const enquiry = { enquiryId, listingId, side: "buying", listing: card, buyer: person(buyerId, "buyer_sample"), hidden: false, words: "Hello", askedAt: at, chatId: null, offer: null };
 const bodies = {
   browse: { rows: [card], next: "next page" },
@@ -59,10 +59,10 @@ afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(
 
 describe("what a person does in Market", () => {
   it.each([
-    ["save_listing", { kind: "create_listing", bottleId, ...details }, { bottleId, listingId, listingVersion: 1, expiresAt: at }],
+    ["save_listing", { kind: "create_listing", bottleId, wine: { wineId: bottleId, editionId: null }, ...details }, { bottleId, listingId, listingVersion: 1, expiresAt: at }],
     ["save_listing", { kind: "change_listing", listingId, seenVersion: 1, ...details }, { listingId, listingVersion: 2, expiresAt: at }],
-    ["end_listing", { kind: "end_listing", listingId, outcome: "finished" }, { listingId }],
-    ["end_listing", { kind: "reopen_listing", listingId }, { listingId }],
+    ["end_listing", { kind: "end_listing", listingId, outcome: "finished", acceptedOfferId: offerId }, { listingId }],
+    ["end_listing", { kind: "reopen_listing", listingId, acceptedOfferId: offerId }, { listingId }],
     ["send_enquiry", enquire, { listingId, enquiryId }],
     ["answer_enquiry", { kind: "answer_enquiry", enquiryId }, { enquiryId, chatId }],
     ["make_offer", { kind: "make_offer", enquiryId, seenVersion: 1, price, terms }, { enquiryId, offerId }],
@@ -113,7 +113,7 @@ describe("what a person does in Market", () => {
     expect(await post(enquire)).toMatchObject({ status: 401, code: "SETUP_AUTH_REQUIRED" });
     await signIn();
     for (const headers of [{ Origin: "https://elsewhere.example" }, { Origin: "null" }, {}] as Record<string, string>[]) expect(await told(await send(written(enquire), headers))).toMatchObject({ status: 403, code: "NOT_ALLOWED" });
-    for (const command of [{ kind: "pay" }, { ...enquire, words: " " }, { ...enquire, memberId }, { kind: "toString" }, { kind: "create_listing", bottleId, ...details, price: { amountMinor: "1.5", currency: "EUR" } }]) {
+    for (const command of [{ kind: "pay" }, { ...enquire, words: " " }, { ...enquire, memberId }, { kind: "toString" }, { kind: "create_listing", bottleId, wine: { wineId: bottleId, editionId: null }, ...details, price: { amountMinor: "1.5", currency: "EUR" } }]) {
       expect(await post(command)).toMatchObject({ status: 400, code: "MARKET_REQUEST_INVALID" });
     }
     for (const body of ["", "{", "[]", written(enquire).padEnd(16385)]) expect(await told(await send(body))).toMatchObject({ status: 400, code: "MARKET_REQUEST_INVALID" });

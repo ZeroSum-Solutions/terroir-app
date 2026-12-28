@@ -67,7 +67,7 @@ export function OwnListing({ accountId, listing, own, onDone }: { accountId: str
           }}
         />
       ) : (
-        <ListingSteps accountId={accountId} listing={listing} steps={steps} onStart={unsay} onDone={onDone} onTaken={() => title.current?.focus()}>
+        <ListingSteps accountId={accountId} listing={listing} accepted={own.acceptedOfferId} steps={steps} onStart={unsay} onDone={onDone} onTaken={() => title.current?.focus()}>
           {canChange && !isWaiting ? (
             <PressButton tone={listing.state === "expired" ? "primary" : "secondary"} onClick={() => { unsay(); setForm({ first: typedOf(listing), version: listing.listingVersion, typed: typedOf(listing) }); }}>
               {listing.state === "expired" ? "List it again" : "Change it"}
@@ -118,7 +118,7 @@ function ChangeForm({ accountId, listing, own, form: { first, version, typed }, 
       <h3 id="change" ref={title} tabIndex={-1} className="text-body-lg font-semibold focus-ring">{state === "expired" ? "List it again" : "Change your listing"}</h3>
       <ListingFields typed={typed} problems={problems} disabled={busy} onType={(now) => { onType(now); setProblems(stillWrong(problems, typed, now)); }} />
       <div className="grid justify-items-start gap-sm">
-        <p className="text-control">Saving shows it for {LISTING_DAYS} days from now, with the wine’s page that the bottle is linked to now. If members then read anything new, offers that wait are closed and the buyers are told.</p>
+        <p className="text-control">Saving shows it for {LISTING_DAYS} days from now, with the wine’s page that the bottle is linked to now. If members then read anything new, offers that wait are closed.</p>
         {listingVersion !== version && (isUnsure || problem?.code !== "MARKET_LISTING_CHANGED") ? <p role="status" className="text-control font-semibold">This listing was changed after you opened this form. What is saved now stands above, and saving replaces it.</p> : null}
         {problem ? <Problem problem={problem} settle={problem.code === "MARKET_WINE_NEEDED" ? { href: bottlePage(own.bottleId), words: "Open the bottle" } : undefined} /> : null}
         {held}
