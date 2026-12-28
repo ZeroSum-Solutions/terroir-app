@@ -16,6 +16,8 @@ export function askedOf(params: Params): Asked {
     const value = params[key];
     if (typeof value === "string" && value.trim() !== "" && isAskable({ [key]: value.trim() })) asked[key] = value.trim();
   }
+  // The order that a list has anyway. The form shows it as no choice.
+  if (asked.order === "best") delete asked.order;
   if (!isAskable(asked)) { delete asked.fromYear; delete asked.toYear; }
   return asked;
 }
