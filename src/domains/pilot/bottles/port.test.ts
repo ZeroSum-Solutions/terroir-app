@@ -266,6 +266,12 @@ describe("reads", () => {
     }
   });
 
+  it("refuses more earlier words than a bottle can hold, and an undo that left less than it put back", () => {
+    expect(ok(historyEntrySchema, { ...TOLD, earlier: Array(CLAIMS_MAX).fill({ ...row, said: claim }) })).toBe(false);
+    expect([150, 149].map((remainingMl) => ok(historyEntrySchema, { ...ENTRIES[4], remainingMl }))).toEqual([true, false]);
+    expect([29_850, 29_851].map((remainingMl) => ok(stockCommandSchema, { ...COMMANDS[4], remainingMl }))).toEqual([true, false]);
+  });
+
   it("takes only the reasons that Storage has for leaving a slot", () => {
     for (const reason of SLOT_LEFT_REASONS) expect(ok(historyEntrySchema, { ...LEFT, reason })).toBe(true);
     for (const reason of [null, "", "sold"]) expect(ok(historyEntrySchema, { ...LEFT, reason })).toBe(false);

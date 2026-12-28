@@ -110,7 +110,7 @@ export const stockCommandSchema = z.discriminatedUnion("kind", [
   /** Finished: an open bottle with nothing left. Can't be undone, and no pour can be undone after it. */
   z.strictObject({ kind: z.literal("close"), ...seen }),
   /** Puts back the whole amount of one pour or waste. `undoesKey` is that entry's `operationKey`. The person says it is the same bottle. */
-  z.strictObject({ kind: z.literal("undo"), ...drawn, undoesKey: id, sameBottleHere: z.literal(true) }),
+  z.strictObject({ kind: z.literal("undo"), ...drawn, undoesKey: id, sameBottleHere: z.literal(true) }).refine((back) => back.remainingMl + back.amountMl <= 30_000),
   /** A sealed bottle leaves the collection. It stays sealed and full, and is `gone`. "Another reason" needs a note. */
   z.strictObject({ kind: z.literal("take_out"), ...seen, reason: reasonOf(OUT_REASONS), note: claimWords.nullable() })
     .refine(({ reason, note }) => reason !== "other" || note !== null),
@@ -212,7 +212,7 @@ export const historyEntrySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("pour"), ...draw }),
   z.strictObject({ kind: z.literal("waste"), ...draw, reason: stored }),
   /** `undoes` is the `entryId` of the pour or waste that it put back. */
-  z.strictObject({ kind: z.literal("undo"), ...step, amountMl, remainingMl: levelMl, undoes: id }),
+  z.strictObject({ kind: z.literal("undo"), ...step, amountMl, remainingMl: levelMl, undoes: id }).refine((back) => back.remainingMl >= back.amountMl),
   z.strictObject({ kind: z.literal("close"), ...step }),
   /** Somebody measured the open bottle and set what is left. Nothing before it can be undone any more. This port has no command for it. */
   z.strictObject({ kind: z.literal("count"), ...step, remainingMl: levelMl }),
@@ -231,7 +231,7 @@ export const historyEntrySchema = z.discriminatedUnion("kind", [
    * What the owner says now. `at` is when they wrote that down, and `said.when` is the date they give. `earlier` is what they said
    * before, oldest first. One that was taken back keeps its last words and says when.
    */
-  z.strictObject({ kind: z.literal("claim"), ...claimRow, takenBackAt: at.nullable(), earlier: z.array(z.strictObject(claimRow)).max(CLAIMS_MAX) }),
+  z.strictObject({ kind: z.literal("claim"), ...claimRow, takenBackAt: at.nullable(), earlier: z.array(z.strictObject(claimRow)).max(CLAIMS_MAX - 1) }),
   /**
    * A corrected year, on each bottle of that wine that was added before it, with the same `entryId`. It stands by its `at`, which is
    * later than those receipts and than the correction before it, also when the server's clock went back.
@@ -252,7 +252,7 @@ export const entryKindSchema = z.enum(Object.keys(ENTRY_SOURCES) as [EntryKind, 
  * for a bottle that was retired in another way.
  * `canService`: the owner's grant has `can_service`. Joining Terroir turns it on for the oldest of their tenants only, so it can be off
  * for somebody who has joined. A screen offers joining only to somebody who hasn't.
- * `slot` comes from Storage's `bottle_spot`: only a sealed bottle that isn't gone has one. And `page` from Wines' `linked_wine`: the wine page that the owner linked, if any, and
+ * `slot` comes from Storage's `bottle_spot`, these three fields of it: only a sealed bottle that isn't gone has one. And `page` from Wines' `linked_wine`: the wine page that the owner linked, if any, and
  * its vintage of the wine's year as it is now, or null while the page has none.
  */
 export const ownBottleSchema = z.strictObject({
@@ -368,7 +368,7 @@ export interface BottlesPort {
  *     hold more, the date. A claim can also be made on a bottle that is open, finished or gone.
  *   take_out_personal_bottle(p_operation_key uuid, p_command jsonb) takes "take_out" and "put_back", and
  *     correct_personal_wine_year(p_operation_key uuid, p_command jsonb) takes a `yearCommandSchema`. Both answer
- *     `bottleReceiptSchema` and need no `can_service`. They check in this order: the request, a known key, whose bottle it is, the
+ *     `bottleReceiptSchema` and need no `can_service`. They check in this order: the request, whose bottle it is, a known key, the
  *     state or the vintage that the person saw, the date. A year can also be corrected on a bottle that is open, finished or gone.
  *     A retry finds its key also while the bottle is gone. BOTTLES_UNDO_UNAVAILABLE is for an `undoesKey` that isn't the bottle's
  *     last event. A note has the rules of a claim's words. A taking out empties the slot. The corrected year goes into the private

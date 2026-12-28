@@ -186,7 +186,7 @@ describe("undoing an entry", () => {
     const back = { kind: "put_back", bottleId: id(1), expectedVersion: 6, undoesKey: id(503), sameBottleHere: true };
     expect(undoCommand(gone, out(3, 6))).toEqual(back);
     expect(stockCommandSchema.parse(back)).toEqual(back);
-    expect([undoCommand(gone, out(3, 4, true)), undoCommand({ ...gone, gone: false }, out(3, 6)), undoCommand(gone, { kind: "put_back", entryId: id(4), at: time("2026-05-10"), version: 5, undoes: id(3) })]).toEqual([null, null, null]);
+    expect([undoCommand(gone, out(3, 4, true)), undoCommand({ ...gone, gone: false }, out(3, 6)), undoCommand(gone, out(3, 5)), undoCommand(gone, { kind: "put_back", entryId: id(4), at: time("2026-05-10"), version: 5, undoes: id(3) })]).toEqual([null, null, null, null]);
   });
 
   it("isn't offered for other entries, twice, or for a bottle that is finished or gone", () => {
