@@ -64,6 +64,16 @@ describe("the account page", () => {
     expect(unknown.querySelector("form")).not.toBeNull();
   });
 
+  it("puts nothing that loads later above the sign-out button, where it would move the button away from a finger", async () => {
+    const resume = pauseReads();
+    const container = await mount();
+    const above = () => { const range = document.createRange(); range.setStart(container, 0); range.setEndBefore(container.querySelector('[aria-labelledby="account-sign-out"]')!); return range.toString(); };
+    const before = above();
+    await act(async () => resume());
+    expect(container.textContent).toContain("first@example.test");
+    expect(above()).toBe(before);
+  });
+
   it("doesn't read the account while a sign-out holds reads back", async () => {
     const resume = pauseReads();
     const container = await mount();
