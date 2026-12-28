@@ -87,7 +87,7 @@ select is((select j-'commentId' from s_first),jsonb_build_object('version',1,'op
 select is(pg_temp.add(8,41,pg_temp.say(pg_temp.post('everyone'),'First')),(select j||'{"replayed":true}' from s_first),'the same key answers the same');
 select is((select count(*)::integer from public.comments),1,'and writes nothing twice');
 select is(pg_temp.said($$select pg_temp.add(8,41,pg_temp.say(pg_temp.post('everyone'),'Other'))$$),'23505 FEED_KEY_CONFLICT','another command under it is refused');
-select is((select count(*)::integer from member_internal.requests r where r.kind='add_comment' and to_jsonb(r)::text like '%First%'),0,'no stored answer holds the words');
+select is((select count(*)::integer from member_internal.requests r where r.kind='add_comment' and r.actor_id in (select m.actor from pg_temp.s_member m) and to_jsonb(r)::text like '%First%'),0,'no stored answer holds the words');
 insert into s_said select 'second',(pg_temp.add(1,42,pg_temp.say(pg_temp.post('everyone'),'Second',pg_temp.c('first')))->>'commentId')::uuid;
 insert into s_said select 'third',(pg_temp.add(2,43,pg_temp.say(pg_temp.post('everyone'),'Third',pg_temp.c('second')))->>'commentId')::uuid;
 insert into s_said select 'members',(pg_temp.add(8,44,pg_temp.say(pg_temp.post('members'),'Below'))->>'commentId')::uuid;

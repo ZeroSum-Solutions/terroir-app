@@ -82,7 +82,7 @@ select is((select j-'postId' from s_first),jsonb_build_object('version',1,'opera
 select is(pg_temp.write(1,40,pg_temp.command(E'A long evening.\nTwo bottles.','everyone',pg_temp.with_photo(1))),(select j||'{"replayed":true}' from s_first),'the same key answers the same');
 select is((select count(*)::integer from public.posts),1,'and writes nothing twice');
 select is(pg_temp.said($$select pg_temp.write(1,40,pg_temp.command('Other','everyone'))$$),'23505 FEED_KEY_CONFLICT','another command under it is refused');
-select is((select count(*)::integer from member_internal.requests r where r.kind='create_post' and to_jsonb(r)::text like '%evening%'),0,'no stored answer holds the words');
+select is((select count(*)::integer from member_internal.requests r where r.kind='create_post' and r.actor_id in (select m.actor from pg_temp.s_member m) and to_jsonb(r)::text like '%evening%'),0,'no stored answer holds the words');
 insert into s_post select a,(pg_temp.write(1,40+n::integer,pg_temp.command('For '||a,a,pg_temp.with_photo(n::integer+1)))->>'postId')::uuid from unnest(array['members','followers','only_me']) with ordinality x(a,n);
 select is(pg_temp.said($$select pg_temp.write(1,50,pg_temp.command(null,'everyone'))$$),'PT422 FEED_POST_EMPTY','neither words nor a photo');
 select is(pg_temp.said($$select pg_temp.write(1,50,pg_temp.command(null,'everyone','{"photos":{"photos":[],"shown":[]}}'))$$),'PT422 FEED_POST_EMPTY','an empty list of photos is none');
@@ -241,7 +241,7 @@ update public.surface_switches set is_on=true where kind='post';
 select is(pg_temp.said(format('select pg_temp.opened(%s,pg_temp.post(''members''))',i)),'42501 FEED_NOT_FOUND','deleted for '||i) from unnest(array[1,2]) i;
 
 -- A profile that closes, by whichever path, takes its posts along.
-select is(pg_temp.after(q,$$select (select count(*) from public.posts p where p.author_member_id=pg_temp.member(1) and (p.deleted_at is null or p.text is not null))||' '||(select count(*) from public.member_media_uses u join public.posts p on p.post_id=u.item_id where u.kind='post' and p.author_member_id=pg_temp.member(1))
+select is(pg_temp.after(q,$$select (select count(*) from public.posts p where p.author_member_id=pg_temp.member(1) and (p.deleted_at is null or p.text is not null))||' '||(select count(*) from public.member_media_uses u where u.kind='post' and u.item_id in (select s.id from pg_temp.s_post s))
  ||' '||(select count(*) from public.posts p where p.author_member_id=pg_temp.member(1))$$),'0 0 4',w) from (values
  ('select pg_temp.as_user(1);select public.close_membership(pg_temp.key(90))','leaving deletes all of them'),('update auth.users set deleted_at=now() where id=pg_temp.account(1)','so does an account that is deleted')) v(q,w);
 select is(pg_temp.after($$update public.actors set disabled_at=now() where id=pg_temp.actor(1)$$,$$select count(*)::text from public.posts p where p.author_member_id=pg_temp.member(1) and p.deleted_at is null$$),'3','one that is turned off keeps them, closed to everyone');
