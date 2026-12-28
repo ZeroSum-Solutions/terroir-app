@@ -7,7 +7,7 @@ import { useEffect, useId, useRef } from "react";
 import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import { guarded } from "@/lib/pilot/guarded-link";
 import styles from "../service/pilot-flow.module.css";
-import { PRIMARY_LINK } from "../setup/setup-api";
+import { PRIMARY_LINK, type Refused } from "../setup/setup-api";
 import { ADD_ADDRESS, findAddress, type Asked } from "./find-address";
 import { FindForm } from "./find-form";
 import { useFound } from "./use-found";
@@ -46,13 +46,19 @@ export function FindClient({ asked }: { asked: Asked }) {
         {refused && list === null ? (
           <div className="grid justify-items-start gap-sm">
             <p role="alert" className="text-control text-risk-ink">{refused.message}</p>
-            {isFinal(refused) ? null : refused.code === "PEOPLE_AGE_NEEDED" ? <Link href={ME} onClick={guarded(ME)} className={PRIMARY_LINK}>Answer on Your profile</Link>
-              : <PressButton onClick={found.retry}>Try again</PressButton>}
+            <WayOn refused={refused} retry={found.retry} />
           </div>
         ) : null}
       </div>
     </>
   );
+}
+
+/** What helps after a refusal: the answer about age, another try, or nothing when that would end the same. */
+function WayOn({ refused, retry }: { refused: Refused; retry: () => void }) {
+  if (isFinal(refused)) return null;
+  if (refused.code === "PEOPLE_AGE_NEEDED") return <Link href={ME} onClick={guarded(ME)} className={PRIMARY_LINK}>Answer on Your profile</Link>;
+  return <PressButton onClick={retry}>Try again</PressButton>;
 }
 
 function statusOf({ list, refused, isGoingOn }: ReturnType<typeof useFound>): string {
@@ -88,12 +94,13 @@ function Results({ asked, found }: { asked: Asked; found: ReturnType<typeof useF
           {list.wines.map((wine) => <WineRow key={wine.wineId} wine={wine} />)}
         </ul>
       ) : null}
-      {list && refused ? <p role="alert" className="mt-md text-control text-risk-ink">{refused.message}</p> : null}
-      {list?.next ? (
-        <PressButton className="mt-md" busy={isGoingOn} onClick={() => { awaited.current = count; if (refused) found.retry(); else found.more(); }}>
-          {refused ? "Try again" : "Show more"}
-        </PressButton>
+      {list && refused ? (
+        <div className="mt-md grid justify-items-start gap-sm">
+          <p role="alert" className="text-control text-risk-ink">{refused.message}</p>
+          <WayOn refused={refused} retry={() => { awaited.current = count; found.retry(); }} />
+        </div>
       ) : null}
+      {list?.next && !refused ? <PressButton className="mt-md" busy={isGoingOn} onClick={() => { awaited.current = count; found.more(); }}>Show more</PressButton> : null}
     </section>
   );
 }

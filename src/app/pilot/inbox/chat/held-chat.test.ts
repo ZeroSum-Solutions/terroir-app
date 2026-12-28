@@ -10,7 +10,7 @@ const message = (n: number, state: "shown" | "removed" = "shown"): Message => {
   return state === "removed" ? { ...wrote, state } : { ...wrote, state, text: `Message ${n}`, wine: null, photos: [] };
 };
 const answer = (numbers: number[], next: string | null, more: Partial<ChatAnswer["chat"]> = {}): ChatAnswer => ({
-  version: 1, accountId: "a", view: "chat", next, seenByOther: null, messages: numbers.map((n) => message(n)),
+  version: 1, accountId: "a", view: "chat", me: "me", next, seenByOther: null, messages: numbers.map((n) => message(n)),
   chat: { chatId: "c", other: { state: "member", memberId: "p", handle: "ana", displayName: "Ana" }, state: "open", at: at(59), unread: 0, ...more },
 });
 const ids = ({ messages }: { messages: Message[] }) => messages.map(({ messageId }) => messageId).join(" ");

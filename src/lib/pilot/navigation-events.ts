@@ -31,6 +31,9 @@ export function requestPilotVisibilityCheck(): void {
   window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } }));
 }
 
+/** A read has just been answered with 401: nobody is signed in. Every screen's reads say so, whatever the screen does with it. */
+export const SIGNED_OUT_EVENT = "terroir:signed-out";
+
 /** Install once in the pilot layout; route owners share the local session event. */
 export function installPilotSessionBridge(): () => void {
   let channel: BroadcastChannel | undefined;

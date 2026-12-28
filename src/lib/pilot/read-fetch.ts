@@ -1,3 +1,5 @@
+import { SIGNED_OUT_EVENT } from "./navigation-events";
+
 /**
  * One read with a time limit, for the pilot screens. Weak cellar Wi-Fi can leave a request open
  * for minutes; after the limit the read fails, so the screen shows its own "try again" state.
@@ -63,7 +65,9 @@ async function fetchUnlessPaused(url: string, init: Omit<ReadInit, "signal">, si
     signal.addEventListener("abort", () => read.abort(signal.reason), { once: true });
     unanswered.add(read);
     try {
-      return await fetch(url, { ...init, signal: read.signal });
+      const response = await fetch(url, { ...init, signal: read.signal });
+      if (response.status === 401) globalThis.window?.dispatchEvent(new Event(SIGNED_OUT_EVENT));
+      return response;
     } catch (error) {
       // Only a pause stops the read without its caller or limit.
       if (!read.signal.aborted || signal.aborted) throw error;

@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceContext } from "@/domains/personas/workspace-context";
 import { announcePilotSessionChange, isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
+import { readFetch } from "@/lib/pilot/read-fetch";
 import { SignOutPanel } from "../account/sign-out-panel";
 import { WorkspaceNavigation } from "../workspace-navigation";
 
@@ -198,6 +199,23 @@ describe("signing out from the settings menu", () => {
     await act(async () => signOut(container).click()); expect(sessionStorage.getItem(draft)).toBe("typed");
     answers.signOut = () => new Response(null, { status: 204 });
     await act(async () => signOut(container).click()); expect(sessionStorage.length).toBe(0);
+  });
+
+  it.each([
+    ["the tab is told of a sign-out elsewhere", "/pilot/setup", announcePilotSessionChange],
+    ["a return to the tab finds nobody signed in", "/pilot/bottles", () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); }],
+    ["the tab shows the tour", "/pilot/tour", announcePilotSessionChange],
+    ["any screen's own read is the first to hear it", "/pilot/service", () => readFetch("/api/pilot/account").then(() => undefined)],
+  ])("takes messages that wait in the tab away when %s, and leaves setup typing for the same person", async (_when, pathname, tell) => {
+    route.pathname = pathname;
+    const [setup, inbox] = ["draft", "draft:inbox:v1"].map((slot) => `terroir:pilot-setup:${id(9)}:${slot}`);
+    sessionStorage.setItem(setup, "typed"); sessionStorage.setItem(inbox, "Only for Ana");
+    await mount();
+    expect(sessionStorage.getItem(inbox)).toBe("Only for Ana");
+    answers.workspaces = answers.account = () => new Response(null, { status: 401 });
+    await act(async () => tell());
+    expect(sessionStorage.getItem(inbox)).toBeNull(); expect(sessionStorage.getItem(setup)).toBe("typed");
+    sessionStorage.clear();
   });
 
   it("frees the button for the next person, and the earlier answer never takes their own busy state", async () => {

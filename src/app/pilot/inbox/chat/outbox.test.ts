@@ -12,7 +12,7 @@ const message = (text: string | null, more: Partial<Outgoing> = {}, photos: Outg
 /** The answer that one of them has arrived. */
 const ok = ({ operationKey, command }: Outgoing): Answered => {
   const sent = { ok: true, value: { version: 1, operationKey, replayed: false, kind: "send", chatId, messageId: crypto.randomUUID(), at: "2026-07-01T00:00:00.000Z", state: "open" } } as const;
-  return { accountId: me, operationKey, command, sent, outcome: outcomeOf(sent, false) };
+  return { accountId: me, operationKey, command, sent, outcome: outcomeOf(sent, false, "chat") };
 };
 const texts = (entries: readonly Outgoing[]) => entries.map(({ command }) => command.text);
 
@@ -89,17 +89,30 @@ describe("what waits in the tab", () => {
     ["a word that isn't ours, after a try without an answer", "refused", true, "doubt"],
     ["a closed profile, to the first try", "PEOPLE_NOT_JOINED", false, "PEOPLE_NOT_JOINED"],
     ["a closed profile, after a try without an answer", "PEOPLE_NOT_JOINED", true, "doubt"],
-  ] as const)("knows what an answer proves: %s", (_what, code, wasTried, why) => {
-    const outcome = outcomeOf({ ok: false, code, words: "Words" }, wasTried);
+    ["a chat that isn't there, to the first try", "INBOX_NOT_FOUND", false, "INBOX_NOT_FOUND"],
+    ["a chat that isn't there, after a try without an answer", "INBOX_NOT_FOUND", true, "doubt"],
+    // A message to a person says which profile it is from, so a closed one is refused by another word.
+    ["a person who isn't there, after a try without an answer", "INBOX_NOT_FOUND", true, "INBOX_NOT_FOUND", "member"],
+  ] as const)("knows what an answer proves: %s", (_what, code, wasTried, why, to: "chat" | "member" = "chat") => {
+    const outcome = outcomeOf({ ok: false, code, words: "Words" }, wasTried, to);
     expect(outcome?.refused?.code ?? null).toBe(why);
     // What was refused for good never arrived, so it can be changed and sent anew.
     if (outcome) expect(outcome.tried).toBe(why === "doubt");
   });
 
+  it.each([[false, "so this wasn’t sent."], [true, "so this may have arrived already."]])("stops at an account that is turned off (tried before: %s)", (wasTried, end) => {
+    for (const to of ["chat", "member"] as const) {
+      const outcome = outcomeOf({ ok: false, code: "SETUP_ACTOR_DISABLED", words: "Words" }, wasTried, to);
+      expect(outcome).toMatchObject({ tried: wasTried, sentAs: null, refused: { code: "SETUP_ACTOR_DISABLED" } });
+      expect(outcome?.refused?.words).toMatch(/^This account is turned off, /);
+      expect(outcome?.refused?.words.endsWith(end)).toBe(true);
+    }
+  });
+
   it("keeps a refusal that came after the page was left, wherever the message waits by then, and none once it has arrived", () => {
     const one = message("One", { tried: true });
     const sent = { ok: false, code: "INBOX_CLOSED", words: "Not now." } as const;
-    const refused = { ...one, accountId: me, sent, outcome: outcomeOf(sent, false) };
+    const refused = { ...one, accountId: me, sent, outcome: outcomeOf(sent, false, "chat") };
     keepOutbox(me, person, { draft: "a draft", entries: [one] });
     answered(refused);
     expect(openOutbox(me, person)).toEqual({ draft: "a draft", entries: [{ ...one, tried: false, refused: REFUSED }] });

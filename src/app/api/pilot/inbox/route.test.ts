@@ -39,12 +39,12 @@ const message = { messageId, mine: false, at, state: "shown", text: "Hello.", wi
 const chat = { chatId, other, state: "open", at, unread: 1 };
 const whole = (view: string, body: object, more: object = {}) => ({ version: 1, accountId: alice.id, view, ...body, ...more });
 const READS: [query: string, name: string, args: object, body: object][] = [
-  ["?view=counts", "read_inbox_counts", {}, { chats: 1, requests: 0, notices: 0 }],
+  ["?view=counts", "read_inbox_counts", {}, { me: third, chats: 1, requests: 0, notices: 0 }],
   ["?view=chats", "read_my_chats", { p_after: null }, { rows: [{ ...chat, last: message }], next: "next page" }],
   ["?view=chats&after=next%20page", "read_my_chats", { p_after: "next page" }, { rows: [], next: null }],
   ["?view=requests&after=next", "read_my_requests", { p_after: "next" }, { rows: [{ ...chat, state: "request", unread: 0, last: message }], next: null }],
-  [`?view=chat&id=${chatId}`, "read_chat", { p_chat_id: chatId, p_before: null }, { chat, messages: [message], next: null, seenByOther: null }],
-  [`?view=chat&id=${chatId}&before=older`, "read_chat", { p_chat_id: chatId, p_before: "older" }, { chat, messages: [{ messageId, mine: true, at, state: "removed" }], next: null, seenByOther: messageId }],
+  [`?view=chat&id=${chatId}`, "read_chat", { p_chat_id: chatId, p_before: null }, { me: third, chat, messages: [message], next: null, seenByOther: null }],
+  [`?view=chat&id=${chatId}&before=older`, "read_chat", { p_chat_id: chatId, p_before: "older" }, { me: third, chat, messages: [{ messageId, mine: true, at, state: "removed" }], next: null, seenByOther: messageId }],
   [`?view=with&id=${memberId}`, "read_chat_with", { p_member_id: memberId }, { from: third, other, chatId: null, message: "as_request" }],
   ["?view=received", "read_received_messages", { p_after: null }, { rows: [{ messageId, at, memberId: null }], next: null }],
   ["?view=records", "read_my_messages", { p_after: null }, { messages: [{ messageId, chatId, at, text: "Mine.", wine: null, photoIds: [mediaId] }], next: null }],
@@ -163,7 +163,7 @@ describe("reading the inbox", () => {
 
   it("doesn't take one chat or one person for another", async () => {
     await signIn();
-    replies.set(rpc("read_chat"), says(whole("chat", { chat: { ...chat, chatId: third }, messages: [message], next: null, seenByOther: null })));
+    replies.set(rpc("read_chat"), says(whole("chat", { me: third, chat: { ...chat, chatId: third }, messages: [message], next: null, seenByOther: null })));
     expect(await get(`?view=chat&id=${chatId}`)).toMatchObject({ status: 503 });
     for (const wrong of [{ ...other, memberId: third }, { state: "former" }]) {
       replies.set(rpc("read_chat_with"), says(whole("with", { other: wrong, chatId: null, message: "at_once" })));

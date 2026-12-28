@@ -10,12 +10,12 @@ import type { InboxRead } from "@/domains/pilot/inbox/port";
 import { readInbox, type Refused } from "../inbox-api";
 import inbox from "../inbox.module.css";
 import { chatHref, nameOf } from "../inbox-words";
-import { stops, Stopped } from "../stopped";
+import { stops } from "../stopped";
 import { useRecheckOnce } from "../use-inbox-list";
 import { Composer } from "./composer";
 import styles from "./chat.module.css";
 import { isUnsent } from "./outbox";
-import { KeptHere, OutgoingList } from "./outgoing-list";
+import { KeptHere, OutgoingList, StoppedChat } from "./outgoing-list";
 import { useChatPress } from "./use-chat-press";
 import { useGoingOn } from "./use-going-on";
 import { useKeptFromLoss, useOutbox } from "./use-outbox";
@@ -64,7 +64,7 @@ export function WithPerson({ memberId, accountId, check, onLed, onMade }: WithPe
     return () => stop.abort();
   }, [memberId, accountId, check, tries, recheck]);
 
-  if (problem && stops(problem)) return <Stopped refused={problem} />;
+  if (problem && stops(problem)) return <StoppedChat refused={problem} outbox={outbox} />;
   if (problem?.code === "INBOX_NOT_FOUND") {
     return (
       <div {...around} className={styles.chat} onClickCapture={settledPress}>

@@ -591,6 +591,13 @@ The Inbox and its place in the menu come with the code. Until the switch is on, 
 To stop new messages at once: `update public.surface_switches set is_on = false, changed_at = clock_timestamp() where kind = 'message';`
 Chats stay readable, and deleting, leaving, reporting and blocking go on.
 
+Two things are not there yet, so promise neither:
+
+- **Sharing a wine in a message.** `send_message` takes a wine, and the form sends none.
+- **Reporting from the inbox after a block.** Somebody can write, and block the other before that person opens the chat. The chat is
+  gone then. `read_received_messages` still lists the message for 30 days, but no screen shows that list. A chat that was open on
+  the page stays there to be reported.
+
 ### Opening the Feed: posts and comments
 
 The Feed's pages and its place in the menu (Home) come with the code. Writing stays off until the owner of the database switches it
@@ -618,9 +625,13 @@ functions, and the gate before a label photo is read.
 - **It rewrites `wine_pages` and locks it while it runs**, and then makes the words of every page. Reading and adding wines wait for
   that long. Adding fifty thousand pages with their words took about half a minute on a laptop.
 - **A search stops after four seconds** and the page says that it could not load. On fifty thousand pages the slowest search we tried took
-  about a quarter of a second on a laptop, and half a second with fifty thousand more pages whose words all begin or end the same.
+  about 0.4 seconds on a laptop, and half a second with fifty thousand more pages whose words all begin or end the same.
+- **Known limit: one search may use all of its four seconds.** Many starts of one word (`aa`, `aaa` and so on), typed where tens of
+  thousands of pages were made with words that all begin that way, are not bounded otherwise. The time limit then stops the search. How
+  many pages one person can add in an hour is limited.
 - **Finding needs no switch.** It shows what `wine_page` let people add. Adding stays off until that switch is on.
 - **It switches no label reader on.** There is none: `/api/pilot/label` refuses a photo with `LABEL_READER_OFF` before it reads it.
+  Nobody may call `start_label_reading` either: the migration that comes with a reader grants it to `authenticated`.
 - **The undo loses nothing that somebody wrote.** The words are made again from the pages. It stops with
   `FIND_WINES_DOWN_REQUIRES_NO_READING` while somebody started to read a label in the last hour.
 
