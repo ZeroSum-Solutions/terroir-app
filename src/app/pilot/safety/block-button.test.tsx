@@ -31,14 +31,15 @@ describe("the block button", () => {
 
   it("mutes instead, which closes nothing and does not count as a block", async () => {
     const server = pretendSafety();
-    const onBlocked = vi.fn();
-    await mount(<BlockButton memberId={member(ana)} accountId={bo} onBlocked={onBlocked} />);
+    const onBlocked = vi.fn(), onMuted = vi.fn();
+    await mount(<BlockButton memberId={member(ana)} accountId={bo} onBlocked={onBlocked} onMuted={onMuted} />);
     await click(button("Block or mute"));
     await click(button("Mute instead"));
     expect(server.sent).toMatchObject([{ command: { kind: "mute", memberId: member(ana) } }]);
     expect(dialog()!.textContent).toContain("Muted");
+    expect(onMuted).not.toHaveBeenCalled();
     await click(button("Close"));
-    expect([server.safety.sees(bo, post), onBlocked.mock.calls.length]).toEqual([true, 0]);
+    expect([server.safety.sees(bo, post), onBlocked.mock.calls.length, onMuted.mock.calls.length]).toEqual([true, 0, 1]);
   });
 
   const slowDown = () => Response.json({ code: "SAFETY_SLOW_DOWN" }, { status: 429 });
@@ -55,6 +56,21 @@ describe("the block button", () => {
     for (const name of presses) await click([...dialog()!.querySelectorAll("button")].find((one) => one.textContent === name)!);
     expect(dialog()!.textContent).toContain("Muted");
     expect(dialog()!.textContent?.includes("We don’t know if your block before that was saved too.")).toBe(unknown);
+  });
+
+  it.each([
+    ["a lost block", ["lost"], ["Block"], "Not now", [0, 0, 1]],
+    ["a refused block", [slowDown()], ["Block"], "Not now", [0, 0, 0]],
+    ["a refused mute after a lost one", ["lost", slowDown()], ["Mute instead", "Mute instead"], "Not now", [0, 0, 1]],
+    ["a mute after a lost block", ["lost"], ["Block", "Mute instead"], "Close", [0, 1, 1]],
+    ["a block after a lost block", ["lost"], ["Block", "Block"], "Close", [1, 0, 0]],
+  ] as const)("tells the page when it closes what may have been saved: %s", async (_what, answers, presses, last, calls) => {
+    const told = { onBlocked: vi.fn(), onMuted: vi.fn(), onUnsure: vi.fn() };
+    pretendSafety().next = [...answers];
+    await mount(<BlockButton memberId={member(ana)} accountId={bo} {...told} />);
+    await click(button("Block or mute"));
+    for (const name of [...presses, last]) await click([...dialog()!.querySelectorAll("button")].find((one) => one.textContent === name)!);
+    expect([told.onBlocked, told.onMuted, told.onUnsure].map((one) => one.mock.calls.length)).toEqual(calls);
   });
 
   it("does nothing when the person decides against it", async () => {
