@@ -1,10 +1,11 @@
-import { notReady } from "@/lib/pilot/not-ready";
+import { commandFeed } from "./feed-http";
+import { readFeed } from "./feed-reads";
 
-/** Feed: posts, comments and follows. Not connected yet. */
-export async function GET(): Promise<Response> {
-  return notReady();
+/** Feed: posts and the comments below them. Likes, following wines, a change of words and reading without an account are not open yet. */
+export async function GET(request: Request): Promise<Response> {
+  return readFeed(request);
 }
 
-export async function POST(): Promise<Response> {
-  return notReady();
+export async function POST(request: Request): Promise<Response> {
+  return commandFeed(request);
 }
