@@ -540,12 +540,22 @@ stops with `MEMBER_READS_REQUIRES_NO_USED_PHOTOS` if an item already uses a phot
   the history of one bottle.
 - **The undo stops once a unit was made or a bottle had a slot**, with `STORAGE_MAPS_DOWN_REQUIRES_NO_ROWS`. From then on, repair forward.
 
+### Migration 0213 on a database in use
+
+0213 adds one empty table for posts, and a trigger on `member_profiles`. It replaces four functions of Safety to know the new kind.
+
+- **Posts start switched off.** Until the row `post` of `surface_switches` is on, nobody can write one. Reading and deleting need no
+  switch. Switch it on only once people can report and block from the pages, and a moderator can hide a post.
+- **A profile that closes deletes its posts**, words and photos, in the same transaction. That can't be undone.
+- **The undo stops once a post exists**, also a deleted one, or a report of one, with `POSTS_DOWN_REQUIRES_NO_ROWS`. From then on,
+  repair forward.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211` and `0212`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212` and `0213`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.

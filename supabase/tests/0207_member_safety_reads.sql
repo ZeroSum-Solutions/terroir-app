@@ -226,9 +226,9 @@ select is(pg_temp.walk('read_my_reports(%L)','reportId'),'2 60 60','sixty at one
 update public.moderator_grants set revoked_at=clock_timestamp() where actor_id=pg_temp.actor(3);
 select is(public.read_my_standing()->'body'->>'moderator','false','a grant that was taken back');
 create temporary table s_desk as select public.read_case_desk('open',null) j from pg_temp.as_user(1);
-select pg_temp.rep(pg_temp.key(2010),1,8,7,'spam',now()-interval '1 year','post');
+select pg_temp.rep(pg_temp.key(2010),1,8,7,'spam',now()-interval '1 year','message');
 select is(public.read_case_desk('open',null),(select j from s_desk),'a case of a kind that is_party doesn''t know closes no other') from pg_temp.as_user(1);
-select throws_ok($$select public.read_case('post',pg_temp.key(2010),null)$$,'42501','SAFETY_NOT_OPEN','and nobody opens it');
+select throws_ok($$select public.read_case('message',pg_temp.key(2010),null)$$,'42501','SAFETY_NOT_OPEN','and nobody opens it');
 
 -- Fifty cases for max and then two of his own, later than any other. His page says nothing of what he may not see.
 select pg_temp.rep(pg_temp.key(3000+n),1,8,case when n<=50 then 7 else 2 end,'spam',now()+interval '1 year'+n*interval '1 second') from generate_series(1,52) n;
