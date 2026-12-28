@@ -1,0 +1,83 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useEffectEvent, useState } from "react";
+
+import { askForAge } from "@/lib/pilot/age-visit";
+import { confirmAccount, sessionCount } from "@/lib/pilot/page-account";
+import type { WinesRead } from "@/domains/pilot/wines/port";
+import { mayPass } from "../setup/held-screen";
+import { useSessionRevision, type Refused } from "../setup/setup-api";
+import { useRetryOnReconnect } from "../shell/connection-notice";
+import { findAddress, type Asked } from "./find-address";
+import type { WinePageRow } from "./wine-row";
+import { readChoices, readFound } from "./wines-api";
+
+type Read = { stamp: string; wines: WinePageRow[]; next: string | null };
+/** `cursor` is null for the first part of a list. `again` grows with each new try. */
+type Place = { stamp: string; cursor: string | null; again: number };
+
+/**
+ * The wines that `asked` finds, part by part. They are the same for everyone, so a return to the tab doesn't ask again: nobody
+ * loses the parts they opened. Another sign-in does, because the age answer behind the list may be another.
+ */
+export function useFound(asked: Asked) {
+  const { changes } = useSessionRevision();
+  const router = useRouter();
+  const stamp = `${changes} ${findAddress(asked)}`;
+  const [read, setRead] = useState<Read | null>(null);
+  const [failed, setFailed] = useState<{ place: Place; refused: Refused } | null>(null);
+  const [asking, setPlace] = useState<Place>({ stamp, cursor: null, again: 0 });
+  const place = asking.stamp === stamp ? asking : { stamp, cursor: null, again: asking.again };
+  const { cursor, again } = place;
+
+  const load = useEffectEvent((signal: AbortSignal) => {
+    const started = sessionCount();
+    void readFound(asked, cursor, signal).then((sent) => {
+      if (signal.aborted || started !== sessionCount()) return;
+      if (!sent.ok) {
+        if (!askForAge(sent.code, router)) setFailed({ place: { stamp, cursor, again }, refused: sent });
+        return;
+      }
+      if (sent.data.accountId !== null && !confirmAccount(sent.data.accountId)) return;
+      const { wines, next } = sent.data.body;
+      const rows = wines.flatMap((wine) => wine.from === "page" ? [wine] : []);
+      setFailed(null);
+      // A page added meanwhile can move a row, so one that is here already is not added twice.
+      setRead((before) => {
+        const kept = cursor === null || before?.stamp !== stamp ? [] : before.wines, had = new Set(kept.map(({ wineId }) => wineId));
+        return { stamp, wines: [...kept, ...rows.filter(({ wineId }) => !had.has(wineId))], next };
+      });
+    });
+  });
+  useEffect(() => {
+    const controller = new AbortController();
+    load(controller.signal);
+    return () => controller.abort();
+  }, [stamp, cursor, again]);
+
+  const list = read?.stamp === stamp ? read : null;
+  const refused = failed?.place.stamp === stamp && failed.place.cursor === cursor && failed.place.again === again ? failed.refused : null;
+  const retry = () => setPlace({ stamp, cursor, again: again + 1 });
+  useRetryOnReconnect(refused !== null && mayPass(refused), retry);
+  return {
+    list, refused, retry,
+    /** From the top, for the same wines. */
+    restart: () => setPlace({ stamp, cursor: null, again: again + 1 }),
+    /** The next part is on its way. */
+    isGoingOn: list !== null && refused === null && cursor !== null && cursor === list.next,
+    more: () => { if (list?.next) setPlace({ stamp, cursor: list.next, again }); },
+  };
+}
+
+/** What there is to browse by. It only helps to choose, so without an answer the form works by its words and years alone. */
+export function useChoices(country: string): WinesRead<"choices"> | null {
+  const { changes } = useSessionRevision();
+  const [choices, setChoices] = useState<WinesRead<"choices"> | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    void readChoices(country, controller.signal).then((sent) => { if (sent.ok && !controller.signal.aborted) setChoices(sent.data.body); });
+    return () => controller.abort();
+  }, [country, changes]);
+  return choices;
+}

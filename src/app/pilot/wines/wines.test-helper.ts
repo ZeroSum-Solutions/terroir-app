@@ -4,15 +4,16 @@ import { beforeEach, vi } from "vitest";
 import { CATALOGS, MEMBER_ORIGIN, WINES_REFUSALS, winesQuerySchema, winesRequestSchema, type WinesCommand, type WinesQuery, type WinesRead, type WinesRefusalCode } from "@/domains/pilot/wines/port";
 
 /**
- * A pretend server for the wine page. It checks each request with the port's schemas, and the screen checks each answer with
- * them, so neither side can drift from the port. It keeps one page and a list of the reader's own wines. A test changes
+ * A pretend server for the Wines pages. It checks each request with the port's schemas, and the screen checks each answer with
+ * them, so neither side can drift from the port. It keeps one page, a list of the reader's own wines and the rows that finding gives. A test changes
  * `server` to sign someone in or to spoil an answer.
  */
 type OwnWine = WinesRead<"mine">["wines"][number];
+type Row = Extract<WinesRead<"find">["wines"][number], { from: "page" }>;
 type Reply = () => Response;
 const passOn = async (reply: Reply) => reply();
 export const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-export const WINE = uuid(1), OLD_ID = uuid(2), Y2019 = uuid(19), Y2020 = uuid(20), NV = uuid(21), ADA = uuid(100), BEN = uuid(200);
+export const WINE = uuid(1), OLD_ID = uuid(2), Y2019 = uuid(19), Y2020 = uuid(20), NV = uuid(21), ADA = uuid(100), BEN = uuid(200), NEW = uuid(300);
 
 const typed = { ...MEMBER_ORIGIN, confidence: "low" as const }, listed = { ...CATALOGS.xwines, confidence: "medium" as const };
 export const PAGE: WinesRead<"wine"> = {
@@ -25,12 +26,21 @@ export const own = (n: number, more: Partial<OwnWine> = {}): OwnWine => ({
 });
 export const LINKED = { wineId: WINE, editionId: Y2019 };
 
+export const row = (n: number, more: Partial<Row> = {}): Row => ({
+  from: "page", wineId: uuid(n), checked: false, origin: typed, producer: "Clos Exemple", name: `Cuvée ${n}`, style: "red", country: "France", region: "Gard", years: { first: 2018, last: 2020 }, fit: null, ...more,
+});
+export const CHOICES: WinesRead<"choices"> = {
+  styles: [{ value: "red", wines: 2 }], countries: [{ value: "France", wines: 2 }, { value: "Italia", wines: 1 }], regions: [{ value: "Gard", wines: 2 }], grapes: [{ value: "Syrah", wines: 1 }], years: { first: 2018, last: 2020 },
+};
+
 export const server = {
+  /** What there is to find, and those of them whose names are the same as the ones somebody adds. */
+  rows: [] as Row[], same: [] as Row[], choices: CHOICES,
   page: PAGE, account: null as string | null, wines: [] as OwnWine[],
-  /** How many rows of `mine` one answer holds. */
+  /** How many rows of `mine` or `find` one answer holds. */
   limit: 50,
-  reads: [] as WinesQuery[], sent: [] as WinesCommand[],
-  onRead: passOn as (reply: Reply, query: WinesQuery) => Promise<Response>, onSend: passOn as (reply: Reply) => Promise<Response>,
+  reads: [] as WinesQuery[], sent: [] as WinesCommand[], keys: [] as string[],
+  onRead: passOn as (reply: Reply, query: WinesQuery) => Promise<Response>, onSend: passOn as (reply: Reply) => Promise<Response>, onAccount: passOn as (reply: Reply) => Promise<Response>,
 };
 export function refusal(code: WinesRefusalCode): Response {
   const { status, message } = WINES_REFUSALS[code];
@@ -42,6 +52,12 @@ function read(query: WinesQuery): Response {
   const answer = (body: unknown) => Response.json({ version: 1, accountId: server.account, view: query.view, body });
   if (query.view === "wine") return query.id !== WINE && query.id !== OLD_ID ? refusal("WINES_NOT_FOUND")
     : answer({ ...server.page, editionId: server.page.vintages.find(({ editionId }) => editionId === query.edition)?.editionId ?? null });
+  if (query.view === "choices") return answer({ ...server.choices, regions: query.country === "Italia" ? [{ value: "Puglia", wines: 1 }] : server.choices.regions });
+  if (query.view === "find") {
+    const { text } = query, all = server.rows.filter(({ producer, name }) => !text || `${producer} ${name}`.toLowerCase().includes(text.toLowerCase()));
+    const from = Number(query.cursor ?? 0), to = from + server.limit;
+    return answer({ wines: all.slice(from, to).map((one) => ({ ...one, fit: text ? "exact" : null })), next: to < all.length ? String(to) : null, catalogs: [] });
+  }
   if (query.view !== "mine") throw new Error(`Not a read of this page: ${query.view}`);
   if (server.account === null) return signedOut();
   const rows = server.wines.filter(({ wine, canLink }) => query.id ? wine?.wineId === query.id : wine === null && canLink), start = Number(query.cursor ?? 0), end = start + server.limit;
@@ -50,8 +66,16 @@ function read(query: WinesQuery): Response {
 function run(body: string): Response {
   const { accountId, operationKey, command } = winesRequestSchema.parse(JSON.parse(body));
   server.sent.push(command);
+  server.keys.push(operationKey);
   if (server.account === null) return signedOut();
   if (accountId !== server.account) return refusal("ACCOUNT_CHANGED");
+  if (command.kind === "add_wine") {
+    const pages = server.same.filter(({ wineId }) => !command.notThese.includes(wineId)).slice(0, 10).map(({ fit: _, ...page }) => page);
+    if ("catalog" in command.wine) throw new Error("Not a command of this page: a catalog entry");
+    const { producer, name, style } = command.wine;
+    const result = pages.length > 0 ? { outcome: "choose", pages } : { outcome: "added", wine: { wineId: NEW, editionId: command.vintage === null ? null : Y2020, producer, name, vintage: command.vintage, style } };
+    return Response.json({ version: 1, operationKey, replayed: false, kind: "add_wine", result });
+  }
   if (command.kind !== "link" && command.kind !== "unlink") throw new Error(`Not a command of this page: ${command.kind}`);
   const { kind, packageId } = command, wine = kind === "link" ? LINKED : null;
   server.wines = server.wines.map((one) => one.packageId === packageId ? { ...one, wine } : one);
@@ -61,12 +85,13 @@ function run(body: string): Response {
 /** Call it once at the top of a test file. */
 export function installWinesServer(): void {
   beforeEach(() => {
-    Object.assign(server, { page: PAGE, account: null, wines: [], limit: 50, reads: [], sent: [], onRead: passOn, onSend: passOn });
+    Object.assign(server, { page: PAGE, account: null, wines: [], limit: 50, reads: [], sent: [], keys: [], rows: [], same: [], choices: CHOICES, onRead: passOn, onSend: passOn, onAccount: passOn });
     sessionStorage.clear();
     // The page still knows whose it was in the test before.
     window.dispatchEvent(new Event("terroir:session-changed"));
     vi.stubGlobal("fetch", vi.fn((address: string, init?: RequestInit) => {
       const url = new URL(address, "http://local.test");
+      if (url.pathname === "/api/pilot/account") return server.onAccount(() => server.account === null ? signedOut() : Response.json({ accountId: server.account, email: null }));
       if (url.pathname !== "/api/pilot/wines") throw new Error(`Not a Wines request: ${address}`);
       if (init?.method === "POST") return server.onSend(() => run(String(init.body)));
       const query = winesQuerySchema.parse(Object.fromEntries(url.searchParams));
