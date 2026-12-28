@@ -11,6 +11,7 @@ import { HeldScreen } from "../setup/held-screen";
 import { CARD, PRIMARY_LINK } from "../setup/setup-api";
 import { AddForm } from "./add-form";
 import { ADD_ADDRESS } from "./find-address";
+import { dropDraft } from "./last-draft";
 import { signInTo } from "./wines-api";
 
 const FIND = "/pilot/wines";
@@ -60,7 +61,7 @@ function SignedIn() {
     </div>
   ) : <p role="status" className="text-control text-ink-soft">Checking who is signed in…</p>;
   return (
-    <HeldScreen held={state.kind === "ready" ? null : { message: failure }} onRetry={reload} onClear={() => setCleared((value) => value + 1)}>
+    <HeldScreen held={state.kind === "ready" ? null : { message: failure }} onRetry={reload} onClear={() => { dropDraft(); setCleared((value) => value + 1); }}>
       <AddForm key={`${accountId} ${session} ${cleared}`} accountId={accountId} page={ADD_ADDRESS} onSomeoneElse={reload} />
     </HeldScreen>
   );

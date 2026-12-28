@@ -25,6 +25,15 @@ const fill = (page: Element, values: Record<string, string | true>) => act(async
   }
 });
 const submit = (page: Element) => act(async () => { page.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+/** Presses a link as a person does, and says whether the browser would follow it. */
+async function follows(link: Element): Promise<boolean> {
+  let went = false;
+  const last = (event: Event) => { went = !event.defaultPrevented; event.preventDefault(); };
+  window.addEventListener("click", last);
+  await click(link);
+  window.removeEventListener("click", last);
+  return went;
+}
 const NAMES = { producer: "Clos Exemple", name: "Cuvée Neuve" };
 const added = (more: object = {}, notThese: string[] = []) =>
   ({ kind: "add_wine", wine: { producer: "Clos Exemple", name: "Cuvée Neuve", style: null, country: null, region: null, grapes: [], ...more }, vintage: null, notThese });
@@ -118,6 +127,62 @@ describe("adding a wine", () => {
     expect(alert.textContent).toContain(message);
     if (way) expect(alert.parentElement!.querySelector("a")!.getAttribute("href")).toBe(way);
     expect([input(page, "name").value, input(page, "name").disabled]).toEqual(["Cuvée Neuve", false]);
+  });
+
+  it.each([
+    ["PEOPLE_NOT_JOINED", "Finish joining"], ["PEOPLE_AGE_NEEDED", "Answer on Your profile"], ["PEOPLE_CONSENT_NEEDED", "Answer on Your profile"],
+  ])("lets somebody follow the way on after %s, holds every other way, and has the form as it was when they come back", async (code, words) => {
+    const page = await open();
+    server.onSend = async () => Response.json({ code, message: "Not yet." }, { status: 403 });
+    await fill(page, { ...NAMES, style: "red", nonVintage: true });
+    await submit(page);
+    const link = (name: string) => [...page.querySelectorAll("a")].find((one) => one.textContent === name)!;
+    expect(await follows(link("Back to finding wines"))).toBe(false);
+    expect(visible(page)).toContain("This wine isn’t added yet.");
+    expect(await follows(link(words))).toBe(true);
+    await cleanup();
+    const back = await open();
+    expect(["producer", "name", "style", "nonVintage"].map((name) => name === "nonVintage" ? input(back, name).checked : input(back, name).value)).toEqual(["Clos Exemple", "Cuvée Neuve", "red", true]);
+    let left = true;
+    await act(async () => { left = requestWorkspaceNavigation("/pilot/feed"); });
+    expect(left).toBe(false);
+    server.onSend = async (reply) => reply();
+    await submit(back);
+    expect(server.sent).toEqual([{ ...added({ style: "red" }), vintage: "non_vintage" }]);
+    await cleanup();
+    expect(input(await open(), "name").value).toBe("");
+  });
+
+  it("gives what was typed back to nobody else, and not after another sign-in", async () => {
+    const refusedWith = async () => {
+      const page = await open();
+      server.onSend = async () => Response.json({ code: "PEOPLE_NOT_JOINED", message: "Join first." }, { status: 403 });
+      await fill(page, NAMES);
+      await submit(page);
+      await cleanup();
+    };
+    await refusedWith();
+    expect(input(await open(BEN), "name").value).toBe("");
+    await cleanup();
+    await sessionChanged();
+    await refusedWith();
+    await sessionChanged();
+    expect(input(await open(), "name").value).toBe("");
+    expect(JSON.stringify([{ ...sessionStorage }, { ...localStorage }, window.location.href])).not.toContain("Exemple");
+  });
+
+  it("stops when there are too many wines with the same names, and never forgets one that was looked at", async () => {
+    server.same = Array.from({ length: 101 }, (_, n) => row(n + 1, { name: "Cuvée Neuve" }));
+    const page = await open();
+    await fill(page, NAMES);
+    await submit(page);
+    for (let n = 0; n < 10; n += 1) await click(button(page, "None of these, add mine"));
+    expect([...page.querySelectorAll("li a")].map((one) => one.getAttribute("href"))).toEqual([`/pilot/wines?id=${uuid(101)}`]);
+    expect(button(page, "None of these, add mine")).toBeUndefined();
+    expect(visible(page)).toContain("Too many wines here have this producer and name");
+    expect(server.sent).toHaveLength(11);
+    await click(button(page, "Change what I typed"));
+    expect(input(page, "name").value).toBe("Cuvée Neuve");
   });
 
   it("keeps what was typed over a return to the tab, and gives somebody else an empty form", async () => {

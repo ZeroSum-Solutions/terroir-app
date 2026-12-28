@@ -200,14 +200,19 @@ export function useLeaveGuard(dirty: boolean, hold?: (event: Event) => boolean):
 /**
  * `useLeaveGuard` for typing that only this page holds. A tab or link that is turned away says why, in a line the
  * form draws where it likes (or nothing, while nothing is held), so the page never just refuses. `words` are for the
- * form as it is now, and stay so while the line is shown.
+ * form as it is now, and stay so while the line is shown. `wayOn` is an address that is let through all the same: the
+ * page keeps the typing for the way back.
  */
-export function useLeaveGuardWithWords(dirty: boolean, words: string): ReactNode {
+export function useLeaveGuardWithWords(dirty: boolean, words: string, wayOn: string | null = null): ReactNode {
   const { reason, show } = useHeldReason();
   const [refused, setRefused] = useState(false);
   if (!dirty && refused) setRefused(false);
   // Another form on the page may have turned the same tab away and said why. One reason at a time, so neither scrolls the other off.
-  const hold = useCallback((event: Event) => { if (!event.defaultPrevented) { setRefused(true); show(); } return true; }, [show]);
+  const hold = useCallback((event: Event) => {
+    if (wayOn !== null && event instanceof CustomEvent && event.detail?.destination === wayOn) return false;
+    if (!event.defaultPrevented) { setRefused(true); show(); }
+    return true;
+  }, [show, wayOn]);
   useLeaveGuard(dirty, hold);
   return refused && dirty ? createElement("p", { ref: reason, role: "alert", className: "text-control text-risk-ink" }, words) : null;
 }
