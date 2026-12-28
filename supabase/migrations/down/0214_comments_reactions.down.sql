@@ -78,10 +78,10 @@ begin
  if not member_internal.can_see(mine.actor_id,'post',p_post_id) then raise exception using errcode='42501',message='FEED_NOT_FOUND';end if;
  return member_internal.safety_answer('post',jsonb_build_object('state','shown','post',member_internal.post_view(mine.actor_id,found)));
 end $$;
-drop function public.read_comments(uuid,text),public.delete_comment(uuid,jsonb),public.add_comment(uuid,jsonb),
+drop function public.read_comments(uuid,text),public.change_audience(uuid,jsonb),public.delete_comment(uuid,jsonb),public.add_comment(uuid,jsonb),
  member_internal.comments_for(uuid,uuid),member_internal.comment_opens(uuid,public.comments,boolean),member_internal.writer_opens(uuid,uuid,uuid);
 drop table public.comments;
 delete from public.surface_switches where kind='comment';
 delete from public.write_allowances where action='comment';
-delete from member_internal.requests where kind in ('add_comment','delete_comment');
+delete from member_internal.requests where kind in ('add_comment','delete_comment','change_audience');
 notify pgrst,'reload schema';

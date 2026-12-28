@@ -1,5 +1,5 @@
 -- 0214: comments, the second step of the feed. The contract is src/domains/pilot/feed/port.ts. Not here yet, and named in "IN STEPS"
--- there: likes, notices, visitors and a change of audience. Additive: one table, one trigger on member_profiles, three functions.
+-- there: likes, notices and visitors. Additive: one table, one trigger on member_profiles, four functions.
 -- Requires 0213. Replaces 0213's item_facts, can_see, could_open, is_party, lock_case, post_view and read_post, and 0204's
 -- review_refusal, which learn the kind `comment`.
 --
@@ -9,8 +9,8 @@
 -- A PROFILE THAT CLOSES, by any path, deletes its comments in the same transaction.
 -- LOCKS: the account, one's own profile, the other people by member id, the post, the comment. Then the state is read again.
 --
--- Refusals (SQLSTATE, message): 22023 FEED_REQUEST_INVALID, 23505 FEED_KEY_CONFLICT, 42501 FEED_NOT_FOUND, PT409 FEED_POST_CHANGED,
--- and those of 0199 to 0206.
+-- Refusals (SQLSTATE, message): 22023 FEED_REQUEST_INVALID, 23505 FEED_KEY_CONFLICT, 42501 FEED_NOT_FOUND, PT409 FEED_POST_CHANGED and
+-- FEED_AUDIENCE_FIXED, and those of 0199 to 0206.
 do $$begin
  if to_regprocedure('public.read_post(uuid)') is null then
   raise exception using errcode='55000',message='COMMENTS_REACTIONS_REQUIRES_0213';end if;
@@ -172,9 +172,9 @@ create function public.add_comment(p_operation_key uuid,p_command jsonb) returns
 language plpgsql volatile security definer set search_path='' as $$
 declare uuid_shape constant text:='^"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"$';mine public.member_profiles%rowtype;prior jsonb;post uuid;answered uuid;other uuid;made uuid;
 begin
- if p_operation_key is null or jsonb_typeof(p_command) is distinct from 'object' or not p_command ?& array['kind','postId','replyTo','audience','text']
- or p_command-array['kind','postId','replyTo','audience','text']<>'{}' or p_command->'kind'<>'"add_comment"' or (p_command->'postId')::text !~ uuid_shape
- or not (p_command->'replyTo'='null' or (p_command->'replyTo')::text ~ uuid_shape) or p_command->'audience' not in ('"everyone"','"members"','"followers"','"only_me"')
+ if p_operation_key is null or jsonb_typeof(p_command) is distinct from 'object' or not p_command ?& array['kind','postId','replyTo','text']
+ or p_command-array['kind','postId','replyTo','text']<>'{}' or p_command->'kind'<>'"add_comment"' or (p_command->'postId')::text !~ uuid_shape
+ or not (p_command->'replyTo'='null' or (p_command->'replyTo')::text ~ uuid_shape)
  or jsonb_typeof(p_command->'text')<>'string' or not member_internal.words_ok(p_command->>'text',1000) then raise exception using errcode='22023',message='FEED_REQUEST_INVALID';end if;
  mine:=member_internal.writer_profile();
  prior:=member_internal.replay('FEED',mine.actor_id,'add_comment',p_operation_key,p_command);
@@ -193,9 +193,6 @@ begin
  perform member_internal.assert_can_act(mine.actor_id,'comment','comment');
  if not member_internal.can_see(mine.actor_id,'post',post) or (answered is not null and not member_internal.can_see(mine.actor_id,'comment',answered)) then
   raise exception using errcode='42501',message='FEED_NOT_FOUND';end if;
- -- Wider than the person was told: nobody's words reach readers they didn't write for.
- if (select array_position(o,p.audience)<array_position(o,p_command->>'audience') from public.posts p,(select array['everyone','members','followers','only_me'] o) x where p.post_id=post) then
-  raise exception using errcode='PT409',message='FEED_POST_CHANGED';end if;
  insert into public.comments(post_id,author_member_id,reply_to,text) values(post,mine.member_id,answered,p_command->>'text') returning comment_id into made;
  return member_internal.remember(mine.actor_id,'add_comment',p_operation_key,p_command,
   jsonb_build_object('version',1,'operationKey',p_operation_key,'kind','add_comment','postId',post,'commentId',made));
@@ -221,6 +218,32 @@ begin
  if not found then raise exception using errcode='42501',message='FEED_NOT_FOUND';end if;
  return member_internal.remember(mine.actor_id,'delete_comment',p_operation_key,p_command,
   jsonb_build_object('version',1,'operationKey',p_operation_key,'kind','delete_comment','commentId',gone));
+end $$;
+
+-- Only to fewer readers, which is taking something back: no switch, rate, age or suspension stops it, nor does a moderator's hide.
+create function public.change_audience(p_operation_key uuid,p_command jsonb) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare sizes constant text[]:=array['everyone','members','followers','only_me'];mine public.member_profiles%rowtype;prior jsonb;post uuid;now_is public.posts%rowtype;step integer;
+begin
+ if p_operation_key is null or jsonb_typeof(p_command) is distinct from 'object' or not p_command ?& array['kind','postId','expectedVersion','audience']
+ or p_command-array['kind','postId','expectedVersion','audience']<>'{}' or p_command->'kind'<>'"change_audience"'
+ or (p_command->'postId')::text !~ '^"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"$' or p_command->'audience' not in ('"everyone"','"members"','"followers"','"only_me"')
+ or (case when (p_command->'expectedVersion')::text ~ '^[1-9][0-9]{0,15}$' then (p_command->>'expectedVersion')::bigint>9007199254740991 else true end) then
+  raise exception using errcode='22023',message='FEED_REQUEST_INVALID';end if;
+ mine:=member_internal.writer_profile();
+ prior:=member_internal.replay('FEED',mine.actor_id,'change_audience',p_operation_key,p_command);
+ if prior is not null then return prior;end if;
+ post:=(p_command->>'postId')::uuid;
+ if not exists(select 1 from public.posts p where p.post_id=post and p.author_member_id=mine.member_id) then raise exception using errcode='42501',message='FEED_NOT_FOUND';end if;
+ perform member_internal.lock_item('post',post);
+ select * into now_is from public.posts p where p.post_id=post and p.deleted_at is null;
+ if not found then raise exception using errcode='42501',message='FEED_NOT_FOUND';end if;
+ if now_is.version<>(p_command->>'expectedVersion')::bigint then raise exception using errcode='PT409',message='FEED_POST_CHANGED';end if;
+ step:=array_position(sizes,p_command->>'audience')-array_position(sizes,now_is.audience);
+ if step<0 then raise exception using errcode='PT409',message='FEED_AUDIENCE_FIXED';end if;
+ if step>0 then update public.posts p set audience=p_command->>'audience',version=p.version+1 where p.post_id=post returning * into now_is;end if;
+ return member_internal.remember(mine.actor_id,'change_audience',p_operation_key,p_command,
+  jsonb_build_object('version',1,'operationKey',p_operation_key,'kind','change_audience','postId',post,'postVersion',now_is.version));
 end $$;
 
 -- Oldest first, fifty a page. A comment that this reader doesn't find keeps its place, without a word on why, only while one that they
@@ -250,6 +273,6 @@ end $$;
 alter table public.comments enable row level security;
 revoke all on public.comments from public,anon,authenticated,service_role;
 revoke all on all functions in schema member_internal from public,anon,authenticated,service_role;
-revoke all on function public.add_comment(uuid,jsonb),public.delete_comment(uuid,jsonb),public.read_comments(uuid,text) from public,anon,authenticated,service_role;
-grant execute on function public.add_comment(uuid,jsonb),public.delete_comment(uuid,jsonb),public.read_comments(uuid,text) to authenticated;
+revoke all on function public.add_comment(uuid,jsonb),public.delete_comment(uuid,jsonb),public.change_audience(uuid,jsonb),public.read_comments(uuid,text) from public,anon,authenticated,service_role;
+grant execute on function public.add_comment(uuid,jsonb),public.delete_comment(uuid,jsonb),public.change_audience(uuid,jsonb),public.read_comments(uuid,text) to authenticated;
 notify pgrst,'reload schema';

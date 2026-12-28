@@ -21,8 +21,8 @@ create function pg_temp.post_it(who integer,k integer,p_text text,p_audience tex
 begin perform pg_temp.as_user(who);return (public.create_post(pg_temp.key(k),jsonb_build_object('kind','create_post','asPage',null,'audience',p_audience,'text',p_text,'wines','[]'::jsonb,'photos',null))->>'postId')::uuid;end $$;
 create function pg_temp.unpost(who integer,k integer,p_post uuid) returns jsonb language plpgsql as $$
 begin perform pg_temp.as_user(who);return public.delete_post(pg_temp.key(k),jsonb_build_object('kind','delete_post','postId',p_post));end $$;
-create function pg_temp.say(p_post uuid,p_text text,p_audience text,p_reply uuid default null) returns jsonb language sql as $$
- select jsonb_build_object('kind','add_comment','postId',p_post,'replyTo',p_reply,'audience',p_audience,'text',p_text) $$;
+create function pg_temp.say(p_post uuid,p_text text,p_reply uuid default null) returns jsonb language sql as $$
+ select jsonb_build_object('kind','add_comment','postId',p_post,'replyTo',p_reply,'text',p_text) $$;
 create function pg_temp.add(who integer,k integer,p_command jsonb) returns jsonb language plpgsql as $$ begin perform pg_temp.as_user(who);return public.add_comment(pg_temp.key(k),p_command);end $$;
 create function pg_temp.del(who integer,k integer,p_comment uuid) returns jsonb language plpgsql as $$
 begin perform pg_temp.as_user(who);return public.delete_comment(pg_temp.key(k),jsonb_build_object('kind','delete_comment','commentId',p_comment));end $$;
@@ -63,7 +63,7 @@ insert into s_post select a,pg_temp.post_it(1,30+n::integer,'For '||a,a) from un
 
 -- Off until somebody turns it on.
 select is((select is_on from public.surface_switches where kind='comment'),false,'comments land switched off');
-select is(pg_temp.said($$select pg_temp.add(8,40,pg_temp.say(pg_temp.post('everyone'),'Hello','everyone'))$$),'42501 SAFETY_NOT_OPEN','so a direct call is refused');
+select is(pg_temp.said($$select pg_temp.add(8,40,pg_temp.say(pg_temp.post('everyone'),'Hello'))$$),'42501 SAFETY_NOT_OPEN','so a direct call is refused');
 select is((select count(*)::integer from public.comments),0,'and nothing is saved');
 update public.surface_switches set is_on=true where kind='comment';
 
@@ -71,45 +71,44 @@ update public.surface_switches set is_on=true where kind='comment';
 select is((select string_agg(r||':'||p,' ') from unnest(array['anon','authenticated','service_role']) r,unnest(array['select','insert','update','delete']) p where has_table_privilege(r,'public.comments',p)),null,'nobody reads or writes the table');
 select is((select relrowsecurity from pg_class where oid='public.comments'::regclass),true,'row security is on');
 select is((select string_agg(r||' '||p.proname,', ' order by r,p.proname) from pg_proc p,unnest(array['anon','authenticated','service_role']) r where p.pronamespace='public'::regnamespace
- and p.proname in ('add_comment','delete_comment','read_comments','read_post') and has_function_privilege(r,p.oid,'execute')),'authenticated add_comment, authenticated delete_comment, authenticated read_comments, authenticated read_post','one role for each function');
+ and p.proname in ('add_comment','change_audience','delete_comment','read_comments','read_post') and has_function_privilege(r,p.oid,'execute')),'authenticated add_comment, authenticated change_audience, authenticated delete_comment, authenticated read_comments, authenticated read_post','one role for each function');
 select is((select count(*)::integer from pg_proc p,unnest(array['anon','authenticated','service_role']) r where p.pronamespace='member_internal'::regnamespace and has_function_privilege(r,p.oid,'execute')),0,'and none for the inner ones');
 select is((select hourly from public.write_allowances where action='comment'),120,'a hundred and twenty an hour');
 
 -- Writing.
 create temporary table s_said(what text primary key,id uuid);
 create function pg_temp.c(p_what text) returns uuid language sql as $$ select p.id from pg_temp.s_said p where p.what=p_what $$;
-create temporary table s_first as select pg_temp.add(8,41,pg_temp.say(pg_temp.post('everyone'),'First','everyone')) j;
+create temporary table s_first as select pg_temp.add(8,41,pg_temp.say(pg_temp.post('everyone'),'First')) j;
 insert into s_said select 'first',(j->>'commentId')::uuid from s_first;
 select is((select j-'commentId' from s_first),jsonb_build_object('version',1,'operationKey',pg_temp.key(41),'replayed',false,'kind','add_comment','postId',pg_temp.post('everyone')),'the whole receipt');
-select is(pg_temp.add(8,41,pg_temp.say(pg_temp.post('everyone'),'First','everyone')),(select j||'{"replayed":true}' from s_first),'the same key answers the same');
+select is(pg_temp.add(8,41,pg_temp.say(pg_temp.post('everyone'),'First')),(select j||'{"replayed":true}' from s_first),'the same key answers the same');
 select is((select count(*)::integer from public.comments),1,'and writes nothing twice');
-select is(pg_temp.said($$select pg_temp.add(8,41,pg_temp.say(pg_temp.post('everyone'),'Other','everyone'))$$),'23505 FEED_KEY_CONFLICT','another command under it is refused');
+select is(pg_temp.said($$select pg_temp.add(8,41,pg_temp.say(pg_temp.post('everyone'),'Other'))$$),'23505 FEED_KEY_CONFLICT','another command under it is refused');
 select is((select count(*)::integer from member_internal.requests r where r.kind='add_comment' and to_jsonb(r)::text like '%First%'),0,'no stored answer holds the words');
-insert into s_said select 'second',(pg_temp.add(1,42,pg_temp.say(pg_temp.post('everyone'),'Second','everyone',pg_temp.c('first')))->>'commentId')::uuid;
-insert into s_said select 'third',(pg_temp.add(2,43,pg_temp.say(pg_temp.post('everyone'),'Third','everyone',pg_temp.c('second')))->>'commentId')::uuid;
-insert into s_said select 'members',(pg_temp.add(8,44,pg_temp.say(pg_temp.post('members'),'Below','members'))->>'commentId')::uuid;
+insert into s_said select 'second',(pg_temp.add(1,42,pg_temp.say(pg_temp.post('everyone'),'Second',pg_temp.c('first')))->>'commentId')::uuid;
+insert into s_said select 'third',(pg_temp.add(2,43,pg_temp.say(pg_temp.post('everyone'),'Third',pg_temp.c('second')))->>'commentId')::uuid;
+insert into s_said select 'members',(pg_temp.add(8,44,pg_temp.say(pg_temp.post('members'),'Below'))->>'commentId')::uuid;
 select is(pg_temp.said(format('select pg_temp.add(%s,%s,%L)',who,500+row_number() over (),c)),want,w) from (values
- (2,pg_temp.say(pg_temp.post('followers'),'x','followers'),'42501 FEED_NOT_FOUND','a post for followers, by who isn''t one'),
- (2,pg_temp.say(pg_temp.post('only_me'),'x','only_me'),'42501 FEED_NOT_FOUND','a private one'),
- (4,pg_temp.say(pg_temp.post('everyone'),'x','everyone'),'42501 FEED_NOT_FOUND','blocked by its author'),
- (2,pg_temp.say(pg_temp.key(999),'x','everyone'),'42501 FEED_NOT_FOUND','one there is not'),
- (5,pg_temp.say(pg_temp.post('everyone'),'x','everyone',pg_temp.c('first')),'42501 FEED_NOT_FOUND','an answer to somebody they blocked'),
- (2,pg_temp.say(pg_temp.post('members'),'x','members',pg_temp.c('first')),'42501 FEED_NOT_FOUND','an answer to a comment below another post'),
- (2,pg_temp.say(pg_temp.post('everyone'),'x','everyone',pg_temp.key(999)),'42501 FEED_NOT_FOUND','an answer to nothing'),
- (3,pg_temp.say(pg_temp.post('followers'),'x','followers'),'ok','a follower may'),(1,pg_temp.say(pg_temp.post('only_me'),'x','only_me'),'ok','and its author, also below a private one'),
- (2,pg_temp.say(pg_temp.post('everyone'),'x','members'),'PT409 FEED_POST_CHANGED','the post is wider than they were told'),(2,pg_temp.say(pg_temp.post('members'),'x','everyone'),'ok','narrower is no harm'),
- (2,pg_temp.say(pg_temp.post('followers'),'x','only_me'),'42501 FEED_NOT_FOUND','a post that isn''t open never says that it changed'),
- (9,pg_temp.say(pg_temp.post('everyone'),'x','everyone'),'42501 PEOPLE_NOT_JOINED','whoever has not joined'),(6,pg_temp.say(pg_temp.post('everyone'),'x','everyone'),'42501 PEOPLE_AGE_NEEDED','an old age answer'),
- (6,pg_temp.say(pg_temp.post('only_me'),'x','only_me'),'42501 PEOPLE_AGE_NEEDED','and it learns nothing about the post')) v(who,c,want,w);
+ (2,pg_temp.say(pg_temp.post('followers'),'x'),'42501 FEED_NOT_FOUND','a post for followers, by who isn''t one'),
+ (2,pg_temp.say(pg_temp.post('only_me'),'x'),'42501 FEED_NOT_FOUND','a private one'),
+ (4,pg_temp.say(pg_temp.post('everyone'),'x'),'42501 FEED_NOT_FOUND','blocked by its author'),
+ (2,pg_temp.say(pg_temp.key(999),'x'),'42501 FEED_NOT_FOUND','one there is not'),
+ (5,pg_temp.say(pg_temp.post('everyone'),'x',pg_temp.c('first')),'42501 FEED_NOT_FOUND','an answer to somebody they blocked'),
+ (2,pg_temp.say(pg_temp.post('members'),'x',pg_temp.c('first')),'42501 FEED_NOT_FOUND','an answer to a comment below another post'),
+ (2,pg_temp.say(pg_temp.post('everyone'),'x',pg_temp.key(999)),'42501 FEED_NOT_FOUND','an answer to nothing'),
+ (3,pg_temp.say(pg_temp.post('followers'),'x'),'ok','a follower may'),(1,pg_temp.say(pg_temp.post('only_me'),'x'),'ok','and its author, also below a private one'),
+ (2,pg_temp.say(pg_temp.post('members'),'x'),'ok','a member below one for members'),
+ (9,pg_temp.say(pg_temp.post('everyone'),'x'),'42501 PEOPLE_NOT_JOINED','whoever has not joined'),(6,pg_temp.say(pg_temp.post('everyone'),'x'),'42501 PEOPLE_AGE_NEEDED','an old age answer'),
+ (6,pg_temp.say(pg_temp.post('only_me'),'x'),'42501 PEOPLE_AGE_NEEDED','and it learns nothing about the post')) v(who,c,want,w);
 delete from public.comments where text='x';
-select is(pg_temp.said($$select pg_temp.add(null,50,pg_temp.say(pg_temp.post('everyone'),'x','everyone'))$$),'42501 SETUP_AUTH_REQUIRED','nobody');
-select is(pg_temp.after($$select pg_temp.as_user(8);select public.set_member_consent(pg_temp.key(51),false,'membership-test-1')$$,$$select pg_temp.said('select pg_temp.add(8,50,pg_temp.say(pg_temp.post(''everyone''),''x'',''everyone''))')$$),'42501 PEOPLE_CONSENT_NEEDED','consent withdrawn');
-select is(pg_temp.after($$insert into member_internal.allowance_uses(actor_id,action) select pg_temp.actor(8),'comment' from generate_series(1,120)$$,$$select pg_temp.said('select pg_temp.add(8,50,pg_temp.say(pg_temp.post(''everyone''),''x'',''everyone''))')$$),'54000 SAFETY_SLOW_DOWN','all used in this hour');
-select is(pg_temp.said(format('select pg_temp.add(2,52,%L)',c)),'22023 FEED_REQUEST_INVALID',w) from (select pg_temp.say(pg_temp.post('everyone'),'x','everyone') g) y,lateral (values
+select is(pg_temp.said($$select pg_temp.add(null,50,pg_temp.say(pg_temp.post('everyone'),'x'))$$),'42501 SETUP_AUTH_REQUIRED','nobody');
+select is(pg_temp.after($$select pg_temp.as_user(8);select public.set_member_consent(pg_temp.key(51),false,'membership-test-1')$$,$$select pg_temp.said('select pg_temp.add(8,50,pg_temp.say(pg_temp.post(''everyone''),''x''))')$$),'42501 PEOPLE_CONSENT_NEEDED','consent withdrawn');
+select is(pg_temp.after($$insert into member_internal.allowance_uses(actor_id,action) select pg_temp.actor(8),'comment' from generate_series(1,120)$$,$$select pg_temp.said('select pg_temp.add(8,50,pg_temp.say(pg_temp.post(''everyone''),''x''))')$$),'54000 SAFETY_SLOW_DOWN','all used in this hour');
+select is(pg_temp.said(format('select pg_temp.add(2,52,%L)',c)),'22023 FEED_REQUEST_INVALID',w) from (select pg_temp.say(pg_temp.post('everyone'),'x') g) y,lateral (values
  (g||'{"text":"  "}','only spaces'),(g||jsonb_build_object('text',repeat('x',1001)),'too long'),(g||'{"text":null}','no words'),(g||'{"text":5}','a number for words'),(g||jsonb_build_object('text','a'||chr(7)),'a control character'),
- (g||'{"audience":"friends"}','an audience there is not'),(g-'audience','none'),(g-'replyTo','nothing said about an answer'),(g||'{"replyTo":"x"}','an answer to no id'),(g||'{"postId":null}','no post'),(g||'{"more":1}','one field too many'),
+ (g||'{"audience":"everyone"}','an audience'),(g-'replyTo','nothing said about an answer'),(g||'{"replyTo":"x"}','an answer to no id'),(g||'{"postId":null}','no post'),(g||'{"more":1}','one field too many'),
  (g||'{"kind":"delete_comment"}','another kind'),('[]'::jsonb,'no object'),(null,'nothing')) v(c,w);
-select is(pg_temp.said($$select public.add_comment(null,pg_temp.say(pg_temp.post('everyone'),'x','everyone'))$$),'22023 FEED_REQUEST_INVALID','no key');
+select is(pg_temp.said($$select public.add_comment(null,pg_temp.say(pg_temp.post('everyone'),'x'))$$),'22023 FEED_REQUEST_INVALID','no key');
 
 -- Reading.
 select is(pg_temp.talk(2,pg_temp.post('everyone'))->'rows'->1,(select jsonb_build_object('state','shown','commentId',c.comment_id,'author',jsonb_build_object('state','member','memberId',pg_temp.member(1),'handle','ana_0214','displayName','Ana_0214'),
@@ -134,6 +133,42 @@ create temporary table s_page as with recursive p(n,j) as (select 1,pg_temp.talk
 select is((select string_agg(jsonb_array_length(j->'rows')::text,' ' order by n) from s_page),'50 50 20','fifty a page, and the last one says that it is the last');
 select is((select array_agg((r->>'commentId')::uuid order by n,o) from s_page,jsonb_array_elements(j->'rows') with ordinality x(r,o)),(select array_agg(c.comment_id order by c.written_at,c.comment_id) from public.comments c where c.post_id=pg_temp.post('long')),'each once, oldest first, also those of one moment');
 delete from public.comments where post_id=pg_temp.post('long');
+
+-- A smaller audience. The post is ana's; wes and max wrote below it.
+insert into s_post select 'closing',pg_temp.post_it(1,600,'Closing','everyone');
+insert into s_said select 'closing',(pg_temp.add(8,601,pg_temp.say(pg_temp.post('closing'),'Closing'))->>'commentId')::uuid;
+create function pg_temp.narrow(who integer,k integer,p_version integer,p_audience text,p_post uuid default pg_temp.post('closing')) returns jsonb language plpgsql as $$
+begin perform pg_temp.as_user(who);return public.change_audience(pg_temp.key(k),jsonb_build_object('kind','change_audience','postId',p_post,'expectedVersion',p_version,'audience',p_audience));end $$;
+select is(pg_temp.narrow(1,602,1,'everyone')->>'postVersion','1','the same audience is no write');
+select is((select changed_at is null and version=1 from public.posts where post_id=pg_temp.post('closing')),true,'and the post stays as it was');
+create temporary table s_narrow as select pg_temp.narrow(1,603,1,'followers') j;
+select is((select j from s_narrow),jsonb_build_object('version',1,'operationKey',pg_temp.key(603),'replayed',false,'kind','change_audience','postId',pg_temp.post('closing'),'postVersion',2),'the whole receipt');
+select is(pg_temp.narrow(1,603,1,'followers'),(select j||'{"replayed":true}' from s_narrow),'the same key answers the same');
+select is(pg_temp.said($$select pg_temp.narrow(1,603,1,'only_me')$$),'23505 FEED_KEY_CONFLICT','another command under it is refused');
+select is((select array[audience,version::text,(changed_at is null)::text] from public.posts where post_id=pg_temp.post('closing')),array['followers','2','true'],'fewer readers and the next version, and it is no change of the words');
+select is(pg_temp.said($$select pg_temp.opened(2,pg_temp.post('closing'))$$),'42501 FEED_NOT_FOUND','a member who isn''t a follower can''t open it any more');
+select is(pg_temp.said($$select pg_temp.talk(8,pg_temp.post('closing'))$$),'42501 FEED_NOT_FOUND','nor can the one who wrote below it');
+select is(pg_temp.words(3,pg_temp.post('closing')),'Closing','a follower still reads what is below');
+select is(pg_temp.said($$select pg_temp.del(8,604,pg_temp.c('closing'))$$),'ok','and its writer can still take the words back');
+select is(pg_temp.said(format('select pg_temp.narrow(%s,%s,%s,%L)',who,k,v,a)),want,w) from (values
+ (1,610,2,'everyone','PT409 FEED_AUDIENCE_FIXED','more readers'),(1,611,2,'members','PT409 FEED_AUDIENCE_FIXED','also a few more'),
+ (1,612,1,'only_me','PT409 FEED_POST_CHANGED','an old version'),(1,613,3,'followers','PT409 FEED_POST_CHANGED','a version there is not yet'),
+ (3,614,2,'only_me','42501 FEED_NOT_FOUND','a post of somebody else'),(3,615,1,'everyone','42501 FEED_NOT_FOUND','of which nothing is told'),
+ (9,616,2,'only_me','42501 PEOPLE_NOT_JOINED','whoever has not joined')) v(who,k,v,a,want,w);
+select is(pg_temp.said(format('select pg_temp.narrow(1,617,1,%L,%L)','only_me',pg_temp.key(999))),'42501 FEED_NOT_FOUND','one there is not');
+select is(pg_temp.said(format('select public.change_audience(pg_temp.key(618),%L)',c)),'22023 FEED_REQUEST_INVALID',w) from (select jsonb_build_object('kind','change_audience','postId',pg_temp.post('closing'),'expectedVersion',2,'audience','only_me') g) y,lateral (values
+ (g||'{"audience":"friends"}','an audience there is not'),(g||'{"audience":null}','none'),(g-'audience','nothing said about it'),(g||'{"expectedVersion":0}','version 0'),(g||'{"expectedVersion":"2"}','a version in words'),
+ (g||'{"expectedVersion":1.5}','half a version'),(g||'{"expectedVersion":9007199254740992}','one too large'),(g||'{"postId":"x"}','no id'),(g||'{"more":1}','one field too many'),(g||'{"kind":"delete_post"}','another kind'),('[]'::jsonb,'no object'),(null,'nothing')) v(c,w);
+select is(pg_temp.said($$select public.change_audience(null,'{}')$$),'22023 FEED_REQUEST_INVALID','no key');
+-- Taking something back needs no switch, no current age answer and no consent.
+select is(pg_temp.after($$update public.surface_switches set is_on=false where kind in ('post','comment')$$,$$select pg_temp.said('select pg_temp.narrow(1,620,2,''only_me'')')$$),'ok','while the feed is off');
+select is(pg_temp.after($$select pg_temp.as_user(1);select public.set_member_consent(pg_temp.key(621),false,'membership-test-1')$$,$$select pg_temp.said('select pg_temp.narrow(1,622,2,''only_me'')')$$),'ok','with consent withdrawn');
+select is(pg_temp.narrow(1,623,2,'only_me')->>'postVersion','3','and to nobody at all');
+select is(pg_temp.said($$select pg_temp.opened(3,pg_temp.post('closing'))$$),'42501 FEED_NOT_FOUND','then a follower can''t open it either');
+select is(pg_temp.opened(1,pg_temp.post('closing'))#>>'{post,postVersion}','3','and the author has the version for the next change');
+select pg_temp.unpost(1,624,pg_temp.post('closing'));
+select is(pg_temp.said($$select pg_temp.narrow(1,625,3,'only_me')$$),'42501 FEED_NOT_FOUND','a deleted post can''t be changed');
+select is((select p.prosrc ~ 'writer_profile.*replay.*lock_item..post.*now_is.*FEED_POST_CHANGED.*FEED_AUDIENCE_FIXED.*update public.posts' from pg_proc p where p.oid='public.change_audience(uuid,jsonb)'::regprocedure),true,'a change of audience reads the post under its lock');
 
 -- Who sees what: a comment by wes below ana's posts to everyone, members, followers and only me: y or n. `reports` looks past what the two can cause.
 create temporary table s_matrix(reader text,state text,sees text,reports text,primary key(reader,state));
@@ -269,7 +304,7 @@ select is(pg_temp.after('select pg_temp.unpost(1,80,pg_temp.post(''everyone''))'
 select is(pg_temp.after_unpost(m,who),want,w) from (values('select 1',2,'ok / ok','a member'),('select 1',4,'42501 FEED_NOT_FOUND / 42501 FEED_NOT_FOUND','not who is blocked by its author'),
  ('update public.comments set text=null,deleted_at=now()',2,'42501 FEED_NOT_FOUND / 42501 FEED_NOT_FOUND','no comment is left'),
  ('select pg_temp.as_user(3);select public.set_member_contact(pg_temp.key(810+x),''mute'',pg_temp.member(x)) from unnest(array[1,2,8]) x',3,'42501 FEED_NOT_FOUND / 42501 FEED_NOT_FOUND','only by people they muted')) v(m,who,want,w);
-select is(pg_temp.after('select pg_temp.unpost(1,80,pg_temp.post(''everyone''))',$$select pg_temp.said('select pg_temp.add(2,82,pg_temp.say(pg_temp.post(''everyone''),''x'',''everyone'',pg_temp.c(''first'')))')$$),'42501 FEED_NOT_FOUND','and nobody goes on writing below it');
+select is(pg_temp.after('select pg_temp.unpost(1,80,pg_temp.post(''everyone''))',$$select pg_temp.said('select pg_temp.add(2,82,pg_temp.say(pg_temp.post(''everyone''),''x'',pg_temp.c(''first'')))')$$),'42501 FEED_NOT_FOUND','and nobody goes on writing below it');
 
 -- A report, a hide and a restore.
 select is(pg_temp.report(1,90,pg_temp.c('first')),'done','a report');
@@ -279,7 +314,7 @@ begin perform pg_temp.as_user(7);
  return (select public.decide_case(pg_temp.key(k),'comment',pg_temp.c('first'),p_action,case when p_action='hide' then 'spam' end,null,'Judged',c.reports,c.decisions,c.suspensions)->>'action' from member_internal.case_facts('comment',pg_temp.c('first')) c);end $$;
 select is(pg_temp.decide(91,'hide'),'hide','a moderator hides it');
 select is(string_agg(pg_temp.words(i,pg_temp.post('everyone')),', ' order by i),'- Second Third, - Second Third, - Second Third','hidden from everyone, its writer too') from unnest(array[1,2,8]) i;
-select is(pg_temp.said($$select pg_temp.add(2,92,pg_temp.say(pg_temp.post('everyone'),'x','everyone',pg_temp.c('first')))$$),'42501 FEED_NOT_FOUND','nobody answers it');
+select is(pg_temp.said($$select pg_temp.add(2,92,pg_temp.say(pg_temp.post('everyone'),'x',pg_temp.c('first')))$$),'42501 FEED_NOT_FOUND','nobody answers it');
 select is(pg_temp.after($$select pg_temp.del(8,93,pg_temp.c('first'))$$,$$select (c.text is null)::text from public.comments c where c.comment_id=pg_temp.c('first')$$),'true','its writer can still delete it');
 select is(pg_temp.decide(94,'restore'),'restore','and it comes back');
 select is(pg_temp.words(2,pg_temp.post('everyone')),'First Second Third','to its readers');
@@ -311,7 +346,7 @@ select is(pg_temp.after(q,$$select (select count(*) from public.comments c where
 select is(pg_temp.after($$select pg_temp.as_user(1);select public.close_membership(pg_temp.key(110))$$,$$select pg_temp.words(2,pg_temp.post('everyone'))$$),'- Third','the author of the post leaves: what others said below it stays');
 
 -- Order of the locks and checks, which one session can't show.
-select is((select p.prosrc ~ 'writer_profile.*replay.*assert_standing.*can_see.*closed_at is null for share.*lock_pair.*lock_item..post.*lock_item..comment.*assert_can_act.*can_see.*FEED_POST_CHANGED.*insert into public.comments' from pg_proc p where p.oid='public.add_comment(uuid,jsonb)'::regprocedure),true,'a comment asks before it waits and again under the locks');
+select is((select p.prosrc ~ 'writer_profile.*replay.*assert_standing.*can_see.*closed_at is null for share.*lock_pair.*lock_item..post.*lock_item..comment.*assert_can_act.*can_see.*insert into public.comments' from pg_proc p where p.oid='public.add_comment(uuid,jsonb)'::regprocedure),true,'a comment asks before it waits and again under the locks');
 
 -- The down file. Each reason alone stops it.
 set local session_replication_role=replica;
@@ -330,7 +365,7 @@ select throws_ok($down$do $$begin
  if exists(select 1 from public.comments) or exists(select 1 from public.content_reports where kind='comment') then raise exception using errcode='55000',message='COMMENTS_REACTIONS_DOWN_REQUIRES_NO_ROWS';end if;
 end $$;$down$,'55000','COMMENTS_REACTIONS_DOWN_REQUIRES_NO_ROWS','only a report of one');
 set local session_replication_role=origin;
-select is((select count(distinct r.kind)::integer from member_internal.requests r where r.kind in ('add_comment','delete_comment')),2,'an answer of each kind is there');
-delete from member_internal.requests where kind in ('add_comment','delete_comment');
-select is((select count(*)::integer from member_internal.requests r where r.kind in ('add_comment','delete_comment')),0,'and none after the down file');
+select is((select count(distinct r.kind)::integer from member_internal.requests r where r.kind in ('add_comment','delete_comment','change_audience')),3,'an answer of each kind is there');
+delete from member_internal.requests where kind in ('add_comment','delete_comment','change_audience');
+select is((select count(*)::integer from member_internal.requests r where r.kind in ('add_comment','delete_comment','change_audience')),0,'and none after the down file');
 select * from finish();
