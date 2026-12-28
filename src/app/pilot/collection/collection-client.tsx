@@ -227,6 +227,7 @@ function CollectionWorkspaceView({ data, refresh, available, shown }: {
     useEffect(() => { const guard = (e: Event) => { if (operation.blocked && operationStarted.current || detailBlocked && !detailUnreadable || photoBusy.current) {
         e.preventDefault();
         setNotice("Keep this page open until your change is saved on this device.");
+        told.current?.scrollIntoView?.({ block: "center" });
     } }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [operation.blocked, detailBlocked, detailUnreadable]);
     // While the page is hidden the photo can’t be removed, so then it must not hold anyone here.
     useEffect(() => { if (!file || !shown) return; const guard = (e: Event) => { if (e.defaultPrevented) return; e.preventDefault(); setNotice(PHOTO_HELD); told.current?.scrollIntoView?.({ block: "center" }); }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [file, shown]);

@@ -158,6 +158,10 @@ describe("a photo that was sent", () => {
     vi.mocked(fetch).mockImplementation((url, init) => init?.method === "POST" ? new Promise((done) => { checked = () => done(answer(url, init)); }) : answer(url, init));
     await save(container, "first.png");
     await settle(() => vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "POST"));
+    // The reason is above the bottles, so it is brought to whoever pressed a link below it.
+    const shown = vi.fn();
+    for (const one of container.querySelectorAll<HTMLElement>('[role="status"]')) one.scrollIntoView = () => shown(one.textContent);
+    expect([leave(), shown.mock.calls.length]).toEqual(["stayed", 1]);
     read = () => Response.json({}, { status: 503 });
     await act(async () => requestPilotVisibilityCheck());
     await settle(() => container.textContent!.includes("Your collection didn’t load."));
