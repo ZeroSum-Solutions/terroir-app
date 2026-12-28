@@ -5046,6 +5046,104 @@ export type Database = {
           },
         ]
       }
+      slot_events: {
+        Row: {
+          at: string
+          bottle_id: string
+          bottle_version: number
+          event_id: string
+          kind: string
+          owner_tenant_id: string
+          reason: string | null
+          slot_name: string
+          unit_id: string
+          unit_name: string
+        }
+        Insert: {
+          at: string
+          bottle_id: string
+          bottle_version: number
+          event_id?: string
+          kind: string
+          owner_tenant_id: string
+          reason?: string | null
+          slot_name: string
+          unit_id: string
+          unit_name: string
+        }
+        Update: {
+          at?: string
+          bottle_id?: string
+          bottle_version?: number
+          event_id?: string
+          kind?: string
+          owner_tenant_id?: string
+          reason?: string | null
+          slot_name?: string
+          unit_id?: string
+          unit_name?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "slot_events_bottle_id_owner_tenant_id_fkey"
+            columns: ["bottle_id", "owner_tenant_id"]
+            referencedRelation: "physical_bottles"
+            referencedColumns: ["id", "owner_tenant_id"]
+          },
+          {
+            foreignKeyName: "slot_events_bottle_id_owner_tenant_id_fkey"
+            columns: ["bottle_id", "owner_tenant_id"]
+            referencedRelation: "pilot_stock_bottles"
+            referencedColumns: ["bottle_id", "owner_tenant_id"]
+          },
+        ]
+      }
+      slot_placements: {
+        Row: {
+          bottle_id: string
+          column_number: number
+          owner_tenant_id: string
+          place_number: number
+          row_number: number
+          unit_id: string
+        }
+        Insert: {
+          bottle_id: string
+          column_number: number
+          owner_tenant_id: string
+          place_number: number
+          row_number: number
+          unit_id: string
+        }
+        Update: {
+          bottle_id?: string
+          column_number?: number
+          owner_tenant_id?: string
+          place_number?: number
+          row_number?: number
+          unit_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "slot_placements_bottle_id_owner_tenant_id_fkey"
+            columns: ["bottle_id", "owner_tenant_id"]
+            referencedRelation: "physical_bottles"
+            referencedColumns: ["id", "owner_tenant_id"]
+          },
+          {
+            foreignKeyName: "slot_placements_bottle_id_owner_tenant_id_fkey"
+            columns: ["bottle_id", "owner_tenant_id"]
+            referencedRelation: "pilot_stock_bottles"
+            referencedColumns: ["bottle_id", "owner_tenant_id"]
+          },
+          {
+            foreignKeyName: "slot_placements_unit_id_owner_tenant_id_fkey"
+            columns: ["unit_id", "owner_tenant_id"]
+            referencedRelation: "storage_units"
+            referencedColumns: ["unit_id", "owner_tenant_id"]
+          },
+        ]
+      }
       stock_accounts: {
         Row: {
           active: boolean
@@ -5571,6 +5669,58 @@ export type Database = {
             columns: ["movement_id", "owner_tenant_id"]
             referencedRelation: "stock_movements"
             referencedColumns: ["id", "owner_tenant_id"]
+          },
+        ]
+      }
+      storage_units: {
+        Row: {
+          corners: Json | null
+          look: string
+          made_at: string
+          name: string
+          owner_tenant_id: string
+          photo_id: string | null
+          place_id: string
+          rows: Json
+          unit_id: string
+          version: number
+        }
+        Insert: {
+          corners?: Json | null
+          look: string
+          made_at?: string
+          name: string
+          owner_tenant_id: string
+          photo_id?: string | null
+          place_id: string
+          rows: Json
+          unit_id?: string
+          version?: number
+        }
+        Update: {
+          corners?: Json | null
+          look?: string
+          made_at?: string
+          name?: string
+          owner_tenant_id?: string
+          photo_id?: string | null
+          place_id?: string
+          rows?: Json
+          unit_id?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "storage_units_owner_tenant_id_fkey"
+            columns: ["owner_tenant_id"]
+            referencedRelation: "personal_contexts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "storage_units_place_id_owner_tenant_id_fkey"
+            columns: ["place_id", "owner_tenant_id"]
+            referencedRelation: "custody_locations"
+            referencedColumns: ["id", "tenant_id"]
           },
         ]
       }
@@ -7762,6 +7912,10 @@ export type Database = {
       }
       revert_import_batch: { Args: { p_batch_id: string }; Returns: number }
       revert_import_session: { Args: { p_session_id: string }; Returns: Json }
+      run_storage_command: {
+        Args: { p_command: Json; p_operation_key: string; p_tenant_id: string }
+        Returns: Json
+      }
       save_member_profile: {
         Args: {
           p_audience: string
