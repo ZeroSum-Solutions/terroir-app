@@ -236,6 +236,17 @@ describe("reading lessons", () => {
     expect(await get("?view=finished")).toMatchObject({ status: 403, code: "PEOPLE_NOT_JOINED" });
   });
 
+  it("says nothing about saving when the database refuses a read", async () => {
+    replies.set(PUBLIC, raise("LEARN_REQUEST_INVALID"));
+    expect(await get("?view=lessons&after=x", saidYes())).toEqual({ status: 400, code: "LEARN_REQUEST_INVALID", message: "Something in this request isn't right." });
+    await signIn();
+    joined(true);
+    for (const [name, query] of [[READ, "?view=lessons"], [MINE, "?view=finished"]] as const) {
+      replies.set(name, raise("LEARN_REQUEST_INVALID"));
+      expect(await get(query)).toMatchObject({ status: 400, message: "Something in this request isn't right." });
+    }
+  });
+
   it("gives one answer for a lesson that is gone, hidden or never was", async () => {
     replies.set(PUBLIC, raise("LEARN_NOT_FOUND"));
     expect(await get(`?view=lesson&id=${lessonId}`, saidYes())).toEqual({ status: 404, code: "LEARN_NOT_FOUND", message: LEARN_REFUSALS.LEARN_NOT_FOUND.message });
@@ -244,7 +255,7 @@ describe("reading lessons", () => {
   it.each(["", "?view=toString", "?view=lesson", "?view=lesson&id=1", `?view=lesson&id=${lessonId}&id=${third}`, "?view=lessons&accountId=1", "?view=lessons&after=", `?view=lessons&editionId=${editionId}`, "?view=finished&after=a&after=b"])(
     "is refused when no screen asks it: %s", async (query) => {
       await signIn();
-      expect(await get(query, saidYes())).toMatchObject({ status: 400, code: "LEARN_REQUEST_INVALID" });
+      expect(await get(query, saidYes())).toEqual({ status: 400, code: "LEARN_REQUEST_INVALID", message: "Something in this request isn't right." });
       expect(calls).toEqual([]);
     });
 });
