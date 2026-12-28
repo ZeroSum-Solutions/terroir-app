@@ -89,18 +89,22 @@ function Results({ cellar, search, typing, units }: { cellar: Cellar; search: st
             );
           })}
         </ul>
-        {typing || (old && !refused) ? null : <MoreBottles pages={pages} count={found} list={list} />}
+        <MoreBottles pages={{ ...pages, rows, refused: typing ? null : refused }} count={found} list={list} />
       </div>
     </>
   );
 }
 
-/** The names that more than one unit has, so the place has to say which one it is. One can have been added after the `units` were read. */
+/**
+ * The names that more than one unit has, so the place has to say which one it is. A unit can have been added or renamed after the
+ * `units` were read, or between two pages, so every name that stands somewhere counts.
+ */
 function sameNames(units: readonly StorageUnit[], rows: readonly Found[]): Set<string> {
-  const all = new Map(units.map(({ unitId, name }) => [unitId, name]));
-  for (const { spot } of rows) if (spot) all.set(spot.unitId, spot.unitName);
-  const names = [...all.values()];
-  return new Set(names.filter((name, index) => names.indexOf(name) !== index));
+  const named = new Map<string, Set<string>>();
+  const add = (name: string, unitId: string) => named.set(name, (named.get(name) ?? new Set()).add(unitId));
+  for (const { unitId, name } of units) add(name, unitId);
+  for (const { spot } of rows) if (spot) add(spot.unitName, spot.unitId);
+  return new Set([...named].filter(([, ids]) => ids.size > 1).map(([name]) => name));
 }
 /** Bottles in one pile are one line. The lines go by unit, and in a unit from the first slot to the last. */
 function inSlots(rows: readonly Found[]) {

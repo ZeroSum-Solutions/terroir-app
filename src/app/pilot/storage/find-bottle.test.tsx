@@ -281,6 +281,44 @@ describe("a search that goes on", () => {
     expect(document.activeElement?.textContent).toMatch(/^6 bottles found\.$/);
   });
 
+  it("puts the focus on the reason when Try again fails too after a check that failed", async () => {
+    let again = () => {};
+    function Checked() {
+      const [check, setCheck] = useState(1);
+      again = () => setCheck((last) => last + 1);
+      return <FindBottle cellar={{ ...server.cellar, check }} units={units} />;
+    }
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await mount(<Checked />);
+    await fill({ "Find a bottle": "red" });
+    await wait();
+    server.nextRead = ["lost", "lost"];
+    await act(async () => again());
+    await wait();
+    await act(async () => button("Try again").focus());
+    await click(button("Try again"));
+    await wait();
+    expect(document.activeElement?.getAttribute("role")).toBe("alert");
+  });
+
+  it("still says which rack it is when one of them was renamed between two pages", async () => {
+    const attic = await server.world.addPlace(server.cellar, "Test attic");
+    const twin = await command(server, { kind: "create_unit", name: "Test rack", look: "rack", placeId: attic, photo: null, rows: [plainRow] });
+    const [down] = await server.world.addBottles(server.cellar, kitchen, wine("Amber"), 1);
+    const [up] = await server.world.addBottles(server.cellar, attic, wine("Amber"), 1);
+    await server.world.addBottles(server.cellar, kitchen, wine("Green"), 55);
+    const [last] = await server.world.addBottles(server.cellar, attic, wine("White"), 1);
+    await put(rack, [down, at(1, 3)]);
+    await put(twin, [up, at(1, 3)], [last, at(1, 4)]);
+    units = await allUnits();
+    const shown = await search("test");
+    const { rows, look, place, unitVersion } = units.find(({ unitId }) => unitId === twin)!;
+    await command(server, { kind: "change_unit", unitId: twin, expectedVersion: unitVersion, name: "New rack", look, placeId: place.placeId, photo: null, rows: rows.map((row, from) => ({ ...row, from: { row: from + 1, shift: 0 } })), takesOut: 0 });
+    await click(button("Show more"));
+    await wait();
+    expect(lines(shown)).toEqual(expect.arrayContaining(["Test rack in Test attic: Row 1, column 3", "Test rack in Test kitchen: Row 1, column 3", "New rack: Row 1, column 4"]));
+  });
+
   it("says which rack it is also when the one with the same name was added after the list was read", async () => {
     const attic = await server.world.addPlace(server.cellar, "Test attic");
     const twin = await command(server, { kind: "create_unit", name: "Test rack", look: "rack", placeId: attic, photo: null, rows: [plainRow] });
