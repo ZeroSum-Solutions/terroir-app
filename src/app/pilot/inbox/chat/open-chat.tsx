@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import { chatIdSchema, type Chat } from "@/domains/pilot/inbox/port";
@@ -19,14 +19,13 @@ import { useWhileHere } from "../use-inbox-command";
 import { AboutChat } from "./about-chat";
 import styles from "./chat.module.css";
 import { Composer } from "./composer";
-import type { HeldChat } from "./held-chat";
 import { MessageList } from "./message-list";
 import { isUnsent } from "./outbox";
 import { KeptHere, OutgoingList } from "./outgoing-list";
 import { useChat } from "./use-chat";
 import { useChatPress } from "./use-chat-press";
 import { useGoingOn } from "./use-going-on";
-import { useKeptFromLoss, useOutbox, type UseOutbox } from "./use-outbox";
+import { useKeptFromLoss, useOutbox } from "./use-outbox";
 import { useSeen } from "./use-seen";
 import { WithPerson } from "./with-person";
 
@@ -56,7 +55,7 @@ export function ChatScreen() {
         <>
           {/* The page of the first message goes as soon as it has arrived, and this stays. */}
           <p role="status" className="sr-only">{id !== undefined && id === madeIn && made?.check === check ? "Your message was sent" : ""}</p>
-          {id !== undefined ? <Open key={`${accountId} ${id}`} chatId={id} accountId={accountId} check={check} isLed={id === led} onMade={() => setMade({ chatId: id, check })} />
+          {id !== undefined ? <Open key={`${accountId} ${id}`} chatId={id} accountId={accountId} check={check} isLed={id === led} />
             : <WithPerson key={`${accountId} ${memberId}`} memberId={memberId!} accountId={accountId} check={check} onLed={setLed} onMade={(chatId) => setMade({ chatId, check })} />}
         </>
       )}
@@ -102,23 +101,8 @@ function useAskAgain(memberId: string | null, accountId: string, check: unknown)
   return may;
 }
 
-/**
- * A first message in doubt has arrived where its chat shows the same words: the chat began with it. In a chat that was there
- * already the same words prove nothing, because many answers are a yes or a thank you. There the person is asked.
- */
-function useSettledFirst(held: HeldChat | null, { entries, takeOut }: UseOutbox, onMade: () => void) {
-  const told = useRef(onMade);
-  useEffect(() => { told.current = onMade; });
-  useEffect(() => {
-    if (held === null) return;
-    const isThere = (words: string | null) => words !== null && held.messages.some((one) => one.mine && one.state === "shown" && one.text === words);
-    const arrived = entries.find(({ refused, command }) => refused?.code === "doubt" && command.to.kind === "member" && isThere(command.text));
-    if (arrived) queueMicrotask(() => { takeOut(arrived.operationKey); told.current(); });
-  }, [held, entries, takeOut]);
-}
-
-type OpenProps = { chatId: string; accountId: string; check: unknown; /** The reader comes here from its first message. */ isLed: boolean; /** That has turned out to have arrived. */ onMade: () => void };
-function Open({ chatId, accountId, check, isLed, onMade }: OpenProps) {
+type OpenProps = { chatId: string; accountId: string; check: unknown; /** The reader comes here from its first message. */ isLed: boolean; };
+function Open({ chatId, accountId, check, isLed }: OpenProps) {
   const { page, around, retry, goOn, goOnAfter } = useGoingOn();
   const { held, gone, task, problem, again, older, newest, removed } = useChat(chatId, accountId, check, () => page.current?.querySelector("dialog[open]") != null);
   const isMissing = gone || (held === null && problem?.code === "INBOX_NOT_FOUND");
@@ -149,7 +133,6 @@ function Open({ chatId, accountId, check, isLed, onMade }: OpenProps) {
   useEffect(() => shown(held?.messages.map(({ messageId }) => messageId) ?? []), [shown, held, entries]);
   const isRead = held !== null;
   useEffect(() => { if (isLed && isRead) goOn("newest"); }, [isLed, isRead, goOn]);
-  useSettledFirst(gone ? null : held, outbox, onMade);
   const outgoing = { ...outbox, change: (key: string) => { outbox.change(key); goOn("field"); } };
 
   // Whoever takes back their first message before an answer may write another one.
@@ -195,7 +178,7 @@ function Open({ chatId, accountId, check, isLed, onMade }: OpenProps) {
       <MessageList held={held} accountId={accountId} name={name} gone={gone} isReadingOlder={task === "older"} older={older} olderProblem={problem?.task === "older" ? problem.words : null}
         onDeleted={onDeleted} onEnd={onEnd} onTheirWay={entries.length}
         foot={foot} dock={mode ? <Composer mode={mode} name={name} accountId={accountId} to={{ kind: "chat", chatId }} draft={outbox.draft} write={outbox.write} post={(command) => { setSaid(""); outbox.post(command); }} /> : null}>
-        <OutgoingList {...outgoing} canSend={canWrite || (chat.state === "request" && !gone)} canWrite={canWrite} takesPhotos={mode === "at_once"} canCarry={canCarry} />
+        <OutgoingList {...outgoing} canSend={canWrite || (chat.state === "request" && !gone)} canWrite={canWrite} takesPhotos={mode === "at_once"} canCarry={canCarry} canSettle={chat.state === "waiting" && !gone} />
       </MessageList>
     </div>
   );

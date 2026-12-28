@@ -13,6 +13,7 @@ export type OutgoingListProps = Pick<UseOutbox, "draft" | "write" | "entries" | 
   /** A message can go out from here. */ canSend: boolean;
   /** There is a place to write here, now or once these are gone, and whether it takes photos. */ canWrite: boolean; takesPhotos?: boolean;
   /** The words can go along to a new chat. */ canCarry?: boolean;
+  /** A first message in doubt can be sent again though nothing new can: the server knows it by its key, and says if it arrived. */ canSettle?: boolean;
 };
 
 /** With the same photos in it, it would be refused again. */
@@ -30,16 +31,17 @@ function whatIsLost(entries: Outgoing[], entry: Outgoing, takesPhotos: boolean):
 export const KeptHere = () => <p className="text-control">What you wrote here is kept. You see what became of it once this has loaded.</p>;
 
 /** The reader's own messages that the chat doesn't show yet, with what became of each, and the words that have no place to be written in. */
-export function OutgoingList({ draft, write, entries, isStuck, tryNow, stop, sendAgain, takeOut, change, canSend, canWrite, takesPhotos = false, canCarry = false }: OutgoingListProps) {
+export function OutgoingList({ draft, write, entries, isStuck, tryNow, stop, sendAgain, takeOut, change, canSend, canWrite, takesPhotos = false, canCarry = false, canSettle = false }: OutgoingListProps) {
   const first = entries.find(({ sentAs }) => sentAs === null);
   return (
     <>
       {entries.length > 0 ? (
         <ol aria-label="Messages on their way" className={styles.messages}>
           {entries.map((entry) => {
-            const { operationKey, command: { text, wine, photos }, refused, sentAs } = entry;
+            const { operationKey, command: { to, text, wine, photos }, refused, sentAs } = entry;
             const beside = besidesWords(wine !== null, photos.length);
             const isFirst = entry === first;
+            const canGo = canSend || (canSettle && to.kind === "member" && refused?.code === "doubt");
             const lost = canWrite && text !== null ? whatIsLost(entries, entry, takesPhotos)
               : canCarry && text !== null && photos.length > 0 ? "If you write to them again, its words go along without the photos." : null;
             return (
@@ -56,7 +58,7 @@ export function OutgoingList({ draft, write, entries, isStuck, tryNow, stop, sen
                       <WayOn code={refused.code} />
                       {lost ? <p className="text-control text-ink-soft">{lost}</p> : null}
                       <div className={styles.actions}>
-                        {canSend && !NOT_AGAIN.includes(refused.code) ? <PressButton size="sm" onClick={() => sendAgain(operationKey)}>Send again</PressButton> : null}
+                        {canGo && !NOT_AGAIN.includes(refused.code) ? <PressButton size="sm" onClick={() => sendAgain(operationKey)}>Send again</PressButton> : null}
                         {canWrite && text !== null ? <PressButton size="sm" onClick={() => change(operationKey)}>Change it</PressButton> : null}
                         <PressButton size="sm" onClick={() => takeOut(operationKey)}>Throw it away</PressButton>
                       </div>

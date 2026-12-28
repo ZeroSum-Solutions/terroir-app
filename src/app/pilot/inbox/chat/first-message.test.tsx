@@ -61,11 +61,14 @@ describe("a first message", () => {
     await cleanup();
     await open(`with=${server.ana.memberId}`);
     await follow();
+    // Only the key can tell, so the page asks, though the same words stand above it.
+    expect([messages(), outgoing(), buttons()]).toEqual([["You: Hello Ana"], ["You: Hello Ana"], expect.arrayContaining(["Send again"])]);
+    await press("Send again");
     expect([messages(), outgoing(), alertText()]).toEqual([["You: Hello Ana"], [], null]);
     expect(await chatsOfAna()).toEqual([`${isFollowed ? "open" : "request"}: Hello Ana`]);
   });
 
-  it("is taken for the one that the person sent from their phone, and not sent beside it", async () => {
+  it("is not taken for one with the same words that the person sent from their phone", async () => {
     await server.world.follow(server.ana, server.bo);
     await open(`with=${server.ana.memberId}`);
     server.next = ["lost"];
@@ -74,7 +77,10 @@ describe("a first message", () => {
     await write(server.world, server.bo, server.ana, "Hello Ana");
     await open(`with=${server.ana.memberId}`);
     await follow();
-    expect([messages(), outgoing(), await chatsOfAna()]).toEqual([["You: Hello Ana"], [], ["open: Hello Ana"]]);
+    expect([messages(), outgoing()]).toEqual([["You: Hello Ana"], ["You: Hello Ana"]]);
+    expect(alertText()).toBe("We didn’t get an answer to this, so it may have arrived already.");
+    await press("Throw it away");
+    expect([outgoing(), await chatsOfAna()]).toEqual([[], ["open: Hello Ana"]]);
   });
 
   it("leads on to its chat when the answer comes after its page was left and opened again", async () => {
@@ -186,7 +192,7 @@ describe("a first message", () => {
     expect([messages(), said(), field()?.value]).toEqual([["You: Hello Ana"], "Your message was sent", what === "changed" ? "Hello Ana" : ""]);
   });
 
-  it.each([true, false])("leads the keyboard to its chat when a read finds that first, and says that it arrived only if it did (%s)", async (hasArrived) => {
+  it.each([true, false])("leads the keyboard to its chat when a read finds that first, and says nothing of its arrival there (it did: %s)", async (hasArrived) => {
     const turnTo = await openTab();
     await turnTo(`with=${server.ana.memberId}`);
     server.next = [hasArrived ? "saved but lost" : "lost"];
@@ -195,8 +201,7 @@ describe("a first message", () => {
     await use("Stop trying");
     await again();
     await turnTo(route.replace.mock.calls.at(-1)![0].split("?")[1]);
-    expect(said()).toBe(hasArrived ? "Your message was sent" : "");
-    expect(focused()).toBe(hasArrived ? "You: Hello Ana" : onItsWay());
+    expect([said(), focused()]).toEqual(["", onItsWay()]);
   });
 
   it("says once that it was refused when that person is gone, and keeps the keyboard with it", async () => {
