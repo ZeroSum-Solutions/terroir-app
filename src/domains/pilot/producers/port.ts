@@ -77,6 +77,11 @@ import { PRODUCER_ROLES } from "./rules";
  *   claim on it. A party gets no claim on that page, and the two commands answer PRODUCER_GONE. Safety's `is_party` says yes for
  *   the same people, for the page and for whatever is written as it, and for the page also for whoever added it. A block
  *   changes nothing here, or a person could choose their judge.
+ * NOT CONNECTED YET, though the rules above already say how it will work. The database (0218) has no photos on a page:
+ *   `save_page` with `photos` is PRODUCER_REQUEST_INVALID, and a page answers none. Nobody can follow a page (`iFollow` is always
+ *   "no"), write a post, a lesson or a chat as one, or write to one, so PRODUCER_NO_TEAM never comes. A review says nothing of a
+ *   team. Nobody gets a notice: an invitation and the answer to a claim stand under "Your producers". The screens offer none of
+ *   these. A writer can therefore only see the team and what was done.
  */
 export { PRODUCER_NAME_MAX, producerNameKey, producerNameSchema, producerSearchWords } from "./names";
 export { isProducerRefusal, PRODUCER_REFUSALS } from "./refusals";
@@ -327,41 +332,27 @@ export interface ProducersPort {
 }
 
 /**
- * FUNCTIONS. To `authenticated`, the person read from the verified token: one for each command, and `read_producer_page`,
- *   `read_my_producers`, `read_my_producer_claims`, `read_producer_team`, `read_producer_history`, `read_producer_claims`. To
- *   `service_role` alone, after the age check: `public_producer_page` (its `me` is null), `public_producer_directory`,
- *   `public_producer_wines`, `public_wine_producers`. The last three say the same to everyone, so members get them too.
- *   `read_producer_page` first raises SETUP_ACTOR_DISABLED, PEOPLE_NOT_JOINED or PEOPLE_AGE_NEEDED and never answers as for a
- *   visitor, or somebody who hasn't said their age could call it themselves. For an account that has not joined or is turned
- *   off the server uses `public_producer_page`, after the age check.
- * INTERNAL, for this lane and others:
- *   page_role(actor, page): `manager`, `writer` or null, on the team that runs the page now. page_team(page): its id, or null.
- *   assert_page_act(actor, page, act) returns the team id, or raises what `pageActRefusal` says. It holds the person's place on
- *     the team until the transaction ends, so a post and the removal of its writer never pass each other: the post is first, or
- *     it is refused. It can wait for that, so the caller asks `assert_can_act` for what it writes after this. To write a
- *     `message` the caller holds `lock_pair` with the person who wrote to the page before it calls this, and then looks for a
- *     block between the two (CHATS), or an answer could land after the block.
- *   note_page_act(team, actor, act, about, role, item) writes the history row, in the same transaction.
- *   page_name(page) answers `pageNameSchema`. page_shows(page, team): not hidden, and the claim of that team was not taken away.
- *   on_wine_team(member, wine page, since): this very member id was on a team, at any moment from `since` until now, of a page
- *     that the wine names. A page counts when it is hidden, a team not when its claim was taken away. The wine is any of its
- *     `wine_ids`, hidden or not. By the person instead of the member id, it would tell who wrote the review of a "Former member".
- * IT ALSO REPLACES, to teach them about pages: Feed's functions that write, change and read a post, and its follow of a
- *   `producer_page`; Inbox's that open, read and answer a chat; Reviews' rule for own wines; the newest `attach_media`, which
- *   asks the photo rule above in a new statement once it has locked the photos; People's closing of a profile; and Safety's
- *   `can_see`, `could_open`, `is_party`, `item_facts` and what a new block ends. For a page, `item_facts` gives the name, the
- *   region and `about`, and as its author whoever saved it last, or else added it. For a post written as one it is the person
- *   who wrote it: nobody else can change it. Whoever is on the team that runs a page now reads its posts as a follower does. The
- *   kind lands switched off.
- * NOTICES. Through Inbox's `notify`, with nobody as their sender. `producer_invite` goes to the invited person. For
- *   `decide_claim`, `producer_claim` goes to the claimant and to everybody whose claim the yes closed. For `end_team` it goes to
- *   everybody whose place that ends, and to the claimant when the claim was false. An invitation that ends in any other way than
- *   a yes or a no takes its notice with it (`forget_notice`).
+ * IN THE DATABASE, migration 0218. Three functions take and answer JSON, as this file writes it.
+ *   write_producer(operation key, command) carries out every command, for the person in the verified token (`authenticated`).
+ *   read_producers(query) answers every view to a member. For an account that has not joined, says no age or is turned off it
+ *     raises, and never answers as for a visitor, or somebody who hasn't said their age could call it themselves.
+ *   public_producers(query) answers `directory`, `page` (its `me` is null), `wines` and `of_wine`, to `service_role` alone. The
+ *     server asks it after the age check, for a visitor and for an account that has not joined or is turned off.
+ * INTERNAL, for other lanes: page_role(member, page) is `manager`, `writer` or null, on the team that runs the page now;
+ *   page_team(page) is that team's id, or null. Safety's `item_facts`, `can_see`, `could_open` and `is_party` know pages. For a
+ *   page, `item_facts` gives the name, the region and `about`, and as its author whoever saved it last, or else added it.
  * LOCKS. The account, then the two people (`lock_pair`) where a command names one, then the page, or several in order of id,
- *   then places, then photos. Everything about one page's claims, team and invitations goes under its lock, so two claims are
- *   never both accepted, and two managers who step down at once never leave a team without one. That lock is an advisory one or
- *   `for no key update`, never `for update`: a post's foreign key would wait for it, while it waits for the writer's place.
- *   `add_page` takes one on the key and the country. Closing a profile updates its own row first, as `end_membership` does now,
- *   so that it meets `lock_pair` there. Only then does it list its pages, lock them in order of id, end its places, claims and
- *   invitations, and let its photos go.
+ *   then places. Everything about one page's claims, team and invitations goes under its lock, so two claims are never both
+ *   accepted, and two managers who step down at once never leave a team without one. `add_page` takes one on the key and the
+ *   country. Closing a profile updates its own row first, so that it meets `lock_pair` there. Only then does it lock its pages in
+ *   order of id, and end its places, claims and invitations.
+ * FOR LATER, whoever connects posts, chats, lessons, labels, photos or notices:
+ *   - What is written as a page asks `pageActRefusal` in the database and holds the person's place on the team until the
+ *     transaction ends, so a post and the removal of its writer never pass each other. To write a message, `lock_pair` with the
+ *     person who wrote to the page comes before that, and a look for a block between the two after it.
+ *   - It holds the page id and the team id, and shows only while the page does and that team's claim was not taken away.
+ *   - The label of a review goes by the member id that wrote it, and not by the person. By the person, it would tell who wrote
+ *     the review of a "Former member". A team counts while its page is hidden, but not when its claim was taken away.
+ *   - `producer_invite` goes to the invited person. `producer_claim` goes to the claimant, to everybody whose claim a yes closed,
+ *     and to everybody whose place `end_team` ends. An invitation that ends without an answer takes its notice with it.
  */
