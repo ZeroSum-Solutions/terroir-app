@@ -1,8 +1,77 @@
-import { test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { assertNoSeriousA11yViolations } from "./a11y";
+import { newcomer, signIn, signUp } from "./newcomer";
 import { expectSoundPage } from "./sound-page";
+// This `test` keeps no recordings: the journey types passwords.
+import { expect, test } from "./two-people";
 
-/** The Storage lane's journeys. It adds to this file; `pnpm verify:phase e2e/pilot-storage.test.ts` runs it. */
+/** The Storage lane's journeys, and those of one bottle. `pnpm verify:phase e2e/pilot-storage.test.ts` runs them. */
+
+/** Sends one command to the member's own collection, which joining gave them. */
+async function collect(page: Page, command: object): Promise<Record<string, unknown>> {
+  const { actorUserId, scope } = await (await page.request.get("/api/pilot/collection?view=recovery-access")).json() as { actorUserId: string; scope: object };
+  const sent = await page.request.post("/api/pilot/collection", { headers: { origin: new URL(page.url()).origin }, data: {
+    version: 1, actorUserId, scope, operationKey: crypto.randomUUID(), command: { version: 1, ...command },
+  } });
+  expect(sent.status(), await sent.text()).toBe(200);
+  return (await sent.json() as { receipt: Record<string, unknown> }).receipt;
+}
+const SAID = { sourceRef: "Read off the label", consent: true, consentVersion: "collection-v1" };
+/** Bottles of invented wines, in one place. The first wine records the consent that a place needs. */
+async function stock(page: Page, wines: readonly { wineName: string; vintageYear: number; bottles: number }[]): Promise<void> {
+  const packages: unknown[] = [];
+  for (const { wineName, vintageYear } of wines) {
+    packages.push((await collect(page, { kind: "identity", producerName: "Domaine Exemple", wineName, vintageKind: "year", vintageYear, volumeMl: 750, rights: "owner-created", ...SAID })).packageId);
+  }
+  const { locationId } = await collect(page, { kind: "location", name: "Kitchen", parentLocationId: null, locationKind: "personal_cellar" });
+  for (const [index, { bottles }] of wines.entries()) {
+    await collect(page, { kind: "add", packageId: packages[index], packageCount: bottles, locationId, ...SAID });
+  }
+}
+
+/** Nothing on the page takes a press for a moment after what is around it changed. */
+async function press(page: Page, name: string | RegExp): Promise<void> {
+  const button = page.getByRole("button", { name, exact: true });
+  await expect(button).toBeEnabled();
+  await page.waitForTimeout(500);
+  await button.click();
+}
+
 test("a visitor can open storage and one unit", async ({ page }) => {
   await expectSoundPage(page, "/pilot/storage", "Storage");
   await expectSoundPage(page, "/pilot/storage/unit?id=unit-1", "Storage unit");
+});
+
+/** Each run leaves one invented member with one open bottle. */
+test("a collector opens a bottle, pours from it, and finds that in its history after a reload", async ({ openSession }) => {
+  test.setTimeout(180_000);
+  const page = await openSession(), bea = newcomer("Bea Example");
+  await page.setViewportSize({ width: 320, height: 568 });
+  await signUp(page, bea);
+  await signIn(page, bea);
+  await stock(page, [{ wineName: "Vallée", vintageYear: 2020, bottles: 1 }]);
+
+  await page.goto("/pilot/collection");
+  await page.getByRole("link", { name: /^Where it has been, .*Vallée/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Vallée", exact: true })).toBeVisible();
+  await expect(page.getByText("Sealed, 750 ml", { exact: true })).toBeVisible();
+  const lines = page.getByRole("region", { name: "Where it has been" }).getByRole("listitem");
+  await expect(lines.filter({ hasText: "Added to your collection" })).toHaveCount(1);
+  await press(page, "Open it");
+  await expect(page.getByRole("heading", { level: 2, name: "Open this bottle", exact: true })).toBeVisible();
+  await assertNoSeriousA11yViolations(page, "opening a bottle");
+  await press(page, "Open it");
+  await expect(page.getByText("Opened.", { exact: true })).toBeVisible();
+  await press(page, "Pour or throw away");
+  await page.getByLabel("What happened to the wine").selectOption({ label: "It was poured" });
+  await page.getByLabel(/^How much, in ml\./).fill("150");
+  await press(page, "Save");
+  await expect(page.getByText("Open, 600 of 750 ml left", { exact: true })).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByText("Open, 600 of 750 ml left", { exact: true })).toBeVisible();
+  await expect(lines.filter({ hasText: "Poured 150 ml" })).toHaveCount(1);
+  await expect(lines.filter({ hasText: "The bottle was opened." })).toHaveCount(1);
+  const history = new URL(page.url());
+  await expectSoundPage(page, `${history.pathname}${history.search}`, "Vallée");
 });
