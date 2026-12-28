@@ -261,6 +261,15 @@ begin perform pg_temp.as_user(who);
 select isnt(pg_temp.report(3,'essai'),null,'whoever a manager blocked reports the page');
 select is((select item_text from public.content_reports where kind='producer_page'),E'Chateau d’Essai\nMédoc\nOne.\nTwo.','the desk gets its words');
 select is((select f.author_member_id=pg_temp.member(1) and f.shared from member_internal.item_facts('producer_page',pg_temp.p('essai')) f),true,'and who saved it last');
+-- What Safety tells whoever reported it: that they did, and nobody on the team, by id, account, handle or name. Only the desk says who saved it.
+create function pg_temp.safety_says(who integer) returns text language plpgsql as $$ begin perform pg_temp.as_user(who);
+ return public.report_content(pg_temp.key(nextval('pg_temp.s_key')::integer),'producer_page',pg_temp.p('essai'),'spam',null)::text||public.read_my_reports(null)::text||public.read_my_notices(null)::text||public.read_my_standing()::text;end $$;
+select is((select string_agg(distinct x.what,' ') from (select pg_temp.safety_says(9) said) s,
+  (select m.i,v.what,v.word from pg_temp.s_member m join public.member_profiles p on p.member_id=m.id cross join lateral (values('id',m.id::text),('account',m.actor::text),('login',pg_temp.account(m.i)::text),('handle',p.handle),('name',p.display_name)) v(what,word) where m.i in (1,2)) x
+  where strpos(s.said,x.word)>0),null,'a reporter hears of nobody on the team');
+select ok(strpos(pg_temp.safety_says(9),'"producer_page"')>0,'only that they reported a producer page');
+select is(pg_temp.said($$select pg_temp.as_user(9)::text||public.read_case('producer_page',pg_temp.p('essai'),null)::text$$)||' / '||pg_temp.said($$select pg_temp.as_user(9)::text||public.read_case_desk('open',null)::text$$),
+ '42501 SAFETY_NOT_MODERATOR / 42501 SAFETY_NOT_MODERATOR','and the case is for moderators');
 select is(pg_temp.said(format('select pg_temp.judge(%s,''essai'',''hide'')',who)),'42501 SAFETY_NOT_FOUND',w) from (values(11,'a moderator who claimed it can''t judge it'),(10,'nor one who added it')) v(who,w);
 select is(pg_temp.judge(6,'essai','hide'),'hide','another moderator hides it');
 select is(pg_temp.names(pg_temp.visit('{"view":"directory","name":"essai"}')),'Chateau d''Essai','it is gone from the list');
