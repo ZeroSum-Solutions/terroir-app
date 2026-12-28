@@ -594,6 +594,7 @@ functions, and the gate before a label photo is read.
   about a quarter of a second on a laptop, and half a second with fifty thousand more pages whose words all begin or end the same.
 - **Finding needs no switch.** It shows what `wine_page` let people add. Adding stays off until that switch is on.
 - **It switches no label reader on.** There is none: `/api/pilot/label` refuses a photo with `LABEL_READER_OFF` before it reads it.
+  Nobody may call `start_label_reading` either: the migration that comes with a reader grants it to `authenticated`.
 - **The undo loses nothing that somebody wrote.** The words are made again from the pages. It stops with
   `FIND_WINES_DOWN_REQUIRES_NO_READING` while somebody started to read a label in the last hour.
 

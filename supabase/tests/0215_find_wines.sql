@@ -38,7 +38,7 @@ insert into public.moderator_grants(actor_id) values(pg_temp.actor(3));
 -- Rights.
 select is((select string_agg(r||' '||p.proname,', ' order by r,p.proname) from pg_proc p,unnest(array['anon','authenticated','service_role']) r where p.pronamespace='public'::regnamespace
  and p.proname in ('public_find_wines','public_wine_choices','start_label_reading') and has_function_privilege(r,p.oid,'execute')),
- 'authenticated start_label_reading, service_role public_find_wines, service_role public_wine_choices','one role for each function');
+ 'service_role public_find_wines, service_role public_wine_choices','the server alone finds, and nobody starts a reading while there is no reader');
 select is((select count(*)::integer from pg_proc p,unnest(array['anon','authenticated','service_role']) r where p.pronamespace='member_internal'::regnamespace and has_function_privilege(r,p.oid,'execute')),0,'and none for the inner ones');
 select is((select string_agg(r||' '||p||' '||t,', ') from unnest(array['anon','authenticated','service_role']) r,unnest(array['select','insert','update','delete']) p,unnest(array['wine_words','wine_word_gaps','wine_page_words']) t
  where has_table_privilege(r,'member_internal.'||t,p)),null,'nobody reads or writes the words');
@@ -148,6 +148,9 @@ select is(pg_temp.keys(q),k,what) from (values
  ('{"country":"FRANCE"}','orsay block','a country in any letters'),
  ('{"country":"Fran"}',null,'but whole'),
  ('{"region":"penedes"}','cava','a region without its accent'),
+ ('{"country":"---"}',null,'signs alone are no country, so not that of a page without one'),
+ ('{"region":"---"}',null,'nor a region'),
+ ('{"grape":"---"}',null,'nor a grape'),
  ('{"grape":"pinot-noir"}','block','a grape without its sign'),
  ('{"grape":"pinot"}',null,'a grape is whole too'),
  ('{"country":"France","grape":"Merlot","text":"orsay"}','orsay','words and facts'),
@@ -174,6 +177,7 @@ select is(pg_temp.choices('styles'),'red 4, white 1, sparkling 1','styles in the
 select is(pg_temp.choices('countries'),'France 2, Bulgaria 1, Germany 1, Japan 1, Spain 1','the most common first, and one word for one country: that of the page that was first');
 select is(pg_temp.choices('regions'),'Bordeaux 1, Burgundy 1, Mosel 1, Penedès 1, Yamanashi 1','regions');
 select is(pg_temp.choices('regions','FRANCE'),'Bordeaux 1, Burgundy 1','of one country');
+select is(pg_temp.choices('regions','---'),null,'signs alone are no country to choose from');
 select is(pg_temp.choices('countries','Spain'),pg_temp.choices('countries'),'which narrows nothing else');
 select is(pg_temp.choices('grapes'),'Cabernet Franc 1, Gamay 1, Merlot 1, Pinot Noir 1, Riesling 1, Xarel·lo 1','grapes');
 select is(public.public_wine_choices(null)->'years','{"first":1998,"last":2021}','and the years');

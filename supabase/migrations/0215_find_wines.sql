@@ -140,7 +140,7 @@ language sql stable security definer set search_path='' as $$
  ), page as (
   select h.wine_id,bit_or(h.same) same,bit_or(h.any_bits) any_bits,bit_or(h.named) named from hit h group by h.wine_id having bit_count(bit_or(h.any_bits))*2>=length(bit_or(h.any_bits)))
  select p.wine_id,case when bit_count(p.any_bits)<length(p.any_bits) then 'part' when p.same<>p.any_bits then 'close' else 'exact' end,(length(p.any_bits)-bit_count(p.any_bits))::integer,
-  coalesce(length(p.named)-bit_count(p.named),(select length(w.named) from member_internal.wine_page_words w where w.wine_id=p.wine_id limit 1))::integer
+  coalesce(length(p.named)-bit_count(p.named),(select length(w.named) from member_internal.wine_page_words w where w.wine_id=p.wine_id limit 1),0)::integer
  from page p $$;
 
 -- `find`: twenty pages and the place after them. A place holds what the last row was ordered by, and a digest of what was asked:
@@ -227,7 +227,8 @@ begin
  return answer;
 end $$;
 
--- Before the server hands a label photo to a reader. It answers nothing: it refuses, or records the use.
+-- Before the server hands a label photo to a reader. It answers nothing: it refuses, or records the use. Nobody may call it yet: a use
+-- that no reader follows would count for nothing and stop the down file. The migration that comes with a reader grants it to `authenticated`.
 create function public.start_label_reading() returns void
 language plpgsql volatile security definer set search_path='' as $$
 declare mine public.member_profiles%rowtype;
@@ -245,5 +246,4 @@ revoke all on member_internal.wine_page_words from public,anon,authenticated,ser
 revoke all on all functions in schema member_internal from public,anon,authenticated,service_role;
 revoke all on function public.public_find_wines(jsonb),public.public_wine_choices(text),public.start_label_reading() from public,anon,authenticated,service_role;
 grant execute on function public.public_find_wines(jsonb),public.public_wine_choices(text) to service_role;
-grant execute on function public.start_label_reading() to authenticated;
 notify pgrst,'reload schema';
