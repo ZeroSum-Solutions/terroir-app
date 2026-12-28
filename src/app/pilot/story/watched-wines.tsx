@@ -66,8 +66,8 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
   const reading = useRef<AbortController | null>(null);
   const rechecked = useRef(false);
   const { send, problem } = useWatch(accountId);
-  // The next row moves up to where the finger is.
-  const settledPress = useSettledPress(rows);
+  // The next row moves up to where the finger is. A list that was read again without a change moves nothing, so its rows stay ready.
+  const settledPress = useSettledPress(`${rows?.map(({ wineId, watch }) => `${wineId} ${watch.newCount > 0}`)} ${refused?.words} ${problem?.words}`);
 
   const read = useCallback(async () => {
     reading.current?.abort();

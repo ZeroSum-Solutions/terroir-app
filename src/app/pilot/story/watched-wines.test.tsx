@@ -43,6 +43,31 @@ describe("the watched wines", () => {
     expect(document.querySelector("h2")!.textContent).toBe("New about this wine");
   });
 
+  it("takes a tap right after the list was read again, unless a row moved under the finger", async () => {
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const { post } = await pretendWatched();
+    await open();
+    /** Whether a finger's tap on the first link gets through to it. */
+    const isTaken = () => {
+      const link = rows()[0].querySelector("a")!, taps = vi.fn((event: Event) => { event.preventDefault(); event.stopPropagation(); });
+      link.addEventListener("click", taps);
+      link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+      link.removeEventListener("click", taps);
+      return taps.mock.calls.length === 1;
+    };
+    const comeBack = async () => { await act(async () => recheckAccount()); await settle(); };
+    now += 1000;
+    await comeBack();
+    expect(isTaken()).toBe(true);
+    post();
+    await comeBack();
+    expect(rows()[0].textContent).toContain("Barolo");
+    expect(isTaken()).toBe(false);
+    now += 1000;
+    expect(isTaken()).toBe(true);
+  });
+
   it("clears the list and asks who is here when the session ended, though the answer has no code", async () => {
     const { server } = await pretendWatched();
     await open();
