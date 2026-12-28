@@ -1,10 +1,11 @@
-import { notReady } from "@/lib/pilot/not-ready";
+import { commandLearn } from "./learn-http";
+import { readLearn } from "./learn-reads";
 
-/** Learn: lessons and progress. Not connected yet. */
-export async function GET(): Promise<Response> {
-  return notReady();
+/** Learn: lessons by Terroir, and which ones a person has finished. A lesson by a producer is refused until producers have pages. */
+export async function GET(request: Request): Promise<Response> {
+  return readLearn(request);
 }
 
-export async function POST(): Promise<Response> {
-  return notReady();
+export async function POST(request: Request): Promise<Response> {
+  return commandLearn(request);
 }

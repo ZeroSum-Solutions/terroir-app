@@ -624,12 +624,40 @@ functions, and the gate before a label photo is read.
 - **The undo loses nothing that somebody wrote.** The words are made again from the pages. It stops with
   `FIND_WINES_DOWN_REQUIRES_NO_READING` while somebody started to read a label in the last hour.
 
+### Migration 0217 on a database in use
+
+0217 adds three empty tables for lessons, and a trigger on `member_profiles`. It replaces `item_facts`, `can_see`, `could_open` and
+`is_party` of 0216, so they know lessons.
+
+- **Writing lessons starts switched off**, by the row `lesson` of `surface_switches`. Reading, finishing and removing need no switch.
+- **Only a moderator writes, and in the name of Terroir.** Any moderator can revise or remove any of these lessons.
+- **A moderator who published a version of a lesson can't decide a report about it.** Two moderators are not enough by themselves: if
+  one publishes a lesson and the other revises it, nobody is left to judge it. Each lesson needs a moderator who never published any
+  version of it. Agree on one who doesn't write or revise lessons.
+- **Removing a lesson erases the words of all its versions.** That can't be undone. Hiding it at the desk can.
+- **A profile that closes loses its finished lessons**, in the same transaction. The lessons it wrote stay, because they are Terroir's.
+- **The undo stops once a lesson exists**, also a removed one, or a report of one or a decision about one, with `LESSONS_DOWN_REQUIRES_NO_ROWS`. From then on,
+  repair forward.
+
+To let moderators write lessons, once per environment. The database is at 0217 or later, the code that runs has `/pilot/learn` and
+`/pilot/safety/desk`, and two people are moderators, one of whom won't write or revise lessons
+(0204 above says how). As `postgres`:
+`update public.surface_switches set is_on = true, changed_at = clock_timestamp() where kind = 'lesson' and (select count(*) from public.moderator_grants g where g.revoked_at is null and member_internal.moderator_refusal(g.actor_id) is null) > 1;`
+It must say `UPDATE 1`. `UPDATE 0` means that fewer than two moderators can work at the desk. It can't tell who will write.
+
+To see the lessons that no moderator can judge now, which should be none:
+`select l.lesson_id from public.lessons l where l.removed_at is null and not exists (select 1 from public.moderator_grants g where g.revoked_at is null and member_internal.moderator_refusal(g.actor_id) is null and not member_internal.is_party(g.actor_id, 'lesson', l.lesson_id));`
+A new moderator who has written none of them puts it right.
+
+To stop new lessons and revisions at once: `update public.surface_switches set is_on = false, changed_at = clock_timestamp() where kind = 'lesson';`
+What was published stays readable, and can still be finished, reported, hidden and removed.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215` and `0216`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216` and `0217`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.

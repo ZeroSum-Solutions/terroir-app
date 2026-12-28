@@ -102,6 +102,9 @@ export const actionRows: readonly ActionRow[] = [
   { action: "Write a private message, answer or leave a chat, or take one's own message back", handler: "src/app/api/pilot/inbox/route.ts", method: "POST", changes: ["other"],
     domainFunction: "`createInboxCommands` (`send_message`, `accept_chat`, `leave_chat`, `delete_message`, `mark_chat_seen`)", pages: "`/pilot/inbox`, `/pilot/inbox/chat`", assistantCanPropose: false, kinds: [],
     note: "Person action. `send` adds one message with its photos to the chat between two members, and opens that chat when there is none. To somebody who doesn't follow the writer it is a request: one message until they say yes. It needs a joined member and is refused while a moderator's switch for messages is off. `accept` says yes to a request. `leave` says no, or ends the chat for the person who leaves. `delete` takes away one's own words and photos. `seen` moves the mark of what the person has read. Each command but `seen` also keeps its answer, so that a repeated request gets the same one. `notices_seen` is refused until there are notices." },
+  { action: "Mark a lesson as done or not done, or write, change or remove a lesson as a moderator", handler: "src/app/api/pilot/learn/route.ts", method: "POST", changes: ["other"],
+    domainFunction: "`createLearnCommands` (`save_lesson_progress`, `write_lesson`)", pages: "`/pilot/learn`, `/pilot/learn/lesson`", assistantCanPropose: false, kinds: [],
+    note: "Person action. `finish` and `unfinish` write only which lessons the signed-in person finished, which nobody else can see. `publish`, `revise` and `remove` are for a moderator alone, who writes for Terroir: a new lesson, a new version of one, or the end of one with the words of all its versions. The first two are refused while the switch for lessons is off. A lesson by a producer is refused until producers have pages. Each command also keeps its answer, so that a repeated request gets the same one." },
   { action: "Map one's own racks and fridges, or say which bottle is in which slot", handler: "src/app/api/pilot/storage/route.ts", method: "POST", changes: ["other"],
     domainFunction: "`createStorageCommands` (`run_storage_command`)", pages: "`/pilot/storage`, `/pilot/storage/unit`", assistantCanPropose: false, kinds: [],
     note: "Person action. `create_unit`, `change_unit` and `delete_unit` write the map of one rack, fridge or bin in the signed-in person's own cellar, with its photo. `arrange` puts bottles in slots, moves them or takes them out. A change that removes slots, or deleting the map, takes their bottles out too. Each step goes into the bottle's slot history. A photo that was replaced, or whose map was deleted, is deleted when nothing else uses it. Each command also keeps its answer, so that a repeated request gets the same one. None of them changes stock: a bottle stays in the place where the collection recorded it, and deleting a map deletes no bottle." },
@@ -174,7 +177,6 @@ const legacyApi = [
  */
 export const consumerRoutes: Readonly<Record<string, "not connected" | "reads">> = {
   clubs: "not connected",
-  learn: "not connected",
   market: "not connected",
   producers: "not connected",
   reviews: "not connected",
