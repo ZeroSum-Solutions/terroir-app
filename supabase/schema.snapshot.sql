@@ -26707,7 +26707,7 @@ begin
   'unitVersion',case k when 'delete_unit' then null when 'change_unit' then u.version+1 else u.version end));
 end $$;
 
-insert into public.write_allowances values('storage_map',60);
+insert into public.write_allowances(action,hourly) values('storage_map',60);
 
 -- 6. 0208's with storage units.
 create or replace function member_internal.can_see(p_viewer uuid,p_kind text,p_item uuid) returns boolean
