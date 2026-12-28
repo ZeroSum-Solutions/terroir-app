@@ -42,7 +42,8 @@ export function useProducerCommand(accountId: string) {
     sending.current = false;
     setBusy(null);
     if (!stillHere()) return null;
-    if (sent.ok || sent.code !== "unknown") kept.current = null;
+    // The end of the sign-in proves nothing about what was sent before with this key.
+    if (sent.ok || (sent.code !== "unknown" && sent.code !== "SETUP_AUTH_REQUIRED")) kept.current = null;
     if (sent.ok) return sent.value;
     setProblem({ ...sent, words: (sent.code === "PRODUCER_FULL" && FULL[command.kind]) || sent.words, command });
     if (sent.code === ACCOUNT_CHANGED || sent.code === "SETUP_AUTH_REQUIRED") recheckAccount();

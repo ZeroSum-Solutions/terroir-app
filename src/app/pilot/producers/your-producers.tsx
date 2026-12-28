@@ -8,7 +8,6 @@ import type { ProducerRead } from "@/domains/pilot/producers/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { SaidLine } from "../people/use-me";
 import { SafetySheet, SheetProblem } from "../safety/safety-sheet";
-import { SignedInOnly } from "../safety/signed-in-only";
 import { CARD } from "../setup/setup-api";
 import { LeaveSheet } from "./leave-team";
 import { OwnProblem } from "./own-problem";
@@ -20,6 +19,7 @@ import { useProducerCommand } from "./use-producer-command";
 import { useProducerList } from "./use-producer-list";
 import { useSaid } from "./use-said";
 import { WayOn } from "./way-on";
+import { WhileSignedIn } from "./while-signed-in";
 
 type Invite = ProducerRead<"my_invites">["rows"][number];
 type Team = ProducerRead<"mine">["teams"][number];
@@ -29,9 +29,9 @@ const nameOf = (page: PageName) => (page.state === "page" ? page.name : "A page 
 /** The pages this person helps to run, the invitations that wait for their answer, and their claims. */
 export function YourProducers() {
   return (
-    <SignedInOnly sheetsAside why="Sign in to see the producer pages you help to run.">
+    <WhileSignedIn why="Sign in to see the producer pages you help to run.">
       {(accountId, check) => <Own key={accountId} accountId={accountId} check={check} />}
-    </SignedInOnly>
+    </WhileSignedIn>
   );
 }
 
@@ -178,7 +178,7 @@ function Claims({ accountId, check, onDone, onStale }: ListProps) {
         {({ claimId, page, state, statement, at, decidedAt }) => (
           <div className="grid justify-items-start gap-xs p-md">
             <h3 className="text-body-lg font-semibold wrap-anywhere">
-              {page.state === "page" ? <Link href={producerHref(page.pageId)} onClick={guarded(producerHref(page.pageId))} className="inline-flex min-h-11 items-center underline focus-ring">{page.name}</Link> : nameOf(page)}
+              {page.state === "page" ? <Link href={producerHref(page.pageId)} onClick={guarded(producerHref(page.pageId))} className="inline-flex min-h-11 min-w-11 items-center underline focus-ring">{page.name}</Link> : nameOf(page)}
             </h3>
             <p className="text-control">{CLAIM_WORDS[state]}</p>
             <p className="text-control whitespace-pre-line text-ink-soft wrap-anywhere">“{statement}”</p>

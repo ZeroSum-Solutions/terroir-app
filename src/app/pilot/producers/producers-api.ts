@@ -64,7 +64,7 @@ export async function sendProducers(request: ProducerRequest): Promise<{ ok: tru
       signal: AbortSignal.timeout(SEND_LIMIT_MS),
     });
     const payload: unknown = await response.json().catch(() => null);
-    if (!response.ok) return refusedWith(response.status, payload) ?? (response.status === 408 || response.status >= 500 ? MAYBE_SAVED : NOT_SAVED);
+    if (!response.ok) return refusedWith(response.status, payload) ?? (response.status === 408 || response.status === 429 || response.status >= 500 ? MAYBE_SAVED : NOT_SAVED);
     const result = producerResultSchema.safeParse(payload);
     return result.success && matchesProducerResult(request, result.data) ? { ok: true, value: result.data } : MAYBE_SAVED;
   } catch {

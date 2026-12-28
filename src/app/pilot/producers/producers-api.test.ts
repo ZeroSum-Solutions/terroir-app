@@ -24,7 +24,7 @@ describe("sending a command", () => {
   });
 
   it("says that nobody knows after a lost answer, a time limit or a server fault", async () => {
-    for (const status of [408, 500, 502, 503, 504]) {
+    for (const status of [408, 429, 500, 502, 503, 504]) {
       answering({ message: "Bad gateway" }, status);
       expect(await send()).toBe("unknown");
     }

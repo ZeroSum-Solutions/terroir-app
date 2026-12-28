@@ -118,7 +118,7 @@ export const PRODUCER_PAGE_LIMIT = 50;
 /** Producer pages that one wine page shows. */
 export const PAGES_PER_WINE = 5;
 
-const regionSchema = z.string().trim().min(1).max(PRODUCER_REGION_MAX).refine((text) => !NAME_FORBIDDEN.test(text) && !hasLoneSurrogate(text));
+export const regionSchema = z.string().trim().min(1).max(PRODUCER_REGION_MAX).refine((text) => !NAME_FORBIDDEN.test(text) && !hasLoneSurrogate(text));
 /** A person's words, with line breaks. */
 const words = z.string().trim().min(1).max(PRODUCER_WORDS_MAX)
   .refine((text) => !hasLoneSurrogate(text) && !/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/.test(text));
@@ -302,7 +302,7 @@ export const PRODUCER_VIEWS = {
     /** Whether the claimant could join a team now: PRODUCER_PERSON_UNAVAILABLE is the answer to a yes while they can't. It doesn't say why. */ eligible: z.boolean(),
     /** While it is `accepted`, else null: the claimant's role on the team now, and whether any manager could act now. It counts and names nobody. */
     team: z.strictObject({ claimantRole: role.nullable(), managed: z.boolean() }).nullable(),
-    /** Null once the profile is closed, and while the account is turned off or consent is withdrawn. */ statement: stored.nullable(),
+    /** Null once the profile is closed, and while the account is turned off or consent is withdrawn. Not while only the name is hidden: a yes is possible then. */ statement: stored.nullable(),
     /** The note of the newest decision about this claim. Only moderators read it. */ note: stored.nullable(),
     /**
      * Other claims of this person, also under an earlier member id, that were declined or taken away. On any page, also one that

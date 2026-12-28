@@ -67,6 +67,19 @@ describe("inviting somebody", () => {
     expect([labelled("Invite @bo_test"), labelled("People found"), text()]).toEqual([null, null, expect.stringContaining(PRODUCER_REFUSALS.PRODUCER_NOT_ON_TEAM.message)]);
   });
 
+  it("asks again who is here when the search says that nobody is signed in", async () => {
+    await open(<TeamPage id={pageId} />);
+    await type(field("handle"), "bo_t");
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (!String(url).startsWith("/api/pilot/people")) return answer(url, init);
+      server.signedIn = null;
+      return new Response(null, { status: 401 });
+    });
+    await submit();
+    expect([field("handle"), text()]).toEqual([null, expect.stringContaining("You’re signed out")]);
+  });
+
   it("drops who was found when the sign-in changed meanwhile, also for the same person", async () => {
     await open(<TeamPage id={pageId} />);
     server.found = [{ ...bo, handle: "bo_test" }];

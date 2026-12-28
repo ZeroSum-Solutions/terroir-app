@@ -10,7 +10,6 @@ import { guarded } from "@/lib/pilot/guarded-link";
 import { RISK_NOTICE } from "../people/form-parts";
 import { SaidLine } from "../people/use-me";
 import { SafetySheet, SheetProblem } from "../safety/safety-sheet";
-import { SignedInOnly } from "../safety/signed-in-only";
 import { CARD } from "../setup/setup-api";
 import { InvitePerson } from "./invite-person";
 import { LeaveSheet, type Leaving } from "./leave-team";
@@ -22,6 +21,7 @@ import { useOwnRead } from "./use-own-read";
 import { useProducerCommand } from "./use-producer-command";
 import { useSaid } from "./use-said";
 import { WayOn } from "./way-on";
+import { WhileSignedIn } from "./while-signed-in";
 
 type Team = ProducerRead<"team">;
 type Member = Team["members"][number];
@@ -33,9 +33,9 @@ const BACK: [string, string] = [MANAGE, "Your producers"];
 export function TeamPage({ id }: { /** Null when the address names no page. */ id: string | null }) {
   if (id === null) return <OwnProblem refused={MISSING} back={BACK} />;
   return (
-    <SignedInOnly sheetsAside why="Sign in to see this team.">
+    <WhileSignedIn why="Sign in to see this team.">
       {(accountId, check) => <Own key={accountId} id={id} accountId={accountId} check={check} />}
-    </SignedInOnly>
+    </WhileSignedIn>
   );
 }
 const YoursLink = () => <Link href={MANAGE} onClick={guarded(MANAGE)} className={SECONDARY_LINK}>{BACK[1]}</Link>;

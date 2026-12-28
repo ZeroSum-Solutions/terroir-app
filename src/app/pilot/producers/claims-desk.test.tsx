@@ -217,6 +217,15 @@ describe("the moderators' list of claims", () => {
     expect([[...dialog()!.querySelectorAll("button")].map((one) => one.textContent), dialog()!.textContent]).toEqual([["Decline", "Not now"], expect.stringContaining("This person can’t run a page now.")]);
   });
 
+  it("shows the words and offers a yes for somebody whose profile a moderator hid", async () => {
+    await claims(ana);
+    await server.world.setStanding(ana.accountId, { profileHidden: true });
+    await open("waiting");
+    expect(rows()[0]).toContain("Name hidden“I make the wine here.”");
+    await pressLabelled("Decide: Bodega Ejemplo, a person without a name");
+    expect([[...dialog()!.querySelectorAll("button")].map((one) => one.textContent), dialog()!.textContent]).toEqual([["Accept", "Decline", "Not now"], expect.stringContaining("“I make the wine here.”")]);
+  });
+
   it("asks again when the moderator comes back to the tab", async () => {
     await open("waiting");
     expect(document.body.textContent).toContain("No waiting claim to show here.");

@@ -186,6 +186,47 @@ describe("a producer's page", () => {
     expect([dialog(), button("Report"), text()]).toEqual([null, undefined, expect.stringContaining("A moderator hid this page.")]);
   });
 
+  it("hides what is about its reader, and all of a hidden page, until the newest check has named them", async () => {
+    const seen = (words: string) => [...document.querySelectorAll("h1, h2, p, button, a")].some((part) => part.textContent!.includes(words) && part.closest("[hidden]") === null);
+    const pageId = await add("Bodega Ejemplo");
+    await accept(server.world, ana.accountId, pageId);
+    for (const hidden of [false, true]) {
+      await cleanup();
+      await server.world.setHidden(pageId, hidden);
+      await open(<ProducerPage id={pageId} />, ana);
+      expect([seen("Bodega Ejemplo"), seen("You are a manager")]).toEqual([true, true]);
+      // On the way back, before there is any answer.
+      const answer = holdNextRead();
+      await comeBack();
+      expect([seen("Bodega Ejemplo"), seen("You are a manager"), seen("Report"), seen("Checking your account")]).toEqual([!hidden, false, false, true]);
+      await answer();
+      expect([seen("Bodega Ejemplo"), seen("You are a manager")]).toEqual([true, true]);
+      // And when none comes.
+      server.nextRead = [lost()];
+      await comeBack();
+      expect([seen("Bodega Ejemplo"), seen("You are a manager"), seen("Report"), seen("A moderator hid"), alertText()]).toEqual([!hidden, false, false, false, NOT_LOADED]);
+      expect([...document.querySelectorAll("button")].filter((one) => one.textContent === "Try again" && one.closest("[hidden]") === null)).toHaveLength(1);
+      await press("Try again");
+      expect([seen("Bodega Ejemplo"), seen("You are a manager"), alertText()]).toEqual([true, true, null]);
+    }
+  });
+
+  it("puts an open sheet aside while nobody can say who is here, and never drops its words for a newer page", async () => {
+    const pageId = await add("Bodega Ejemplo"), bo = await server.world.join("bo_test");
+    await open(<ProducerPage id={pageId} />, bo);
+    await press("Claim this page");
+    await type(document.querySelector("dialog textarea") as HTMLTextAreaElement, "I work there");
+    server.nextRead = [lost()];
+    await comeBack();
+    expect([dialog()?.open, button("Try again")]).toEqual([false, expect.anything()]);
+    // Somebody else runs the page by now, which offers no claim any more.
+    await accept(server.world, ana.accountId, pageId);
+    await press("Try again");
+    expect([dialog()?.open, document.querySelector<HTMLTextAreaElement>("dialog textarea")?.value, alertText()]).toEqual([true, "I work there", null]);
+    await press("Not now");
+    expect([dialog(), button("Claim this page")]).toEqual([null, undefined]);
+  });
+
   it("starts over, with every other part of the page, when the answer is for somebody else than before", async () => {
     const pageId = await add("Bodega Ejemplo");
     await open(<ProducerPage id={pageId} />, ana);

@@ -12,7 +12,7 @@ export function useFocusHome(home: () => HTMLElement | null | undefined) {
     // A sheet that is still open has the focus, and the button that opened it is only missed once it closes.
     if (last.current === null || last.current.isConnected || document.activeElement?.closest("dialog")) return;
     last.current = null;
-    if (focusIsFree(null)) home()?.focus({ preventScroll: true });
+    if (focusIsFree(null, home())) home()?.focus({ preventScroll: true });
   });
   return (event: FocusEvent) => {
     if (event.target.closest("dialog") === null) last.current = event.target;

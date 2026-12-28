@@ -22,7 +22,7 @@ import { WhileSignedIn } from "./while-signed-in";
 /** Adds a producer that is missing: a name and a country, nothing else. Nobody runs it until somebody's claim is accepted. */
 export function AddProducer({ start }: { /** What was looked for and not found. */ start: string }) {
   return (
-    <WhileSignedIn why="Sign in to add a producer.">
+    <WhileSignedIn typing why="Sign in to add a producer.">
       {(accountId) => <Form accountId={accountId} start={start} />}
     </WhileSignedIn>
   );

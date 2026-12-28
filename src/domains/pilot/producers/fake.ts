@@ -140,9 +140,9 @@ export class FakeProducers extends HeldWorld {
     const members = this.placesOn(team.claimId);
     if (members.some((place) => place.memberId === memberId)) return { pageId, outcome: "unchanged" };
     const profile = this.profiles.get(memberId) ?? refuse("PEOPLE_NOT_FOUND");
-    const { id, consented, disabled, findable } = this.accounts.get(profile.accountId)!;
+    const { id, consented, disabled, findable, profileHidden } = this.accounts.get(profile.accountId)!;
     const mayAsk = canContact({ same: id === account.id, blocked: this.blocked(account.id, id), bothMembers: !profile.closed && !disabled && consented });
-    if (!findable || !mayAsk) return refuse("PEOPLE_NOT_FOUND");
+    if (!findable || profileHidden || !mayAsk) return refuse("PEOPLE_NOT_FOUND");
     const earlier = this.inviteOf(memberId, pageId);
     if (earlier?.role === role && earlier.by === me) return { pageId, outcome: "unchanged" };
     const others = this.invites.filter((invite) => invite !== earlier);
@@ -360,7 +360,7 @@ export class FakeProducers extends HeldWorld {
       return {
         at: state === "waiting" ? at : claim.since, id: claimId,
         row: {
-          claimId, page: this.card(page), hidden: page.hiddenFor !== null, person, state: claim.state, at, decidedAt, team, note, statement: person.state === "member" ? statement : null,
+          claimId, page: this.card(page), hidden: page.hiddenFor !== null, person, state: claim.state, at, decidedAt, team, note, statement: this.wordsShow(memberId) ? statement : null,
           eligible: this.canJoinTeam(this.accounts.get(this.accountOf(memberId))!), refusedBefore: theirs.filter((one) => one.state === "declined" || one.state === "taken_away").length,
           claimsMade: onPage.length, othersWaiting: onPage.filter((one) => one !== claim && one.state === "waiting").length,
         },

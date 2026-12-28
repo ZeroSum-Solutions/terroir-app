@@ -72,7 +72,7 @@ function Claim({ page, waits, accountId, said, taking, onTakeBack, onOpen, onCha
   // The button that opened the sheet goes once the claim waits, so the person goes on at the title above it.
   const heading = useRef<HTMLHeadingElement>(null), waited = useRef(waits);
   useEffect(() => {
-    if (waited.current !== waits && focusIsFree(null)) heading.current?.focus({ preventScroll: true });
+    if (waited.current !== waits && focusIsFree(null, heading.current)) heading.current?.focus({ preventScroll: true });
     waited.current = waits;
   }, [waits]);
   // An open sheet stays: it has the answer to what was sent from it.

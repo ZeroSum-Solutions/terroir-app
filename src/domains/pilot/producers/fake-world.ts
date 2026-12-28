@@ -8,7 +8,7 @@ import {
 
 /** What `fake.ts` holds: the invented people, pages and teams, who is who among them, and what ends when somebody goes. */
 type Standing = {
-  ageConfirmed: boolean; consented: boolean; suspended: boolean; moderator: boolean; /** Turned off. */ disabled: boolean;
+  ageConfirmed: boolean; consented: boolean; suspended: boolean; moderator: boolean; /** Turned off. */ disabled: boolean; /** A moderator hid the profile. */ profileHidden: boolean;
   /** Others can open the profile page. */ findable: boolean;
 };
 export type Account = Standing & { id: string; uses: { action: string; at: number }[]; answers: Map<string, { asked: string; result: ProducerResult }> };
@@ -97,7 +97,7 @@ export abstract class HeldWorld implements ProducersWorld {
 
   async join(handle: string, accountId: string = crypto.randomUUID()) {
     if (!this.accounts.has(accountId)) {
-      const standing: Standing = { ageConfirmed: true, consented: true, suspended: false, moderator: false, disabled: false, findable: true };
+      const standing: Standing = { ageConfirmed: true, consented: true, suspended: false, moderator: false, disabled: false, profileHidden: false, findable: true };
       this.accounts.set(accountId, { id: accountId, ...standing, uses: [], answers: new Map() });
     }
     const memberId = crypto.randomUUID();
@@ -192,9 +192,14 @@ export abstract class HeldWorld implements ProducersWorld {
   protected blocked(one: string, other: string): boolean { return this.blocks.has(`${one} ${other}`) || this.blocks.has(`${other} ${one}`); }
   protected person(memberId: string): Person {
     const { closed, accountId, handle, displayName } = this.profiles.get(memberId)!;
-    const { disabled, consented } = this.accounts.get(accountId)!;
+    const { disabled, consented, profileHidden } = this.accounts.get(accountId)!;
     if (closed || disabled) return { state: "former" };
-    return consented ? { state: "member", memberId, handle, displayName } : { state: "hidden", memberId };
+    return consented && !profileHidden ? { state: "member", memberId, handle, displayName } : { state: "hidden", memberId };
+  }
+  /** What somebody wrote for the moderators. They judge a claim also while the profile of the claimant is hidden. */
+  protected wordsShow(memberId: string): boolean {
+    const { closed, accountId } = this.profiles.get(memberId)!, { disabled, consented } = this.accounts.get(accountId)!;
+    return !closed && !disabled && consented;
   }
 
   protected claimBy(claimId: string): Claim { return this.claims.find((claim) => claim.claimId === claimId) ?? refuse("PRODUCER_GONE"); }

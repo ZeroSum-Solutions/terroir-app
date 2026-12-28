@@ -5,7 +5,7 @@ import { useState, type FormEvent } from "react";
 
 import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import {
-  mayAct, PRODUCER_NAME_MAX, PRODUCER_REFUSALS, PRODUCER_REGION_MAX, PRODUCER_WORDS_MAX, producerNameKey, type ProducerRead,
+  mayAct, PRODUCER_NAME_MAX, PRODUCER_REFUSALS, PRODUCER_REGION_MAX, PRODUCER_WORDS_MAX, producerNameKey, regionSchema, type ProducerRead,
 } from "@/domains/pilot/producers/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { RISK_NOTICE, TextField } from "../people/form-parts";
@@ -14,7 +14,7 @@ import { SheetProblem } from "../safety/safety-sheet";
 import { INPUT, useLeaveGuardWithWords } from "../setup/setup-api";
 import { nameProblem, tidyName } from "./name-problem";
 import { OwnProblem } from "./own-problem";
-import { manageHref } from "./producer-words";
+import { MANAGE, manageHref } from "./producer-words";
 import { tidyWords, type Refused } from "./producers-api";
 import { useFieldProblems } from "./use-field-problems";
 import { useOwnRead } from "./use-own-read";
@@ -31,7 +31,7 @@ const NOT_A_MANAGER: Refused = { ok: false, code: "PRODUCER_MANAGERS_ONLY", word
 /** A manager changes the page's own words. */
 export function PageForm({ id }: { id: string }) {
   return (
-    <WhileSignedIn why="Sign in to change this page.">
+    <WhileSignedIn typing why="Sign in to change this page.">
       {(accountId, check) => <Own id={id} accountId={accountId} check={check} />}
     </WhileSignedIn>
   );
@@ -69,7 +69,8 @@ function Own({ id, accountId, check }: { id: string; accountId: string; check: n
   }
 
   const refusal = refused ?? (value && !manages ? NOT_A_MANAGER : null);
-  const back: [string, string] = [manageHref(id), "Your team"];
+  // Nobody else can open the team page.
+  const back: [string, string] = value?.me?.role ? [manageHref(id), "Your team"] : [MANAGE, "Your producers"];
   const why = refusal ? <OwnProblem refused={refusal} onRetry={refresh} back={back} /> : null;
   // Somebody who lost the page while they typed can still copy their words.
   if (form === null || (refusal && refusal.code !== "unknown" && !unsaved)) {
@@ -123,8 +124,10 @@ function Form({ page, may, start, typed, unsaved, waiting, busy, problem, back, 
     if (busy || waiting || !may) return;
     const name = tidyName(now("name"));
     const wrong = producerNameKey(name) === producerNameKey(page.name) ? nameProblem(name) : `Keep the name “${page.name}”. You can change its capitals, accents and signs, but not its words.`;
-    if (refuse(event.currentTarget, { name: wrong })) return;
-    onSave({ name, region: tidyWords(now("region"))?.replace(/\s+/g, " ") ?? null, about: tidyWords(now("about")) });
+    const region = tidyWords(now("region"))?.replace(/\s+/g, " ") ?? null;
+    const unfit = region === null || regionSchema.safeParse(region).success ? null : "That region can’t be used. It has a sign in it that may not show. Type it again instead of pasting it.";
+    if (refuse(event.currentTarget, { name: wrong, region: unfit })) return;
+    onSave({ name, region, about: tidyWords(now("about")) });
   }
 
   return (

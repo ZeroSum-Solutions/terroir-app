@@ -28,6 +28,7 @@ export async function findPeople(typed: string, accountId: string): Promise<{ ok
       if (now.ok || now.status === 401) recheckAccount();
       return { ok: false, words: NOT_FOUND_OUT };
     }
+    if (response.status === 401) recheckAccount();
     // People's route says in plain words why it refused.
     const { message } = (payload ?? {}) as { message?: unknown };
     return { ok: false, words: typeof message === "string" && message ? message : NOT_FOUND_OUT };

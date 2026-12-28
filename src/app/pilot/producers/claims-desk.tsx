@@ -9,7 +9,6 @@ import { RISK_NOTICE } from "../people/form-parts";
 import { SaidLine } from "../people/use-me";
 import { focusIsFree } from "../safety/free-focus";
 import safety from "../safety/safety.module.css";
-import { SignedInOnly } from "../safety/signed-in-only";
 import { useSessionRevision } from "../setup/setup-api";
 import { DecideSheet, EndSheet } from "./claim-decisions";
 import { OwnProblem } from "./own-problem";
@@ -18,6 +17,7 @@ import { claimsHref, MANAGE, PersonName, placeWords, producerHref, ROLE_WORDS, S
 import { useFocusHome } from "./use-focus-home";
 import { useProducerList } from "./use-producer-list";
 import { useSaid } from "./use-said";
+import { WhileSignedIn } from "./while-signed-in";
 
 /** An empty list says no more than that: a moderator never gets the claims on a page they are a party to. */
 const LISTS: Record<ClaimsState, { label: string; empty: string }> = {
@@ -37,12 +37,12 @@ export function ClaimsDesk({ state, of }: { state: ClaimsState; /** Only the cla
   const { changes } = useSessionRevision();
   const [kept, setKept] = useState<{ owner: string; notes: Notes }>({ owner: "", notes: {} });
   return (
-    <SignedInOnly sheetsAside why="Sign in to open the claims.">
+    <WhileSignedIn why="Sign in to open the claims.">
       {(accountId, check) => {
         const owner = `${accountId} ${changes}`;
         return <Claims key={accountId} state={state} of={of} accountId={accountId} check={check} notes={kept.owner === owner ? kept.notes : {}} onNotes={(notes) => setKept({ owner, notes })} />;
       }}
-    </SignedInOnly>
+    </WhileSignedIn>
   );
 }
 /**
@@ -59,7 +59,7 @@ function Claims({ state, of, accountId, check, ...kept }: { state: ClaimsState; 
   const nav = useRef<HTMLElement>(null), stood = useRef(of);
   // The link to one page's claims, or back to all of them, is gone after the press. The links above the list stay.
   useEffect(() => {
-    if (stood.current !== of && focusIsFree(null)) nav.current?.querySelector<HTMLElement>("[aria-current]")?.focus({ preventScroll: true });
+    if (stood.current !== of && focusIsFree(null, nav.current)) nav.current?.querySelector<HTMLElement>("[aria-current]")?.focus({ preventScroll: true });
     stood.current = of;
   }, [of]);
 
@@ -128,7 +128,7 @@ function Claim({ claim, single, onAsk }: { claim: ClaimRow; single: boolean; onA
     <div className="grid justify-items-start gap-xs p-md text-control">
       <div>
         <h2 className="text-body-lg font-semibold wrap-anywhere">
-          {hidden ? page.name : <Link href={producerHref(page.pageId)} onClick={guarded(producerHref(page.pageId))} className="inline-flex min-h-11 items-center underline focus-ring">{page.name}</Link>}
+          {hidden ? page.name : <Link href={producerHref(page.pageId)} onClick={guarded(producerHref(page.pageId))} className="inline-flex min-h-11 min-w-11 items-center underline focus-ring">{page.name}</Link>}
         </h2>
         <p className="text-ink-soft wrap-anywhere">{placeWords(page)}</p>
       </div>

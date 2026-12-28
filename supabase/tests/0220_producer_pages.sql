@@ -169,6 +169,10 @@ select is((select string_agg((r#>>'{person,handle}')||' '||(r->>'claimsMade')||'
 select is(pg_temp.view(6,'{"view":"claims","state":"waiting"}')#>>'{rows,0,eligible}','true','and that the claimant could run a team');
 select is(pg_temp.after(f,$$select pg_temp.view(6,'{"view":"claims","state":"waiting"}')#>>'{rows,0,eligible}'$$),'false','not one '||w) from (values('select pg_temp.moderate(''member_profile'',pg_temp.member(1),1,''suspend'')','who is suspended'),
  ('insert into public.age_confirmations(member_id,rule_version,country,data_region) values(pg_temp.member(1),''age-0'',''US'',''local-synthetic'')','with an old age answer'),('select pg_temp.as_user(1);select public.set_member_consent(pg_temp.key(66),false,''membership-test-1'')','who withdrew consent')) v(f,w);
+-- Whoever may get a yes is judged by their words, also without a name.
+select is(pg_temp.after(f,$$select concat_ws(' ',r#>>'{person,state}',r->>'eligible',r->>'statement') from (select pg_temp.view(6,'{"view":"claims","state":"waiting"}')#>'{rows,0}' r) x$$),want,w) from (values
+ ('select pg_temp.moderate(''member_profile'',pg_temp.member(1),1,''hide'')',E'hidden true I make the wine.\nAsk me.','a hidden profile hides the name alone'),
+ ('select pg_temp.as_user(1);select public.set_member_consent(pg_temp.key(66),false,''membership-test-1'')','hidden false','the end of the consent hides the words too')) v(f,want,w);
 select is(pg_temp.view(11,'{"view":"claims","state":"waiting"}')->'rows','[]','a moderator who claimed the page sees none of its claims');
 select is(pg_temp.tried(11,pg_temp.decide(pg_temp.claim_of(w,'essai'),true,4)),'PT409 PRODUCER_GONE','nor decides one: '||w) from unnest(array[1,11]) w;
 select is(pg_temp.tried(1,pg_temp.decide(pg_temp.claim_of(1,'essai'),true,4)),'42501 SAFETY_NOT_MODERATOR','a claimant can''t accept their own');

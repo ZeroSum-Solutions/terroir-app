@@ -110,6 +110,14 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
       expect(await decide(claimId, false)).toMatchObject({ outcome: "done" });
     });
 
+    it("shows the words of somebody whose profile a moderator hid, who can still get a yes", async () => {
+      const ana = await member("ana");
+      const pageId = await add(ana), claimId = await claim(ana, pageId);
+      await world().setStanding(ana.accountId, { profileHidden: true });
+      expect((await mod().read({ view: "claims", state: "waiting", pageId })).rows).toMatchObject([{ person: { state: "hidden" }, statement: "I make the wine here.", eligible: true }]);
+      expect(await decide(claimId)).toMatchObject({ outcome: "done" });
+    });
+
     it("waits while the page is hidden, but can be taken back or declined", async () => {
       const [ana, ben, cleo] = [await member("ana"), await member("ben"), await member("cleo")];
       const pageId = await add(ana);

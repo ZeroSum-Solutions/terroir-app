@@ -259,4 +259,34 @@ describe("changing the page", () => {
     expect([alertText(), field("name")]).toEqual([PRODUCER_REFUSALS.PRODUCER_MANAGERS_ONLY.message, null]);
     expect(document.querySelector("a")?.getAttribute("href")).toBe(`/pilot/producers/manage?id=${pageId}`);
   });
+
+  it("sends somebody who isn't on the team to their own list, not to a team page that they can't open", async () => {
+    await open(<PageForm id={pageId} />, bo);
+    const link = () => [...document.querySelectorAll("a")].map((one) => [one.textContent, one.getAttribute("href")]);
+    expect([alertText(), link()]).toEqual([PRODUCER_REFUSALS.PRODUCER_MANAGERS_ONLY.message, [["Your producers", "/pilot/producers/manage"]]]);
+    await server.world.setHidden(pageId, true);
+    await comeBack();
+    expect([alertText(), link()]).toEqual([PRODUCER_REFUSALS.PRODUCER_NOT_FOUND.message, [["Your producers", "/pilot/producers/manage"]]]);
+  });
+
+  it("says that a region can't be used which has a sign in it that doesn't show", async () => {
+    await open(<PageForm id={pageId} />);
+    await type(field("region"), "Prio\u200brat");
+    await submit();
+    expect([server.sent, text(), document.activeElement]).toEqual([[], expect.stringContaining("That region can’t be used."), field("region")]);
+    await type(field("region"), "Priorat");
+    await submit();
+    expect([server.sent.at(-1)?.command, status()]).toEqual([expect.objectContaining({ region: "Priorat" }), ["The page is saved."]]);
+  });
+
+  it("sends the same words with the same key after an answer that proves nothing, also one that ends the sign-in", async () => {
+    await open(<PageForm id={pageId} />);
+    await type(field("about"), "We pick by hand.");
+    for (const status of [401, 429]) {
+      server.nextSend = [new Response("<html>", { status })];
+      await submit();
+    }
+    await submit();
+    expect([server.sent.length, new Set(server.sent.map((one) => one.operationKey)).size]).toEqual([3, 1]);
+  });
 });

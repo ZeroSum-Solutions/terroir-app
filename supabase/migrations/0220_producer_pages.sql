@@ -460,7 +460,7 @@ begin
      'hidden',member_internal.is_hidden('producer_page',c.page_id),'person',c.person,'eligible',member_internal.can_join_team(c.actor_id,c.member_id),'state',c.state,'at',member_internal.moment(c.made_at),'decidedAt',member_internal.moment(c.decided_at),
      'team',case when c.state='accepted' then jsonb_build_object('claimantRole',member_internal.page_role(c.member_id,c.page_id),'managed',exists(select 1 from public.producer_places s join public.member_profiles m on m.member_id=s.member_id
        where s.team_id=c.claim_id and s.until is null and s.role='manager' and member_internal.can_act_now(m.actor_id))) end,
-     'statement',case when c.person->>'state'='member' then c.statement end,'note',(select z.note from public.producer_decisions z where z.claim_id=c.claim_id order by z.decision_id desc limit 1),
+     'statement',(select c.statement from member_internal.standing(c.member_id) s where s.joined and not s.consent_withdrawn),'note',(select z.note from public.producer_decisions z where z.claim_id=c.claim_id order by z.decision_id desc limit 1),
      'refusedBefore',(select count(*) from public.producer_claims o join public.member_profiles m on m.member_id=o.member_id where m.actor_id=c.actor_id and o.claim_id<>c.claim_id and o.state in ('declined','taken_away')),
      'claimsMade',(select count(*) from public.producer_claims o where o.page_id=c.page_id),'othersWaiting',(select count(*) from public.producer_claims o where o.page_id=c.page_id and o.claim_id<>c.claim_id and o.state='waiting')))
      order by case when at_first then c.at end,case when at_first then c.claim_id end,c.at desc,c.claim_id desc)) into answer
