@@ -46,9 +46,9 @@ async function commentAnyway(page: Page, postId: string): Promise<[number, strin
   return [sent.status(), (await sent.json() as { code: string }).code];
 }
 
-/** Opens the case of this post on the desk and decides it. */
-async function decide(page: Page, postId: string, action: string, rule?: string): Promise<void> {
-  await page.goto(`/pilot/safety/desk?kind=post&id=${postId}`);
+/** Opens the case of this post or comment on the desk and decides it. */
+async function decide(page: Page, kind: "comment" | "post", id: string, action: string, rule?: string): Promise<void> {
+  await page.goto(`/pilot/safety/desk?kind=${kind}&id=${id}`);
   const choice = page.getByRole("radio", { name: action });
   await press(page, choice);
   await expect(choice).toBeChecked();
@@ -66,7 +66,7 @@ test("a visitor can open the feed, and a broken link says so", async ({ page }) 
 
 /**
  * Three people, each in a browser of their own. Members, reports and decisions can't be deleted, so each run leaves its three
- * invented members, one deleted post, its comments, one report and two decisions on the local stack.
+ * invented members, one deleted post, its comments, two reports and four decisions on the local stack.
  */
 test("a post with a photo is read and answered, and a moderator, a block and its author each take it away, photo and all", async ({ openSession, moderators }) => {
   test.setTimeout(360_000);
@@ -82,6 +82,9 @@ test("a post with a photo is read and answered, and a moderator, a block and its
   // Ada shares words and a photo from a phone, and both are there after a reload.
   await expectSoundPage(adaPage, "/pilot/feed", "Feed");
   await adaPage.setViewportSize({ width: 390, height: 844 });
+  await adaPage.goto("/pilot/people/me");
+  await press(adaPage, adaPage.getByRole("navigation", { name: "Workspace sections" }).getByRole("link", { name: "Home" }));
+  await adaPage.waitForURL(({ pathname }) => pathname === "/pilot/feed");
   await press(adaPage, button(adaPage, "Write a post"));
   await assertNoSeriousA11yViolations(adaPage, "writing a post");
   const form = adaPage.getByRole("form", { name: "Write a post" });
@@ -149,7 +152,7 @@ test("a post with a photo is read and answered, and a moderator, a block and its
   await button(beaPage, "Send report").click();
   await sheetSays(beaPage, "Report sent");
   moderators.appoint(mo.handle);
-  await decide(moPage, postId, "Hide it", "Spam or a scam");
+  await decide(moPage, "post", postId, "Hide it", "Spam or a scam");
   const gone = async (page: Page) => {
     const reads = await readsFor(page, postId);
     expect(reads.status).toEqual([404, 404, 200]);
@@ -160,16 +163,36 @@ test("a post with a photo is read and answered, and a moderator, a block and its
     await expect(page.getByRole("heading", { name: "We can't find that post" })).toBeVisible();
   };
   await gone(beaPage);
-  await decide(moPage, postId, "Bring it back");
+  await decide(moPage, "post", postId, "Bring it back");
   expect(await photoFor(beaPage, mediaId)).toBe(200);
   await beaPage.goto(`/pilot/feed/post?id=${postId}`);
   await expect(beaPage.getByText(words)).toBeVisible();
   for (const each of [said, answer]) await expect(comments(beaPage).filter({ hasText: each })).toHaveCount(1);
   await expect(comments(beaPage)).toHaveCount(2);
+
+  // Ada reports Bea's comment, and a moderator hides only that one and brings it back.
+  await adaPage.reload();
+  await press(adaPage, comments(adaPage).filter({ hasText: said }).getByRole("button", { name: "Report this comment" }));
+  await sheetSays(adaPage, "Report this comment");
+  await adaPage.getByRole("radio", { name: "Spam or a scam" }).check();
+  await button(adaPage, "Send report").click();
+  await sheetSays(adaPage, "Report sent");
+  const listed = await (await moPage.request.get(`/api/pilot/feed?view=comments&id=${postId}`)).json() as { body: { rows: { commentId: string; text?: string }[] } };
+  const { commentId } = listed.body.rows.find(({ text }) => text === said)!;
+  await decide(moPage, "comment", commentId, "Hide it", "Spam or a scam");
+  for (const page of [adaPage, moPage]) {
+    const reads = await readsFor(page, postId);
+    expect([reads.status, reads.text.includes(words), reads.text.includes(answer), reads.text.includes(said)]).toEqual([[200, 200, 200], true, true, false]);
+  }
+  await adaPage.reload();
+  await expect(comments(adaPage).filter({ hasText: answer })).toBeVisible();
+  await expect(adaPage.getByText(said)).toHaveCount(0);
+  await decide(moPage, "comment", commentId, "Bring it back");
   moderators.dismiss(mo.handle);
 
   // Ada blocks Bea from her comment: neither has the other's words, and the photo that Bea saw is closed to her.
   await adaPage.reload();
+  await expect(comments(adaPage)).toHaveCount(2);
   await press(adaPage, comments(adaPage).filter({ hasText: said }).getByRole("button", { name: "Block or mute" }));
   await sheetSays(adaPage, "Block this person?");
   await button(adaPage, "Block").click();
