@@ -482,7 +482,8 @@ test("a round trip of a member migration first empties each table that a down fi
   const { ROLLBACK_ROUNDTRIP_MIGRATIONS: pairs, roundtripScript } = runner;
   const text = (file) => readFileSync(join(REPO_ROOT, file), "utf8");
   for (const pair of pairs) {
-    if (pair.name < "0198") { assert.equal(pair.clear, undefined, pair.name); continue; }
+    // 0221 belongs to the restaurant side, whose round trips clear nothing.
+    if (pair.name < "0198" || pair.name === "0221_cellar_import") { assert.equal(pair.clear, undefined, pair.name); continue; }
     const guarded = [pair.down, ...(pair.unwind ?? [])].flatMap((file) => guardedTables(text(file)));
     assert.deepEqual(guarded.filter((table) => !new RegExp(`[ ,]${table}[ ,]`).test(pair.clear)), [], pair.name);
     const script = roundtripScript(pair, CLUSTER), at = script.indexOf(pair.clear);

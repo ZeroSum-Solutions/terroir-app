@@ -8509,6 +8509,15 @@ export type Database = {
         }
         Returns: Json
       }
+      pilot_import_cellar: {
+        Args: {
+          p_business_id: string
+          p_lines: Json
+          p_source: Json
+          p_venue_id: string
+        }
+        Returns: Json
+      }
       pilot_materialize_bottles: {
         Args: {
           p_command: Json

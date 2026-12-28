@@ -6,6 +6,7 @@ import { SelectField } from "@/components/terroir-ui/select-field";
 import { useEffect, useState, type ReactNode } from "react";
 import { setupStatusViewSchema, type SetupStatusView } from "@/domains/setup/onboarding-contract";
 import { workspaceHref, workspacesSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
+import { CellarImport } from "./cellar-import/cellar-import";
 import { CreateRestaurantForm } from "./create-restaurant-form";
 import { confirmedAt, failedAt, heldBy, HeldScreen, mayPass, type Confirmed } from "./held-screen";
 import { guarded } from "@/lib/pilot/guarded-link";
@@ -169,6 +170,7 @@ function SetupAt({ link }: { link: ReturnType<typeof useLinkedPlace> }) {
             ? `${venue.listedWines} ${venue.listedWines === 1 ? "wine is" : "wines are"} on the list for ${venue.venueName}. Add more any time.`
             : `Add the wines you buy for ${venue.venueName}. Deliveries can only bring in wines that are on this list.`}
         </p>
+        <div className="mt-md"><CellarImport key={venue.venueId} account={account} businessId={business.businessId} venueId={venue.venueId} venueName={venue.venueName} listedWines={venue.listedWines} cleared={cleared} onSaved={refresh} /></div>
         <div className="mt-md"><WineEntry key={venue.venueId} account={account} businessId={business.businessId} venueId={venue.venueId} venueName={venue.venueName} cleared={cleared} onSaved={refresh} /></div>
       </section>
 

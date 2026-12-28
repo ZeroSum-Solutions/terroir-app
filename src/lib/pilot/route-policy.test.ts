@@ -359,6 +359,7 @@ it("admits exact lowercase agent conversation prefix with case-insensitive UUID 
 it("admits only the exact restaurant setup and team methods", () => {
   const routes: Record<string, string[]> = {
     "/api/pilot/setup": ["GET", "POST"], "/api/pilot/setup/venues": ["POST"], "/api/pilot/setup/wines": ["POST"],
+    "/api/pilot/setup/cellar-import": ["POST"],
     "/api/pilot/setup/venue-settings": ["GET", "POST"],
     "/api/pilot/team": ["GET", "POST"], "/api/pilot/team/revoke": ["POST"],
   };
