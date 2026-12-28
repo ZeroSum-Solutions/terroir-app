@@ -5,28 +5,31 @@ import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import { MATCH_WORDS, type LabelFound, type LabelMatch } from "@/domains/pilot/label/port";
 import { CATALOGS, vintageWords, WINE_STYLES, wineWords } from "@/domains/pilot/wines/port";
 import { guarded } from "@/lib/pilot/guarded-link";
+import { addAddress } from "../wines/find-address";
 
 const SOFT = "text-control text-ink-soft";
 
 /**
  * The wines that the words could mean. Each says how sure it is, and none is chosen for the person, also when there is only one.
- * Before `entry.ts` says ready, a catalog entry and an empty list have to lead to Wines' own way to add a wine.
+ * No server gives a catalog entry yet. Before one does, an entry has to lead to a way to add it as a page.
  */
 export function MatchList({ found: { words, matches, catalogs }, top, onOpen }: {
   found: LabelFound; /** What to bring into view. */ top: RefObject<HTMLDivElement | null>; /** When a wine is pressed, before the rest of the page is asked. */ onOpen: () => void;
 }) {
-  const title = useId();
+  const title = useId(), add = addAddress(words);
   return (
     <section aria-labelledby={title} className="grid gap-md">
       <div ref={top} className="scroll-mb-[50vh]">
         <h2 id={title} className="font-serif text-subheading">{matches.length === 0 ? "Nothing found" : "Which one is it?"}</h2>
         <p className={`${SOFT} [overflow-wrap:anywhere]`}>For “{words}”.</p>
-        {matches.length === 0 && <p className={SOFT}>Check the spelling, or leave out a word. A wine can’t be added from here yet.</p>}
+        {matches.length === 0 && <p className={SOFT}>Check the spelling, or leave out a word.</p>}
         {catalogs.length === 0 && <p className={SOFT}>No wine catalog is loaded here, so we looked only among the wines that members added.</p>}
       </div>
       {matches.length > 0 && <ul className="grid gap-sm">
         {matches.map((match) => <Match key={match.wine.from === "page" ? match.wine.wineId : `${match.wine.entry.catalog}-${match.wine.entry.entryId}`} {...match} onOpen={onOpen} />)}
       </ul>}
+      {/* The words go along, so that nobody has to read the label twice. */}
+      <Link href={add} onClick={(event) => { onOpen(); guarded(add)(event); }} className={`${SECONDARY_LINK} justify-self-start`}>{matches.length === 0 ? "Add a wine" : "It’s none of these: add a wine"}</Link>
     </section>
   );
 }

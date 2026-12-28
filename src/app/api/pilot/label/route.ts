@@ -1,10 +1,10 @@
-import { notReady } from "@/lib/pilot/not-ready";
+import { answerLabelPhoto, answerLabelWords } from "./label-http";
 
-/** Label scan: likely wines for a label photo. Not connected yet. */
-export async function GET(): Promise<Response> {
-  return notReady();
+/** Label scan: the wines that the words of a label could mean, and the words of a photo once a reader is set up. */
+export async function GET(request: Request): Promise<Response> {
+  return answerLabelWords(request);
 }
 
-export async function POST(): Promise<Response> {
-  return notReady();
+export async function POST(request: Request): Promise<Response> {
+  return answerLabelPhoto(request);
 }
