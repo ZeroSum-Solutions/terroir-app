@@ -96,6 +96,9 @@ export const actionRows: readonly ActionRow[] = [
   { action: "Map one's own racks and fridges, or say which bottle is in which slot", handler: "src/app/api/pilot/storage/route.ts", method: "POST", changes: ["other"],
     domainFunction: "`createStorageCommands` (`run_storage_command`)", pages: "none yet", assistantCanPropose: false, kinds: [],
     note: "Person action. `create_unit`, `change_unit` and `delete_unit` write the map of one rack, fridge or bin in the signed-in person's own cellar, with its photo. `arrange` puts bottles in slots, moves them or takes them out. None of them changes stock: a bottle stays in the place where the collection recorded it, and deleting a map deletes no bottle." },
+  { action: "Open, pour, throw away or finish one's own bottle, or undo a pour", handler: "src/app/api/pilot/bottles/route.ts", method: "POST", changes: ["stock"],
+    domainFunction: "`createBottleCommands` (`pilot_commit_physical_service`)", pages: "none yet", assistantCanPropose: false, kinds: [],
+    note: "Person action. `open`, `pour`, `waste`, `close` and `undo` each write one event of the stock ledger for one bottle in the signed-in person's own cellar. Taking a bottle out, putting it back, notes about its past and a corrected year answer 503 until they have a database function." },
   { action: "Add or delete a photo", handler: "src/app/api/pilot/media/route.ts", method: "POST", changes: ["other"],
     domainFunction: "`storePhoto` (`start_media_upload`, `finish_media_upload`), `deletePhoto` (`delete_media`), `removeDeletedFiles` (`claim_media_removals`, `confirm_media_removed`)",
     pages: "none yet", assistantCanPropose: false, kinds: [],
@@ -161,7 +164,6 @@ const legacyApi = [
  * `agent-action-map.test.ts` fails while a line is untrue or a row is missing.
  */
 export const consumerRoutes: Readonly<Record<string, "not connected" | "reads">> = {
-  bottles: "not connected",
   clubs: "not connected",
   feed: "not connected",
   inbox: "not connected",
