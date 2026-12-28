@@ -316,6 +316,7 @@ export function createFakeStorage(): FakeStorage {
       bottle.version += 1;
       if (change.kind === "put back") bottle.retired = false;
       if (change.kind === "pour" || change.kind === "put back") return;
+      if (change.kind === "move" && bottle.placeId === change.placeId) return;
       if (change.kind === "move") bottle.placeId = change.placeId;
       if (change.kind === "open") bottle.status = "open";
       if (change.kind === "finish") bottle.status = "closed";

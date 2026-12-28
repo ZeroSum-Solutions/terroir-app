@@ -476,6 +476,15 @@ function storageRules(createWorld: () => StorageWorld | Promise<StorageWorld>) {
       await arrange(vera, rack, [{ bottleId: two, from: { unitId: rack, ...at(1, 2) }, to: at(1, 1) }]);
     });
 
+    it("keeps the slot when the bottle is moved to the place where it is", async () => {
+      const vera = await person();
+      const rack = await unit(vera, [row(1)]);
+      const [bottle] = await bottles(vera, 1);
+      await put(vera, rack, [bottle, at(1, 1)]);
+      await world().stock(bottle, { kind: "move", placeId: vera.placeId });
+      expect(await inside(vera, rack)).toEqual([[bottle, at(1, 1)]]);
+    });
+
     it("empties the slot when the bottle goes to another place, and never fills it again by itself", async () => {
       const vera = await person();
       const attic = await world().addPlace(vera, "Attic");

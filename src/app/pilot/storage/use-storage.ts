@@ -52,7 +52,7 @@ export function useStorageRead<Q extends StorageQuery>(query: Q, { accountId, ch
 }
 
 /** These are said before the server looks whether it has done the command already, so they say nothing about the time before. */
-const saysNothing = (code: string) => !/^(STORAGE|PEOPLE|SAFETY|MEDIA)_/.test(code) || code === "STORAGE_CELLAR_CLOSED";
+const saysNothing = (code: string) => !/^(STORAGE|PEOPLE|SAFETY|MEDIA)_/.test(code) || code === "STORAGE_CELLAR_CLOSED" || code === "STORAGE_REQUEST_INVALID";
 /**
  * Sends one command at a time. A command keeps its key until it is carried out, so sending the same again does it once.
  * `unsure` is true while the last one may or may not have been saved: a page must not let the person send another one then,
@@ -92,6 +92,8 @@ export function useStorageCommand({ accountId, tenantId }: Cellar) {
   return {
     send, busy, problem, unsure: problem?.code === "unknown",
     resend: async () => (kept.current ? send(kept.current.command) : null),
+    /** What may or may not have been saved. */
+    unclear: () => (kept.current?.unclear ? kept.current.command : null),
     /** For when the page reads what is saved. After that, the same command again is a new one. */
     clear: () => { kept.current = null; setProblem(null); },
   };

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { requestPilotVisibilityCheck, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { cleanup, click, mount } from "@/test/render";
 import { StorageList } from "./storage-list";
-import { alerts, button, field, fill, pretendStorage, settle, submit, wrong } from "./storage-test-helpers";
+import { alerts, button, field, fill, pretendStorage, settle, submit, visible, wrong } from "./storage-test-helpers";
 import { unitHref } from "./unit-words";
 
 const page = vi.hoisted(() => ({ went: [] as string[], query: "" }));
@@ -317,13 +317,115 @@ describe("when the first answer was lost", () => {
     expect(shown.textContent).toContain("Loading what is saved…");
     expect(shown.textContent).not.toContain("Nothing here yet.");
     await press(ADD);
-    expect(document.querySelector("form")).toBeNull();
+    expect(visible("form")).toEqual([]);
     await act(async () => arrive());
     await settle();
     expect(shown.querySelector("li")!.textContent).toContain("Test rack");
     expect(shown.textContent).not.toContain("Loading what is saved…");
     await press(ADD);
-    expect(document.querySelector("form")).not.toBeNull();
+    expect(visible("form")).toHaveLength(1);
+  });
+});
+
+describe("when the list doesn’t show what may have been saved", () => {
+  it("comes back to the same rack, so one that is saved late is never saved twice", async () => {
+    await open();
+    await typed();
+    server.next = ["lost", "lost"];
+    await send();
+    await press("See what is saved");
+    expect([visible("form"), document.activeElement === button(ADD)]).toEqual([[], true]);
+    expect(requestWorkspaceNavigation("/pilot/discovery")).toBe(true);
+    await press(ADD);
+    expect([visible("form").length, field("Name").value, document.querySelector("fieldset")!.disabled]).toEqual([1, "Test rack", true]);
+    expect(document.activeElement).toBe(document.querySelector('[role="alert"]'));
+    // A second time round, and then the first one arrives.
+    await press("Send again");
+    await press("See what is saved");
+    await press(ADD);
+    await server.world.reader(server.signedIn).run(server.sent[0]);
+    await press("Send again");
+    expect([await saved(), page.went.length, new Set(server.sent.map((one) => one.operationKey)).size]).toEqual([["Test rack"], 1, 1]);
+  });
+
+  it("starts anew once the list shows it, and doesn’t take an older rack of that name for it", async () => {
+    await open();
+    await typed();
+    server.next = [Response.json({ code: "STORAGE_NOT_FOUND", message: "x" }, { status: 404 })];
+    await send();
+    await press("Cancel");
+    await typed();
+    await send();
+    await cleanup();
+    await open();
+    await typed();
+    server.next = ["lost"];
+    await send();
+    await press("See what is saved");
+    await press(ADD);
+    expect(field("Name").value).toBe("Test rack");
+    await press("See what is saved");
+    await server.world.reader(server.signedIn).run(server.sent.at(-1)!);
+    await comeBack();
+    await press(ADD);
+    expect([field("Name").value, document.querySelector("fieldset")!.disabled]).toEqual(["", false]);
+  });
+
+  it("keeps the focus on the page when the list is refused", async () => {
+    await open();
+    await typed();
+    server.next = ["lost"];
+    await send();
+    await server.world.closeCellar(server.cellar);
+    await press("See what is saved");
+    expect([alerts().length > 0, document.activeElement === document.body]).toEqual([true, false]);
+  });
+
+  it("still doesn’t know after a refusal that comes before the server has looked", async () => {
+    await open();
+    await typed();
+    server.next = ["done but lost", Response.json({ code: "STORAGE_REQUEST_INVALID", message: "x" }, { status: 400 })];
+    await send();
+    await press("Send again");
+    expect(document.querySelector("fieldset")!.disabled).toBe(true);
+  });
+});
+
+describe("where it can stand", () => {
+  const added = "We couldn’t look for new places. Check the connection, then try again.";
+
+  it("says so when it couldn’t look again, and keeps the places from before", async () => {
+    await open();
+    await typed();
+    server.nextRead = [null, "lost"];
+    await comeBack();
+    if (!alerts().includes(added)) { server.nextRead = ["lost", "lost"]; await comeBack(); }
+    expect(alerts()).toContain(added);
+    expect(field("Name").value).toBe("Test rack");
+    await server.world.addPlace(server.cellar, "Second place");
+    await press("Look again");
+    expect(alerts()).not.toContain(added);
+    expect(field("Where it stands").textContent).toContain("Second place");
+  });
+
+  it("has the focus while the places load, and when the first one is there", async () => {
+    let arrive = () => {};
+    await open();
+    server.nextRead = [new Promise((done) => { arrive = () => done(null); })];
+    await click(button(ADD));
+    expect(document.activeElement?.textContent).toBe("Loading your places…");
+    await act(async () => arrive());
+    await settle();
+    expect(document.activeElement?.textContent).toBe(ADD);
+    await cleanup();
+    const second = await server.world.addCellar(server.cellar.accountId);
+    server.cellars = [{ ...second, name: "Second cellar" }];
+    await open();
+    await press(ADD);
+    expect(document.activeElement?.textContent).toBe("Add a place first");
+    await server.world.addPlace(second, "First place");
+    await comeBack();
+    expect(document.activeElement?.textContent).toBe(ADD);
   });
 });
 
@@ -383,7 +485,7 @@ describe("while the account can't be confirmed", () => {
     expect(requestWorkspaceNavigation("/pilot/discovery")).toBe(true);
     server.workspaces = null;
     await press("Try again");
-    expect(document.querySelector("form")).toBeNull();
+    expect(visible("form")).toEqual([]);
     expect(button(ADD)).toBeDefined();
   });
 
@@ -402,14 +504,14 @@ describe("while the account can't be confirmed", () => {
     await send();
     server.nextRead = ["lost"];
     await press("See what is saved");
-    const reason = document.querySelector('[role="alert"]');
+    const [reason] = visible('[role="alert"]');
     expect([reason?.textContent, document.activeElement]).toEqual([expect.stringContaining("couldn’t load"), reason]);
     await act(async () => button(ADD).focus());
     await press(ADD);
     expect(document.activeElement).toBe(reason);
     await press("Try again");
     await press(ADD);
-    expect(document.querySelector("form")).not.toBeNull();
+    expect(visible("form")).toHaveLength(1);
   });
 
   it("leaves a person alone who has gone on while the list was read", async () => {

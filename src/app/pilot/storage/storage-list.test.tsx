@@ -47,10 +47,15 @@ describe("whose storage it is", () => {
     expect(server.reads).toEqual([]);
   });
 
-  it("opens the only cellar there is, also when the address names a restaurant", async () => {
-    page.query = `businessId=${crypto.randomUUID()}&venueId=${crypto.randomUUID()}`;
+  it("opens the only cellar there is, and not under the name of a restaurant in the address", async () => {
     await open();
     expect(server.reads).toEqual([{ view: "units", tenantId: server.cellar.tenantId }]);
+    await cleanup();
+    server.reads = [];
+    page.query = `businessId=${crypto.randomUUID()}&venueId=${crypto.randomUUID()}`;
+    await open();
+    expect(server.reads).toEqual([]);
+    expect(links()).toEqual([["Test cellar", `/pilot/storage?tenantId=${server.cellar.tenantId}`]]);
   });
 
   it("lets the person choose between two cellars, and opens the one in the address", async () => {

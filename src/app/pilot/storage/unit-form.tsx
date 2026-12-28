@@ -58,9 +58,12 @@ function checked(draft: Draft, photos: AttachedPhotos | null): { command: Storag
 
 /**
  * Adds a rack, a fridge or a bin: what it is, where it stands, its photo and its size. `onClose` comes when the person stops,
- * with whether something was sent: then the page can show something else than what is saved, and has to read it again.
+ * with whether something was sent: then the page can show something else than what is saved, and has to read it again. With a
+ * `command` nobody knows yet whether that was saved. Then the page keeps the form, put `aside`, so it can only be sent again as it was.
  */
-export function UnitForm({ cellar, onSaved, onClose }: { cellar: Cellar; onSaved: (unitId: string) => void; onClose: (again: boolean) => void }) {
+export function UnitForm({ cellar, aside, onSaved, onClose }: {
+  cellar: Cellar; aside: boolean; onSaved: (unitId: string) => void; onClose: (again: boolean, command: StorageCommand | null) => void;
+}) {
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [photos, setPhotos] = useState<AttachedPhotos | null>({ photos: [], shown: [] });
   /** What was wrong when the person last pressed the button. What is right by now goes, and a new mistake waits for the next press. */
@@ -70,18 +73,19 @@ export function UnitForm({ cellar, onSaved, onClose }: { cellar: Cellar; onSaved
   /** It is saved, and the next page is on its way. */
   const [done, setDone] = useState(false);
   const { places, problem: noPlaces, reload: askAgain } = usePlaces(cellar);
-  const { send, resend, busy, problem, unsure } = useStorageCommand(cellar);
+  const { send, resend, unclear, busy, problem, unsure } = useStorageCommand(cellar);
   const form = useRef<HTMLFormElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const answer = useRef<HTMLDivElement>(null);
+  const loading = useRef<HTMLParagraphElement>(null);
   const id = useId();
 
   const dirty = JSON.stringify(draft) !== JSON.stringify(EMPTY) || photos === null || photos.photos.length > 0;
-  useLeaveGuard(!done && (dirty || busy), () => { setHeld((times) => times + 1); return true; });
-  useTyping(dirty && !busy && !done, () => onClose(problem !== null));
-  // The button that opened this is gone.
-  const loaded = places !== null;
-  useEffect(() => { if (loaded) title.current?.focus(); }, [loaded]);
+  useLeaveGuard(!aside && !done && (dirty || busy), () => { setHeld((times) => times + 1); return true; });
+  useTyping(!aside && dirty && !busy && !done, () => onClose(problem !== null, unclear()));
+  // The button that opened this is gone, and so is what stood here before. When it comes back, it says first why it is still here.
+  const step = places !== null ? (places.length === 0 ? "no place" : "form") : noPlaces ? null : "loading";
+  useEffect(() => { if (step && !aside) (answer.current ?? title.current ?? loading.current)?.focus(); }, [step, aside]);
   // The button that was pressed is off while it is sent, so the answer takes the focus. A field that is wrong takes it too.
   useEffect(() => { if (problem) answer.current?.focus(); }, [problem]);
   // Each time, because the person can have scrolled away from it since, and a press on a link doesn't always move the focus.
@@ -92,8 +96,8 @@ export function UnitForm({ cellar, onSaved, onClose }: { cellar: Cellar; onSaved
   }, [held]);
   useEffect(() => { form.current?.querySelector<HTMLElement>("[aria-invalid], [data-problem]")?.focus(); }, [missed.turn]);
 
-  if (places === null && noPlaces) return <Failed words={noPlaces} onRetry={askAgain} onCancel={() => onClose(false)} />;
-  if (places === null) return <p role="status" className="text-control text-ink-soft">Loading your places…</p>;
+  if (places === null && noPlaces) return <Failed words={noPlaces} onRetry={askAgain} onCancel={() => onClose(false, null)} />;
+  if (places === null) return <p ref={loading} tabIndex={-1} role="status" className="text-control text-ink-soft outline-none">Loading your places…</p>;
   if (places.length === 0) {
     return (
       <section className={CARD}>
@@ -101,7 +105,7 @@ export function UnitForm({ cellar, onSaved, onClose }: { cellar: Cellar; onSaved
         <p className="mt-xs text-control text-ink-soft">A rack stands in a place of your collection, such as your kitchen. You don’t have one yet.</p>
         <div className="mt-md flex flex-wrap gap-sm">
           <Link href={collectionHref(cellar.tenantId)} onClick={guarded(collectionHref(cellar.tenantId))} className={PRIMARY_LINK}>Open your collection</Link>
-          <PressButton onClick={() => onClose(false)}>Cancel</PressButton>
+          <PressButton onClick={() => onClose(false, null)}>Cancel</PressButton>
         </div>
       </section>
     );
@@ -156,6 +160,13 @@ export function UnitForm({ cellar, onSaved, onClose }: { cellar: Cellar; onSaved
             </SelectField>
           )}
         </Field>
+        {/* The places from before are still here, but one that was added since is not. */}
+        {noPlaces ? (
+          <div className="grid justify-items-start gap-sm">
+            <p role="alert" className="w-full rounded-md bg-risk-wash p-sm text-control text-risk-ink">We couldn’t look for new places. Check the connection, then try again.</p>
+            <PressButton onClick={askAgain}>Look again</PressButton>
+          </div>
+        ) : null}
         <div className="grid grid-cols-2 gap-md">
           <Field label="Rows" {...field("rows")}>{(tied) => <input {...tied} type="text" inputMode="numeric" maxLength={4} autoComplete="off" className={INPUT} />}</Field>
           <Field label="Openings in a row" {...field("columns")}>{(tied) => <input {...tied} type="text" inputMode="numeric" maxLength={4} autoComplete="off" className={INPUT} />}</Field>
@@ -178,7 +189,7 @@ export function UnitForm({ cellar, onSaved, onClose }: { cellar: Cellar; onSaved
       ) : null}
       <div className="flex flex-wrap gap-sm">
         <PressButton tone="primary" type="submit" busy={busy || done}>{done ? "Added. Opening it…" : busy ? "Adding…" : unsure ? "Send again" : "Add it"}</PressButton>
-        <PressButton disabled={busy || done} onClick={() => onClose(problem !== null)}>{unsure ? "See what is saved" : "Cancel"}</PressButton>
+        <PressButton disabled={busy || done} onClick={() => onClose(problem !== null, unclear())}>{unsure ? "See what is saved" : "Cancel"}</PressButton>
       </div>
     </form>
   );

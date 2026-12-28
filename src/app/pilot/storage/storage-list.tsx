@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
-import type { StorageUnit } from "@/domains/pilot/storage/port";
+import type { StorageCommand, StorageUnit } from "@/domains/pilot/storage/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { Photo } from "../media/photo";
 import { CARD } from "../setup/setup-api";
@@ -25,40 +25,70 @@ export function StorageList() {
 function Units({ cellar }: { cellar: Cellar }) {
   const router = useRouter();
   const { value, refused, stale, reload } = useStorageRead({ view: "units", tenantId: cellar.tenantId }, cellar);
-  const [adding, setAdding] = useState(false);
+  const [form, setForm] = useState<"none" | "open" | "aside">("none");
+  /** The rack that may have been saved, and what was in the list before it was sent. */
+  const [unclear, setUnclear] = useState<{ command: StorageCommand | null; before: string[] } | null>(null);
   const closed = useRef(false);
   const add = useRef<HTMLButtonElement>(null);
   const page = useRef<HTMLDivElement>(null);
-  // The form that had the focus is gone.
-  useEffect(() => { if (!adding && closed.current) add.current?.focus(); }, [adding]);
+  const isOpen = form === "open";
+  // The form that had the focus is gone. The button can go too, when the list is refused.
+  const isRefused = value === null && refused !== null;
+  useEffect(() => {
+    const at = document.activeElement;
+    // A form that is kept is only hidden, and can still have it.
+    if (isOpen || !closed.current || (at && at !== document.body && !at.closest("[hidden]"))) return;
+    (add.current ?? page.current)?.focus();
+  }, [isOpen, isRefused]);
   /** Why nothing can be added now. It can stand above a long list. */
   const showWhy = () => page.current?.querySelector<HTMLElement>('[role="alert"]')?.focus();
   // Without a word the person would take the old list for what is saved.
   const unread = stale && refused !== null;
   useEffect(() => { if (unread && document.activeElement === add.current) showWhy(); }, [unread]);
 
-  if (adding) {
-    const close = (again: boolean) => { closed.current = true; setAdding(false); if (again) reload(); };
-    return <UnitForm cellar={cellar} onSaved={(unitId) => router.push(unitHref(cellar.tenantId, unitId))} onClose={close} />;
-  }
-  if (refused?.code === "not_ready") return <p className="text-control text-ink-soft">{refused.words}</p>;
-  if (!value) return refused ? <Failed words={refused.words} onRetry={reload} /> : <p role="status" className="text-control text-ink-soft">Loading your storage…</p>;
+  // Once the list shows it, the form that sent it has nothing more to say. Until then a second one could be saved beside it.
+  const isThere = form === "aside" && !stale && value !== null && value.units.some((unit) => !unclear?.before.includes(unit.unitId) && isOf(unclear?.command ?? null, unit));
+  if (isThere) setForm("none");
   function begin() {
     if (stale) return showWhy();
-    setAdding(true);
+    // The one that isn't known yet keeps its form, with the list from before it was sent.
+    if (form !== "aside") setUnclear({ command: null, before: (value?.units ?? []).map(({ unitId }) => unitId) });
+    setForm("open");
   }
+  const close = (again: boolean, command: StorageCommand | null) => {
+    closed.current = true;
+    setUnclear((last) => ({ before: last?.before ?? [], command }));
+    setForm(command ? "aside" : "none");
+    if (again) reload();
+  };
   return (
-    <div ref={page} className="grid gap-lg">
-      {refused ? <Failed words={refused.words} onRetry={reload} /> : null}
-      {/* What is saved can be something else than this list: a rack may have been added although no answer came. */}
-      <p role="status" className={stale && !refused ? "text-control text-ink-soft" : "sr-only"}>{stale && !refused ? "Loading what is saved…" : ""}</p>
-      {value.units.length === 0
-        ? stale ? null : <p className={`${CARD} text-control`}>Nothing here yet. Add a rack, a fridge or a bin. Then give each bottle a slot, so you can find it again.</p>
-        : <ul className="grid gap-md">{value.units.map((unit) => <li key={unit.unitId}><UnitCard unit={unit} href={unitHref(cellar.tenantId, unit.unitId)} /></li>)}</ul>}
-      <PressButton ref={add} tone="primary" className={`justify-self-start ${OFF}`} aria-disabled={stale || undefined} onClick={begin}>Add a rack, fridge or bin</PressButton>
-    </div>
+    <>
+      {form === "none" ? null : (
+        <div hidden={!isOpen}><UnitForm cellar={cellar} aside={!isOpen} onSaved={(unitId) => router.push(unitHref(cellar.tenantId, unitId))} onClose={close} /></div>
+      )}
+      {isOpen ? null : <div ref={page} tabIndex={-1} className="outline-none">{list()}</div>}
+    </>
   );
+
+  function list() {
+    if (refused?.code === "not_ready") return <p className="text-control text-ink-soft">{refused.words}</p>;
+    if (!value) return refused ? <Failed words={refused.words} onRetry={reload} /> : <p role="status" className="text-control text-ink-soft">Loading your storage…</p>;
+    return (
+      <div className="grid gap-lg">
+        {refused ? <Failed words={refused.words} onRetry={reload} /> : null}
+        {/* What is saved can be something else than this list: a rack may have been added although no answer came. */}
+        <p role="status" className={stale && !refused ? "text-control text-ink-soft" : "sr-only"}>{stale && !refused ? "Loading what is saved…" : ""}</p>
+        {value.units.length === 0
+          ? stale ? null : <p className={`${CARD} text-control`}>Nothing here yet. Add a rack, a fridge or a bin. Then give each bottle a slot, so you can find it again.</p>
+          : <ul className="grid gap-md">{value.units.map((unit) => <li key={unit.unitId}><UnitCard unit={unit} href={unitHref(cellar.tenantId, unit.unitId)} /></li>)}</ul>}
+        <PressButton ref={add} tone="primary" className={`justify-self-start ${OFF}`} aria-disabled={stale || undefined} onClick={begin}>Add a rack, fridge or bin</PressButton>
+      </div>
+    );
+  }
 }
+
+/** Whether this rack is the one that the command would add. */
+const isOf = (command: StorageCommand | null, unit: StorageUnit) => command?.kind === "create_unit" && command.name === unit.name && command.placeId === unit.place.placeId;
 
 function UnitCard({ unit, href }: { unit: StorageUnit; href: string }) {
   return (

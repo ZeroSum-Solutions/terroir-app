@@ -103,7 +103,9 @@ export async function fill(values: Record<string, string>) {
 /** What is wrong with one field, as a screen reader ties it to that field. */
 export const wrong = (label: string) => document.getElementById(field(label).getAttribute("aria-describedby") ?? "")?.textContent ?? null;
 export const submit = () => act(async () => { document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
-export const alerts = () => [...document.querySelectorAll('[role="alert"]')].map((one) => one.textContent);
+/** What is on the page for a person: a form that is kept hidden isn't. */
+export const visible = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].filter((one) => one.closest("[hidden]") === null);
+export const alerts = () => visible('[role="alert"]').map((one) => one.textContent);
 
 /** Lets every request that is on its way arrive. */
 export async function settle() {

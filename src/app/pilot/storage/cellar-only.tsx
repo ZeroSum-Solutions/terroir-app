@@ -34,8 +34,8 @@ export function useTyping(typing: boolean, drop: () => void) {
 }
 
 /**
- * Shows its content for one personal cellar of the signed-in person: the one in the address, or the only one there is. With
- * several and none named, the person picks. Each return to the tab hides the page until the same account is confirmed.
+ * Shows its content for one personal cellar of the signed-in person: the one in the address, or the only one there is when it
+ * names none. Otherwise the person picks. Each return to the tab hides the page until the same account is confirmed.
  */
 export function CellarOnly({ children }: { children: (cellar: Cellar) => ReactNode }) {
   const session = useSessionRevision();
@@ -93,8 +93,8 @@ export function CellarOnly({ children }: { children: (cellar: Cellar) => ReactNo
   if (load.kind === "loading" || load.session !== session.changes) return <p role="status" className="text-control text-ink-soft">Checking who is signed in…</p>;
 
   const { accountId, cellars, confirmed, count } = load;
-  const asked = params.getAll("tenantId").length > 0;
-  const cellar = asked ? selectedWorkspace(cellars, params) : cellars.length === 1 ? cellars[0] : null;
+  // As the bar around the page has it: with a restaurant in the address it shows that restaurant, and never somebody's own racks under its name.
+  const cellar = selectedWorkspace(cellars, params);
   /** The same page for another cellar. A restaurant in the address would stand in its way. */
   function hrefFor(tenantId: string): string {
     const next = new URLSearchParams(params);
