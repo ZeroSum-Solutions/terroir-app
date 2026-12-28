@@ -1,0 +1,525 @@
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { STORAGE_REFUSALS, type StorageUnit } from "@/domains/pilot/storage/port";
+import { requestPilotVisibilityCheck, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { cleanup, click, mount } from "@/test/render";
+import { wordsFor } from "../parting-words";
+import { alerts, button, command, field, fill, plainRow, pretendStorage, settle, submit, wrong } from "../storage-test-helpers";
+import { UnitDetail } from "./unit-detail";
+
+const page = vi.hoisted(() => ({ query: "", went: [] as string[] }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/pilot/storage/unit", useRouter: () => ({ push: (href: string) => { page.went.push(href); } }), useSearchParams: () => new URLSearchParams(page.query),
+}));
+
+let server: Awaited<ReturnType<typeof pretendStorage>>;
+let kitchen: string;
+let unitId: string;
+let bottles: string[];
+
+beforeEach(async () => {
+  page.went = [];
+  server = await pretendStorage();
+  kitchen = await server.world.addPlace(server.cellar, "Test kitchen");
+  const wine = { producerName: "Test producer", wineName: "Test wine", vintageKind: "non_vintage" as const, vintageYear: null, volumeMl: 750 };
+  bottles = await server.world.addBottles(server.cellar, kitchen, wine, 3);
+  const mediaId = await server.world.addPhoto(server.cellar.accountId);
+  unitId = await command(server, {
+    kind: "create_unit", name: "Test rack", look: "fridge", placeId: kitchen, rows: [{ ...plainRow, missing: [3], height: 16 }],
+    photo: { mediaId, description: "The door is open", corners: [{ x: 0, y: 0 }, { x: 9000, y: 0 }, { x: 9000, y: 9000 }, { x: 0, y: 9000 }] },
+  });
+  await command(server, { kind: "arrange", unitId, expectedVersion: 1, moves: [{ bottleId: bottles[0], from: null, to: { row: 1, column: 2, place: 1 } }] });
+});
+afterEach(async () => {
+  await cleanup();
+  window.dispatchEvent(new Event("terroir:session-changed"));
+  vi.unstubAllGlobals();
+});
+async function open(id = unitId) {
+  page.query = String(new URLSearchParams({ tenantId: server.cellar.tenantId, id }));
+  const shown = await mount(<UnitDetail />);
+  await settle();
+  return shown;
+}
+const press = async (words: string) => { await click(button(words)); await settle(); };
+Element.prototype.scrollIntoView = vi.fn();
+const send = async () => { await submit(); await settle(); };
+/** Leaving the tab and coming back. */
+const comeBack = async () => { await act(async () => requestPilotVisibilityCheck()); await settle(); };
+async function stored(): Promise<StorageUnit | null> {
+  const read = await server.world.reader(server.cellar.accountId).read({ view: "units", tenantId: server.cellar.tenantId });
+  return read.ok ? read.value.units[0] ?? null : null;
+}
+const list = () => `/pilot/storage?tenantId=${server.cellar.tenantId}`;
+
+it("shows what it is, where it stands, its photo and how full it is", async () => {
+  const shown = await open();
+  expect(shown.querySelector("h1")!.textContent).toBe("Test rack");
+  expect([...shown.querySelectorAll("p")].slice(0, 4).map((one) => one.textContent)).toEqual([
+    "Wine fridge in Test kitchen", "1 of 3 slots filled", "1 row, 4 across", "2 sealed bottles in Test kitchen have no slot yet.",
+  ]);
+  expect(shown.querySelector("img")!.getAttribute("alt")).toBe("The door is open");
+  expect(shown.querySelector("a")!.getAttribute("href")).toBe(list());
+});
+
+it("has one heading while the account can't be confirmed, and keeps what is typed", async () => {
+  const shown = await open();
+  const headings = () => [...shown.querySelectorAll("h1")].filter((one) => !one.closest("[hidden]")).map((one) => one.textContent);
+  await press("Change");
+  await fill({ Name: "Tall fridge" });
+  const name = field("Name");
+  server.workspaces = () => { throw new TypeError("Failed to fetch"); };
+  await comeBack();
+  expect(headings()).toEqual(["Storage unit"]);
+  server.workspaces = null;
+  await press("Try again");
+  expect([headings(), field("Name") === name, name.value]).toEqual([["Test rack"], true, "Tall fridge"]);
+});
+
+it("names itself to a visitor, who can't see any unit", async () => {
+  server.signedIn = null;
+  const shown = await open();
+  expect([...shown.querySelectorAll("h1, h2")].map((one) => one.textContent)).toEqual(["Storage unit", "You’re signed out"]);
+});
+
+it.each([["a unit that is gone", "STORAGE_NOT_FOUND"], ["an address without one", "STORAGE_REQUEST_INVALID"]] as const)("keeps the way back for %s", async (_, code) => {
+  const shown = await open(code === "STORAGE_NOT_FOUND" ? crypto.randomUUID() : "");
+  expect(alerts()).toEqual([STORAGE_REFUSALS[code].message]);
+  expect([shown.querySelector("h1")!.textContent, shown.querySelector("a")!.textContent]).toEqual(["Storage unit", "All storage"]);
+});
+
+describe("changing it", () => {
+  it("saves a new name and look, and leaves the rows, the photo and the bottles as they were", async () => {
+    const before = (await stored())!;
+    const shown = await open();
+    await press("Change");
+    expect(document.activeElement?.textContent).toBe("Change Test rack");
+    expect([field("Name").value, field("What it looks like").value, field("Where it stands").value]).toEqual(["Test rack", "fridge", kitchen]);
+    await fill({ Name: "Tall fridge", "What it looks like": "rack" });
+    await send();
+    expect(await stored()).toEqual({ ...before, unitVersion: 2, name: "Tall fridge", look: "rack" });
+    expect(shown.querySelector("h1")!.textContent).toBe("Tall fridge");
+    expect(document.activeElement).toBe(button("Change"));
+    expect(shown.textContent).toContain("Your changes are saved.");
+  });
+
+  it("says that it is saved also when the page can't be read again, and nothing when the person only stops", async () => {
+    const shown = await open();
+    await press("Change");
+    await press("Cancel");
+    expect(shown.textContent).not.toContain("Your changes are saved.");
+    await press("Change");
+    await fill({ Name: "Tall fridge" });
+    server.nextRead = ["lost"];
+    await send();
+    expect(shown.textContent).toContain("Your changes are saved.");
+    expect(shown.textContent).toContain("We couldn’t load the slots again. Check the connection.");
+  });
+
+  it("has the line for these words on the page before they come, so that a screen reader says them", async () => {
+    await open();
+    await press("Change");
+    const lines = [...document.querySelectorAll('[role="status"]')];
+    await send();
+    expect(lines.filter((one) => one.isConnected).map((one) => one.textContent)).toContain("Your changes are saved.");
+  });
+
+  it("takes the photo away", async () => {
+    await open();
+    await press("Change");
+    await press("Remove");
+    await send();
+    expect((await stored())!.photo).toBeNull();
+  });
+
+  it("saves nothing over what another phone changed, and shows that when the person stops", async () => {
+    const shown = await open();
+    await press("Change");
+    await fill({ Name: "Mine" });
+    const { rows, place, look } = (await stored())!;
+    await command(server, {
+      kind: "change_unit", unitId, expectedVersion: 1, name: "Theirs", look, placeId: place.placeId, photo: null, takesOut: 0, rows: rows.map((row) => ({ ...row, from: { row: 1, shift: 0 } })),
+    });
+    await send();
+    expect(alerts()).toEqual([STORAGE_REFUSALS.STORAGE_UNIT_STALE.message]);
+    expect(field("Name").value).toBe("Mine");
+    await act(async () => { requestWorkspaceNavigation("/pilot/discovery"); });
+    expect(alerts()).toEqual(["This was changed after you opened it, so it can’t be saved. Press See what is saved before you leave."]);
+    await press("See what is saved");
+    expect(shown.querySelector("h1")!.textContent).toBe("Theirs");
+  });
+
+  it("says why it can't stand elsewhere while a bottle is in it", async () => {
+    const cellar = await server.world.addPlace(server.cellar, "Test cellar");
+    await open();
+    await press("Change");
+    await fill({ "Where it stands": cellar });
+    await send();
+    expect(alerts()).toEqual([STORAGE_REFUSALS.STORAGE_PLACE_IN_USE.message]);
+  });
+
+  it("lets a person leave who has changed nothing", async () => {
+    await open();
+    await press("Change");
+    expect(requestWorkspaceNavigation("/pilot/discovery")).toBe(true);
+    await fill({ Name: "Mine" });
+    await act(async () => { requestWorkspaceNavigation("/pilot/discovery"); });
+    expect(alerts()).toEqual(["This isn’t saved yet. Save it, or cancel, before you leave."]);
+  });
+});
+
+describe("changing its rows", () => {
+  const opening = async (named: string) => { await click(document.querySelector(`button[data-opening="${named}"]`)!); };
+  const step = async (words: string) => { await click(document.querySelector(`button[aria-label="${words}"]`)!); };
+  const said = () => [...document.querySelectorAll('[role="status"]')].map((one) => one.textContent).filter(Boolean);
+  const rowsNow = async () => (await stored())!.rows.map(({ columns, holds, pile, missing }) => ({ columns, holds, pile, missing }));
+  /** Where the first bottle is, as a search says it. */
+  async function slot() {
+    const found = await server.world.reader(server.cellar.accountId).read({ view: "find", tenantId: server.cellar.tenantId, text: "test" });
+    return found.ok ? found.value.rows.find(({ bottle }) => bottle.bottleId === bottles[0])!.spot : null;
+  }
+
+  it("saves gaps, another row and a wider row, and the bottle stays in its opening", async () => {
+    await open();
+    await press("Change");
+    await opening("1/3");
+    expect(said()).toEqual(["Row 1, column 3 is an opening again."]);
+    await opening("1/4");
+    await step("Add one opening on the left of row 1");
+    await press("Add a row below");
+    expect(document.querySelector("fieldset fieldset legend")!.textContent).toBe("Row 2: 4 openings");
+    await fill({ "In each opening of row 2": "pile", "Most bottles in one pile": "20" });
+    expect(button("Save")).toBeDefined();
+    await send();
+    expect(alerts()).toEqual([]);
+    expect(await rowsNow()).toEqual([{ columns: 5, holds: 1, pile: false, missing: [5] }, { columns: 5, holds: 20, pile: true, missing: [5] }]);
+    expect(await slot()).toMatchObject({ unitId, row: 1, column: 3 });
+  });
+
+  it("says how many bottles lose their slot before it saves", async () => {
+    await open();
+    await press("Change");
+    await opening("1/2");
+    expect(said()).toEqual(["Row 1, column 2 has no opening now. 1 bottle loses its slot.", "1 bottle loses its slot and stays in Test kitchen."]);
+    expect(button("Save and take out 1 bottle").type).toBe("submit");
+    await send();
+    expect(await stored()).toMatchObject({ unitVersion: 2, filled: 0 });
+    expect(await slot()).toBeNull();
+  });
+
+  it("shows which openings have a bottle, wherever the rows go", async () => {
+    await open();
+    await press("Change");
+    const words = (named: string) => document.querySelector(`button[data-opening="${named}"]`)!.getAttribute("aria-label");
+    expect([words("1/1"), words("1/2"), words("1/3")]).toEqual(["Row 1, column 1: an opening. Remove it", "Row 1, column 2: an opening with 1 bottle. Remove it", "Row 1, column 3: no opening. Put it back"]);
+    await step("Add one opening on the left of row 1");
+    expect(words("1/3")).toBe("Row 1, column 3: an opening with 1 bottle. Remove it");
+  });
+
+  it("has something new to say after each press", async () => {
+    await open();
+    await press("Change");
+    await opening("1/0");
+    expect(said()).toEqual(["Row 1 is chosen. Its settings are under the picture."]);
+    await step("Add one opening on the right of row 1");
+    expect(said()).toEqual(["Row 1 has 4 openings now. The new one is on the right."]);
+    await step("Add one opening on the right of row 1");
+    expect(said()).toEqual(["Row 1 has 5 openings now. The new one is on the right."]);
+    await step("Take one opening off the right of every row");
+    expect(said()).toEqual(["Every row is one place shorter on the right. Row 1 is 5 across now, with 4 openings."]);
+    for (const rows of [2, 3]) {
+      await press("Add a row above");
+      expect(said()).toEqual([`A new row is above. The old row 1 is row 2 now, of ${rows}.`]);
+    }
+  });
+
+  it("doesn't call an empty place at the end of a row an opening", async () => {
+    const other = await command(server, { kind: "create_unit", name: "Test shelf", look: "rack", placeId: kitchen, rows: [{ ...plainRow, columns: 6, missing: [4, 5, 6] }], photo: null });
+    await open(other);
+    await press("Change");
+    await step("Take one opening off the right of row 1");
+    expect(said()).toEqual(["The empty place on the right of row 1 is gone. It is 5 across now, with 3 openings."]);
+    await step("Take one opening off the right of every row");
+    expect(said()).toEqual(["Every row is one place shorter on the right. Row 1 is 4 across now, with 3 openings."]);
+  });
+
+  it("chooses the new row, also when the chosen one was just removed", async () => {
+    await open();
+    await press("Change");
+    await press("Add a row below");
+    await press("Remove row 2");
+    await press("Add a row above");
+    expect(document.querySelector("fieldset fieldset legend")!.textContent).toMatch(/^Row 1:/);
+  });
+
+  it("gives a pile its own size back after another choice", async () => {
+    const bin = await command(server, { kind: "create_unit", name: "Test bin", look: "diamond", placeId: kitchen, rows: [{ ...plainRow, holds: 30, pile: true }], photo: null });
+    await open(bin);
+    await press("Change");
+    await fill({ "In each opening of row 1": "3" });
+    await fill({ "In each opening of row 1": "pile" });
+    expect(field("Most bottles in one pile").value).toBe("30");
+  });
+
+  it("keeps the button under the finger when the picture above it grows, and only for a button below it", async () => {
+    await open();
+    await press("Change");
+    const scrolled = vi.spyOn(window, "scrollBy").mockImplementation(() => undefined);
+    const settings = document.querySelector("fieldset fieldset")!;
+    const stands = vi.spyOn(settings, "getBoundingClientRect");
+    for (const top of [300, 340]) stands.mockReturnValueOnce({ top } as DOMRect);
+    await step("Add one opening on the right of row 1");
+    expect(scrolled.mock.calls).toEqual([[0, 40]]);
+    for (const top of [300, 340]) stands.mockReturnValueOnce({ top } as DOMRect);
+    await opening("1/1");
+    expect(scrolled).toHaveBeenCalledTimes(1);
+    // After one that changes nothing the person can scroll, and then press in the picture.
+    for (const top of [300, 900]) stands.mockReturnValueOnce({ top } as DOMRect);
+    await press("Remove row 1");
+    await opening("1/2");
+    expect(scrolled).toHaveBeenCalledTimes(1);
+    vi.restoreAllMocks();
+  });
+
+  it("asks again when another bottle would lose its slot by now, with the new number", async () => {
+    await open();
+    await press("Change");
+    await step("Take one opening off the left of row 1");
+    await command(server, { kind: "arrange", unitId, expectedVersion: 1, moves: [{ bottleId: bottles[1], from: null, to: { row: 1, column: 1, place: 1 } }] });
+    await send();
+    expect(alerts()).toEqual([STORAGE_REFUSALS.STORAGE_COUNT_CHANGED.message]);
+    expect(await stored()).toMatchObject({ filled: 2 });
+    expect(button("Save and take out 1 bottle").type).toBe("submit");
+    await send();
+    expect(await stored()).toMatchObject({ unitVersion: 2, filled: 1 });
+  });
+
+  it.each([
+    ["the pile is too small for them", "STORAGE_PILE_TOO_SMALL"], ["it would stand in another place", "STORAGE_PLACE_IN_USE"],
+  ] as const)("shows the bottles that another phone put in when %s", async (_, code) => {
+    const other = await server.world.addPlace(server.cellar, "Test cellar room");
+    const bin = await command(server, { kind: "create_unit", name: "Test bin", look: "diamond", placeId: kitchen, rows: [{ ...plainRow, columns: 1, holds: 12, pile: true }], photo: null });
+    const more = await server.world.addBottles(server.cellar, kitchen, { producerName: "Test producer", wineName: "Other wine", vintageKind: "non_vintage", vintageYear: null, volumeMl: 750 }, 3);
+    await open(bin);
+    await press("Change");
+    await fill(code === "STORAGE_PLACE_IN_USE" ? { "Where it stands": other } : { "Most bottles in one pile": "2" });
+    await command(server, { kind: "arrange", unitId: bin, expectedVersion: 1, moves: more.map((bottleId) => ({ bottleId, from: null, to: { row: 1, column: 1, place: null } })) });
+    await send();
+    expect(alerts()).toEqual([STORAGE_REFUSALS[code].message]);
+    expect(document.querySelector('button[data-opening="1/1"]')!.getAttribute("aria-label")).toContain("with 3 bottles");
+  });
+
+  it("sends no rows that a unit can't have, and says which pile is too full", async () => {
+    const pile = await command(server, { kind: "create_unit", name: "Test bin", look: "diamond", placeId: kitchen, rows: [{ ...plainRow, columns: 1, holds: 12, pile: true }], photo: null });
+    const to = { row: 1, column: 1, place: null };
+    const more = await server.world.addBottles(server.cellar, kitchen, { producerName: "Test producer", wineName: "Other wine", vintageKind: "non_vintage", vintageYear: null, volumeMl: 750 }, 3);
+    await command(server, { kind: "arrange", unitId: pile, expectedVersion: 1, moves: more.map((bottleId) => ({ bottleId, from: null, to })) });
+    server.sent = [];
+    await open(pile);
+    await press("Change");
+    await fill({ "Most bottles in one pile": "2" });
+    await send();
+    expect(alerts()).toEqual(["Row 1, column 1 has more bottles in it than it would hold. Take some out first."]);
+    expect(document.activeElement?.textContent).toBe(alerts()[0]);
+    await fill({ "Most bottles in one pile": "100" });
+    expect(alerts()).toEqual([]);
+    for (let i = 0; i < 12; i += 1) await step("Add one opening on the right of row 1");
+    await send();
+    expect(alerts()).toEqual(["That makes 1,300 slots. A rack can have up to 1,200 here, so add it as two."]);
+    expect(server.sent).toEqual([]);
+  });
+
+  it("saves no pile while its size is half typed, and an edit beside it leaves the focus where it is", async () => {
+    await open();
+    await press("Change");
+    await fill({ "In each opening of row 1": "pile" });
+    for (const typing of ["1", "15", "150"]) await fill({ "Most bottles in one pile": typing });
+    const more = document.querySelector<HTMLButtonElement>('button[aria-label="Add one opening on the right of row 1"]')!;
+    more.focus();
+    await click(more);
+    expect(document.activeElement).toBe(more);
+    server.sent = [];
+    await send();
+    expect([server.sent, document.activeElement]).toEqual([[], field("Most bottles in one pile")]);
+    expect(wrong("Most bottles in one pile")).toBe("Use a whole number from 2 to 100. Until then it stays 12.");
+    await fill({ "Most bottles in one pile": "20" });
+    await send();
+    expect(await rowsNow()).toEqual([{ columns: 5, holds: 20, pile: true, missing: [3] }]);
+  });
+
+  it("shows how much each opening holds and how many slots that makes", async () => {
+    const shown = await open();
+    await press("Change");
+    expect(shown.textContent).toContain("1 row with 3 slots now.");
+    await fill({ "In each opening of row 1": "2" });
+    expect(said()).toEqual(["Row 1 holds 2 bottles in each opening. That makes 6 slots."]);
+    const marks = () => ["1/1", "1/2"].map((named) => document.querySelector(`button[data-opening="${named}"]`)!).map((one) => [one.textContent, one.getAttribute("aria-label")]);
+    expect(marks()).toEqual([["0/2", "Row 1, column 1: an opening for 2. Remove it"], ["1/2", "Row 1, column 2: an opening for 2 with 1 bottle. Remove it"]]);
+    await fill({ "In each opening of row 1": "pile" });
+    expect(marks().map(([text]) => text)).toEqual(["0", "1"]);
+    expect(shown.textContent).toContain("1 row with 36 slots now.");
+  });
+
+  it("keeps the last opening of a row and says why", async () => {
+    await open();
+    await press("Change");
+    for (const one of ["1/1", "1/4", "1/2"]) await opening(one);
+    expect(said()).toEqual(["A row needs at least one opening. Remove the row instead."]);
+    await press("Remove row 1");
+    expect(said()).toEqual(["At least one row has to stay."]);
+  });
+});
+
+describe("until what is saved is on the page", () => {
+  const why = () => document.querySelector("[data-why]");
+  /** Another phone changes the rack while the form is open, and there is no connection when the person wants to see that. */
+  async function lostAfterRefusal() {
+    await open();
+    await press("Change");
+    const { rows, place, look } = (await stored())!;
+    await command(server, {
+      kind: "change_unit", unitId, expectedVersion: 1, name: "Theirs", look, placeId: place.placeId, photo: null, takesOut: 0, rows: rows.map((row) => ({ ...row, from: { row: 1, shift: 0 } })),
+    });
+    await send();
+    server.nextRead = ["lost"];
+    await press("See what is saved");
+  }
+
+  it.each([["Change", "Cancel"], ["Delete", "Keep it"]])("can be used at once after %s and %s, because nothing was sent", async (part, stop) => {
+    await open();
+    await press(part);
+    server.reads = [];
+    server.nextRead = ["lost"];
+    await press(stop);
+    expect([server.reads, button("Change").getAttribute("aria-disabled"), button("Delete").getAttribute("aria-disabled")]).toEqual([[], null, null]);
+    await press(part);
+    expect(button(stop)).toBeDefined();
+  });
+
+  it.each([["Change", "Cancel"], ["Delete", "Keep it"]])("opens no slot that comes under the finger when %s was open and %s is pressed twice", async (part, stop) => {
+    await open();
+    await press(part);
+    const tap = (target: Element, detail: number) => act(async () => { target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail })); });
+    const start = performance.now() + 10_000;
+    const now = vi.spyOn(performance, "now").mockReturnValue(start);
+    await tap(button(stop), 1);
+    const sheets = [];
+    for (const [later, detail] of [[300, 2], [500, 1]]) {
+      now.mockReturnValue(start + later);
+      await tap(document.querySelector('[data-opening="1/1"]')!, detail);
+      sheets[sheets.length] = document.querySelector("dialog") !== null;
+    }
+    now.mockRestore();
+    expect(sheets).toEqual([false, true]);
+  });
+
+  it("goes to the reason when it couldn't be read, and once more when the person wants to change something", async () => {
+    await lostAfterRefusal();
+    expect(why()!.textContent).toBe("We couldn’t load the slots again. Check the connection.");
+    expect(document.activeElement).toBe(why());
+    for (const part of ["Change", "Delete"]) {
+      await act(async () => button(part).focus());
+      await press(part);
+      expect([document.activeElement, document.querySelector("form")]).toEqual([why(), null]);
+    }
+    await press("Try again");
+    await press("Change");
+    expect(field("Name").value).toBe("Theirs");
+  });
+
+  it("stays at the words that it is saved when only the page couldn't be read", async () => {
+    await open();
+    await press("Change");
+    server.nextRead = ["lost"];
+    await send();
+    expect(document.activeElement).toBe(button("Change"));
+    await press("Change");
+    expect(document.activeElement).toBe(why());
+  });
+
+  it("says that it is gone when another phone deleted it while the form was open", async () => {
+    const shown = await open();
+    await press("Change");
+    await command(server, { kind: "delete_unit", unitId, expectedVersion: 1, takesOut: 1 });
+    await send();
+    expect(alerts()).toEqual([STORAGE_REFUSALS.STORAGE_NOT_FOUND.message]);
+    await press("Cancel");
+    expect([alerts(), document.querySelector("form"), shown.querySelector("h1")!.textContent]).toEqual([[STORAGE_REFUSALS.STORAGE_NOT_FOUND.message], null, "Storage unit"]);
+  });
+});
+
+describe("deleting it", () => {
+  it("says what happens to the bottles first, and then deletes the map alone", async () => {
+    const shown = await open();
+    await press("Delete");
+    expect(document.activeElement?.textContent).toBe("Delete Test rack?");
+    expect(shown.textContent).toContain("1 bottle loses its slot and stays in Test kitchen. Its photo goes too. You can’t undo this.");
+    expect(await stored()).not.toBeNull();
+    await press("Delete it");
+    expect(await stored()).toBeNull();
+    expect(page.went).toEqual([list()]);
+    const found = await server.world.reader(server.cellar.accountId).read({ view: "find", tenantId: server.cellar.tenantId, text: "test" });
+    expect(found.ok && found.value.rows.map(({ spot }) => spot)).toEqual([null, null, null]);
+  });
+
+  it("deletes nothing when more bottles are in it by now, and says the new number after another look", async () => {
+    const shown = await open();
+    await press("Delete");
+    await command(server, { kind: "arrange", unitId, expectedVersion: 1, moves: [{ bottleId: bottles[1], from: null, to: { row: 1, column: 1, place: 1 } }] });
+    await press("Delete it");
+    expect(alerts()).toEqual([STORAGE_REFUSALS.STORAGE_COUNT_CHANGED.message]);
+    expect(await stored()).not.toBeNull();
+    await press("See what is saved");
+    expect(document.activeElement).toBe(button("Delete"));
+    await press("Delete");
+    expect(shown.textContent).toContain("2 bottles lose their slots and stay in Test kitchen.");
+  });
+
+  it("keeps it when the person thinks again", async () => {
+    await open();
+    await press("Delete");
+    await press("Keep it");
+    expect(server.sent).toEqual([]);
+    expect(document.activeElement).toBe(button("Delete"));
+  });
+
+  it("goes to the list when it is deleted while the page was held, and doesn't call it missing", async () => {
+    await open();
+    await press("Delete");
+    let answer = () => {};
+    const taken = (await stored())!;
+    server.next = [new Promise((done) => { answer = () => done(null); })];
+    await click(button("Delete it"));
+    // The server is done, and only its answer is slow.
+    const [request] = server.sent;
+    await server.world.reader(server.cellar.accountId).run(request);
+    await comeBack();
+    expect([await stored(), alerts(), taken.name]).toEqual([null, [], "Test rack"]);
+    await act(async () => answer());
+    await settle();
+    expect([page.went, alerts()]).toEqual([[list()], []]);
+  });
+
+  it("can be sent again after the person left the tab, when only the answer was lost", async () => {
+    const shown = await open();
+    await press("Delete");
+    server.next = ["done but lost"];
+    await press("Delete it");
+    await comeBack();
+    expect([alerts()[0], shown.textContent]).toEqual([expect.stringContaining("we don’t know if this was saved"), expect.stringContaining("All storage")]);
+    await press("Send again");
+    expect([page.went, wordsFor(server.cellar)]).toEqual([[list()], "Test rack is deleted. Its bottles stay in Test kitchen."]);
+  });
+
+  it("deletes once when no answer came and it is sent again", async () => {
+    await open();
+    await press("Delete");
+    server.next = ["done but lost"];
+    await press("Delete it");
+    expect(alerts()[0]).toContain("we don’t know if this was saved");
+    await press("Send again");
+    expect(new Set(server.sent.map(({ operationKey }) => operationKey)).size).toBe(1);
+    expect(page.went).toEqual([list()]);
+  });
+});

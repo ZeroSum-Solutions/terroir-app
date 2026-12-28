@@ -1,0 +1,101 @@
+/* The grid of a unit. It scrolls sideways inside its card, so each opening keeps a size that a finger can hit. */
+/* What has the focus stays clear of the row numbers, which lie on top of the openings. */
+.scroll { overflow-x: auto; overscroll-behavior-x: contain; margin-inline: -8px; padding: 4px 8px 8px; scroll-padding-inline: 56px 12px; }
+.grid { display: grid; gap: 4px; min-width: max-content; }
+.row { display: flex; align-items: stretch; gap: 4px; }
+.number {
+  position: sticky; left: -8px; z-index: 1; display: grid; flex: none; place-items: center; width: 44px; background: var(--t-surface);
+  color: var(--t-ink-soft); font-size: 14px; font-variant-numeric: tabular-nums;
+}
+.numbers { color: var(--t-ink-soft); font-size: 12px; font-variant-numeric: tabular-nums; line-height: 16px; text-align: center; }
+.pick { width: 44px; height: 100%; min-height: 44px; border: 0; border-radius: 12px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.pick[aria-pressed="true"] { background: var(--t-surface-inverse); color: var(--t-on-inverse); font-weight: 600; }
+.cell, .gap { flex: 1 0 44px; }
+.opening {
+  display: grid; place-items: center; width: 100%; height: calc(44px * var(--height)); min-height: 44px; padding: 0; border: 0; border-radius: 12px;
+  background: var(--t-surface-sunken); color: var(--t-ink); cursor: pointer; touch-action: manipulation;
+}
+/* `--under` is how high the words are that stick to the top of the screen, 12px from its edge. */
+.opening, .pick { scroll-margin-block: calc(var(--under, 0px) + 20px) 12px; }
+:is(.opening, .pick):is(:disabled, [aria-disabled="true"]) { cursor: default; }
+/* The end of a bottle: a ring when the opening is empty, ink when it is full. The words in the button say the same. */
+.mark {
+  display: grid; place-items: center; min-width: 28px; height: 28px; padding-inline: 4px; border: 2px solid var(--t-edge); border-radius: 999px;
+  background: var(--t-surface); color: var(--t-ink); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1;
+  white-space: nowrap;
+}
+.opening[data-look="part"] .mark { border-color: var(--t-mark); }
+.opening[data-look="full"] .mark { border-color: var(--t-mark); background: var(--t-surface-inverse); color: var(--t-on-inverse); }
+.opening[data-look="none"] { background: transparent; }
+.opening[data-look="none"] .mark { min-width: 12px; height: 12px; padding: 0; border-style: dashed; background: transparent; }
+/* The one that was looked for. It also has the focus and is named above the grid, so colour never says it alone. */
+.opening[data-lit] { box-shadow: inset 0 0 0 3px var(--t-mark); }
+.opening[data-lit] .mark { border-color: var(--t-lit); background: var(--t-lit); color: var(--t-seal-ink); animation: lit 900ms var(--ease-standard) 2; }
+@keyframes lit { 50% { transform: scale(1.25); } }
+@media (hover: hover) { .opening:hover:not(:disabled, [aria-disabled="true"]) { background: var(--t-wash); } }
+@media (prefers-reduced-motion: reduce) { .opening[data-lit] .mark { animation: none; } }
+@media (forced-colors: active) {
+  .opening[data-look="full"] .mark { background: CanvasText; color: Canvas; }
+  .opening[data-lit] { outline: 3px solid Highlight; outline-offset: -3px; }
+}
+
+/* What is said about the slots, over them while they scroll. It leaves the shell's words about a lost connection free, which stick there too on all but the shortest screens. */
+.bar { position: sticky; top: 12px; z-index: 10; }
+/* While the person works on the photo, which lies below the slots, words that come and go don't move it. */
+.over { height: 0; }
+@media (min-height: 481px) { :global(html:has(.shell-content > [data-offline])) .bar { top: calc(112px + var(--safe-top)); } }
+
+/* What is in one opening: from the bottom on a phone, in the middle on a wider screen. */
+.sheet {
+  width: 100%; max-width: 520px; max-height: none; margin: auto auto 0; padding: 0; border: 0; border-radius: 24px 24px 0 0;
+  background: var(--t-surface); color: var(--t-ink);
+}
+.sheet::backdrop { background: var(--t-scrim, rgb(0 0 0 / 0.6)); }
+.sheetBody { display: grid; gap: 16px; max-height: 85dvh; overflow-y: auto; overscroll-behavior: contain; padding: 24px 16px calc(24px + var(--safe-bottom)); }
+/* The way out of it, and what is being sent, over the end of a list that is longer than the sheet. */
+.sending { --end: calc(24px + var(--safe-bottom)); position: sticky; bottom: calc(-1 * var(--end)); margin-block-end: calc(-1 * var(--end)); padding-block: 12px var(--end); background: var(--t-surface); }
+@media (min-width: 640px) {
+  .sheet { margin: auto; border-radius: 24px; }
+  .sheetBody { padding: 24px; }
+  .sending { --end: 24px; }
+}
+
+/* The photo of a unit and the slots on it. Each has two edges, a light one and a dark one, so that one of them shows on any photo. A full one is a disc with a dark middle, like the end of a bottle. */
+.stage { position: relative; width: 100%; margin-inline: auto; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.fitted { position: absolute; max-width: none; pointer-events: none; }
+.spots { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+/* What lies outside the slots is a little darker, so that their edge shows without a line. */
+.outside { position: absolute; background: var(--t-scrim); opacity: 0.7; pointer-events: none; }
+/* These lie on a photo and not on the page, so they keep their colours when the person's system sets others. */
+.outside, .spot, .corner, .first { forced-color-adjust: none; }
+.spot {
+  position: absolute; translate: -50% -50%; aspect-ratio: 1; min-width: 5px; border: 1.5px solid var(--t-surface); border-radius: 999px;
+  box-shadow: 0 0 0 1.5px var(--t-ink), inset 0 0 0 1px var(--t-ink);
+}
+.spot[data-look="full"] { background: radial-gradient(circle closest-side, var(--t-surface-inverse) 50%, var(--t-surface) 56%); }
+.spot[data-look="part"] { background: radial-gradient(circle closest-side, var(--t-surface-inverse) 24%, var(--t-surface) 30% 56%, transparent 62%); }
+.spot[data-lit] { z-index: 1; background: var(--t-lit); box-shadow: 0 0 0 1.5px var(--t-ink), 0 0 0 5px var(--t-surface), 0 0 0 7px var(--t-lit); animation: lit 900ms var(--ease-standard) 2; }
+/* Above the first row, so that a photo that lies on its side shows which way the slots go. */
+.first { position: absolute; translate: 0 -50%; transform-origin: 0 50%; height: 6px; border-radius: 999px; background: var(--t-surface); box-shadow: 0 0 0 2px var(--t-ink); pointer-events: none; }
+/* A corner is hollow, so that the photo under it stays in sight. */
+.corner { position: absolute; translate: -50% -50%; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 999px; background: transparent; cursor: grab; touch-action: none; }
+.corner:active { cursor: grabbing; }
+.corner::before { content: ""; width: 20px; height: 20px; border: 3px solid var(--t-surface); border-radius: 999px; box-shadow: 0 0 0 2px var(--t-ink), inset 0 0 0 2px var(--t-ink); }
+.corner[aria-pressed="true"] { z-index: 1; }
+.corner[aria-pressed="true"]::before { width: 28px; height: 28px; border-color: var(--t-lit); }
+/* A light ring on both sides of the dark one, for a dark photo. */
+.corner:focus-visible { box-shadow: 0 0 0 6px var(--t-surface); }
+@media (prefers-reduced-motion: reduce) { .spot[data-lit] { animation: none; } }
+@media (forced-colors: active) { .spot[data-lit] { outline: 3px solid Highlight; } }
+
+/* A small picture of a unit. An opening is a part of its row's background, and a bin is as wide as it can be. */
+.model { display: flex; flex-direction: column; width: 100%; padding: 4px; border: 2px solid var(--t-edge); border-radius: 8px; background: var(--t-surface); forced-color-adjust: none; }
+.shelf {
+  position: relative; flex: 1 1 0; min-height: 0; background-size: calc(100% / var(--columns)) 100%;
+  background-image: radial-gradient(circle closest-side, var(--t-edge) 62%, transparent 72%);
+}
+.shelf[data-pile] { background-image: linear-gradient(to right, transparent 8%, var(--t-edge) 8% 92%, transparent 92%); border-block: 1px solid var(--t-surface); }
+/* Where a pixel of the screen is as large as an opening of a long row, none of them would hit a dot. */
+@media (max-resolution: 1.2dppx) { .shelf:not([data-pile]) { background-image: radial-gradient(circle closest-side, var(--t-edge) max(62%, 0.75px), transparent max(72%, 0.85px)); } }
+.none { position: absolute; inset-block: 0; translate: -50% 0; width: calc(100% / var(--columns)); background: var(--t-surface); }
+.light { position: absolute; z-index: 1; top: 50%; translate: -50% -50%; width: clamp(9px, 100% / var(--columns), 14px); aspect-ratio: 1; border-radius: 999px; background: var(--t-lit); }
