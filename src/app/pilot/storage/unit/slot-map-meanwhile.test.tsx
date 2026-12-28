@@ -205,6 +205,31 @@ describe("when another phone was quicker with a bottle", () => {
     expect((await rack.saved()).map(([, slot]) => slot)).toEqual(expect.arrayContaining([at(2, 1, 1), at(2, 1, 2)]));
   });
 
+  it("keeps the question when the other slot is filled", async () => {
+    await open();
+    await pressSlot("2/1");
+    const asked = field("Which slot");
+    await act(async () => asked.focus());
+    await rack.put(rack.white[0], at(2, 1, 2));
+    await comeBack();
+    expect([field("Which slot") === asked, field("Which slot").value]).toEqual([true, "1"]);
+  });
+
+  it.each([["goes to the reason", ""], ["stays in the search while something is typed", "red"]])("the focus %s when there turns out to be no bottle", async (_, typed) => {
+    for (const [index, bottleId] of [...rack.red, ...rack.white].entries()) await rack.put(bottleId, index < 3 ? at(3, 1, null) : at(1, index - 2));
+    await open();
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    const read = held(null);
+    vi.mocked(fetch).mockImplementation((...asked) => (String(asked[0]).includes("view=loose") ? read.promise.then(() => answer(...asked)) : answer(...asked)));
+    await pressSlot("1/4");
+    const search = sheet()!.querySelector<HTMLInputElement>('input[type="search"]')!;
+    await act(async () => search.focus());
+    if (typed) await fill({ "Search the bottles without a slot in Test kitchen": typed });
+    await read.arrive();
+    if (typed) expect(document.activeElement === search).toBe(true);
+    else expect(document.activeElement!.textContent).toContain("There is no bottle to put here.");
+  });
+
   it("puts one in the last free slot, although more were asked for before", async () => {
     await rack.put(rack.red[0], at(3, 1, null));
     await open();
@@ -225,6 +250,33 @@ describe("when another phone was quicker with a bottle", () => {
     await act(async () => button("Try again").focus());
     await press("Try again");
     expect(document.activeElement?.textContent).toContain("There is no bottle to put here.");
+  });
+
+  it("keeps the focus in the sheet while the person waits for the second answer", async () => {
+    await open();
+    rack.server.nextRead = ["lost"];
+    await pressSlot("1/1");
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    const read = held(null);
+    vi.mocked(fetch).mockImplementation((...asked) => (String(asked[0]).includes("view=loose") ? read.promise.then(() => answer(...asked)) : answer(...asked)));
+    await act(async () => button("Try again").focus());
+    await press("Try again");
+    expect(document.activeElement?.textContent).toBe("Looking…");
+    await read.arrive();
+    expect(document.activeElement?.textContent).toContain("5 bottles of 2 wines");
+  });
+
+  it("leaves the focus on a link that the person went on to before a change was refused", async () => {
+    await open();
+    await pressSlot("1/1");
+    const sent = held(Response.json({ code: "STORAGE_BOTTLE_MOVED", message: "Moved" }, { status: 409 }));
+    rack.server.next = [sent.promise];
+    await pressNamed(`Put one here: ${RED}`);
+    const link = sheet()!.querySelector<HTMLElement>("a[href]")!;
+    await act(async () => link.focus());
+    await sent.arrive();
+    expect(sheet()!.querySelector('[role="alert"]')!.textContent).toBe(STORAGE_REFUSALS.STORAGE_BOTTLE_MOVED.message);
+    expect(document.activeElement === link).toBe(true);
   });
 
 });

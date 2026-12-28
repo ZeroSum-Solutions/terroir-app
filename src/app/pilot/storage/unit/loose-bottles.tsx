@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
@@ -26,8 +26,7 @@ export function LooseBottles({ cellar, unit, place, free, deep, arrange }: {
   const [text, setText] = useState("");
   const [typed, setTyped] = useState("1");
   /** Another phone can fill the slot that was chosen. Then the person chooses again. */
-  const [start] = useState(deep[0]?.slot.place ?? null);
-  const [depth, setDepth] = useState(start);
+  const [depth, setDepth] = useState(deep[0]?.slot.place ?? null);
   const search = useSearch(text);
   const pages = useBottlePages({ view: "loose", tenantId: cellar.tenantId, id: unit.unitId, ...(search && { text: search }) }, cellar);
   const found = useRef<HTMLParagraphElement>(null);
@@ -38,14 +37,18 @@ export function LooseBottles({ cellar, unit, place, free, deep, arrange }: {
   const gone = deep.length > 0 && !chosen;
   /** The question stays once it was asked, also when one slot is left to choose. */
   const [kept, setKept] = useState(false);
-  if (gone && !kept) setKept(true);
+  if ((gone || deep.length > 1) && !kept) setKept(true);
   const slots = chosen ? [chosen, ...free.filter((slot) => !sameSlot(slot, chosen))] : free;
   // With one slot left there is nothing to type, whatever was typed before.
   const many = free.length === 1 ? 1 : /^\d{1,3}$/.test(typed.trim()) && Number(typed) >= 1 && Number(typed) <= free.length ? Number(typed) : null;
   const wines = byWine(rows ?? []);
   /** Where they go, in the order in which they are sent. */
   const going = slots.slice(0, many ?? 1).map((slot) => slotName(unit.rows, slot));
-  const order = going.length === 1 ? `It goes in ${going[0]}.` : going.every((one) => one === going[0]) ? `They all go in ${going[0]}.` : `They go in this order: ${going.slice(0, 3).join("; ")}${going.length > 3 ? `; and on, to the right and then down, as far as ${going.at(-1)}` : ""}.`;
+  /** A pile takes more than one, and every other slot has its own name. */
+  const stops = [...new Set(going)];
+  const piled = stops.length < going.length;
+  const stop = (name: string) => (piled ? `${going.filter((one) => one === name).length} in ${name}` : name);
+  const order = going.length === 1 ? `It goes in ${going[0]}.` : stops.length === 1 ? `They all go in ${going[0]}.` : `They go in this order: ${stops.slice(0, 3).map(stop).join("; ")}${stops.length > 3 ? `; and on, to the right and then down, as far as ${stops.at(-1)}` : ""}.`;
   const collection = <Link href={collectionHref(cellar.tenantId)} onClick={guarded(collectionHref(cellar.tenantId))} className="inline-flex min-h-11 items-center underline focus-ring">your collection</Link>;
 
   function put({ rows: loose }: (typeof wines)[number]) {
@@ -57,7 +60,14 @@ export function LooseBottles({ cellar, unit, place, free, deep, arrange }: {
       : `${sent.length} bottles of ${words} ${first === last ? `are now in ${first}.` : `have a slot now, from ${first} to ${last}.`}`);
   }
   /** Then there is nothing to choose or to search. */
-  const none = rows?.length === 0 && !search;
+  const none = rows?.length === 0 && !search && !text.trim();
+  /** A field can go while the person is in it, and then the line that says why takes the focus. */
+  const field = useRef<Element | null>(null);
+  useEffect(() => {
+    if (!field.current || field.current.isConnected) return;
+    field.current = null;
+    if (document.activeElement === document.body) found.current?.focus({ preventScroll: true });
+  });
   const kind = search ? "matching bottle" : "bottle", amount = count(rows?.length ?? 0, kind, `${kind}s`);
   const matches = rows === null ? (refused ? "" : "Looking…")
     : old ? (refused ? "" : "Loading what is saved…")
@@ -86,9 +96,10 @@ export function LooseBottles({ cellar, unit, place, free, deep, arrange }: {
     </ul>
   );
   return (
-    <section className="grid min-w-0 gap-md wrap-anywhere" aria-labelledby={`${id}-title`}>
+    <section className="grid min-w-0 gap-md wrap-anywhere" aria-labelledby={`${id}-title`}
+      onFocus={({ target }) => { field.current = target.matches("input, select") ? target : null; }} onBlur={({ relatedTarget }) => { if (relatedTarget) field.current = null; }}>
       <h3 id={`${id}-title`} className="text-control font-semibold">Put a bottle here</h3>
-      {!none && (deep.length > 1 || kept || depth !== start) ? (
+      {!none && (kept) ? (
         <div>
           <label htmlFor={`${id}-depth`} className="text-control">Which slot</label>
           <SelectField id={`${id}-depth`} className={INPUT} value={gone ? "" : String(depth)} onChange={({ target }) => setDepth(Number(target.value))} aria-invalid={gone || undefined} aria-describedby={`${id}-gone`}>

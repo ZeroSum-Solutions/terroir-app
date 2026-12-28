@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { STORAGE_REFUSALS } from "@/domains/pilot/storage/port";
 import { cleanup, click, mount } from "@/test/render";
-import { alerts, button, field, fill, settle } from "../storage-test-helpers";
+import { alerts, button, field, fill, plainRow, settle } from "../storage-test-helpers";
 import { at, comeBack, inSheet, opening, press, pressNamed, pressSlot, RED, sheet, status, testRack, WHITE } from "./slot-map-test-helpers";
 import { UnitDetail } from "./unit-detail";
 
@@ -161,6 +161,14 @@ describe("putting bottles in", () => {
     await pressSlot("3/1");
     await fill({ "How many": "3" });
     expect(status()).toContain("They all go in Row 3, column 1.");
+  });
+
+  it("says how many go in a pile when the rest goes on to the next opening", async () => {
+    await rack.change([...rack.rows.map((row, index) => ({ ...row, from: index + 1 })), { ...plainRow, from: null }]);
+    await open();
+    await pressSlot("3/1");
+    await fill({ "How many": "4" });
+    expect(status()).toContain("They go in this order: 3 in Row 3, column 1; 1 in Row 4, column 1.");
   });
 
   it("counts a bottle once that comes on both pages, because its year was corrected between them", async () => {
@@ -342,6 +350,16 @@ describe("bottles one behind the other", () => {
     expect(sheet()!.textContent).toContain("It goes in Row 2, column 1, front.");
     await pressNamed(`Put one here: ${WHITE}`);
     expect((await rack.saved()).map(([, slot]) => slot)).toContainEqual(at(2, 1, 1));
+  });
+
+  it("says which slot is left when it is the last one of the rack", async () => {
+    const green = await rack.server.world.addBottles(rack.server.cellar, rack.kitchen, rack.wine("Green"), 5);
+    for (const [index, bottleId] of green.entries()) await rack.put(bottleId, index < 2 ? at(2, 2, index + 1) : at(3, 1, null));
+    await rack.put(rack.red[0], at(2, 1, 2));
+    await open();
+    await pressSlot("2/1");
+    expect(sheet()!.querySelectorAll("select, input:not([type=search])")).toHaveLength(0);
+    expect(sheet()!.textContent).toContain("It goes in Row 2, column 1, front.");
   });
 
   it("says where each one goes before two are put in from the back, and puts them there in one change", async () => {
