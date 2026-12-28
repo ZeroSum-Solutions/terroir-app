@@ -63,7 +63,13 @@ describe("finding a wine with no advice service connected", () => {
     expect(names()).toContain("Exemplier 1299");
     await search("exemplier");
     expect(names()).toHaveLength(100);
-    expect(container.textContent).toContain("1300 wines found, the first 100 shown.");
+    expect(container.textContent).toContain("1300 wines found.");
+    await act(async () => more()!.click());
+    await search("");
+    expect(names()).toHaveLength(100);
+    // No label has this vintage, so every wine is a nearest one.
+    await search("exemplier 1999");
+    expect(names().length).toBeLessThanOrEqual(100);
   });
   it("shows why a wine suits a dish and which recorded facts say so", async () => {
     await act(async () => root.render(<DiscoveryClient />));
