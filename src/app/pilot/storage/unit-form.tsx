@@ -19,6 +19,8 @@ import { usePlaces, useStorageCommand, type Cellar } from "./use-storage";
 
 const EMPTY = { name: "", look: "rack", placeId: "", rows: "", columns: "", holds: "1", pile: "" };
 type Draft = typeof EMPTY;
+/** Stands for a place that is not among the places any more. Another one has to be chosen, also when it comes back. */
+const GONE = "gone";
 type Problems = Partial<Record<keyof Draft | "photo", string>>;
 
 /** A whole number as typed, or null when it is none of these. */
@@ -72,7 +74,10 @@ export function UnitForm({ cellar, aside, onSaved, onClose }: {
   const [held, setHeld] = useState(0);
   /** It is saved, and the next page is on its way. */
   const [done, setDone] = useState(false);
-  const { places, problem: noPlaces, reload: askAgain } = usePlaces(cellar);
+  const { places: read, problem: noPlaces, reload: askAgain } = usePlaces(cellar);
+  /** Once the form is here it stays, with its photo and what may be on its way, also when the places are refused later. */
+  const [begun, setBegun] = useState(false);
+  const places = read ?? (begun ? [] : null);
   const { send, resend, unclear, busy, problem, unsure } = useStorageCommand(cellar);
   const form = useRef<HTMLFormElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
@@ -85,11 +90,15 @@ export function UnitForm({ cellar, aside, onSaved, onClose }: {
   if (aside && held > 0) setHeld(0);
   /** With one place there is nothing to choose, so it is no typing either. */
   const only = places?.length === 1 ? places[0].placeId : "";
+  // What was sent keeps its place.
+  if (read && !off && draft.placeId !== "" && draft.placeId !== GONE && !read.some(({ placeId }) => placeId === draft.placeId)) setDraft((last) => ({ ...last, placeId: GONE }));
   const dirty = JSON.stringify({ ...draft, placeId: draft.placeId === only ? "" : draft.placeId }) !== JSON.stringify(EMPTY) || photos === null || photos.photos.length > 0;
   useLeaveGuard(!aside && !done && (dirty || busy), () => { setHeld((times) => times + 1); return true; });
   useTyping(!aside && dirty && !busy && !done, () => onClose(problem !== null, unclear()));
   // The button that opened this is gone, and so is what stood here before. When it comes back, it says first why it is still here.
-  const step = places !== null ? (places.length === 0 && !off ? "no place" : "form") : noPlaces ? null : "loading";
+  const nowhere = places?.length === 0 && !begun;
+  if (places !== null && places.length > 0 && !begun) setBegun(true);
+  const step = places !== null ? (nowhere ? "no place" : "form") : noPlaces ? null : "loading";
   useEffect(() => { if (step && !aside) (answer.current ?? title.current ?? loading.current)?.focus(); }, [step, aside]);
   // The button that was pressed is off while it is sent, so the answer takes the focus. A field that is wrong takes it too.
   useEffect(() => { if (problem) answer.current?.focus(); }, [problem]);
@@ -103,8 +112,7 @@ export function UnitForm({ cellar, aside, onSaved, onClose }: {
 
   if (places === null && noPlaces) return <Failed words={noPlaces.words} onRetry={askAgain} onCancel={() => onClose(problem !== null, unclear())} />;
   if (places === null) return <p ref={loading} tabIndex={-1} role="status" className="text-control text-ink-soft outline-none">Loading your places…</p>;
-  // What may have been saved keeps its form, so that it can be sent again.
-  if (places.length === 0 && !off) {
+  if (nowhere) {
     return (
       <section className={CARD}>
         <h2 ref={title} tabIndex={-1} className="font-serif text-subheading outline-none">Add a place first</h2>
@@ -121,12 +129,19 @@ export function UnitForm({ cellar, aside, onSaved, onClose }: {
   /** A place that is gone has to be chosen anew, unless it is in what was sent. */
   const full = { ...draft, placeId: draft.placeId === "" ? only : chosen || off ? draft.placeId : "" };
   const stands = places.find(({ placeId }) => placeId === full.placeId);
+  /** Why there may be a place missing in the choice. */
+  const trouble = noPlaces ? (noPlaces.code === "unknown" ? "We couldn’t look for new places. Check the connection, then try again." : noPlaces.words)
+    : read?.length === 0 ? "Your collection has no place any more. Add one there, then look again." : null;
   const { slots } = sizeOf(draft);
   const result = missed.names.length > 0 ? checked(full, photos) : null;
   const problems: Problems = result && "problems" in result ? Object.fromEntries(Object.entries(result.problems).filter(([name]) => missed.names.includes(name))) : {};
   /** The only place stays the chosen one from the first typing on. The places can be read again, and be others then. */
   const set = (patch: Partial<Draft>) => { setDraft((last) => ({ ...last, placeId: last.placeId || only, ...patch })); setHeld(0); };
-  const changePhotos = (next: AttachedPhotos | null) => { setPhotos(next); setHeld(0); };
+  const changePhotos = (next: AttachedPhotos | null) => {
+    setPhotos(next);
+    setHeld(0);
+    if (next === null || next.photos.length > 0) setDraft((last) => ({ ...last, placeId: last.placeId || only }));
+  };
   const field = (name: keyof Draft) => ({
     id: `${id}-${name}`, value: full[name], problem: problems[name], onChange: ({ target }: { target: { value: string } }) => set({ [name]: target.value }),
   });
@@ -139,7 +154,10 @@ export function UnitForm({ cellar, aside, onSaved, onClose }: {
     const ready = checked(full, photos);
     const names = "problems" in ready ? Object.keys(ready.problems) : [];
     setMissed(({ turn }) => ({ names, turn: turn + 1 }));
-    if ("command" in ready) finish(await send(ready.command));
+    if (!("command" in ready)) return;
+    // The only place may not be the only one by the time the answer is here.
+    setDraft((last) => ({ ...last, placeId: full.placeId }));
+    finish(await send(ready.command));
   }
   function finish(saved: { unitId: string } | null) {
     setHeld(0);
@@ -171,11 +189,12 @@ export function UnitForm({ cellar, aside, onSaved, onClose }: {
           )}
         </Field>
         {/* A small phone cuts a long choice off, and the end is what tells two shelves apart. */}
-        {stands && placeWords(stands.path).length > 20 ? <p className="wrap-anywhere text-control text-ink-soft">{placeWords(stands.path)}</p> : null}
-        {/* The places from before are still here, but one that was added since is not. Nothing can be chosen while the fields are off. */}
-        {noPlaces && !off ? (
+        {stands && placeWords(stands.path).length > 14 ? <p className="wrap-anywhere text-control text-ink-soft">{placeWords(stands.path)}</p> : null}
+        {/* The places from before may still be here, but one that was added since is not. Nothing can be chosen while the fields are off. */}
+        {trouble && !off ? (
           <div className="grid justify-items-start gap-sm">
-            <p role="alert" className="w-full rounded-md bg-risk-wash p-sm text-control text-risk-ink">{noPlaces.code === "unknown" ? "We couldn’t look for new places. Check the connection, then try again." : noPlaces.words}</p>
+            <p role="alert" className="w-full rounded-md bg-risk-wash p-sm text-control text-risk-ink">{trouble}</p>
+            {noPlaces ? null : <a href={collectionHref(cellar.tenantId)} target="_blank" rel="noopener" className="inline-flex min-h-11 items-center text-control underline focus-ring">Open your collection (opens a new tab)</a>}
             {/* This goes while it looks, so the choice takes the focus. */}
             <PressButton onClick={() => { document.getElementById(`${id}-placeId`)?.focus(); askAgain(); }}>Look again</PressButton>
           </div>

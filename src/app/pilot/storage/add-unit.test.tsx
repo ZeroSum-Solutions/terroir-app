@@ -38,6 +38,13 @@ async function saved() {
   const read = await server.world.reader(server.cellar.accountId).read({ view: "units", tenantId: server.cellar.tenantId });
   return read.ok ? read.value.units.map(({ name }) => name) : [];
 }
+/** Picks a photo, which then is on its way. */
+async function pickPhoto() {
+  await click(field("I took them myself"));
+  const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+  Object.defineProperty(input, "files", { value: [new File(["test photo"], "rack.jpg", { type: "image/jpeg" })] });
+  await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+}
 /** Leaving the tab and coming back. */
 const comeBack = async () => { await act(async () => requestPilotVisibilityCheck()); await settle(); };
 
@@ -117,12 +124,9 @@ describe("adding one", () => {
   it("adds the photo with its description, and waits for one that is on its way", async () => {
     await open();
     await typed();
-    await click(field("I took them myself"));
     let arrive = () => {};
     server.upload = new Promise((done) => { arrive = done; });
-    const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
-    Object.defineProperty(input, "files", { value: [new File(["test photo"], "rack.jpg", { type: "image/jpeg" })] });
-    await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+    await pickPhoto();
     await send();
     expect(server.sent).toEqual([]);
     expect(alerts()).toEqual(["The photo isn’t ready. Wait for it, or do what it says beside it."]);
@@ -427,6 +431,10 @@ describe("where it can stand", () => {
     vi.stubGlobal("fetch", real);
   }
   const lost = () => new Response(null, { status: 502 });
+  const closed = () => Response.json({ code: "STORAGE_CELLAR_CLOSED", message: "This cellar is closed." }, { status: 403 });
+  /** These places, and no others. */
+  const places = (...rows: object[]) => () => Response.json({ version: 1, accountId: server.signedIn, tenantId: server.cellar.tenantId, view: "places", body: { rows, next: null } });
+  const hall = { placeId: crypto.randomUUID(), path: ["Test hall"], sealed: 0 };
 
   it("gives the focus to the choice while it looks again", async () => {
     await open();
@@ -440,7 +448,7 @@ describe("where it can stand", () => {
   it("shows the refusal in its own words, and no place any more", async () => {
     const shown = await open();
     await typed();
-    await comeBackTo(() => Response.json({ code: "STORAGE_CELLAR_CLOSED", message: "This cellar is closed." }, { status: 403 }));
+    await comeBackTo(closed);
     expect(alerts()).toEqual(["This cellar isn't open to this account."]);
     expect(shown.textContent).not.toContain("Test kitchen");
   });
@@ -456,7 +464,6 @@ describe("where it can stand", () => {
   });
 
   it("keeps the only place as the chosen one when there are more, and what was sent when there are none", async () => {
-    const places = (rows: object[]) => () => Response.json({ version: 1, accountId: server.signedIn, tenantId: server.cellar.tenantId, view: "places", body: { rows, next: null } });
     await open();
     await typed();
     await server.world.addPlace(server.cellar, "Second place");
@@ -464,19 +471,83 @@ describe("where it can stand", () => {
     expect(field("Where it stands").value).toBe(kitchen);
     server.next = ["lost"];
     await send();
-    await comeBackTo(places([]));
+    await comeBackTo(places());
     expect(field("Where it stands").value).toBe(kitchen);
     await press("Send again");
     expect([new Set(server.sent.map((one) => JSON.stringify(one))).size, await saved()]).toEqual([1, ["Test rack"]]);
   });
 
   it("asks for a new choice when the place is gone, and never takes another one by itself", async () => {
-    const hall = { placeId: crypto.randomUUID(), path: ["Test hall"], sealed: 0 };
     await open();
     await typed();
-    await comeBackTo(() => Response.json({ version: 1, accountId: server.signedIn, tenantId: server.cellar.tenantId, view: "places", body: { rows: [hall], next: null } }));
+    await comeBackTo(places(hall));
     await send();
     expect([wrong("Where it stands"), server.sent]).toEqual(["Choose where it stands.", []]);
+    // Also when the first one is back.
+    await comeBack();
+    expect(field("Where it stands").textContent).toContain("Test kitchen");
+    await send();
+    expect([wrong("Where it stands"), server.sent]).toEqual(["Choose where it stands.", []]);
+  });
+
+  it("keeps the form when the places are refused while it is sent, so one that is saved late is never added twice", async () => {
+    await open();
+    await typed();
+    await pickPhoto();
+    await settle();
+    let answer = () => {};
+    server.next = [new Promise((done) => { answer = () => done("done but lost"); })];
+    await send();
+    await comeBackTo(closed);
+    expect([button("Cancel").disabled, field("Name").value, document.querySelector("form img")]).toEqual([true, "Test rack", expect.anything()]);
+    await act(async () => answer());
+    await settle();
+    await comeBackTo(closed);
+    await press("Send again");
+    expect([new Set(server.sent.map((one) => JSON.stringify(one))).size, await saved(), page.went]).toEqual([1, ["Test rack"], [expect.any(String)]]);
+  });
+
+  it("shows the place that was sent, also when it only became the only one after the typing", async () => {
+    const only = { placeId: kitchen, path: ["Test kitchen"], sealed: 0 };
+    await server.world.addPlace(server.cellar, "Second place");
+    await open();
+    await typed();
+    await comeBackTo(places(only));
+    server.next = ["lost"];
+    await send();
+    await comeBackTo(places(only, hall));
+    expect([server.sent.length, field("Where it stands").value]).toEqual([1, kitchen]);
+    await comeBackTo(places());
+    expect(field("Where it stands").value).toBe(kitchen);
+  });
+
+  it("keeps what was typed when the last place is gone, and says where to add one", async () => {
+    await open();
+    await typed();
+    await comeBackTo(places());
+    expect(alerts()).toEqual(["Your collection has no place any more. Add one there, then look again."]);
+    expect(field("Name").value).toBe("Test rack");
+    await press("Look again");
+    expect([alerts(), field("Where it stands").textContent]).toEqual([[], "Choose a placeTest kitchen"]);
+  });
+
+  it("shows no place to a person who may be nobody, however often the server says so", async () => {
+    const shown = await open();
+    await typed();
+    const nobody = () => Response.json({ code: "SETUP_AUTH_REQUIRED", message: "Sign in again." }, { status: 401 });
+    await comeBackTo(nobody);
+    await comeBackTo(nobody);
+    expect(shown.textContent).not.toContain("Test kitchen");
+  });
+
+  it("takes the only place as chosen from the first photo on", async () => {
+    await open();
+    await press(ADD);
+    await pickPhoto();
+    await settle();
+    await server.world.addPlace(server.cellar, "Second place");
+    await comeBack();
+    expect(field("Where it stands").value).toBe(kitchen);
   });
 
   it("shows a long place in full below the choice", async () => {

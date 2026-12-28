@@ -103,7 +103,7 @@ export type Command = ReturnType<typeof useStorageCommand>;
 type Place = StorageRead<"places">["rows"][number];
 /**
  * Every place of the cellar, page after page. Null until all are there. After no answer the ones from before stay, beside `problem`.
- * After a refusal they go, because the person may not see them any more. While the page asks who is here, it is hidden anyway.
+ * After a refusal they go, because the person may not see them any more.
  */
 export function usePlaces({ accountId, tenantId, check }: Cellar) {
   const [places, setPlaces] = useState<Place[] | null>(null);
@@ -120,7 +120,7 @@ export function usePlaces({ accountId, tenantId, check }: Cellar) {
         if (stop.signal.aborted) return;
         doubt(sent);
         if (!sent.ok) {
-          if (sent.code !== "unknown" && !doubted(sent.code)) setPlaces(null);
+          if (sent.code !== "unknown") setPlaces(null);
           return setProblem(sent);
         }
         [rows, after] = [[...rows, ...sent.value.rows], sent.value.next];
