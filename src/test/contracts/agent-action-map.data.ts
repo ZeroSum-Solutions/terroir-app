@@ -93,6 +93,9 @@ export const actionRows: readonly ActionRow[] = [
   { action: "Add a wine page or a vintage, or link one's own wine to a page", handler: "src/app/api/pilot/wines/route.ts", method: "POST", changes: ["other"],
     domainFunction: "`createWineCommands` (`add_wine_page`, `add_wine_vintage`, `link_own_wine`, `unlink_own_wine`)", pages: "none yet", assistantCanPropose: false, kinds: [],
     note: "Person action. `add_wine` and `add_vintage` add a page that everyone can read, or a vintage to one, and need a joined member. `link` and `unlink` write only which page one of the person's own wines, or of a restaurant whose stock they manage, belongs to. Adding a wine from the catalog, suggesting a merge, deciding one and checking a page answer 503 until they have a database function." },
+  { action: "Map one's own racks and fridges, or say which bottle is in which slot", handler: "src/app/api/pilot/storage/route.ts", method: "POST", changes: ["other"],
+    domainFunction: "`createStorageCommands` (`run_storage_command`)", pages: "none yet", assistantCanPropose: false, kinds: [],
+    note: "Person action. `create_unit`, `change_unit` and `delete_unit` write the map of one rack, fridge or bin in the signed-in person's own cellar, with its photo. `arrange` puts bottles in slots, moves them or takes them out. None of them changes stock: a bottle stays in the place where the collection recorded it, and deleting a map deletes no bottle." },
   { action: "Add or delete a photo", handler: "src/app/api/pilot/media/route.ts", method: "POST", changes: ["other"],
     domainFunction: "`storePhoto` (`start_media_upload`, `finish_media_upload`), `deletePhoto` (`delete_media`), `removeDeletedFiles` (`claim_media_removals`, `confirm_media_removed`)",
     pages: "none yet", assistantCanPropose: false, kinds: [],
@@ -167,7 +170,6 @@ export const consumerRoutes: Readonly<Record<string, "not connected" | "reads">>
   market: "not connected",
   producers: "not connected",
   reviews: "not connected",
-  storage: "not connected",
   story: "not connected",
 };
 const CONSUMER = {
