@@ -354,7 +354,7 @@ test("rollback takes one version of its list, and sends down, seed, up and check
 });
 
 /** Runs main() on a stand-in for the stack that holds `history` (this checkout's, if none is given) and answers every script with `output`, and a down file that must refuse with `refusal` (null: it lets the row go). What it does goes into `events`. `pinned`: psql was the one with the client encoding pinned. */
-function runMain(argv, events, history = JSON.stringify(expectedHistory(forwardMigrations(join(REPO_ROOT, "supabase/migrations")))), output = "1..1\nok 1 - x\nROUND_TRIP_COMPLETE", refusal = "psql failed (exit 3): ERROR:  LESSONS_DOWN_REQUIRES_NO_ROWS\nCONTEXT:  x") {
+function runMain(argv, events, history = JSON.stringify(expectedHistory(forwardMigrations(join(REPO_ROOT, "supabase/migrations")))), output = "1..1\nok 1 - x\nROUND_TRIP_COMPLETE", refusal = "its own") {
   const printed = [], note = (event) => { events[events.length] = event; };
   let pinned = false;
   const stack = {
@@ -363,6 +363,8 @@ function runMain(argv, events, history = JSON.stringify(expectedHistory(forwardM
     readers: (_owned, exec) => { pinned = typeof exec === "function"; return { sql: (script) => {
       if (!script.includes("DOWN_DID_NOT_REFUSE")) { note("suite"); return output; }
       note("refusal");
+      // The down file that must refuse is the last one in the script; those of later migrations come before it.
+      if (refusal === "its own") throw new Error(`psql failed (exit 3): ERROR:  ${[...script.matchAll(/message='([A-Z_]+_DOWN_REQUIRES_[A-Z_]+)'/g)].at(-1)[1]}\nCONTEXT:  x`);
       if (refusal) throw new Error(refusal);
       return "DOWN_DID_NOT_REFUSE";
     } }; },
@@ -490,8 +492,8 @@ test("a round trip of a member migration first empties each table that a down fi
   }
 });
 
-test("the down file of 0217 itself is sent over each row that it must refuse, and only its own error will do", () => {
-  const pair = runner.ROLLBACK_ROUNDTRIP_MIGRATIONS.find(({ name }) => name === "0217_lessons"), rows = Object.entries(pair.refuses.rows);
+for (const [name, first] of [["0217_lessons", "a lesson"], ["0218_producer_pages", "a producer page"]]) test(`the down file of ${name} itself is sent over each row that it must refuse, and only its own error will do`, () => {
+  const pair = runner.ROLLBACK_ROUNDTRIP_MIGRATIONS.find((other) => other.name === name), rows = Object.entries(pair.refuses.rows);
   const down = readFileSync(join(REPO_ROOT, pair.down), "utf8");
   assert.ok(down.includes(`message='${pair.refuses.error}'`));
   for (const [what, row] of rows) {
@@ -501,13 +503,13 @@ test("the down file of 0217 itself is sent over each row that it must refuse, an
   }
   // Every table that the guard looks at has a row here.
   assert.deepEqual(guardedTables(down).filter((table) => !rows.some(([, row]) => row.startsWith(`insert into ${table}`))), []);
-  const run = (refusal) => { const events = []; return { ...runMain(["rollback", "0217"], events, undefined, undefined, refusal), events }; };
+  const run = (refusal) => { const events = []; return { ...runMain(["rollback", name.slice(0, 4)], events, undefined, undefined, refusal), events }; };
   const good = run();
   assert.equal(good.error, null);
   assert.deepEqual(good.events, ["lock", ...rows.map(() => "refusal"), "suite", "release"]);
-  for (const other of [null, "psql failed (exit 3): ERROR:  could not obtain lock", "psql failed (exit 3): ERROR:  OTHER_LESSONS_DOWN_REQUIRES_NO_ROWS"]) {
+  for (const other of [null, "psql failed (exit 3): ERROR:  could not obtain lock", `psql failed (exit 3): ERROR:  OTHER_${pair.refuses.error}`]) {
     const bad = run(other);
-    assert.match(bad.error ?? "", /0217_lessons did not refuse a lesson with LESSONS_DOWN_REQUIRES_NO_ROWS/, String(other));
+    assert.match(bad.error ?? "", new RegExp(`${name} did not refuse ${first} with ${pair.refuses.error}`), String(other));
     assert.deepEqual(bad.events, ["lock", "refusal", "release"], String(other));
   }
 });

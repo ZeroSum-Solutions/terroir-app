@@ -4736,6 +4736,316 @@ export type Database = {
           },
         ]
       }
+      producer_claims: {
+        Row: {
+          claim_id: string
+          decided_at: string | null
+          made_at: string
+          member_id: string
+          page_id: string
+          state: string
+          state_since: string
+          statement: string
+        }
+        Insert: {
+          claim_id?: string
+          decided_at?: string | null
+          made_at?: string
+          member_id: string
+          page_id: string
+          state?: string
+          state_since?: string
+          statement: string
+        }
+        Update: {
+          claim_id?: string
+          decided_at?: string | null
+          made_at?: string
+          member_id?: string
+          page_id?: string
+          state?: string
+          state_since?: string
+          statement?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "producer_claims_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "producer_claims_page_id_fkey"
+            columns: ["page_id"]
+            referencedRelation: "producer_pages"
+            referencedColumns: ["page_id"]
+          },
+        ]
+      }
+      producer_decisions: {
+        Row: {
+          claim_id: string
+          decided_at: string
+          decision: string
+          decision_id: number
+          moderator_actor_id: string
+          moderator_member_id: string
+          note: string
+        }
+        Insert: {
+          claim_id: string
+          decided_at?: string
+          decision: string
+          decision_id?: never
+          moderator_actor_id: string
+          moderator_member_id: string
+          note: string
+        }
+        Update: {
+          claim_id?: string
+          decided_at?: string
+          decision?: string
+          decision_id?: never
+          moderator_actor_id?: string
+          moderator_member_id?: string
+          note?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "producer_decisions_claim_id_fkey"
+            columns: ["claim_id"]
+            referencedRelation: "producer_claims"
+            referencedColumns: ["claim_id"]
+          },
+        ]
+      }
+      producer_history: {
+        Row: {
+          about_member: string | null
+          act: string
+          at: string
+          by_member: string | null
+          id: string
+          role: string | null
+          team_id: string
+        }
+        Insert: {
+          about_member?: string | null
+          act: string
+          at?: string
+          by_member?: string | null
+          id?: string
+          role?: string | null
+          team_id: string
+        }
+        Update: {
+          about_member?: string | null
+          act?: string
+          at?: string
+          by_member?: string | null
+          id?: string
+          role?: string | null
+          team_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "producer_history_about_member_fkey"
+            columns: ["about_member"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "producer_history_by_member_fkey"
+            columns: ["by_member"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "producer_history_team_id_fkey"
+            columns: ["team_id"]
+            referencedRelation: "producer_claims"
+            referencedColumns: ["claim_id"]
+          },
+        ]
+      }
+      producer_invites: {
+        Row: {
+          invited_at: string
+          invited_by: string
+          member_id: string
+          page_id: string
+          role: string
+        }
+        Insert: {
+          invited_at?: string
+          invited_by: string
+          member_id: string
+          page_id: string
+          role: string
+        }
+        Update: {
+          invited_at?: string
+          invited_by?: string
+          member_id?: string
+          page_id?: string
+          role?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "producer_invites_invited_by_fkey"
+            columns: ["invited_by"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "producer_invites_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "producer_invites_page_id_fkey"
+            columns: ["page_id"]
+            referencedRelation: "producer_pages"
+            referencedColumns: ["page_id"]
+          },
+        ]
+      }
+      producer_pages: {
+        Row: {
+          about: string | null
+          added_at: string
+          added_by: string
+          country: string
+          name: string
+          name_key: string
+          page_id: string
+          region: string | null
+          search_words: string
+          version: number
+        }
+        Insert: {
+          about?: string | null
+          added_at?: string
+          added_by: string
+          country: string
+          name: string
+          name_key?: string
+          page_id?: string
+          region?: string | null
+          search_words?: string
+          version?: number
+        }
+        Update: {
+          about?: string | null
+          added_at?: string
+          added_by?: string
+          country?: string
+          name?: string
+          name_key?: string
+          page_id?: string
+          region?: string | null
+          search_words?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "producer_pages_added_by_fkey"
+            columns: ["added_by"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
+      producer_places: {
+        Row: {
+          member_id: string
+          place_id: string
+          role: string
+          since: string
+          team_id: string
+          until: string | null
+        }
+        Insert: {
+          member_id: string
+          place_id?: string
+          role: string
+          since?: string
+          team_id: string
+          until?: string | null
+        }
+        Update: {
+          member_id?: string
+          place_id?: string
+          role?: string
+          since?: string
+          team_id?: string
+          until?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "producer_places_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "producer_places_team_id_fkey"
+            columns: ["team_id"]
+            referencedRelation: "producer_claims"
+            referencedColumns: ["claim_id"]
+          },
+        ]
+      }
+      producer_saves: {
+        Row: {
+          page_id: string
+          part: string
+          save_id: number
+          saved_at: string
+          saved_by: string
+          team_id: string | null
+          value: string | null
+        }
+        Insert: {
+          page_id: string
+          part: string
+          save_id?: never
+          saved_at?: string
+          saved_by: string
+          team_id?: string | null
+          value?: string | null
+        }
+        Update: {
+          page_id?: string
+          part?: string
+          save_id?: never
+          saved_at?: string
+          saved_by?: string
+          team_id?: string | null
+          value?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "producer_saves_page_id_fkey"
+            columns: ["page_id"]
+            referencedRelation: "producer_pages"
+            referencedColumns: ["page_id"]
+          },
+          {
+            foreignKeyName: "producer_saves_saved_by_fkey"
+            columns: ["saved_by"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "producer_saves_team_id_fkey"
+            columns: ["team_id"]
+            referencedRelation: "producer_claims"
+            referencedColumns: ["claim_id"]
+          },
+        ]
+      }
       reason_codes: {
         Row: {
           active: boolean
@@ -8135,6 +8445,7 @@ export type Database = {
       public_find_wines: { Args: { p_query: Json }; Returns: Json }
       public_lessons: { Args: { p_query: Json }; Returns: Json }
       public_member_profile: { Args: { p_member_id: string }; Returns: Json }
+      public_producers: { Args: { p_query: Json }; Returns: Json }
       public_read_media: { Args: { p_media_id: string }; Returns: boolean }
       public_wine_choices: { Args: { p_country: string }; Returns: Json }
       public_wine_page: {
@@ -8188,6 +8499,7 @@ export type Database = {
         Returns: Json
       }
       read_post: { Args: { p_post_id: string }; Returns: Json }
+      read_producers: { Args: { p_query: Json }; Returns: Json }
       read_received_messages: { Args: { p_after: string }; Returns: Json }
       read_storage: {
         Args: { p_query: Json; p_tenant_id: string }
@@ -8420,6 +8732,10 @@ export type Database = {
         }[]
       }
       write_lesson: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
+      }
+      write_producer: {
         Args: { p_command: Json; p_operation_key: string }
         Returns: Json
       }
