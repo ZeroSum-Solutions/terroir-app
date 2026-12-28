@@ -82,7 +82,7 @@ select is((select j-'postId' from s_first),jsonb_build_object('version',1,'opera
 select is(pg_temp.write(1,40,pg_temp.command(E'A long evening.\nTwo bottles.','everyone',pg_temp.with_photo(1))),(select j||'{"replayed":true}' from s_first),'the same key answers the same');
 select is((select count(*)::integer from public.posts),1,'and writes nothing twice');
 select is(pg_temp.said($$select pg_temp.write(1,40,pg_temp.command('Other','everyone'))$$),'23505 FEED_KEY_CONFLICT','another command under it is refused');
-select is((select count(*)::integer from member_internal.requests r where r.kind='create_post' and to_jsonb(r)::text like '%evening%'),0,'no stored answer holds the words');
+select is((select count(*)::integer from member_internal.requests r where r.kind='create_post' and r.actor_id in (select m.actor from pg_temp.s_member m) and to_jsonb(r)::text like '%evening%'),0,'no stored answer holds the words');
 insert into s_post select a,(pg_temp.write(1,40+n::integer,pg_temp.command('For '||a,a,pg_temp.with_photo(n::integer+1)))->>'postId')::uuid from unnest(array['members','followers','only_me']) with ordinality x(a,n);
 select is(pg_temp.said($$select pg_temp.write(1,50,pg_temp.command(null,'everyone'))$$),'PT422 FEED_POST_EMPTY','neither words nor a photo');
 select is(pg_temp.said($$select pg_temp.write(1,50,pg_temp.command(null,'everyone','{"photos":{"photos":[],"shown":[]}}'))$$),'PT422 FEED_POST_EMPTY','an empty list of photos is none');
@@ -241,7 +241,7 @@ update public.surface_switches set is_on=true where kind='post';
 select is(pg_temp.said(format('select pg_temp.opened(%s,pg_temp.post(''members''))',i)),'42501 FEED_NOT_FOUND','deleted for '||i) from unnest(array[1,2]) i;
 
 -- A profile that closes, by whichever path, takes its posts along.
-select is(pg_temp.after(q,$$select (select count(*) from public.posts p where p.author_member_id=pg_temp.member(1) and (p.deleted_at is null or p.text is not null))||' '||(select count(*) from public.member_media_uses u where u.kind='post')
+select is(pg_temp.after(q,$$select (select count(*) from public.posts p where p.author_member_id=pg_temp.member(1) and (p.deleted_at is null or p.text is not null))||' '||(select count(*) from public.member_media_uses u where u.kind='post' and u.item_id in (select s.id from pg_temp.s_post s))
  ||' '||(select count(*) from public.posts p where p.author_member_id=pg_temp.member(1))$$),'0 0 4',w) from (values
  ('select pg_temp.as_user(1);select public.close_membership(pg_temp.key(90))','leaving deletes all of them'),('update auth.users set deleted_at=now() where id=pg_temp.account(1)','so does an account that is deleted')) v(q,w);
 select is(pg_temp.after($$update public.actors set disabled_at=now() where id=pg_temp.actor(1)$$,$$select count(*)::text from public.posts p where p.author_member_id=pg_temp.member(1) and p.deleted_at is null$$),'3','one that is turned off keeps them, closed to everyone');
@@ -258,7 +258,7 @@ select is((select p.prosrc ~ 'profile.*for no key update.*safety_person.*assert_
 -- Going down stops while a post is there. Word for word the check of the down file.
 set local session_replication_role=replica;
 create temporary table s_kept as select * from public.content_reports where kind='post';
-select is((select count(*)>0 from s_kept),true,'a report of a post is there to put back');
+select is((select count(*)>0 from s_kept k where k.author_actor_id in (select m.actor from pg_temp.s_member m)),true,'a report of a post is there to put back');
 delete from public.content_reports where kind='post';
 create temporary table s_aside as select * from public.posts where deleted_at is not null;
 delete from public.posts where deleted_at is not null;
@@ -278,7 +278,7 @@ select throws_ok($down$do $$begin
  if exists(select 1 from public.posts) or exists(select 1 from public.content_reports where kind='post') then raise exception using errcode='55000',message='POSTS_DOWN_REQUIRES_NO_ROWS';end if;
 end $$;$down$,'55000','POSTS_DOWN_REQUIRES_NO_ROWS','only a report of one');
 set local session_replication_role=origin;
-select is((select count(distinct r.kind)::integer from member_internal.requests r where r.kind in ('create_post','delete_post')),2,'an answer of each kind is there');
+select is((select count(distinct r.kind)::integer from member_internal.requests r where r.kind in ('create_post','delete_post') and r.actor_id in (select m.actor from pg_temp.s_member m)),2,'an answer of each kind is there');
 delete from member_internal.requests where kind in ('create_post','delete_post');
 select is((select count(*)::integer from member_internal.requests r where r.kind in ('create_post','delete_post')),0,'and none after the down file');
 select * from finish();

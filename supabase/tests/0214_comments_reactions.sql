@@ -87,7 +87,7 @@ select is((select j-'commentId' from s_first),jsonb_build_object('version',1,'op
 select is(pg_temp.add(8,41,pg_temp.say(pg_temp.post('everyone'),'First')),(select j||'{"replayed":true}' from s_first),'the same key answers the same');
 select is((select count(*)::integer from public.comments),1,'and writes nothing twice');
 select is(pg_temp.said($$select pg_temp.add(8,41,pg_temp.say(pg_temp.post('everyone'),'Other'))$$),'23505 FEED_KEY_CONFLICT','another command under it is refused');
-select is((select count(*)::integer from member_internal.requests r where r.kind='add_comment' and to_jsonb(r)::text like '%First%'),0,'no stored answer holds the words');
+select is((select count(*)::integer from member_internal.requests r where r.kind='add_comment' and r.actor_id in (select m.actor from pg_temp.s_member m) and to_jsonb(r)::text like '%First%'),0,'no stored answer holds the words');
 insert into s_said select 'second',(pg_temp.add(1,42,pg_temp.say(pg_temp.post('everyone'),'Second',pg_temp.c('first')))->>'commentId')::uuid;
 insert into s_said select 'third',(pg_temp.add(2,43,pg_temp.say(pg_temp.post('everyone'),'Third',pg_temp.c('second')))->>'commentId')::uuid;
 insert into s_said select 'members',(pg_temp.add(8,44,pg_temp.say(pg_temp.post('members'),'Below'))->>'commentId')::uuid;
@@ -416,7 +416,7 @@ select throws_ok($down$do $$begin
  if exists(select 1 from public.comments) or exists(select 1 from public.content_reports where kind='comment') then raise exception using errcode='55000',message='COMMENTS_REACTIONS_DOWN_REQUIRES_NO_ROWS';end if;
 end $$;$down$,'55000','COMMENTS_REACTIONS_DOWN_REQUIRES_NO_ROWS','only a report of one');
 set local session_replication_role=origin;
-select is((select count(distinct r.kind)::integer from member_internal.requests r where r.kind in ('add_comment','delete_comment','change_audience')),3,'an answer of each kind is there');
+select is((select count(distinct r.kind)::integer from member_internal.requests r where r.kind in ('add_comment','delete_comment','change_audience') and r.actor_id in (select m.actor from pg_temp.s_member m)),3,'an answer of each kind is there');
 delete from member_internal.requests where kind in ('add_comment','delete_comment','change_audience');
 select is((select count(*)::integer from member_internal.requests r where r.kind in ('add_comment','delete_comment','change_audience')),0,'and none after the down file');
 select * from finish();
