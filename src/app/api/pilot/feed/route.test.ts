@@ -51,6 +51,11 @@ const bodies = {
   comments: { rows: [{ state: "shown", commentId, author, isMine: false, text: "I liked it too.", replyTo: null, at, likes }], next: null },
 };
 const whole = (view: keyof typeof bodies, more: object = {}) => ({ version: 1, accountId: alice.id, view, body: bodies[view], ...more });
+/** As the database says it: the page of comments names its post. */
+const raw = (view: keyof typeof bodies, more: object = {}) => {
+  const answer = whole(view, more);
+  return view === "comments" ? { ...answer, body: { postId, ...answer.body } } : answer;
+};
 const READS = [
   ["latest", "?view=latest", FEED, { p_query: { view: "latest" } }],
   ["latest", "?view=latest&after=next%20page", FEED, { p_query: { view: "latest", after: "next page" } }],
@@ -72,7 +77,7 @@ afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(
 
 describe("what a person does with a post", () => {
   it.each([
-    [create, created, { ...created, kind: "delete_post" }],
+    [create, created, { ...created, postVersion: 2 }],
     [{ kind: "delete_post", postId }, { ...saved, kind: "delete_post", postId }, { ...saved, kind: "delete_post", postId: third }],
     [{ kind: "change_audience", postId, expectedVersion: 1, audience: "only_me" }, { ...created, kind: "change_audience", postVersion: 2 }, { ...created, kind: "change_audience", postVersion: 3 }],
     [comment, { ...saved, kind: "add_comment", postId, commentId }, { ...saved, kind: "add_comment", postId: third, commentId }],
@@ -136,6 +141,8 @@ describe("what a person does with a post", () => {
     }
     replies.set(CREATE, missing("create_post"));
     expect(await post(create)).toMatchObject({ status: 503, code: "not_ready" });
+    replies.set(CREATE, () => Response.json({ code: "PGRST202", message: "Could not find the function", details: null, hint: "Perhaps you meant to call the function public.create_post(p_key)" }, { status: 404 }));
+    expect(await post(create)).toMatchObject({ status: 503, code: "FEED_UNAVAILABLE", message: expect.stringContaining("this try changed nothing") as string });
   });
 
   it("asks nothing of the database for a visitor, another site or a broken request", async () => {
@@ -179,12 +186,13 @@ describe("reading the feed", () => {
   it.each(READS)("answers a member from their own function, and never with the server's key: %s %s", async (view, query, name, args) => {
     const token = await signIn();
     joined(true);
-    replies.set(name, says(whole(view)));
+    replies.set(name, says(raw(view)));
     expect(await get(query)).toEqual({ status: 200, ...whole(view) });
-    expect(calls.at(-1)).toMatchObject({ what: name, token, body: args });
+    expect(calls.at(-1)).toMatchObject({ what: name, token });
+    expect(calls.at(-1)?.body).toEqual(args);
     expect(calls.map((call) => call.token)).not.toContain(SERVER_KEY);
     // An answer for somebody else, of another view, or with more in it than the port allows is no answer.
-    for (const wrong of [whole(view, { accountId: third }), whole(view, { view: "person" }), whole(view, { body: { ...bodies[view], blocked: true } })]) {
+    for (const wrong of [raw(view, { accountId: third }), raw(view, { view: "person" }), raw(view, { body: { ...bodies[view], blocked: true } })]) {
       replies.set(name, says(wrong));
       expect(await get(query)).toMatchObject({ status: 503 });
     }
@@ -198,6 +206,11 @@ describe("reading the feed", () => {
       replies.set(POST_READ, says(whole("post", { body })));
       expect(await get(`?view=post&id=${postId}`)).toMatchObject({ status: 503 });
     }
+    joined(true);
+    for (const body of [bodies.comments, { ...bodies.comments, postId: third }]) {
+      replies.set(COMMENTS, says(whole("comments", { body })));
+      expect(await get(`?view=comments&id=${postId}`)).toMatchObject({ status: 503 });
+    }
     replies.set(POST_READ, says(whole("post", { body: { state: "deleted", postId } })));
     expect(await get(`?view=post&id=${postId}`)).toMatchObject({ status: 200, body: { state: "deleted" } });
   });
@@ -205,11 +218,14 @@ describe("reading the feed", () => {
   it("asks a member's age before other people's words, but not before their own post", async () => {
     await signIn();
     joined(false);
-    replies.set(POST_READ, says(whole("post")));
+    const own = { state: "shown", post: { ...shown, canChange: true, canDelete: true, postVersion: 1 } };
+    replies.set(POST_READ, says(whole("post", { body: own })));
     for (const query of ["?view=latest", `?view=comments&id=${postId}`]) expect(await get(query, saidYes())).toMatchObject({ status: 403, code: "PEOPLE_AGE_NEEDED" });
     expect(asked()).not.toContain(FEED);
     expect(asked()).not.toContain(COMMENTS);
-    expect(await get(`?view=post&id=${postId}`)).toMatchObject({ status: 200 });
+    expect(await get(`?view=post&id=${postId}`)).toMatchObject({ status: 200, body: own });
+    replies.set(POST_READ, raise("PEOPLE_AGE_NEEDED"));
+    expect(await get(`?view=post&id=${postId}`, saidYes()), "somebody else's").toMatchObject({ status: 403, code: "PEOPLE_AGE_NEEDED" });
   });
 
   it("gives one answer for whatever a person can't see", async () => {

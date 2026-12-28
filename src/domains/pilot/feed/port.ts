@@ -165,6 +165,7 @@ export type FeedReceipt = z.infer<typeof feedReceiptSchema>;
 /** Whether an answer proves that this request was carried out. Any other answer leaves the outcome unknown: keep the request and retry. */
 export function matchesFeedReceipt({ operationKey, command }: FeedRequest, receipt: FeedReceipt): boolean {
   if (receipt.operationKey !== operationKey || receipt.kind !== command.kind) return false;
+  if (receipt.kind === "create_post" && receipt.postVersion !== 1) return false;
   // A change gives the version it was made for, when there was nothing to change, or the next one.
   if ("expectedVersion" in command && "postVersion" in receipt && ![0, 1].includes(receipt.postVersion - command.expectedVersion)) return false;
   return (["postId", "commentId", "item", "target"] as const).every((name) => {
@@ -298,7 +299,8 @@ export const feedViewAnswerSchema = <V extends FeedView>(view: V) =>
 export const FEED_REFUSALS = {
   SETUP_AUTH_REQUIRED: SAFETY_REFUSALS.SETUP_AUTH_REQUIRED,
   SETUP_ACTOR_DISABLED: SAFETY_REFUSALS.SETUP_ACTOR_DISABLED,
-  [ACCOUNT_CHANGED]: SAFETY_REFUSALS[ACCOUNT_CHANGED],
+  /** Not "nothing was saved": an earlier try with the same key may have been, before the other person signed in. */
+  [ACCOUNT_CHANGED]: { status: 409, message: "Someone else is signed in on this device now." },
   /** From `assert_can_act`, in its order. A read gives the first two. */
   PEOPLE_NOT_JOINED: PEOPLE_REFUSALS.PEOPLE_NOT_JOINED,
   PEOPLE_AGE_NEEDED: PEOPLE_REFUSALS.PEOPLE_AGE_NEEDED,
@@ -344,7 +346,8 @@ export interface FeedPort {
  *   In `comments_reactions`: add_comment, delete_comment, like_item, unlike_item; read_comments. Until then `likes` and
  *     `comments` are 0 and a deleted post is FEED_NOT_FOUND.
  *   Every read asks for a joined reader. All but `follow`, `follows` and `records` ask for a current age answer too, unless the
- *   post is the reader's own, or `person` names the reader. `comments` always asks: they are other people's words.
+ *   post is the reader's own, or `person` names the reader. `comments` always asks: they are other people's words. Its body also has
+ *   `postId`, which the route checks and takes out.
  * To `service_role` alone, for a visitor after Platform's age check: public_feed (`latest`, `person`, `producer`, `wine`) and
  *   public_post in `posts`, public_comments in `comments_reactions`. They pass null as the reader and find only what is open to
  *   everyone.

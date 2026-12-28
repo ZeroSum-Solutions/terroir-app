@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 import { FEED_REFUSALS, feedQuerySchema, feedViewAnswerSchema, type FeedQuery } from "@/domains/pilot/feed/port";
 import { openConsumerReader, readOwnFirst, type AccountReader } from "@/lib/pilot/public-read";
 import { NO_STORE } from "@/lib/pilot/scope-context";
@@ -18,8 +20,13 @@ function callFor(query: Connected): [name: string, args: Record<string, unknown>
   }
 }
 
-/** An answer for another account, another view or another post is no answer. */
-function answerFor(query: Connected, accountId: string) {
+/** An answer for another account, another view or another post is no answer. `read_comments` names its post beside the page, only for this. */
+function answerFor(query: Connected, accountId: string): z.ZodType {
+  if (query.view === "comments") {
+    return z.looseObject({ body: z.looseObject({ postId: z.literal(query.id) }) })
+      .transform(({ body: { postId: _checked, ...body }, ...answer }) => ({ ...answer, body }))
+      .pipe(feedViewAnswerSchema("comments").refine((answer) => answer.accountId === accountId));
+  }
   if (query.view !== "post") return feedViewAnswerSchema(query.view).refine((answer) => answer.accountId === accountId);
   return feedViewAnswerSchema("post").refine(({ accountId: owner, body }) => owner === accountId && (body.state === "shown" ? body.post.postId : body.postId) === query.id);
 }

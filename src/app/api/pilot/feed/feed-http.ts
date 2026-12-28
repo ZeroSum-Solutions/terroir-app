@@ -13,10 +13,14 @@ import { NO_STORE } from "@/lib/pilot/scope-context";
 const BODY_LIMIT = 65536;
 /** Only about this try: an earlier one with the same key may have gone through, and its answer been lost. */
 const NOTHING_DONE = "Terroir can't answer right now, and this try changed nothing. Try again in a moment.";
-const MAYBE_DONE = "We don't know if this went through. Look again before you send another request.";
+const MAYBE_DONE = "We don't know if this went through. Try again: the same request is never done twice.";
 
-/** The app may reach a server before the migration that brings the function (0213 and 0214). Then nothing ran. */
-const isMissing = (error: unknown): boolean => error instanceof MemberCallFailed && (error.cause as { code?: unknown } | undefined)?.code === "PGRST202";
+/** The API found no such function, so nothing ran. The app may be ahead of the migration (0213 and 0214); a hint that names this very function means other arguments, a fault. */
+function neverRan(error: unknown, kind: string): Response | null {
+  const cause = error instanceof MemberCallFailed ? error.cause as { code?: unknown; hint?: unknown } | undefined : undefined;
+  if (cause?.code !== "PGRST202") return null;
+  return String(cause.hint).includes(`public.${kind}(`) ? unavailable(error, NOTHING_DONE) : notReady();
+}
 
 /** POST /api/pilot/feed. The body never says who is asking: that is the owner of the session, as Auth names them now. */
 export async function commandFeed(request: Request): Promise<Response> {
@@ -35,7 +39,8 @@ export async function commandFeed(request: Request): Promise<Response> {
     const result = await createFeedCommands({ accountId: session.user.id, rpc: callsAs(session.accessToken) }).run(asked);
     return result.ok ? Response.json(result.value, { headers: NO_STORE }) : refuse(result.code);
   } catch (error) {
-    if (isMissing(error)) return notReady();
+    const missing = neverRan(error, asked.command.kind);
+    if (missing) return missing;
     if (error instanceof MemberCallFailed && error.nothingDone) return unavailable(error, NOTHING_DONE);
     return unavailable(error, MAYBE_DONE, "FEED_UNCONFIRMED");
   }
