@@ -5,6 +5,9 @@
 set local terroir.forward_suite = 'on';
 do $forward_suite$ begin if current_setting('terroir.forward_suite', true) is distinct from 'on' then raise exception 'FORWARD_SUITE_OUTSIDE_TRANSACTION'; end if; end $forward_suite$;
 select no_plan();
+-- What the browser journeys or people left in this database is out of the way until the rollback.
+delete from public.comments;
+delete from public.posts;
 
 -- 1 ana writes the posts, 2 max is a member, 3 fay follows her, 4 ben is blocked by her, 5 cleo blocked wes, 6 ada has an old age answer,
 -- 7 mia moderates, 8 wes writes the comments, 9 has not joined, 10 dan, 11 eva and 12 gil meet only below the last post.
