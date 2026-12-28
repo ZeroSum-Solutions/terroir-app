@@ -69,7 +69,7 @@ Run repo commands through `bash scripts/local/candidate-env.sh`, as `AGENTS.md` 
 | 0209 | `wine_page_links` | Wines | `wine_page_links`; linking and unlinking one's own wine, and reading one's own links | The owner of the linked wine, both ways | 0146, 0151, 0157, `wine_pages` |
 | 0210 | `storage_maps` | Storage | `storage_units` (with its rows), `slot_placements` (current), `slot_events` (append-only); a trigger on `physical_bottles` empties the slot when a bottle moves, is opened, closed or retired | Owning personal tenant only, both ways | 0154, 0157, `member_media`, `member_reads` |
 | 0211 | `storage_reads` | Storage | `read_storage`: units, one unit, finding a bottle, loose bottles, places | Owning personal tenant only | `storage_maps`, `member_reads` |
-| 0212 | `personal_bottle_history` | Bottles | `bottle_claims` (append-only); `read_personal_bottle_history` | Bottle owner only | 0157, `storage_maps` |
+| 0212 | `personal_bottle_history` | Bottles | `read_personal_bottle_history`: one bottle with its receipt, stock and slot events | Bottle owner only | 0157, `storage_reads`, `wine_page_links` |
 | 0213 | `wine_reviews` | Reviews | `wine_reviews`, `wine_review_versions`, `wine_statements` (source, licence, confidence) | By audience; totals: everyone. Reviews: self. Statements: moderators | `member_safety`, `wine_pages` |
 | 0214 | `posts` | Feed | wine follows, `posts`, `post_items`, `notices`; internal `notify` | By audience and block. Writes: author. Notices: recipient | `member_safety`, `member_media`, `member_reads`, `wine_pages` |
 | 0215 | `comments_reactions` | Feed | `comments`, `reactions` | Same as the post. Writes: members who can see it | `posts` |
@@ -80,6 +80,7 @@ Run repo commands through `bash scripts/local/candidate-env.sh`, as `AGENTS.md` 
 | 0220 | `market_listings` | Market | `listings`, `listing_enquiries`, `listing_offers`, `listing_history_items` (a fixed copy the seller chose; hidden with the listing); a trigger on `physical_bottles` flags the listing when its bottle is opened, closed or retired, and offers check the bottle is still sealed | Listings: members. Enquiries and offers: the two sides | `wine_pages`, `personal_bottle_history`, `conversations`, `producer_pages` |
 | 0221 | `lessons` | Learn | `lessons`, `lesson_versions`, `lesson_progress` | Lessons: everyone. Progress: self | `member_safety`, `wine_pages`, `producer_pages` |
 | 0222 | `wine_watches` | Story | `wine_watches`, `watch_cursors`; `read_wine_story` joins statements, reviews, posts, events and lessons the reader may see | Story: by the audience of each entry. Watches: self | `member_safety`, `wine_pages`, `wine_reviews`, `posts`, `producer_pages`, `club_events`, `lessons` |
+| 0223 | `bottle_claims` | Bottles | `bottle_claims` (append-only): what an owner says of a bottle's past; the history of 0212 shows them | Bottle owner only | `personal_bottle_history` |
 
 **Switches.** Every surface that accepts public content (posts, comments, reviews, chat, producer posts, clubs, events, listings, lessons) starts switched off in `surface_switches`, and its write functions refuse while it is off. A surface is switched on only when its content can be reported, a block works on it, a moderator can hide it, and tests prove direct calls are refused.
 
