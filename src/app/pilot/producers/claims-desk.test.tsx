@@ -209,6 +209,14 @@ describe("the moderators' list of claims", () => {
     }
   });
 
+  it("offers no yes for somebody whose name shows and who can't run a page now", async () => {
+    await claims(ana);
+    await server.world.setStanding(ana.accountId, { suspended: true });
+    await open("waiting");
+    await pressLabelled("Decide: Bodega Ejemplo, @ana_test");
+    expect([[...dialog()!.querySelectorAll("button")].map((one) => one.textContent), dialog()!.textContent]).toEqual([["Decline", "Not now"], expect.stringContaining("This person can’t run a page now.")]);
+  });
+
   it("asks again when the moderator comes back to the tab", async () => {
     await open("waiting");
     expect(document.body.textContent).toContain("No waiting claim to show here.");

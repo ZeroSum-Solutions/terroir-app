@@ -33,7 +33,7 @@ const BACK: [string, string] = [MANAGE, "Your producers"];
 export function TeamPage({ id }: { /** Null when the address names no page. */ id: string | null }) {
   if (id === null) return <OwnProblem refused={MISSING} back={BACK} />;
   return (
-    <SignedInOnly why="Sign in to see this team.">
+    <SignedInOnly sheetsAside why="Sign in to see this team.">
       {(accountId, check) => <Own key={accountId} id={id} accountId={accountId} check={check} />}
     </SignedInOnly>
   );
@@ -46,7 +46,8 @@ function Own({ id, accountId, check }: { id: string; accountId: string; check: n
   const [leaving, setLeaving] = useState<Leaving | null>(null);
   const [left, setLeft] = useState(false);
   const done = (text: string) => { say(text); refresh(); };
-  const mine: Leaving | null = team && { pageId: id, name: team.page.name, role: team.role, onlyManager: team.role === "manager" && managersOf(team) === 1 };
+  const place = team?.members.find(({ isMe }) => isMe);
+  const mine: Leaving | null = team && place ? { pageId: id, placeId: place.placeId, name: team.page.name, role: team.role, onlyManager: team.role === "manager" && managersOf(team) === 1 } : null;
   const problem = refused ? <OwnProblem refused={refused} onRetry={refresh} back={BACK} /> : null;
   return (
     <>
@@ -127,16 +128,18 @@ function Members({ team, accountId, onDone, onStale }: { team: Team; accountId: 
       </ul>
       {asked ? (
         <PlaceSheet
-          key={asked.row.memberId} pageId={team.page.pageId} opened={asked} now={placeNow(team, asked)} accountId={accountId}
+          key={idOf(asked)} pageId={team.page.pageId} opened={asked} now={placeNow(team, asked)} accountId={accountId}
           onStale={onStale} onClose={() => setAsked(null)} onDone={(text) => { setAsked(null); onDone(text); }}
         />
       ) : null}
     </section>
   );
 }
-function placeNow({ members, invites }: Team, { kind, row: { memberId } }: Place): Place | null {
-  const row = (kind === "member" ? members : invites).find((one) => one.memberId === memberId);
-  return row ? { kind, row } as Place : null;
+/** Somebody who left and came back, or was asked again, has another place or invitation than the one that was opened. */
+const idOf = (place: Place) => (place.kind === "member" ? place.row.placeId : place.row.inviteId);
+function placeNow({ members, invites }: Team, opened: Place): Place | null {
+  const places: Place[] = opened.kind === "member" ? members.map((row) => ({ kind: "member", row })) : invites.map((row) => ({ kind: "invite", row }));
+  return places.find((one) => idOf(one) === idOf(opened)) ?? null;
 }
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const plainName = (person: Member["person"]) => (person.state === "member" ? `@${person.handle}` : person.state === "hidden" ? "somebody whose name is hidden" : "a former member");
@@ -190,13 +193,13 @@ function PlaceSheet({ pageId, opened, now, accountId, onStale, onClose, onDone }
       {problem ? <><SheetProblem>{problem.words}</SheetProblem><WayOn code={problem.code} /></> : null}
       <div className="flex flex-wrap gap-xs">
         {place.kind === "invite" ? (
-          <PressButton tone="primary" busy={busy !== null} onClick={() => act({ kind: "withdraw_invite", pageId, memberId }, "You took the invitation back.")}>Take it back</PressButton>
+          <PressButton tone="primary" busy={busy !== null} onClick={() => act({ kind: "withdraw_invite", pageId, memberId, inviteId: place.row.inviteId }, "You took the invitation back.")}>Take it back</PressButton>
         ) : (
           <>
-            <PressButton busy={busy?.kind === "set_role"} disabled={busy !== null} onClick={() => act({ kind: "set_role", pageId, memberId, role: other }, isMe ? "You are a writer now." : `Done. They are ${ROLE_WORDS[other].a} now.`)}>
+            <PressButton busy={busy?.kind === "set_role"} disabled={busy !== null} onClick={() => act({ kind: "set_role", pageId, memberId, placeId: place.row.placeId, role: other }, isMe ? "You are a writer now." : `Done. They are ${ROLE_WORDS[other].a} now.`)}>
               {isMe ? "Make me a writer" : `Make them ${ROLE_WORDS[other].a}`}
             </PressButton>
-            {isMe ? null : <PressButton tone="danger" busy={busy?.kind === "remove_member"} disabled={busy !== null} onClick={() => act({ kind: "remove_member", pageId, memberId }, "They are off the team.")}>Remove from the team</PressButton>}
+            {isMe ? null : <PressButton tone="danger" busy={busy?.kind === "remove_member"} disabled={busy !== null} onClick={() => act({ kind: "remove_member", pageId, memberId, placeId: place.row.placeId }, "They are off the team.")}>Remove from the team</PressButton>}
           </>
         )}
         <PressButton disabled={busy !== null} onClick={onClose}>Not now</PressButton>

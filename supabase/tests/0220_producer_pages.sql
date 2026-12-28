@@ -21,9 +21,6 @@ create function pg_temp.actor(i integer) returns uuid language sql as $$ select 
 create function pg_temp.join_as(who integer,k integer,handle text) returns uuid language plpgsql as $$
 begin perform pg_temp.as_user(who);return (public.join_terroir(pg_temp.key(k),handle,initcap(handle),true,'age-1','US',true,'membership-test-1')->'profile'->>'memberId')::uuid;end $$;
 create sequence pg_temp.s_key start 1000;
--- One command under a new key, or under the key given.
-create function pg_temp.act(who integer,p_command jsonb,k integer default null) returns jsonb language plpgsql as $$
-begin perform pg_temp.as_user(who);return public.write_producer(pg_temp.key(coalesce(k,nextval('pg_temp.s_key')::integer)),p_command);end $$;
 create function pg_temp.view(who integer,p_query jsonb) returns jsonb language plpgsql as $$ begin perform pg_temp.as_user(who);return public.read_producers(p_query)->'body';end $$;
 create function pg_temp.visit(p_query jsonb) returns jsonb language plpgsql as $$ begin perform pg_temp.as_user(null);return public.public_producers(p_query)->'body';end $$;
 create temporary table s_page(what text primary key,id uuid);
@@ -34,6 +31,17 @@ create function pg_temp.save(p_what text,p_version integer,p_name text,p_region 
  select pg_temp.c('save_page',p_what,jsonb_build_object('expectedVersion',p_version,'name',p_name,'region',p_region,'about',p_about)) $$;
 create function pg_temp.claim_of(who integer,p_what text) returns uuid language sql as $$
  select c.claim_id from public.producer_claims c where c.member_id=pg_temp.member(who) and c.page_id=pg_temp.p(p_what) order by c.made_at desc limit 1 $$;
+-- A command with the ids that this person's screens would show now: of their claim, of an invitation, of a place on the team. One that the command names stays.
+create function pg_temp.shown(who integer,p_command jsonb) returns jsonb language sql as $$
+ select case when p_command->>'kind'='withdraw_claim' then jsonb_build_object('claimId',coalesce((select c.claim_id from public.producer_claims c where c.member_id=pg_temp.member(who) and c.page_id::text=p_command->>'pageId' and c.state='waiting'),pg_temp.key(997)))
+  when p_command->>'kind' in ('answer_invite','withdraw_invite') then jsonb_build_object('inviteId',coalesce((select i.invite_id from public.producer_invites i where i.page_id::text=p_command->>'pageId'
+   and i.member_id::text=case when p_command->>'kind'='answer_invite' then pg_temp.member(who)::text else p_command->>'memberId' end),pg_temp.key(997)))
+  when p_command->>'kind' in ('save_page','leave','set_role','remove_member') then jsonb_build_object('placeId',coalesce((select s.place_id from public.producer_places s join public.producer_claims c on c.claim_id=s.team_id
+   where c.page_id::text=p_command->>'pageId' and s.until is null and s.member_id::text=case when p_command->>'kind' in ('save_page','leave') then pg_temp.member(who)::text else p_command->>'memberId' end),pg_temp.key(997)))
+  else '{}' end||p_command $$;
+-- One command under a new key, or under the key given.
+create function pg_temp.act(who integer,p_command jsonb,k integer default null) returns jsonb language plpgsql as $$
+begin perform pg_temp.as_user(who);return public.write_producer(pg_temp.key(coalesce(k,nextval('pg_temp.s_key')::integer)),case when jsonb_typeof(p_command)='object' then pg_temp.shown(who,p_command) else p_command end);end $$;
 create function pg_temp.decide(p_claim uuid,p_yes boolean,p_seen integer default 1) returns jsonb language sql as $$ select jsonb_build_object('kind','decide_claim','claimId',p_claim,'accept',p_yes,'note','Judged','claimsSeen',p_seen) $$;
 create function pg_temp.finish_team(p_claim uuid,p_false boolean) returns jsonb language sql as $$ select jsonb_build_object('kind','end_team','claimId',p_claim,'falseClaim',p_false,'note','Over') $$;
 create function pg_temp.q(p_view text,p_what text,p_more jsonb default '{}') returns jsonb language sql as $$ select jsonb_build_object('view',p_view,'id',pg_temp.p(p_what))||p_more $$;
@@ -110,13 +118,15 @@ select is(pg_temp.tried(1,c),'22023 PRODUCER_REQUEST_INVALID',w) from (values
  (pg_temp.save('essai',1,'Château d’Essai','a'||chr(8238)||'b'),'a region that turns words round'),(pg_temp.save('essai',1,'Château d’Essai',null,repeat('x',1001)),'a long text'),(pg_temp.save('essai',1,'Château d’Essai')-'about','no text field'),
  (pg_temp.save('essai',1,'Château d’Essai')||'{"photos":{"photos":[],"shown":[]}}','photos, which no page has yet'),(pg_temp.c('invite','essai',pg_temp.them(2,'owner')),'another role'),(pg_temp.c('invite','essai',pg_temp.them(2)),'no role'),
  (pg_temp.c('invite','essai',pg_temp.them(2,'writer'))||'{"role":["writer"]}','a list of roles'),(pg_temp.c('answer_invite','essai','{"accept":"yes"}'),'a word for yes'),(pg_temp.c('leave','essai'),'leaving without saying what ends'),
+ (pg_temp.c('withdraw_claim','essai','{"claimId":null}'),'a claim that isn''t named'),(pg_temp.c('answer_invite','essai','{"accept":true,"inviteId":"x"}'),'no invitation''s id'),(pg_temp.c('withdraw_invite','essai',pg_temp.them(2)||'{"inviteId":null}'),'an invitation that isn''t named'),
+ (pg_temp.save('essai',1,'Château d’Essai')||'{"placeId":null}','an edit from no place'),(pg_temp.c('leave','essai','{"endTeam":false,"placeId":null}'),'leaving no place'),(pg_temp.c('set_role','essai',pg_temp.them(2,'writer')||'{"placeId":5}'),'a number for a place'),(pg_temp.c('remove_member','essai',pg_temp.them(2)||'{"placeId":null}'),'removing from no place'),
  (pg_temp.decide(pg_temp.key(1),true)-'claimsSeen','a decision without the number seen'),(pg_temp.decide(pg_temp.key(1),true)||'{"note":""}','a decision without a note'),(pg_temp.finish_team(pg_temp.key(1),true)-'falseClaim','an end without its reason'),
  ('{"kind":"follow"}'::jsonb,'another kind'),('{}','no kind'),('[]','no object'),('1','a number'),(null,'nothing')) v(c,w);
 select is(pg_temp.said($$select public.write_producer(null,pg_temp.adds('x'))$$),'22023 PRODUCER_REQUEST_INVALID','no key');
 
 -- Reading. Nobody who only opens a page learns who added it.
 select is(pg_temp.view(9,pg_temp.q('page','essai')),jsonb_build_object('page',jsonb_build_object('pageId',pg_temp.p('essai'),'name','Château d’Essai','country','FR','region',null,'claimed',false,'about',null,'photos','[]'::jsonb,'pageVersion',1),
- 'me','{"role":null,"hiddenFor":null,"invitedAs":null,"claimWaits":false,"iFollow":"no"}'::jsonb),'all that a member gets');
+ 'me','{"role":null,"placeId":null,"hiddenFor":null,"invitedAs":null,"inviteId":null,"claimId":null,"iFollow":"no"}'::jsonb),'all that a member gets');
 select is(pg_temp.visit(pg_temp.q('page','essai')),pg_temp.view(9,pg_temp.q('page','essai'))||'{"me":null}','a visitor gets the same without what is their own');
 select is((select public.read_producers('{"view":"directory"}')-'body' from pg_temp.as_user(2)),jsonb_build_object('version',1,'view','directory','accountId',pg_temp.account(2)),'made for one account');
 select is((select public.public_producers('{"view":"directory"}')-'body' from pg_temp.as_user(2)),'{"version":1,"view":"directory","accountId":null}','and for none');
@@ -124,23 +134,27 @@ select is(pg_temp.sorted(pg_temp.visit(jsonb_build_object('view','directory','na
  ('ssai','none'),('...','none'),('essai other','none')) v(n,want);
 select is(pg_temp.said(format('select pg_temp.%s%L)',f,q)),'22023 PRODUCER_REQUEST_INVALID',f||' '||coalesce(q::text,'null')) from unnest(array['view(2,','visit(']) f,(values
  ('{"view":"page"}'::jsonb),('{"view":"page","id":"x"}'),('{"view":"directory","after":"x"}'),('{"view":"directory","after":null}'),('{"view":"directory","name":""}'),('{"view":"directory","more":1}'),('{"view":"claims"}'),('{"view":"x"}'),('[]'),('1'),('"directory"'),(null)) v(q);
-select is(pg_temp.said(format('select pg_temp.visit(%L)',q)),'22023 PRODUCER_REQUEST_INVALID','not for a visitor: '||(q->>'view')) from (values('{"view":"mine"}'::jsonb),('{"view":"my_claims"}'),(pg_temp.q('team','essai')),(pg_temp.q('history','essai')),('{"view":"claims","state":"waiting"}')) v(q);
-select is(pg_temp.asked(2,q),'22023 PRODUCER_REQUEST_INVALID','a place that isn''t one: '||q::text) from (values('{"view":"my_claims","after":"x"}'::jsonb),('{"view":"my_claims","after":"2026-01-01T00:00:00.000000Z_f2182000-0000-4000-8000-000000000001"}'),('{"view":"claims","state":"past","after":""}')) v(q);
+select is(pg_temp.said(format('select pg_temp.visit(%L)',q)),'22023 PRODUCER_REQUEST_INVALID','not for a visitor: '||(q->>'view')) from (values('{"view":"mine"}'::jsonb),('{"view":"my_claims"}'),('{"view":"my_invites"}'),(pg_temp.q('team','essai')),(pg_temp.q('history','essai')),('{"view":"claims","state":"waiting"}')) v(q);
+select is(pg_temp.asked(2,q),'22023 PRODUCER_REQUEST_INVALID','a place that isn''t one: '||q::text) from (values('{"view":"my_claims","after":"x"}'::jsonb),('{"view":"my_claims","after":"2026-01-01T00:00:00.000000Z_f2182000-0000-4000-8000-000000000001"}'),('{"view":"claims","state":"past","after":""}'),('{"view":"my_invites","after":"x"}')) v(q);
 
 -- Claiming.
 create temporary table s_claim as select pg_temp.act(1,pg_temp.c('claim','essai','{"statement":"I make the wine.\nAsk me."}')) j;
 select is((select j-'operationKey' from s_claim),jsonb_build_object('version',1,'replayed',false,'kind','claim','pageId',pg_temp.p('essai'),'claimId',pg_temp.claim_of(1,'essai'),'pageVersion',null,'outcome','done'),'a claim waits');
 select is(pg_temp.act(1,pg_temp.c('claim','essai','{"statement":"Again"}'))->>'outcome','unchanged','a second one is the first');
 select is((select statement from public.producer_claims),E'I make the wine.\nAsk me.','with its words as they were');
-select is(pg_temp.view(1,pg_temp.q('page','essai'))#>>'{me,claimWaits}','true','the page says that it waits');
-select is(pg_temp.view(9,pg_temp.q('page','essai'))#>>'{me,claimWaits}','false','to nobody else');
+select is(pg_temp.view(1,pg_temp.q('page','essai'))#>>'{me,claimId}',pg_temp.claim_of(1,'essai')::text,'the page says that it waits');
+select is(pg_temp.view(9,pg_temp.q('page','essai'))#>>'{me,claimId}',null,'to nobody else');
 select is((pg_temp.view(1,'{"view":"my_claims"}')#>'{rows,0}')-'at',jsonb_build_object('claimId',pg_temp.claim_of(1,'essai'),'page',jsonb_build_object('state','page','pageId',pg_temp.p('essai'),'name','Château d’Essai'),'statement',E'I make the wine.\nAsk me.','state','waiting','decidedAt',null),'their own claims');
 select is(pg_temp.tried(1,pg_temp.save('essai',1,'Château d’Essai','Médoc')),'42501 PRODUCER_NOT_ON_TEAM','a claim that waits gives no right yet');
 select is(pg_temp.asked(1,pg_temp.q('team','essai')),'42501 PRODUCER_NOT_ON_TEAM','and shows no team');
 select is(pg_temp.tried(9,pg_temp.c('withdraw_claim','essai')),'PT409 PRODUCER_GONE','nobody takes back a claim they never made');
 select pg_temp.act(9,pg_temp.c('claim','essai','{"statement":"No, I do."}'));
-select is(pg_temp.act(9,pg_temp.c('withdraw_claim','essai'))->>'outcome','done','a claim is taken back');
+-- What an old screen holds, to be sent again when something newer stands in its place.
+create temporary table s_old(what text primary key,id uuid);
+insert into s_old values('claim',pg_temp.claim_of(9,'essai'));
+select is(pg_temp.act(9,pg_temp.c('withdraw_claim','essai'))-'operationKey',jsonb_build_object('version',1,'replayed',false,'kind','withdraw_claim','pageId',pg_temp.p('essai'),'claimId',(select id from s_old),'pageVersion',null,'outcome','done'),'a claim is taken back');
 select pg_temp.act(9,pg_temp.c('claim','essai','{"statement":"Yes, I do."}'));
+select is(pg_temp.tried(9,pg_temp.c('withdraw_claim','essai',jsonb_build_object('claimId',(select id from s_old))))||' '||(select state from public.producer_claims where claim_id=pg_temp.claim_of(9,'essai')),'PT409 PRODUCER_GONE waiting','an old screen doesn''t take back the next claim');
 select pg_temp.act(11,pg_temp.c('claim','essai','{"statement":"A moderator''s own"}'));
 select is(pg_temp.tried(9,pg_temp.c('claim','essai')||jsonb_build_object('pageId',pg_temp.key(999),'statement','x')),'42501 PRODUCER_NOT_FOUND','no such page');
 insert into public.producer_pages(page_id,name,country,added_by) select pg_temp.key(900+n),'Filler '||n,'FR',pg_temp.member(10) from generate_series(1,5) n;
@@ -152,6 +166,9 @@ select is(pg_temp.after(format('insert into public.producer_claims(page_id,membe
 select is(pg_temp.asked(who,'{"view":"claims","state":"waiting"}'),want,w) from (values(1,'42501 SAFETY_NOT_MODERATOR','a member doesn''t see the desk'),(5,'42501 SAFETY_SUSPENDED','nor a suspended moderator'),(7,'42501 PEOPLE_NOT_JOINED','nor whoever has not joined')) v(who,want,w);
 select is((select string_agg((r#>>'{person,handle}')||' '||(r->>'claimsMade')||' '||(r->>'othersWaiting')||' '||(r->>'refusedBefore'),', ' order by o) from jsonb_array_elements(pg_temp.view(6,'{"view":"claims","state":"waiting"}')->'rows') with ordinality x(r,o)),
  'mia_0220 4 2 0, joe_0220 4 2 0, kim_0220 4 2 0','the oldest first, with what stands beside it');
+select is(pg_temp.view(6,'{"view":"claims","state":"waiting"}')#>>'{rows,0,eligible}','true','and that the claimant could run a team');
+select is(pg_temp.after(f,$$select pg_temp.view(6,'{"view":"claims","state":"waiting"}')#>>'{rows,0,eligible}'$$),'false','not one '||w) from (values('select pg_temp.moderate(''member_profile'',pg_temp.member(1),1,''suspend'')','who is suspended'),
+ ('insert into public.age_confirmations(member_id,rule_version,country,data_region) values(pg_temp.member(1),''age-0'',''US'',''local-synthetic'')','with an old age answer'),('select pg_temp.as_user(1);select public.set_member_consent(pg_temp.key(66),false,''membership-test-1'')','who withdrew consent')) v(f,w);
 select is(pg_temp.view(11,'{"view":"claims","state":"waiting"}')->'rows','[]','a moderator who claimed the page sees none of its claims');
 select is(pg_temp.tried(11,pg_temp.decide(pg_temp.claim_of(w,'essai'),true,4)),'PT409 PRODUCER_GONE','nor decides one: '||w) from unnest(array[1,11]) w;
 select is(pg_temp.tried(1,pg_temp.decide(pg_temp.claim_of(1,'essai'),true,4)),'42501 SAFETY_NOT_MODERATOR','a claimant can''t accept their own');
@@ -186,13 +203,16 @@ select is(pg_temp.tried(1,pg_temp.c('invite','essai',jsonb_build_object('memberI
 select is(pg_temp.tried(2,pg_temp.c('answer_invite','essai','{"accept":true}')),'PT409 PRODUCER_GONE','nobody joins uninvited');
 select pg_temp.act(1,pg_temp.c('invite','essai',pg_temp.them(2,'writer')));
 select is(pg_temp.act(1,pg_temp.c('invite','essai',pg_temp.them(2,'writer')))->>'outcome','unchanged','one invitation each');
-select is((pg_temp.view(2,'{"view":"mine"}')#>'{invites,0}')-'at',jsonb_build_object('page',jsonb_build_object('state','page','pageId',pg_temp.p('essai'),'name','Chateau d’Essai'),'role','writer','by',member_internal.person(pg_temp.member(1))),'whoever is invited sees who asked');
+select is((pg_temp.view(2,'{"view":"my_invites"}')#>'{rows,0}')-'at',jsonb_build_object('inviteId',(select invite_id from public.producer_invites),'page',jsonb_build_object('state','page','pageId',pg_temp.p('essai'),'name','Chateau d’Essai'),'role','writer','by',member_internal.person(pg_temp.member(1))),'whoever is invited sees who asked');
 select is(pg_temp.view(2,pg_temp.q('page','essai'))#>>'{me,invitedAs}','writer','on the page as well');
 select is(pg_temp.asked(2,pg_temp.q('team','essai')),'42501 PRODUCER_NOT_ON_TEAM','an invitation shows no team');
 select is(pg_temp.after('select pg_temp.as_user(2);select public.set_member_contact(pg_temp.key(60),''block'',pg_temp.member(1))',$$select pg_temp.tried(2,pg_temp.c('answer_invite','essai','{"accept":true}'))$$),'PT409 PRODUCER_GONE','a block ends the invitation');
 select is(pg_temp.after('select pg_temp.act(2,pg_temp.c(''answer_invite'',''essai'',''{"accept":false}''))','select pg_temp.team(''essai'')||(select count(*) from public.producer_invites)'),'1 manager0','a no leaves nothing');
 select is(pg_temp.after('select pg_temp.act(1,pg_temp.c(''withdraw_invite'',''essai'',pg_temp.them(2)))',$$select pg_temp.tried(2,pg_temp.c('answer_invite','essai','{"accept":true}'))$$),'PT409 PRODUCER_GONE','one that was taken back');
 select is(pg_temp.after('select pg_temp.moderate(''member_profile'',pg_temp.member(2),1,''suspend'')',$$select pg_temp.tried(2,pg_temp.c('answer_invite','essai','{"accept":true}'))||' / '||pg_temp.tried(2,pg_temp.c('answer_invite','essai','{"accept":false}'))$$),'42501 SAFETY_SUSPENDED / ok','suspended: no joining, but declining');
+insert into s_old select 'invite',invite_id from public.producer_invites;
+select is(pg_temp.after('select pg_temp.act(1,pg_temp.c(''invite'',''essai'',pg_temp.them(2,''manager'')))','select '||string_agg(format('pg_temp.tried(%s,%L)',who,c||jsonb_build_object('inviteId',(select id from s_old where what='invite'))),'||'' / ''||' order by who)||'||'' ''||pg_temp.team(''essai'')||'' ''||(select role from public.producer_invites)'),
+ 'PT409 PRODUCER_GONE / PT409 PRODUCER_GONE / PT409 PRODUCER_GONE 1 manager manager','an old screen neither answers nor takes back the invitation that came after it') from (values(1,pg_temp.c('withdraw_invite','essai',pg_temp.them(2))),(2,pg_temp.c('answer_invite','essai','{"accept":true}')),(2,pg_temp.c('answer_invite','essai','{"accept":false}'))) v(who,c);
 select pg_temp.act(2,pg_temp.c('answer_invite','essai','{"accept":true}'));
 select is(pg_temp.team('essai'),'1 manager, 2 writer','they join in the role they were asked for');
 select is(pg_temp.act(1,pg_temp.c('invite','essai',pg_temp.them(2,'manager')))->>'outcome','unchanged','inviting whoever is there changes nothing');
@@ -214,14 +234,24 @@ select is(pg_temp.after(format('select pg_temp.as_user(1);select public.close_me
 select is(pg_temp.after('select pg_temp.act(1,pg_temp.c(''set_role'',''essai'',pg_temp.them(2,''manager'')));select pg_temp.as_user(1);select public.close_membership(pg_temp.key(61))','select pg_temp.team(''essai'')'),'2 manager','with a second manager the team goes on');
 select is(pg_temp.after('select pg_temp.as_user(1);select public.close_membership(pg_temp.key(61))','select string_agg(statement,''|'') from public.producer_claims where member_id=pg_temp.member(1)'),'','and their words to the moderators are gone');
 
+-- Whoever left and came back has another place. What an old screen asks about the first one changes nothing in the second.
+insert into s_old select 'place',s.place_id from public.producer_places s where s.member_id=pg_temp.member(2);
+select is(pg_temp.after('select pg_temp.act(1,pg_temp.c(''remove_member'',''essai'',pg_temp.them(2)));select pg_temp.act(1,pg_temp.c(''invite'',''essai'',pg_temp.them(2,''manager'')));select pg_temp.act(2,pg_temp.c(''answer_invite'',''essai'',''{"accept":true}''))',
+ format('select pg_temp.tried(%s,%L)||'' ''||pg_temp.team(''essai'')',who,c||jsonb_build_object('placeId',(select id from s_old where what='place')))),'PT409 PRODUCER_STALE 1 manager, 2 manager','an old screen of a place: '||(c->>'kind'))
+ from (values(2,pg_temp.c('leave','essai','{"endTeam":true}')),(2,pg_temp.save('essai',2,'Chateau d’Essai','x')),(1,pg_temp.c('set_role','essai',pg_temp.them(2,'writer'))),(1,pg_temp.c('remove_member','essai',pg_temp.them(2)))) v(who,c);
+select is((select (j#>>'{teams,0,placeId}')||' '||(pg_temp.view(2,pg_temp.q('page','essai'))#>>'{me,placeId}')||' '||(pg_temp.view(1,pg_temp.q('team','essai'))#>>'{members,1,placeId}') from pg_temp.view(2,'{"view":"mine"}') j),(select id||' '||id||' '||id from s_old where what='place'),'their list, the page and the team name the same place');
+
 -- Removed or suspended: from the next request on.
 select is(pg_temp.after('select pg_temp.act(1,pg_temp.c(''set_role'',''essai'',pg_temp.them(2,''manager'')))','select pg_temp.tried(2,pg_temp.save(''essai'',2,''Chateau d’Essai'',''Pauillac''))'),'ok','a second manager saves');
 select is(pg_temp.after('select pg_temp.act(1,pg_temp.c(''set_role'',''essai'',pg_temp.them(2,''manager'')));select pg_temp.act(1,pg_temp.c(''remove_member'',''essai'',pg_temp.them(2)))',
  'select '||string_agg(format('pg_temp.tried(2,%L)',c),'||'' / ''||')||'||'' / ''||pg_temp.asked(2,pg_temp.q(''team'',''essai''))||'' / ''||pg_temp.asked(2,pg_temp.q(''history'',''essai''))||'' / ''||(pg_temp.view(2,pg_temp.q(''page'',''essai''))->''me''->>''role'' is null)::text'),
  repeat('42501 PRODUCER_NOT_ON_TEAM / ',5)||'true','removed: neither writes nor reads as the team') from (values(1,pg_temp.save('essai',2,'Chateau d’Essai','x')),(2,pg_temp.c('invite','essai',pg_temp.them(9,'writer'))),(3,pg_temp.c('leave','essai','{"endTeam":true}'))) v(n,c);
 select is(pg_temp.after('select pg_temp.act(1,pg_temp.c(''set_role'',''essai'',pg_temp.them(2,''manager'')));select pg_temp.moderate(''member_profile'',pg_temp.member(2),1,''suspend'')',
- 'select '||string_agg(format('pg_temp.tried(2,%L)',c),'||'' / ''||')),repeat('42501 SAFETY_SUSPENDED / ',3)||'42501 SAFETY_SUSPENDED','suspended: changes nothing')
- from (values(pg_temp.save('essai',2,'Chateau d’Essai','x')),(pg_temp.c('invite','essai',pg_temp.them(9,'writer'))),(pg_temp.c('set_role','essai',pg_temp.them(1,'writer'))),(pg_temp.c('remove_member','essai',pg_temp.them(1)))) v(c);
+ 'select '||string_agg(format('pg_temp.tried(2,%L)',c),'||'' / ''||')),repeat('42501 SAFETY_SUSPENDED / ',4)||'42501 SAFETY_SUSPENDED','suspended: changes nothing')
+ from (values(pg_temp.save('essai',2,'Chateau d’Essai','x')),(pg_temp.c('invite','essai',pg_temp.them(9,'writer'))),(pg_temp.c('set_role','essai',pg_temp.them(1,'writer'))),(pg_temp.c('remove_member','essai',pg_temp.them(1))),(pg_temp.c('withdraw_invite','essai',pg_temp.them(9)))) v(c);
+select is(pg_temp.after('select pg_temp.act(1,pg_temp.c(''set_role'',''essai'',pg_temp.them(2,''manager'')));select pg_temp.moderate(''member_profile'',pg_temp.member(2),1,''suspend'')',
+ $$select pg_temp.asked(2,pg_temp.q('team','essai'))||' / '||pg_temp.asked(2,pg_temp.q('history','essai'))||' / '||pg_temp.asked(2,'{"view":"mine"}')||' / '||pg_temp.asked(2,'{"view":"my_invites"}')||' / '||pg_temp.tried(2,pg_temp.c('leave','essai','{"endTeam":false}'))$$),
+ '42501 SAFETY_SUSPENDED / 42501 SAFETY_SUSPENDED / ok / ok / ok','nor reads as the team, but finds the way out');
 select is(pg_temp.after('select pg_temp.act(1,pg_temp.c(''set_role'',''essai'',pg_temp.them(2,''manager'')));select pg_temp.act(2,pg_temp.c(''invite'',''essai'',pg_temp.them(9,''manager'')));'||f,
  $$select pg_temp.tried(9,pg_temp.c('answer_invite','essai','{"accept":true}'))$$),'PT409 PRODUCER_GONE',w) from (values('select pg_temp.act(1,pg_temp.c(''remove_member'',''essai'',pg_temp.them(2)))','the invitations of somebody who was removed go with them'),
  ('select pg_temp.act(1,pg_temp.c(''set_role'',''essai'',pg_temp.them(2,''writer'')))','those of a manager who becomes a writer too'),('select pg_temp.as_user(2);select public.close_membership(pg_temp.key(62))','and of one who closes their profile')) v(f,w);
@@ -251,6 +281,7 @@ select is((select count(*)::integer from s_public),40,'five answers for each of 
 select is((select string_agg(distinct s.who||': '||m.handle,', ') from s_public s,s_member m where strpos(s.j::text,m.id::text)>0 or strpos(s.j::text,m.actor::text)>0 or strpos(s.j::text,m.handle)>0 or strpos(s.j::text,initcap(m.handle))>0 or strpos(s.j::text,pg_temp.account(m.i)::text)>0),null,'none names a person');
 select is((select string_agg(distinct s.who,', ') from s_public s,public.producer_claims c where strpos(s.j::text,c.claim_id::text)>0),null,'or a claim');
 select is(pg_temp.names(pg_temp.visit(pg_temp.q('wines','essai'))),'Alpha, Beta','its wines, without a hidden one');
+select is(pg_temp.after('update public.wine_pages set merged_into=pg_temp.key(803) where wine_id=pg_temp.key(802)','select pg_temp.names(pg_temp.visit(pg_temp.q(''wines'',''essai'')))'),'Alpha','nor one that is now another''s');
 select is(pg_temp.names(pg_temp.visit(jsonb_build_object('view','of_wine','id',w))),want,'pages of a wine: '||want) from (values(pg_temp.key(801),'Chateau d’Essai, Chateau d''Essai'),(pg_temp.key(803),'none'),(pg_temp.key(999),'none'),(pg_temp.key(804),'none')) v(w,want);
 
 -- Reports and hides.
@@ -311,13 +342,14 @@ select is((select string_agg(jsonb_array_length(j->'rows')::text,' ' order by n)
 select is((select count(distinct r->>'pageId')::integer from s_list,jsonb_array_elements(j->'rows') r),120,'each once');
 insert into public.producer_claims(page_id,member_id,statement,state,made_at,state_since) select ('f2183000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,pg_temp.member(12),'x',v.s,t.moment,t.moment from (values('waiting'),('declined')) v(s),generate_series(1,120) n
  cross join lateral (select timestamptz '2026-01-01'+interval '1 minute'*(case when n between 49 and 51 then 50 else n end) moment) t;
+insert into public.producer_invites(page_id,member_id,role,invited_by,invited_at) select c.page_id,c.member_id,'writer',pg_temp.member(10),c.made_at from public.producer_claims c where c.member_id=pg_temp.member(12) and c.state='waiting';
 truncate s_list;
 create temporary table s_claims(v text,n integer,j jsonb);
 do $$declare mark text;j jsonb;n integer;v text;
-begin foreach v in array array['waiting','past','my_claims'] loop mark:=null;n:=0;loop n:=n+1;
- j:=pg_temp.view(case v when 'my_claims' then 12 else 6 end,jsonb_strip_nulls(jsonb_build_object('view',case v when 'my_claims' then v else 'claims' end,'state',nullif(v,'my_claims'),'after',mark)));
+begin foreach v in array array['waiting','past','my_claims','my_invites'] loop mark:=null;n:=0;loop n:=n+1;
+ j:=pg_temp.view(case when v like 'my%' then 12 else 6 end,jsonb_strip_nulls(jsonb_build_object('view',case when v like 'my%' then v else 'claims' end,'state',case when v not like 'my%' then v end,'after',mark)));
  insert into s_claims values(v,n,j);mark:=j->>'next';exit when mark is null or n>9;end loop;end loop;end $$;
-select is((select count(*)::integer||' '||count(distinct r->>'claimId') from s_claims s,jsonb_array_elements(s.j->'rows') r where s.v=x.v and r#>>'{page,name}' like 'Page%'),x.want,x.v||': each claim once') from (values('waiting','120 120'),('past','120 120'),('my_claims','240 240')) x(v,want);
+select is((select count(*)::integer||' '||count(distinct coalesce(r->>'claimId',r->>'inviteId')) from s_claims s,jsonb_array_elements(s.j->'rows') r where s.v=x.v and r#>>'{page,name}' like 'Page%'),x.want,x.v||': each once') from (values('my_invites','120 120'),('waiting','120 120'),('past','120 120'),('my_claims','240 240')) x(v,want);
 select is((select bool_and(a<=b) from (select r->>'at' a,lead(r->>'at') over(order by s.n,o) b from s_claims s,jsonb_array_elements(s.j->'rows') with ordinality x(r,o) where s.v='waiting') z),true,'those that wait: the oldest first');
 
 -- What a name can be, and its key.
@@ -372,6 +404,7 @@ select is(member_internal.producer_key(raw::jsonb#>>'{}')||' '||member_internal.
 select is(member_internal.producer_name_ok(n),want,w) from (values(repeat('x',200),true,'two hundred letters'),(repeat('x',201),false,'one more'),(repeat('𠀀',100),true,'a hundred that count for two'),(repeat('𠀀',101),false,'one more of those'),(' x',false,'untrimmed'),('',false,'nothing')) v(n,want,w);
 
 -- Who opens a page, its team and its form, in each state. As the server asks: for a visitor and whoever has not joined, public_producers.
+delete from public.producer_invites;
 delete from public.producer_claims where member_id=pg_temp.member(12);
 delete from public.member_blocks;
 select pg_temp.as_user(3);select public.set_member_contact(pg_temp.key(64),'block',pg_temp.member(1));
@@ -407,10 +440,10 @@ select is(pg_temp.after('select 1',format('select pg_temp.opens(%L,%L)||'' / ''|
  ('writer','hidden','opens as writer','writer','PRODUCER_MANAGERS_ONLY'),
  ('writer','unclaimed','opens','PRODUCER_NOT_ON_TEAM','PRODUCER_NOT_ON_TEAM'),
  ('writer','unknown','PRODUCER_NOT_FOUND','PRODUCER_NOT_FOUND','PRODUCER_NOT_FOUND'),
- ('suspended_manager','shown','opens as manager','manager','SAFETY_SUSPENDED'),
- ('suspended_manager','hidden','opens as manager','manager','SAFETY_SUSPENDED'),
- ('suspended_manager','unclaimed','opens','PRODUCER_NOT_ON_TEAM','SAFETY_SUSPENDED'),
- ('suspended_manager','unknown','PRODUCER_NOT_FOUND','PRODUCER_NOT_FOUND','SAFETY_SUSPENDED'),
+ ('suspended_manager','shown','opens as manager','SAFETY_SUSPENDED','SAFETY_SUSPENDED'),
+ ('suspended_manager','hidden','PRODUCER_NOT_FOUND','SAFETY_SUSPENDED','SAFETY_SUSPENDED'),
+ ('suspended_manager','unclaimed','opens','SAFETY_SUSPENDED','SAFETY_SUSPENDED'),
+ ('suspended_manager','unknown','PRODUCER_NOT_FOUND','SAFETY_SUSPENDED','SAFETY_SUSPENDED'),
  ('old_age_manager','shown','PEOPLE_AGE_NEEDED','PEOPLE_AGE_NEEDED','PEOPLE_AGE_NEEDED'),
  ('old_age_manager','hidden','PEOPLE_AGE_NEEDED','PEOPLE_AGE_NEEDED','PEOPLE_AGE_NEEDED'),
  ('old_age_manager','unclaimed','PEOPLE_AGE_NEEDED','PEOPLE_AGE_NEEDED','PEOPLE_AGE_NEEDED'),

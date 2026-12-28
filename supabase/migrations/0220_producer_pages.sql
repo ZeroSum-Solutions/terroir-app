@@ -7,6 +7,7 @@
 -- WHO IS ON A TEAM is said to that team and to nobody else: public_producers and the four views for everyone name no person at all.
 -- THE LAST MANAGER can't leave, step down or be removed unnoticed: they are refused, or say that the team ends.
 -- A PROFILE THAT CLOSES, by any path, leaves its teams, takes back its claims and wipes their words. A BLOCK ends the invitations between two.
+-- WHAT A SCREEN SHOWED: a command names the claim, the invitation or the place by its id, checked under the page's lock. A newer one is never touched.
 -- LOCKS: the account, one's own profile, the moderator's grant, the two people (lock_pair), the page (lock_item), the person (assert_can_act).
 --
 -- Refusals (SQLSTATE, message): 22023 REQUEST_INVALID and SELF, 23505 KEY_CONFLICT, 42501 NOT_FOUND, NOT_ON_TEAM, MANAGERS_ONLY and HIDDEN, PT409
@@ -72,7 +73,7 @@ create index producer_places_member_idx on public.producer_places(member_id);
 create table public.producer_invites (
  page_id uuid not null references public.producer_pages(page_id) on delete restrict,member_id uuid not null references public.member_profiles(member_id) on delete restrict,
  role text not null check(role in ('manager','writer')),invited_by uuid not null references public.member_profiles(member_id) on delete restrict,
- invited_at timestamptz not null default clock_timestamp(),primary key(page_id,member_id));
+ invited_at timestamptz not null default clock_timestamp(),invite_id uuid not null unique default gen_random_uuid(),primary key(page_id,member_id));
 create index producer_invites_member_idx on public.producer_invites(member_id);
 create index producer_invites_invited_by_idx on public.producer_invites(invited_by);
 -- by_member null is a moderator.
@@ -97,6 +98,8 @@ insert into public.write_allowances(action,hourly) values('producer_add',10),('p
 
 -- The team that runs the page now, and this member's place on it.
 create function member_internal.page_team(p_page uuid) returns uuid language sql stable security definer set search_path='' as $$ select c.claim_id from public.producer_claims c where c.page_id=p_page and c.state='accepted' $$;
+-- The id of the place itself: who left and joined again has another.
+create function member_internal.page_place(p_member uuid,p_page uuid) returns uuid language sql stable security definer set search_path='' as $$ select s.place_id from public.producer_places s where s.team_id=member_internal.page_team(p_page) and s.member_id=p_member and s.until is null $$;
 create function member_internal.page_role(p_member uuid,p_page uuid) returns text language sql stable security definer set search_path='' as $$ select s.role from public.producer_places s where s.team_id=member_internal.page_team(p_page) and s.member_id=p_member and s.until is null $$;
 -- Ever on a team of the page, or ever claimed it, under any member id.
 create function member_internal.page_party(p_actor uuid,p_page uuid) returns boolean language sql stable security definer set search_path='' as $$
@@ -106,6 +109,9 @@ create function member_internal.page_party(p_actor uuid,p_page uuid) returns boo
 create function member_internal.page_hidden_for(p_page uuid) returns text language sql stable security definer set search_path='' as $$
  select m.rule from public.moderation_actions m where m.kind='producer_page' and m.item_id=p_page and member_internal.is_hidden('producer_page',p_page) and m.action='hide' order by m.number desc limit 1 $$;
 create function member_internal.can_act_now(p_actor uuid) returns boolean language sql stable security definer set search_path='' as $$ select s.joined and s.age_confirmed and s.consent_given and not member_internal.is_suspended(p_actor) from member_internal.actor_standing(p_actor) s $$;
+-- What accepting a claim asks of the claimant.
+create function member_internal.can_join_team(p_actor uuid,p_member uuid) returns boolean language sql stable security definer set search_path='' as $$
+ select member_internal.can_act_now(p_actor) and (select count(*) from public.producer_places s where s.member_id=p_member and s.until is null)<20 $$;
 -- The four functions that know each kind stay as they are here, under another name, and answer for every kind but `producer_page`. So this file
 -- keeps what other migrations taught them, whichever came first. A page is shared, by whoever saved it last. A party is whoever added it, was
 -- ever on a team of it, ever claimed it, saved it last or was named by a report of it.
@@ -124,9 +130,9 @@ language sql stable security definer set search_path='' as $$
 create function member_internal.can_see(p_viewer uuid,p_kind text,p_item uuid) returns boolean
 language plpgsql stable security definer set search_path='' as $$
 begin
- -- Everyone. While a moderator hides it, the team that runs it alone.
+ -- Everyone. While a moderator hides it, the team that runs it alone, without those who are suspended.
  if p_kind='producer_page' then return exists(select 1 from public.producer_pages g where g.page_id=p_item)
-  and (not member_internal.is_hidden('producer_page',p_item) or exists(select 1 from public.member_profiles p where p.actor_id=p_viewer and p.closed_at is null and member_internal.page_role(p.member_id,p_item) is not null));end if;
+  and (not member_internal.is_hidden('producer_page',p_item) or exists(select 1 from public.member_profiles p where p.actor_id=p_viewer and p.closed_at is null and member_internal.page_role(p.member_id,p_item) is not null and not member_internal.is_suspended(p_viewer)));end if;
  return member_internal.can_see_but_pages(p_viewer,p_kind,p_item);
 end $$;
 create function member_internal.could_open(p_actor uuid,p_kind text,p_item uuid) returns boolean
@@ -187,21 +193,22 @@ create function member_internal.producer_command_ok(p jsonb) returns boolean lan
  select coalesce(case p->>'kind'
   when 'add_page' then member_internal.keys_are(p,array['kind','name','country']) and jsonb_typeof(p->'name')='string' and member_internal.producer_name_ok(p->>'name') and (p->'country')::text ~ '^"[A-Z]{2}"$'
   when 'claim' then member_internal.keys_are(p,array['kind','pageId','statement']) and member_internal.producer_words_ok(p->'statement',1000,false)
-  when 'withdraw_claim' then member_internal.keys_are(p,array['kind','pageId'])
-  when 'save_page' then member_internal.keys_are(p,array['kind','pageId','expectedVersion','name','region','about']) and member_internal.version_ok(p->'expectedVersion')
+  when 'withdraw_claim' then member_internal.keys_are(p,array['kind','pageId','claimId'])
+  when 'save_page' then member_internal.keys_are(p,array['kind','pageId','placeId','expectedVersion','name','region','about']) and member_internal.version_ok(p->'expectedVersion')
    and jsonb_typeof(p->'name')='string' and member_internal.producer_name_ok(p->>'name') and (p->'region'='null' or member_internal.producer_words_ok(p->'region',80,true))
    and (p->'about'='null' or member_internal.producer_words_ok(p->'about',1000,false))
-  when 'invite' then member_internal.keys_are(p,array['kind','pageId','memberId','role']) when 'set_role' then member_internal.keys_are(p,array['kind','pageId','memberId','role'])
-  when 'withdraw_invite' then member_internal.keys_are(p,array['kind','pageId','memberId']) when 'remove_member' then member_internal.keys_are(p,array['kind','pageId','memberId'])
-  when 'answer_invite' then member_internal.keys_are(p,array['kind','pageId','accept']) and jsonb_typeof(p->'accept')='boolean'
-  when 'leave' then member_internal.keys_are(p,array['kind','pageId','endTeam']) and jsonb_typeof(p->'endTeam')='boolean'
+  when 'invite' then member_internal.keys_are(p,array['kind','pageId','memberId','role']) when 'set_role' then member_internal.keys_are(p,array['kind','pageId','memberId','placeId','role'])
+  when 'withdraw_invite' then member_internal.keys_are(p,array['kind','pageId','memberId','inviteId']) when 'remove_member' then member_internal.keys_are(p,array['kind','pageId','memberId','placeId'])
+  when 'answer_invite' then member_internal.keys_are(p,array['kind','pageId','inviteId','accept']) and jsonb_typeof(p->'accept')='boolean'
+  when 'leave' then member_internal.keys_are(p,array['kind','pageId','placeId','endTeam']) and jsonb_typeof(p->'endTeam')='boolean'
   when 'decide_claim' then member_internal.keys_are(p,array['kind','claimId','accept','note','claimsSeen']) and jsonb_typeof(p->'accept')='boolean' and member_internal.version_ok(p->'claimsSeen')
   when 'end_team' then member_internal.keys_are(p,array['kind','claimId','falseClaim','note']) and jsonb_typeof(p->'falseClaim')='boolean' end
   and (not p ? 'pageId' or member_internal.uuid_ok(p->'pageId')) and (not p ? 'memberId' or member_internal.uuid_ok(p->'memberId')) and (not p ? 'claimId' or member_internal.uuid_ok(p->'claimId'))
+  and (not p ? 'inviteId' or member_internal.uuid_ok(p->'inviteId')) and (not p ? 'placeId' or member_internal.uuid_ok(p->'placeId'))
   and (not p ? 'role' or p->'role' in ('"manager"','"writer"')) and (not p ? 'note' or member_internal.producer_words_ok(p->'note',1000,false)),false) $$;
 -- Every command but a moderator's. Answers what the result adds.
 create function member_internal.act_on_page(mine public.member_profiles,p jsonb) returns jsonb language plpgsql volatile security definer set search_path='' as $$
-declare what text:=p->>'kind';me uuid:=mine.member_id;page uuid:=(p->>'pageId')::uuid;them uuid:=(p->>'memberId')::uuid;wanted text:=p->>'role';same constant jsonb:='{"outcome":"unchanged"}';
+declare what text:=p->>'kind';me uuid:=mine.member_id;page uuid:=(p->>'pageId')::uuid;them uuid:=(p->>'memberId')::uuid;wanted text:=p->>'role';shown uuid:=coalesce(p->>'claimId',p->>'inviteId',p->>'placeId')::uuid;same constant jsonb:='{"outcome":"unchanged"}';
  other uuid;allowance text;team uuid;place text;theirs text;hidden boolean;now_is public.producer_pages%rowtype;asked public.producer_invites%rowtype;claim uuid;
 begin
  if what='add_page' then
@@ -218,14 +225,14 @@ begin
   when 'save_page' then 'producer_edit' when 'set_role' then 'producer_edit' when 'remove_member' then 'producer_edit' end;
  if allowance is not null then perform member_internal.assert_can_act(mine.actor_id,allowance,'producer_page');end if;
  if what='withdraw_claim' then
-  update public.producer_claims c set state='withdrawn',state_since=clock_timestamp() where c.page_id=page and c.member_id=me and c.state='waiting';
+  update public.producer_claims c set state='withdrawn',state_since=clock_timestamp() where c.claim_id=shown and c.page_id=page and c.member_id=me and c.state='waiting';
   if not found then raise exception using errcode='PT409',message='PRODUCER_GONE';end if;
-  return '{}';
+  return jsonb_build_object('claimId',shown);
  end if;
  hidden:=member_internal.is_hidden('producer_page',page);team:=member_internal.page_team(page);
  if what='answer_invite' then
   -- Taken away first: a block that ends the invitation at this moment is before this, or finds it answered.
-  delete from public.producer_invites i where i.page_id=page and i.member_id=me returning * into asked;
+  delete from public.producer_invites i where i.invite_id=shown and i.page_id=page and i.member_id=me returning * into asked;
   if not found then raise exception using errcode='PT409',message='PRODUCER_GONE';end if;
   if (p->>'accept')::boolean then
    if hidden then raise exception using errcode='42501',message='PRODUCER_HIDDEN';end if;
@@ -246,6 +253,7 @@ begin
  end if;
  -- `pageActRefusal`, from here on. The switch was asked above.
  if place is null then raise exception using errcode='42501',message='PRODUCER_NOT_ON_TEAM';
+ elsif what in ('leave','save_page') and (what='leave' or place='manager') and shown<>member_internal.page_place(me,page) then raise exception using errcode='PT409',message='PRODUCER_STALE';
  elsif what='leave' then
   if member_internal.only_manager(team,me) and not (p->>'endTeam')::boolean then raise exception using errcode='PT409',message='PRODUCER_LAST_MANAGER';end if;
   perform member_internal.end_page_place(page,me,'left',me);
@@ -268,13 +276,15 @@ begin
   if exists(select 1 from public.producer_invites i where i.page_id=page and i.member_id=them and i.role=wanted and i.invited_by=me) then return same;end if;
   if (select count(*) from public.producer_places s where s.team_id=team and s.until is null)+(select count(*) from public.producer_invites i where i.page_id=page and i.member_id<>them)>=50 then raise exception using errcode='PT409',message='PRODUCER_FULL';end if;
   insert into public.producer_invites(page_id,member_id,role,invited_by) values(page,them,wanted,me)
-   on conflict(page_id,member_id) do update set role=excluded.role,invited_by=excluded.invited_by,invited_at=excluded.invited_at;
+   on conflict(page_id,member_id) do update set role=excluded.role,invited_by=excluded.invited_by,invited_at=excluded.invited_at,invite_id=excluded.invite_id;
   insert into public.producer_history(team_id,act,by_member,about_member,role) values(team,'invited',me,them,wanted);
  elsif what='withdraw_invite' then
-  delete from public.producer_invites i where i.page_id=page and i.member_id=them returning * into asked;
+  if member_internal.is_suspended(mine.actor_id) then raise exception using errcode='42501',message='SAFETY_SUSPENDED';end if;
+  delete from public.producer_invites i where i.invite_id=shown and i.page_id=page and i.member_id=them returning * into asked;
   if not found then raise exception using errcode='PT409',message='PRODUCER_GONE';end if;
   insert into public.producer_history(team_id,act,by_member,about_member,role) values(team,'invite_withdrawn',me,them,asked.role);
  elsif theirs is null then raise exception using errcode='42501',message='PEOPLE_NOT_FOUND';
+ elsif shown<>member_internal.page_place(them,page) then raise exception using errcode='PT409',message='PRODUCER_STALE';
  elsif what='remove_member' then
   if them=me then raise exception using errcode='22023',message='PRODUCER_SELF';end if;
   perform member_internal.end_page_place(page,them,'removed',me);
@@ -310,7 +320,7 @@ begin
   if yes then
    if (select count(*) from public.producer_claims x where x.page_id=c.page_id)<>(p->>'claimsSeen')::integer then raise exception using errcode='PT409',message='PRODUCER_STALE';end if;
    if member_internal.is_hidden('producer_page',c.page_id) then raise exception using errcode='42501',message='PRODUCER_HIDDEN';end if;
-   if not member_internal.can_act_now(claimant) or (select count(*) from public.producer_places s where s.member_id=c.member_id and s.until is null)>=20 then raise exception using errcode='PT409',message='PRODUCER_PERSON_UNAVAILABLE';end if;
+   if not member_internal.can_join_team(claimant,c.member_id) then raise exception using errcode='PT409',message='PRODUCER_PERSON_UNAVAILABLE';end if;
    update public.producer_claims x set state='closed',state_since=clock_timestamp() where x.page_id=c.page_id and x.claim_id<>claim and x.state='waiting';
   end if;
   update public.producer_claims x set state=goes,state_since=t.at,decided_at=t.at from (select clock_timestamp() at) t where x.claim_id=claim;
@@ -358,7 +368,7 @@ create function member_internal.page_name(p_page uuid) returns jsonb language sq
 create function member_internal.first_fifty(p jsonb) returns jsonb language sql immutable set search_path='' as $$ select jsonb_build_object('rows',jsonb_path_query_array(coalesce(p,'[]'),'$[0 to 49].r'),'next',case when jsonb_array_length(p)>50 then p#>'{49,m}' end) $$;
 create function member_internal.producer_query_ok(p jsonb,p_views text[]) returns boolean language sql immutable set search_path='' as $$
  select coalesce(case when jsonb_typeof(p)='object' then p->>'view'=any(p_views) and case p->>'view' when 'directory' then p-array['view','name','after']='{}' when 'mine' then p-'view'='{}'
-   when 'my_claims' then p-array['view','after']='{}' when 'claims' then p-array['view','state','pageId','after']='{}' and p->'state' in ('"waiting"','"accepted"','"past"')
+   when 'my_claims' then p-array['view','after']='{}' when 'my_invites' then p-array['view','after']='{}' when 'claims' then p-array['view','state','pageId','after']='{}' and p->'state' in ('"waiting"','"accepted"','"past"')
    when 'wines' then p-array['view','id','after']='{}' and p ? 'id' when 'history' then p-array['view','id','after']='{}' and p ? 'id' else p-array['view','id']='{}' and p ? 'id' end
   and (not p ? 'id' or member_internal.uuid_ok(p->'id')) and (not p ? 'pageId' or member_internal.uuid_ok(p->'pageId')) and (not p ? 'name' or (jsonb_typeof(p->'name')='string' and char_length(p->>'name') between 1 and 200))
   and (not p ? 'after' or (jsonb_typeof(p->'after')='string' and case when p->>'view' in ('directory','wines') then p->>'after' ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12} .{0,60}$' else p->>'after' !~ '_' end)) end,false) $$;
@@ -381,12 +391,13 @@ begin
   if not found or not member_internal.can_see(case when p->>'view'='page' then mine.actor_id end,'producer_page',item) then raise exception using errcode='42501',message='PRODUCER_NOT_FOUND';end if;
   if p->>'view'='page' then
    answer:=jsonb_build_object('page',member_internal.page_card(g)||jsonb_build_object('about',g.about,'photos','[]'::jsonb,'pageVersion',g.version),
-    'me',case when mine.member_id is not null then jsonb_build_object('role',member_internal.page_role(mine.member_id,item),'hiddenFor',member_internal.page_hidden_for(item),
+    'me',case when mine.member_id is not null then jsonb_build_object('role',member_internal.page_role(mine.member_id,item),'placeId',member_internal.page_place(mine.member_id,item),'hiddenFor',member_internal.page_hidden_for(item),
      'invitedAs',(select i.role from public.producer_invites i where i.page_id=item and i.member_id=mine.member_id),
-     'claimWaits',exists(select 1 from public.producer_claims c where c.page_id=item and c.member_id=mine.member_id and c.state='waiting'),'iFollow','no') end);
+     'inviteId',(select i.invite_id from public.producer_invites i where i.page_id=item and i.member_id=mine.member_id),
+     'claimId',(select c.claim_id from public.producer_claims c where c.page_id=item and c.member_id=mine.member_id and c.state='waiting'),'iFollow','no') end);
   else
    select member_internal.first_fifty(jsonb_agg(jsonb_build_object('m',x.wine_id||' '||left(x.name,60),'r',jsonb_build_object('wineId',x.wine_id,'name',x.name)) order by left(x.name,60) collate "C",x.wine_id)) into answer
-    from (select w.wine_id,w.name from public.wine_pages w where member_internal.producer_key(w.producer)=g.name_key and member_internal.can_see(null,'wine_page',w.wine_id)
+    from (select w.wine_id,w.name from public.wine_pages w where member_internal.producer_key(w.producer)=g.name_key and w.merged_into is null and member_internal.can_see(null,'wine_page',w.wine_id)
      and (after_id is null or (left(w.name,60) collate "C",w.wine_id)>(after_name collate "C",after_id)) order by left(w.name,60) collate "C",w.wine_id limit 51) x;
   end if;
  end if;
@@ -401,21 +412,24 @@ end $$;
 create function public.read_producers(p_query jsonb) returns jsonb language plpgsql stable security definer set search_path='' as $$
 declare mine public.member_profiles%rowtype:=member_internal.reader_profile();view text:=p_query->>'view';item uuid;place text;team uuid;refusal text;at_first boolean;mark record;states text[];g public.producer_pages%rowtype;answer jsonb;
 begin
- if not member_internal.producer_query_ok(p_query,array['directory','page','wines','of_wine','mine','my_claims','team','history','claims']) then raise exception using errcode='22023',message='PRODUCER_REQUEST_INVALID';end if;
- if view not in ('mine','my_claims') and not (member_internal.standing(mine.member_id)).age_confirmed then raise exception using errcode='42501',message='PEOPLE_AGE_NEEDED';end if;
+ if not member_internal.producer_query_ok(p_query,array['directory','page','wines','of_wine','mine','my_claims','my_invites','team','history','claims']) then raise exception using errcode='22023',message='PRODUCER_REQUEST_INVALID';end if;
+ if view not in ('mine','my_claims','my_invites') and not (member_internal.standing(mine.member_id)).age_confirmed then raise exception using errcode='42501',message='PEOPLE_AGE_NEEDED';end if;
  if view in ('directory','page','wines','of_wine') then return member_internal.producers_view(mine,p_query);end if;
  mark:=member_internal.page_after('PRODUCER',replace(p_query->>'after',' ','_'));
  if view='mine' then
-  answer:=jsonb_build_object('teams',(select coalesce(jsonb_agg(jsonb_build_object('pageId',d.page_id,'name',d.name,'role',s.role,'since',member_internal.moment(s.since),'hiddenFor',member_internal.page_hidden_for(d.page_id),
+  answer:=jsonb_build_object('teams',(select coalesce(jsonb_agg(jsonb_build_object('pageId',d.page_id,'placeId',s.place_id,'name',d.name,'role',s.role,'since',member_internal.moment(s.since),'hiddenFor',member_internal.page_hidden_for(d.page_id),
      'onlyManager',member_internal.only_manager(s.team_id,s.member_id)) order by d.name_key collate "C",d.page_id),'[]')
-    from public.producer_places s join public.producer_claims c on c.claim_id=s.team_id join public.producer_pages d on d.page_id=c.page_id where s.member_id=mine.member_id and s.until is null),
-   'invites',(select coalesce(jsonb_agg(jsonb_build_object('page',member_internal.page_name(i.page_id),'role',i.role,'by',member_internal.person(i.invited_by),'at',member_internal.moment(i.invited_at)) order by i.invited_at desc),'[]')
-    from (select * from public.producer_invites x where x.member_id=mine.member_id order by x.invited_at desc limit 50) i));
+    from public.producer_places s join public.producer_claims c on c.claim_id=s.team_id join public.producer_pages d on d.page_id=c.page_id where s.member_id=mine.member_id and s.until is null));
+ elsif view='my_invites' then
+  select member_internal.first_fifty(jsonb_agg(jsonb_build_object('m',member_internal.moment(i.invited_at)||' '||i.invite_id,'r',jsonb_build_object('inviteId',i.invite_id,'page',member_internal.page_name(i.page_id),
+    'role',i.role,'by',member_internal.person(i.invited_by),'at',member_internal.moment(i.invited_at))) order by i.invited_at desc,i.invite_id desc)) into answer
+   from (select * from public.producer_invites x where x.member_id=mine.member_id and (x.invited_at,x.invite_id)<(mark.at,mark.id) order by x.invited_at desc,x.invite_id desc limit 51) i;
  elsif view='my_claims' then
   select member_internal.first_fifty(jsonb_agg(jsonb_build_object('m',member_internal.moment(c.made_at)||' '||c.claim_id,'r',jsonb_build_object('claimId',c.claim_id,'page',member_internal.page_name(c.page_id),
     'statement',c.statement,'state',c.state,'at',member_internal.moment(c.made_at),'decidedAt',member_internal.moment(c.decided_at))) order by c.made_at desc,c.claim_id desc)) into answer
    from (select * from public.producer_claims x where x.member_id=mine.member_id and (x.made_at,x.claim_id)<(mark.at,mark.id) order by x.made_at desc,x.claim_id desc limit 51) c;
  elsif view in ('team','history') then
+  if member_internal.is_suspended(mine.actor_id) then raise exception using errcode='42501',message='SAFETY_SUSPENDED';end if;
   item:=(p_query->>'id')::uuid;
   select * into g from public.producer_pages d where d.page_id=item;
   if not found or not member_internal.can_see(mine.actor_id,'producer_page',item) then raise exception using errcode='42501',message='PRODUCER_NOT_FOUND';end if;
@@ -423,9 +437,9 @@ begin
   if place is null then raise exception using errcode='42501',message='PRODUCER_NOT_ON_TEAM';end if;
   if view='team' then
    answer:=jsonb_build_object('page',member_internal.page_card(g),'hiddenFor',member_internal.page_hidden_for(item),'role',place,
-    'members',(select jsonb_agg(jsonb_build_object('memberId',s.member_id,'person',member_internal.person(s.member_id),'isMe',s.member_id=mine.member_id,'role',s.role,'since',member_internal.moment(s.since)) order by s.role,s.since,s.member_id)
+    'members',(select jsonb_agg(jsonb_build_object('memberId',s.member_id,'placeId',s.place_id,'person',member_internal.person(s.member_id),'isMe',s.member_id=mine.member_id,'role',s.role,'since',member_internal.moment(s.since)) order by s.role,s.since,s.member_id)
      from public.producer_places s where s.team_id=team and s.until is null),
-    'invites',(select coalesce(jsonb_agg(jsonb_build_object('memberId',i.member_id,'person',member_internal.person(i.member_id),'role',i.role,'at',member_internal.moment(i.invited_at)) order by i.invited_at desc,i.member_id),'[]')
+    'invites',(select coalesce(jsonb_agg(jsonb_build_object('memberId',i.member_id,'inviteId',i.invite_id,'person',member_internal.person(i.member_id),'role',i.role,'at',member_internal.moment(i.invited_at)) order by i.invited_at desc,i.member_id),'[]')
      from public.producer_invites i where i.page_id=item));
   else
    select member_internal.first_fifty(jsonb_agg(jsonb_build_object('m',member_internal.moment(h.at)||' '||h.id,'r',jsonb_build_object('id',h.id,'act',h.act,'by',case when h.by_member is null then '{"state":"moderator"}' else member_internal.person(h.by_member) end,
@@ -443,7 +457,7 @@ begin
     order by case when at_first then x.state_since end,case when at_first then x.claim_id end,x.state_since desc,x.claim_id desc limit 51),
    shown as (select f.at,f.claim_id,(f.x).page_id,(f.x).state,(f.x).made_at,(f.x).decided_at,(f.x).statement,(f.x).member_id,member_internal.person((f.x).member_id) person,p.actor_id from found f join public.member_profiles p on p.member_id=(f.x).member_id)
   select member_internal.first_fifty(jsonb_agg(jsonb_build_object('m',member_internal.moment(c.at)||' '||c.claim_id,'r',jsonb_build_object('claimId',c.claim_id,'page',member_internal.page_card(d),
-     'hidden',member_internal.is_hidden('producer_page',c.page_id),'person',c.person,'state',c.state,'at',member_internal.moment(c.made_at),'decidedAt',member_internal.moment(c.decided_at),
+     'hidden',member_internal.is_hidden('producer_page',c.page_id),'person',c.person,'eligible',member_internal.can_join_team(c.actor_id,c.member_id),'state',c.state,'at',member_internal.moment(c.made_at),'decidedAt',member_internal.moment(c.decided_at),
      'team',case when c.state='accepted' then jsonb_build_object('claimantRole',member_internal.page_role(c.member_id,c.page_id),'managed',exists(select 1 from public.producer_places s join public.member_profiles m on m.member_id=s.member_id
        where s.team_id=c.claim_id and s.until is null and s.role='manager' and member_internal.can_act_now(m.actor_id))) end,
      'statement',case when c.person->>'state'='member' then c.statement end,'note',(select z.note from public.producer_decisions z where z.claim_id=c.claim_id order by z.decision_id desc limit 1),

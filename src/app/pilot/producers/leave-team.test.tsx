@@ -80,6 +80,19 @@ describe("leaving a team", () => {
     expect([dialog(), alertText()]).toEqual([null, PRODUCER_REFUSALS.PRODUCER_NOT_ON_TEAM.message]);
   });
 
+  it("doesn't take somebody off a team that they joined again after the sheet was opened", async () => {
+    await joins(bo);
+    await open(<TeamPage id={pageId} />, bo);
+    await press("Leave the team");
+    await run(server.world, ana.accountId, { kind: "remove_member", pageId, memberId: bo.memberId });
+    await joins(bo);
+    await click(dialog()!.querySelector('[data-tone="danger"]')!);
+    await settle();
+    expect(alertText()).toBe(PRODUCER_REFUSALS.PRODUCER_STALE.message);
+    await comeBack();
+    expect([title(), await server.world.as(bo.accountId).read({ view: "mine" })]).toMatchObject(["You joined this team again", { value: { teams: [{ pageId, role: "writer" }] } }]);
+  });
+
   it("says so too on a hidden page, which only its team can find", async () => {
     await joins(bo);
     await server.world.setHidden(pageId, true);
@@ -109,7 +122,7 @@ describe("leaving a team", () => {
     await press("Leave and end the team");
     await comeBack();
     await go();
-    expect([server.sent.at(-1)?.command, dialog(), status()]).toEqual([{ kind: "leave", pageId, endTeam: true }, null, ["You left the team of Bodega Ejemplo."]]);
+    expect([server.sent.at(-1)?.command, dialog(), status()]).toEqual([{ kind: "leave", pageId, placeId: expect.any(String), endTeam: true }, null, ["You left the team of Bodega Ejemplo."]]);
   });
 
   it("is there while the page is hidden too", async () => {

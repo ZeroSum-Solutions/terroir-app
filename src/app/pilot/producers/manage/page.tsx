@@ -39,7 +39,7 @@ export default async function ManageProducersPage({ searchParams }: { searchPara
           <>
             <header className={styles.pageHead}>
               <h1 className="font-serif">{edit ? "Change the page" : "Your producers"}</h1>
-              <p>{edit ? "Readers never see who wrote it. Your team does, and moderators do if somebody reports it." : "The pages you help to run, and who asked you to."}</p>
+              <p>{edit ? "Everybody can read what you write here, also a name in it. Only your team sees who wrote it." : "The pages you help to run, and who asked you to."}</p>
             </header>
             {edit ? <PageForm key={edit} id={edit} /> : <YourProducers />}
           </>

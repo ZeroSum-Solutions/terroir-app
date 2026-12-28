@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { FakeProducers, type ProducersWorld } from "./fake";
 import type { ProducerCommand, ProducerRole } from "./port";
-import { nobody, refused, stage, type Hands } from "./fake-stage";
+import { nobody, refused, stage, type Hands, type Said } from "./fake-stage";
 
 /** Pages, claims, moderators and teams. The adapter runs the same rules on the local database. */
 function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) {
@@ -15,7 +15,7 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
       const pageId = await add(ana, "Château d’Exemple", "FR");
       const card = { pageId, name: own("Château d’Exemple"), country: "FR", region: null, claimed: false };
       expect(await page(visitor(), pageId)).toEqual({ page: { ...card, ...EMPTY, pageVersion: 1 }, me: null });
-      expect((await page(ana, pageId)).me).toEqual({ role: null, hiddenFor: null, invitedAs: null, claimWaits: false, iFollow: "no" });
+      expect((await page(ana, pageId)).me).toEqual({ role: null, placeId: null, hiddenFor: null, invitedAs: null, inviteId: null, claimId: null, iFollow: "no" });
       await world().follow(ana.accountId, pageId);
       expect((await page(ana, pageId)).me).toMatchObject({ iFollow: "yes" });
       expect(await visitor().read({ view: "directory", name: own("chateau") })).toEqual({ rows: [card], next: null });
@@ -56,8 +56,8 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
       const [ana, ben] = [await member("ana"), await member("ben")];
       const pageId = await add(ana);
       const claimId = await claim(ana, pageId);
-      expect(await page(ana, pageId)).toMatchObject({ page: { claimed: false }, me: { role: null, claimWaits: true } });
-      expect(await page(ben, pageId)).toMatchObject({ page: { claimed: false }, me: { claimWaits: false } });
+      expect(await page(ana, pageId)).toMatchObject({ page: { claimed: false }, me: { role: null, claimId: expect.any(String) } });
+      expect(await page(ben, pageId)).toMatchObject({ page: { claimed: false }, me: { claimId: null } });
       await refused(save(ana, pageId, { about: "Mine" }), "PRODUCER_NOT_ON_TEAM");
       await refused(post(ana, pageId), "PRODUCER_NOT_ON_TEAM");
       await refused(ana.read({ view: "team", id: pageId }), "PRODUCER_NOT_ON_TEAM");
@@ -75,8 +75,8 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
         { claimId: bens, person: { memberId: ben.memberId }, claimsMade: 2, othersWaiting: 1 },
       ]);
       expect(await decide(bens)).toMatchObject({ claimId: bens, pageId, outcome: "done" });
-      expect(await page(ben, pageId)).toMatchObject({ page: { claimed: true }, me: { role: "manager", claimWaits: false } });
-      expect(await page(ana, pageId)).toMatchObject({ page: { claimed: true }, me: { role: null, claimWaits: false } });
+      expect(await page(ben, pageId)).toMatchObject({ page: { claimed: true }, me: { role: "manager", claimId: null } });
+      expect(await page(ana, pageId)).toMatchObject({ page: { claimed: true }, me: { role: null, claimId: null } });
       expect((await ana.read({ view: "my_claims" })).rows).toMatchObject([{ state: "closed", decidedAt: null }]);
       expect((await ben.read({ view: "my_claims" })).rows).toMatchObject([{ state: "accepted", decidedAt: expect.any(String) }]);
       await refused(decide(anas), "PRODUCER_GONE");
@@ -131,7 +131,7 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
       const pageId = await add(ana);
       const claimId = await claim(ana, pageId);
       await refused(ben.run({ kind: "withdraw_claim", pageId }), "PRODUCER_GONE");
-      expect(await ana.run({ kind: "withdraw_claim", pageId })).toMatchObject({ pageId, claimId: null });
+      expect(await ana.run({ kind: "withdraw_claim", pageId })).toMatchObject({ pageId, claimId: expect.any(String) });
       await refused(ana.run({ kind: "withdraw_claim", pageId }), "PRODUCER_GONE");
       await refused(decide(claimId), "PRODUCER_GONE");
       const [bens, anas] = [await claim(ben, pageId), await claim(ana, pageId)];
@@ -225,7 +225,7 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
       expect(await world().postShows(written)).toBe(false);
       for (const who of [mia, will]) {
         await refused(post(who, pageId), "PRODUCER_NOT_ON_TEAM");
-        expect(await who.read({ view: "mine" })).toEqual({ teams: [], invites: [] });
+        expect(await who.read({ view: "mine" })).toEqual({ teams: [] });
       }
       await refused(friend.run({ kind: "answer_invite", pageId, accept: true }), "PRODUCER_GONE");
       for (const again of [true, false]) expect(await endTeam(claimId, again)).toMatchObject({ outcome: "unchanged" });
@@ -374,7 +374,7 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
         await refused(mod().read({ view: "claims", state: "waiting", pageId }), code);
         await world().setStanding(mod().accountId, { suspended: false, ageConfirmed: true });
       }
-      expect(await page(ana, pageId)).toMatchObject({ page: { claimed: false }, me: { claimWaits: true } });
+      expect(await page(ana, pageId)).toMatchObject({ page: { claimed: false }, me: { claimId: expect.any(String) } });
     });
 
     it("count as refused only what a moderator refused, on a page they are a party to as well", async () => {
@@ -422,13 +422,15 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
       await mia.run({ kind: "invite", pageId, memberId: ana.memberId, role: "writer" });
       await mia.run({ kind: "invite", pageId, memberId: ben.memberId, role: "manager" });
       expect(await page(ana, pageId)).toMatchObject({ me: { role: null, invitedAs: "writer" } });
-      expect(await ana.read({ view: "mine" })).toMatchObject({ teams: [], invites: [{ page: { state: "page", pageId }, role: "writer", by: { memberId: mia.memberId } }] });
+      expect(await ana.read({ view: "mine" })).toEqual({ teams: [] });
+      expect(await ana.read({ view: "my_invites" })).toMatchObject({ rows: [{ page: { state: "page", pageId }, role: "writer", by: { memberId: mia.memberId } }], next: null });
       await refused(post(ana, pageId), "PRODUCER_NOT_ON_TEAM");
       expect((await will.read({ view: "team", id: pageId })).invites.map(({ person }) => person)).toMatchObject([{ memberId: ben.memberId }, { memberId: ana.memberId }]);
       await ana.run({ kind: "answer_invite", pageId, accept: false });
       await ben.run({ kind: "answer_invite", pageId, accept: true });
       expect(await team(mia, pageId)).toEqual([[mia.memberId, "manager"], [ben.memberId, "manager"], [will.memberId, "writer"]]);
-      expect(await ben.read({ view: "mine" })).toMatchObject({ teams: [{ pageId, name: own("Estate"), role: "manager", hiddenFor: null, onlyManager: false }], invites: [] });
+      expect(await ben.read({ view: "mine" })).toMatchObject({ teams: [{ pageId, name: own("Estate"), role: "manager", hiddenFor: null, onlyManager: false }] });
+      expect(await ben.read({ view: "my_invites" })).toEqual({ rows: [], next: null });
       await mia.run({ kind: "leave", pageId, endTeam: false });
       expect((await ben.read({ view: "mine" })).teams).toMatchObject([{ onlyManager: true }]);
       expect((await will.read({ view: "mine" })).teams).toMatchObject([{ role: "writer", onlyManager: false }]);
@@ -468,12 +470,47 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
       expect((await acts(mia, pageId)).slice(-3)).toEqual(["invited", "invited", "invite_withdrawn"]);
     });
 
+    it("takes nothing that an old screen was not showing: a new claim, invitation or place needs a new look", async () => {
+      const { mia, will, pageId } = await withTeam();
+      const [ana, bob] = [await member("ana"), await member("bob")];
+      const other = await add(ana, "Other");
+      await claim(ana, other);
+      const oldClaim = await ana.shown({ kind: "withdraw_claim", pageId: other });
+      await ana.run(oldClaim);
+      const again = await claim(ana, other);
+      await refused(ana.run(oldClaim), "PRODUCER_GONE");
+      expect((await page(ana, other)).me).toMatchObject({ claimId: again });
+
+      const ask = (role: ProducerRole) => mia.run({ kind: "invite", pageId, memberId: ana.memberId, role });
+      await joinTeam(mia, pageId, bob, "manager");
+      await ask("writer");
+      const [yes, no] = [await ana.shown({ kind: "answer_invite", pageId, accept: true }), await ana.shown({ kind: "answer_invite", pageId, accept: false })];
+      const takeBack = await bob.shown({ kind: "withdraw_invite", pageId, memberId: ana.memberId });
+      await ask("manager");
+      for (const old of [yes, no]) await refused(ana.run(old), "PRODUCER_GONE");
+      await refused(bob.run(takeBack), "PRODUCER_GONE");
+      expect((await page(ana, pageId)).me).toMatchObject({ role: null, invitedAs: "manager" });
+
+      await mia.run({ kind: "set_role", pageId, memberId: will.memberId, role: "manager" });
+      const { page: now } = await page(will, pageId);
+      const oldPlace = [
+        [will, await will.shown({ kind: "leave", pageId, endTeam: true })],
+        [will, await will.shown({ kind: "save_page", pageId, expectedVersion: now.pageVersion, name: now.name, region: null, about: "Old words." })],
+        [mia, await mia.shown({ kind: "set_role", pageId, memberId: will.memberId, role: "writer" })],
+        [mia, await mia.shown({ kind: "remove_member", pageId, memberId: will.memberId })],
+      ] as const;
+      await mia.run({ kind: "remove_member", pageId, memberId: will.memberId });
+      await joinTeam(mia, pageId, will, "manager");
+      for (const [who, old] of oldPlace) await refused(who.run(old), "PRODUCER_STALE");
+      expect((await page(will, pageId))).toMatchObject({ page: { about: null }, me: { role: "manager" } });
+    });
+
     it("makes a second manager's invitation their own, so that it doesn't end with the first one's", async () => {
       const { mia, pageId } = await withTeam();
       const [bob, ana] = [await member("bob"), await member("ana")];
       await joinTeam(mia, pageId, bob, "manager");
       for (const by of [bob, mia]) expect(await by.run({ kind: "invite", pageId, memberId: ana.memberId, role: "writer" })).toMatchObject({ outcome: "done" });
-      expect(await ana.read({ view: "mine" })).toMatchObject({ invites: [{ by: { memberId: mia.memberId } }] });
+      expect(await ana.read({ view: "my_invites" })).toMatchObject({ rows: [{ by: { memberId: mia.memberId } }] });
       await mia.run({ kind: "remove_member", pageId, memberId: bob.memberId });
       expect(await ana.run({ kind: "answer_invite", pageId, accept: true })).toMatchObject({ outcome: "done" });
     });
@@ -493,7 +530,7 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
       const ana = await member("ana");
       await mia.run({ kind: "invite", pageId, memberId: ana.memberId, role: "writer" });
       expect(await world().postShows(await post(will, pageId))).toBe(true);
-      const commands: ProducerCommand[] = [
+      const commands: Said[] = [
         { kind: "invite", pageId, memberId: ana.memberId, role: "manager" }, { kind: "withdraw_invite", pageId, memberId: ana.memberId },
         { kind: "set_role", pageId, memberId: will.memberId, role: "manager" }, { kind: "remove_member", pageId, memberId: mia.memberId },
       ];
@@ -587,11 +624,11 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
       await invite(will, other, ben);
       await will.run({ kind: "leave", pageId, endTeam: false });
       expect((await mia.read({ view: "team", id: pageId })).invites).toMatchObject([{ memberId: ana.memberId }]);
-      expect((await ana.read({ view: "mine" })).invites).toMatchObject([{ role: "manager", by: { memberId: mia.memberId } }]);
-      expect((await ben.read({ view: "mine" })).invites).toMatchObject([{ page: { pageId: other } }]);
+      expect((await ana.read({ view: "my_invites" })).rows).toMatchObject([{ role: "manager", by: { memberId: mia.memberId } }]);
+      expect((await ben.read({ view: "my_invites" })).rows).toMatchObject([{ page: { pageId: other } }]);
       await mia.run({ kind: "leave", pageId, endTeam: true });
-      expect((await ben.read({ view: "mine" })).invites).toHaveLength(1);
-      expect((await ana.read({ view: "mine" })).invites).toEqual([]);
+      expect((await ben.read({ view: "my_invites" })).rows).toHaveLength(1);
+      expect((await ana.read({ view: "my_invites" })).rows).toEqual([]);
     });
 
     it("loses every place of a closed profile, and what that profile was asked", async () => {
@@ -674,7 +711,7 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
       expect((await page(will, pageId)).me).toMatchObject({ role: "writer", hiddenFor: "impersonation" });
       expect(await will.read({ view: "team", id: pageId })).toMatchObject({ hiddenFor: "impersonation" });
       expect((await will.read({ view: "mine" })).teams).toMatchObject([{ pageId, hiddenFor: "impersonation" }]);
-      expect((await ana.read({ view: "mine" })).invites).toMatchObject([{ page: { state: "hidden_page", pageId } }]);
+      expect((await ana.read({ view: "my_invites" })).rows).toMatchObject([{ page: { state: "hidden_page", pageId } }]);
       await refused(post(will, pageId), "PRODUCER_HIDDEN");
       await refused(mia.run({ kind: "invite", pageId, memberId: stranger.memberId, role: "writer" }), "PRODUCER_HIDDEN");
       await refused(ana.run({ kind: "answer_invite", pageId, accept: true }), "PRODUCER_HIDDEN");
@@ -703,7 +740,7 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
 
     it("keeps one person's claims, invitations and follows on two pages apart", async () => {
       const [one, two, ana] = [await withTeam("One"), await withTeam("Two"), await member("ana")];
-      const asked = async () => (await ana.read({ view: "mine" })).invites.map((row) => row.page.pageId);
+      const asked = async () => (await ana.read({ view: "my_invites" })).rows.map((row) => row.page.pageId);
       await invite(one.mia, one.pageId, ana);
       await invite(two.mia, two.pageId, ana, "manager");
       expect((await page(ana, two.pageId)).me).toMatchObject({ invitedAs: "manager" });
@@ -719,8 +756,8 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
       for (const pageId of [three, four]) await claim(ana, pageId);
       await world().follow(ana.accountId, three);
       await ana.run({ kind: "withdraw_claim", pageId: four });
-      expect((await page(ana, three)).me).toMatchObject({ claimWaits: true, iFollow: "yes" });
-      expect((await page(ana, four)).me).toMatchObject({ claimWaits: false, iFollow: "no" });
+      expect((await page(ana, three)).me).toMatchObject({ claimId: expect.any(String), iFollow: "yes" });
+      expect((await page(ana, four)).me).toMatchObject({ claimId: null, iFollow: "no" });
       expect((await page(one.mia, three)).me).toMatchObject({ iFollow: "no" });
     });
   });

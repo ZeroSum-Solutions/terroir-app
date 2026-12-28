@@ -42,7 +42,7 @@ function Own({ id, accountId, check }: { id: string; accountId: string; check: n
   const { send, busy, problem: refusedSave, reset } = useProducerCommand(accountId);
   const { said, say, unsay } = useSaid();
   /** The page that the form stands on. Each new `start` is a form without changes. */
-  const [form, setForm] = useState<{ page: Page; start: number } | null>(null);
+  const [form, setForm] = useState<{ page: Page; /** The stay on the team that it was opened in. */ placeId: string | null; start: number } | null>(null);
   const [typed, setTyped] = useState<Typed>({});
   /** The form starts over with a read that comes after this one and has this version at least. */
   const [awaited, setAwaited] = useState<{ after: Page | null; least: number; words?: string } | null>(null);
@@ -58,7 +58,7 @@ function Own({ id, accountId, check }: { id: string; accountId: string; check: n
   // Nobody loses what they typed to somebody else's save, and nobody starts to type on an old page.
   const follows = awaited ? newest !== awaited.after && (newest?.pageVersion ?? 0) >= awaited.least : !unsaved && busy === null && !unsure;
   if (newest && newest !== form?.page && (form === null || follows)) {
-    setForm({ page: newest, start: form === null || awaited || newest.pageVersion !== form.page.pageVersion ? (form?.start ?? 0) + 1 : form.start });
+    setForm({ page: newest, placeId: value?.me?.placeId ?? null, start: form === null || awaited || newest.pageVersion !== form.page.pageVersion ? (form?.start ?? 0) + 1 : form.start });
     setTyped({});
     setAwaited(null);
     if (awaited?.words) say(awaited.words);
@@ -75,18 +75,19 @@ function Own({ id, accountId, check }: { id: string; accountId: string; check: n
   if (form === null || (refusal && refusal.code !== "unknown" && !unsaved)) {
     return why ? <div className="grid gap-lg"><SaidLine said={said} />{why}</div> : <p role="status" className="text-control text-ink-soft">Loading…</p>;
   }
-  const { page, start } = form;
+  const { page, placeId, start } = form;
   return (
     <div className="grid gap-lg">
       {why}
       {value?.me?.hiddenFor ? <p className={RISK_NOTICE}>A moderator hid this page. Only its team sees it until it is restored. You can still change it.</p> : null}
       <SaidLine said={said} />
       <Form
-        page={page} start={start} typed={typed} unsaved={unsaved} waiting={awaited !== null} busy={busy !== null} problem={problem} back={back}
+        page={page} may={manages} start={start} typed={typed} unsaved={unsaved} waiting={awaited !== null} busy={busy !== null} problem={problem} back={back}
         onType={(field, text) => { setTyped({ ...typed, [field]: text }); unsay(); }}
         onSave={async (words) => {
+          if (placeId === null) return;
           setSentFrom(start);
-          const result = await send({ kind: "save_page", pageId: id, expectedVersion: page.pageVersion, ...words });
+          const result = await send({ kind: "save_page", pageId: id, placeId, expectedVersion: page.pageVersion, ...words });
           if (!result) return;
           say("The page is saved.");
           startOver(result.pageVersion ?? page.pageVersion + 1);
@@ -102,23 +103,24 @@ function Own({ id, accountId, check }: { id: string; accountId: string; check: n
 
 type Words = { name: string; region: string | null; about: string | null };
 
-function Form({ page, start, typed, unsaved, waiting, busy, problem, back, onType, onSave, onDrop }: {
-  page: Page; start: number; typed: Typed; unsaved: boolean; /** What is there now is being read. */ waiting: boolean;
+function Form({ page, may, start, typed, unsaved, waiting, busy, problem, back, onType, onSave, onDrop }: {
+  page: Page; /** Whether this person can still save. Who can’t may copy what they typed. */ may: boolean; start: number; typed: Typed; unsaved: boolean; /** What is there now is being read. */ waiting: boolean;
   busy: boolean; problem: Refused | null; back: [string, string]; onType: (field: keyof Typed, text: string) => void;
   onSave: (words: Words) => void; /** Drops what was typed and starts from what is there now. */ onDrop: () => void;
 }) {
   const { problems, refuse, line } = useFieldProblems(start);
   const unsure = problem?.code === "unknown";
   // While nobody knows if it was saved, the same words can go out again, and only those: others would meet the first ones.
-  const locked = busy || waiting || unsure;
+  const locked = busy || waiting || unsure || !may;
   const held = useLeaveGuardWithWords(busy || unsaved, busy ? "The page is being saved. Wait for the answer."
+    : !may ? "What you typed is not saved, and you can’t save it now. Copy what you need, drop your changes, then leave."
     : unsure ? "We don’t know yet if this was saved. Press “Save page” again, or drop your changes, then leave." : "What you typed is not saved yet. Save it, or drop your changes, then leave.");
   const now = (field: keyof Typed) => typed[field] ?? page[field] ?? "";
   const field = (name: keyof Typed) => ({ id: "page", name, problems, value: now(name), readOnly: locked, autoComplete: "off", autoCapitalize: "words" });
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || waiting) return;
+    if (busy || waiting || !may) return;
     const name = tidyName(now("name"));
     const wrong = producerNameKey(name) === producerNameKey(page.name) ? nameProblem(name) : `Keep the name “${page.name}”. You can change its capitals, accents and signs, but not its words.`;
     if (refuse(event.currentTarget, { name: wrong })) return;
@@ -141,9 +143,9 @@ function Form({ page, start, typed, unsaved, waiting, busy, problem, back, onTyp
       ) : null}
       {line}
       {held}
-      {(problem || held) && !busy ? <div><PressButton disabled={waiting} onClick={onDrop}>Drop my changes and show the newest</PressButton></div> : null}
+      {(problem || held || !may) && !busy ? <div><PressButton disabled={waiting} onClick={onDrop}>{may ? "Drop my changes and show the newest" : "Drop my changes"}</PressButton></div> : null}
       <div className="flex flex-wrap gap-xs">
-        <PressButton type="submit" tone="primary" size="lg" busy={busy || waiting}>{busy ? "Saving…" : "Save page"}</PressButton>
+        <PressButton type="submit" tone="primary" size="lg" busy={busy || waiting} disabled={!may}>{busy ? "Saving…" : "Save page"}</PressButton>
         <Link href={back[0]} onClick={guarded(back[0])} className={SECONDARY_LINK}>{back[1]}</Link>
       </div>
     </form>

@@ -20,7 +20,7 @@ drop function public.write_producer(uuid,jsonb),public.read_producers(jsonb),pub
  member_internal.producers_view(public.member_profiles,jsonb),member_internal.producer_query_ok(jsonb,text[]),member_internal.first_fifty(jsonb),member_internal.page_name(uuid),
  member_internal.page_card(public.producer_pages),member_internal.judge_claim(public.member_profiles,jsonb),member_internal.act_on_page(public.member_profiles,jsonb),
  member_internal.producer_command_ok(jsonb),member_internal.end_page_place(uuid,uuid,text,uuid),member_internal.only_manager(uuid,uuid),member_internal.end_page_team(uuid,text),
- member_internal.can_act_now(uuid),member_internal.page_hidden_for(uuid),member_internal.page_party(uuid,uuid),member_internal.page_role(uuid,uuid),member_internal.page_team(uuid);
+ member_internal.can_join_team(uuid,uuid),member_internal.can_act_now(uuid),member_internal.page_hidden_for(uuid),member_internal.page_party(uuid,uuid),member_internal.page_role(uuid,uuid),member_internal.page_place(uuid,uuid),member_internal.page_team(uuid);
 drop table public.producer_saves,public.producer_history,public.producer_invites,public.producer_places,public.producer_decisions,public.producer_claims,public.producer_pages;
 drop index public.wine_pages_producer_key_idx;
 drop function member_internal.producer_words_ok(jsonb,integer,boolean),member_internal.producer_name_ok(text),member_internal.producer_search(text),member_internal.producer_key(text),

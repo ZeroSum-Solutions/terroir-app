@@ -13,7 +13,7 @@ vi.mock("next/headers", () => ({ cookies: async () => jar }));
 const ORIGIN = "http://127.0.0.1:3100", SERVER_KEY = "synthetic-server-key";
 const rpc = (name: string) => `POST /rest/v1/rpc/${name}`;
 const [WRITE, READ, PUBLIC, ME] = ["write_producer", "read_producers", "public_producers", "read_my_membership"].map(rpc);
-const [pageId, claimId, wineId, memberId, operationKey, third] = ["a1", "a2", "a3", "b1", "e1", "c3"].map((end) => `00000000-0000-4000-8000-0000000000${end}`);
+const [pageId, claimId, wineId, memberId, operationKey, third, placeId, inviteId] = ["a1", "a2", "a3", "b1", "e1", "c3", "d1", "d2"].map((end) => `00000000-0000-4000-8000-0000000000${end}`);
 
 const raise = (message: string, code = "42501", status = 403) => () => Response.json({ code, message, details: null, hint: null }, { status });
 const says = (value: unknown) => () => Response.json(value);
@@ -35,23 +35,24 @@ function saidYes(): string {
 }
 
 const at = "2026-12-28T10:00:00.000000Z";
-const save = { kind: "save_page", pageId, expectedVersion: 1, name: "Example Estate", region: "A valley", about: "We make wine." };
+const save = { kind: "save_page", pageId, placeId, expectedVersion: 1, name: "Example Estate", region: "A valley", about: "We make wine." };
 const saved = { version: 1, operationKey, replayed: false, pageId, claimId: null, pageVersion: null, outcome: "done" };
 const UNSURE = "We don't know if this went through. Try again in a moment.";
 const NOTHING = expect.stringContaining("this try changed nothing") as string;
 const INVALID = { status: 400, code: "PRODUCER_REQUEST_INVALID", message: "Something in this request isn't right." };
 
 const card = { pageId, name: "Example Estate", country: "FR", region: null, claimed: true };
-const me = { role: "manager", hiddenFor: null, invitedAs: null, claimWaits: false, iFollow: "no" };
+const me = { role: "manager", placeId, hiddenFor: null, invitedAs: null, inviteId: null, claimId: null, iFollow: "no" };
 const person = { state: "member", memberId, handle: "alice_example", displayName: "Alice Example" };
 const bodies = {
   directory: { rows: [card], next: "next page" },
   page: { page: { ...card, about: null, photos: [], pageVersion: 1 }, me: null as null | typeof me },
   wines: { rows: [{ wineId, name: "A red" }], next: null },
   of_wine: { pages: [card] },
-  mine: { teams: [{ pageId, name: card.name, role: "manager", since: at, hiddenFor: null, onlyManager: true }], invites: [] },
+  mine: { teams: [{ pageId, placeId, name: card.name, role: "manager", since: at, hiddenFor: null, onlyManager: true }] },
+  my_invites: { rows: [], next: null },
   my_claims: { rows: [], next: null },
-  team: { page: card, hiddenFor: null, role: "manager", members: [{ memberId, person, isMe: true, role: "manager", since: at }], invites: [] },
+  team: { page: card, hiddenFor: null, role: "manager", members: [{ memberId, placeId, person, isMe: true, role: "manager", since: at }], invites: [] },
   history: { rows: [], next: null },
   claims: { rows: [], next: null },
 };
@@ -73,10 +74,10 @@ afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(
 
 describe("what a person does with a producer's page", () => {
   it.each([
-    [{ kind: "add_page", name: "Example Estate", country: "FR" }, {}], [{ kind: "claim", pageId, statement: "I work there." }, { claimId }], [{ kind: "withdraw_claim", pageId }, {}],
-    [save, { pageVersion: 2 }], [{ kind: "invite", pageId, memberId, role: "writer" }, {}], [{ kind: "withdraw_invite", pageId, memberId }, {}],
-    [{ kind: "answer_invite", pageId, accept: true }, {}], [{ kind: "set_role", pageId, memberId, role: "manager" }, {}], [{ kind: "remove_member", pageId, memberId }, {}],
-    [{ kind: "leave", pageId, endTeam: true }, {}], [{ kind: "decide_claim", claimId, accept: true, note: "It fits.", claimsSeen: 1 }, { claimId }],
+    [{ kind: "add_page", name: "Example Estate", country: "FR" }, {}], [{ kind: "claim", pageId, statement: "I work there." }, { claimId }], [{ kind: "withdraw_claim", pageId, claimId }, { claimId }],
+    [save, { pageVersion: 2 }], [{ kind: "invite", pageId, memberId, role: "writer" }, {}], [{ kind: "withdraw_invite", pageId, memberId, inviteId }, {}],
+    [{ kind: "answer_invite", pageId, inviteId, accept: true }, {}], [{ kind: "set_role", pageId, memberId, placeId, role: "manager" }, {}], [{ kind: "remove_member", pageId, memberId, placeId }, {}],
+    [{ kind: "leave", pageId, placeId, endTeam: true }, {}], [{ kind: "decide_claim", claimId, accept: true, note: "It fits.", claimsSeen: 1 }, { claimId }],
     [{ kind: "end_team", claimId, falseClaim: true, note: "It was false." }, { claimId }],
   ])("goes whole to the database, with their token and their key: $kind", async (command, more) => {
     const token = await signIn(), answer = { ...saved, kind: command.kind, ...more };
@@ -85,7 +86,7 @@ describe("what a person does with a producer's page", () => {
     expect(calls.map((call) => [call.what, call.token])).toEqual([["GET user", token], [WRITE, token]]);
     expect(calls[1].body).toEqual({ p_operation_key: operationKey, p_command: command });
     // An answer to another request is no answer.
-    const wrongs = [{ ...answer, operationKey: third }, { ...answer, kind: "elsewhere" }, ...("pageId" in command ? [{ ...answer, pageId: third }] : []), ...(["decide_claim", "end_team"].includes(command.kind) ? [{ ...answer, claimId: third }] : [])];
+    const wrongs = [{ ...answer, operationKey: third }, { ...answer, kind: "elsewhere" }, ...("pageId" in command ? [{ ...answer, pageId: third }] : []), ...(["decide_claim", "end_team", "withdraw_claim"].includes(command.kind) ? [{ ...answer, claimId: third }] : [])];
     for (const wrong of wrongs) {
       replies.set(WRITE, says(wrong));
       expect(await post(command)).toMatchObject({ status: 503, code: "PRODUCER_UNCONFIRMED", message: UNSURE });
@@ -127,7 +128,7 @@ describe("what a person does with a producer's page", () => {
     expect(await post(save)).toMatchObject({ status: 401, code: "SETUP_AUTH_REQUIRED" });
     await signIn();
     for (const headers of [{ Origin: "https://elsewhere.example" }, {}] as Record<string, string>[]) expect(await told(await send(written(save), headers))).toMatchObject({ status: 403, code: "NOT_ALLOWED" });
-    for (const command of [{ kind: "claim", pageId }, { ...save, actorId: third }, { ...save, name: "Terroir Support" }, { kind: "leave", pageId }, { kind: "toString" }]) {
+    for (const command of [{ kind: "claim", pageId }, { ...save, actorId: third }, { ...save, name: "Terroir Support" }, { kind: "leave", pageId, placeId }, { kind: "leave", pageId, endTeam: false }, { kind: "withdraw_claim", pageId }, { kind: "toString" }]) {
       expect(await post(command)).toMatchObject({ status: 400, code: "PRODUCER_REQUEST_INVALID" });
     }
     for (const body of [written(save).padEnd(16385), "{"]) expect(await told(await send(body))).toMatchObject({ status: 400, code: "PRODUCER_REQUEST_INVALID" });
@@ -166,7 +167,7 @@ describe("reading producers", () => {
   ] as const;
   const SHARED = [...LISTS, ["page", `?view=page&id=${pageId}`, { view: "page", id: pageId }]] as const;
   const OWN = [
-    ["mine", "?view=mine", { view: "mine" }], ["my_claims", "?view=my_claims&after=next", { view: "my_claims", after: "next" }],
+    ["mine", "?view=mine", { view: "mine" }], ["my_claims", "?view=my_claims&after=next", { view: "my_claims", after: "next" }], ["my_invites", "?view=my_invites&after=next", { view: "my_invites", after: "next" }],
     ["team", `?view=team&id=${pageId}`, { view: "team", id: pageId }], ["history", `?view=history&id=${pageId}`, { view: "history", id: pageId }],
     ["claims", `?view=claims&state=waiting&pageId=${pageId}`, { view: "claims", state: "waiting", pageId }],
   ] as const;
@@ -236,7 +237,7 @@ describe("reading producers", () => {
   });
 
   it("keeps a person's own views for people who are signed in and joined", async () => {
-    for (const [, query] of OWN) expect(await get(query, saidYes())).toMatchObject({ status: 401 });
+    for (const [, query] of OWN) expect(await get(query, saidYes())).toEqual({ status: 401, code: "SETUP_AUTH_REQUIRED", message: PRODUCER_REFUSALS.SETUP_AUTH_REQUIRED.message });
     expect(calls).toEqual([]);
     await signIn();
     replies.set(READ, raise("PEOPLE_NOT_JOINED"));

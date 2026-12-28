@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest";
 import { FakeProducers, type ProducersWorld } from "./fake";
 import {
   PRODUCER_HOURLY_ALLOWANCES, PRODUCER_NAME_MAX, PRODUCER_PAGE_LIMIT, producerNameKey, TEAM_MAX, TEAMS_PER_PERSON, WAITING_CLAIMS_MAX,
-  type ProducerCommand, type ProducerQuery, type ProducerRequest, type ProducerRole,
+  type ProducerQuery, type ProducerRequest, type ProducerRole,
 } from "./port";
-import { hands, nobody, refused, stage, type Hands } from "./fake-stage";
+import { hands, nobody, refused, stage, type Hands, type Said } from "./fake-stage";
 
 /** Standing, what the page says, who acted, wines, lists and requests. The adapter runs the same rules on the local database. */
 function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) {
@@ -24,9 +24,10 @@ function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld
       await will.run({ kind: "invite", pageId, memberId: ana.memberId, role: "writer" });
       const { mia: boss, pageId: second } = await withTeam("Second");
       await boss.run({ kind: "invite", pageId: second, memberId: will.memberId, role: "writer" });
+      const unsaid = await will.shown({ kind: "withdraw_invite", pageId, memberId: ana.memberId });
       if (standing) await world().setStanding(will.accountId, standing);
       else await world().setSwitch(false);
-      const commands: ProducerCommand[] = [
+      const commands: Said[] = [
         { kind: "add_page", name: own("New"), country: "FR" }, { kind: "claim", pageId: third, statement: "Mine." },
         { kind: "save_page", pageId, expectedVersion: 1, name: own("Estate"), region: null, about: null }, { kind: "invite", pageId, memberId: boss.memberId, role: "writer" },
         { kind: "set_role", pageId, memberId: mia.memberId, role: "writer" }, { kind: "remove_member", pageId, memberId: mia.memberId },
@@ -36,18 +37,20 @@ function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld
       await refused(post(will, pageId), code);
       expect((await will.read({ view: "mine" })).teams).toMatchObject([{ pageId }]);
       expect((await will.read({ view: "my_claims" })).rows).toMatchObject([{ state: "waiting" }]);
-      await will.run({ kind: "withdraw_invite", pageId, memberId: ana.memberId });
+      // Its answer names the page's version and it writes in the page's history, so a suspended manager can't take back an invitation either.
+      if (code === "SAFETY_SUSPENDED") await refused(will.run(unsaid), code);
+      else await will.run(unsaid);
       await will.run({ kind: "answer_invite", pageId: second, accept: false });
       await will.run({ kind: "withdraw_claim", pageId: other });
       await will.run({ kind: "leave", pageId, endTeam: false });
-      expect(await will.read({ view: "mine" })).toEqual({ teams: [], invites: [] });
+      expect(await will.read({ view: "mine" })).toEqual({ teams: [] });
     });
 
     it("is asked before anything about the page", async () => {
       const ana = await member("ana");
       const { pageId } = await withTeam();
       await world().setStanding(ana.accountId, { suspended: true });
-      const commands: ProducerCommand[] = [
+      const commands: Said[] = [
         { kind: "claim", pageId: nobody, statement: "Mine." }, { kind: "save_page", pageId, expectedVersion: 1, name: own("Estate"), region: null, about: null },
         { kind: "invite", pageId, memberId: nobody, role: "writer" }, { kind: "set_role", pageId, memberId: nobody, role: "writer" }, { kind: "answer_invite", pageId, accept: true },
       ];
@@ -67,7 +70,7 @@ function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld
     it("lets nobody act or see what is theirs alone without a profile", async () => {
       const { pageId } = await withTeam();
       const stranger = hands(world(), { accountId: crypto.randomUUID(), memberId: nobody });
-      const own: ProducerQuery[] = [{ view: "mine" }, { view: "my_claims" }, { view: "team", id: pageId }, { view: "history", id: pageId }, { view: "claims", state: "waiting" }];
+      const own: ProducerQuery[] = [{ view: "mine" }, { view: "my_invites" }, { view: "my_claims" }, { view: "team", id: pageId }, { view: "history", id: pageId }, { view: "claims", state: "waiting" }];
       for (const query of own) {
         await refused(visitor().read(query), "SETUP_AUTH_REQUIRED");
         await refused(stranger.read(query), "PEOPLE_NOT_JOINED");
@@ -311,11 +314,11 @@ function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld
 
     it("is refused when another account is signed in, or when it doesn't fit", async () => {
       const [ana, ben] = [await member("ana"), await member("ben")];
-      const request = { version: 1 as const, accountId: ben.accountId, operationKey: crypto.randomUUID(), command: { kind: "withdraw_claim" as const, pageId: nobody } };
+      const request = { version: 1 as const, accountId: ben.accountId, operationKey: crypto.randomUUID(), command: { kind: "withdraw_claim" as const, pageId: nobody, claimId: nobody } };
       expect(await world().as(ana.accountId).run(request)).toEqual({ ok: false, refusal: "ACCOUNT_CHANGED" });
       expect(await world().as(ana.accountId).run({ ...request, actor: ana.accountId } as never)).toEqual({ ok: false, refusal: "PRODUCER_REQUEST_INVALID" });
       expect(await world().as(ana.accountId).read({ view: "everything" } as never)).toEqual({ ok: false, refusal: "PRODUCER_REQUEST_INVALID" });
-      for (const query of [{ view: "directory", after: "made-up" }, { view: "my_claims", after: "made-up" }] as const) await refused(ana.read(query), "PRODUCER_REQUEST_INVALID");
+      for (const query of [{ view: "directory", after: "made-up" }, { view: "my_claims", after: "made-up" }, { view: "my_invites", after: "made-up" }] as const) await refused(ana.read(query), "PRODUCER_REQUEST_INVALID");
     });
 
     it("goes on after a row that a moderator hid as after one that never was", async () => {
@@ -343,7 +346,7 @@ function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld
       expect((await visitor().read({ view: "directory", name: own("") })).rows.map(({ pageId }) => pageId)).toEqual(inOrder);
       const guest = await member("guest");
       for (const pageId of ids) await invite(ana, pageId, guest);
-      expect((await guest.read({ view: "mine" })).invites.map((one) => one.page.pageId)).toEqual([...ids].reverse());
+      expect((await guest.read({ view: "my_invites" })).rows.map((one) => one.page.pageId)).toEqual([...ids].reverse());
     });
   });
 }
@@ -482,7 +485,7 @@ describe("producers in memory", () => {
         await decide(await claim(boss, ids[i]));
         await invite(boss, ids[i], guest);
       }
-      expect((await guest.read({ view: "mine" })).invites.map((one) => one.page.pageId)).toEqual(ids.slice(1).reverse());
+      expect((await guest.read({ view: "my_invites" })).rows.map((one) => one.page.pageId)).toEqual(ids.slice(1).reverse());
     });
 
     it("never hands out the answer it keeps", async () => {

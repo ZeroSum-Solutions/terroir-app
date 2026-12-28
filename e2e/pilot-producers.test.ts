@@ -87,11 +87,12 @@ test("a member adds and claims a producer, a moderator says yes, and the team ed
   await beaPage.goto(team);
   await expect(beaPage.getByText("You are a writer.", { exact: false }).first()).toBeVisible();
   // A writer can't change the page, whatever the browser sends.
-  const { accountId } = await (await beaPage.request.get(`/api/pilot/producers?view=mine`)).json() as { accountId: string };
+  const { accountId, body: { teams } } = await (await beaPage.request.get(`/api/pilot/producers?view=mine`)).json() as { accountId: string; body: { teams: { pageId: string; placeId: string }[] } };
+  const { placeId } = teams.find(({ pageId }) => pageId === id)!;
   const save = async () => {
     const sent = await beaPage.request.post("/api/pilot/producers", {
       headers: { origin: new URL(beaPage.url()).origin },
-      data: { version: 1, accountId, operationKey: crypto.randomUUID(), command: { kind: "save_page", pageId: id, expectedVersion: 2, name: producer, region: null, about: "Not hers to say." } },
+      data: { version: 1, accountId, operationKey: crypto.randomUUID(), command: { kind: "save_page", pageId: id, placeId, expectedVersion: 2, name: producer, region: null, about: "Not hers to say." } },
     });
     return [sent.status(), (await sent.json() as { code?: string }).code];
   };

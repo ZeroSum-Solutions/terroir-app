@@ -3,7 +3,7 @@ import type { z } from "zod";
 import { PRODUCER_REFUSALS, producerQuerySchema, producerViewAnswerSchema, type ProducerQuery, type ProducerView } from "@/domains/pilot/producers/port";
 import { openAccountReader, openConsumerReader } from "@/lib/pilot/public-read";
 import { NO_STORE } from "@/lib/pilot/scope-context";
-import { words } from "./producers-answers";
+import { refuse, words } from "./producers-answers";
 
 type Answer = z.infer<ReturnType<typeof producerViewAnswerSchema>>;
 type Read = { value: Answer } | Response;
@@ -25,7 +25,9 @@ async function read(request: Request, query: ProducerQuery): Promise<Read> {
   const args = { p_query: query };
   if (!OPEN.includes(query.view)) {
     const account = await openAccountReader();
-    return account instanceof Response ? account : account.read<Answer>("read_producers", args, answerFor(query, account.accountId), REFUSALS);
+    // Its 401 names no code, and the page has to know this one from a fault: what it shows is for one person.
+    if (account instanceof Response) return account.status === 401 ? refuse("SETUP_AUTH_REQUIRED") : account;
+    return account.read<Answer>("read_producers", args, answerFor(query, account.accountId), REFUSALS);
   }
   const reader = await openConsumerReader(request);
   if (reader instanceof Response) return reader;

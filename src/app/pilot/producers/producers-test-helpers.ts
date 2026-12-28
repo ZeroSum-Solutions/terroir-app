@@ -2,8 +2,9 @@ import { act, type ReactElement } from "react";
 import { vi } from "vitest";
 
 import { FakeProducers } from "@/domains/pilot/producers/fake";
+import { asShown, type Said } from "@/domains/pilot/producers/fake-stage";
 import {
-  PRODUCER_REFUSALS, producerRequestSchema, type ProducerCommand, type ProducerQuery, type ProducerRefusalCode, type ProducerRequest, type ProducerResult,
+  PRODUCER_REFUSALS, producerRequestSchema, type ProducerQuery, type ProducerRefusalCode, type ProducerRequest, type ProducerResult,
 } from "@/domains/pilot/producers/port";
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, click, mount } from "@/test/render";
@@ -53,10 +54,11 @@ export function pretendProducers() {
 export const refusal = (code: string, status: number, message = "From the server.") => Response.json({ code, message }, { status });
 export const lost = () => new Response("<html>", { status: 502 });
 
-/** Sends commands as one person, past the screen, and answers with the last result. */
-export async function run(world: FakeProducers, accountId: string, ...commands: ProducerCommand[]): Promise<ProducerResult> {
+/** Sends commands as one person, past the screen, with the ids that are there now, and answers with the last result. */
+export async function run(world: FakeProducers, accountId: string, ...commands: Said[]): Promise<ProducerResult> {
   let last: ProducerResult | null = null;
-  for (const command of commands) {
+  for (const said of commands) {
+    const command = await asShown(world.as(accountId), said);
     const request: ProducerRequest = { version: 1, accountId, operationKey: crypto.randomUUID(), command };
     const answer = await world.as(accountId).run(request);
     if (!answer.ok) throw new Error(answer.refusal);

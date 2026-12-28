@@ -54,14 +54,14 @@ function useNote(id: string, { note, onNote }: Pick<Props, "note" | "onNote">, b
 
 /** Yes or no to a claim that waits. */
 export function DecideSheet({ opened, now, accountId, onStale, onClose, onDone, ...kept }: Props) {
-  const { claimId, page, person, hidden, statement, othersWaiting, claimsMade } = now ?? opened;
+  const { claimId, page, person, hidden, statement, eligible, othersWaiting, claimsMade } = now ?? opened;
   const { send, busy, problem } = useProducerCommand(accountId);
   const { read, drawn, missing } = useNote("claim-note", kept, busy !== null);
   const accepting = busy?.kind === "decide_claim" && busy.accept;
   /** Why a yes can't be given now. A yes closes every other claim on the page, so it needs a look at each of them, which this sheet covers. */
   const never = [
     hidden ? "A moderator hid this page. You can only say yes once it is restored." : null,
-    person.state === "member" ? null : "This person can’t run a page now. You can decline the claim, or leave it until they can.",
+    eligible ? null : "This person can’t run a page now. You can decline the claim, or leave it until they can.",
     claimsMade === opened.claimsMade && problem?.code !== "PRODUCER_STALE" ? null : "Another claim on this page came in after you opened this one. Read it in the list before you say yes. Your reason stays here meanwhile.",
   ].filter((why) => why !== null);
   async function decide(accept: boolean) {

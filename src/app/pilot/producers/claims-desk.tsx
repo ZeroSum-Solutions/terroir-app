@@ -37,7 +37,7 @@ export function ClaimsDesk({ state, of }: { state: ClaimsState; /** Only the cla
   const { changes } = useSessionRevision();
   const [kept, setKept] = useState<{ owner: string; notes: Notes }>({ owner: "", notes: {} });
   return (
-    <SignedInOnly why="Sign in to open the claims.">
+    <SignedInOnly sheetsAside why="Sign in to open the claims.">
       {(accountId, check) => {
         const owner = `${accountId} ${changes}`;
         return <Claims key={accountId} state={state} of={of} accountId={accountId} check={check} notes={kept.owner === owner ? kept.notes : {}} onNotes={(notes) => setKept({ owner, notes })} />;

@@ -4870,6 +4870,7 @@ export type Database = {
       }
       producer_invites: {
         Row: {
+          invite_id: string
           invited_at: string
           invited_by: string
           member_id: string
@@ -4877,6 +4878,7 @@ export type Database = {
           role: string
         }
         Insert: {
+          invite_id?: string
           invited_at?: string
           invited_by: string
           member_id: string
@@ -4884,6 +4886,7 @@ export type Database = {
           role: string
         }
         Update: {
+          invite_id?: string
           invited_at?: string
           invited_by?: string
           member_id?: string

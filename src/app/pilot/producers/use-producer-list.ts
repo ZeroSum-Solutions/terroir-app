@@ -7,7 +7,7 @@ import { useSessionRevision } from "../setup/setup-api";
 import { readProducers, type Refused } from "./producers-api";
 import { useAnswerFor } from "./use-answer-for";
 
-type ListView = "directory" | "wines" | "my_claims" | "history" | "claims";
+type ListView = "directory" | "wines" | "my_claims" | "my_invites" | "history" | "claims";
 type Row<V extends ListView> = ProducerRead<V>["rows"][number];
 type Task = "first" | "more";
 

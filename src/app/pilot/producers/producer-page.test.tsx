@@ -115,22 +115,25 @@ describe("a producer's page", () => {
     expect([alertText(), document.body.textContent]).toEqual([PRODUCER_REFUSALS.PRODUCER_NOT_FOUND.message, expect.not.stringContaining("Bodega Ejemplo")]);
   });
 
-  it("lets an open report be finished when the page is gone meanwhile, and says so after it", async () => {
-    const pageId = await add("Bodega Ejemplo");
-    await open(<ProducerPage id={pageId} />, await server.world.join("bo_test"));
-    button("Report")!.focus();
+  it("takes the page away at once when it is refused, also from under an open sheet", async () => {
+    const pageId = await add("Bodega Ejemplo"), bo = await server.world.join("bo_test");
+    await accept(server.world, ana.accountId, pageId);
+    await run(server.world, ana.accountId, { kind: "invite", pageId, memberId: bo.memberId, role: "writer" });
+    await run(server.world, bo.accountId, { kind: "answer_invite", pageId, accept: true });
+    await open(<ProducerPage id={pageId} />, bo);
     await press("Report");
-    const note = () => document.querySelector("dialog textarea") as HTMLTextAreaElement | null;
-    await type(note()!, "An invented note");
-    await server.world.setHidden(pageId, true);
-    await comeBack();
-    expect([note()?.value, document.querySelector("h1")?.textContent]).toEqual(["An invented note", "Bodega Ejemplo"]);
-    // No answer brings nothing back.
+    await type(document.querySelector("dialog textarea") as HTMLTextAreaElement, "An invented note");
+    // No answer is no refusal.
     server.nextRead = [lost()];
     await comeBack();
-    expect(note()?.value).toBe("An invented note");
-    await press("Not now");
-    expect([alertText(), text()]).toEqual([PRODUCER_REFUSALS.PRODUCER_NOT_FOUND.message, expect.not.stringContaining("Bodega Ejemplo")]);
+    expect(document.querySelector<HTMLTextAreaElement>("dialog textarea")?.value).toBe("An invented note");
+    // Its team still sees a hidden page. Then this person is taken off the team.
+    await server.world.setHidden(pageId, true);
+    await comeBack();
+    expect(dialog()).not.toBeNull();
+    await run(server.world, ana.accountId, { kind: "remove_member", pageId, memberId: bo.memberId });
+    await comeBack();
+    expect([dialog(), alertText(), text()]).toEqual([null, PRODUCER_REFUSALS.PRODUCER_NOT_FOUND.message, expect.not.stringContaining("Bodega Ejemplo")]);
     expect(document.activeElement?.tagName).toBe("H1");
   });
 
@@ -138,14 +141,13 @@ describe("a producer's page", () => {
     const pageId = await add("Bodega Ejemplo");
     await open(<ProducerPage id={pageId} />, await server.world.join("bo_test"));
     await press("Report");
-    await server.world.setHidden(pageId, true);
     await comeBack();
-    await server.world.setHidden(pageId, false);
+    await server.world.setHidden(pageId, true);
     await press("Not now");
-    expect([alertText(), document.querySelector("h1")?.textContent, button("Report")]).toEqual([null, "Bodega Ejemplo", expect.anything()]);
+    expect(alertText()).toBe(PRODUCER_REFUSALS.PRODUCER_NOT_FOUND.message);
   });
 
-  it("keeps what is typed on a sheet for who typed it, and for nobody after the sign-in has ended", async () => {
+  it("keeps nothing that is typed on a sheet for anybody else", async () => {
     const pageId = await add("Bodega Ejemplo"), bo = await server.world.join("bo_test");
     const typing = async () => {
       await cleanup();
@@ -154,12 +156,6 @@ describe("a producer's page", () => {
       await press("Report");
       await type(document.querySelector("dialog textarea") as HTMLTextAreaElement, "Private");
     };
-    // Their own age answer ran out.
-    await typing();
-    await server.world.setStanding(bo.accountId, { ageConfirmed: false });
-    await comeBack();
-    expect(dialog()?.querySelector("textarea")?.value).toBe("Private");
-    await server.world.setStanding(bo.accountId, { ageConfirmed: true });
     // The page still shows, for a visitor too.
     await typing();
     server.signedIn = null;
@@ -171,15 +167,11 @@ describe("a producer's page", () => {
     await server.world.setHidden(pageId, true);
     await comeBack();
     expect([dialog(), alertText()]).toEqual([null, PRODUCER_REFUSALS.PRODUCER_NOT_FOUND.message]);
-    // An answer that waited goes with the sheet, when a newer one takes that away.
+    // Nor one that names no code.
     await typing();
-    await server.world.setHidden(pageId, true);
+    server.nextRead = [Response.json({ message: "Sign in again to continue." }, { status: 401 })];
     await comeBack();
-    await server.world.setHidden(pageId, false);
-    server.signedIn = null;
-    server.reads = [];
-    await comeBack();
-    expect([dialog(), alertText(), document.querySelector("h1")?.textContent, server.reads.filter((read) => read.startsWith("?view=page"))]).toEqual([null, null, "Bodega Ejemplo", [expect.anything()]]);
+    expect([dialog(), alertText()]).toEqual([null, PRODUCER_REFUSALS.SETUP_AUTH_REQUIRED.message]);
   });
 
   it("lets somebody on the team finish a report while a moderator hides the page", async () => {

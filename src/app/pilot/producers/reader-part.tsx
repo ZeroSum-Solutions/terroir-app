@@ -27,9 +27,10 @@ export function ReaderPart({ page, me, accountId, onChanged }: Props) {
   const { send, busy, problem, reset, forget } = useProducerCommand(accountId);
   const { said, say, unsay } = useSaid();
   // The next claim that waits is another one, wherever it was sent from.
-  useEffect(() => { if (me.claimWaits) reset(); else forget(); }, [me.claimWaits, reset, forget]);
+  useEffect(() => { if (me.claimId !== null) reset(); else forget(); }, [me.claimId, reset, forget]);
+  const { claimId } = me;
   async function takeBack() {
-    if (await send({ kind: "withdraw_claim", pageId: page.pageId })) say("You took your claim back.");
+    if (claimId !== null && await send({ kind: "withdraw_claim", pageId: page.pageId, claimId })) say("You took your claim back.");
     // Also after a refusal: a moderator may have answered it meanwhile.
     onChanged();
   }
@@ -38,13 +39,13 @@ export function ReaderPart({ page, me, accountId, onChanged }: Props) {
       {/* Above whatever this person can do now, or a claim that a moderator ended would look as if it had been taken back. */}
       {problem ? (
         <div className="grid justify-items-start gap-sm">
-          <SheetProblem>{me.claimWaits ? problem.words : "Your claim doesn’t wait any more. “Your producers” shows what became of it."}</SheetProblem>
-          {me.claimWaits ? null : <YoursLink />}
+          <SheetProblem>{claimId !== null ? problem.words : "Your claim doesn’t wait any more. “Your producers” shows what became of it."}</SheetProblem>
+          {claimId !== null ? null : <YoursLink />}
         </div>
       ) : null}
       {me.role !== null ? <Part title="Your team" words={`You are ${ROLE_WORDS[me.role].a} of this page.`} href={manageHref(page.pageId)} link="Open the team page" />
         : me.invitedAs !== null ? <Part title="You’re invited" words={`This page’s team asks you to join as ${ROLE_WORDS[me.invitedAs].a}.`} href={MANAGE} link="Answer the invitation" />
-          : <Claim page={page} waits={me.claimWaits} accountId={accountId} said={said} taking={busy !== null} onTakeBack={takeBack} onOpen={() => { unsay(); reset(); }} onChanged={onChanged} />}
+          : <Claim page={page} waits={claimId !== null} accountId={accountId} said={said} taking={busy !== null} onTakeBack={takeBack} onOpen={() => { unsay(); reset(); }} onChanged={onChanged} />}
     </>
   );
 }

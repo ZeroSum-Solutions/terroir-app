@@ -3,18 +3,60 @@ import { beforeEach, expect } from "vitest";
 import type { ProducersWorld } from "./fake";
 import {
   matchesProducerResult, PRODUCER_VIEWS, producerResultSchema,
-  type ProducerCommand, type ProducerQuery, type ProducerRefusalCode, type ProducerRequest, type ProducerRole,
+  type ProducerAnswer, type ProducerCommand, type ProducerQuery, type ProducerRefusalCode, type ProducerRequest, type ProducerRole, type ProducersPort,
 } from "./port";
 
 export const nobody = "00000000-0000-4000-8000-000000000000";
+/** A command as a test writes it. The ids that its screen would hold can be left out: then it has what the person is shown just now. */
+type Loose<C> = C extends ProducerCommand ? Omit<C, "inviteId" | "placeId"> & Partial<Pick<C, Extract<keyof C, "inviteId" | "placeId">>> : never;
+type LooseClaim<C> = C extends { kind: "withdraw_claim" } ? Omit<C, "claimId"> & { claimId?: string } : C;
+export type Said = LooseClaim<Loose<ProducerCommand>>;
 type Who = { accountId: string | null; memberId: string };
+
+/** From every page of a list, or nothing when the list is refused. */
+async function found<Row>(read: (after?: string) => Promise<ProducerAnswer<{ rows: Row[]; next: string | null }>>, fits: (row: Row) => boolean): Promise<Row | undefined> {
+  for (let after: string | undefined; ;) {
+    const answer = await read(after);
+    const row = answer.ok ? answer.value.rows.find(fits) : undefined;
+    if (row || !answer.ok || answer.value.next === null) return row;
+    after = answer.value.next;
+  }
+}
+/** The whole command, with the ids that this person's screens show at this moment. What they can't see is `nobody`. */
+export async function asShown(port: ProducersPort, said: Said): Promise<ProducerCommand> {
+  const fill = async (): Promise<object> => {
+    switch (said.kind) {
+      case "withdraw_claim": {
+        const claim = await found((after) => port.read({ view: "my_claims", after }), (row) => row.page.pageId === said.pageId && row.state === "waiting");
+        return { claimId: claim?.claimId ?? nobody };
+      }
+      case "answer_invite": {
+        const invite = await found((after) => port.read({ view: "my_invites", after }), (row) => row.page.pageId === said.pageId);
+        return { inviteId: invite?.inviteId ?? nobody };
+      }
+      case "leave": case "save_page": {
+        const mine = await port.read({ view: "mine" });
+        return { placeId: (mine.ok && mine.value.teams.find((team) => team.pageId === said.pageId)?.placeId) || nobody };
+      }
+      case "set_role": case "remove_member": case "withdraw_invite": {
+        const team = await port.read({ view: "team", id: said.pageId });
+        const their = <T extends { memberId: string }>(rows: T[]) => rows.find((row) => row.memberId === said.memberId);
+        return said.kind === "withdraw_invite" ? { inviteId: (team.ok && their(team.value.invites)?.inviteId) || nobody }
+          : { placeId: (team.ok && their(team.value.members)?.placeId) || nobody };
+      }
+      default: return {};
+    }
+  };
+  return { ...await fill(), ...said } as ProducerCommand;
+}
 
 /** One account's hands on the port. Every answer must fit its schema and prove its request. A refusal is thrown as its code. */
 export function hands(world: ProducersWorld, { accountId, memberId }: Who) {
   const port = world.as(accountId);
   return {
-    accountId: accountId ?? nobody, memberId,
-    async run(command: ProducerCommand, operationKey: string = crypto.randomUUID()) {
+    accountId: accountId ?? nobody, memberId, shown: (said: Said) => asShown(port, said),
+    async run(said: Said, operationKey: string = crypto.randomUUID()) {
+      const command = await asShown(port, said);
       const request: ProducerRequest = { version: 1, accountId: accountId ?? nobody, operationKey, command };
       const answer = await port.run(request);
       if (!answer.ok) throw new Error(answer.refusal);
@@ -72,7 +114,7 @@ export function stage(createWorld: () => ProducersWorld | Promise<ProducersWorld
     return { mia, will, pageId, claimId };
   };
   const page = (by: Hands, id: string) => by.read({ view: "page", id });
-  const save = async (by: Hands, pageId: string, more: Partial<Extract<ProducerCommand, { kind: "save_page" }>> = {}) => {
+  const save = async (by: Hands, pageId: string, more: Partial<Extract<Said, { kind: "save_page" }>> = {}) => {
     const { page: now } = await page(by, pageId);
     return by.run({ kind: "save_page", pageId, expectedVersion: now.pageVersion, name: now.name, region: now.region, about: now.about, ...more });
   };

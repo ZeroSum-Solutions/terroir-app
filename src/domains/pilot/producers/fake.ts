@@ -3,7 +3,7 @@ import { canContact, reviewRefusal } from "@/domains/pilot/safety/port";
 import { byName, byTime, compare } from "./fake-lists";
 import { HeldWorld, refuse, settle, type Account, type Claim, type Invite, type Page } from "./fake-world";
 import {
-  PAGES_PER_WINE, PRODUCER_HOURLY_ALLOWANCES, PRODUCER_PAGE_LIMIT, producerNameKey, producerQuerySchema, producerRequestSchema, producerSearchWords,
+  PAGES_PER_WINE, PRODUCER_HOURLY_ALLOWANCES, producerNameKey, producerQuerySchema, producerRequestSchema, producerSearchWords,
   TEAM_MAX, TEAMS_PER_PERSON, WAITING_CLAIMS_MAX,
   type ClaimState, type PageName, type ProducerCard, type ProducerCommand, type ProducerQuery, type ProducerRead, type ProducerRefusalCode,
   type ProducerResult, type ProducersPort,
@@ -58,8 +58,8 @@ export class FakeProducers extends HeldWorld {
       case "add_page": return this.addPage(account, command);
       case "claim": return this.claim(account, me, command);
       case "withdraw_claim":
-        this.settleClaim(this.waiting(me).find((claim) => claim.pageId === command.pageId) ?? refuse("PRODUCER_GONE"), "withdrawn");
-        return { pageId: command.pageId };
+        this.settleClaim(this.waiting(me).find(({ claimId, pageId }) => claimId === command.claimId && pageId === command.pageId) ?? refuse("PRODUCER_GONE"), "withdrawn");
+        return { pageId: command.pageId, claimId: command.claimId };
       case "save_page": return this.savePage(account, me, command);
       case "invite": return this.invite(account, me, command);
       case "withdraw_invite": return this.withdrawInvite(account, me, command);
@@ -80,6 +80,11 @@ export class FakeProducers extends HeldWorld {
   private waiting(memberId: string): Claim[] { return this.claims.filter((claim) => claim.memberId === memberId && claim.state === "waiting"); }
   private inviteOf(memberId: string, pageId: string): Invite | undefined {
     return this.invites.find((invite) => invite.memberId === memberId && invite.pageId === pageId);
+  }
+  /** The invitation that a screen showed, and never a newer one. */
+  private shownInvite(memberId: string, { pageId, inviteId }: { pageId: string; inviteId: string }): Invite {
+    const invite = this.inviteOf(memberId, pageId);
+    return invite?.inviteId === inviteId ? invite : refuse("PRODUCER_GONE");
   }
 
   private addPage(account: Account, { name, country }: Command<"add_page">): Done {
@@ -105,10 +110,10 @@ export class FakeProducers extends HeldWorld {
     return { pageId, claimId };
   }
 
-  private savePage(account: Account, me: string, { pageId, expectedVersion, name, region, about, photos }: Command<"save_page">): Done {
+  private savePage(account: Account, me: string, { pageId, placeId, expectedVersion, name, region, about, photos }: Command<"save_page">): Done {
     this.spend(account, "producer_edit");
     const { page, team } = this.acting(account, pageId, "edit");
-    if (page.version !== expectedVersion) return refuse("PRODUCER_STALE");
+    if (this.placeOf(account.id, pageId)!.placeId !== placeId || page.version !== expectedVersion) return refuse("PRODUCER_STALE");
     if (producerNameKey(name) !== producerNameKey(page.name)) return refuse("PRODUCER_REQUEST_INVALID");
     const moved = photos !== undefined && this.setPhotos(page, this.attached(account, page, photos, team.claimId));
     const wrote = this.write(page, { name, region, about }, team.claimId);
@@ -142,27 +147,30 @@ export class FakeProducers extends HeldWorld {
     if (earlier?.role === role && earlier.by === me) return { pageId, outcome: "unchanged" };
     const others = this.invites.filter((invite) => invite !== earlier);
     if (members.length + others.filter((invite) => invite.pageId === pageId).length >= TEAM_MAX) return refuse("PRODUCER_FULL");
-    this.invites = [...others, { pageId, memberId, role, by: me, at: this.now() }];
+    this.invites = [...others, { inviteId: crypto.randomUUID(), pageId, memberId, role, by: me, at: this.now() }];
     this.note(team.claimId, "invited", me, { about: memberId, role });
     return { pageId };
   }
 
-  private withdrawInvite(account: Account, me: string, { pageId, memberId }: Command<"withdraw_invite">): Done {
+  private withdrawInvite(account: Account, me: string, command: Command<"withdraw_invite">): Done {
+    const { pageId, memberId } = command;
     const { team } = this.acting(account, pageId, "team", true);
-    const invite = this.inviteOf(memberId, pageId) ?? refuse("PRODUCER_GONE");
+    if (account.suspended) return refuse("SAFETY_SUSPENDED");
+    const invite = this.shownInvite(memberId, command);
     this.invites = this.invites.filter((one) => one !== invite);
     this.note(team.claimId, "invite_withdrawn", me, { about: memberId, role: invite.role });
     return { pageId };
   }
 
-  private answerInvite(account: Account, me: string, { pageId, accept }: Command<"answer_invite">): Done {
+  private answerInvite(account: Account, me: string, command: Command<"answer_invite">): Done {
+    const { pageId, accept } = command;
     if (accept) this.spend(account, "producer_join");
-    const invite = this.inviteOf(me, pageId) ?? refuse("PRODUCER_GONE");
+    const invite = this.shownInvite(me, command);
     if (accept) {
       if (this.pages.get(pageId)!.hiddenFor) return refuse("PRODUCER_HIDDEN");
       if (this.teamsOf(account.id).length >= TEAMS_PER_PERSON) return refuse("PRODUCER_FULL");
       const teamId = this.teamOf(pageId)!.claimId;
-      this.places.push({ teamId, memberId: me, role: invite.role, since: this.now(), until: null });
+      this.places.push({ placeId: crypto.randomUUID(), teamId, memberId: me, role: invite.role, since: this.now(), until: null });
       this.note(teamId, "joined", me, { role: invite.role });
     }
     this.invites = this.invites.filter((one) => one !== invite);
@@ -174,6 +182,7 @@ export class FakeProducers extends HeldWorld {
     const { pageId, memberId } = command;
     const { team } = this.acting(account, pageId, "team");
     const place = this.placesOn(team.claimId).find((one) => one.memberId === memberId) ?? refuse("PEOPLE_NOT_FOUND");
+    if (place.placeId !== command.placeId) return refuse("PRODUCER_STALE");
     if (command.kind === "remove_member") {
       if (memberId === me) return refuse("PRODUCER_SELF");
       this.endPlace(place, "removed", me);
@@ -187,9 +196,9 @@ export class FakeProducers extends HeldWorld {
     return { pageId };
   }
 
-  private leave(account: Account, me: string, { pageId, endTeam }: Command<"leave">): Done {
-    this.pageFor(account.id, pageId);
-    const place = this.placeOf(account.id, pageId) ?? refuse("PRODUCER_NOT_ON_TEAM");
+  private leave(account: Account, me: string, { pageId, placeId, endTeam }: Command<"leave">): Done {
+    const place = this.placeOf(account.id, pageId) ?? (this.pageFor(account.id, pageId), refuse("PRODUCER_NOT_ON_TEAM"));
+    if (place.placeId !== placeId) return refuse("PRODUCER_STALE");
     if (this.isOnlyManager(place) && !endTeam) return refuse("PRODUCER_LAST_MANAGER");
     this.endPlace(place, "left", me);
     return { pageId };
@@ -215,13 +224,13 @@ export class FakeProducers extends HeldWorld {
       if (onPage.length !== claimsSeen) return refuse("PRODUCER_STALE");
       if (this.pages.get(pageId)!.hiddenFor) return refuse("PRODUCER_HIDDEN");
       const claimant = this.accounts.get(this.accountOf(memberId))!;
-      if (!this.canActNow(claimant) || this.teamsOf(claimant.id).length >= TEAMS_PER_PERSON) return refuse("PRODUCER_PERSON_UNAVAILABLE");
+      if (!this.canJoinTeam(claimant)) return refuse("PRODUCER_PERSON_UNAVAILABLE");
       for (const other of onPage) if (other !== claim && other.state === "waiting") this.settleClaim(other, "closed");
     }
     this.settleClaim(claim, accept ? "accepted" : "declined");
     Object.assign(claim, { note, decidedAt: claim.since });
     if (accept) {
-      this.places.push({ teamId: claimId, memberId, role: "manager", since: claim.since, until: null });
+      this.places.push({ placeId: crypto.randomUUID(), teamId: claimId, memberId, role: "manager", since: claim.since, until: null });
       this.note(claimId, "team_started", null, { about: memberId, role: "manager" });
     }
     return { pageId, claimId };
@@ -239,6 +248,7 @@ export class FakeProducers extends HeldWorld {
 
   /* ---------------------------------------------------------------- Reads */
 
+  private canJoinTeam(account: Account): boolean { return this.canActNow(account) && this.teamsOf(account.id).length < TEAMS_PER_PERSON; }
   private card({ pageId, name, country, region }: Page): ProducerCard { return { pageId, name, country, region, claimed: this.teamOf(pageId) !== undefined }; }
   private named(pageId: string): PageName {
     const { name, hiddenFor } = this.pages.get(pageId)!;
@@ -251,7 +261,7 @@ export class FakeProducers extends HeldWorld {
     // An account that is turned off reads what is for everyone as a visitor does. The other views refuse it themselves.
     const account = [...this.accounts.values()].find(({ id, disabled }) => id === accountId && !disabled);
     const me = account && this.profileOf(account.id)?.memberId;
-    if (me && !account.ageConfirmed && query.view !== "mine" && query.view !== "my_claims") return refuse("PEOPLE_AGE_NEEDED");
+    if (me && !account.ageConfirmed && !["mine", "my_claims", "my_invites"].includes(query.view)) return refuse("PEOPLE_AGE_NEEDED");
     switch (query.view) {
       case "directory": return this.directory(query);
       case "page": {
@@ -260,8 +270,9 @@ export class FakeProducers extends HeldWorld {
         return {
           page: { ...this.card(page), about: page.about, photos: photos.map(({ mediaId, description }) => ({ mediaId, description, width: 1200, height: 900 })), pageVersion: page.version },
           me: account && me ? {
-            role: this.placeOf(account.id, query.id)?.role ?? null, hiddenFor: page.hiddenFor, invitedAs: this.inviteOf(me, query.id)?.role ?? null,
-            claimWaits: this.waiting(me).some((claim) => claim.pageId === query.id), iFollow: this.follows.has(`${me} ${query.id}`) ? "yes" : "no",
+            role: this.placeOf(account.id, query.id)?.role ?? null, placeId: this.placeOf(account.id, query.id)?.placeId ?? null, hiddenFor: page.hiddenFor,
+            invitedAs: this.inviteOf(me, query.id)?.role ?? null, inviteId: this.inviteOf(me, query.id)?.inviteId ?? null,
+            claimId: this.waiting(me).find((claim) => claim.pageId === query.id)?.claimId ?? null, iFollow: this.follows.has(`${me} ${query.id}`) ? "yes" : "no",
           } : null,
         };
       }
@@ -276,6 +287,11 @@ export class FakeProducers extends HeldWorld {
         return { pages: pages.sort((one, other) => Number(other.claimed) - Number(one.claimed) || compare(one.pageId, other.pageId)).slice(0, PAGES_PER_WINE) };
       }
       case "mine": return this.mine(accountId);
+      case "my_invites": {
+        const { memberId } = this.joined(accountId);
+        return byTime(this.invites.filter((invite) => invite.memberId === memberId).map(({ inviteId, pageId, role, by, at }) => (
+          { at, id: inviteId, row: { inviteId, page: this.named(pageId), role, by: this.person(by), at } })), query.after, "highest");
+      }
       case "my_claims": {
         const { memberId } = this.joined(accountId);
         return byTime(this.claims.filter((claim) => claim.memberId === memberId).map(({ claimId, pageId, statement, state, at, decidedAt }) => (
@@ -302,20 +318,17 @@ export class FakeProducers extends HeldWorld {
   }
 
   private mine(accountId: string | null): ProducerRead<"mine"> {
-    const { account, memberId } = this.joined(accountId);
+    const { account } = this.joined(accountId);
     const teams = this.teamsOf(account.id).map((place) => {
       const { pageId, name, hiddenFor } = this.pages.get(this.claimBy(place.teamId).pageId)!;
-      return { pageId, name, role: place.role, since: place.since, hiddenFor, onlyManager: this.isOnlyManager(place) };
+      return { pageId, placeId: place.placeId, name, role: place.role, since: place.since, hiddenFor, onlyManager: this.isOnlyManager(place) };
     });
-    const invites = this.invites.filter((invite) => invite.memberId === memberId).sort((one, other) => compare(other.at, one.at)).slice(0, PRODUCER_PAGE_LIMIT);
-    return {
-      teams: teams.sort((one, other) => compare(producerNameKey(one.name), producerNameKey(other.name)) || compare(one.pageId, other.pageId)),
-      invites: invites.map(({ pageId, role, by, at }) => ({ page: this.named(pageId), role, by: this.person(by), at })),
-    };
+    return { teams: teams.sort((one, other) => compare(producerNameKey(one.name), producerNameKey(other.name)) || compare(one.pageId, other.pageId)) };
   }
 
   private onTeam(accountId: string | null, pageId: string) {
     const { account, memberId } = this.joined(accountId);
+    if (account.suspended) return refuse("SAFETY_SUSPENDED");
     const page = this.pageFor(account.id, pageId);
     return { page, me: memberId, place: this.placeOf(account.id, pageId) ?? refuse("PRODUCER_NOT_ON_TEAM") };
   }
@@ -326,8 +339,8 @@ export class FakeProducers extends HeldWorld {
     const invites = this.invites.filter((invite) => invite.pageId === pageId).sort((one, other) => compare(other.at, one.at));
     return {
       page: this.card(page), hiddenFor: page.hiddenFor, role: place.role,
-      members: members.map(({ memberId, role, since }) => ({ memberId, person: this.person(memberId), isMe: memberId === me, role, since })),
-      invites: invites.map(({ memberId, role, at }) => ({ memberId, person: this.person(memberId), role, at })),
+      members: members.map(({ memberId, placeId, role, since }) => ({ memberId, placeId, person: this.person(memberId), isMe: memberId === me, role, since })),
+      invites: invites.map(({ memberId, inviteId, role, at }) => ({ memberId, inviteId, person: this.person(memberId), role, at })),
     };
   }
 
@@ -348,7 +361,7 @@ export class FakeProducers extends HeldWorld {
         at: state === "waiting" ? at : claim.since, id: claimId,
         row: {
           claimId, page: this.card(page), hidden: page.hiddenFor !== null, person, state: claim.state, at, decidedAt, team, note, statement: person.state === "member" ? statement : null,
-          refusedBefore: theirs.filter((one) => one.state === "declined" || one.state === "taken_away").length,
+          eligible: this.canJoinTeam(this.accounts.get(this.accountOf(memberId))!), refusedBefore: theirs.filter((one) => one.state === "declined" || one.state === "taken_away").length,
           claimsMade: onPage.length, othersWaiting: onPage.filter((one) => one !== claim && one.state === "waiting").length,
         },
       };

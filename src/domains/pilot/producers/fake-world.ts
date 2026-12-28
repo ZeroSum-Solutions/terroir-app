@@ -26,8 +26,8 @@ export type Claim = {
   claimId: string; pageId: string; memberId: string; statement: string; state: ClaimState; at: string; decidedAt: string | null; note: string | null;
   /** When it got the state it is in. */ since: string;
 };
-export type Place = { teamId: string; memberId: string; role: ProducerRole; since: string; until: string | null };
-export type Invite = { pageId: string; memberId: string; role: ProducerRole; by: string; at: string };
+export type Place = { placeId: string; teamId: string; memberId: string; role: ProducerRole; since: string; until: string | null };
+export type Invite = { inviteId: string; pageId: string; memberId: string; role: ProducerRole; by: string; at: string };
 type Wine = { wineId: string; producer: string; name: string; hidden: boolean; /** The page it was merged into. */ into: string | null };
 type Row = {
   id: string; teamId: string; act: HistoryAct; /** Null is a moderator. */ by: string | null; about: string | null; role: ProducerRole | null;
@@ -211,10 +211,10 @@ export abstract class HeldWorld implements ProducersWorld {
     return this.claims.some((claim) => claim.pageId === pageId
       && [claim, ...this.places.filter((place) => place.teamId === claim.claimId)].some(({ memberId }) => this.accountOf(memberId) === accountId));
   }
-  /** The page, if this reader may open it. */
+  /** The page, if this reader may open it. Somebody who is suspended reads a hidden page no more than anybody else. */
   protected pageFor(accountId: string | null, pageId: string): Page {
     const page = this.pages.get(pageId);
-    return page && (page.hiddenFor === null || (accountId !== null && this.placeOf(accountId, pageId))) ? page : refuse("PRODUCER_NOT_FOUND");
+    return page && (page.hiddenFor === null || (accountId !== null && !this.accounts.get(accountId)?.suspended && this.placeOf(accountId, pageId))) ? page : refuse("PRODUCER_NOT_FOUND");
   }
   /** A wine page's producer can have an empty key, a page's name can't. So the two never meet by chance. */
   protected belong(page: Page, wine: Wine): boolean { return producerNameKey(wine.producer) === producerNameKey(page.name); }

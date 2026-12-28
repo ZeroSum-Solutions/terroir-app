@@ -8,7 +8,7 @@ import { SafetySheet, SheetProblem } from "../safety/safety-sheet";
 import { useProducerCommand } from "./use-producer-command";
 
 /** A team that somebody is on. `onlyManager`: it ends when they go, as far as this screen knows. */
-export type Leaving = { pageId: string; name: string; role: ProducerRole; onlyManager: boolean };
+export type Leaving = { pageId: string; /** This stay on the team. Who left and joined again has another. */ placeId: string; name: string; role: ProducerRole; onlyManager: boolean };
 type Props = {
   opened: Leaving; /** As it is now. Null once this person is not on the team. */ now: Leaving | null; accountId: string;
   /** The team may have changed. */ onStale: () => void; onClose: () => void; onLeft: () => void;
@@ -19,17 +19,18 @@ type Props = {
  * in it: a read that comes before the answer finds this person gone, and takes the team away.
  */
 export function LeaveSheet({ opened, now, accountId, onStale, onClose, onLeft }: Props) {
-  const { pageId, name, role, onlyManager } = now ?? opened;
+  const here = now?.placeId === opened.placeId ? now : null;
+  const { pageId, placeId, name, role, onlyManager } = here ?? opened;
   const { send, busy, problem } = useProducerCommand(accountId);
   /** The server said that nobody else manages the page. The list here may be older, and a repeat has to ask for the same. */
   const [told, setTold] = useState(false);
   if (problem?.code === "PRODUCER_LAST_MANAGER" && !told) setTold(true);
   const ends = onlyManager || told;
   const close = () => { onClose(); if (problem) onStale(); };
-  if (now === null && busy === null) {
+  if (here === null && busy === null) {
     return (
-      <SafetySheet title="You aren’t on this team now" onClose={close}>
-        <p className="wrap-anywhere">You left the team of {name}, a manager removed you, or the team ended.</p>
+      <SafetySheet title={now ? "You joined this team again" : "You aren’t on this team now"} onClose={close}>
+        <p className="wrap-anywhere">{now ? `Your earlier place on the team of ${name} ended meanwhile, and you have a new one. Nothing was done to that.` : `You left the team of ${name}, a manager removed you, or the team ended.`}</p>
         <div><PressButton onClick={close}>Close</PressButton></div>
       </SafetySheet>
     );
@@ -42,7 +43,7 @@ export function LeaveSheet({ opened, now, accountId, onStale, onClose, onLeft }:
       <p className="text-control text-ink-soft">What you wrote on the page stays.</p>
       {problem && problem.code !== "PRODUCER_LAST_MANAGER" ? <SheetProblem>{problem.words}</SheetProblem> : null}
       <div className="flex flex-wrap gap-xs">
-        <PressButton tone="danger" busy={busy !== null} onClick={async () => { if (await send({ kind: "leave", pageId, endTeam: ends })) onLeft(); }}>{ends ? "Leave and end the team" : "Leave the team"}</PressButton>
+        <PressButton tone="danger" busy={busy !== null} onClick={async () => { if (await send({ kind: "leave", pageId, placeId, endTeam: ends })) onLeft(); }}>{ends ? "Leave and end the team" : "Leave the team"}</PressButton>
         <PressButton disabled={busy !== null} onClick={close}>Not now</PressButton>
       </div>
     </SafetySheet>

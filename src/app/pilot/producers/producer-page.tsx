@@ -9,7 +9,6 @@ import { REASONS } from "@/domains/pilot/safety/port";
 import { askForAge } from "@/lib/pilot/age-visit";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { confirmAccount } from "@/lib/pilot/page-account";
-import { useSignedInAccount } from "../account/use-signed-in-account";
 import { Photo } from "../media/photo";
 import { RISK_NOTICE } from "../people/form-parts";
 import { focusIsFree } from "../safety/free-focus";
@@ -40,9 +39,9 @@ function Producer({ id }: { id: string }) {
   const { checks, changes } = useSessionRevision();
   const [shown, setShown] = useState<Shown | null>(null);
   const [refused, setRefused] = useState<Refused | null>(null);
-  /** The newest answer, while a sheet is open. It could take the sheet away with what was typed on it, or with what became of that. */
-  const [held, setHeld] = useState<Shown | Refused | null>(null);
-  const newest = useRef<Shown | Refused | null>(null);
+  /** The newest answer for the same reader, while a sheet is open. It could take the sheet away with what was typed on it, or with what became of that. */
+  const [held, setHeld] = useState<Shown | null>(null);
+  const newest = useRef<Shown | null>(null);
   const [again, setAgain] = useState(0);
   const refresh = useCallback(() => setAgain((value) => value + 1), []);
   const take = useCallback((next: Shown | Refused) => {
@@ -65,9 +64,11 @@ function Producer({ id }: { id: string }) {
       } else if (askForAge(sent.code, router)) return;
       // No answer keeps the page that is there. A refusal ends it.
       else if (sent.code === "unknown") return setRefused(sent);
-      const next = sent.ok ? { answer: sent.value, accountId: sent.accountId, session: changes } : sent;
-      // An answer for a visitor doesn't wait: what is typed is for nobody else.
-      if (!openSheet() || (sent.ok && sent.accountId === null)) return take(next);
+      // It waits for no sheet: this reader may not see the page any more.
+      else return take(sent);
+      const next = { answer: sent.value, accountId: sent.accountId, session: changes };
+      // Nor does an answer for a visitor: what is typed is for nobody else.
+      if (!openSheet() || sent.accountId === null) return take(next);
       newest.current = next;
       setHeld(next);
     }, () => undefined);
@@ -109,7 +110,6 @@ function Producer({ id }: { id: string }) {
   const reader = shown.session === changes ? { me, accountId: shown.accountId } : { me: null, accountId: null };
   return (
     <article ref={article} onFocusCapture={keepFocus} className="grid gap-lg">
-      {held ? <EndsWithSignIn sheet={openSheet} /> : null}
       <header>
         <h1 ref={title} tabIndex={-1} className="font-serif outline-none wrap-anywhere">{page.name}</h1>
         <p className="mt-sm flex flex-wrap items-center gap-sm text-control text-ink-soft">{placeWords(page)}{page.claimed ? <TeamBadge /> : null}</p>
@@ -134,14 +134,6 @@ function Producer({ id }: { id: string }) {
       {me?.hiddenFor ? null : <Wines id={id} />}
     </article>
   );
-}
-
-/** Closes a sheet that an answer waits for once the sign-in has ended. A refusal doesn't say whom it is for. */
-function EndsWithSignIn({ sheet }: { sheet: () => HTMLDialogElement | null | undefined }) {
-  const { state } = useSignedInAccount();
-  const ended = state.kind === "signed-out";
-  useEffect(() => { if (ended) sheet()?.close(); }, [ended, sheet]);
-  return null;
 }
 
 function Wines({ id }: { id: string }) {

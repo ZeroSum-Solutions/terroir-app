@@ -35,6 +35,14 @@ describe("sending a command", () => {
     expect([await send(), limit.mock.calls]).toEqual(["unknown", [[20_000]]]);
   });
 
+  it("takes every 401 for the end of the sign-in, with a code or without", async () => {
+    for (const body of [{ message: "Sign in again to continue." }, null]) {
+      answering(body, 401);
+      const ended = { ok: false, code: "SETUP_AUTH_REQUIRED", words: PRODUCER_REFUSALS.SETUP_AUTH_REQUIRED.message };
+      expect([await sendProducers(request), await read()]).toEqual([ended, ended]);
+    }
+  });
+
   it("passes on the route's words for a refusal it knows, and nobody else's", async () => {
     answering({ code: "PRODUCER_STALE", message: PRODUCER_REFUSALS.PRODUCER_STALE.message }, 409);
     expect(await sendProducers(request)).toEqual({ ok: false, code: "PRODUCER_STALE", words: PRODUCER_REFUSALS.PRODUCER_STALE.message });

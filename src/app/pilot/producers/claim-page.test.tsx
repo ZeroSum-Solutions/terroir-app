@@ -120,6 +120,17 @@ describe("claiming a page", () => {
     expect([status(), button("Take it back")]).toEqual([["You took your claim back."], undefined]);
   });
 
+  it("leaves alone a newer claim that this screen doesn't show yet", async () => {
+    const pageId = await add();
+    await run(server.world, bo.accountId, { kind: "claim", pageId, statement: "Mine." });
+    await open(<ProducerPage id={pageId} />);
+    await run(server.world, bo.accountId, { kind: "withdraw_claim", pageId });
+    await run(server.world, bo.accountId, { kind: "claim", pageId, statement: "Mine again." });
+    await press("Take it back");
+    const claims = await server.world.as(bo.accountId).read({ view: "my_claims" });
+    expect(claims).toMatchObject({ value: { rows: [{ statement: "Mine again.", state: "waiting" }, { state: "withdrawn" }] } });
+  });
+
   it("doesn't say that new words were sent when an earlier claim waits", async () => {
     const pageId = await add();
     await open(<ProducerPage id={pageId} />);
@@ -134,28 +145,30 @@ describe("claiming a page", () => {
     expect(button("Take it back")).toBeDefined();
   });
 
-  it("keeps the sheet, and the answer to what was sent from it, when the page is gone meanwhile", async () => {
+  it("takes the sheet away with the page, also while a claim is on its way", async () => {
     const pageId = await add();
-    await open(<ProducerPage id={pageId} />);
-    await press("Claim this page");
-    await type(document.querySelector("textarea")!, "Mine.");
-    await server.world.setHidden(pageId, true);
-    await comeBack();
-    expect(document.querySelector("textarea")?.value).toBe("Mine.");
-    await submit();
-    expect(alertText()).toBe(PRODUCER_REFUSALS.PRODUCER_NOT_FOUND.message);
-    await press("Not now");
-    expect([dialog(), text()]).toEqual([null, expect.not.stringContaining("Bodega Ejemplo")]);
+    for (const sending of [false, true]) {
+      await cleanup();
+      await server.world.setHidden(pageId, false);
+      await open(<ProducerPage id={pageId} />);
+      await press("Claim this page");
+      await type(document.querySelector("textarea")!, "Mine.");
+      const go = holdAnswers();
+      if (sending) await submit();
+      await server.world.setHidden(pageId, true);
+      await comeBack();
+      await go();
+      expect([dialog(), alertText(), text()]).toEqual([null, PRODUCER_REFUSALS.PRODUCER_NOT_FOUND.message, expect.not.stringContaining("Bodega Ejemplo")]);
+    }
   });
 
-  it("shows what became of a claim that was on its way when the page went", async () => {
+  it("keeps the sheet of a claim that is on its way when the page is read again", async () => {
     const pageId = await add();
     await open(<ProducerPage id={pageId} />);
     await press("Claim this page");
     await type(document.querySelector("textarea")!, "Mine.");
     const go = holdAnswers();
     await submit();
-    await server.world.setHidden(pageId, true);
     await comeBack();
     // The browser may close it whatever the page says.
     await act(async () => dialog()!.close());
@@ -164,7 +177,7 @@ describe("claiming a page", () => {
     await go();
     expect(title()).toBe("Claim sent");
     await press("Close");
-    expect([dialog(), alertText()]).toEqual([null, PRODUCER_REFUSALS.PRODUCER_NOT_FOUND.message]);
+    expect([dialog(), alertText()]).toEqual([null, null]);
   });
 
   it("keeps the sheet and its words also when the person is invited meanwhile", async () => {

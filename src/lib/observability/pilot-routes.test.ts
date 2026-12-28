@@ -62,7 +62,7 @@ const BODY: Record<string, string> = {
   "POST feed": JSON.stringify(feedRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "delete_post", postId: ID } })),
   "POST inbox": JSON.stringify(inboxRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "leave", chatId: ID, onlyRequest: false } })),
   "POST learn": JSON.stringify(learnRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "unfinish", lessonId: ID } })),
-  "POST producers": JSON.stringify(producerRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "leave", pageId: ID, endTeam: false } })),
+  "POST producers": JSON.stringify(producerRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "leave", pageId: ID, placeId: ID, endTeam: false } })),
   "POST story": JSON.stringify(storyRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "watch", wineId: ID } })),
   "POST storage": JSON.stringify(storageRequestSchema.parse({ version: 1, accountId: ID, tenantId: ID, operationKey: ID, command: { kind: "delete_unit", unitId: ID, expectedVersion: 1, takesOut: 0 } })),
   "POST bottles": JSON.stringify(bottleRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "close", bottleId: ID, expectedVersion: 1 } })),

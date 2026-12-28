@@ -13,10 +13,10 @@ const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")
 const AT = "2026-12-26T12:00:00.000000Z";
 const page = { pageId: id(1) };
 const COMMANDS: ProducerCommand[] = [
-  { kind: "add_page", name: "Bodega Ñu", country: "ES" }, { kind: "claim", ...page, statement: "I make the wine." }, { kind: "withdraw_claim", ...page },
-  { kind: "save_page", ...page, expectedVersion: 1, name: "Bodega Ñu", region: null, about: "One.\nTwo." }, { kind: "invite", ...page, memberId: id(2), role: "writer" },
-  { kind: "withdraw_invite", ...page, memberId: id(2) }, { kind: "answer_invite", ...page, accept: true }, { kind: "set_role", ...page, memberId: id(2), role: "manager" },
-  { kind: "remove_member", ...page, memberId: id(2) }, { kind: "leave", ...page, endTeam: false },
+  { kind: "add_page", name: "Bodega Ñu", country: "ES" }, { kind: "claim", ...page, statement: "I make the wine." }, { kind: "withdraw_claim", ...page, claimId: id(3) },
+  { kind: "save_page", ...page, placeId: id(7), expectedVersion: 1, name: "Bodega Ñu", region: null, about: "One.\nTwo." }, { kind: "invite", ...page, memberId: id(2), role: "writer" },
+  { kind: "withdraw_invite", ...page, memberId: id(2), inviteId: id(8) }, { kind: "answer_invite", ...page, inviteId: id(8), accept: true }, { kind: "set_role", ...page, memberId: id(2), placeId: id(7), role: "manager" },
+  { kind: "remove_member", ...page, memberId: id(2), placeId: id(7) }, { kind: "leave", ...page, placeId: id(7), endTeam: false },
   { kind: "decide_claim", claimId: id(3), accept: true, note: "Fits.", claimsSeen: 1 }, { kind: "end_team", claimId: id(3), falseClaim: true, note: "Not theirs." },
 ];
 const accepts = (command: unknown) => producerCommandSchema.safeParse(command).success;
@@ -99,9 +99,18 @@ describe("commands", () => {
     const claim = (statement: string) => accepts({ kind: "claim", ...page, statement });
     expect(claim("One.\nTwo.")).toBe(true);
     for (const text of [" ", "a\u0000b", "a\u001bb", "a\tb", "a\u0085b", "a\ud800b", "x".repeat(PRODUCER_WORDS_MAX + 1)]) expect(claim(text), JSON.stringify(text)).toBe(false);
-    expect(accepts({ kind: "withdraw_claim", pageId: "ABCDEF00-0000-4000-8000-000000000000" })).toBe(false);
+    expect(accepts({ ...COMMANDS[2], pageId: "ABCDEF00-0000-4000-8000-000000000000" })).toBe(false);
     for (const country of ["es", "ESP", ""]) expect(accepts({ kind: "add_page", name: "Bodega", country })).toBe(false);
     for (const claimsSeen of [0, 1.5, -1]) expect(accepts({ ...COMMANDS[10], claimsSeen })).toBe(false);
+  });
+
+  it("carry what the screen showed, so that an old tab can't act on a newer claim, invitation or place", () => {
+    const bound = { withdraw_claim: "claimId", withdraw_invite: "inviteId", answer_invite: "inviteId", save_page: "placeId", set_role: "placeId", remove_member: "placeId", leave: "placeId" };
+    for (const command of COMMANDS.filter(({ kind }) => kind in bound)) {
+      const field = bound[command.kind as keyof typeof bound];
+      expect(accepts(command)).toBe(true);
+      for (const value of [undefined, null, "", "mine"]) expect(accepts({ ...command, [field]: value }), `${command.kind} ${value}`).toBe(false);
+    }
   });
 
   it("check every field of words, and every role", () => {
@@ -124,7 +133,7 @@ describe("results", () => {
   const request = (command: ProducerCommand) => ({ version: 1 as const, accountId: id(4), operationKey: id(5), command });
   const result = (command: ProducerCommand, more = {}) => ({
     version: 1, operationKey: id(5), replayed: false, kind: command.kind, pageId: id(1), pageVersion: command.kind === "save_page" ? 2 : null, outcome: "done",
-    claimId: ["claim", "decide_claim", "end_team"].includes(command.kind) ? id(3) : null, ...more,
+    claimId: ["claim", "withdraw_claim", "decide_claim", "end_team"].includes(command.kind) ? id(3) : null, ...more,
   });
 
   it.each(COMMANDS)("of $kind prove that request and no other", (command) => {
@@ -149,7 +158,8 @@ describe("what a reader is told", () => {
   it("names nobody of a team in the views that are for everyone", () => {
     for (const view of ["directory", "page", "wines", "of_wine"] as const) {
       const fields = fieldsOf(PRODUCER_VIEWS[view]);
-      expect(PEOPLE.filter((field) => fields.has(field)), view).toEqual([]);
+      // `me` is the reader's own part of a page, and a visitor has none: the claim it names is the reader's own.
+      expect(PEOPLE.filter((field) => fields.has(field)), view).toEqual(view === "page" ? ["claimId"] : []);
     }
     // The rule that a page was hidden under is in the answer to its team alone: nobody else opens a hidden page.
     expect(fieldsOf(PRODUCER_VIEWS.directory).has("hiddenFor")).toBe(false);
@@ -187,7 +197,7 @@ describe("what a reader is told", () => {
 describe("queries", () => {
   it("cover every view, and only take what the view needs", () => {
     const queries = [
-      { view: "directory", name: "bod", after: id(1) }, { view: "page", id: id(1) }, { view: "wines", id: id(1) }, { view: "of_wine", id: id(1) }, { view: "mine" }, { view: "my_claims" },
+      { view: "directory", name: "bod", after: id(1) }, { view: "page", id: id(1) }, { view: "wines", id: id(1) }, { view: "of_wine", id: id(1) }, { view: "mine" }, { view: "my_invites", after: `${AT}_${id(8)}` }, { view: "my_claims" },
       { view: "team", id: id(1) }, { view: "history", id: id(1), after: `${AT} ${id(1)}` }, { view: "claims", state: "waiting" },
     ];
     expect(queries.map(({ view }) => view)).toEqual(Object.keys(PRODUCER_VIEWS));

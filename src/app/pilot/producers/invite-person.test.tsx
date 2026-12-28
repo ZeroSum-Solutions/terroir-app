@@ -1,9 +1,11 @@
+import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { PRODUCER_REFUSALS } from "@/domains/pilot/producers/port";
 import { click } from "@/test/render";
 
 import { NOT_A_HANDLE } from "./find-people";
-import { accept, button, comeBack, dialog, endTest, holdAnswers, press, pressLabelled, pretendProducers, run, show, status, submit, text, type, type Who } from "./producers-test-helpers";
+import { accept, button, comeBack, dialog, endTest, holdAnswers, labelled, press, pressLabelled, pretendProducers, run, settle, show, status, submit, text, type, type Who } from "./producers-test-helpers";
 import { TeamPage } from "./team-page";
 
 let server: ReturnType<typeof pretendProducers>;
@@ -49,6 +51,38 @@ describe("inviting somebody", () => {
     await pressLabelled("Take back the invitation of @bo_test");
     await press("Take it back");
     expect([status(), section("team-people").length, document.activeElement?.textContent]).toEqual([["You took the invitation back."], 1, "You took the invitation back."]);
+  });
+
+  it("shows nobody who was found for somebody else", async () => {
+    await open(<TeamPage id={pageId} />);
+    server.found = [{ ...bo, handle: "bo_test" }];
+    await type(field("handle"), "bo_t");
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    // Somebody else signs in from another tab, and this page isn't told. The answer to the search is theirs.
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url).startsWith("/api/pilot/people")) server.signedIn = bo.accountId;
+      return answer(url, init);
+    });
+    await submit();
+    expect([labelled("Invite @bo_test"), labelled("People found"), text()]).toEqual([null, null, expect.stringContaining(PRODUCER_REFUSALS.PRODUCER_NOT_ON_TEAM.message)]);
+  });
+
+  it("drops who was found when the sign-in changed meanwhile, also for the same person", async () => {
+    await open(<TeamPage id={pageId} />);
+    server.found = [{ ...bo, handle: "bo_test" }];
+    await type(field("handle"), "bo_t");
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    let go: () => void = () => undefined;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url).startsWith("/api/pilot/people")) await new Promise<void>((resolve) => { go = resolve; });
+      return answer(url, init);
+    });
+    await submit();
+    await act(async () => { window.dispatchEvent(new Event("terroir:session-changed")); });
+    await settle();
+    await act(async () => go());
+    await settle();
+    expect(labelled("Invite @bo_test")).toBeNull();
   });
 
   it("doesn't say that somebody was invited who was already", async () => {

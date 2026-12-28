@@ -42,7 +42,7 @@ import { PRODUCER_ROLES } from "./rules";
  *   - An invitation names the manager who sent it.
  *   - A review of the producer's own wine says that its writer works or worked there, also after they left, while the page is
  *     hidden, and when they joined after they wrote it. The screens of a review, a claim and an invitation say so first.
- *   - Moderators see who made a claim, that person's role on the team now, and who wrote what was reported.
+ *   - Moderators see who made a claim and that person's role on the team now. Safety's desk names no author of a reported page.
  *   Three things would give a person away without a name:
  *   - A photo on a page, or on anything written as it, has no other use, on no item of any kind: when either item is one of
  *     these, `attach_media` answers MEDIA_NOT_FOUND for a photo that is new to it and used elsewhere. A picker uploads anew.
@@ -55,6 +55,14 @@ import { PRODUCER_ROLES } from "./rules";
  *   ask it: leaving, taking back a claim or an invitation, saying no to one, and deleting a post or a lesson. So age, consent,
  *   suspension, the switch, an allowance and a hidden page refuse none of them. Where a role is needed they ask `page_role` and
  *   not `assert_page_act`, and who has none gets the same answer from both. Moderators' commands ask only what MODERATORS says.
+ *   Somebody who is SUSPENDED does nothing for a team and reads nothing of it: `team`, `history` and `withdraw_invite` are
+ *   SAFETY_SUSPENDED, and a hidden page is PRODUCER_NOT_FOUND. They can still read `mine`, `my_claims` and `my_invites`, and
+ *   leave, take back a claim or say no, or they could never go.
+ * WHAT A SCREEN SHOWED. An old tab must not do to a new thing what its reader decided about an earlier one. So a command names
+ *   the claim, the invitation or the place on the team by its own id, which is checked under the page's lock. Every new claim,
+ *   invitation and place has another id, also for the same person in the same role. An invitation or a claim that is another by
+ *   now is PRODUCER_GONE, a place PRODUCER_STALE. A role that changed meanwhile needs no more: `set_role` says the role that is
+ *   wanted, whatever it was.
  * BLOCKS. A person can only invite somebody they may contact (`can_contact`). A block between the two ends the invitation in
  *   the block's transaction. It ends no place on a team, or one person could throw out another. On `team` and `history` both
  *   are still named: a team must see who acts for it, and a name that vanished would announce the block.
@@ -138,14 +146,15 @@ export const producerCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("add_page"), name: producerNameSchema, country }),
   /** `producer_claim`. While a claim of this person waits, a second one is `unchanged`. A hidden page is PRODUCER_NOT_FOUND. */
   z.strictObject({ ...onPage("claim"), statement: words }),
-  z.strictObject(onPage("withdraw_claim")),
+  z.strictObject({ ...onPage("withdraw_claim"), claimId: id }),
   /**
-   * A manager, `producer_edit`. It replaces what is there. PRODUCER_STALE is checked first. A name with another key is
+   * A manager, `producer_edit`. It replaces what is there. `placeId` is their own place when the form opened: a form from an
+   * earlier team is PRODUCER_STALE, as is another version, and both are checked first. A name with another key is
    * PRODUCER_REQUEST_INVALID. `photos` left out stay as they are; otherwise `attach_media` takes them. When nothing differs it is
    * `unchanged`: the same version and no history row.
    */
   z.strictObject({
-    ...onPage("save_page"), expectedVersion: positive, name: producerNameSchema, region: regionSchema.nullable(), about: words.nullable(),
+    ...onPage("save_page"), placeId: id, expectedVersion: positive, name: producerNameSchema, region: regionSchema.nullable(), about: words.nullable(),
     photos: attachedPhotosSchema.optional(),
   }),
   /**
@@ -156,19 +165,19 @@ export const producerCommandSchema = z.discriminatedUnion("kind", [
    * thrown out could come back through a friend. A suspension of the sender doesn't end it.
    */
   z.strictObject({ ...onPage("invite"), memberId: id, role }),
-  /** Any manager, for any invitation. */
-  z.strictObject({ ...onPage("withdraw_invite"), memberId: id }),
+  /** Any manager who isn't suspended, for any invitation. */
+  z.strictObject({ ...onPage("withdraw_invite"), memberId: id, inviteId: id }),
   /**
    * The invited person. A yes is `producer_join`, and PRODUCER_HIDDEN while the page is hidden. A no writes no history row and
    * sends no notice, but the team sees that the invitation is gone, and the screen says so.
    */
-  z.strictObject({ ...onPage("answer_invite"), accept: z.boolean() }),
+  z.strictObject({ ...onPage("answer_invite"), inviteId: id, accept: z.boolean() }),
   /** A manager, `producer_edit`. Somebody who isn't on the team is PEOPLE_NOT_FOUND. The last manager can't become a writer. */
-  z.strictObject({ ...onPage("set_role"), memberId: id, role }),
+  z.strictObject({ ...onPage("set_role"), memberId: id, placeId: id, role }),
   /** A manager, `producer_edit`, for anyone but themselves (PRODUCER_SELF). From then on that person can't act for the page. */
-  z.strictObject({ ...onPage("remove_member"), memberId: id }),
+  z.strictObject({ ...onPage("remove_member"), memberId: id, placeId: id }),
   /** Nobody is kept on a team. The last manager is asked first: only with `endTeam` true do they go, and the team ends. */
-  z.strictObject({ ...onPage("leave"), endTeam: z.boolean() }),
+  z.strictObject({ ...onPage("leave"), placeId: id, endTeam: z.boolean() }),
   /**
    * A moderator. `claimsSeen` is `claimsMade` of the row they judged: a yes closes every other claim on the page, so one that
    * came in since is PRODUCER_STALE. A yes also needs a page that isn't hidden (PRODUCER_HIDDEN), and a claimant who could act
@@ -192,8 +201,8 @@ export type ProducerCommand = z.infer<typeof producerCommandSchema>;
 export const producerRequestSchema = z.strictObject({ version, accountId: id, operationKey: id, command: producerCommandSchema });
 export type ProducerRequest = z.infer<typeof producerRequestSchema>;
 
-const ABOUT_CLAIMS: readonly ProducerCommand["kind"][] = ["claim", "decide_claim", "end_team"];
-/** `unchanged`: it was already so. `claimId` for the three commands about a claim, `pageVersion` for `save_page`, else null. */
+const ABOUT_CLAIMS: readonly ProducerCommand["kind"][] = ["claim", "withdraw_claim", "decide_claim", "end_team"];
+/** `unchanged`: it was already so. `claimId` for the four commands about a claim, `pageVersion` for `save_page`, else null. */
 export const producerResultSchema = z.strictObject({
   version, operationKey: id, replayed: z.boolean(), kind: z.enum(producerCommandSchema.options.map((option) => option.shape.kind.value)),
   pageId: id, claimId: id.nullable(), pageVersion: positive.nullable(), outcome: z.enum(["done", "unchanged"]),
@@ -240,7 +249,8 @@ export type HistoryAct = (typeof HISTORY_ACTS)[number];
 
 /**
  * Every read, by the `view` the route takes. The first four are for everyone, and leave out what a moderator hid. The others
- * are for the signed-in person only. A joined reader needs a current age answer for all but `mine` and `my_claims`.
+ * are for the signed-in person only. A joined reader needs a current age answer for all but `mine`,
+ * `my_claims` and `my_invites`.
  */
 export const PRODUCER_VIEWS = {
   /** In order of key. With `name`, the pages where each word of its key starts one of `producerSearchWords`. Without a word it finds nothing. */
@@ -249,21 +259,24 @@ export const PRODUCER_VIEWS = {
   page: z.strictObject({
     page: producerCardSchema.extend({ about: stored.nullable(), photos: shownPhotosSchema, pageVersion: positive }),
     /** What the reader is to this page. Null for a visitor, and for an account that has not joined or is turned off. */
-    me: z.strictObject({ role: role.nullable(), hiddenFor, invitedAs: role.nullable(), claimWaits: z.boolean(), iFollow: z.enum(["no", "yes"]) }).nullable(),
+    me: z.strictObject({
+      role: role.nullable(), /** Their place on the team. */ placeId: id.nullable(), hiddenFor, invitedAs: role.nullable(), inviteId: id.nullable(),
+      /** Their claim that waits. */ claimId: id.nullable(), iFollow: z.enum(["no", "yes"]),
+    }).nullable(),
   }),
   /** The wine pages that name this producer and still stand, in order of name. A hidden producer page is PRODUCER_NOT_FOUND, for its team too. */
   wines: listOf(z.strictObject({ wineId: id, name: stored.min(1) })),
   /** The producer pages that this wine page names: those with a team first, then by id. The id goes through `wine_now`. Empty also when the wine page is missing or hidden. */
   of_wine: z.strictObject({ pages: z.array(producerCardSchema).max(PAGES_PER_WINE) }),
   /**
-   * Not refused for age, so that a person can always leave or say no. Teams in order of key, then id. The newest 50
-   * invitations. Two yeses at the same moment can pass `TEAMS_PER_PERSON` by one, and the list still shows them all.
+   * Not refused for age, so that a person can always leave. Teams in order of key, then id. Two yeses at the same moment can pass `TEAMS_PER_PERSON` by one, and the list still shows them all.
    * `onlyManager`: the team ends if this person leaves or closes the profile, and both screens say so first.
    */
   mine: z.strictObject({
-    teams: z.array(z.strictObject({ pageId: id, name: stored.min(1), role, since: at, hiddenFor, onlyManager: z.boolean() })),
-    invites: z.array(z.strictObject({ page: pageNameSchema, role, by: personSchema, at })).max(PRODUCER_PAGE_LIMIT),
+    teams: z.array(z.strictObject({ pageId: id, placeId: id, name: stored.min(1), role, since: at, hiddenFor, onlyManager: z.boolean() })),
   }),
+  /** The invitations that wait for this profile, newest first. As open as `mine`, so that a person can always say no. */
+  my_invites: listOf(z.strictObject({ inviteId: id, page: pageNameSchema, role, by: personSchema, at })),
   /** The claims of this profile, newest first, never those of one that was closed. As open as `mine`. `closed`: somebody else's was accepted. */
   my_claims: listOf(z.strictObject({ claimId: id, page: pageNameSchema, statement: stored, ...claimTimes })),
   /**
@@ -272,8 +285,8 @@ export const PRODUCER_VIEWS = {
    */
   team: z.strictObject({
     page: producerCardSchema, hiddenFor, role,
-    members: z.array(z.strictObject({ memberId: id, person: personSchema, isMe: z.boolean(), role, since: at })).min(1).max(TEAM_MAX),
-    invites: z.array(z.strictObject({ memberId: id, person: personSchema, role, at })).max(TEAM_MAX),
+    members: z.array(z.strictObject({ memberId: id, placeId: id, person: personSchema, isMe: z.boolean(), role, since: at })).min(1).max(TEAM_MAX),
+    invites: z.array(z.strictObject({ memberId: id, inviteId: id, person: personSchema, role, at })).max(TEAM_MAX),
   }),
   /** For its team only: what was done for the page since this team started, newest first. `about` is the person it was done to. */
   history: listOf(z.strictObject({
@@ -286,6 +299,7 @@ export const PRODUCER_VIEWS = {
    */
   claims: listOf(z.strictObject({
     claimId: id, page: producerCardSchema, hidden: z.boolean(), person: personSchema, ...claimTimes,
+    /** Whether the claimant could join a team now: PRODUCER_PERSON_UNAVAILABLE is the answer to a yes while they can't. It doesn't say why. */ eligible: z.boolean(),
     /** While it is `accepted`, else null: the claimant's role on the team now, and whether any manager could act now. It counts and names nobody. */
     team: z.strictObject({ claimantRole: role.nullable(), managed: z.boolean() }).nullable(),
     /** Null once the profile is closed, and while the account is turned off or consent is withdrawn. */ statement: stored.nullable(),
@@ -316,6 +330,7 @@ export const producerQuerySchema = z.discriminatedUnion("view", [
   z.strictObject({ view: z.literal("of_wine"), id }),
   z.strictObject({ view: z.literal("mine") }),
   z.strictObject({ view: z.literal("my_claims"), after }),
+  z.strictObject({ view: z.literal("my_invites"), after }),
   z.strictObject({ view: z.literal("team"), id }),
   z.strictObject({ view: z.literal("history"), id, after }),
   z.strictObject({ view: z.literal("claims"), state: z.enum(["waiting", "accepted", "past"]), pageId: id.optional(), after }),

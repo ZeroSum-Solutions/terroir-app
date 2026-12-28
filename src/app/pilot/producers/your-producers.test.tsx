@@ -1,7 +1,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { PRODUCER_REFUSALS } from "@/domains/pilot/producers/port";
+import { PRODUCER_PAGE_LIMIT, PRODUCER_REFUSALS } from "@/domains/pilot/producers/port";
 import { cleanup, click } from "@/test/render";
 
 import { accept, alertText, button, comeBack, dialog, endTest, holdAnswers, labelled, lost, press, pretendProducers, refusal, run, settle, show, status, text, title, type Who } from "./producers-test-helpers";
@@ -30,7 +30,7 @@ describe("your producers", () => {
     await open(<YourProducers />);
     expect(text()).toContain("As a writer, from Name of ana_test @ana_test");
     await click(labelled("Answer the invitation: Bodega Ejemplo"));
-    for (const words of ["Readers never see who is on it", "The team sees your name", "moderators see who changed it last", "If you say no, the team sees that the invitation is gone."]) expect(dialog()?.textContent).toContain(words);
+    for (const words of ["Readers never see who is on it", "The team sees your name", "If you say no, the team sees that the invitation is gone."]) expect(dialog()?.textContent).toContain(words);
     await press("Join the team");
     expect([dialog(), status(), document.activeElement?.textContent]).toEqual([null, ["You are on the team of Bodega Ejemplo now."], "You are on the team of Bodega Ejemplo now."]);
     expect(document.querySelector("#own-invites")).toBeNull();
@@ -46,7 +46,8 @@ describe("your producers", () => {
     expect([button("Join the team"), dialog()?.textContent]).toEqual([undefined, expect.stringContaining("You can still say no.")]);
     await press("Say no");
     expect(status()).toEqual(["You said no to the invitation."]);
-    expect(await mine()).toMatchObject({ value: { invites: [], teams: [] } });
+    expect(await mine()).toMatchObject({ value: { teams: [] } });
+    expect(await server.world.as(bo.accountId).read({ view: "my_invites" })).toMatchObject({ value: { rows: [] } });
   });
 
   it("says why a yes didn't work, and reads the invitations again after that", async () => {
@@ -66,20 +67,40 @@ describe("your producers", () => {
     expect([dialog(), document.activeElement?.textContent]).toEqual([null, "Your teams"]);
   });
 
-  it("asks about the invitation as it is now, and says when it is gone", async () => {
+  it("answers the invitation it was opened for, and never the one that took its place", async () => {
     const pageId = await team();
     await invite(pageId);
     await open(<YourProducers />);
     await click(labelled("Answer the invitation: Bodega Ejemplo"));
     expect(dialog()?.textContent).toContain("You would be a writer of Bodega Ejemplo.");
+    // As a manager this time, and this screen doesn't know.
     await run(server.world, ana.accountId, { kind: "invite", pageId, memberId: bo.memberId, role: "manager" });
-    await comeBack();
+    await press("Join the team");
+    expect([title(), button("Join the team"), await mine()]).toEqual(["This invitation is gone", undefined, { ok: true, value: { teams: [] } }]);
+    await press("Close");
+    expect([dialog(), text()]).toEqual([null, expect.stringContaining("As a manager, from")]);
+    await click(labelled("Answer the invitation: Bodega Ejemplo"));
     expect(dialog()?.textContent).toContain("You would be a manager of Bodega Ejemplo.");
     await run(server.world, ana.accountId, { kind: "withdraw_invite", pageId, memberId: bo.memberId });
     await comeBack();
     expect([title(), button("Join the team")]).toEqual(["This invitation is gone", undefined]);
-    await press("Close");
-    expect(dialog()).toBeNull();
+  });
+
+  it("shows every invitation, a page at a time, and lets the oldest be answered", async () => {
+    for (let count = 0; count <= PRODUCER_PAGE_LIMIT; count += 1) {
+      const letters = `${"abcdefghij"[Math.floor(count / 10)]}${"abcdefghij"[count % 10]}`;
+      const { accountId } = await server.world.join(`man_${letters}`);
+      const { pageId } = await run(server.world, accountId, { kind: "add_page", name: `House ${letters}`, country: "ES" });
+      await accept(server.world, accountId, pageId);
+      await run(server.world, accountId, { kind: "invite", pageId, memberId: bo.memberId, role: "writer" });
+    }
+    await open(<YourProducers />);
+    expect(labelled("Answer the invitation: House aa")).toBeNull();
+    await press("Show more");
+    expect(document.querySelectorAll('section[aria-labelledby="own-invites"] li')).toHaveLength(PRODUCER_PAGE_LIMIT + 1);
+    await click(labelled("Answer the invitation: House aa"));
+    await press("Say no");
+    expect([status(), labelled("Answer the invitation: House aa")]).toEqual([["You said no to the invitation."], null]);
   });
 
   it("keeps the sheet while the answer to a yes is on its way", async () => {
@@ -187,10 +208,20 @@ describe("your producers", () => {
     await run(server.world, bo.accountId, { kind: "claim", pageId: await add(), statement: "Mine." });
     await open(<YourProducers />);
     expect(text()).toContain("Mine.");
-    // The list is read after the person's teams and invitations.
-    server.nextRead = [undefined, refusal("PEOPLE_NOT_JOINED", 403, PRODUCER_REFUSALS.PEOPLE_NOT_JOINED.message)];
+    // The claims are read after the person's teams and invitations.
+    server.nextRead = [undefined, undefined, refusal("PEOPLE_NOT_JOINED", 403, PRODUCER_REFUSALS.PEOPLE_NOT_JOINED.message)];
     await comeBack();
     expect([alertText(), text()]).toEqual([PRODUCER_REFUSALS.PEOPLE_NOT_JOINED.message, expect.not.stringContaining("Mine.")]);
+  });
+
+  it("shows nothing any more once the server says that the sign-in has ended, also without a code", async () => {
+    await team();
+    await open(<YourProducers />, ana);
+    expect(text()).toContain("Bodega Ejemplo");
+    const ended = () => Response.json({ message: "Sign in again to continue." }, { status: 401 });
+    server.nextRead = Array.from({ length: 9 }, ended);
+    await comeBack();
+    expect([text(), alertText()]).toEqual([expect.not.stringContaining("Bodega Ejemplo"), PRODUCER_REFUSALS.SETUP_AUTH_REQUIRED.message]);
   });
 
   it("sends somebody who hasn't joined to the join page", async () => {

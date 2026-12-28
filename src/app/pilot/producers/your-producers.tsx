@@ -21,7 +21,7 @@ import { useProducerList } from "./use-producer-list";
 import { useSaid } from "./use-said";
 import { WayOn } from "./way-on";
 
-type Invite = ProducerRead<"mine">["invites"][number];
+type Invite = ProducerRead<"my_invites">["rows"][number];
 type Team = ProducerRead<"mine">["teams"][number];
 type PageName = Invite["page"];
 const nameOf = (page: PageName) => (page.state === "page" ? page.name : "A page that a moderator hid");
@@ -29,7 +29,7 @@ const nameOf = (page: PageName) => (page.state === "page" ? page.name : "A page 
 /** The pages this person helps to run, the invitations that wait for their answer, and their claims. */
 export function YourProducers() {
   return (
-    <SignedInOnly why="Sign in to see the producer pages you help to run.">
+    <SignedInOnly sheetsAside why="Sign in to see the producer pages you help to run.">
       {(accountId, check) => <Own key={accountId} accountId={accountId} check={check} />}
     </SignedInOnly>
   );
@@ -37,7 +37,6 @@ export function YourProducers() {
 
 function Own({ accountId, check }: { accountId: string; check: number }) {
   const { value: mine, refused, refresh, again } = useOwnRead<"mine">({ view: "mine" }, accountId, check);
-  const [answering, setAnswering] = useState<Invite | null>(null);
   const [leaving, setLeaving] = useState<Team | null>(null);
   const { said, say, unsay } = useSaid();
   const done = (text: string) => { say(text); refresh(); };
@@ -50,22 +49,7 @@ function Own({ accountId, check }: { accountId: string; check: number }) {
     <div onFocusCapture={keepFocus} className="grid gap-lg">
       {problem}
       <SaidLine said={said} />
-      {mine.invites.length > 0 ? (
-        <section aria-labelledby="own-invites" className={CARD}>
-          <h2 id="own-invites" className="font-serif text-subheading">Invitations</h2>
-          <ul className="mt-sm divide-y divide-rule">
-            {mine.invites.map((invite) => (
-              <li key={invite.page.pageId} className="flex flex-wrap items-center justify-between gap-md py-md">
-                <div className="min-w-0 flex-1 basis-48">
-                  <p className="text-body-lg font-semibold wrap-anywhere">{nameOf(invite.page)}</p>
-                  <p className="text-control">As {ROLE_WORDS[invite.role].a}, from <PersonName person={invite.by} /></p>
-                </div>
-                <PressButton aria-label={`Answer the invitation: ${nameOf(invite.page)}`} onClick={() => { unsay(); setAnswering(invite); }}>Answer</PressButton>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
+      <Invites accountId={accountId} check={`${check} ${again}`} home={() => teams.current} onAsk={unsay} onDone={done} onStale={refresh} />
       <section aria-labelledby="own-teams" className={CARD}>
         <h2 id="own-teams" ref={teams} tabIndex={-1} className="font-serif text-subheading outline-none">Your teams</h2>
         {mine.teams.length === 0 ? <p className="mt-xs text-control text-ink-soft">You don’t run a producer page yet. Open a producer to claim it.</p> : (
@@ -94,18 +78,46 @@ function Own({ accountId, check }: { accountId: string; check: number }) {
           onClose={() => setLeaving(null)} onLeft={() => { setLeaving(null); done(`You left the team of ${leaving.name}.`); }}
         />
       ) : null}
-      {answering ? (
-        <AnswerSheet
-          key={answering.page.pageId} opened={answering} now={mine.invites.find(({ page }) => page.pageId === answering.page.pageId) ?? null}
-          accountId={accountId} onStale={refresh} onClose={() => setAnswering(null)} onDone={(text) => { setAnswering(null); done(text); }}
-        />
-      ) : null}
     </div>
   );
 }
 
+type ListProps = { accountId: string; check: string; onDone: (text: string) => void; /** The list may be old. */ onStale: () => void };
+
+/** Nothing at all while nobody asks. */
+function Invites({ accountId, check, home, onAsk, onDone, onStale }: ListProps & { /** Where the person goes on once the button they pressed is gone. */ home: () => HTMLElement | null; onAsk: () => void }) {
+  const keepFocus = useFocusHome(home);
+  const { rows, ...list } = useProducerList<"my_invites">({ view: "my_invites" }, { accountId, check });
+  const [asked, setAsked] = useState<Invite | null>(null);
+  // One that isn't in the rows may be further down, and the answer to it says so.
+  const now = rows?.find(({ inviteId }) => inviteId === asked?.inviteId) ?? (list.more ? asked : null);
+  return (
+    <>
+      {rows?.length || list.problem ? (
+        <section aria-labelledby="own-invites" onFocusCapture={keepFocus} className={CARD}>
+          <h2 id="own-invites" className="mb-md font-serif text-subheading">Invitations</h2>
+          <ProducerList rows={rows} list={list} rowKey={(invite) => invite.inviteId} empty={null}>
+            {(invite) => (
+              <div className="flex flex-wrap items-center justify-between gap-md p-md">
+                <div className="min-w-0 flex-1 basis-48">
+                  <p className="text-body-lg font-semibold wrap-anywhere">{nameOf(invite.page)}</p>
+                  <p className="text-control">As {ROLE_WORDS[invite.role].a}, from <PersonName person={invite.by} /></p>
+                </div>
+                <PressButton aria-label={`Answer the invitation: ${nameOf(invite.page)}`} onClick={() => { onAsk(); setAsked(invite); }}>Answer</PressButton>
+              </div>
+            )}
+          </ProducerList>
+        </section>
+      ) : null}
+      {asked && rows ? (
+        <AnswerSheet key={asked.inviteId} opened={asked} now={now} accountId={accountId} onStale={onStale} onClose={() => setAsked(null)} onDone={(text) => { setAsked(null); onDone(text); }} />
+      ) : null}
+    </>
+  );
+}
+
 function AnswerSheet({ opened, now, accountId, onStale, onClose, onDone }: {
-  opened: Invite; /** As the list has it now, because another one may have taken its place. Null once it is gone. */ now: Invite | null; accountId: string;
+  opened: Invite; /** As the list has it now. Null once it is gone, also when another one took its place. */ now: Invite | null; accountId: string;
   /** The list may be old. */ onStale: () => void; onClose: () => void; onDone: (text: string) => void;
 }) {
   const { send, busy, problem } = useProducerCommand(accountId);
@@ -113,7 +125,7 @@ function AnswerSheet({ opened, now, accountId, onStale, onClose, onDone }: {
   const name = nameOf(page), hidden = page.state === "hidden_page";
   const joining = busy?.kind === "answer_invite" && busy.accept;
   async function answer(accept: boolean) {
-    const result = await send({ kind: "answer_invite", pageId: page.pageId, accept });
+    const result = await send({ kind: "answer_invite", pageId: page.pageId, inviteId: opened.inviteId, accept });
     if (result) onDone(accept ? `You are on the team of ${name} now.` : "You said no to the invitation.");
     else onStale();
   }
@@ -132,7 +144,7 @@ function AnswerSheet({ opened, now, accountId, onStale, onClose, onDone }: {
         <>
           <p className="wrap-anywhere">You would be {ROLE_WORDS[role].a} of <b className="font-semibold">{name}</b>. {ROLE_WORDS[role].does}</p>
           <ul className="grid list-disc gap-xs pl-md text-control text-ink-soft">
-            <li>The team sees your name and what you do for the page. Readers never see who is on it. If the page is reported, moderators see who changed it last.</li>
+            <li>The team sees your name and what you do for the page. Readers never see who is on it.</li>
           </ul>
         </>
       )}
@@ -147,16 +159,14 @@ function AnswerSheet({ opened, now, accountId, onStale, onClose, onDone }: {
   );
 }
 
-function Claims({ accountId, check, onDone, onStale }: { accountId: string; check: string; onDone: (text: string) => void; onStale: () => void }) {
+function Claims({ accountId, check, onDone, onStale }: ListProps) {
   const { rows, ...list } = useProducerList<"my_claims">({ view: "my_claims" }, { accountId, check });
-  const { send, busy, problem, forget } = useProducerCommand(accountId);
+  const { send, busy, problem } = useProducerCommand(accountId);
   /** The claim that was taken back last. A page can stand here with several. */
   const [pressed, setPressed] = useState<string | null>(null);
   async function takeBack(claimId: string, pageId: string) {
-    // A page can have a newer claim, and what is sent for that one is another command.
-    if (pressed !== claimId) forget();
     setPressed(claimId);
-    if (await send({ kind: "withdraw_claim", pageId })) onDone("You took your claim back.");
+    if (await send({ kind: "withdraw_claim", pageId, claimId })) onDone("You took your claim back.");
     // A moderator may have answered it meanwhile.
     else onStale();
   }

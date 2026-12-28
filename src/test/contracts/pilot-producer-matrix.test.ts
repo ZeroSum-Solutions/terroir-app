@@ -5,7 +5,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { FakeProducers } from "@/domains/pilot/producers/fake";
-import { producerCommandSchema, producerNameKey, producerNameSchema, type ProducerCommand } from "@/domains/pilot/producers/port";
+import { asShown, hands, type Said } from "@/domains/pilot/producers/fake-stage";
+import { producerCommandSchema, producerNameKey, producerNameSchema } from "@/domains/pilot/producers/port";
 
 const suite = readFileSync("supabase/tests/0220_producer_pages.sql", "utf8");
 const part = (name: string) => suite.slice(suite.indexOf(`-- ${name}\n`), suite.indexOf(`-- end of ${name}`));
@@ -49,11 +50,7 @@ describe("who may do what with a page", () => {
 
   it.each(rows)("%s, %s: the fake says the same as the database", async (reader, state, opens, runs, saves) => {
     const world = new FakeProducers(), who = READERS[reader];
-    const run = async (accountId: string, command: ProducerCommand) => {
-      const answer = await world.as(accountId).run({ version: 1, accountId, operationKey: crypto.randomUUID(), command });
-      if (!answer.ok) throw new Error(answer.refusal);
-      return answer.value;
-    };
+    const run = (accountId: string, said: Said) => hands(world, { accountId, memberId: "" }).run(said);
     const [boss, mod] = [await world.join("boss"), await world.join("mod")];
     await world.setStanding(mod.accountId, { moderator: true });
     const { pageId } = await run(boss.accountId, { kind: "add_page", name: "An Estate", country: "FR" });
@@ -79,7 +76,7 @@ describe("who may do what with a page", () => {
     expect(team.ok ? team.value.role : team.refusal).toBe(runs);
     const saved = await port.run({
       version: 1, accountId: me.accountId, operationKey: crypto.randomUUID(),
-      command: { kind: "save_page", pageId: id, expectedVersion: 1, name: state === "unclaimed" ? "Another Estate" : "An Estate", region: "A valley", about: null },
+      command: await asShown(port, { kind: "save_page", pageId: id, expectedVersion: 1, name: state === "unclaimed" ? "Another Estate" : "An Estate", region: "A valley", about: null }),
     });
     expect(saved.ok ? saved.value.outcome : saved.refusal).toBe(saves);
   });

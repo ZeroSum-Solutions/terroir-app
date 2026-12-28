@@ -93,6 +93,27 @@ describe("a team's page", () => {
     }
   });
 
+  it("does nothing to somebody who came back, or was asked again, after the sheet was opened", async () => {
+    const cat = await server.world.join("cat_test");
+    const asks = () => run(server.world, ana.accountId, { kind: "invite", pageId, memberId: cat.memberId, role: "writer" });
+    await joins(bo);
+    await asks();
+    await open(<TeamPage id={pageId} />);
+    await pressLabelled("Change what @bo_test does on the team");
+    await run(server.world, bo.accountId, { kind: "leave", pageId, endTeam: false });
+    await joins(bo);
+    await press("Remove from the team");
+    expect([title(), await roles()]).toEqual(["Not on the team any more", [[ana.memberId, "manager"], [bo.memberId, "writer"]]]);
+    await press("Close");
+    await pressLabelled("Take back the invitation of @cat_test");
+    await run(server.world, cat.accountId, { kind: "answer_invite", pageId, accept: false });
+    await asks();
+    await press("Take it back");
+    expect(title()).toBe("This invitation is gone");
+    await press("Close");
+    expect(labelled("Take back the invitation of @cat_test")).not.toBeNull();
+  });
+
   it("doesn't turn a role back when the answer to the change was lost", async () => {
     await joins(bo);
     await open(<TeamPage id={pageId} />);

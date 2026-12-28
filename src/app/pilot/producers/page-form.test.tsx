@@ -35,7 +35,7 @@ describe("changing the page", () => {
     await type(field("region"), " Valle de\tMuestra ");
     await type(field("about"), "We pick by hand.\r\nSlowly.");
     await submit();
-    const words = { kind: "save_page", pageId, name: "Bodega Ejemplo", region: "Valle de Muestra" };
+    const words = { kind: "save_page", pageId, placeId: expect.any(String), name: "Bodega Ejemplo", region: "Valle de Muestra" };
     expect([save(), status()]).toEqual([[{ ...words, expectedVersion: 1, about: "We pick by hand.\nSlowly." }], ["The page is saved."]]);
     await type(field("about"), "");
     expect(status()).toEqual([]);
@@ -219,8 +219,27 @@ describe("changing the page", () => {
     await run(server.world, ana.accountId, { kind: "set_role", pageId, memberId: bo.memberId, role: "writer" });
     await comeBack();
     expect([alertText(), field("about").value]).toEqual([PRODUCER_REFUSALS.PRODUCER_MANAGERS_ONLY.message, "My words"]);
-    await type(field("about"), "");
-    expect(field("about")).toBeNull();
+    // They can copy the words and no more.
+    expect([field("about").readOnly, button("Save page")!.disabled, await leaves()]).toEqual([true, true, false]);
+    await submit();
+    expect(server.sent).toEqual([]);
+    await press("Drop my changes");
+    expect([field("about"), await leaves(), alertText()]).toEqual([null, true, PRODUCER_REFUSALS.PRODUCER_MANAGERS_ONLY.message]);
+  });
+
+  it("saves nothing for somebody who left the team and came back since the form was opened", async () => {
+    await joins(bo, "manager");
+    await open(<PageForm id={pageId} />, bo);
+    await type(field("about"), "Old words");
+    await run(server.world, ana.accountId, { kind: "remove_member", pageId, memberId: bo.memberId });
+    await joins(bo, "manager");
+    await comeBack();
+    await submit();
+    expect([alertText(), field("about").value]).toEqual([PRODUCER_REFUSALS.PRODUCER_STALE.message, "Old words"]);
+    await press(DROP);
+    await type(field("about"), "New words");
+    await submit();
+    expect(status()).toEqual(["The page is saved."]);
   });
 
   it("says that the page is saved also to somebody who stops being a manager right after it", async () => {

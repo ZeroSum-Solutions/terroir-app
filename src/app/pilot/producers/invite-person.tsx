@@ -38,7 +38,7 @@ export function InvitePerson({ may, pageId, accountId, onDone, onStale }: { may:
     const mine = latest.current += 1;
     setLooking(true);
     setAnswer(null);
-    const next = await findPeople(String(new FormData(event.currentTarget).get("handle")));
+    const next = await findPeople(String(new FormData(event.currentTarget).get("handle")), accountId);
     if (mine !== latest.current) return;
     setLooking(false);
     setAnswer(next);

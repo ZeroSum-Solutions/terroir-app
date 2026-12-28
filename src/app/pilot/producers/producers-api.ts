@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import {
-  isProducerRefusal, matchesProducerResult, producerResultSchema, producerViewAnswerSchema, type ProducerQuery, type ProducerRead,
+  isProducerRefusal, matchesProducerResult, PRODUCER_REFUSALS, producerResultSchema, producerViewAnswerSchema, type ProducerQuery, type ProducerRead,
   type ProducerRefusalCode, type ProducerRequest, type ProducerResult,
 } from "@/domains/pilot/producers/port";
 import { AGE_NEEDED } from "@/lib/pilot/age-contract";
@@ -25,9 +25,12 @@ const MAYBE_SAVED: Refused = {
   words: "We didn’t get a clear answer, so we don’t know if this was saved. Check the connection and send it again. Nothing is saved twice.",
 };
 const NOT_SAVED: Refused = { ok: false, code: "refused", words: "Terroir didn’t accept this, so nothing was saved. Reload the page and try again." };
+/** The sign-in has ended. Some 401s name no code, and what is on the page must go all the same. */
+const SIGNED_OUT: Refused = { ok: false, code: "SETUP_AUTH_REQUIRED", words: PRODUCER_REFUSALS.SETUP_AUTH_REQUIRED.message };
 const refusalSchema = z.object({ code: z.string(), message: z.string().min(1) });
 
-function refusedWith(body: unknown): Refused | null {
+function refusedWith(status: number, body: unknown): Refused | null {
+  if (status === 401) return SIGNED_OUT;
   const { data } = refusalSchema.safeParse(body);
   // The route's own words: some codes are said differently for a read than for something that was not saved.
   return data && (isProducerRefusal(data.code) || data.code === AGE_NEEDED || data.code === "not_ready") ? { ok: false, code: data.code, words: data.message } : null;
@@ -44,7 +47,7 @@ export async function readProducers<Q extends ProducerQuery>(query: Q, signal: A
   try {
     const response = await readFetch(producerQueryUrl(query), { cache: "no-store", signal });
     const payload: unknown = await response.json().catch(() => null);
-    if (!response.ok) return refusedWith(payload) ?? NOT_READ;
+    if (!response.ok) return refusedWith(response.status, payload) ?? NOT_READ;
     const { accountId, body } = producerViewAnswerSchema(query.view).parse(payload);
     return { ok: true, accountId, value: body as ProducerRead<Q["view"]> };
   } catch {
@@ -61,7 +64,7 @@ export async function sendProducers(request: ProducerRequest): Promise<{ ok: tru
       signal: AbortSignal.timeout(SEND_LIMIT_MS),
     });
     const payload: unknown = await response.json().catch(() => null);
-    if (!response.ok) return refusedWith(payload) ?? (response.status === 408 || response.status >= 500 ? MAYBE_SAVED : NOT_SAVED);
+    if (!response.ok) return refusedWith(response.status, payload) ?? (response.status === 408 || response.status >= 500 ? MAYBE_SAVED : NOT_SAVED);
     const result = producerResultSchema.safeParse(payload);
     return result.success && matchesProducerResult(request, result.data) ? { ok: true, value: result.data } : MAYBE_SAVED;
   } catch {
