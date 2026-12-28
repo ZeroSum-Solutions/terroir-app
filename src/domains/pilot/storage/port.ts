@@ -180,8 +180,9 @@ export type StorageCommand = z.infer<typeof storageCommandSchema>;
 
 /**
  * `accountId` is the account the page shows. It can only stop the command (ACCOUNT_CHANGED), never choose whose it is.
- * The same key with the same command gives the first answer again with `replayed: true`, before any other check but whose it
- * is. The same key with another command or cellar is STORAGE_KEY_CONFLICT. A refused command keeps nothing, so its key can be sent again.
+ * The same key with the same command gives the first answer again with `replayed: true`. Only the lock on grants and whose
+ * cellar it is come before that. The same key with another command, or for another cellar that this account may open, is
+ * STORAGE_KEY_CONFLICT. A refused command keeps nothing, so its key can be sent again.
  */
 export const storageRequestSchema = z.strictObject({ version, accountId: id, tenantId: id, operationKey: id, command: storageCommandSchema });
 export type StorageRequest = z.infer<typeof storageRequestSchema>;
@@ -193,7 +194,7 @@ export const storageResultSchema = z.strictObject({
 });
 export type StorageResult = z.infer<typeof storageResultSchema>;
 
-/** Whether an answer proves that this request was carried out. Any other answer leaves the outcome unknown: keep the request and retry. */
+/** Whether an answer proves that this request was carried out. The route already refused it if another account was signed in. Any other answer leaves the outcome unknown: keep the request and retry. */
 export function matchesStorageResult({ operationKey, command }: StorageRequest, result: StorageResult): boolean {
   if (result.operationKey !== operationKey || result.kind !== command.kind) return false;
   if (command.kind === "create_unit") return result.unitVersion === 1;
@@ -324,7 +325,7 @@ export const STORAGE_REFUSALS = {
   STORAGE_SLOT_TAKEN: { status: 409, message: "There isn't enough room in that slot now. Nothing was saved. Choose another slot." },
   STORAGE_BOTTLE_MOVED: { status: 409, message: "A bottle isn't where this page showed it. Nothing was saved. Look at it again." },
   STORAGE_BOTTLE_NOT_SEALED: { status: 409, message: "Only a sealed bottle can have a slot, and this one isn't sealed any more. Nothing was saved." },
-  STORAGE_BOTTLE_ELSEWHERE: { status: 409, message: "This bottle is recorded in another place. Record that you moved it here first. Nothing was saved." },
+  STORAGE_BOTTLE_ELSEWHERE: { status: 409, message: "This bottle is recorded in another place. Record the move first, or choose a unit in that place. Nothing was saved." },
   /** The outcome is unknown. The same request can be sent again. */
   STORAGE_UNCONFIRMED: { status: 503, message: "We couldn't confirm this. Try again. Nothing will be saved twice." },
 } as const satisfies Record<string, { status: number; message: string }>;
@@ -347,8 +348,8 @@ export interface StoragePort {
 /* ---------------------------------------------------------------- The functions of the migration */
 
 /**
- * To `authenticated`. The person is read from the verified token. A signed-out caller gets SETUP_AUTH_REQUIRED, an account that is
- * turned off SETUP_ACTOR_DISABLED, and one without an actor STORAGE_CELLAR_CLOSED.
+ * To `authenticated`. The person is read from the verified token. The route answers a signed-out caller with
+ * SETUP_AUTH_REQUIRED, and the database lets one call neither function. An account that is turned off gets SETUP_ACTOR_DISABLED, and one without an actor STORAGE_CELLAR_CLOSED.
  *   run_storage_command(p_tenant_id, p_operation_key, p_command) answers `storageResultSchema`.
  *   read_storage(p_tenant_id, p_query) answers the view's schema. `p_query` is the query without `tenantId`.
  *
