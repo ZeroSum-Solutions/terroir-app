@@ -492,7 +492,7 @@ test("a round trip of a member migration first empties each table that a down fi
   }
 });
 
-for (const [name, first] of [["0217_lessons", "a lesson"], ["0218_producer_pages", "a producer page"]]) test(`the down file of ${name} itself is sent over each row that it must refuse, and only its own error will do`, () => {
+for (const [name, first] of [["0217_lessons", "a lesson"], ["0220_producer_pages", "a producer page"]]) test(`the down file of ${name} itself is sent over each row that it must refuse, and only its own error will do`, () => {
   const pair = runner.ROLLBACK_ROUNDTRIP_MIGRATIONS.find((other) => other.name === name), rows = Object.entries(pair.refuses.rows);
   const down = readFileSync(join(REPO_ROOT, pair.down), "utf8");
   assert.ok(down.includes(`message='${pair.refuses.error}'`));

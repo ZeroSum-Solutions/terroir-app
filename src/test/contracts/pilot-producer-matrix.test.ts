@@ -1,5 +1,5 @@
 // What a producer's name is, and who opens, runs and changes a page: once in SQL and once in the port and its fake. The rows are those
-// that supabase/tests/0218_producer_pages.sql holds the database to, so a rule that changes on one side only fails here or there.
+// that supabase/tests/0220_producer_pages.sql holds the database to, so a rule that changes on one side only fails here or there.
 import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { FakeProducers } from "@/domains/pilot/producers/fake";
 import { producerCommandSchema, producerNameKey, producerNameSchema, type ProducerCommand } from "@/domains/pilot/producers/port";
 
-const suite = readFileSync("supabase/tests/0218_producer_pages.sql", "utf8");
+const suite = readFileSync("supabase/tests/0220_producer_pages.sql", "utf8");
 const part = (name: string) => suite.slice(suite.indexOf(`-- ${name}\n`), suite.indexOf(`-- end of ${name}`));
 const STRINGS = String.raw`'((?:[^'])*)'`;
 const names = [...part("names").matchAll(new RegExp(`\\(${STRINGS},${STRINGS},'(true|false)'\\)`, "gu"))].map(([, raw, key, good]) => [JSON.parse(raw), JSON.parse(key), good === "true"] as [string, string, boolean]);
@@ -25,7 +25,7 @@ describe("a producer's name", () => {
 });
 
 it("takes back the kept answers of every command, and of no other", () => {
-  const down = readFileSync("supabase/migrations/down/0218_producer_pages.down.sql", "utf8");
+  const down = readFileSync("supabase/migrations/down/0220_producer_pages.down.sql", "utf8");
   const [, listed] = down.match(/delete from member_internal\.requests where kind in \(([^)]*)\)/)!;
   const kinds = producerCommandSchema.options.map((option) => `producer_${option.shape.kind.value}`);
   expect([...listed.matchAll(/'(\w+)'/g)].map(([, kind]) => kind).sort()).toEqual(kinds.sort());

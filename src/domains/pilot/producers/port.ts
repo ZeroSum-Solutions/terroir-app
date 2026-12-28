@@ -77,7 +77,7 @@ import { PRODUCER_ROLES } from "./rules";
  *   claim on it. A party gets no claim on that page, and the two commands answer PRODUCER_GONE. Safety's `is_party` says yes for
  *   the same people, for the page and for whatever is written as it, and for the page also for whoever added it. A block
  *   changes nothing here, or a person could choose their judge.
- * NOT CONNECTED YET, though the rules above already say how it will work. The database (0218) has no photos on a page:
+ * NOT CONNECTED YET, though the rules above already say how it will work. The database (0220) has no photos on a page:
  *   `save_page` with `photos` is PRODUCER_REQUEST_INVALID, and a page answers none. Nobody can follow a page (`iFollow` is always
  *   "no"), write a post, a lesson or a chat as one, or write to one, so PRODUCER_NO_TEAM never comes. A review says nothing of a
  *   team. Nobody gets a notice: an invitation and the answer to a claim stand under "Your producers". The screens offer none of
@@ -332,7 +332,7 @@ export interface ProducersPort {
 }
 
 /**
- * IN THE DATABASE, migration 0218. Three functions take and answer JSON, as this file writes it.
+ * IN THE DATABASE, migration 0220. Three functions take and answer JSON, as this file writes it.
  *   write_producer(operation key, command) carries out every command, for the person in the verified token (`authenticated`).
  *   read_producers(query) answers every view to a member. For an account that has not joined, says no age or is turned off it
  *     raises, and never answers as for a visitor, or somebody who hasn't said their age could call it themselves.

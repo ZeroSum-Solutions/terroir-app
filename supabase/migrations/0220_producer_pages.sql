@@ -1,4 +1,4 @@
--- 0218: producer pages: add one, claim it, a moderator's decision, the team and its page. The contract is src/domains/pilot/producers/port.ts.
+-- 0220: producer pages: add one, claim it, a moderator's decision, the team and its page. The contract is src/domains/pilot/producers/port.ts.
 -- Not here yet, and refused or left out of every answer: photos on a page, following one, notices, and posts, messages, lessons and labels
 -- as a page. Additive: seven tables, one index on wine_pages, triggers on member_profiles and member_blocks, three functions.
 -- Requires 0217. Replaces 0217's item_facts, can_see, could_open and is_party, which learn the kind `producer_page`.

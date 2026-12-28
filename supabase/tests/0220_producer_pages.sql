@@ -1,4 +1,4 @@
--- 0218: producer pages. Run as postgres; rollback-only, synthetic rows only. The runner (scripts/db/sql-suites.mjs) wraps this file
+-- 0220: producer pages. Run as postgres; rollback-only, synthetic rows only. The runner (scripts/db/sql-suites.mjs) wraps this file
 -- in BEGIN ... ROLLBACK. The rows between "matrix" and "end of matrix", and those between "names" and "end of names", are read by
 -- src/test/contracts/pilot-producer-matrix.test.ts too, which holds them against the fake of the port and against names.ts.
 \set AUTOCOMMIT off
@@ -62,8 +62,8 @@ create function pg_temp.moderate(p_kind text,p_item uuid,p_number integer,p_acti
 
 insert into member_internal.accounts(account_id) select pg_temp.account(i) from generate_series(1,12) i where i<>7;
 insert into auth.users(id,instance_id,aud,role,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,created_at,updated_at)
- select pg_temp.account(i),'00000000-0000-0000-0000-000000000000','authenticated','authenticated','suite-0218-'||i||'@terroir.local','',now(),'{}','{}',now(),now() from generate_series(1,12) i;
-insert into s_member select i,pg_temp.join_as(i,i,h),null,h from (values(1,'mia_0218'),(2,'max_0218'),(3,'ben_0218'),(4,'ada_0218'),(5,'sue_0218'),(6,'ned_0218'),(8,'wes_0218'),(9,'joe_0218'),(10,'pat_0218'),(11,'kim_0218'),(12,'lou_0218')) v(i,h);
+ select pg_temp.account(i),'00000000-0000-0000-0000-000000000000','authenticated','authenticated','suite-0220-'||i||'@terroir.local','',now(),'{}','{}',now(),now() from generate_series(1,12) i;
+insert into s_member select i,pg_temp.join_as(i,i,h),null,h from (values(1,'mia_0220'),(2,'max_0220'),(3,'ben_0220'),(4,'ada_0220'),(5,'sue_0220'),(6,'ned_0220'),(8,'wes_0220'),(9,'joe_0220'),(10,'pat_0220'),(11,'kim_0220'),(12,'lou_0220')) v(i,h);
 update s_member m set actor=p.actor_id from public.member_profiles p where p.member_id=m.id;
 insert into public.moderator_grants(actor_id) values(pg_temp.actor(5)),(pg_temp.actor(6)),(pg_temp.actor(10)),(pg_temp.actor(11));
 select pg_temp.as_user(1);select public.set_member_contact(pg_temp.key(20),'block',pg_temp.member(3));
@@ -151,7 +151,7 @@ select is(pg_temp.after(format('insert into public.producer_claims(page_id,membe
 -- The desk.
 select is(pg_temp.asked(who,'{"view":"claims","state":"waiting"}'),want,w) from (values(1,'42501 SAFETY_NOT_MODERATOR','a member doesn''t see the desk'),(5,'42501 SAFETY_SUSPENDED','nor a suspended moderator'),(7,'42501 PEOPLE_NOT_JOINED','nor whoever has not joined')) v(who,want,w);
 select is((select string_agg((r#>>'{person,handle}')||' '||(r->>'claimsMade')||' '||(r->>'othersWaiting')||' '||(r->>'refusedBefore'),', ' order by o) from jsonb_array_elements(pg_temp.view(6,'{"view":"claims","state":"waiting"}')->'rows') with ordinality x(r,o)),
- 'mia_0218 4 2 0, joe_0218 4 2 0, kim_0218 4 2 0','the oldest first, with what stands beside it');
+ 'mia_0220 4 2 0, joe_0220 4 2 0, kim_0220 4 2 0','the oldest first, with what stands beside it');
 select is(pg_temp.view(11,'{"view":"claims","state":"waiting"}')->'rows','[]','a moderator who claimed the page sees none of its claims');
 select is(pg_temp.tried(11,pg_temp.decide(pg_temp.claim_of(w,'essai'),true,4)),'PT409 PRODUCER_GONE','nor decides one: '||w) from unnest(array[1,11]) w;
 select is(pg_temp.tried(1,pg_temp.decide(pg_temp.claim_of(1,'essai'),true,4)),'42501 SAFETY_NOT_MODERATOR','a claimant can''t accept their own');
@@ -199,9 +199,9 @@ select is(pg_temp.act(1,pg_temp.c('invite','essai',pg_temp.them(2,'manager')))->
 select is(pg_temp.team('essai'),'1 manager, 2 writer','their role neither');
 select is(pg_temp.tried(2,c),'42501 PRODUCER_MANAGERS_ONLY','not for a writer: '||(c->>'kind')) from (values(pg_temp.save('essai',2,'Chateau d’Essai','x')),(pg_temp.c('invite','essai',pg_temp.them(9,'writer'))),(pg_temp.c('withdraw_invite','essai',pg_temp.them(9))),
  (pg_temp.c('set_role','essai',pg_temp.them(2,'manager'))),(pg_temp.c('remove_member','essai',pg_temp.them(1)))) v(c);
-select is(((pg_temp.view(2,pg_temp.q('team','essai'))->'role')||(select jsonb_agg(m->'person'->'handle' order by o) from jsonb_array_elements(pg_temp.view(2,pg_temp.q('team','essai'))->'members') with ordinality x(m,o)))::jsonb,'["writer","mia_0218","max_0218"]','a writer sees the team');
+select is(((pg_temp.view(2,pg_temp.q('team','essai'))->'role')||(select jsonb_agg(m->'person'->'handle' order by o) from jsonb_array_elements(pg_temp.view(2,pg_temp.q('team','essai'))->'members') with ordinality x(m,o)))::jsonb,'["writer","mia_0220","max_0220"]','a writer sees the team');
 select is((select string_agg((h->>'act')||' '||coalesce(h#>>'{by,handle}',h#>>'{by,state}'),', ' order by o) from jsonb_array_elements(pg_temp.view(2,pg_temp.q('history','essai'))->'rows') with ordinality x(h,o)),
- 'joined max_0218, invited mia_0218, page_saved mia_0218, team_started moderator','and what happened, without the moderator''s name');
+ 'joined max_0220, invited mia_0220, page_saved mia_0220, team_started moderator','and what happened, without the moderator''s name');
 
 -- The last manager can't go unnoticed.
 select is(pg_temp.tried(1,pg_temp.c('leave','essai','{"endTeam":false}')),'PT409 PRODUCER_LAST_MANAGER','the last manager can''t leave');
@@ -375,7 +375,7 @@ select is(member_internal.producer_name_ok(n),want,w) from (values(repeat('x',20
 delete from public.producer_claims where member_id=pg_temp.member(12);
 delete from public.member_blocks;
 select pg_temp.as_user(3);select public.set_member_contact(pg_temp.key(64),'block',pg_temp.member(1));
-update pg_temp.s_member set id=pg_temp.join_as(2,65,'max2_0218') where i=2;
+update pg_temp.s_member set id=pg_temp.join_as(2,65,'max2_0220') where i=2;
 insert into s_page values('unknown',pg_temp.key(998)),('unclaimed',pg_temp.p('swiss'));
 insert into s_page select s,(pg_temp.act(12,pg_temp.adds('State '||s))->>'pageId')::uuid from unnest(array['shown','hidden']) s;
 select pg_temp.act(1,pg_temp.c('claim',s,'{"statement":"x"}')) from unnest(array['shown','hidden']) s;

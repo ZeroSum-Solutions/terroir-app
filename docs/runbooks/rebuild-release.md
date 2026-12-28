@@ -663,9 +663,9 @@ A new moderator who has written none of them puts it right.
 To stop new lessons and revisions at once: `update public.surface_switches set is_on = false, changed_at = clock_timestamp() where kind = 'lesson';`
 What was published stays readable, and can still be finished, reported, hidden and removed.
 
-### Migration 0218 on a database in use
+### Migration 0220 on a database in use
 
-0218 adds seven empty tables for producer pages, an index on the producer's name of every wine page, and triggers on `member_profiles`
+0220 adds seven empty tables for producer pages, an index on the producer's name of every wine page, and triggers on `member_profiles`
 and `member_blocks`. It replaces `item_facts`, `can_see`, `could_open` and `is_party` of 0217, so they know producer pages.
 
 - **Adding, claiming, editing and inviting start switched off**, by the row `producer_page` of `surface_switches`. Reading, withdrawing,
@@ -679,7 +679,7 @@ and `member_blocks`. It replaces `item_facts`, `can_see`, `could_open` and `is_p
 - **The undo stops once a page exists**, or a report or a decision about one, with `PRODUCER_PAGES_DOWN_REQUIRES_NO_ROWS`. From then on,
   repair forward.
 
-To open producer pages, once per environment. The database is at 0218 or later, the code that runs has `/pilot/producers` and
+To open producer pages, once per environment. The database is at 0220 or later, the code that runs has `/pilot/producers` and
 `/pilot/safety/desk`, and two people are moderators (0204 above says how). As `postgres`:
 `update public.surface_switches set is_on = true, changed_at = clock_timestamp() where kind = 'producer_page' and (select count(*) from public.moderator_grants g where g.revoked_at is null and member_internal.moderator_refusal(g.actor_id) is null) > 1;`
 It must say `UPDATE 1`. `UPDATE 0` means that fewer than two moderators can work at the desk.
@@ -692,7 +692,7 @@ What is there stays readable, and can still be reported and hidden.
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217` and `0218`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217` and `0220`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.

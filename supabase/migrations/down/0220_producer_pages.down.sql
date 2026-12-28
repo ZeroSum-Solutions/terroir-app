@@ -1,4 +1,4 @@
--- Down 0218: 0217 as it was. It stops while a producer page was ever added, or a report or a decision names one.
+-- Down 0220: 0217 as it was. It stops while a producer page was ever added, or a report or a decision names one.
 -- Only the first lock waits. If another is busy, the file stops with 55P03 before it changes anything: run it again.
 lock table public.actors in access exclusive mode;
 lock table public.member_profiles,public.member_blocks,public.wine_pages,public.content_reports,public.moderation_actions,public.producer_pages,public.producer_claims,public.producer_decisions,

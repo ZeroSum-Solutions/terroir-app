@@ -3,7 +3,7 @@ import { isProducerRefusal, matchesProducerResult, producerResultSchema, type Pr
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { callMember, type MemberRpc } from "@/lib/pilot/member-rpc";
 
-/** The one function for all twelve commands: migration 0218. It refuses a page's photos itself, which come later. */
+/** The one function for all twelve commands: migration 0220. It refuses a page's photos itself, which come later. */
 export const WRITE_PRODUCER = "write_producer";
 
 /** Runs commands for one person. `rpc` carries their token, from which the database reads who they are, and `accountId` is its owner. */
