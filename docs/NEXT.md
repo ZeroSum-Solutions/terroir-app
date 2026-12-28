@@ -1,6 +1,6 @@
 # Start here
 
-Where the work stood on 2026-12-24 and what comes next. Rules are in [AGENTS.md](../AGENTS.md).
+Where the work stood on 2026-12-24, with the consumer side brought up to 2026-12-28, and what comes next. Rules are in [AGENTS.md](../AGENTS.md).
 Replace this page when it is out of date; git keeps the old one.
 
 ## What the app is now
@@ -31,6 +31,27 @@ The consumer side is built from [2026-12-26-consumer-build.md](plans/2026-12-26-
 in many small pull requests at once. The list below is the restaurant track. It is worked separately,
 and its drafts stay as they are. A migration from either track takes the next free number through the
 schema lane in that plan.
+
+## The consumer side on 2026-12-28
+
+In the app, each behind its switch in `surface_switches`: members, posts and comments, wine pages, Inbox,
+Learn, Story, Market (0219) and Producers (0220). Clubs has only its stub page.
+
+- Market's sale terms (`market-terms-test-1`) are test wording. The owner approves real terms before real use.
+- Not built in Market: a notice to the other side, a shared bottle history, and taking a sold bottle out of stock.
+- Nothing links to the waiting claims (`/pilot/producers/manage?claims=waiting`). Add it to the moderation desk.
+- Producer pages have no photos, no following and no posts of their own yet.
+
+Follow-ups from the last reviews, none of which shows anyone something they could not already read:
+
+- Market: rows stay on an open listing when a re-read gets no answer (`market-lists.tsx`); closing the offer
+  form loses its retry key; `offers.tsx` tells its parent what is typed during render; `list-bottle.tsx` keeps
+  the new wine, not the sent one, for a retry after the bottle was linked again; an edit takes the bottle's
+  newest wine link (0219); `withdraw_offer` locks the listing before it refuses a finished offer (0219).
+- Producers: a cached team list shows until it is read again; `withdraw_invite` locks early (0220); a press on
+  "Take it back" for an older claim says nothing (`reader-part.tsx`); the directory ignores a changed address;
+  the people search is not cancelled when the words change.
+- Story: Back to another vintage; reading order against the watch time; marking as read offline says nothing.
 
 ## Do next on the restaurant track, in this order
 
