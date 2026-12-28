@@ -564,6 +564,33 @@ own-interest check of Safety, so they know comments.
 - **The undo stops once a comment exists**, also a deleted one, or a report of one, with `COMMENTS_REACTIONS_DOWN_REQUIRES_NO_ROWS`.
   From then on, repair forward.
 
+### Migration 0216 on a database in use
+
+0216 adds three empty tables for chats between two people, and a trigger on `member_profiles`. It replaces four functions of 0214,
+so they know messages: a later migration that replaces `item_facts`, `can_see`, `could_open` or `is_party` starts from these.
+
+- **Messages start switched off.** The row `message` of `surface_switches` is separate from `post` and `comment`. Reading, leaving and
+  deleting need no switch.
+- **A profile that closes leaves its chats**, in the same transaction, and joining again brings none back. Unlike a post, what it wrote
+  stays for the other person. Its owner can delete each message before or after.
+- **Nobody reads chats for an operator.** A moderator opens one message, and only once somebody reported it.
+- **The undo stops once a chat exists**, also one that both people left, or a report of a message, with
+  `CONVERSATIONS_DOWN_REQUIRES_NO_ROWS`. From then on, repair forward.
+
+### Opening the Inbox
+
+The Inbox and its place in the menu come with the code. Until the switch is on, a message is refused with a reason in words.
+
+1. The database is at 0216 or later, and the code that runs has `/pilot/inbox` and `/pilot/safety/desk`.
+2. On a local stack a message was sent, reported and hidden, for this commit.
+3. Somebody is a moderator and looks at the desk. 0204 above says how to make one.
+4. As `postgres`:
+   `update public.surface_switches set is_on = true, changed_at = clock_timestamp() where kind = 'message' and exists (select 1 from public.moderator_grants g where g.revoked_at is null and member_internal.moderator_refusal(g.actor_id) is null);`
+   It must say `UPDATE 1`. `UPDATE 0` means that nobody can work at the desk.
+
+To stop new messages at once: `update public.surface_switches set is_on = false, changed_at = clock_timestamp() where kind = 'message';`
+Chats stay readable, and deleting, leaving, reporting and blocking go on.
+
 ### Opening the Feed: posts and comments
 
 The Feed's pages and its place in the menu (Home) come with the code. Writing stays off until the owner of the database switches it
@@ -587,7 +614,7 @@ opens, and a post is refused with a reason in words.
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213` and `0214`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214` and `0216`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.

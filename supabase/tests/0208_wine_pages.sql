@@ -143,7 +143,7 @@ select ok((select j::text not like '%'||pg_temp.member(1)||'%' and j::text not l
 insert into public.moderator_grants(actor_id) values(pg_temp.actor(1));
 select is(member_internal.is_party(pg_temp.actor(1),'wine_page',pg_temp.wine('hill')),true,'who added it does not judge it');
 select is(member_internal.is_party(pg_temp.actor(3),'wine_page',pg_temp.wine('hill')),false,'another moderator does');
-select is(pg_temp.said($$select member_internal.is_party(pg_temp.actor(3),'message',pg_temp.key(1))$$),'42501 SAFETY_NOT_OPEN','a kind without tables is still refused');
+select is(pg_temp.said($$select member_internal.is_party(pg_temp.actor(3),'club',pg_temp.key(1))$$),'42501 SAFETY_NOT_OPEN','a kind without tables is still refused');
 select is(public.decide_case(pg_temp.key(73),'wine_page',pg_temp.wine('hill'),'hide','false_wine',null,'Made up',2,0,0)->>'action','hide','a moderator hides it');
 select is(pg_temp.said(format('select public.public_wine_page(%L,null)',pg_temp.wine(w))),'42501 WINES_NOT_FOUND','hidden: '||w) from unnest(array['hill','other']) w;
 select is(pg_temp.said('select public.public_wine_page(null,null)'),'22023 WINES_REQUEST_INVALID','no page is asked for');
