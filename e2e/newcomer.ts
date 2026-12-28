@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Page, Response } from "@playwright/test";
 import { expect, test } from "./two-people";
 
 /** Somebody new, who joins, signs in and out, and finds and reports people. A spec that uses these keeps no recordings, because they type passwords. */
@@ -14,6 +14,7 @@ async function typePassword(page: Page, label: string, { password }: Newcomer): 
   await page.getByLabel(label, { exact: true }).fill(password).catch(() => { throw new Error(`"${label}" could not be filled.`); });
 }
 
+/** The other specs make accounts from the same address and the limit is five a minute, so this waits it out, once, and presses again. */
 export async function signUp(page: Page, person: Newcomer): Promise<void> {
   await page.goto("/pilot/people/join");
   await page.getByLabel("Email address", { exact: true }).fill(person.email);
@@ -24,11 +25,27 @@ export async function signUp(page: Page, person: Newcomer): Promise<void> {
   await page.getByLabel("Country you live in").selectOption("US");
   await page.getByRole("checkbox", { name: "I am 21 or older" }).check();
   await page.getByRole("checkbox", { name: "I agree to the member terms" }).check();
-  await page.getByRole("button", { name: "Create my account" }).click();
+  const press = async () => {
+    const answer = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/pilot/people");
+    await page.getByRole("button", { name: "Create my account" }).click();
+    return answer;
+  };
+  const first = await press();
+  if (first.status() === 429) {
+    const wait = waitFor(first);
+    test.info().setTimeout(test.info().timeout + wait);
+    test.info().annotations.push({ type: "waited", description: `${wait} ms for the sign-up limit` });
+    await page.waitForTimeout(wait);
+    await press();
+  }
   await expect(page.getByRole("heading", { name: "Now sign in" })).toBeVisible();
 }
 
 const LOGIN = "/api/pilot/session";
+/** How long a refused attempt asks to wait, at most a minute, and a second more. */
+function waitFor(response: Response): number {
+  return (Math.min(Number(response.headers()["retry-after"] ?? "60") || 60, 60) + 1) * 1000;
+}
 /** What the login page got for its sign-in. */
 async function tryLogin(page: Page, person: Newcomer): Promise<{ status: number; wait: number }> {
   await page.goto("/login?next=/pilot/people/join");
@@ -37,7 +54,7 @@ async function tryLogin(page: Page, person: Newcomer): Promise<{ status: number;
   const answer = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === LOGIN);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   const response = await answer;
-  return { status: response.status(), wait: Math.min(Number(response.headers()["retry-after"] ?? "60") || 60, 60) + 1 };
+  return { status: response.status(), wait: waitFor(response) };
 }
 
 /**
@@ -48,7 +65,7 @@ async function tryLogin(page: Page, person: Newcomer): Promise<{ status: number;
 export async function signIn(page: Page, person: Newcomer): Promise<void> {
   let login = await tryLogin(page, person);
   for (let again = 0; again < 2 && (login.status === 429 || login.status === 401); again += 1) {
-    const wait = login.status === 429 ? login.wait * 1000 : 3_000;
+    const wait = login.status === 429 ? login.wait : 3_000;
     test.info().setTimeout(test.info().timeout + wait);
     await page.waitForTimeout(wait);
     login = await tryLogin(page, person);
