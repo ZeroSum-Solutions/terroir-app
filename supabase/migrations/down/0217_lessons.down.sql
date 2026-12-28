@@ -62,6 +62,5 @@ drop function member_internal.lesson_content_ok(jsonb),member_internal.version_o
  member_internal.lesson_text_ok(jsonb,integer,boolean);
 delete from public.surface_switches where kind='lesson';
 delete from public.write_allowances where action='write_lesson';
-delete from member_internal.allowance_uses where action='write_lesson';
 delete from member_internal.requests where kind in ('lesson_finish','lesson_unfinish','lesson_publish','lesson_revise','lesson_remove');
 notify pgrst,'reload schema';

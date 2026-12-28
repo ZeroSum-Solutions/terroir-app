@@ -297,4 +297,32 @@ select is(pg_temp.after('select 1',format('select pg_temp.opens(%L,%L)||'' / ''|
 -- end of matrix
 ) m(reader,state,opens,finishes);
 
+-- The down file. First nothing is there, then each reason alone.
+set local session_replication_role=replica;
+delete from public.moderation_actions where kind='lesson';
+delete from public.content_reports where kind='lesson';
+delete from public.lesson_progress;delete from public.lesson_versions;delete from public.lessons;
+select lives_ok($down$do $$begin
+ if exists(select 1 from public.lessons) or exists(select 1 from public.content_reports where kind='lesson') then raise exception using errcode='55000',message='LESSONS_DOWN_REQUIRES_NO_ROWS';end if;
+end $$;$down$,'with nothing left it may go');
+insert into public.lessons default values;
+select throws_ok($down$do $$begin
+ if exists(select 1 from public.lessons) or exists(select 1 from public.content_reports where kind='lesson') then raise exception using errcode='55000',message='LESSONS_DOWN_REQUIRES_NO_ROWS';end if;
+end $$;$down$,'55000','LESSONS_DOWN_REQUIRES_NO_ROWS','only one lesson');
+delete from public.lessons;
+insert into public.lessons(removed_at,removed_by) values(now(),pg_temp.member(1));
+select throws_ok($down$do $$begin
+ if exists(select 1 from public.lessons) or exists(select 1 from public.content_reports where kind='lesson') then raise exception using errcode='55000',message='LESSONS_DOWN_REQUIRES_NO_ROWS';end if;
+end $$;$down$,'55000','LESSONS_DOWN_REQUIRES_NO_ROWS','only a removed one');
+delete from public.lessons;
+insert into public.content_reports(kind,item_id,number,reporter_actor_id,author_actor_id,author_member_id,shared,reason,item_text,photos,photo_ids,digest)
+ values('lesson',pg_temp.key(998),1,pg_temp.actor(2),pg_temp.actor(1),pg_temp.member(1),true,'spam','x','[]','{}',repeat('0',64));
+select throws_ok($down$do $$begin
+ if exists(select 1 from public.lessons) or exists(select 1 from public.content_reports where kind='lesson') then raise exception using errcode='55000',message='LESSONS_DOWN_REQUIRES_NO_ROWS';end if;
+end $$;$down$,'55000','LESSONS_DOWN_REQUIRES_NO_ROWS','only a report of one');
+set local session_replication_role=origin;
+select is((select count(distinct r.kind)::integer from member_internal.requests r where r.kind in ('lesson_finish','lesson_unfinish','lesson_publish','lesson_revise','lesson_remove') and r.actor_id in (select m.actor from pg_temp.s_member m)),5,'an answer of each kind is there');
+delete from member_internal.requests where kind in ('lesson_finish','lesson_unfinish','lesson_publish','lesson_revise','lesson_remove');
+select is((select count(*)::integer from member_internal.requests r where r.kind in ('lesson_finish','lesson_unfinish','lesson_publish','lesson_revise','lesson_remove')),0,'and none after the down file');
+
 select * from finish();

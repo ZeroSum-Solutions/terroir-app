@@ -27803,13 +27803,13 @@ create function member_internal.version_at(p_version integer,p_at timestamptz) r
 -- Finishing shares nothing with anyone, so it asks no switch, consent, suspension or allowance.
 create function public.save_lesson_progress(p_operation_key uuid,p_command jsonb) returns jsonb
 language plpgsql volatile security definer set search_path='' as $$
-declare what text:=p_command->>'kind';mine public.member_profiles%rowtype;prior jsonb;lesson uuid;wanted integer;kept public.lesson_progress%rowtype;did boolean:=false;result jsonb;
+declare what text:=p_command->>'kind';answer text:='lesson_'||what;mine public.member_profiles%rowtype;prior jsonb;lesson uuid;wanted integer;kept public.lesson_progress%rowtype;did boolean:=false;result jsonb;
 begin
- if p_operation_key is null or not coalesce(member_internal.uuid_ok(p_command->'lessonId') and case what
+ if p_operation_key is null or answer not in ('lesson_finish','lesson_unfinish') or not coalesce(member_internal.uuid_ok(p_command->'lessonId') and case what
    when 'finish' then member_internal.keys_are(p_command,array['kind','lessonId','version']) and member_internal.version_ok(p_command->'version')
    when 'unfinish' then member_internal.keys_are(p_command,array['kind','lessonId']) end,false) then raise exception using errcode='22023',message='LEARN_REQUEST_INVALID';end if;
  mine:=member_internal.writer_profile();
- prior:=member_internal.replay('LEARN',mine.actor_id,'lesson_'||what,p_operation_key,p_command);
+ prior:=member_internal.replay('LEARN',mine.actor_id,answer,p_operation_key,p_command);
  if prior is not null then return prior;end if;
  lesson:=(p_command->>'lessonId')::uuid;
  if what='finish' then
@@ -27832,16 +27832,16 @@ begin
  end if;
  result:=jsonb_build_object('version',1,'operationKey',p_operation_key,'kind',what,'lessonId',lesson,'outcome',case when did then 'done' else 'unchanged' end);
  if what='finish' then result:=result||jsonb_build_object('finished',member_internal.version_at(kept.version,kept.finished_at));end if;
- return member_internal.remember(mine.actor_id,'lesson_'||what,p_operation_key,p_command,result);
+ return member_internal.remember(mine.actor_id,answer,p_operation_key,p_command,result);
 end $$;
 
 -- Whoever may not write waits for no lesson, and gets one answer for every id. A producer page is nobody's yet.
 create function public.write_lesson(p_operation_key uuid,p_command jsonb) returns jsonb
 language plpgsql volatile security definer set search_path='' as $$
-declare what text:=p_command->>'kind';mine public.member_profiles%rowtype;prior jsonb;lesson uuid;gone timestamptz;
+declare what text:=p_command->>'kind';answer text:='lesson_'||what;mine public.member_profiles%rowtype;prior jsonb;lesson uuid;gone timestamptz;
  now_is public.lesson_versions%rowtype;body jsonb:=p_command->'content';unseen jsonb;did boolean:=true;result jsonb;
 begin
- if p_operation_key is null or not coalesce(case what
+ if p_operation_key is null or answer not in ('lesson_publish','lesson_revise','lesson_remove') or not coalesce(case what
    when 'publish' then member_internal.keys_are(p_command,array['kind','author','content']) and member_internal.lesson_content_ok(body)
     and (p_command->'author'='{"kind":"terroir"}' or (member_internal.keys_are(p_command->'author',array['kind','pageId'])
      and p_command->'author'->'kind'='"producer"' and member_internal.uuid_ok(p_command->'author'->'pageId')))
@@ -27850,7 +27850,7 @@ begin
    when 'remove' then member_internal.keys_are(p_command,array['kind','lessonId']) and member_internal.uuid_ok(p_command->'lessonId') end,false) then
   raise exception using errcode='22023',message='LEARN_REQUEST_INVALID';end if;
  mine:=member_internal.writer_profile();
- prior:=member_internal.replay('LEARN',mine.actor_id,'lesson_'||what,p_operation_key,p_command);
+ prior:=member_internal.replay('LEARN',mine.actor_id,answer,p_operation_key,p_command);
  if prior is not null then return prior;end if;
  perform 1 from public.member_profiles p where p.member_id=mine.member_id and p.closed_at is null for share;
  if not found then raise exception using errcode='42501',message='PEOPLE_NOT_JOINED';end if;
@@ -27896,7 +27896,7 @@ begin
  end if;
  result:=jsonb_build_object('version',1,'operationKey',p_operation_key,'kind',what,'lessonId',lesson,'outcome',case when did then 'done' else 'unchanged' end);
  if what<>'remove' then result:=result||jsonb_build_object('published',member_internal.version_at(now_is.version,now_is.published_at));end if;
- return member_internal.remember(mine.actor_id,'lesson_'||what,p_operation_key,p_command,result);
+ return member_internal.remember(mine.actor_id,answer,p_operation_key,p_command,result);
 end $$;
 
 -- What every row about a lesson has. The first version's time orders the lists.
