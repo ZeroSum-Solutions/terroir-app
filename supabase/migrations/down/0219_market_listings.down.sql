@@ -2,7 +2,7 @@
 -- Only the first lock waits. If another is busy, the file stops with 55P03 before it changes anything: run it again.
 -- A chat that a seller's yes opened belongs to 0216, and no chat is there without a listing.
 lock table public.actors in access exclusive mode;
-lock table public.member_profiles,public.member_blocks,public.physical_bottles,public.content_reports,public.moderation_actions,public.listings,public.listing_enquiries,public.listing_offers,
+lock table public.member_profiles,public.member_blocks,public.physical_bottles,public.wine_pages,public.wine_page_editions,public.conversations,public.content_reports,public.moderation_actions,public.listings,public.listing_enquiries,public.listing_offers,
  public.surface_switches,public.write_allowances,member_internal.allowance_uses,member_internal.requests in access exclusive mode nowait;
 do $$begin
  if exists(select 1 from public.listings) or exists(select 1 from public.content_reports where kind like 'listing%') or exists(select 1 from public.moderation_actions where kind like 'listing%') then
@@ -85,7 +85,6 @@ drop function member_internal.market_price_ok(jsonb),member_internal.listing_sta
 drop table public.listing_offers,public.listing_enquiries,public.listings;
 drop function member_internal.market_words_ok(text);
 delete from public.surface_switches where kind in ('listing','listing_enquiry');
-delete from member_internal.allowance_uses where action in ('listing','enquiry','offer','answer');
 delete from public.write_allowances where action in ('listing','enquiry','offer','answer');
-delete from member_internal.requests where kind like 'market\_%';
+delete from member_internal.requests where kind in ('market_create_listing','market_change_listing','market_end_listing','market_reopen_listing','market_enquire','market_answer_enquiry','market_make_offer','market_withdraw_offer','market_accept_offer','market_decline_offer');
 notify pgrst,'reload schema';

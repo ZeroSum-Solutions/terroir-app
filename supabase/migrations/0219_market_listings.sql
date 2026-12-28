@@ -263,9 +263,10 @@ create function member_internal.market_hold(p_mine public.member_profiles,p_othe
 begin if p_other<>p_mine.member_id then perform member_internal.hold_pair(p_mine,p_other);return;end if;
  perform 1 from public.member_profiles p where p.member_id=p_mine.member_id and p.closed_at is null for share;
  if not found then raise exception using errcode='42501',message='PEOPLE_NOT_JOINED';end if;end $$;
-create function member_internal.market_done(p_mine public.member_profiles,p_key uuid,p_command jsonb,p_about jsonb) returns jsonb language sql volatile security definer set search_path='' as $$
- select member_internal.remember(p_mine.actor_id,'market_'||(p_command->>'kind'),p_key,p_command,
-  jsonb_build_object('version',1,'operationKey',p_key,'kind',p_command->>'kind')||p_about) $$;
+create function member_internal.market_done(p_mine public.member_profiles,p_key uuid,p_command jsonb,p_about jsonb) returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare answer text:='market_'||(p_command->>'kind');begin
+ if answer not in ('market_create_listing','market_change_listing','market_end_listing','market_reopen_listing','market_enquire','market_answer_enquiry','market_make_offer','market_withdraw_offer','market_accept_offer','market_decline_offer') then raise exception using errcode='22023',message='MARKET_REQUEST_INVALID';end if;
+ return member_internal.remember(p_mine.actor_id,answer,p_key,p_command,jsonb_build_object('version',1,'operationKey',p_key,'kind',p_command->>'kind')||p_about);end $$;
 create function public.save_listing(p_operation_key uuid,p_command jsonb) returns jsonb language plpgsql volatile security definer set search_path='' as $$
 declare b record;mine public.member_profiles%rowtype;l public.listings%rowtype;w record;amount bigint;coin text:=p_command->'price'->>'currency';
  words text:=p_command->>'note';stamp timestamptz;about jsonb:='{}';begin select * into b from member_internal.market_begin(p_operation_key,p_command,array['create_listing','change_listing']);

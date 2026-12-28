@@ -336,10 +336,19 @@ select is(pg_temp.matrix(reader,state),opens||' '||asks,reader||', '||state) fro
 set local session_replication_role=replica;
 delete from public.moderation_actions where kind like 'listing%';delete from public.content_reports where kind like 'listing%';
 delete from public.listing_offers;delete from public.listing_enquiries;delete from public.listings;
-create function pg_temp.guard() returns text language plpgsql as $$ begin
- if exists(select 1 from public.listings) or exists(select 1 from public.content_reports where kind like 'listing%') or exists(select 1 from public.moderation_actions where kind like 'listing%') then return 'refuses';end if;return 'goes';end $$;
-select is(pg_temp.guard(),'goes','with nothing left it may go');
+select lives_ok($down$do $$begin
+ if exists(select 1 from public.listings) or exists(select 1 from public.content_reports where kind like 'listing%') or exists(select 1 from public.moderation_actions where kind like 'listing%') then
+  raise exception using errcode='55000',message='MARKET_LISTINGS_DOWN_REQUIRES_NO_ROWS';end if;
+end $$;$down$,'with nothing left it may go');
 select pg_temp.hide('listing_enquiry',pg_temp.key(998));
-select is(pg_temp.guard(),'refuses','not over a decision');
+select throws_ok($down$do $$begin
+ if exists(select 1 from public.listings) or exists(select 1 from public.content_reports where kind like 'listing%') or exists(select 1 from public.moderation_actions where kind like 'listing%') then
+  raise exception using errcode='55000',message='MARKET_LISTINGS_DOWN_REQUIRES_NO_ROWS';end if;
+end $$;$down$,'55000','MARKET_LISTINGS_DOWN_REQUIRES_NO_ROWS','not over a decision');
 set local session_replication_role=origin;
+-- Most tries above were rolled back. So each kind of command keeps one answer here, through the function that they all end with.
+select member_internal.market_done(p,gen_random_uuid(),jsonb_build_object('kind',k),'{}') from public.member_profiles p,unnest(array['create_listing','change_listing','end_listing','reopen_listing','enquire','answer_enquiry','make_offer','withdraw_offer','accept_offer','decline_offer']) k where p.member_id=pg_temp.member(1);
+select is((select count(distinct r.kind)::integer from member_internal.requests r where r.kind in ('market_create_listing','market_change_listing','market_end_listing','market_reopen_listing','market_enquire','market_answer_enquiry','market_make_offer','market_withdraw_offer','market_accept_offer','market_decline_offer')),10,'an answer of each kind is there');
+delete from member_internal.requests where kind in ('market_create_listing','market_change_listing','market_end_listing','market_reopen_listing','market_enquire','market_answer_enquiry','market_make_offer','market_withdraw_offer','market_accept_offer','market_decline_offer');
+select is((select count(*)::integer from member_internal.requests r where r.kind in ('market_create_listing','market_change_listing','market_end_listing','market_reopen_listing','market_enquire','market_answer_enquiry','market_make_offer','market_withdraw_offer','market_accept_offer','market_decline_offer')),0,'and none after the down file');
 select * from finish();
