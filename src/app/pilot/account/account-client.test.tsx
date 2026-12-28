@@ -111,7 +111,7 @@ describe("changing the password", () => {
   it("warns when the password changed but the other devices may still be signed in", async () => {
     answers.password = status(200, { changed: true, otherDevicesSignedOut: false });
     const container = await mount(); type(container); await submit(container);
-    expect(alertText(container)).toContain("Your password is changed, but we couldn't sign out your other devices");
+    expect(alertText(container)).toContain("Your password is changed, but we couldn't sign out your other devices. Use “Sign out on every device” above.");
   });
 
   it("catches a mismatch before sending", async () => {

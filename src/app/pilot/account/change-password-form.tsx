@@ -87,7 +87,7 @@ export function ChangePasswordForm({ accountId, email, checking, onSignedOut, on
       formRef.current?.reset();
       setNotice(outcome.otherDevicesSignedOut
         ? { tone: "ok", text: `Your password is changed. Your other devices are signed out, and this one stays signed in. ${ACCESS_LINGERS}` }
-        : { tone: "risk", text: "Your password is changed, but we couldn't sign out your other devices. Use “Sign out on every device” below." });
+        : { tone: "risk", text: "Your password is changed, but we couldn't sign out your other devices. Use “Sign out on every device” above." });
       return;
     }
     if (outcome.signedOut) { formRef.current?.reset(); onSignedOut(outcome.message); return; }
