@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { confirmAccount, sessionCount } from "@/lib/pilot/page-account";
 import { readFetch } from "@/lib/pilot/read-fetch";
@@ -23,10 +23,13 @@ export function useSignedInAccount(): { state: AccountState; session: number; re
   const [revision, setRevision] = useState(0);
   // Counts real session changes, so a screen can start over what belonged to the person before.
   const [session, setSession] = useState(0);
+  /** The read that is on its way. A newer one stops it at once, and not only when the page draws again. */
+  const reading = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const changed = (event: Event) => {
       const sameSession = isPilotVisibilityCheck(event);
+      reading.current?.abort();
       setState((previous) => ({ kind: "loading", held: sameSession ? heldAccount(previous) : null }));
       setRevision((value) => value + 1);
       if (!sameSession) setSession((value) => value + 1);
@@ -37,6 +40,7 @@ export function useSignedInAccount(): { state: AccountState; session: number; re
 
   useEffect(() => {
     const controller = new AbortController();
+    reading.current = controller;
     const started = sessionCount();
     void readAccount(controller.signal).then((next) => {
       // A session change counts at once, and aborts this read only when the page draws again.
@@ -51,6 +55,7 @@ export function useSignedInAccount(): { state: AccountState; session: number; re
   }, [revision]);
 
   const reload = useCallback(() => {
+    reading.current?.abort();
     setState({ kind: "loading", held: null });
     setRevision((value) => value + 1);
   }, []);
