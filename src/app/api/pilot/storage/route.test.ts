@@ -18,8 +18,9 @@ const raise = (message: string, code = "42501", status = 403, more: { details?: 
 const says = (value: unknown) => () => Response.json(value);
 const told = async (response: Response) => {
   expect(response.headers.get("cache-control")).toBe("no-store");
-  // Last, so that nothing in the body stands in for it.
-  return { ...await response.json() as object, status: response.status };
+  const body = await response.json() as object;
+  expect(body).not.toHaveProperty("status");
+  return { ...body, status: response.status };
 };
 const get = async (query: string) => told(await GET(new Request(`${ORIGIN}/api/pilot/storage${query}`)));
 const sent = (command: object, more: object = {}, headers: Record<string, string> = { Origin: ORIGIN }) => new Request(`${ORIGIN}/api/pilot/storage`, {
@@ -50,7 +51,7 @@ describe("what a person does with their racks", () => {
     [change, { ...saved, kind: "change_unit", unitVersion: 3 }, { unitVersion: 2 }],
     [remove, { ...saved, kind: "delete_unit", unitVersion: null }, { unitId: other }],
     [arrange, { ...saved, kind: "arrange", unitVersion: 2 }, { kind: "change_unit" }],
-  ])("goes whole to the database, with their token, their cellar and their key: $0.kind", async (command, answer, wrong) => {
+  ])("goes whole to the database, with their token, their cellar and their key: %j", async (command, answer, wrong) => {
     const token = await signIn();
     replies.set(RUN, says(answer));
     expect(await post(command)).toEqual({ status: 200, ...answer });
