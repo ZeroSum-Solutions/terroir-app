@@ -10,18 +10,21 @@ import type { Fit, TypedWine, Vintage } from "./port";
 /** Small letters without accents. Letters of another alphabet stay. A sign such as "№" is taken apart before the capitals go. */
 const fold = (text: string) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
   .replace(/ß/gu, "ss").replace(/œ/gu, "oe").replace(/æ/gu, "ae").replace(/ø/gu, "o").replace(/ł/gu, "l");
-const wordsIn = (text: string) => fold(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-/** "d'Orsay" is typed as "dorsay" and as "orsay", and "Col·lecció" without its dot. */
-const joined = (text: string) => wordsIn(text.replace(/['’]|(?<=l)·(?=l)/giu, ""));
+const split = (folded: string) => folded.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+const wordsIn = (text: string) => split(fold(text));
+/** "d'Orsay" is typed as "dorsay" and as "orsay", and "Col·lecció" without its dot, which "ŀ" has only once it is folded. */
+const joined = (text: string) => split(fold(text).replace(/['’]|(?<=l)·(?=l)/gu, ""));
 /** For comparing a whole value, and for the order of a list. */
 export const plain = (text: string) => wordsIn(text).join(" ");
 
+/** Letters as the database counts them: one outside the first 65,536 is one, not two. */
+const size = (word: string) => [...word].length;
 const LETTERS = /^\p{L}+$/u;
 /** 2 for the same word, 1 for its start or one slip, 0 for neither. A slip in a number is another number. */
 function nearness(typed: string, words: ReadonlySet<string>): 0 | 1 | 2 {
   if (words.has(typed)) return 2;
   if (!LETTERS.test(typed)) return 0;
-  const near = (word: string) => (typed.length > 1 && word.startsWith(typed)) || (LETTERS.test(word) && word.length >= 5 && isOneLetterSlip(typed, word));
+  const near = (word: string) => (size(typed) > 1 && word.startsWith(typed)) || (LETTERS.test(word) && size(word) >= 5 && isOneLetterSlip(typed, word));
   return [...words].some(near) ? 1 : 0;
 }
 

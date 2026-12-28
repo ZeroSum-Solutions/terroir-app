@@ -1,8 +1,9 @@
 import {
-  matchesWinesResult, winesResultSchema, winesViewAnswerSchema, type PickedWine, type WineOwner, type WinesRequest,
+  matchesWinesResult, winesResultSchema, winesViewAnswerSchema, type PickedWine, type WineOwner, type WinesCommand, type WinesRequest, type WinesResult,
 } from "@/domains/pilot/wines/port";
 import { mayPass } from "../setup/held-screen";
 import { sendSetup, type Refused, type Sent } from "../setup/setup-api";
+import type { Asked } from "./find-address";
 
 const API = "/api/pilot/wines";
 /** The part is not built yet, which trying again never changes. See `src/lib/pilot/not-ready.ts`. */
@@ -21,7 +22,7 @@ export const wineAddress = ({ wineId, editionId }: PickedWine) => `/pilot/wines?
 export const signInTo = (page: string) => `/login?next=${encodeURIComponent(page)}`;
 
 /** The shared reader answers some faults with a status and no code. Its words are about setup. */
-async function read<V extends "wine" | "mine">(view: V, query: Record<string, string>, signal: AbortSignal) {
+async function read<V extends "wine" | "mine" | "find" | "choices">(view: V, query: Record<string, string>, signal: AbortSignal) {
   const sent = await sendSetup(`${API}?${new URLSearchParams({ view, ...query })}`, winesViewAnswerSchema(view), { signal });
   return sent.ok || !sent.code.startsWith("HTTP_") ? sent : { ...sent, message: READ_FAILED };
 }
@@ -30,6 +31,11 @@ export const readWine = (id: string, edition: string | null, signal: AbortSignal
 /** The reader's own wines that are linked to the page `id`, or with null those that are linked to none. */
 export const readMine = (id: string | null, cursor: string | null, signal: AbortSignal) =>
   read("mine", { ...(id === null ? {} : { id }), ...(cursor === null ? {} : { cursor }) }, signal);
+/** Wines that have a page, which are all that can be opened. Everyone gets the same ones. */
+export const readFound = (asked: Asked, cursor: string | null, signal: AbortSignal) =>
+  read("find", { from: "page", ...asked, ...(cursor === null ? {} : { cursor }) }, signal);
+/** What there is to browse by. The regions are those of `country`, or with an empty one those of every country. */
+export const readChoices = (country: string, signal: AbortSignal) => read("choices", country === "" ? {} : { country }, signal);
 
 export type LinkCommand = { kind: "link" | "unlink"; owner: WineOwner; packageId: string; wineId: string };
 /**
@@ -41,4 +47,15 @@ export async function sendLink(accountId: string, command: LinkCommand): Promise
   const request: WinesRequest = { version: 1, accountId, operationKey: crypto.randomUUID(), command };
   const sent = await sendSetup(API, winesResultSchema.refine((result) => matchesWinesResult(request, result)), { body: request, signal: AbortSignal.timeout(GIVE_UP_MS) });
   return !sent.ok && mayPass(sent) && UNKNOWN.test(sent.code) ? { ...sent, message: UNSURE } : sent;
+}
+
+export type AddCommand = Extract<WinesCommand, { kind: "add_wine" }>;
+export type AddResult = Extract<WinesResult, { kind: "add_wine" }>["result"];
+/** Never throws. After an answer that never came, the same command under the same key adds nothing twice. */
+export async function sendWine(accountId: string, operationKey: string, command: AddCommand): Promise<Sent<AddResult>> {
+  const request: WinesRequest = { version: 1, accountId, operationKey, command };
+  const answer = winesResultSchema.refine((result) => matchesWinesResult(request, result));
+  const sent = await sendSetup(API, answer, { body: request, signal: AbortSignal.timeout(GIVE_UP_MS) });
+  if (!sent.ok) return sent;
+  return sent.data.kind === "add_wine" ? { ok: true, data: sent.data.result } : { ok: false, status: 502, code: "SETUP_UNREADABLE", message: UNSURE };
 }

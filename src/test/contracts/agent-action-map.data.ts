@@ -91,8 +91,11 @@ export const actionRows: readonly ActionRow[] = [
     domainFunction: "`createContact` (`set_member_contact`, `report_content`, `decide_case`)", pages: "`/pilot/people`, `/pilot/safety`, `/pilot/safety/desk`", assistantCanPropose: false, kinds: [],
     note: "Person action. `block`, `unblock`, `mute` and `unmute` write only the signed-in person's own list, and a block also ends follows and waiting requests between the two. `report` adds one report with a copy of the reported words. `decide` is for a moderator alone: it adds one decision to a case, which can hide what was reported, or warn or suspend the person who wrote it, and tells them." },
   { action: "Add a wine page or a vintage, or link one's own wine to a page", handler: "src/app/api/pilot/wines/route.ts", method: "POST", changes: ["other"],
-    domainFunction: "`createWineCommands` (`add_wine_page`, `add_wine_vintage`, `link_own_wine`, `unlink_own_wine`)", pages: "`/pilot/wines` (link and unlink only)", assistantCanPropose: false, kinds: [],
+    domainFunction: "`createWineCommands` (`add_wine_page`, `add_wine_vintage`, `link_own_wine`, `unlink_own_wine`)", pages: "`/pilot/wines` (all but `add_vintage`)", assistantCanPropose: false, kinds: [],
     note: "Person action. `add_wine` and `add_vintage` add a page that everyone can read, or a vintage to one, and need a joined member. `link` and `unlink` write only which page one of the person's own wines, or of a restaurant whose stock they manage, belongs to. Adding a wine from the catalog, suggesting a merge, deciding one and checking a page answer 503 until they have a database function." },
+  { action: "Have the photo of a label read into words", handler: "src/app/api/pilot/label/route.ts", method: "POST", changes: ["other"],
+    domainFunction: "`readLabelPhoto` (`start_label_reading`)", pages: "`/pilot/label` (no camera while no reader is set up)", assistantCanPropose: false, kinds: [],
+    note: "Person action. No reader is set up, so it refuses every photo with LABEL_READER_OFF and writes nothing. With one it would write one row for the hourly limit: the signed-in member, `read_label` and the time. The photo and its words are kept nowhere." },
   { action: "Write a post or a comment, take one's own back, or close a post to fewer readers", handler: "src/app/api/pilot/feed/route.ts", method: "POST", changes: ["other"],
     domainFunction: "`createFeedCommands` (`create_post`, `delete_post`, `change_audience`, `add_comment`, `delete_comment`)", pages: "`/pilot/feed`, `/pilot/feed/post`", assistantCanPropose: false, kinds: [],
     note: "Person action. `create_post` adds one post with its photos, for the readers its author chose, and `add_comment` one comment below a post that its writer can see. Both need a joined member and are refused while a moderator's switch for posts or comments is off. `delete_post` and `delete_comment` take away one's own words and photos. `change_audience` can only choose fewer readers. Each command also keeps its answer, so that a repeated request gets the same one. Changing the words, wines, likes and following are refused until they have a database function." },
@@ -171,7 +174,6 @@ const legacyApi = [
  */
 export const consumerRoutes: Readonly<Record<string, "not connected" | "reads">> = {
   clubs: "not connected",
-  label: "not connected",
   learn: "not connected",
   market: "not connected",
   producers: "not connected",

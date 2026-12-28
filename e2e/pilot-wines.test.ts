@@ -10,7 +10,7 @@ import { test } from "./wine-owners";
 
 const originOf = (page: Page) => ({ origin: new URL(page.url()).origin });
 
-/** Adds a page for a wine as somebody read it off a label. There is no form for it yet. */
+/** Adds a page for a wine as somebody read it off a label. The second journey does it with the form. */
 async function addWine(page: Page, producer: string, name: string): Promise<string> {
   const { accountId } = await (await page.request.get("/api/pilot/people?view=me")).json() as { accountId: string };
   const wine = { producer, name, style: "red", country: "France", region: null, grapes: ["Gamay"] };
@@ -130,4 +130,38 @@ test("a restaurant and a collector link their own wine to one page, and nobody s
   await expect(collector.getByText(NO_LINK)).toBeVisible();
   await staff.reload();
   await expect(staff.getByRole("button", { name: `Remove link: ${theirs}`, exact: true })).toBeVisible();
+});
+
+/** Finding by words, adding what isn't there, and finding it again. Each run leaves one invented member and one page. */
+test("a member finds no wine, adds it, and a visitor finds it by its words and by its label", async ({ openSession, page: visitor, winePages }) => {
+  expect(winePages, "wine pages are switched on for this test").toBeDefined();
+  test.setTimeout(300_000);
+  const ada = newcomer("Ada Example"), mark = ada.handle.slice(-8), member = await openSession();
+  const producer = `Domaine Exemple ${mark}`, name = "Cuvée Trouvée";
+  // Runs before this one left wines with nearly the same words, so only the mark tells this one apart.
+  const row = (reader: Page) => reader.getByRole("listitem").filter({ hasText: producer });
+  await signUp(member, ada);
+  await signIn(member, ada);
+  await expectSoundPage(member, "/pilot/wines", "Wines");
+  await member.getByLabel("Producer, wine or year").fill(mark);
+  await press(member, "Find wines");
+  await expect(member.getByText("No wine found.")).toBeVisible();
+  await member.getByRole("link", { name: "Add a wine", exact: true }).click();
+  await expect(member.getByRole("heading", { level: 1, name: "Add a wine" })).toBeVisible();
+  await member.setViewportSize({ width: 320, height: 568 });
+  expect(await member.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await assertNoSeriousA11yViolations(member, "the form for a wine at 320 px");
+  await member.getByLabel("Producer", { exact: true }).fill(producer);
+  await member.getByLabel("Wine", { exact: true }).fill(name);
+  await press(member, "Add this wine");
+  await expect(member.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
+
+  await visitor.goto(`/pilot/wines?text=${encodeURIComponent(`${producer} trouvee`)}`);
+  await visitor.getByRole("button", { name: "Yes, I'm 21 or older" }).click();
+  await expect(row(visitor).getByRole("link", { name: new RegExp(`^${name}`) })).toBeVisible();
+  await visitor.goto("/pilot/label");
+  await expect(visitor.getByText("We can't read photos yet.")).toBeVisible();
+  await visitor.getByRole("textbox").fill(`${producer} ${name} 2019`);
+  await press(visitor, "Find wines");
+  await expect(row(visitor).getByText("Likely", { exact: true })).toBeVisible();
 });
