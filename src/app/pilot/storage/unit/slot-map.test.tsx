@@ -50,7 +50,7 @@ describe("putting bottles in", () => {
     expect(document.activeElement?.textContent).toBe("Row 1, column 3");
     expect(inSheet()).toEqual([RED, "3 without a slot", WHITE, "2 without a slot"]);
     expect(status()).toContain("5 bottles of 2 wines without a slot in Test kitchen.");
-    await pressNamed(`Put one here: ${WHITE}`);
+    await pressNamed(`Put 1 here: ${WHITE}`);
     expect((await rack.saved()).map(([, slot]) => slot)).toEqual([at(1, 3)]);
     expect(rack.white).toContain((await rack.saved())[0][0]);
     expect(sheet()).toBeNull();
@@ -87,7 +87,7 @@ describe("putting bottles in", () => {
     await fill({ "How many": "8" });
     expect(document.getElementById(field("How many").getAttribute("aria-describedby")!)!.textContent).toBe("Use a whole number from 1 to 7.");
     expect(status()).toContain("Use a whole number from 1 to 7.");
-    expect(button("Put one here").disabled).toBe(true);
+    expect(button("Put 1 here").disabled).toBe(true);
     await fill({ "How many": "7" });
     expect(button("Put 2 here").getAttribute("aria-label")).toBe(`Put 2 here: ${WHITE}`);
   });
@@ -277,7 +277,7 @@ describe("moving and taking out", () => {
     await pressNamed(`Move one: ${RED}`);
     await pressSlot("1/1");
     expect(new Map(await rack.saved())).toEqual(new Map([[rack.red[0], at(1, 1)], [rack.white[0], at(3, 1, null)]]));
-    expect(status()).toEqual([`${RED} and ${WHITE} changed places.`]);
+    expect(status()).toEqual([`${RED} is now in Row 1, column 1, and ${WHITE} in Row 3, column 1.`]);
   });
 
   it("puts nothing in a pile that is full, and goes on moving", async () => {
@@ -323,7 +323,7 @@ describe("moving and taking out", () => {
     await open();
     await pressSlot("3/1");
     expect(inSheet()).toEqual([RED, "2 bottles", WHITE, "1 bottle"]);
-    await pressNamed(`Take one out: ${RED}`);
+    await pressNamed(`Take one out of the slot: ${RED}`);
     expect(await rack.saved()).toHaveLength(2);
     expect(status()).toEqual([`${RED} is out of its slot.`]);
   });
@@ -342,13 +342,13 @@ describe("bottles one behind the other", () => {
     await open();
     await pressSlot("2/1");
     await fill({ "Which slot": "2" });
-    await pressNamed(`Put one here: ${RED}`);
+    await pressNamed(`Put 1 here: ${RED}`);
     expect((await rack.saved()).map(([, slot]) => slot)).toEqual([at(2, 1, 2)]);
     expect(status()).toEqual([`${RED} is now in Row 2, column 1, back.`]);
     await pressSlot("2/1");
     expect(() => field("Which slot")).toThrow();
     expect(sheet()!.textContent).toContain("It goes in Row 2, column 1, front.");
-    await pressNamed(`Put one here: ${WHITE}`);
+    await pressNamed(`Put 1 here: ${WHITE}`);
     expect((await rack.saved()).map(([, slot]) => slot)).toContainEqual(at(2, 1, 1));
   });
 
@@ -413,7 +413,7 @@ describe("when it isn't saved", () => {
     await open();
     await pressSlot("1/1");
     await rack.put(rack.white[0], at(1, 1));
-    await pressNamed(`Put one here: ${RED}`);
+    await pressNamed(`Put 1 here: ${RED}`);
     expect(alerts()).toEqual([STORAGE_REFUSALS.STORAGE_SLOT_TAKEN.message]);
     expect(document.activeElement?.textContent).toBe(STORAGE_REFUSALS.STORAGE_SLOT_TAKEN.message);
     await press("See what is saved");
@@ -427,7 +427,7 @@ describe("when it isn't saved", () => {
     await pressSlot("1/1");
     rack.server.sent = [];
     rack.server.next = ["done but lost"];
-    await pressNamed(`Put one here: ${RED}`);
+    await pressNamed(`Put 1 here: ${RED}`);
     expect(alerts()[0]).toContain("we don’t know if this was saved");
     await press("Send again");
     expect(new Set(rack.server.sent.map((one) => JSON.stringify(one))).size).toBe(1);

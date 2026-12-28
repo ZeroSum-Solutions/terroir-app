@@ -48,7 +48,7 @@ describe("when another phone changes the rows", () => {
     expect([sheet(), status(), opening(gone)]).toEqual([null, [CHANGED], null]);
     expect((document.activeElement as HTMLElement).dataset.opening).toMatch(/^\d\/\d$/);
     await pressSlot("1/2");
-    await pressNamed(`Put one here: ${RED}`);
+    await pressNamed(`Put 1 here: ${RED}`);
     expect((await rack.saved()).map(([, slot]) => slot)).toEqual([at(1, 2)]);
   });
 
@@ -66,7 +66,7 @@ describe("when another phone changes the rows", () => {
     await rack.put(rack.red[0], at(1, 2));
     await open();
     await pressSlot("1/2");
-    await pressNamed(`Take out ${RED}`);
+    await pressNamed(`Take out of the slot: ${RED}`);
     expect(button("Undo").disabled).toBe(false);
     await rack.change(oneOnTop());
     await comeBack();
@@ -169,7 +169,7 @@ describe("when another phone was quicker with a bottle", () => {
   it("doesn't say that it is in a slot any more, and offers no Undo", async () => {
     await open();
     await pressSlot("1/2");
-    await pressNamed(`Put one here: ${RED}`);
+    await pressNamed(`Put 1 here: ${RED}`);
     const [[bottleId]] = await rack.saved();
     await rack.put(bottleId, at(1, 4), at(1, 2));
     await comeBack();
@@ -181,7 +181,7 @@ describe("when another phone was quicker with a bottle", () => {
     await open();
     await pressSlot("1/1");
     rack.server.next = ["done but lost"];
-    await pressNamed(`Put one here: ${RED}`);
+    await pressNamed(`Put 1 here: ${RED}`);
     const [[bottleId]] = await rack.saved();
     await rack.put(bottleId, null, at(1, 1));
     await press("Send again");
@@ -196,12 +196,12 @@ describe("when another phone was quicker with a bottle", () => {
     await rack.put(rack.white[0], at(2, 1, 1));
     await comeBack();
     expect([field("Which slot").value, status()]).toEqual(["", expect.arrayContaining(["The slot you chose has a bottle in it now. Choose another one."])]);
-    expect(button("Put one here").disabled).toBe(true);
+    expect(button("Put 1 here").disabled).toBe(true);
     const asked = field("Which slot");
     await fill({ "Which slot": "2" });
     // The person is still in it.
     expect(field("Which slot")).toBe(asked);
-    await pressNamed(`Put one here: ${RED}`);
+    await pressNamed(`Put 1 here: ${RED}`);
     expect((await rack.saved()).map(([, slot]) => slot)).toEqual(expect.arrayContaining([at(2, 1, 1), at(2, 1, 2)]));
   });
 
@@ -238,7 +238,7 @@ describe("when another phone was quicker with a bottle", () => {
     await rack.put(rack.red[1], at(3, 1, null));
     await comeBack();
     expect(() => field("How many")).toThrow();
-    await pressNamed(`Put one here: ${RED}`);
+    await pressNamed(`Put 1 here: ${RED}`);
     expect(await rack.saved()).toHaveLength(3);
   });
 
@@ -271,7 +271,7 @@ describe("when another phone was quicker with a bottle", () => {
     await pressSlot("1/1");
     const sent = held(Response.json({ code: "STORAGE_BOTTLE_MOVED", message: "Moved" }, { status: 409 }));
     rack.server.next = [sent.promise];
-    await pressNamed(`Put one here: ${RED}`);
+    await pressNamed(`Put 1 here: ${RED}`);
     const link = sheet()!.querySelector<HTMLElement>("a[href]")!;
     await act(async () => link.focus());
     await sent.arrive();
@@ -287,7 +287,7 @@ describe("until the page has read what is saved", () => {
     await pressSlot("1/3");
     const read = held(null);
     rack.server.nextRead = [read.promise];
-    await pressNamed(`Put one here: ${RED}`);
+    await pressNamed(`Put 1 here: ${RED}`);
     const bar = () => document.querySelector("#slots-title ~ div [role='status']")!.textContent;
     expect(bar()).toBe(`${RED} is now in Row 1, column 3.Loading the slots…Undo`);
     await read.arrive();
@@ -298,7 +298,7 @@ describe("until the page has read what is saved", () => {
     await open();
     await pressSlot("1/3");
     rack.server.nextRead = ["lost"];
-    await pressNamed(`Put one here: ${RED}`);
+    await pressNamed(`Put 1 here: ${RED}`);
     expect(status()).toEqual([`${RED} is now in Row 1, column 3. But we couldn’t load the slots again. Check the connection.`]);
     expect(alerts()).toEqual([]);
     await pressSlot("1/1");
@@ -485,7 +485,7 @@ describe("while a change is on its way", () => {
     await pressSlot("1/1");
     const sent = held("lost" as const);
     rack.server.next = [sent.promise];
-    await pressNamed(`Put one here: ${RED}`);
+    await pressNamed(`Put 1 here: ${RED}`);
     expect(sheet()!.textContent).toContain("Saving…");
     await act(async () => { sheet()!.close(); });
     await settle();
@@ -588,7 +588,7 @@ describe("when the page is held for an account check", () => {
     await pressSlot("1/2");
     const sent = held(null);
     rack.server.next = [sent.promise];
-    await click(document.querySelector(`button[aria-label="Take out ${RED}"]`)!);
+    await click(document.querySelector(`button[aria-label="Take out of the slot: ${RED}"]`)!);
     noAccountCheck();
     await comeBack();
     await sent.arrive();
@@ -603,7 +603,7 @@ describe("when the page is held for an account check", () => {
     await rack.put(rack.red[0], at(1, 2));
     await open();
     await pressSlot("1/2");
-    document.querySelector<HTMLElement>(`button[aria-label="Take out ${RED}"]`)!.focus();
+    document.querySelector<HTMLElement>(`button[aria-label="Take out of the slot: ${RED}"]`)!.focus();
     await comeBack();
     expect(document.activeElement).toBe(sheet()!.querySelector("h2"));
   });
@@ -632,7 +632,7 @@ describe("when the page is held for an account check", () => {
     const answer = vi.mocked(fetch).getMockImplementation()!;
     let fail = true;
     vi.mocked(fetch).mockImplementation((...asked) => (fail && String(asked[0]).includes("view=loose") ? Promise.resolve(Response.json({}, { status: 503 })) : answer(...asked)));
-    const put = () => document.querySelector<HTMLButtonElement>(`button[aria-label="Put one here: ${RED}"]`)!;
+    const put = () => document.querySelector<HTMLButtonElement>(`button[aria-label="Put 1 here: ${RED}"]`)!;
     expect(put().disabled).toBe(false);
     await comeBack();
     expect(put().disabled).toBe(true);
@@ -691,7 +691,7 @@ describe("when the page is held for an account check", () => {
     await pressSlot("1/1");
     rack.server.next = [Response.json({ message: "Sign in again to continue." }, { status: 401 })];
     rack.server.signedIn = null;
-    await click(document.querySelector(`button[aria-label="Put one here: ${RED}"]`)!);
+    await click(document.querySelector(`button[aria-label="Put 1 here: ${RED}"]`)!);
     await settle();
     expect(document.body.textContent).toContain("You’re signed out");
   });

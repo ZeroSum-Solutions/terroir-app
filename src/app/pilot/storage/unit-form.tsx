@@ -281,6 +281,7 @@ export function UnitForm({ cellar, opened = null, aside = false, onSaved, onClos
           </>
         )}
         {problems.grid ? <Wrong>{problems.grid}</Wrong> : null}
+        <p className="text-control text-ink-soft">You can add a photo, but you don’t have to.</p>
         <PhotoPicker accountId={cellar.accountId} opened={start.photos} most={1} onChange={changePhotos} disabled={off} />
         {problems.photo ? <Wrong>{problems.photo}</Wrong> : null}
       </fieldset>

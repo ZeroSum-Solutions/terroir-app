@@ -127,7 +127,7 @@ test("a collector gives twelve bottles a slot, and finds one again after a reloa
   await expect(page.getByText(/^11 bottles of .* have a slot now, from Row 1, column 1 to Row 3, column 3\.$/)).toBeVisible();
   await opening(3, 4);
   await sheetSays(page, "Row 3, column 4");
-  await press(page, /^Put one here: .*Vallée/);
+  await press(page, /^Put 1 here: .*Vallée/);
   await expect(page.getByText(/ is now in Row 3, column 4\.$/)).toBeVisible();
 
   // One changes places with another, on the smallest phone too.
@@ -138,7 +138,7 @@ test("a collector gives twelve bottles a slot, and finds one again after a reloa
   await fits(page, 320);
   await press(page, /^Move .*Vallée/);
   await opening(2, 2);
-  await expect(page.getByText(/ changed places\.$/)).toBeVisible();
+  await expect(page.getByText(/Vallée 2020 is now in Row 2, column 2, and .*Colline 2018 in Row 3, column 4\.$/)).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expectSoundPage(page, "/pilot/storage", "Storage");
@@ -147,11 +147,12 @@ test("a collector gives twelve bottles a slot, and finds one again after a reloa
   await page.getByRole("searchbox", { name: "Find a bottle" }).fill("vallee 2020");
   await expect(page.getByText("1 bottle found.")).toBeVisible();
   await page.getByRole("link", { name: "Kitchen rack: Row 2, column 2", exact: true }).click();
-  await expect(page.getByText(/ is in Row 2, column 2\. That slot is lit\.$/)).toBeVisible();
+  await expect(page.getByText(/ is in Row 2, column 2\. That slot is lit\./)).toBeVisible();
   await page.reload();
-  await expect(page.getByText(/ is in Row 2, column 2\. That slot is lit\.$/)).toBeVisible();
+  await expect(page.getByText(/ is in Row 2, column 2\. That slot is lit\./)).toBeVisible();
   const address = new URL(page.url());
-  await expectSoundPage(page, `${address.pathname}${address.search}`, "Kitchen rack");
+  const saved = `${address.pathname}${address.search}`;
+  await expectSoundPage(page, saved, "Kitchen rack");
 
   // The same bottle's history, and what happens to it when it is opened.
   await page.setViewportSize({ width: 390, height: 844 });
@@ -186,5 +187,9 @@ test("a collector gives twelve bottles a slot, and finds one again after a reloa
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/pilot/storage");
   await page.getByRole("searchbox", { name: "Find a bottle" }).fill("vallee 2020");
-  await expect(page.getByRole("link", { name: "Kitchen rack: Row 2, column 2", exact: true })).toHaveCount(0);
+  await expect(page.getByText("No sealed bottle in this cellar matches that.")).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Kitchen rack: / })).toHaveCount(0);
+  await expectSoundPage(page, saved, "Kitchen rack");
+  await expect(page.getByText("The bottle you looked for has no slot here.")).toBeVisible();
+  await expect(page.locator("[data-lit]")).toHaveCount(0);
 });

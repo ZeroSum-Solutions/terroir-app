@@ -54,9 +54,11 @@ export function useBottlePages(query: FirstPage<BottleQuery>, { accountId, check
 }
 export type BottlePages = ReturnType<typeof useBottlePages>;
 
-/** What was typed, once the person stops typing for a moment. What is pasted from a table can have a tab in it, which nobody sees. */
+/** What a search looks for. What is pasted from a table can have a tab in it, which nobody sees. */
+export const searchWords = (typed: string) => typed.replace(/[\s\p{Cc}]+/gu, " ").trim();
+/** What was typed, once the person stops typing for a moment. */
 export function useSearch(typed: string): string {
-  const text = typed.replace(/[\s\p{Cc}]+/gu, " ").trim();
+  const text = searchWords(typed);
   const [settled, setSettled] = useState(text);
   useEffect(() => {
     const timer = setTimeout(() => setSettled(text), 250);

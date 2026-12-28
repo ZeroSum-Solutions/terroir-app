@@ -86,13 +86,14 @@ function Units({ cellar }: { cellar: Cellar }) {
       <div className="grid gap-lg">
         {refused ? <Failed words={refused.words} onRetry={reload} /> : null}
         {words ? <p ref={said} tabIndex={-1} className="wrap-anywhere text-control font-medium outline-none">{words}</p> : null}
-        <FindBottle cellar={cellar} units={value.units} />
+        {value.units.length > 0 ? <FindBottle cellar={cellar} units={value.units} /> : null}
         {/* What is saved can be something else than this list: a rack may have been added although no answer came. */}
         <p role="status" className={stale && !refused ? "text-control text-ink-soft" : "sr-only"}>{stale && !refused ? "Loading what is saved…" : ""}</p>
         {value.units.length === 0
           ? stale ? null : <p className={`${CARD} text-control`}>Nothing here yet. Add a rack, a fridge or a bin. Then give each bottle a slot, so you can find it again.</p>
           : <ul className="grid gap-md">{value.units.map((unit) => <li key={unit.unitId}><UnitCard unit={unit} href={unitHref(cellar.tenantId, unit.unitId)} /></li>)}</ul>}
-        <PressButton ref={add} tone="primary" className={`justify-self-start ${OFF}`} aria-disabled={stale || undefined} onClick={begin}>Add a rack, fridge or bin</PressButton>
+        {/* With a rack there is something else to do first: to find a bottle, or to go in. */}
+        <PressButton ref={add} tone={value.units.length === 0 ? "primary" : "secondary"} className={`justify-self-start ${OFF}`} aria-disabled={stale || undefined} onClick={begin}>Add a rack, fridge or bin</PressButton>
       </div>
     );
   }
@@ -103,11 +104,11 @@ const isOf = (command: StorageCommand | null, unit: StorageUnit) => command?.kin
 
 function UnitCard({ unit, href }: { unit: StorageUnit; href: string }) {
   return (
-    <Link href={href} onClick={guarded(href)} className="flex min-h-11 items-start gap-md rounded-card bg-surface p-md focus-ring">
+    <Link href={href} onClick={guarded(href)} className={`${CARD} flex min-h-11 items-start gap-md focus-ring`}>
       {/* The unit's own page says what the photo shows. Here it is small, and the words beside it name the unit. */}
       {unit.photo ? <span aria-hidden="true" className="block w-20 shrink-0"><Photo photo={{ ...unit.photo, description: null }} /></span> : null}
       <span className="grid min-w-0 gap-2xs">
-        <span className="wrap-anywhere font-serif text-subheading font-semibold">{unit.name}</span>
+        <span className="wrap-anywhere font-serif text-subheading font-semibold underline">{unit.name}</span>
         <span className="wrap-anywhere text-control text-ink-soft">{whereWords(unit)}</span>
         <span className="text-control text-ink-soft">{sizeWords(unit.rows)}</span>
         <span className="text-control font-medium">{filledWords(unit)}</span>

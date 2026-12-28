@@ -114,23 +114,55 @@ describe("a search that goes on", () => {
     expect(lines(shown)[0]).toBe("50 or more bottles found.");
   });
 
-  it("asks again when the account is confirmed again, and shows the old answer until then", async () => {
+  it("asks again when the account is confirmed again, and shows no old place until then", async () => {
     function Checked() {
       const [check, setCheck] = useState(1);
-      return <><button type="button" onClick={() => setCheck(2)}>Come back</button><FindBottle cellar={{ ...server.cellar, check }} units={units} /></>;
+      return <><button type="button" onClick={() => setCheck((last) => last + 1)}>Come back</button><FindBottle cellar={{ ...server.cellar, check }} units={units} /></>;
     }
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const shown = await mount(<Checked />);
     await fill({ "Find a bottle": "red" });
     await wait();
     await put(rack, [red[0], at(1, 3)]);
-    let arrive = () => {};
-    server.nextRead = [new Promise((done) => { arrive = () => done(null); })];
     await click(button("Come back"));
-    expect(lines(shown)).toContain("6 bottles in Test kitchen without a slot");
+    await wait();
+    await act(async () => shown.querySelector("a")!.focus());
+    await command(server, { kind: "arrange", unitId: rack, expectedVersion: 1, moves: [{ bottleId: red[0], from: { unitId: rack, ...at(1, 3) }, to: at(1, 1) }] });
+    let arrive = () => {};
+    server.nextRead = [new Promise((done) => { arrive = () => done(null); }), "lost"];
+    await click(button("Come back"));
+    expect([lines(shown), document.activeElement?.textContent]).toEqual([["Checking where the bottles are…"], "Checking where the bottles are…"]);
     await act(async () => arrive());
     await wait();
-    expect(lines(shown)).toContain("Test rack: Row 1, column 3");
+    expect(lines(shown)).toContain("Test rack: Row 1, column 1");
+    await click(button("Come back"));
+    await wait();
+    expect(lines(shown)).toEqual(["We couldn’t load this. Check the connection, then try again."]);
+    await click(button("Try again"));
+    await wait();
+    expect(lines(shown)).toContain("Test rack: Row 1, column 1");
+  });
+
+  it("shows nothing of the last search once something else is typed, also when its answer comes late", async () => {
+    const shown = await search("red");
+    await fill({ "Find a bottle": "white" });
+    expect(lines(shown)).toEqual(["Looking…"]);
+    let arrive = () => {};
+    server.nextRead = [new Promise((done) => { arrive = () => done(null); })];
+    await fill({ "Find a bottle": "test" });
+    await wait();
+    await fill({ "Find a bottle": "white" });
+    await act(async () => arrive());
+    expect(lines(shown)).toEqual(["Looking…"]);
+    await wait();
+    expect(lines(shown)).toEqual(["No sealed bottle in this cellar matches that."]);
+  });
+
+  it("is emptied with one press, and the person can type on", async () => {
+    const shown = await search("red");
+    await click(button("Clear"));
+    expect([shown.querySelector("input")!.value, lines(shown), document.activeElement === shown.querySelector("input")]).toEqual(["", [], true]);
+    expect(() => button("Clear")).toThrow();
   });
 
   it("says that nothing came, and not that nothing matches", async () => {
@@ -228,7 +260,7 @@ describe("the page of the rack that it leads to", () => {
     expect([shown.querySelector("#slots-title")!.closest("[hidden]") !== null, document.activeElement]).toEqual([true, document.body]);
     server.workspaces = null;
     await comeBack();
-    expect(document.activeElement?.textContent).toBe(here ? "" : "The bottle you looked for isn’t in here any more. Look for it again");
+    expect(document.activeElement?.textContent).toBe(here ? "" : "The bottle you looked for has no slot here. Look for it again");
     expect(document.activeElement?.getAttribute("data-opening")).toBe(here ? "1/3" : null);
     spy.mockRestore();
   });
@@ -251,7 +283,7 @@ describe("the page of the rack that it leads to", () => {
     }
     await click(button("Try again"));
     await settle();
-    expect(document.activeElement?.textContent).toBe(here ? "" : "The bottle you looked for isn’t in here any more. Look for it again");
+    expect(document.activeElement?.textContent).toBe(here ? "" : "The bottle you looked for has no slot here. Look for it again");
     expect(document.activeElement?.getAttribute("data-opening")).toBe(here ? "1/3" : null);
     spy.mockRestore();
   });
@@ -265,6 +297,33 @@ describe("the page of the rack that it leads to", () => {
     expect([lit(), document.activeElement]).toEqual([["1/1"], button("Change")]);
   });
 
+  it("lights nothing while the slots are read again, nor when that fails", async () => {
+    await put(rack, [red[0], at(1, 3)]);
+    const shown = await open(red[0]);
+    let arrive = () => {};
+    server.nextRead = [new Promise((done) => { arrive = () => done("lost"); })];
+    await comeBack();
+    const nothing = () => { expect(lit()).toEqual([]); expect(shown.textContent).not.toContain("Row 1, column 3."); expect(shown.textContent).not.toContain("has no slot here"); };
+    nothing();
+    expect(shown.textContent).toContain("Where the bottle is now shows once the slots are loaded again.");
+    await act(async () => arrive());
+    await settle();
+    expect(shown.textContent).toContain("We couldn’t load this. Check the connection, then try again.");
+    nothing();
+    await click(button("Try again"));
+    await settle();
+    expect(lit()).toEqual(["1/3"]);
+  });
+
+  it("leaves the focus on another slot that the person went to, when the bottle was moved", async () => {
+    await put(rack, [red[0], at(1, 3)]);
+    await open(red[0]);
+    await act(async () => document.querySelector<HTMLElement>('[data-opening="1/4"]')!.focus());
+    await command(server, { kind: "arrange", unitId: rack, expectedVersion: 1, moves: [{ bottleId: red[0], from: { unitId: rack, ...at(1, 3) }, to: at(1, 1) }] });
+    await comeBack();
+    expect([lit(), document.activeElement?.getAttribute("data-opening")]).toEqual([["1/1"], "1/4"]);
+  });
+
   it("follows the bottle to another slot, and says when it has none any more", async () => {
     await put(rack, [red[0], at(1, 3)]);
     await open(red[0]);
@@ -274,7 +333,7 @@ describe("the page of the rack that it leads to", () => {
     expect([lit(), document.activeElement?.getAttribute("data-opening")]).toEqual([["1/1"], "1/1"]);
     await move(at(1, 1), null);
     await comeBack();
-    expect(document.activeElement?.textContent).toContain("The bottle you looked for isn’t in here any more.");
+    expect(document.activeElement?.textContent).toContain("The bottle you looked for has no slot here.");
   });
 
   it("puts the light out when the person changes the rack, and leaves the focus on the button", async () => {
@@ -300,7 +359,7 @@ describe("the page of the rack that it leads to", () => {
   it("says when the bottle isn't in it any more, and leads back to the search", async () => {
     const shown = await open(red[0]);
     expect(lit()).toEqual([]);
-    expect([document.activeElement?.tagName, document.activeElement?.textContent]).toEqual(["P", "The bottle you looked for isn’t in here any more. Look for it again"]);
+    expect([document.activeElement?.tagName, document.activeElement?.textContent]).toEqual(["P", "The bottle you looked for has no slot here. Look for it again"]);
     expect([...shown.querySelectorAll("a")].find((one) => one.textContent === "Look for it again")!.getAttribute("href")).toBe(`/pilot/storage?tenantId=${server.cellar.tenantId}`);
   });
 });

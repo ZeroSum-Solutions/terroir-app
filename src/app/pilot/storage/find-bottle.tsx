@@ -1,15 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { StorageRead, StorageUnit } from "@/domains/pilot/storage/port";
 import { guarded } from "@/lib/pilot/guarded-link";
-import { CARD, INPUT } from "../setup/setup-api";
+import { CARD } from "../setup/setup-api";
 import { MoreBottles } from "./more-bottles";
+import { SearchField } from "./search-field";
 import { byWine, goesOn } from "./slots";
 import { count, foundHref, placeWords } from "./unit-words";
-import { useBottlePages, useSearch } from "./use-bottle-pages";
+import { searchWords, useBottlePages, useSearch } from "./use-bottle-pages";
 import type { Cellar } from "./use-storage";
 
 type Found = StorageRead<"find">["rows"][number];
@@ -30,35 +31,40 @@ export function FindBottle({ cellar, units }: { cellar: Cellar; units: readonly 
   const [text, setText] = useState(() => lastSearch(cellar));
   const search = useSearch(text);
   const of = whose(cellar);
-  const id = useId();
   useEffect(() => { window.history.replaceState({ ...window.history.state, [KEPT]: [of, search] }, ""); }, [of, search]);
   return (
     <section role="search" aria-label="Your bottles" className={`${CARD} grid min-w-0 gap-md`}>
-      <div>
-        <label htmlFor={id} className="text-control font-semibold">Find a bottle</label>
-        <input
-          id={id} type="search" maxLength={100} autoComplete="off" placeholder="Producer, wine or year" className={`${INPUT} placeholder:text-grey`}
-          value={text} onChange={({ target }) => setText(target.value)}
-        />
-      </div>
-      {search && text.trim() ? <Results cellar={cellar} search={search} twice={sameNames(units)} /> : null}
+      <SearchField label="Find a bottle" strong hint="Producer, wine or year" value={text} onChange={setText} />
+      {search && text.trim() ? <Results cellar={cellar} search={search} typing={searchWords(text) !== search} twice={sameNames(units)} /> : null}
     </section>
   );
 }
 
-function Results({ cellar, search, twice }: { cellar: Cellar; search: string; twice: Set<string> }) {
+/**
+ * What a search found. While the person is `typing` something else, or the account was checked again, it can be the wrong answer or an
+ * old place, so then nothing of it shows until the new one is there.
+ */
+function Results({ cellar, search, typing, twice }: { cellar: Cellar; search: string; typing: boolean; twice: Set<string> }) {
   const pages = useBottlePages({ view: "find", tenantId: cellar.tenantId, text: search }, cellar);
   const found = useRef<HTMLParagraphElement>(null);
   const list = useRef<HTMLUListElement>(null);
-  const { rows, next, refused } = pages;
+  const { next, old, refused } = pages;
+  const rows = typing || old ? null : pages.rows;
   const all = rows ?? [];
+  // A line can have the focus when it goes, and then the words that say what happens take it.
+  const line = useRef<Element | null>(null);
+  useEffect(() => {
+    if (!line.current || line.current.isConnected) return;
+    line.current = null;
+    if (document.activeElement === document.body) found.current?.focus({ preventScroll: true });
+  });
   const wines = byWine(all);
-  const words = rows === null ? (refused ? "" : "Looking…") : all.length === 0 ? "No sealed bottle in this cellar matches that."
+  const words = typing ? "Looking…" : rows === null ? (refused ? "" : old ? "Checking where the bottles are…" : "Looking…") : all.length === 0 ? "No sealed bottle in this cellar matches that."
     : `${all.length.toLocaleString("en")}${next === null ? "" : " or more"} ${all.length === 1 && next === null ? "bottle" : "bottles"} found.`;
   return (
     <>
       <p ref={found} tabIndex={-1} role="status" className="text-control text-ink-soft outline-none">{words}</p>
-      <ul ref={list} className="grid gap-md">
+      <ul ref={list} className="grid gap-md" onFocus={({ target }) => { line.current = target; }} onBlur={({ relatedTarget }) => { if (relatedTarget) line.current = null; }}>
         {wines.map((wine) => {
           const many = (bottles: number) => (next !== null && goesOn(wine.rows, all) ? `${bottles.toLocaleString("en")} or more bottles` : count(bottles, "bottle", "bottles"));
           return (
@@ -81,7 +87,7 @@ function Results({ cellar, search, twice }: { cellar: Cellar; search: string; tw
           );
         })}
       </ul>
-      <MoreBottles pages={pages} count={found} list={list} />
+      {typing || (old && !refused) ? null : <MoreBottles pages={pages} count={found} list={list} />}
     </>
   );
 }

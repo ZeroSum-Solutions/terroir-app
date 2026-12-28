@@ -74,7 +74,9 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
   const at = open?.version === unit.unitVersion ? open.at : null;
   const lost = open && !at ? `${open.at.row}/${open.at.column}` : null;
   const find = (bottleId: string | null | undefined) => bottles.find(({ bottle }) => bottle.bottleId === bottleId) ?? null;
-  const [sought, found] = [find(wanted), find(mover?.bottleId)];
+  /** Slots that are being read again, or couldn’t be, can show where the bottle was. So nothing is lit then. */
+  const sure = !stale && !old && refused === null;
+  const [sought, found] = [sure ? find(wanted) : null, find(mover?.bottleId)];
   /** Only from where the person saw it. When it went to another slot meanwhile, two bottles could change places that they never meant. */
   const moving = found && mover && mover.version === unit.unitVersion && sameSlot(found, mover.from) && !mover.off ? found : null;
   const off = found ? "moved" : "gone";
@@ -97,16 +99,17 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
     return () => clearTimeout(timer);
   }, [at]);
   /** Where the bottle is that the person looked for. When it has no slot here, it is the bottle itself. */
-  const aim = sought ? `${sought.row}/${sought.column}` : wanted;
+  const aim = !sure ? null : sought ? `${sought.row}/${sought.column}` : wanted;
   const shown = useRef<string | null>(null);
-  // Its slot comes to the middle of the screen with the focus, or the words that say that it isn't here. It happens once for each slot it
-  // is in, after an account check that hides the page, and not to a person who is busy beside the slots. The page around them, which has the
-  // focus after "Try again" or a tap on nothing, isn't beside them.
+  // Its slot comes to the middle of the screen with the focus, or the words that say that it isn't here. It happens on arrival, after an
+  // account check that hides the page, and not to a person who is busy beside the slots. The page around them, which has the focus after
+  // "Try again" or a tap on nothing, isn't beside them. When the bottle goes to another slot later, the focus follows only from the last one.
   useEffect(() => {
     const around = section.current;
     if (aim === null || aim === shown.current || !around || around.closest("[hidden]")) return;
+    const [before, at] = [shown.current, document.activeElement];
     shown.current = aim;
-    if (!document.activeElement?.contains(around) && !around.contains(document.activeElement)) return;
+    if (before === null ? !at?.contains(around) && !around.contains(at) : at !== gone.current && at?.getAttribute("data-opening") !== before) return;
     const target = around.querySelector<HTMLElement>("[data-lit]") ?? gone.current;
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: "center", inline: "center" });
@@ -159,7 +162,7 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
     const words = shortWords(bottle);
     if (!other) return change([move(bottle, to)], `${words} is now in ${slotName(unit.rows, to)}.`);
     // Cut short, two wines of one producer can read the same. In full they could be higher than the screen.
-    change([move(bottle, to), move(other, addressOf(bottle))], shortWords(other) === words ? "The two bottles changed places." : `${words} and ${shortWords(other)} changed places.`);
+    change([move(bottle, to), move(other, addressOf(bottle))], shortWords(other) === words ? "The two bottles changed places." : `${words} is now in ${slotName(unit.rows, to)}, and ${shortWords(other)} in ${slotName(unit.rows, addressOf(bottle))}.`);
   }
   function press(to: Opening) {
     onSeen();
@@ -220,7 +223,7 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
         {/* Always there, so that a screen reader hears the words arrive, and only the new ones. */}
         <div role="status" aria-atomic="false">
           {now ? (
-            <div className={`mt-md flex flex-wrap items-center justify-between gap-x-sm gap-y-xs rounded-md p-sm text-control ${now.strong ? "bg-surface-inverse text-on-inverse" : "border border-rule bg-surface-raised"}`}>
+            <div className={`mt-md flex flex-wrap items-center justify-between gap-x-sm gap-y-xs text-control ${now.strong ? "rounded-md bg-surface-inverse p-sm text-on-inverse" : "border-b border-rule bg-surface py-sm"}`}>
               <div className="min-w-0 flex-1 basis-48 wrap-anywhere"><p tabIndex={-1} data-why="" className="outline-none">{now.words}</p>{now.more ? <p>{now.more}</p> : null}</div>
               {now.button}
             </div>
@@ -231,8 +234,13 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
       <div className="mt-md grid gap-md">
         {/* One of these stands here, so the slots move as little as they can. */}
         {moving ? (single === 0 ? null : <p className="text-control text-ink-soft">{single < unit.rows.length ? "In a slot for one bottle, two bottles change places." : "If there is a bottle already, the two change places."}</p>)
-          : now && !(stale && !said) ? null : sought ? <p className="text-control font-medium wrap-anywhere">{wineWords(sought.bottle)} is in {slotName(unit.rows, sought)}. That slot is lit.</p> : wanted ? (
-            <p ref={gone} tabIndex={-1} className="text-control font-medium outline-none">The bottle you looked for isn’t in here any more. <Link href={storageHref(cellar.tenantId)} onClick={guarded(storageHref(cellar.tenantId))} className="underline focus-ring">Look for it again</Link></p>
+          : now && !(stale && !said) ? null : wanted ? (
+            <p ref={gone} tabIndex={-1} className="text-control font-medium wrap-anywhere outline-none">
+              {!sure ? "Where the bottle is now shows once the slots are loaded again."
+                : sought ? `${wineWords(sought.bottle)} is in ${slotName(unit.rows, sought)}. That slot is lit. Press it to move the bottle or take it out.` : (
+                  <>The bottle you looked for has no slot here. <Link href={storageHref(cellar.tenantId)} onClick={guarded(storageHref(cellar.tenantId))} className="flex min-h-11 w-fit items-center underline focus-ring">Look for it again</Link></>
+                )}
+            </p>
           ) : <p className="text-control text-ink-soft">Press a slot to see what is in it, or to put a bottle there. Row 1 is at the top, and column 1 on the left.</p>}
         <SlotGrid
           label={`Slots of ${unit.name}`} rows={unit.rows} show={show} onPress={press} waiting={waiting}
