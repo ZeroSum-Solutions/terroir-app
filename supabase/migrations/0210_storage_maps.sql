@@ -253,7 +253,11 @@ declare a uuid;k text:=p_command->>'kind';request jsonb:=jsonb_build_object('ten
 begin
  if p_tenant_id is null or p_operation_key is null or not member_internal.storage_command_ok(p_command) then raise exception using errcode='22023',message='STORAGE_REQUEST_INVALID';end if;
  a:=member_internal.lock_linker();
- if a is null then raise exception using errcode='42501',message='STORAGE_CELLAR_CLOSED';end if;
+ if a is null then
+  -- Also when the account was turned off during the wait: then this says so.
+  perform member_internal.own_actor();
+  raise exception using errcode='42501',message='STORAGE_CELLAR_CLOSED';
+ end if;
  begin
   perform stock_internal.lock_physical_scope(p_tenant_id,null,'collection');
  exception when insufficient_privilege then raise exception using errcode='42501',message='STORAGE_CELLAR_CLOSED';end;
