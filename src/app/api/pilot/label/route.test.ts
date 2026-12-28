@@ -91,6 +91,8 @@ describe("the words of a label", () => {
     const whole = replies.get(FIND) as () => Response;
     replies.set(FIND, () => ((calls.at(-1)!.body as { p_query: LabelLookup }).p_query.from === "catalog" ? raise("broken", "XX000", 500)() : whole()));
     expect(await get("?words=Fictif")).toMatchObject({ status: 503 });
+    replies.set(FIND, raise("WINES_REQUEST_INVALID", "22023", 400));
+    expect(await get("?words=Fictif"), "words that the search refuses").toEqual(refused("LABEL_REQUEST_INVALID"));
     replies.set(FIND, raise("Could not find the function public.public_find_wines", "PGRST202", 404));
     expect(await get("?words=Fictif")).toMatchObject({ status: 503, body: { code: "not_ready" } });
   });
