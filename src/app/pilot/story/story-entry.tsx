@@ -12,7 +12,7 @@ import { entryKey } from "./use-story";
 export function StoryEntryView({ entry, accountId }: { entry: StoryEntry; accountId: string | null }) {
   const page = itemPage(entry);
   const vintages = vintageWords(entry.vintages);
-  // No report for one's own, and none for what stands elsewhere: Safety has no such kind.
+  // No report for one's own, and none for a wine record: the wine's page has its own.
   const reported = entry.kind === "wine_statement" || entry.own !== null ? null : { kind: entry.kind, id: entry.id };
   return (
     <>

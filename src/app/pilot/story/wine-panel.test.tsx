@@ -25,7 +25,7 @@ describe("the story on a wine page", () => {
     const expected = [
       ["2027", "Tasting", "Invented Club", "Six from one hill", "This tasting was cancelled."], ["2026", "Lesson", "Terroir", "Why it takes time"],
       ["2026", "Post", "Ana Invented", "Only you can see this"], ["2026", "Review, vintage 2015", "Bo Invented", "4.5 out of 5 stars", "Tar and roses."],
-      ["1998", "Published elsewhere, vintage 2016", "Invented Journal", "From its source, not checked", "Rated 4.1"], ["Date unknown", "Invented Journal"],
+      ["1998", "Wine record, vintage 2016", "Invented Journal", "From its source, not checked", "Rated 4.1"], ["Date unknown", "Invented Journal"],
     ];
     expect(seen).toHaveLength(expected.length);
     expected.forEach((words, index) => { for (const word of words) expect(seen[index]).toContain(word); });

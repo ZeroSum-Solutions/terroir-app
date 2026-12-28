@@ -141,7 +141,7 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
       <section className={styles.panel}>
         <h2 ref={heading} tabIndex={-1} className="font-serif text-subheading focus-ring">{fresh.length > 0 ? (rows.length === 1 ? "New about this wine" : `New about ${fresh.length} of ${rows.length} wines`) : rows.length > 0 ? "Nothing new" : "You don’t watch any wines"}</h2>
         <p role="status" className={`${styles.quiet} ${styles.status}`}>{said}</p>
-        {rows.length === 0 ? <><p className={styles.quiet}>Open a wine and choose “Watch this wine”. What others say about it then shows up here.</p><Link href="/pilot/wines" className={PRIMARY_LINK}>Find a wine</Link></> : (
+        {rows.length === 0 ? <><p className={styles.quiet}>Open a wine and choose “Watch this wine”. When something is added to its story, you’ll see it here.</p><Link href="/pilot/wines" className={PRIMARY_LINK}>Find a wine</Link></> : (
           <ul ref={list} className={styles.entries} onClickCapture={settledPress}>
             {[...fresh, ...rest].map((row) => (
               <li key={row.wineId} data-wine={row.wineId} className={styles.watched}>

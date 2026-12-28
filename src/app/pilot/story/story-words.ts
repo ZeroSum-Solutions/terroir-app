@@ -1,8 +1,8 @@
 import { FORMER_MEMBER, NAME_HIDDEN, type Audience } from "@/domains/pilot/people/port";
 import type { StoryDate, StoryEntry, StoryKind, StorySource } from "@/domains/pilot/story/port";
 
-/** A story in plain words. */
-export const KINDS: Record<StoryKind, string> = { wine_statement: "Published elsewhere", wine_review: "Review", post: "Post", club_event: "Tasting", lesson: "Lesson" };
+/** A story in plain words. A statement is the wine's page or a vintage that was added: nothing published elsewhere is connected yet. */
+export const KINDS: Record<StoryKind, string> = { wine_statement: "Wine record", wine_review: "Review", post: "Post", club_event: "Tasting", lesson: "Lesson" };
 
 export const SEEN_BY: Record<Audience, string> = {
   everyone: "Yours, open to everyone", members: "Yours, for members", followers: "Yours, for your followers", only_me: "Only you can see this",

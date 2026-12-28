@@ -9,7 +9,7 @@ import {
 } from "./port";
 
 /**
- * The story port in memory, for screens and tests until its tables are there. It is not a permission boundary and keeps nothing.
+ * The story port in memory, for screens and tests. It is not a permission boundary and keeps nothing.
  * Accounts stand in for actors. The other lanes' tables are stood in by `people`, `items`, `follows`, `blocks` and `mutes`, which a
  * test or a demo fills in directly; what a person does through the port goes through `as(accountId)`.
  */

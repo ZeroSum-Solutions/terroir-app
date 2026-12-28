@@ -8,9 +8,14 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { startOf, storyOrder } from "./rules";
 
 /**
- * Story port, lane L15: what has been said and done about one wine over time, and the wines a person watches. It is also the
- * request to lane S for `wine_watches`, the last of the member migrations. The only things stored here are a person's
- * watches and how far each was read. Everything else is read from the tables of Reviews, Feed, Clubs and Learn.
+ * Story port, lane L15: what has been said and done about one wine over time, and the wines a person watches. The only things
+ * stored here are a person's watches and how far each was read. Everything else is read from the tables it belongs to.
+ *
+ * WHAT IS CONNECTED: migration 0220 joins what links to a wine page today. That is the page itself and its vintages, each as a
+ *   `wine_statement` whose source is "Added by a member", dated when it was added, and the lessons by Terroir that name the wine.
+ *   Reviews, statements from elsewhere and tastings have no tables yet, and a post names no wine. The rest of this file is what
+ *   holds for them once they do.
+ *
  * `./rules` holds the decisions as plain functions. What the database must do beyond the types here:
  *
  * What is in a story. One entry per item, also when it names several vintages of the wine or two pages that were merged since.
@@ -18,7 +23,7 @@ import { startOf, storyOrder } from "./rules";
  *   out what the reader may not see, then cut the page and count: no count, mark or cursor may tell that something was left
  *   out. There is no other kind of entry. A bottle's history, a listing, a comment, a message and a tasting note never come here.
  * Dates and arrival. `date` places an entry. `arrivedAt` says when it reached this wine's story, and only that makes it new.
- *     wine_statement  date: when it was said, as exactly as its source says  arrived: when it was added to Terroir
+ *     wine_statement  date: when it was said, as exactly as its source says  arrived: when it was added to Terroir (for a page or a vintage: both)
  *     wine_review     date: when it was first written                        arrived: the same
  *     post            date: when it was posted                               arrived: when it named this wine
  *     club_event      date: when it starts                                   arrived: when this wine was shown (`shownAt`)
@@ -93,7 +98,7 @@ const common = {
 const page = z.strictObject({ state: z.literal("page"), pageId: id, name: words });
 const club = z.strictObject({ state: z.literal("club"), clubId: id, name: words });
 const terroir = z.strictObject({ state: z.literal("terroir") });
-/** Something published elsewhere. `source` is a key of the list in Reviews, which has its name, its licence and its scale. */
+/** No person of Terroir and no page. For a wine page or a vintage it is the origin that Wines gives. For something published elsewhere, a key of the list in Reviews. */
 const outside = z.strictObject({
   state: z.literal("outside"), source: words, link: z.url({ protocol: /^https$/ }).nullable(), confidence: z.enum(["high", "medium", "low"]),
 });
