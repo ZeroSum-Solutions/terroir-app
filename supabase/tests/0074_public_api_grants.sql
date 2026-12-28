@@ -44,7 +44,7 @@ select ok(
         'moderator_grants', 'moderation_actions',
         'member_media', 'member_media_uses', 'wine_pages', 'wine_page_editions', 'wine_page_links',
         'storage_units', 'slot_placements', 'slot_events', 'posts', 'comments', 'conversations', 'conversation_members', 'messages',
-        'lessons', 'lesson_versions', 'lesson_progress',
+        'lessons', 'lesson_versions', 'lesson_progress', 'wine_watches',
         'producer_pages', 'producer_claims', 'producer_decisions', 'producer_places',
         'producer_invites', 'producer_history', 'producer_saves'
       )
@@ -115,7 +115,7 @@ select ok(
         'moderator_grants', 'moderation_actions',
         'member_media', 'member_media_uses', 'wine_pages', 'wine_page_editions', 'wine_page_links',
         'storage_units', 'slot_placements', 'slot_events', 'posts', 'comments', 'conversations', 'conversation_members', 'messages',
-        'lessons', 'lesson_versions', 'lesson_progress',
+        'lessons', 'lesson_versions', 'lesson_progress', 'wine_watches',
         'producer_pages', 'producer_claims', 'producer_decisions', 'producer_places',
         'producer_invites', 'producer_history', 'producer_saves'
       )
@@ -158,7 +158,7 @@ select ok(
         'moderator_grants', 'moderation_actions',
         'member_media', 'member_media_uses', 'wine_pages', 'wine_page_editions', 'wine_page_links',
         'storage_units', 'slot_placements', 'slot_events', 'posts', 'comments', 'conversations', 'conversation_members', 'messages',
-        'lessons', 'lesson_versions', 'lesson_progress',
+        'lessons', 'lesson_versions', 'lesson_progress', 'wine_watches',
         'producer_pages', 'producer_claims', 'producer_decisions', 'producer_places',
         'producer_invites', 'producer_history', 'producer_saves'
         )

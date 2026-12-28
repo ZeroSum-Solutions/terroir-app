@@ -108,6 +108,9 @@ export const actionRows: readonly ActionRow[] = [
   { action: "Add a producer's page, claim it, run its team and change its words, or decide a claim as a moderator", handler: "src/app/api/pilot/producers/route.ts", method: "POST", changes: ["other"],
     domainFunction: "`createProducerCommands` (`write_producer`)", pages: "`/pilot/producers`, `/pilot/producers/manage`", assistantCanPropose: false, kinds: [],
     note: "Person action. `add_page` adds a page that everyone can read, with a name and a country. `claim` and `withdraw_claim` write or take back one's own claim on a page. `save_page` changes the words of a page for its managers. `invite`, `withdraw_invite`, `set_role` and `remove_member` are a manager's. `answer_invite` and `leave` are a person's own, and when the last manager leaves, the team ends. `decide_claim` and `end_team` are for a moderator alone, who is no party to the page: a yes starts a team, and a claim found false takes away what its team wrote on the page. Adding, claiming, changing and inviting are refused while the switch for producer pages is off. Each act for a page also writes a row of its team's history, and each command keeps its answer, so that a repeated request gets the same one. Photos on a page are refused, and nobody can post or answer messages as a page yet." },
+  { action: "Watch a wine, stop watching it, or mark its story as read", handler: "src/app/api/pilot/story/route.ts", method: "POST", changes: ["other"],
+    domainFunction: "`createStoryCommands` (`set_wine_watch`, `mark_story_read`)", pages: "`/pilot/story`, `/pilot/wines`", assistantCanPropose: false, kinds: [],
+    note: "Person action. `watch` and `unwatch` write only which wines the signed-in person watches, and `mark_read` how far they have read the story of one of them. Nobody else can see any of it, and the story itself is only read. Each needs a joined member. Each command but `mark_read` also keeps its answer, so that a repeated request gets the same one." },
   { action: "Map one's own racks and fridges, or say which bottle is in which slot", handler: "src/app/api/pilot/storage/route.ts", method: "POST", changes: ["other"],
     domainFunction: "`createStorageCommands` (`run_storage_command`)", pages: "`/pilot/storage`, `/pilot/storage/unit`", assistantCanPropose: false, kinds: [],
     note: "Person action. `create_unit`, `change_unit` and `delete_unit` write the map of one rack, fridge or bin in the signed-in person's own cellar, with its photo. `arrange` puts bottles in slots, moves them or takes them out. A change that removes slots, or deleting the map, takes their bottles out too. Each step goes into the bottle's slot history. A photo that was replaced, or whose map was deleted, is deleted when nothing else uses it. Each command also keeps its answer, so that a repeated request gets the same one. None of them changes stock: a bottle stays in the place where the collection recorded it, and deleting a map deletes no bottle." },
@@ -182,7 +185,6 @@ export const consumerRoutes: Readonly<Record<string, "not connected" | "reads">>
   clubs: "not connected",
   market: "not connected",
   reviews: "not connected",
-  story: "not connected",
 };
 const CONSUMER = {
   "not connected": "Consumer route, not connected yet: it answers 503 and writes nothing. The assistant has no transport to it.",
