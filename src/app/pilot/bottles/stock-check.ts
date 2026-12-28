@@ -20,7 +20,7 @@ function amountProblem(typed: string, remainingMl: number): string | null {
 }
 
 /** The commands for what the form says, in the order in which they are sent, or what is still wrong with it. */
-export function checkStock(action: StockAction, bottle: Pick<OwnBottle, "bottleId" | "state">, form: FormData): { commands: StockCommand[] } | { problems: StockProblems } {
+export function checkStock(action: StockAction, bottle: Pick<OwnBottle, "bottleId" | "state" | "gone">, form: FormData): { commands: StockCommand[] } | { problems: StockProblems } {
   const text = (name: string) => String(form.get(name) ?? "").trim();
   const { bottleId, state: { version: expectedVersion, remainingMl } } = bottle;
   if (action === "open") return { commands: [{ kind: "open", bottleId, expectedVersion, preservation: preservationSchema.parse(text("preservation")) }] };

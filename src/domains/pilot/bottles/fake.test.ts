@@ -265,19 +265,23 @@ describe("where the bottle was", () => {
     expect(await look()).toMatchObject({ place: CELLAR, slot: null, state: { version: 1 } });
     put();
     await done(open(await look()));
-    put();
+    expect((await look()).slot).toBeNull();
+    expect(() => put()).toThrow("only a sealed bottle");
     for (const command of finishCommands(await look(), { kind: "pour" })) await done(command);
-    put();
-    time += DAY;
-    fake.retire(bottle);
     const at = (version: number, words: object) => ({ version, ...words });
     expect((await history()).slice(1)).toMatchObject([
       at(0, { kind: "placed", ...SLOT }), at(0, { kind: "left", ...SLOT, reason: "owner" }), at(0, { kind: "placed", slotName: "Row 1, column 1" }),
       at(1, { kind: "move", from: HOME, to: CELLAR }), at(1, { kind: "left", slotName: "Row 1, column 1", reason: "moved" }), at(1, { kind: "placed" }),
-      at(2, { kind: "open" }), at(2, { kind: "left", reason: "opened" }), at(2, { kind: "placed" }),
-      at(3, { kind: "pour" }), at(4, { kind: "close" }), at(4, { kind: "left", reason: "finished" }),
-      at(4, { kind: "placed" }), at(4, { kind: "left", reason: "retired" }),
+      at(2, { kind: "open" }), at(2, { kind: "left", reason: "opened" }),
+      at(3, { kind: "pour" }), at(4, { kind: "close" }),
     ]);
+  });
+
+  it("empties the slot of a sealed bottle that is retired", async () => {
+    fake.put(bottle, SLOT);
+    fake.retire(bottle);
+    expect((await look()).slot).toBeNull();
+    expect((await history()).slice(1)).toMatchObject([{ kind: "placed", ...SLOT }, { kind: "left", ...SLOT, reason: "retired" }]);
   });
 
   it("keeps the order of slot changes that come in one instant, and gives the two lines of one change one time", async () => {

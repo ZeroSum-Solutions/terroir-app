@@ -10,7 +10,7 @@ const row = { entryId: uuid(1), at };
 const step = { ...row, version: 1 };
 const drawn = { ...step, amountMl: 150, remainingMl: 600, operationKey: uuid(9), undone: false };
 const open = { kind: "open", ...step } as const;
-const left = (reason: string | null, ...words: string[]): [HistoryEntry, string, string[]] => [{ kind: "left", ...step, ...RACK, reason }, "Left Hall rack", ["Row 2, column 4.", ...words]];
+const left = (reason: Extract<HistoryEntry, { kind: "left" }>["reason"], ...words: string[]): [HistoryEntry, string, string[]] => [{ kind: "left", ...step, ...RACK, reason }, "Left Hall rack", ["Row 2, column 4.", ...words]];
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -33,7 +33,7 @@ describe("the words of a history", () => {
     [{ kind: "year", ...row, before: { vintageKind: "unknown", vintageYear: null }, after: { vintageKind: "year", vintageYear: 2016 } }, "Vintage corrected: 2016", ["Before: not known. This goes for every bottle that you added as this wine."]],
     [{ kind: "year", ...row, before: { vintageKind: "year", vintageYear: 2016 }, after: { vintageKind: "non_vintage", vintageYear: null } }, "Vintage corrected: no vintage", ["Before: 2016. This goes for every bottle that you added as this wine."]],
     left("owner", "You took it out."), left("moved", "The bottle was moved."), left("opened", "The bottle was opened."), left("finished", "The bottle was finished."),
-    left("retired", "The bottle left your collection."), left("unit_deleted", "That storage was removed from the map."), left("unit_changed", "The slots there were changed."), left("a later kind"), left(null),
+    left("retired", "The bottle left your collection."), left("unit_deleted", "That storage was removed from the map."), left("unit_changed", "The slots there were changed."),
   ])("says %j", (entry, title, details) => expect(entryWords(entry)).toEqual({ title, date: expect.stringMatching(/May 1(, 2025)?/), details }));
 
   it("dates what the owner said by their own date, and says when they wrote it and took it back", () => {

@@ -46,7 +46,7 @@ const KEPT: Record<Extract<HistoryEntry, { kind: "open" }>["preservation"], stri
   none: null, vacuum: "Kept with a vacuum stopper.", argon: "Kept with argon.", coravin: "Kept with Coravin.",
 };
 /** Why a bottle left its slot, in Storage's words and in ours. */
-export const LEFT: Record<string, string> = {
+export const LEFT: Record<Extract<HistoryEntry, { kind: "left" }>["reason"], string> = {
   owner: "You took it out.", unit_changed: "The slots there were changed.", unit_deleted: "That storage was removed from the map.",
   moved: "The bottle was moved.", opened: "The bottle was opened.", finished: "The bottle was finished.", retired: "The bottle left your collection.",
 };
@@ -81,7 +81,7 @@ export function entryWords(entry: HistoryEntry): { title: string; date: string; 
     case "put_back": return { title: "Put back in your collection", date, details: ["An earlier line was undone."] };
     case "year": return { title: `Vintage corrected: ${correctedWords(entry.after)}`, date, details: [`Before: ${correctedWords(entry.before)}. This goes for every bottle that you added as this wine.`] };
     case "placed": return { title: `Put in ${entry.unitName}`, date, details: [`${entry.slotName}.`] };
-    case "left": return { title: `Left ${entry.unitName}`, date, details: [`${entry.slotName}.`, ...(LEFT[entry.reason ?? ""] ? [LEFT[entry.reason ?? ""]] : [])] };
+    case "left": return { title: `Left ${entry.unitName}`, date, details: [`${entry.slotName}.`, LEFT[entry.reason]] };
     case "claim": return { title: CLAIM_KINDS[entry.said.kind], date: claimDateWords(entry.said.when), details: [
       ...(entry.said.words?.trim() ? [entry.said.words] : []), knownWords(entry.said),
       `Written down ${inside(entry.at)}.`, ...(entry.takenBackAt === null ? [] : [`You took this back ${inside(entry.takenBackAt)}.`]),

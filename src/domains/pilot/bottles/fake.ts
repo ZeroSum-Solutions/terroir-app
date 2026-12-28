@@ -36,7 +36,7 @@ export type FakeBottles = {
   add(actorId: string, bottles: NewBottles): string[];
   /** Moves a sealed bottle, as the collection page does. */
   move(bottleId: string, to: Place): void;
-  /** Storage puts the bottle in a slot, or takes it out for its owner. */
+  /** Storage puts a sealed bottle in a slot, or takes it out for its owner. */
   put(bottleId: string, slot: Slot | null): void;
   retire(bottleId: string): void;
   /** `bottle_history_items`. */
@@ -79,7 +79,7 @@ export function createFakeBottles({ accounts, now = () => Date.now() }: { accoun
   }
 
   /** A `slot_events` row, when the bottle is in a slot. */
-  function leave(bottle: Bottle, reason: string, time?: string): void {
+  function leave(bottle: Bottle, reason: Entry<"left">["reason"], time?: string): void {
     if (!bottle.slot) return;
     bottle.recorded = [...bottle.recorded, { kind: "left", ...row(time), version: bottle.state.version, ...bottle.slot, reason }];
     bottle.slot = null;
@@ -120,7 +120,7 @@ export function createFakeBottles({ accounts, now = () => Date.now() }: { accoun
     bottle.state = after;
     bottle.gone = command.kind === "take_out";
     if (bottle.gone) leave(bottle, "retired");
-    if (after.status !== state.status) leave(bottle, after.status === "open" ? "opened" : "finished");
+    if (command.kind === "open") leave(bottle, "opened");
     return give({ version: 1, operationKey, replayed: false, command, entryId: entry.entryId, state: after });
   }
 
@@ -160,6 +160,7 @@ export function createFakeBottles({ accounts, now = () => Date.now() }: { accoun
 
   function run({ actorId, canService }: FakeAccount, { operationKey, command }: BottleRequest): BottlesAnswer<BottleReceipt> {
     const stock = isStockCommand(command), isYear = command.kind === "correct_year";
+    // An actor has one collection here, so the ledger's keys, which are the collection's, are the actor's.
     const key = `${actorId}/${stock || isYear ? "ledger" : "claim"}/${operationKey}`;
     const known = receipts.get(key);
     const bottle = ownBottle(actorId, command.bottleId);
@@ -264,6 +265,7 @@ export function createFakeBottles({ accounts, now = () => Date.now() }: { accoun
     },
     put(bottleId, slot) {
       const [bottle, time] = [stored(bottleId), at()];
+      if (slot && bottle.state.status !== "sealed") throw new Error("only a sealed bottle can be in a slot");
       leave(bottle, "owner", time);
       if (!slot) return;
       bottle.slot = structuredClone(slot);
