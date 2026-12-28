@@ -198,6 +198,28 @@ describe("answers that arrive after the person changed", () => {
     expect(container.querySelector('[data-testid="account-email"]')?.textContent).toBe("second@example.test");
   });
 
+  it("ignores an answer to an earlier check when it lands before the page has drawn that it asks again", async () => {
+    const container = await mount();
+    let answer!: (response: Response) => void;
+    answers.account = () => new Promise<Response>((resolve) => { answer = resolve; });
+    await cameBack();
+    const earlier = answer;
+    // Without act the page draws later, as it can in a browser.
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+    const seen: boolean[] = [];
+    const watch = new MutationObserver(() => seen.push(container.textContent!.includes("first@example.test")));
+    watch.observe(container, { childList: true, subtree: true, characterData: true });
+    earlier(Response.json({ accountId: "a1", email: "first@example.test" }));
+    window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } }));
+    await vi.waitFor(() => expect(answer).not.toBe(earlier));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    watch.disconnect();
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    expect([seen.includes(true), container.textContent!.includes("first@example.test")]).toEqual([false, false]);
+    await act(async () => answer(new Response(null, { status: 401 })));
+    expect(container.querySelector('a[href="/login"]')?.textContent).toBe("Sign in");
+  });
+
   it("empties the typed passwords at once when someone else is here or the sign-in has ended", async () => {
     for (const reply of [status(409, { code: "ACCOUNT_CHANGED", message: "Someone else is signed in on this device now, so nothing was changed." }), status(401, { code: "SIGNED_OUT", message: "Your sign-in has ended, so nothing was changed. Sign in again." })]) {
       answers.password = reply; answers.account = person("a1", "first@example.test");
