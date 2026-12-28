@@ -496,7 +496,7 @@ describe("who may read a chat", () => {
     expect(asked()).toBeGreaterThan(before);
   });
 
-  it("asks once who is signed in when the chat goes, and keeps what the same person was reading", async () => {
+  it("asks each time who is signed in once the chat has gone, and keeps what the same person was reading", async () => {
     const chatId = await talk();
     await say(chatId, "ana", "Abuse");
     const wait = await openWithClock(chatId);
@@ -504,8 +504,11 @@ describe("who may read a chat", () => {
     server.reads = [];
     await wait(13_000);
     expect(messages()).toEqual(["Ana: Abuse"]);
-    expect(server.reads.filter((view) => view === "counts")).toHaveLength(1);
-    expect(server.reads.length).toBeGreaterThan(2);
+    expect(server.reads.filter((view) => view === "counts").length).toBeGreaterThan(1);
+    // Somebody else signs in, in another window of the same browser.
+    server.signedIn = (await server.world.join({ displayName: "Cai" })).accountId;
+    await wait(5_000);
+    expect(messages()).toEqual([]);
   });
 
   it("says that the chat is gone, keeps what was read, and goes on by itself once it is back", async () => {

@@ -36,8 +36,6 @@ export function useChat(chatId: string, accountId: string, check: unknown, isHel
   const reading = useRef<{ stop: AbortController; kind: Task } | null>(null);
   /** The whole page is to be read again, and no answer to that was kept yet. Until then every read that can be kept goes as far back as the page does. */
   const owes = useRef(false);
-  /** Since the chat went, the server has said that the same person is signed in. */
-  const isSame = useRef(false);
   const recheck = useRecheckOnce();
   const holds = useRef(isHeld);
   useEffect(() => { holds.current = isHeld; });
@@ -62,10 +60,9 @@ export function useChat(chatId: string, accountId: string, check: unknown, isHel
       do {
         const cursor = kind === "older" || (isWhole && next !== null) ? next?.next ?? undefined : undefined;
         let sent: Sent<ChatAnswer> = await readInbox({ view: "chat", id: chatId, before: cursor }, accountId, stop.signal);
-        if (!sent.ok && sent.code === "INBOX_NOT_FOUND" && before !== null && !isSame.current) {
+        if (!sent.ok && sent.code === "INBOX_NOT_FOUND" && before !== null) {
           // That is also what somebody else hears who has signed in since. The counts name whose they are.
           const who = await readInbox({ view: "counts" }, accountId, stop.signal);
-          isSame.current = who.ok;
           if (!who.ok) sent = who;
         }
         if (stop.signal.aborted) return null;
@@ -94,7 +91,6 @@ export function useChat(chatId: string, accountId: string, check: unknown, isHel
     // The next read has all of this.
     if (kind !== "older" && holds.current()) return null;
     if (isWhole) owes.current = false;
-    isSame.current = false;
     setGone(false);
     return next;
   }, [chatId, accountId, recheck]);
