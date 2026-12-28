@@ -1,14 +1,11 @@
-import { pilotFakesOn } from "@/lib/pilot/fakes";
-import { notReady } from "@/lib/pilot/not-ready";
-import { commandMarket, readMarket } from "./market-http";
+import { commandMarket } from "./market-http";
+import { readMarket } from "./market-reads";
 
-/** Market: listings, enquiries and offers. Not connected yet. A development server can show it with invented people and bottles. */
+/** Market: listings, enquiries and offers between two members. They finish a sale outside Terroir. */
 export async function GET(request: Request): Promise<Response> {
-  if (!pilotFakesOn()) return notReady();
   return readMarket(request);
 }
 
 export async function POST(request: Request): Promise<Response> {
-  if (!pilotFakesOn()) return notReady();
   return commandMarket(request);
 }

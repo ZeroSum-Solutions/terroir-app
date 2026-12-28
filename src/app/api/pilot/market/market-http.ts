@@ -1,73 +1,57 @@
-import { MARKET_REFUSALS, marketQuerySchema, marketRequestSchema, type MarketPort, type MarketRefusalCode } from "@/domains/pilot/market/port";
+import { createMarketCommands, MARKET_FUNCTIONS } from "@/adapters/pilot/market/market-commands";
+import { marketRequestSchema, type MarketRequest } from "@/domains/pilot/market/port";
+import { pinSession, type NoSession, type PinnedSession } from "@/lib/auth/pinned-session";
 import { isSameOrigin } from "@/lib/auth/session-http";
-import { noteFailure } from "@/lib/observability/note-failure";
-import { pilotFakesOn } from "@/lib/pilot/fakes";
+import { callsAs } from "@/lib/pilot/member-calls";
+import { MemberCallFailed } from "@/lib/pilot/member-rpc";
 import { notReady } from "@/lib/pilot/not-ready";
-import { openAccountReader } from "@/lib/pilot/public-read";
 import { PilotBodyError, readPilotJson } from "@/lib/pilot/request-body";
 import { NO_STORE } from "@/lib/pilot/scope-context";
+import { refuse, unavailable, words } from "./market-answers";
 
-const BODY_LIMIT = 16_384;
-const NOTHING_SAVED = "Terroir can't answer right now, so nothing was saved. Try again in a moment.";
+/** The longest request there can be holds a note of 1,000 letters and twenty ids. Each letter can be sent as six bytes, which makes about 7,000. */
+const BODY_LIMIT = 16384;
+/** Only about this try: an earlier one with the same key may have gone through, and its answer been lost. */
+const NOTHING_DONE = "Terroir can't answer right now, and this try changed nothing. Try again in a moment.";
+/** It doesn't promise that a retry does nothing twice: closing the profile in between erases the keys. */
+const MAYBE_DONE = "We don't know if this went through. Try again in a moment.";
 
-const words = (code: string, message: string, status: number) => Response.json({ code, message }, { status, headers: NO_STORE });
-const refuse = (code: MarketRefusalCode) => words(code, MARKET_REFUSALS[code].message, MARKET_REFUSALS[code].status);
-
-/** A fault. `message` says what is known about the request: a command that got no answer may have been carried out. */
-function unavailable(cause: unknown, message: string): Response {
-  noteFailure(cause);
-  return words("MARKET_UNAVAILABLE", message, 503);
+/** The API found no such function, so nothing ran. The app may be ahead of migration 0219; a hint that names this very function means other arguments, a fault. */
+function neverRan(error: unknown, name: string): Response | null {
+  const cause = error instanceof MemberCallFailed ? error.cause as { code?: unknown; hint?: unknown } | undefined : undefined;
+  if (cause?.code !== "PGRST202") return null;
+  return String(cause.hint).includes(`public.${name}(`) ? unavailable(error, NOTHING_DONE) : notReady();
 }
 
-/** The port for one account that Auth has verified. Until Market's tables exist it is an invented market, and only for a development server with the fakes switch on. */
-async function marketOf(accountId: string): Promise<MarketPort | Response> {
-  // Beside the import, so no other way in can load it.
-  if (!pilotFakesOn()) return notReady();
-  const { inventedMarket } = await import("@/domains/pilot/market/fake-market");
-  return inventedMarket(accountId);
-}
-
-/** GET /api/pilot/market: `view`, then what that view asks for. Every view is for signed-in people. */
-export async function readMarket(request: Request): Promise<Response> {
-  const account = await openAccountReader();
-  if (account instanceof Response) return account;
-  const asked = new URL(request.url).searchParams;
-  const { data: query } = marketQuerySchema.safeParse(Object.fromEntries(asked));
-  if (!query || asked.size !== Object.keys(query).length) return refuse("MARKET_REQUEST_INVALID");
-  try {
-    const market = await marketOf(account.accountId);
-    if (market instanceof Response) return market;
-    const answer = await market.read(query);
-    if (!answer.ok) return refuse(answer.refusal);
-    return Response.json({ version: 1, accountId: account.accountId, view: query.view, body: answer.value }, { headers: NO_STORE });
-  } catch (error) {
-    return unavailable(error, "We can't show this right now. Try again in a moment.");
-  }
-}
-
-/** POST /api/pilot/market. The body never decides who is asking: that is the owner of the session. */
+/** POST /api/pilot/market. The body never says who is asking: that is the owner of the session, as Auth names them now. */
 export async function commandMarket(request: Request): Promise<Response> {
   if (!isSameOrigin(request)) return words("NOT_ALLOWED", "Request not allowed.", 403);
-  const account = await openAccountReader();
-  // Its words for a fault are those of a read. It has noted the fault.
-  if (account instanceof Response) return account.status === 503 ? words("MARKET_UNAVAILABLE", NOTHING_SAVED, 503) : account;
-  const sent = await requestIn(request);
-  if (sent instanceof Response) return sent;
+  const asked = await readRequest(request);
+  if (asked instanceof Response) return asked;
+  let session: PinnedSession | NoSession;
   try {
-    const market = await marketOf(account.accountId);
-    if (market instanceof Response) return market;
-    const answer = await market.run(sent);
-    return answer.ok ? Response.json(answer.value, { headers: NO_STORE }) : refuse(answer.refusal);
+    session = await pinSession();
   } catch (error) {
-    return unavailable(error, "We don't know if this was saved. Send it again in a moment. Nothing is saved twice.");
+    return unavailable(error, NOTHING_DONE);
+  }
+  if (!("user" in session)) return session.ended ? refuse("SETUP_AUTH_REQUIRED") : unavailable(session.error, NOTHING_DONE);
+  try {
+    const result = await createMarketCommands({ accountId: session.user.id, rpc: callsAs(session.accessToken) }).run(asked);
+    return result.ok ? Response.json(result.value, { headers: NO_STORE }) : refuse(result.code);
+  } catch (error) {
+    const missing = neverRan(error, MARKET_FUNCTIONS[asked.command.kind]);
+    if (missing) return missing;
+    if (error instanceof MemberCallFailed && error.nothingDone) return unavailable(error, NOTHING_DONE);
+    return unavailable(error, MAYBE_DONE, "MARKET_UNCONFIRMED");
   }
 }
 
-async function requestIn(request: Request) {
+async function readRequest(request: Request): Promise<MarketRequest | Response> {
   try {
-    return marketRequestSchema.safeParse(await readPilotJson(request, BODY_LIMIT)).data ?? refuse("MARKET_REQUEST_INVALID");
+    const { data } = marketRequestSchema.safeParse(await readPilotJson(request, BODY_LIMIT));
+    return data ?? refuse("MARKET_REQUEST_INVALID");
   } catch (error) {
-    if (!(error instanceof PilotBodyError)) return unavailable(error, NOTHING_SAVED);
-    return error.reason === "timeout" ? words("REQUEST_TIMEOUT", "The request didn't finish sending, so nothing was saved. Try again.", 408) : refuse("MARKET_REQUEST_INVALID");
+    if (!(error instanceof PilotBodyError)) return unavailable(error, NOTHING_DONE);
+    return error.reason === "timeout" ? words("REQUEST_TIMEOUT", "The request didn't finish sending, and this try changed nothing. Try again.", 408) : refuse("MARKET_REQUEST_INVALID");
   }
 }
