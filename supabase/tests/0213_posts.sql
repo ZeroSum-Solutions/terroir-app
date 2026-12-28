@@ -91,7 +91,7 @@ select is(pg_temp.said(format('select pg_temp.write(1,51,%L)',c)),'22023 FEED_RE
  (pg_temp.command('x','friends'),'an audience there is not'),(pg_temp.command('x','everyone')-'audience','no audience: nothing fills it in'),(pg_temp.command('x',null),'a null one'),
  (pg_temp.command('  ','everyone'),'only spaces'),(pg_temp.command(repeat('x',5001),'everyone'),'too long'),(pg_temp.command('a'||chr(7),'everyone'),'a control character'),
  (pg_temp.command('x','everyone','{"text":5}'),'a number for words'),(pg_temp.command('x','everyone','{"more":1}'),'one field too many'),(pg_temp.command('x','everyone','{"wines":null}'),'no list of wines'),
- (pg_temp.command('x','everyone','{"photos":[]}'),'photos in another shape'),(pg_temp.command('x','only_me','{"asPage":"f2134000-0000-4000-8000-000000000001"}'),'a page for only me'),
+ (pg_temp.command('x','everyone','{"photos":[]}'),'photos in another shape'),(pg_temp.command('x','everyone','{"photos":{"photos":[],"shown":["f2134000-0000-4000-8000-000000000001"]}}'),'a photo that a new post showed before'),(pg_temp.command('x','only_me','{"asPage":"f2134000-0000-4000-8000-000000000001"}'),'a page for only me'),
  (pg_temp.command('x','everyone','{"kind":"delete_post"}'),'another kind'),('[]'::jsonb,'no object'),(null,'nothing')) v(c,w);
 select is(pg_temp.said($$select public.create_post(null,pg_temp.command('x','everyone'))$$),'22023 FEED_REQUEST_INVALID','no key');
 select is(pg_temp.said($$select pg_temp.write(9,52,pg_temp.command('x','everyone'))$$),'42501 PEOPLE_NOT_JOINED','whoever has not joined');

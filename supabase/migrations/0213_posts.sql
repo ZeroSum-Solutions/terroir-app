@@ -117,7 +117,7 @@ begin
  or not (p_command->'asPage'='null' or ((p_command->'asPage')::text ~ uuid_shape and p_command->'audience'<>'"only_me"'))
  or not (p_command->'text'='null' or (jsonb_typeof(p_command->'text')='string' and member_internal.words_ok(p_command->>'text',5000)))
  or (case when jsonb_typeof(p_command->'wines')='array' then jsonb_array_length(p_command->'wines')>12 else true end)
- or jsonb_typeof(p_command->'photos') not in ('null','object') then raise exception using errcode='22023',message='FEED_REQUEST_INVALID';end if;
+ or jsonb_typeof(p_command->'photos') not in ('null','object') or coalesce(p_command#>'{photos,shown}','[]')<>'[]' then raise exception using errcode='22023',message='FEED_REQUEST_INVALID';end if;
  mine:=member_internal.writer_profile();
  prior:=member_internal.replay('FEED',mine.actor_id,'create_post',p_operation_key,p_command);
  if prior is not null then return prior;end if;
