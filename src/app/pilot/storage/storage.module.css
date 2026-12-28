@@ -1,0 +1,41 @@
+/* The grid of a unit. It scrolls sideways inside its card, so each opening keeps a size that a finger can hit. */
+/* What has the focus stays clear of the row numbers, which lie on top of the openings. */
+.scroll { overflow-x: auto; overscroll-behavior-x: contain; margin-inline: -8px; padding: 4px 8px 8px; scroll-padding-inline: 56px 12px; }
+/* `--wide` is how many openings the widest row has. The same column stands at the same place in every row, and a shorter row leaves room on the right. */
+.grid { display: grid; gap: 4px; min-width: calc(44px + 48px * var(--wide)); }
+.row { display: flex; align-items: stretch; gap: 4px; }
+.number {
+  position: sticky; left: 0; z-index: 1; display: grid; flex: none; place-items: center; width: 44px; background: var(--t-surface);
+  color: var(--t-ink-soft); font-size: 14px; font-variant-numeric: tabular-nums;
+}
+.numbers { color: var(--t-ink-soft); font-size: 12px; font-variant-numeric: tabular-nums; line-height: 16px; text-align: center; }
+.pick { width: 44px; height: 100%; min-height: 44px; border: 0; border-radius: 12px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.pick[aria-pressed="true"] { background: var(--t-surface-inverse); color: var(--t-on-inverse); font-weight: 600; }
+.cell, .gap { flex: none; width: calc((100% - 44px) / var(--wide) - 4px); }
+.opening {
+  display: grid; place-items: center; width: 100%; height: calc(44px * var(--height)); min-height: 44px; padding: 0; border: 0; border-radius: 12px;
+  background: var(--t-surface-sunken); color: var(--t-ink); cursor: pointer; touch-action: manipulation;
+}
+/* `--under` is how high the words are that stick to the top of the screen, 12px from its edge. */
+.opening, .pick { scroll-margin-block: calc(var(--under, 0px) + 20px) 12px; }
+:is(.opening, .pick):is(:disabled, [aria-disabled="true"]) { cursor: default; }
+/* The end of a bottle: a ring when the opening is empty, ink when it is full. The words in the button say the same. */
+.mark {
+  display: grid; place-items: center; min-width: 28px; height: 28px; padding-inline: 4px; border: 2px solid var(--t-edge); border-radius: 999px;
+  background: var(--t-surface); color: var(--t-ink); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1;
+  white-space: nowrap;
+}
+.opening[data-look="part"] .mark { border-color: var(--t-mark); }
+.opening[data-look="full"] .mark { border-color: var(--t-mark); background: var(--t-surface-inverse); color: var(--t-on-inverse); }
+.opening[data-look="none"] { background: transparent; }
+.opening[data-look="none"] .mark { min-width: 12px; height: 12px; padding: 0; border-style: dashed; background: transparent; }
+/* The one that was looked for. It also has the focus and is named above the grid, so colour never says it alone. */
+.opening[data-lit] { box-shadow: inset 0 0 0 3px var(--t-mark); }
+.opening[data-lit] .mark { border-color: var(--t-lit); background: var(--t-lit); color: var(--t-seal-ink); animation: lit 900ms var(--ease-standard) 2; }
+@keyframes lit { 50% { transform: scale(1.25); } }
+@media (hover: hover) { .opening:hover:not(:disabled, [aria-disabled="true"]) { background: var(--t-wash); } }
+@media (prefers-reduced-motion: reduce) { .opening[data-lit] .mark { animation: none; } }
+@media (forced-colors: active) {
+  .opening[data-look="full"] .mark { background: CanvasText; color: Canvas; }
+  .opening[data-lit] { outline: 3px solid Highlight; outline-offset: -3px; }
+}
