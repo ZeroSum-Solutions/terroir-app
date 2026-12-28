@@ -64,6 +64,16 @@ describe("the account page", () => {
     expect(unknown.querySelector("form")).not.toBeNull();
   });
 
+  it("puts nothing that loads later above the sign-out button, where it would move the button away from a finger", async () => {
+    const resume = pauseReads();
+    const container = await mount();
+    const above = () => { const range = document.createRange(); range.setStart(container, 0); range.setEndBefore(container.querySelector('[aria-labelledby="account-sign-out"]')!); return range.toString(); };
+    const before = above();
+    await act(async () => resume());
+    expect(container.textContent).toContain("first@example.test");
+    expect(above()).toBe(before);
+  });
+
   it("doesn't read the account while a sign-out holds reads back", async () => {
     const resume = pauseReads();
     const container = await mount();
@@ -101,7 +111,7 @@ describe("changing the password", () => {
   it("warns when the password changed but the other devices may still be signed in", async () => {
     answers.password = status(200, { changed: true, otherDevicesSignedOut: false });
     const container = await mount(); type(container); await submit(container);
-    expect(alertText(container)).toContain("Your password is changed, but we couldn't sign out your other devices");
+    expect(alertText(container)).toContain("Your password is changed, but we couldn't sign out your other devices. Use “Sign out on every device” above.");
   });
 
   it("catches a mismatch before sending", async () => {

@@ -44,11 +44,14 @@ export function AccountClient() {
   return (
     <div className="grid gap-lg">
       {someoneElse ? <p role="alert" className="rounded-md border border-risk-ink/30 bg-risk-wash px-sm py-xs text-control text-risk-ink">{someoneElse}</p> : null}
+      {/* Always here while someone may be signed in: signing out never waits for the read below, and its answer needs a place. It
+          comes first, because what the read brings would push the button away from under a finger. */}
+      <SignOutPanel key={session} accountKnown={known !== null} onSessionEnded={sessionEnded} onSomeoneElse={setSomeoneElse} />
       {state.kind === "loading" && known === null ? (
         <p role="status" className="text-control text-ink-soft">Checking who is signed in…</p>
       ) : state.kind === "unavailable" ? (
         <section className={CARD}>
-          <p role="alert" className="text-control">We can&apos;t show which account is signed in right now. You can still sign out below.</p>
+          <p role="alert" className="text-control">We can&apos;t show which account is signed in right now. You can still sign out above.</p>
           <PressButton className="mt-md" onClick={reload}>Try again</PressButton>
           {/* A sign-in that can't be renewed can't be signed out here either, so there is always a way to start again. */}
           <p className="mt-md text-control text-ink-soft">If this keeps happening, <a href="/login" className="underline focus-ring">sign in again</a>.</p>
@@ -65,8 +68,6 @@ export function AccountClient() {
       {known === null ? null : !known.hasEmail
         ? <p className={CARD}>This account has no email address, so its password can&apos;t be changed here.</p>
         : <ChangePasswordForm key={known.accountId} accountId={known.accountId} email={email} checking={state.kind === "loading"} onSignedOut={sessionEnded} onSomeoneElse={setSomeoneElse} />}
-      {/* Always here while someone may be signed in: signing out never waits for the read above, and its answer needs a place. */}
-      <SignOutPanel key={session} accountKnown={known !== null} onSessionEnded={sessionEnded} onSomeoneElse={setSomeoneElse} />
     </div>
   );
 }
