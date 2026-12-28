@@ -20,7 +20,10 @@ export function sizeWords(rows: readonly Row[]): string {
 
 /** How many bottles go in one opening. Short, because a small phone cuts the rest of a choice off. */
 export const OPENINGS = { 1: "One bottle", 2: "Two deep", 3: "Three deep", pile: "A pile" } as const;
+/** "3 bottles lose their slots and stay in Kitchen.", before a person changes or deletes a unit. */
+export const losing = (bottles: number, path: readonly string[]) => `${count(bottles, "bottle loses its slot and stays", "bottles lose their slots and stay")} in ${placeWords(path)}.`;
 
+export const storageHref = (tenantId: string) => `/pilot/storage?${new URLSearchParams({ tenantId })}`;
 export const unitHref = (tenantId: string, unitId: string) => `/pilot/storage/unit?${new URLSearchParams({ tenantId, id: unitId })}`;
 export const collectionHref = (tenantId: string) => `/pilot/collection?${new URLSearchParams({ tenantId })}`;
 

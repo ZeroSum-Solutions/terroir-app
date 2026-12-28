@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { STORAGE_REFUSALS } from "@/domains/pilot/storage/port";
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, click, mount } from "@/test/render";
+import { leaveWords } from "./parting-words";
 import { StorageList } from "./storage-list";
 import { alerts, button, command, plainRow, pretendStorage, settle } from "./storage-test-helpers";
 import { unitHref } from "./unit-words";
@@ -114,6 +115,18 @@ describe("whose storage it is", () => {
 });
 
 describe("the list", () => {
+  it("says once what the page before had to say, and only to the same person", async () => {
+    leaveWords(server.cellar, "Test rack is deleted.");
+    const shown = await open();
+    expect(document.activeElement?.textContent).toBe("Test rack is deleted.");
+    await cleanup();
+    expect((await open()).textContent).not.toContain("is deleted");
+    expect(shown.isConnected).toBe(false);
+    leaveWords({ ...server.cellar, accountId: crypto.randomUUID() }, "Not for you.");
+    await cleanup();
+    expect((await open()).textContent).not.toContain("Not for you.");
+  });
+
   it("has no long words in the place of a small photo that can't be loaded", async () => {
     const mediaId = await server.world.addPhoto(server.cellar.accountId);
     await addUnit("Test rack", { photo: { mediaId, description: "The door is open", corners: null } });
