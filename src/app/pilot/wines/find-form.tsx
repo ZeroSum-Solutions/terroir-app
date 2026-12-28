@@ -48,7 +48,7 @@ export function FindForm({ asked, onFind }: { asked: Asked; onFind: (asked: Aske
         <label htmlFor={`${id}-${key}`} className="text-control">{label}</label>
         <SelectField id={`${id}-${key}`} className={INPUT} value={value} onChange={change(key)}>
           <option value="">{any}</option>
-          {isListed ? null : <option value={value}>{value}</option>}
+          {isListed ? null : <option value={value}>{key === "style" ? WINE_STYLES[value as WineStyle] : value}</option>}
           {options.map((option) => <option key={option.value} value={option.value}>{option.words}</option>)}
         </SelectField>
       </div>
@@ -61,8 +61,7 @@ export function FindForm({ asked, onFind }: { asked: Asked; onFind: (asked: Aske
         aria-invalid={problem?.field === "years" || undefined} aria-describedby={problem?.field === "years" ? `${id}-years-problem` : undefined} />
     </div>
   );
-  const styles = choices?.styles.map(({ value, wines }) => ({ value, words: `${WINE_STYLES[value]} (${wines})` }))
-    ?? (fields.style ? [{ value: fields.style, words: WINE_STYLES[fields.style as WineStyle] }] : []);
+  const styles = choices?.styles.map(({ value, wines }) => ({ value, words: `${WINE_STYLES[value]} (${wines})` })) ?? [];
   return (
     <form role="search" onSubmit={submit} noValidate className="grid gap-md">
       <div>

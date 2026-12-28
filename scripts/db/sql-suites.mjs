@@ -46,7 +46,7 @@ const MEMBER_MIGRATIONS = [
   "0217_lessons",
   "0220_wine_watches",
 ];
-const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports,public.moderation_actions,public.moderator_grants,public.member_media,public.wine_pages,public.wine_page_links,public.storage_units,public.slot_placements,public.slot_events,public.posts,public.comments,public.wine_watches,public.conversations,public.conversation_members,public.messages,public.lessons,public.lesson_versions,public.lesson_progress,member_internal.requests cascade;"
+const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports,public.moderation_actions,public.moderator_grants,public.member_media,public.wine_pages,public.wine_page_links,public.storage_units,public.slot_placements,public.slot_events,public.posts,public.comments,public.wine_watches,public.conversations,public.conversation_members,public.messages,public.lessons,public.lesson_versions,public.lesson_progress,member_internal.allowance_uses,member_internal.requests cascade;"
   + "set local storage.allow_delete_query='true';delete from storage.objects where bucket_id='member-media';set local storage.allow_delete_query='false';";
 
 /**

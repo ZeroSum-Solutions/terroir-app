@@ -555,7 +555,8 @@ function chatRules(createWorld: () => InboxWorld | Promise<InboxWorld>) {
     it("sends nothing while messages are switched off, and still accepts, reads and leaves", async () => {
       const { chatId } = await ana.write(bo, "Hello");
       await world.switchOn(false);
-      await refused(ana.write(cy, "Hello"), "SAFETY_NOT_OPEN");
+      // The same for a person who is there, a private page and nobody at all.
+      for (const to of [cy, await world.join({ audience: "only_me" }), { accountId: crypto.randomUUID(), memberId: crypto.randomUUID() }]) await refused(ana.write(to, "Hello"), "SAFETY_NOT_OPEN");
       await bo.accept(chatId);
       await refused(bo.reply(chatId, "Hi"), "SAFETY_NOT_OPEN");
       expect(await bo.says(chatId)).toEqual(["Hello"]);
@@ -569,6 +570,11 @@ function chatRules(createWorld: () => InboxWorld | Promise<InboxWorld>) {
       for (const other of others.slice(1)) await ana.write(other, "Hello");
       await refused(ana.write(others[1], "Hello?"), "INBOX_REQUEST_WAITS");
       await refused(ana.write(extra, "Hello"), "SAFETY_SLOW_DOWN");
+      // Whoever can't be written to is like nobody then too, so that it doesn't tell who has blocked the writer.
+      const [alone, blocker, unnamed] = [await world.join({ audience: "only_me" }), await world.join({ audience: "only_me" }), await world.join()];
+      await world.block(blocker, ana);
+      await world.set(unnamed.accountId, { nameHidden: true });
+      for (const to of [alone, blocker, unnamed, { accountId: crypto.randomUUID(), memberId: crypto.randomUUID() }]) await refused(ana.write(to, "Hello"), "INBOX_NOT_FOUND");
       // An open chat goes on.
       await ana.reply(chatId, "Still here");
     });
@@ -682,7 +688,12 @@ function chatRules(createWorld: () => InboxWorld | Promise<InboxWorld>) {
       const request = await ana.write(cy, "Rude too");
       await world.hide(request.messageId);
       expect([await cy.list("requests"), await cy.counts()]).toEqual([[], [0, 0, 0]]);
+      // Nobody says yes to nothing.
+      for (const no of [cy.chat(request.chatId), cy.accept(request.chatId), cy.reply(request.chatId, "Yes?")]) await refused(no, "INBOX_NOT_FOUND");
+      expect((await ana.chat(request.chatId)).chat.state).toBe("waiting");
       await refused(ana.write(cy, "Rude again"), "INBOX_REQUEST_WAITS");
+      expect(await cy.with(ana)).toMatchObject({ chatId: null, message: "at_once" });
+      expect(await cy.write(ana, "Who are you?")).toMatchObject({ chatId: request.chatId, state: "open" });
       expect((await ana.drop(request.messageId)).outcome).toBe("done");
     });
 

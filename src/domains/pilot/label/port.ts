@@ -173,7 +173,7 @@ export type LabelReader = (photo: Uint8Array, stop: AbortSignal) => Promise<Labe
 
 /**
  * FOR THE DATABASE, in the `wine_pages` migration or any later one. No table.
- *   start_label_reading() goes to `authenticated` and answers nothing. The person is read from the verified token; an account
+ *   start_label_reading() answers nothing. Nobody may call it until the migration that comes with a reader grants it to `authenticated`. The person is read from the verified token; an account
  *     that is turned off gets SETUP_ACTOR_DISABLED. It asks `assert_can_act(actor, 'read_label', null)`, which records the
  *     use. The limit is the row of `LABEL_HOURLY_ALLOWANCE`. It takes no argument, so nothing about a photo can reach the database.
  *

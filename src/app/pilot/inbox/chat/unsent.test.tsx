@@ -1,9 +1,30 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { SIGNED_OUT_EVENT } from "@/lib/pilot/navigation-events";
 import { cleanup } from "@/test/render";
 
+import { clearInboxDrafts } from "../../setup/setup-api";
 import { settle, write } from "../inbox-test-helpers";
-import { again, atAna, follow, follows, goesOut, late, open, openList, outgoing, page, press, refusal, send, server, talk, tap } from "./chat-test-helpers";
+import { again, atAna, follow, follows, goesOut, late, open, openList, outgoing, page, press, refusal, send, server, talk, tap, type } from "./chat-test-helpers";
+
+describe("what waits in the tab after a sign-out in another one", () => {
+  it.each(["a return to the tab", "a message that is sent"])("is gone from an open chat, and the page doesn't put it back: %s", async (how) => {
+    // The navigation does this on every screen, and it isn't on this page.
+    window.addEventListener(SIGNED_OUT_EVENT, clearInboxDrafts);
+    await open(`id=${await talk()}`);
+    server.next = ["lost"];
+    await send("Waits");
+    await type("Half a sen");
+    expect(JSON.stringify({ ...sessionStorage })).toMatch(/Waits.*Half a sen|Half a sen.*Waits/);
+    server.signedIn = null;
+    if (how === "a return to the tab") await again(); else await press("Send");
+    await settle();
+    expect({ ...sessionStorage }).toEqual({});
+    await cleanup();
+    expect({ ...sessionStorage }).toEqual({});
+    window.removeEventListener(SIGNED_OUT_EVENT, clearInboxDrafts);
+  });
+});
 
 describe("the way back from the inbox", () => {
   const line = () => [...document.querySelectorAll("p")].map((one) => one.textContent ?? "").find((words) => /of yours|your messages|Messages in/.test(words)) ?? null;

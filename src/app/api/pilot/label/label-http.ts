@@ -5,7 +5,7 @@ import { labelPhotoSchema, labelQuerySchema, LABEL_REFUSALS, type LabelPhoto, ty
 import { MEDIA_MAX_BYTES, MEDIA_REFUSALS } from "@/domains/pilot/media/port";
 import { PEOPLE_REFUSALS } from "@/domains/pilot/people/port";
 import { SAFETY_REFUSALS } from "@/domains/pilot/safety/port";
-import { WINES_VIEWS } from "@/domains/pilot/wines/port";
+import { WINES_REFUSALS, WINES_VIEWS } from "@/domains/pilot/wines/port";
 import { pinSession, type PinnedSession } from "@/lib/auth/pinned-session";
 import { isSameOrigin } from "@/lib/auth/session-http";
 import { noteFailure } from "@/lib/observability/note-failure";
@@ -38,8 +38,10 @@ export async function answerLabelWords(request: Request): Promise<Response> {
   const { data: query } = labelQuerySchema.safeParse(Object.fromEntries(asked));
   if (!query || asked.size !== Object.keys(query).length) return refuse("LABEL_REQUEST_INVALID");
   const found = query.words === undefined ? { value: null } : await findLabelWines(query.words, async (lookup) => {
-    const answer = await reader.readPublic("public_find_wines", { p_query: lookup }, WINES_VIEWS.find);
-    return answer instanceof Response ? { refused: answer } : answer;
+    const answer = await reader.readPublic("public_find_wines", { p_query: lookup }, WINES_VIEWS.find, WINES_REFUSALS);
+    if (!(answer instanceof Response)) return answer;
+    // Words that Wines can't take. The page knows the label's own name for that.
+    return { refused: answer.status === WINES_REFUSALS.WINES_REQUEST_INVALID.status ? refuse("LABEL_REQUEST_INVALID") : answer };
   });
   if ("refused" in found) return found.refused;
   const view: LabelView = { version: 1, accountId: reader.account?.accountId ?? null, photos: labelReader() !== null, found: found.value };

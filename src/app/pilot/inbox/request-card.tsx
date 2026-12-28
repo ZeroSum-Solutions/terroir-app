@@ -12,10 +12,11 @@ import { RequestAnswer } from "./request-answer";
 export type RequestCardProps = {
   row: ChatRow; accountId: string; onYes: () => void; /** An answer that may have been saved. */ onUnsure: (answer: "yes" | "no") => void;
   /** It is no request any more, and why. */ onGone: (words: string) => void; /** They were blocked, on a sheet that closes now. */ onBlocked: () => void;
+  /** The same for a mute. */ onMuted: () => void; /** A block or a mute that may have been saved. */ onMaybeOut: () => void;
 };
 
 /** Somebody's first message, with a yes or a no to it. */
-export function RequestCard({ row, accountId, onYes, onUnsure, onGone, onBlocked }: RequestCardProps) {
+export function RequestCard({ row, accountId, onYes, onUnsure, onGone, onBlocked, onMuted, onMaybeOut }: RequestCardProps) {
   const { chatId, other, last, at } = row;
   const name = nameOf(other);
   /** Where the reader may have written to them, on a page that was left. */
@@ -38,7 +39,7 @@ export function RequestCard({ row, accountId, onYes, onUnsure, onGone, onBlocked
       <div className={styles.safety}>
         {last ? <ReportButton item={{ kind: "message", id: last.messageId }} accountId={accountId} /> : null}
         {other.state === "former" ? null
-          : <BlockButton memberId={other.memberId} accountId={accountId} onBlocked={() => { emptyPlace(accountId, place); onBlocked(); }} />}
+          : <BlockButton memberId={other.memberId} accountId={accountId} onBlocked={() => { emptyPlace(accountId, place); onBlocked(); }} onMuted={onMuted} onUnsure={onMaybeOut} />}
       </div>
     </article>
   );
