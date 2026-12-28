@@ -368,8 +368,9 @@ export interface FeedPort {
  *   they did themselves, or about a comment or a liked item that `can_see` closes to them: it would tell somebody who was shut out
  *   that the post is still there. The person who wrote a producer's post gets none. A command calls `notify` last of all, in order
  *   of member id.
- * LOCKS. A command asks whether the person can see the item before it waits for anybody's row, or the wait would tell that it is
- *   there, and again once it holds the locks. After the account lock, a comment or a like takes `lock_pair` with the post's author and, when it answers or likes a comment,
+ * LOCKS. Whoever may not act on an item waits for nobody's row, or the wait would tell that it is there. So a comment or a like
+ *   asks whether the person can see the item before it waits, and again once it holds the locks. Changing or deleting asks only
+ *   whose the item is, and `unlike` only for the person's own row. After the account lock, a comment or a like takes `lock_pair` with the post's author and, when it answers or likes a comment,
  *   with that comment's author: each person once, never oneself, in order of member id. So none lands after a block. Then a command
  *   on a post, or on anything below it, takes `lock_item('post', …)`, and one on a comment `lock_item('comment', …)`. Only then does
  *   it read the state, so none lands on a post that is deleted or narrowed at that moment. A profile that closes takes no
