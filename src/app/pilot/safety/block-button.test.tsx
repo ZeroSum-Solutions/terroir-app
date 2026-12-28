@@ -31,14 +31,15 @@ describe("the block button", () => {
 
   it("mutes instead, which closes nothing and does not count as a block", async () => {
     const server = pretendSafety();
-    const onBlocked = vi.fn();
-    await mount(<BlockButton memberId={member(ana)} accountId={bo} onBlocked={onBlocked} />);
+    const onBlocked = vi.fn(), onMuted = vi.fn();
+    await mount(<BlockButton memberId={member(ana)} accountId={bo} onBlocked={onBlocked} onMuted={onMuted} />);
     await click(button("Block or mute"));
     await click(button("Mute instead"));
     expect(server.sent).toMatchObject([{ command: { kind: "mute", memberId: member(ana) } }]);
     expect(dialog()!.textContent).toContain("Muted");
+    expect(onMuted).not.toHaveBeenCalled();
     await click(button("Close"));
-    expect([server.safety.sees(bo, post), onBlocked.mock.calls.length]).toEqual([true, 0]);
+    expect([server.safety.sees(bo, post), onBlocked.mock.calls.length, onMuted.mock.calls.length]).toEqual([true, 0, 1]);
   });
 
   const slowDown = () => Response.json({ code: "SAFETY_SLOW_DOWN" }, { status: 429 });

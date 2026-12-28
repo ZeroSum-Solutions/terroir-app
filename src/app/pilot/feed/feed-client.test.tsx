@@ -1,0 +1,199 @@
+import { act, createElement, type ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { cleanup, click, mount } from "@/test/render";
+import type { PhotoPickerProps } from "../media/photo-picker";
+import { backToTab, button, later, member, said, server, sessionChanged, visible } from "../people/people.test-helper";
+import { addComment, addPost, feed, installFeedServer, named, submit, type, uuid } from "./feed.test-helper";
+import FeedPage from "./page";
+
+vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
+const picker = vi.hoisted(() => ({ props: null as PhotoPickerProps | null, mounts: 0 }));
+vi.mock("../media/photo-picker", async () => {
+  const { useEffect } = await import("react");
+  return { PhotoPicker: function Picker(props: PhotoPickerProps) { useEffect(() => { picker.mounts += 1; }, []); Object.assign(picker, { props }); return null; } };
+});
+
+installFeedServer();
+afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); Object.assign(picker, { props: null, mounts: 0 }); });
+
+async function open(prepare?: (ada: ReturnType<typeof named>) => void | Promise<void>) {
+  const ada = named(await member("ada", "Ada"), "Ada");
+  await prepare?.(ada);
+  server.account = ada.account;
+  return { ada, page: await mount(FeedPage()) };
+}
+const cards = (page: Element) => [...page.querySelectorAll("article")].map((one) => one.textContent ?? "");
+const words = (page: Element) => page.querySelector("textarea")!;
+const form = (page: Element) => page.querySelector("form")!;
+const choose = (page: Element, level: string) => click(page.querySelector(`input[value="${level}"]`)!);
+const pick = (photos: Parameters<PhotoPickerProps["onChange"]>[0]) => act(async () => picker.props!.onChange(photos));
+const keys = () => feed.sent.map((one) => one.operationKey);
+
+describe("who gets the feed", () => {
+  it("asks a visitor to sign in, and reads nothing", async () => {
+    const page = await mount(FeedPage());
+    expect(visible(page)).toContain("Sign in to read what people share");
+    expect(feed.reads).toEqual([]);
+  });
+  it("asks somebody who hasn't joined to join, and reads nothing", async () => {
+    server.account = await server.world.addAccount({ email: "new@example.test" });
+    const page = await mount(FeedPage());
+    expect(visible(page)).toContain("Join with this account");
+    expect(feed.reads).toEqual([]);
+  });
+});
+
+describe("reading", () => {
+  it("shows each post with who reads it, its comments and the way to its page", async () => {
+    let id = "";
+    const { page } = await open(async (ada) => {
+      const bo = named(await member("bo_example", "Bo"), "Bo"), post = addPost(bo, "A cold morning\nin the rows", { audience: "followers" });
+      addComment(post, ada, "Yes"); id = post.id;
+      addPost(ada, "Mine", { audience: "only_me" });
+    });
+    expect(cards(page)).toHaveLength(2);
+    expect(cards(page)[0]).toContain("Ada (you)");
+    expect(cards(page)[0]).toContain("Only you see this.");
+    expect(cards(page)[1]).toMatch(/Bo.*Shared with followers\..*A cold morning\nin the rows.*Open post \(1 comment\)/su);
+    expect([...page.querySelectorAll("article a")].at(-1)!.getAttribute("href")).toBe(`/pilot/feed/post?id=${id}`);
+  });
+  it("shows the first photo, and says how many more there are", async () => {
+    const photo = () => ({ mediaId: uuid(), description: "A vineyard", width: 40, height: 30 });
+    const { page } = await open((ada) => { addPost(ada, null, { photos: [photo(), photo(), photo()] }); });
+    expect(page.querySelectorAll("article img")).toHaveLength(1);
+    expect(cards(page)[0]).toContain("2 more photos in the post.");
+  });
+  it("says when there is nothing", async () => {
+    expect(visible((await open()).page)).toContain("There is nothing to read yet.");
+  });
+  it("opens earlier posts, and keeps them open after a return to the tab, without what is gone", async () => {
+    feed.page = 2;
+    const { page } = await open((ada) => { feed.page = 2; for (const text of ["one", "two", "three"]) addPost(ada, text); });
+    expect(cards(page)).toHaveLength(2);
+    await click(button(page, "Show earlier posts"));
+    expect(cards(page)).toHaveLength(3);
+    expect(button(page, "Show earlier posts")).toBeUndefined();
+    feed.posts[1].deleted = true;
+    await backToTab();
+    expect(cards(page).join()).not.toContain("two");
+    expect(cards(page)).toHaveLength(2);
+  });
+  it("keeps the list when a further page fails, and reads it all again", async () => {
+    const { page } = await open((ada) => { feed.page = 2; for (const text of ["one", "two", "three"]) addPost(ada, text); });
+    feed.nextRead = [undefined, "FEED_REQUEST_INVALID"];
+    await click(button(page, "Show earlier posts"));
+    expect(cards(page)).toHaveLength(2);
+    expect(said(page)).toEqual(["Something in this request isn't right."]);
+    await click(button(page, "Try again"));
+    expect(cards(page)).toHaveLength(3);
+    expect(said(page)).toEqual([]);
+  });
+});
+
+describe("writing a post", () => {
+  it("sends the trimmed words to the chosen readers, empties the form and shows the post", async () => {
+    const { page } = await open();
+    const mounts = picker.mounts;
+    await type(words(page), "  A\tcold morning \n");
+    await choose(page, "members");
+    await submit(form(page));
+    expect(feed.sent.map((one) => one.command)).toEqual([{ kind: "create_post", asPage: null, audience: "members", text: "A cold morning", wines: [], photos: null }]);
+    expect(cards(page)[0]).toContain("A cold morning");
+    expect(words(page).value).toBe("");
+    expect(page.querySelector("input:checked")).toBeNull();
+    expect(picker.mounts).toBe(mounts + 1);
+    expect(said(page)).toEqual(["Your post is shared."]);
+    expect(document.activeElement!.textContent).toBe("Your post is shared.");
+  });
+  it("sends photos without words", async () => {
+    const { page } = await open(), photos = { photos: [{ mediaId: uuid(), description: null }], shown: [] };
+    await pick(photos);
+    await choose(page, "only_me");
+    await submit(form(page));
+    expect(feed.sent[0].command).toMatchObject({ text: null, photos });
+  });
+  it("sends nothing that is empty, without readers, with an unfinished photo or with unstorable words", async () => {
+    const { page } = await open();
+    await submit(form(page));
+    expect(said(page)).toEqual(["Write something, or add a photo."]);
+    expect(document.activeElement).toBe(words(page));
+    await type(words(page), "Hello");
+    await submit(form(page));
+    expect(said(page)).toEqual(["Choose who can read it."]);
+    expect(document.activeElement).toBe(page.querySelector('input[type="radio"]'));
+    await choose(page, "members");
+    await pick(null);
+    await submit(form(page));
+    expect(said(page)).toEqual(["Wait for your photos, or take out the ones that can't be sent."]);
+    await pick({ photos: [], shown: [] });
+    await type(words(page), "Hel\u0007lo");
+    await submit(form(page));
+    expect(said(page)).toEqual(["Some characters here can't be saved. Type the words again."]);
+    expect(feed.sent).toEqual([]);
+  });
+  it("keeps everything as it was sent after a lost answer, and never posts it twice", async () => {
+    const { page } = await open();
+    await type(words(page), "Hello"); await choose(page, "members");
+    feed.next = ["lost"];
+    await submit(form(page));
+    expect(said(page)[0]).toContain("we don't know if this was saved");
+    expect(words(page).readOnly).toBe(true);
+    expect(picker.props!.disabled).toBe(true);
+    await click(button(page, "Try again"));
+    expect(new Set(keys()).size).toBe(1);
+    expect(keys()).toHaveLength(2);
+    expect(feed.posts).toHaveLength(1);
+    expect(cards(page)).toHaveLength(1);
+    expect(words(page).readOnly).toBe(false);
+  });
+  it("lets the person change it after a lost answer, as another post", async () => {
+    const { page } = await open();
+    await type(words(page), "Hello"); await choose(page, "members");
+    feed.next = ["lost"];
+    await submit(form(page));
+    expect(visible(page)).toContain("the first try may still have been saved");
+    await click(button(page, "Change it"));
+    await type(words(page), "Hello there");
+    await submit(form(page));
+    expect(new Set(keys()).size).toBe(2);
+    expect(cards(page)).toHaveLength(2);
+  });
+  it("keeps the words when the post is refused, and says why", async () => {
+    const { page } = await open();
+    await type(words(page), "Hello"); await choose(page, "members");
+    feed.next = ["PEOPLE_CONSENT_NEEDED"];
+    await submit(form(page));
+    expect(words(page).value).toBe("Hello");
+    expect(words(page).readOnly).toBe(false);
+    expect([...page.querySelectorAll("a")].map((one) => one.textContent)).toContain("Answer on Your profile");
+    expect(document.activeElement!.textContent).toContain("Post");
+  });
+  it("sends one post for two presses in the same moment", async () => {
+    const { page } = await open(), wait = later();
+    await type(words(page), "Hello"); await choose(page, "members");
+    feed.next = [wait.wait];
+    await submit(form(page)); await submit(form(page));
+    expect(feed.sent).toHaveLength(1);
+    await wait.release();
+    expect(cards(page)).toHaveLength(1);
+  });
+  it("holds someone who would leave their words behind, and lets them go once it is posted", async () => {
+    const { page } = await open();
+    const leave = async () => { const event = new Event("terroir:workspace-navigation", { cancelable: true }); await act(async () => { window.dispatchEvent(event); }); return !event.defaultPrevented; };
+    expect(await leave()).toBe(true);
+    await type(words(page), "Hello");
+    expect(await leave()).toBe(false);
+    expect(visible(page)).toContain("Your post isn't shared yet.");
+    await choose(page, "members"); await submit(form(page));
+    expect(await leave()).toBe(true);
+  });
+  it("shows the next person nothing of the one before", async () => {
+    const { page } = await open();
+    await type(words(page), "Private words");
+    const bo = await member("bo_example", "Bo");
+    server.account = bo.account;
+    await sessionChanged();
+    expect(words(page).value).toBe("");
+  });
+});
