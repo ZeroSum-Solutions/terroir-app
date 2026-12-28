@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, type MouseEvent, type ReactNode } from "react";
 
+import { PressButton } from "@/components/terroir-ui/press-button";
 import styles from "../storage.module.css";
 
 const DOUBLE_TAP_MS = 400;
@@ -71,7 +72,11 @@ export function Sheet({ title, busy, check, onClose, children }: { title: string
       onClick={(event) => { if (beside.current && event.target === event.currentTarget) close(); }}
     >
       <div className={styles.sheetBody}>
-        <h2 id={id} ref={heading} tabIndex={-1} className="font-serif text-subheading outline-none">{title}</h2>
+        {/* The way out stays in view, however long the rest is. */}
+        <div className={styles.sheetHead}>
+          <h2 id={id} ref={heading} tabIndex={-1} className="min-w-0 font-serif text-subheading outline-none">{title}</h2>
+          <PressButton size="sm" disabled={busy} onClick={close}>Close</PressButton>
+        </div>
         {children}
       </div>
     </dialog>

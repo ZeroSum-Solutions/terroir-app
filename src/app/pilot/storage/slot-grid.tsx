@@ -91,7 +91,7 @@ export function SlotGrid({ label, rows, show, onPress, rowPress, gaps = false, f
       {/* The buttons inside have the focus, one at a time. A row's number is a column of its own only when it is a button. */}
       {/* eslint-disable-next-line jsx-a11y/interactive-supports-focus */}
       <div
-        ref={grid} role="grid" aria-label={label} aria-rowcount={rows.length} aria-colcount={wide + 1 - first} className={styles.grid} style={{ "--wide": wide } as object}
+        ref={grid} role="grid" aria-label={label} aria-rowcount={rows.length} aria-colcount={wide + 1 - first} className={styles.grid} style={{ "--wide": wide, "--numbers": rowPress ? "44px" : "24px" } as object}
         onKeyDown={move} onFocus={({ target }) => { held.current = target; }} onBlur={() => { held.current = null; }}
       >
         {rows.map(({ columns, missing, height }, index) => {

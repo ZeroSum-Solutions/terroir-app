@@ -130,7 +130,7 @@ describe("changing it", () => {
     await open();
     await press("Change");
     await press("Remove");
-    await click(field("I took them myself"));
+    await click(field("I took it myself"));
     const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
     await act(async () => {
       Object.defineProperty(input, "files", { configurable: true, value: [new File(["x"], "rack.jpg", { type: "image/jpeg" })] });

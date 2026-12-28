@@ -186,7 +186,7 @@ describe("adding photos", () => {
     await picker.allow();
     await picker.choose(photo("not a photo"));
     await settle(() => expect(picker.status()).toBe("1 file can’t be used. Remove it."));
-    expect(picker.box.textContent).toContain("1 more fits.");
+    expect(picker.box.textContent).toContain("JPEG, PNG or WebP, up to 10 MB.");
     await picker.choose(photo("two"));
     await settle(() => expect(picker.box.querySelectorAll("img")).toHaveLength(1));
     expect(picker.last()).toBeNull();

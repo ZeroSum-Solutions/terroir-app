@@ -43,7 +43,7 @@ export function OpeningSheet({ cellar, opened: { unit, bottles }, at, moving, pl
             {line.about ? <p className="text-control text-ink-soft">{line.about}</p> : null}
             <div className="flex flex-wrap gap-xs">
               <PressButton size="sm" aria-label={`${pile ? "Move one:" : "Move"} ${name}`} onClick={() => onMove(line.bottle)}>{pile ? "Move one" : "Move"}</PressButton>
-              <PressButton size="sm" aria-label={`${pile ? "Take one out:" : "Take out"} ${name}`} onClick={() => takeOut(line)}>{pile ? "Take one out" : "Take out"}</PressButton>
+              <PressButton size="sm" aria-label={`${pile ? "Take one out of the slot" : "Take out of the slot"}: ${name}`} onClick={() => takeOut(line)}>{pile ? "Take one out of the slot" : "Take out of the slot"}</PressButton>
             </div>
           </li>
         );
@@ -93,10 +93,7 @@ export function OpeningSheet({ cellar, opened: { unit, bottles }, at, moving, pl
         )}
       </fieldset>
       {/* The list above can be long, and what is being sent always shows. */}
-      <div className={cn("flex flex-wrap items-center gap-md", busy && styles.sending)}>
-        <PressButton disabled={busy} onClick={onClose}>Close</PressButton>
-        <p role="status" className="text-control text-ink-soft">{busy ? "Saving…" : old && !failed && !trouble ? "Loading what is saved…" : ""}</p>
-      </div>
+      <p role="status" className={cn("text-control text-ink-soft", busy && styles.sending)}>{busy ? "Saving…" : old && !failed && !trouble ? "Loading what is saved…" : ""}</p>
     </Sheet>
   );
 }

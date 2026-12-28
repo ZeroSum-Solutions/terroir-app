@@ -40,7 +40,7 @@ async function saved() {
 }
 /** Picks a photo, which then is on its way. */
 async function pickPhoto() {
-  await click(field("I took them myself"));
+  await click(field("I took it myself"));
   const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
   Object.defineProperty(input, "files", { value: [new File(["test photo"], "rack.jpg", { type: "image/jpeg" })] });
   await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });

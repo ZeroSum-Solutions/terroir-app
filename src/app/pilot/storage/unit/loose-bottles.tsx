@@ -9,6 +9,7 @@ import { slotName, type Address, type StorageUnit } from "@/domains/pilot/storag
 import { guarded } from "@/lib/pilot/guarded-link";
 import { INPUT } from "../../setup/setup-api";
 import { MoreBottles } from "../more-bottles";
+import { SearchField } from "../search-field";
 import { byWine, goesOn, openingName, sameSlot, shortWords, type Move } from "../slots";
 import { collectionHref, count } from "../unit-words";
 import { useBottlePages, useSearch } from "../use-bottle-pages";
@@ -49,7 +50,7 @@ export function LooseBottles({ cellar, unit, place, free, deep, arrange }: {
   const piled = stops.length < going.length;
   const stop = (name: string) => (piled ? `${going.filter((one) => one === name).length} in ${name}` : name);
   const order = going.length === 1 ? `It goes in ${going[0]}.` : stops.length === 1 ? `They all go in ${going[0]}.` : `They go in this order: ${stops.slice(0, 3).map(stop).join("; ")}${stops.length > 3 ? `; and on, to the right and then down, as far as ${stops.at(-1)}` : ""}.`;
-  const collection = <Link href={collectionHref(cellar.tenantId)} onClick={guarded(collectionHref(cellar.tenantId))} className="inline-flex min-h-11 items-center underline focus-ring">your collection</Link>;
+  const collection = <Link href={collectionHref(cellar.tenantId)} onClick={guarded(collectionHref(cellar.tenantId))} className="py-sm underline focus-ring">your collection</Link>;
 
   function put({ rows: loose }: (typeof wines)[number]) {
     const words = shortWords(loose.at(-1)!);
@@ -82,7 +83,7 @@ export function LooseBottles({ cellar, unit, place, free, deep, arrange }: {
     <ul key="lines" ref={list} className="grid gap-md">
       {wines.map((wine) => {
         const putting = Math.min(many ?? 1, wine.rows.length);
-        const words = putting === 1 ? "Put one here" : `Put ${putting} here`;
+        const words = `Put ${putting} here`;
         return (
           <li key={wine.packageId} tabIndex={-1} className="focus-ring flex flex-wrap items-center justify-between gap-sm">
             <div className="min-w-0 flex-1 basis-48 text-control">
@@ -124,10 +125,7 @@ export function LooseBottles({ cellar, unit, place, free, deep, arrange }: {
       {/* Nothing else says which one of a deep opening is left. */}
       {!none && free.length === 1 && deep.length === 1 && !gone ? <p className="text-control text-ink-soft">{order}</p> : null}
       {none ? null : (
-        <div>
-          <label htmlFor={`${id}-search`} className="text-control">Search the bottles without a slot in {place}</label>
-          <input id={`${id}-search`} type="search" maxLength={100} autoComplete="off" className={INPUT} value={text} onChange={({ target }) => setText(target.value)} />
-        </div>
+        <SearchField label={`Search the bottles without a slot in ${place}`} value={text} onChange={setText} />
       )}
       <p ref={found} tabIndex={-1} role="status" className="text-control text-ink-soft outline-none">{matches}</p>
       {above ? [more, lines] : [lines, more]}

@@ -175,9 +175,10 @@ export function PhotoPicker({ accountId, opened, most = MEDIA_MAX_PER_ITEM, onCh
     if (next instanceof HTMLElement) next.focus();
   }
 
+  const photos = most === 1 ? "photo" : "photos";
   return (
     <section className="@container grid w-full min-w-0 grid-cols-1 gap-md" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`} className="font-serif text-subheading">Photos</h2>
+      <h2 id={`${id}-title`} className="font-serif text-subheading">{most === 1 ? "Photo (optional)" : "Photos"}</h2>
       {entries.length > 0 && <ol className="grid grid-cols-1 gap-md">
         {entries.map(({ key, now, text, fileName }, index) => {
           const name = `photo ${index + 1}`;
@@ -210,20 +211,20 @@ export function PhotoPicker({ accountId, opened, most = MEDIA_MAX_PER_ITEM, onCh
       </ol>}
       {entries.length > 0 && <p id={`${id}-help`} className="text-control text-ink-soft">The words are read out to people who can’t see the photo. You can leave them out.</p>}
       <fieldset className="grid gap-xs" disabled={disabled}>
-        <legend className="mb-xs text-control font-semibold">May you use the photos you add?</legend>
+        <legend className="mb-xs text-control font-semibold">May you use the {photos} you add?</legend>
         {MEDIA_RIGHTS.map((right) => (
           <label key={right} className="flex min-h-11 items-center gap-sm text-control">
-            <input type="radio" name={`${id}-rights`} className="shrink-0 accent-mark focus-ring" checked={rights === right} onKeyDown={holdEnter} onChange={() => { setRights(right); setNotice(""); }} />{RIGHTS_WORDS[right]}
+            <input type="radio" name={`${id}-rights`} className="shrink-0 accent-mark focus-ring" checked={rights === right} onKeyDown={holdEnter} onChange={() => { setRights(right); setNotice(""); }} />{most === 1 ? RIGHTS_WORDS[right].replace("them", "it") : RIGHTS_WORDS[right]}
           </label>
         ))}
         <label className={cn(SECONDARY_LINK, "relative mt-xs w-fit cursor-pointer", (disabled || full) && "pointer-events-none border-rule text-ink-disabled [background:var(--t-surface-sunken)] [box-shadow:none]")}>
-          Add photos
-          <input ref={input} type="file" multiple accept={MEDIA_UPLOAD_TYPES.join(",")} className="sr-only" aria-describedby={`${id}-limits`} aria-disabled={full || undefined}
-            onClick={(event) => { if (full || !rights) { event.preventDefault(); setNotice(full ? "" : "First say whether you may use the photos."); } }}
+          {most === 1 ? "Add a photo" : "Add photos"}
+          <input ref={input} type="file" multiple={most !== 1} accept={MEDIA_UPLOAD_TYPES.join(",")} className="sr-only" aria-describedby={`${id}-limits`} aria-disabled={full || undefined}
+            onClick={(event) => { if (full || !rights) { event.preventDefault(); setNotice(full ? "" : `First say whether you may use the ${photos}.`); } }}
             onChange={(event) => { choose([...(event.target.files ?? [])]); event.target.value = ""; }} />
         </label>
       </fieldset>
-      <p id={`${id}-limits`} className="text-control text-ink-soft">{full ? `This is full: ${count(limit, "photo", "photos")}.` : `JPEG, PNG or WebP, up to 10 MB each. ${count(limit - held, "more fits", "more fit")}.`}</p>
+      <p id={`${id}-limits`} className="text-control text-ink-soft">{full ? `This is full: ${count(limit, "photo", "photos")}.` : most === 1 ? "JPEG, PNG or WebP, up to 10 MB." : `JPEG, PNG or WebP, up to 10 MB each. ${count(limit - held, "more fits", "more fit")}.`}</p>
       <p role="status" className="text-control">{[
         sending > 0 && `Sending ${count(sending, "photo", "photos")}. Keep this page open.`,
         unsaved > 0 && `${count(unsaved, "photo isn’t", "photos aren’t")} saved. Try again or remove ${unsaved === 1 ? "it" : "them"}.`,
