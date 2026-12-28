@@ -357,8 +357,8 @@ export interface BottlesPort {
  *
  * To `authenticated`. The person is read from the verified token. An account that is turned off gets SETUP_ACTOR_DISABLED first.
  *   read_personal_bottle_history(p_bottle_id uuid, p_after text), read_my_bottles_of_wine(p_wine_id uuid, p_edition_id uuid,
- *     p_after text), read_my_gone_bottles(p_after text) and read_my_bottle_records(p_after text) answer `bottlesViewAnswerSchema`
- *     of "bottle", "wine", "gone" and "records". An `after` that this read didn't give is BOTTLES_REQUEST_INVALID. For an account
+ *     p_after text), read_my_gone_bottles(p_after text) and read_my_bottle_records(p_after text) answer `BOTTLES_VIEWS`
+ *     of "bottle", "wine", "gone" and "records", and the route adds the account. An `after` that this read didn't give is BOTTLES_REQUEST_INVALID. For an account
  *     that never had an actor all but the first are empty. They read every place and slot event themselves, so a place that is no
  *     longer in use still has its name. A chain of stock events with a gap or an unknown kind is a fault. For a bottle that is gone
  *     the version may be past its last event.
