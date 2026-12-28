@@ -30,10 +30,10 @@ export function slotName(rows: readonly Row[], { row, column, place }: Address):
  * because a pile never said which one was in front.
  */
 export function slotAfter(before: readonly Row[], after: readonly NewRow[], address: Address): Address | null {
+  if (!hasSlot(before, address)) return null;
   const index = after.findIndex(({ from }) => from?.row === address.row);
   const row = after[index];
-  const old = before[address.row - 1];
-  if (!row?.from || !old || (old.pile && !row.pile)) return null;
+  if (!row?.from || (before[address.row - 1]?.pile && !row.pile)) return null;
   const moved = { row: index + 1, column: address.column + row.from.shift, place: row.pile ? null : address.place };
   return hasSlot(after, moved) ? moved : null;
 }
@@ -51,13 +51,15 @@ export function canHoldGrid(corners: Corners): boolean {
   });
 }
 
+/** Combining accents, Hebrew points and Arabic vowel marks. */
+const MARKS = /[\u0300-\u036f\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7\u064b-\u0655\u0670]/g;
 /**
- * Without accents and in small letters, so "chateau" finds "Château". Phones type a curly apostrophe, and a Greek sigma looks
- * different at the end of a word, so each has one form. In SQL: NFKD, drop U+0300 to U+036F, make U+2018, U+2019 and U+02BC an
+ * Without accents and in small letters, so "chateau" finds "Château". Hebrew points and Arabic vowel marks go too. Phones type a curly apostrophe, and a Greek sigma looks
+ * different at the end of a word, so each has one form. In SQL: NFKD, drop the same marks, make U+2018, U+2019 and U+02BC an
  * apostrophe, `lower`, then make U+03C2 a U+03C3. `lower` needs a collation that knows
  * more than A to Z and no one language's own letters, so `und-x-icu` and not "C".
  */
-export const folded = (text: string) => text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019\u02bc]/g, "'")
+export const folded = (text: string) => text.normalize("NFKD").replace(MARKS, "").replace(/[\u2018\u2019\u02bc]/g, "'")
   .toLowerCase().replace(/\u03c2/g, "\u03c3");
 /** What a search looks through, and what lists are sorted by, then by bottle id. In SQL compared with `collate "C"`. */
 export function searchText({ producerName, wineName, vintageKind, vintageYear }: StoredBottle): string {

@@ -15,7 +15,7 @@ export function refuse(code: string): Response {
 }
 
 /** A fault. `message` says what is known about the request: a command that got no answer may have been done. */
-export function unavailable(cause: unknown, message: string): Response {
+export function unavailable(cause: unknown, message: string, code: "WINES_UNAVAILABLE" | "WINES_UNCONFIRMED" = "WINES_UNAVAILABLE"): Response {
   noteFailure(cause);
-  return words("WINES_UNAVAILABLE", message, 503);
+  return words(code, message, 503);
 }
