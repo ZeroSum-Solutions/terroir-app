@@ -41,24 +41,25 @@ create function member_internal.bottle_lines(b public.physical_bottles) returns 
  select row_number() over(order by l.version,l.slot,l.at,l.placed,l.id),l.entry||jsonb_build_object('entryId',l.id,'at',member_internal.moment(l.at)) from lines l $$;
 
 create function public.read_personal_bottle_history(p_bottle_id uuid,p_after text default null) returns jsonb language plpgsql stable security definer set search_path='' as $$
-declare a uuid;b public.physical_bottles%rowtype;serves boolean;after_n bigint:=0;answer jsonb;
+declare a uuid;b public.physical_bottles%rowtype;serves boolean;lines jsonb[];after_n integer:=0;answer jsonb;
 begin
- if p_bottle_id is null or (p_after is not null and not member_internal.id_ok(to_jsonb(p_after))) then raise exception using errcode='22023',message='BOTTLES_REQUEST_INVALID';end if;
  a:=member_internal.own_actor();
+ if p_bottle_id is null or (p_after is not null and not member_internal.id_ok(to_jsonb(p_after))) then raise exception using errcode='22023',message='BOTTLES_REQUEST_INVALID';end if;
  -- The same terms as in read_storage. One answer for a bottle that is missing, somebody else's or a restaurant's.
  select x.* into b from public.physical_bottles x where x.id=p_bottle_id and x.venue_id is null;
  select g.can_service into serves from public.personal_contexts c join public.tenants t on t.id=c.id and t.archived_at is null
   join public.scope_grants g on g.tenant_id=c.id and g.actor_id=c.owner_actor_id and g.scope_kind='personal' and g.can_manage_collection and g.revoked_at is null
   where c.id=b.owner_tenant_id and c.owner_actor_id=a;
  if not found then raise exception using errcode='42501',message='BOTTLES_NOT_FOUND';end if;
+ select array_agg(l.entry order by l.n) into lines from member_internal.bottle_lines(b) l;
  -- Each stock event raises the version by one. A gap means that a line is missing, and a history never leaves one out.
  if (select count(*)<>coalesce(max((e.after_state->>'stateVersion')::bigint),0) or count(*)<>count(distinct e.after_state->>'stateVersion') or (count(*)<>b.state_version and not b.retired)
    from public.physical_stock_events e where e.bottle_id=b.id)
-  or not exists(select 1 from member_internal.bottle_lines(b) l where l.entry->>'kind'='added') or exists(select 1 from member_internal.bottle_lines(b) l where l.entry is null) then
+  or lines[1]->>'kind' is distinct from 'added' or array_position(lines,null) is not null then
   raise exception using errcode='XX000',message='BOTTLE_HISTORY_INCOMPLETE';end if;
  -- Lines are only ever added, and never before one that is there, so the last line of a page is the place to go on from.
  if p_after is not null then
-  select l.n into after_n from member_internal.bottle_lines(b) l where l.entry->>'entryId'=p_after;
+  select l.n into after_n from unnest(lines) with ordinality l(entry,n) where l.entry->>'entryId'=p_after;
   if not found then raise exception using errcode='22023',message='BOTTLES_REQUEST_INVALID';end if;
  end if;
  select jsonb_build_object('bottle',jsonb_build_object('bottleId',b.id,
@@ -69,8 +70,7 @@ begin
    'sameWine',(select count(*) from public.physical_bottles x where x.owner_tenant_id=b.owner_tenant_id and x.wine_id=b.wine_id and x.venue_id is null)) into strict answer
   from public.stock_lots l join public.pilot_packages k on k.id=l.package_id join public.pilot_releases r on r.id=k.release_id join public.pilot_wines w on w.id=r.wine_id
    join public.pilot_producers m on m.id=w.producer_id where l.id=b.lot_id;
- return answer||(select jsonb_build_object('rows',coalesce(jsonb_agg(l.entry order by l.n) filter(where l.n<=after_n+100),'[]'),
-   'next',case when count(*)>100 then max(l.entry->>'entryId') filter(where l.n=after_n+100) end) from member_internal.bottle_lines(b) l where l.n between after_n+1 and after_n+101);
+ return answer||jsonb_build_object('rows',to_jsonb(lines[after_n+1:after_n+100]),'next',case when cardinality(lines)>after_n+100 then lines[after_n+100]->>'entryId' end);
 end $$;
 
 revoke all on function member_internal.bottle_place(uuid,uuid),member_internal.bottle_lines(public.physical_bottles),public.read_personal_bottle_history(uuid,text) from public,anon,authenticated,service_role;

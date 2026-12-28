@@ -167,6 +167,7 @@ select is(pg_temp.look(who,what,after),want,format('%s %s %s',who,what,after)) f
  (1,'b2',(select pg_temp.line(j,7)->>'entryId' from s_b1),'22023 BOTTLES_REQUEST_INVALID'),(1,'nothing',null,'22023 BOTTLES_REQUEST_INVALID'),(2,'b1',(select pg_temp.line(j,7)->>'entryId' from s_b1),'42501 BOTTLES_NOT_FOUND')) v(who,what,after,want);
 select pg_temp.as_actor(1);
 select is(pg_temp.said(format('select public.read_personal_bottle_history(%L)',pg_temp.key(999))),'42501 BOTTLES_NOT_FOUND','nor one that is not there');
+select is(pg_temp.said(format('update public.actors set disabled_at=now() where id=%L;select pg_temp.read(1,''b1'',''x'')',pg_temp.actor(1))),'42501 SETUP_ACTOR_DISABLED','turned off comes before what is wrong with the request');
 select is(pg_temp.said(q||';select pg_temp.read(1,''b1'')'),'42501 '||want,want||' after '||left(q,60)) from (values(format('update public.scope_grants set revoked_at=now(),revoked_by_actor_id=actor_id where tenant_id=%L',pg_temp.cellar(1)),'BOTTLES_NOT_FOUND'),
  (format('update public.scope_grants set can_manage_collection=false where tenant_id=%L',pg_temp.cellar(1)),'BOTTLES_NOT_FOUND'),(format('update public.tenants set archived_at=now() where id=%L',pg_temp.cellar(1)),'BOTTLES_NOT_FOUND'),
  (format('update public.actors set disabled_at=now() where id=%L',pg_temp.actor(1)),'SETUP_ACTOR_DISABLED')) v(q,want);
@@ -175,8 +176,15 @@ select is(pg_temp.said(q||';select pg_temp.read(1,''b1'')'),'42501 '||want,want|
 create function pg_temp.broken(q text) returns text language plpgsql as $$ declare t text;begin
  begin set local session_replication_role=replica;execute q;set local session_replication_role=origin;t:=pg_temp.look(1,'b1');raise exception 'undone';exception when raise_exception then return t;end;end $$;
 select is(pg_temp.broken(q),'XX000 BOTTLE_HISTORY_INCOMPLETE',q) from unnest(array[format('delete from public.physical_stock_events where bottle_id=%L and event_kind=''waste''',pg_temp.id('b1')),
- format('delete from public.physical_stock_events where bottle_id=%L and event_kind=''close''',pg_temp.id('b1')),format('update public.physical_bottles set state_version=9 where id=%L',pg_temp.id('b1'))]) q;
+ format('delete from public.physical_stock_events where bottle_id=%L and event_kind=''close''',pg_temp.id('b1')),format('update public.physical_bottles set state_version=9 where id=%L',pg_temp.id('b1')),
+ format('update public.physical_stock_events set event_kind=''sealed_count'' where bottle_id=%L and event_kind=''waste''',pg_temp.id('b1')),
+ format('delete from public.receipts r using public.receipt_lines l,public.receipt_line_dispositions d,public.stock_lots k,public.physical_bottles b where l.receipt_id=r.id and d.receipt_line_id=l.id and k.origin_disposition_id=d.id and b.lot_id=k.id and b.id=%L',pg_temp.id('b1'))]) q;
 select is(pg_temp.broken('select 1'),'ok','and is not there otherwise');
+
+-- An account that never had anything here.
+insert into auth.users(id,email) values(pg_temp.uid('f1531000',9),'nobody-0212@example.invalid');
+select is((select count(*)::integer from public.actors where auth_user_id=pg_temp.uid('f1531000',9)),0,'9 has no actor');
+select is(pg_temp.look(9,'b1'),'42501 BOTTLES_NOT_FOUND','and finds nobody''s bottle');
 
 -- The person leaves, and signs out.
 select pg_temp.as_actor(1);
