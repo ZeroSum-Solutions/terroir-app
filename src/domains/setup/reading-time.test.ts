@@ -9,6 +9,17 @@ afterEach(() => {
   if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
 });
 
+describe("yesterday when the clock changes", () => {
+  it.each([
+    ["half an hour into the day after the clock went forward", "2025-03-10T07:30:00Z", "2025-03-09T20:00:00Z", "2025-03-08T20:00:00Z", "Mar 8, 12:00 PM"],
+    ["late on the day the clock goes back", "2025-11-03T07:30:00Z", "2025-11-01T20:00:00Z", "2025-10-31T20:00:00Z", "Oct 31, 1:00 PM"],
+  ])("is the day before on the calendar: %s", (_, at, dayBefore, twoDaysBefore, words) => {
+    const read = (value: string) => readingTime(value, new Date(at), "en-US", "America/Los_Angeles");
+    expect(read(dayBefore)).toMatch(/^Yesterday, /);
+    expect(read(twoDaysBefore)).toBe(words);
+  });
+});
+
 // What it answers is in ./wine-csv.test.ts. Each format takes time and memory to make, and a long list can be written anew at each key press.
 describe("the formats behind readingTime", () => {
   it("are shared by all the times that are written in one go", () => {
