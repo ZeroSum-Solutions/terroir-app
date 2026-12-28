@@ -2,8 +2,8 @@ import { after } from "next/server";
 
 import { createDoor } from "@/adapters/pilot/people/new-account";
 import { createMember, isConnected } from "@/adapters/pilot/people/member";
-import { callsAs } from "@/adapters/pilot/people/people-calls";
-import { PeopleUnavailable } from "@/adapters/pilot/people/people-rpc";
+import { callsAs } from "@/lib/pilot/member-calls";
+import { MemberCallFailed } from "@/lib/pilot/member-rpc";
 import { peopleCommandSchema, type PeopleCommand, type PeopleResult } from "@/domains/pilot/people/port";
 import { consumeAuthAttempt } from "@/lib/auth/attempt-rate-limit";
 import { pinSession, type NoSession, type PinnedSession } from "@/lib/auth/pinned-session";
@@ -39,7 +39,7 @@ export async function commandPeople(request: Request): Promise<Response> {
     if (!("user" in session)) return session.ended ? refuse("SETUP_AUTH_REQUIRED") : unavailable(session.error, NOTHING_SAVED);
     return answer(await createMember({ accountId: session.user.id, rpc: callsAs(session.accessToken) }).run(command));
   } catch (error) {
-    if (error instanceof PeopleUnavailable && error.nothingDone) return unavailable(error, NOTHING_SAVED);
+    if (error instanceof MemberCallFailed && error.nothingDone) return unavailable(error, NOTHING_SAVED);
     return unavailable(error, command.kind === "create_account" ? MAYBE_MADE : MAYBE_SAVED);
   }
 }

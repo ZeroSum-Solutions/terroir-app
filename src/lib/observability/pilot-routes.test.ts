@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { stubAppEnvironment, TOKEN_HASH } from "@/app/api/pilot/session/recovery/recovery.fixtures.test-helper";
 import { createAccountSchema, MEMBER_CONSENT } from "@/domains/pilot/people/port";
 import { safetyRequestSchema } from "@/domains/pilot/safety/port";
+import { winesRequestSchema } from "@/domains/pilot/wines/port";
 import { AGE_RULE } from "@/lib/pilot/age-contract";
 import { observePilotFailures, REFERENCE_HEADER } from "./failure-observer";
 import { memorySink } from "./failure-report";
@@ -39,6 +40,7 @@ let stop: () => void;
 /** What a handler needs before it opens a session; every other one opens it first. */
 const QUERY: Record<string, string> = {
   "GET people": "?view=me", "GET safety": "?view=blocks", "GET team": `?businessId=${ID}`, "GET setup/venue-settings": `?businessId=${ID}&venueId=${ID}`,
+  "GET wines": "?view=mine",
 };
 const SESSION = JSON.stringify({ email: "guest@example.test", password: "synthetic" });
 const BODY: Record<string, string> = {
@@ -49,6 +51,7 @@ const BODY: Record<string, string> = {
     age: { oldEnough: true, ruleVersion: AGE_RULE.version, country: "US" }, consent: { agreed: true, version: MEMBER_CONSENT.version },
   })),
   "POST safety": JSON.stringify(safetyRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "block", memberId: ID } })),
+  "POST wines": JSON.stringify(winesRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "add_vintage", wineId: ID, vintage: 2015 } })),
   "POST session/recovery": JSON.stringify({ email: "guest@example.test" }),
   "POST session/recovery/password": JSON.stringify({ tokenHash: TOKEN_HASH, password: "synthetic", confirm: "synthetic" }),
 };

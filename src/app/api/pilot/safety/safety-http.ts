@@ -1,5 +1,5 @@
-import { callsAs } from "@/adapters/pilot/people/people-calls";
-import { PeopleUnavailable } from "@/adapters/pilot/people/people-rpc";
+import { callsAs } from "@/lib/pilot/member-calls";
+import { MemberCallFailed } from "@/lib/pilot/member-rpc";
 import { createContact } from "@/adapters/pilot/safety/contact";
 import { safetyRequestSchema, type SafetyRequest } from "@/domains/pilot/safety/port";
 import { pinSession, type NoSession, type PinnedSession } from "@/lib/auth/pinned-session";
@@ -14,7 +14,7 @@ const NOTHING_SAVED = "Terroir can't answer right now, so nothing was saved. Try
 const MAYBE_SAVED = "We don't know if this was saved. Send it again in a moment. Nothing is saved twice.";
 
 /** The database has no such function, so nothing ran. */
-const isMissing = (error: unknown): boolean => error instanceof PeopleUnavailable && (error.cause as { code?: unknown } | undefined)?.code === "PGRST202";
+const isMissing = (error: unknown): boolean => error instanceof MemberCallFailed && (error.cause as { code?: unknown } | undefined)?.code === "PGRST202";
 
 /** POST /api/pilot/safety. The body never says who is asking: that is the owner of the session, as Auth names them now. */
 export async function commandSafety(request: Request): Promise<Response> {
@@ -37,7 +37,7 @@ export async function commandSafety(request: Request): Promise<Response> {
     const missing = isMissing(error);
     // Reports come with migration 0203 and decisions with 0204, and the app may reach a server before them. Any other function that is missing is a fault.
     if (missing && (asked.command.kind === "report" || asked.command.kind === "decide")) return notReady();
-    return unavailable(error, missing || (error instanceof PeopleUnavailable && error.nothingDone) ? NOTHING_SAVED : MAYBE_SAVED);
+    return unavailable(error, missing || (error instanceof MemberCallFailed && error.nothingDone) ? NOTHING_SAVED : MAYBE_SAVED);
   }
 }
 

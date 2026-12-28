@@ -1,4 +1,4 @@
-import { peopleIsOpen } from "@/adapters/pilot/people/is-open";
+import { membersMayJoin } from "@/lib/pilot/members-open";
 import { isPeopleRefusal, PEOPLE_REFUSALS } from "@/domains/pilot/people/port";
 import { isSafetyRefusal, SAFETY_REFUSALS } from "@/domains/pilot/safety/port";
 import { noteFailure } from "@/lib/observability/note-failure";
@@ -24,7 +24,7 @@ export function unavailable(cause: unknown, message: string): Response {
 /** The answer to everyone until the database is ready for people to join, and while nobody can tell. Null after that. */
 export async function closed(message: string): Promise<Response | null> {
   try {
-    return await peopleIsOpen() ? null : notReady();
+    return await membersMayJoin() ? null : notReady();
   } catch (error) {
     return unavailable(error, message);
   }
