@@ -666,7 +666,8 @@ What was published stays readable, and can still be finished, reported, hidden a
 ### Migration 0220 on a database in use
 
 0220 adds seven empty tables for producer pages, an index on the producer's name of every wine page, and triggers on `member_profiles`
-and `member_blocks`. It replaces `item_facts`, `can_see`, `could_open` and `is_party` of 0217, so they know producer pages.
+and `member_blocks`. It stands in front of `item_facts`, `can_see`, `could_open` and `is_party`, which
+keep their text as `item_facts_but_pages` and so on and answer for every other kind. A later migration that adds a kind replaces those.
 
 - **Adding, claiming, editing and inviting start switched off**, by the row `producer_page` of `surface_switches`. Reading, withdrawing,
   saying no, leaving and the moderators' decisions need no switch.
