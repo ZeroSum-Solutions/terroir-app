@@ -386,8 +386,8 @@ export interface BottlesPort {
  *
  * LOCKS. A claim takes the account lock first, since nobody but the owner writes one, and asks for no other. Its reference to the
  *   bottle can still wait for a stock command that is running on that bottle, and the other way round. So nothing that holds a
- *   bottle may ask for the account lock. A correction of a year locks the wine, as adding bottles does, before it reads the vintage
- *   and the time.
+ *   bottle may ask for the account lock. A correction of a year calls `lock_physical_scope` for the
+ *   collection and then locks the wine, in the order of adding bottles, before it reads the vintage and the time.
  *
  * THE LEDGER'S FIVE COMMANDS need no new function. The adapter first calls `read_personal_bottle_history` for the bottle, and a
  *   refusal from it is the answer: it says whether the account is turned off and whose bottle it is. Then it reads the bottle's
