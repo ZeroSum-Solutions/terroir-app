@@ -29132,18 +29132,17 @@ begin
  return done;
 end $$;
 create function public.write_producer(p_operation_key uuid,p_command jsonb) returns jsonb language plpgsql volatile security definer set search_path='' as $$
-declare what text;mine public.member_profiles%rowtype;prior jsonb;
+declare what text:=p_command->>'kind';answer text:='producer_'||(p_command->>'kind');mine public.member_profiles%rowtype;prior jsonb;
 begin
- if p_operation_key is null or jsonb_typeof(p_command) is distinct from 'object' or not member_internal.producer_command_ok(p_command) then
+ if p_operation_key is null or jsonb_typeof(p_command) is distinct from 'object' or not member_internal.producer_command_ok(p_command)
+  or answer not in ('producer_add_page','producer_claim','producer_withdraw_claim','producer_save_page','producer_invite','producer_withdraw_invite','producer_answer_invite','producer_set_role','producer_remove_member','producer_leave','producer_decide_claim','producer_end_team') then
   raise exception using errcode='22023',message='PRODUCER_REQUEST_INVALID';end if;
- what:=p_command->>'kind';
  mine:=member_internal.writer_profile();
- prior:=member_internal.replay('PRODUCER',mine.actor_id,'producer_'||what,p_operation_key,p_command);
- if prior is not null then return prior;end if;
- -- A profile that closes at this moment goes first, or waits and then finds what this left.
+ prior:=member_internal.replay('PRODUCER',mine.actor_id,answer,p_operation_key,p_command);
+ if prior is not null then return prior;end if; -- A profile that closes at this moment goes first, or waits and then finds what this left.
  perform 1 from public.member_profiles p where p.member_id=mine.member_id and p.closed_at is null for share;
  if not found then raise exception using errcode='42501',message='PEOPLE_NOT_JOINED';end if;
- return member_internal.remember(mine.actor_id,'producer_'||what,p_operation_key,p_command,
+ return member_internal.remember(mine.actor_id,answer,p_operation_key,p_command,
   jsonb_build_object('version',1,'operationKey',p_operation_key,'kind',what,'pageId',p_command->'pageId','claimId',null,'pageVersion',null,'outcome','done')
   ||case when what in ('decide_claim','end_team') then member_internal.judge_claim(mine,p_command) else member_internal.act_on_page(mine,p_command) end);
 end $$;
@@ -29254,6 +29253,7 @@ begin
 end $$;
 alter table public.producer_pages enable row level security;alter table public.producer_claims enable row level security;alter table public.producer_decisions enable row level security;alter table public.producer_places enable row level security;alter table public.producer_invites enable row level security;alter table public.producer_history enable row level security;alter table public.producer_saves enable row level security;
 revoke all on public.producer_pages,public.producer_claims,public.producer_decisions,public.producer_places,public.producer_invites,public.producer_history,public.producer_saves from public,anon,authenticated,service_role;
+revoke all on sequence public.producer_decisions_decision_id_seq,public.producer_saves_save_id_seq from public,anon,authenticated,service_role;
 revoke all on all functions in schema member_internal from public,anon,authenticated,service_role;
 revoke all on function public.write_producer(uuid,jsonb),public.read_producers(jsonb),public.public_producers(jsonb) from public,anon,authenticated,service_role;
 grant execute on function public.write_producer(uuid,jsonb),public.read_producers(jsonb) to authenticated;

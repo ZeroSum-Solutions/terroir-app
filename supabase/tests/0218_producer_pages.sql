@@ -442,4 +442,37 @@ select is((select string_agg(distinct r.kind,' ' order by r.kind) from member_in
  'producer_add_page producer_answer_invite producer_claim producer_decide_claim producer_end_team producer_invite producer_leave producer_remove_member producer_save_page producer_set_role producer_withdraw_claim producer_withdraw_invite','twelve kinds of answer are kept');
 select is((select count(*)::integer from member_internal.requests r where r.kind like 'producer%' and to_jsonb(r)::text ~ 'Better|make the wine|Judged'),0,'and none holds what somebody wrote');
 
+-- The down file. First nothing is there, then each reason alone.
+set local session_replication_role=replica;
+delete from public.moderation_actions where kind='producer_page';
+delete from public.content_reports where kind='producer_page';
+delete from public.producer_saves;delete from public.producer_history;delete from public.producer_invites;delete from public.producer_places;
+delete from public.producer_decisions;delete from public.producer_claims;delete from public.producer_pages;
+select lives_ok($down$do $$begin
+ if exists(select 1 from public.producer_pages) or exists(select 1 from public.content_reports where kind='producer_page') or exists(select 1 from public.moderation_actions where kind='producer_page') then
+  raise exception using errcode='55000',message='PRODUCER_PAGES_DOWN_REQUIRES_NO_ROWS';end if;
+end $$;$down$,'with nothing left it may go');
+insert into public.producer_pages(name,country,added_by) values('Down page','FR',pg_temp.member(1));
+select throws_ok($down$do $$begin
+ if exists(select 1 from public.producer_pages) or exists(select 1 from public.content_reports where kind='producer_page') or exists(select 1 from public.moderation_actions where kind='producer_page') then
+  raise exception using errcode='55000',message='PRODUCER_PAGES_DOWN_REQUIRES_NO_ROWS';end if;
+end $$;$down$,'55000','PRODUCER_PAGES_DOWN_REQUIRES_NO_ROWS','only one page');
+delete from public.producer_pages;
+insert into public.content_reports(kind,item_id,number,reporter_actor_id,author_actor_id,author_member_id,shared,reason,item_text,photos,photo_ids,digest)
+ values('producer_page',pg_temp.key(998),1,pg_temp.actor(2),pg_temp.actor(1),pg_temp.member(1),true,'spam','x','[]','{}',repeat('0',64));
+select throws_ok($down$do $$begin
+ if exists(select 1 from public.producer_pages) or exists(select 1 from public.content_reports where kind='producer_page') or exists(select 1 from public.moderation_actions where kind='producer_page') then
+  raise exception using errcode='55000',message='PRODUCER_PAGES_DOWN_REQUIRES_NO_ROWS';end if;
+end $$;$down$,'55000','PRODUCER_PAGES_DOWN_REQUIRES_NO_ROWS','only a report of one');
+delete from public.content_reports where kind='producer_page';
+insert into public.moderation_actions(kind,item_id,number,action,rule,note,reports_seen,moderator_actor_id,moderator_member_id) values('producer_page',pg_temp.key(998),1,'hide','spam','x',1,pg_temp.actor(6),pg_temp.member(6));
+select throws_ok($down$do $$begin
+ if exists(select 1 from public.producer_pages) or exists(select 1 from public.content_reports where kind='producer_page') or exists(select 1 from public.moderation_actions where kind='producer_page') then
+  raise exception using errcode='55000',message='PRODUCER_PAGES_DOWN_REQUIRES_NO_ROWS';end if;
+end $$;$down$,'55000','PRODUCER_PAGES_DOWN_REQUIRES_NO_ROWS','only a decision about one');
+set local session_replication_role=origin;
+select is((select count(distinct r.kind)::integer from member_internal.requests r where r.kind in ('producer_add_page','producer_claim','producer_withdraw_claim','producer_save_page','producer_invite','producer_withdraw_invite','producer_answer_invite','producer_set_role','producer_remove_member','producer_leave','producer_decide_claim','producer_end_team')),12,'an answer of each kind is there');
+delete from member_internal.requests where kind in ('producer_add_page','producer_claim','producer_withdraw_claim','producer_save_page','producer_invite','producer_withdraw_invite','producer_answer_invite','producer_set_role','producer_remove_member','producer_leave','producer_decide_claim','producer_end_team');
+select is((select count(*)::integer from member_internal.requests r where r.kind in ('producer_add_page','producer_claim','producer_withdraw_claim','producer_save_page','producer_invite','producer_withdraw_invite','producer_answer_invite','producer_set_role','producer_remove_member','producer_leave','producer_decide_claim','producer_end_team')),0,'and none after the down file');
+
 select * from finish();
