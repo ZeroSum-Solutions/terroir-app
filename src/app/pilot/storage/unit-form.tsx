@@ -8,13 +8,13 @@ import { SelectField } from "@/components/terroir-ui/select-field";
 import type { AttachedPhotos } from "@/domains/pilot/media/port";
 import {
   slotName, STORAGE_COLUMNS_MAX, STORAGE_LOOKS, STORAGE_NAME_MAX, STORAGE_PILE_MAX, STORAGE_ROWS_MAX, STORAGE_SLOTS_MAX, storageCommandSchema,
-  type NewRow, type StorageCommand, type StorageLook, type StorageRead,
+  STORAGE_REFUSALS, type NewRow, type StorageCommand, type StorageLook, type StorageRead,
 } from "@/domains/pilot/storage/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { PhotoPicker } from "../media/photo-picker";
 import { CARD, INPUT, PRIMARY_LINK, useLeaveGuard } from "../setup/setup-api";
 import { Failed, useTyping } from "./cellar-only";
-import { asBefore, outcome } from "./row-edits";
+import { asBefore, outcome, toSend } from "./row-edits";
 import { RowsEditor } from "./rows-editor";
 import { collectionHref, count, losing, OPENINGS, placeWords, wayOut } from "./unit-words";
 import { usePlaces, useStorageCommand, type Cellar } from "./use-storage";
@@ -44,6 +44,8 @@ function sizeProblems(draft: Draft): Problems {
   };
 }
 const tooMany = (slots: number) => `That makes ${count(slots, "slot", "slots")}. A rack can have up to ${STORAGE_SLOTS_MAX.toLocaleString("en")} here. Use fewer rows or openings.`;
+/** The bottles that these rows take out of their slots, by id. */
+const losers = ({ unit, bottles }: Opened, rows: NewRow[]) => outcome(unit.rows, rows, bottles).lost.map(({ bottle }) => bottle.bottleId);
 function gridProblems({ unit, bottles }: Opened, rows: NewRow[]): Problems {
   const { slots, tooFull, tooMany: over } = outcome(unit.rows, rows, bottles);
   if (tooFull) return { grid: `${slotName(rows, tooFull)} has more bottles in it than it would hold. Take some out first.` };
@@ -66,7 +68,7 @@ function checked(draft: Draft, photos: AttachedPhotos | null, opened: Opened | n
   const said = { name: draft.name, look: draft.look, placeId: draft.placeId, photo: photo ? { ...photo, corners } : null };
   const { rows, columns, holds } = sizeOf(draft);
   const command = storageCommandSchema.safeParse(unit
-    ? { kind: "change_unit", unitId: unit.unitId, expectedVersion: unit.unitVersion, ...said, rows: changed, takesOut: outcome(unit.rows, changed, opened.bottles).takesOut }
+    ? { kind: "change_unit", unitId: unit.unitId, expectedVersion: unit.unitVersion, ...said, rows: toSend(changed), takesOut: outcome(unit.rows, changed, opened.bottles).takesOut }
     : { kind: "create_unit", ...said, rows: Array.from({ length: rows! }, () => ({ columns, holds, pile: draft.holds === "pile", missing: [], height: 10 })) });
   return command.success ? { command: command.data } : { problems: { name: "Some characters in this name can’t be saved. Type it again." } };
 }
@@ -83,7 +85,9 @@ export function UnitForm({ cellar, opened = null, aside = false, onSaved, onClos
 }) {
   /** A read that comes while the form is open can bring another version. What the person changes is the one that they saw, with the newest bottles in it. */
   const [first] = useState(opened);
-  const seen = opened?.unit.unitVersion === first?.unit.unitVersion ? opened : first;
+  const [seen, setSeen] = useState(opened);
+  const isSame = opened?.unit.unitVersion === first?.unit.unitVersion;
+  if (isSame && opened !== seen) setSeen(opened);
   const unit = first?.unit;
   const [start] = useState(() => ({
     rows: unit ? asBefore(unit.rows) : [],
@@ -99,10 +103,12 @@ export function UnitForm({ cellar, opened = null, aside = false, onSaved, onClos
   const [held, setHeld] = useState(0);
   /** It is saved, and the next page is on its way. */
   const [done, setDone] = useState(false);
-  /** The slots that the person's own edits empty. A read in the background can add others, and those are said before anything is sent. */
+  /** The bottles that the person's own edits take out. A read in the background can add others, and those are said before anything is sent. */
   const [agreed, setAgreed] = useState<readonly string[]>([]);
-  /** How often it was said that more bottles lose their slot by now. */
+  /** How often it was said that other bottles lose their slot by now. */
   const [asked, setAsked] = useState(0);
+  /** The size of a pile is half typed, so the rows don't have it yet. */
+  const [isHalf, setHalf] = useState(false);
   const { places: read, problem: noPlaces, reload: askAgain } = usePlaces(cellar);
   /** Once the form is here it stays, with its photo and what may be on its way, also when the places are refused later. */
   const [begun, setBegun] = useState(false);
@@ -124,7 +130,7 @@ export function UnitForm({ cellar, opened = null, aside = false, onSaved, onClos
   if (read && !off && draft.placeId !== "" && draft.placeId !== GONE && !read.some(({ placeId }) => placeId === draft.placeId)) setDraft((last) => ({ ...last, placeId: GONE }));
   const typed = (one: Draft, pictures: readonly { mediaId: string; description: string | null }[]) =>
     JSON.stringify([{ ...one, placeId: one.placeId === only ? "" : one.placeId }, pictures.map(({ mediaId, description }) => [mediaId, description])]);
-  const dirty = photos === null || typed(draft, photos.photos) !== typed(start.draft, start.photos) || JSON.stringify(rows) !== JSON.stringify(start.rows);
+  const dirty = photos === null || isHalf || typed(draft, photos.photos) !== typed(start.draft, start.photos) || JSON.stringify(rows) !== JSON.stringify(start.rows);
   useLeaveGuard(!aside && !done && (dirty || busy || unsure), () => { setHeld((times) => times + 1); return true; });
   useTyping(!aside && (dirty || unsure) && !busy && !done, () => onClose(problem !== null, unclear()));
   // The button that opened this is gone, and so is what stood here before. When it comes back, it says first why it is still here.
@@ -168,7 +174,10 @@ export function UnitForm({ cellar, opened = null, aside = false, onSaved, onClos
   const trouble = noPlaces ? (noPlaces.code === "unknown" ? "We couldn’t look for new places. Check the connection, then try again." : noPlaces.words)
     : read?.length === 0 ? "Your collection has no place any more. Add one there, then look again." : null;
   const { slots } = sizeOf(draft);
-  const lost = seen ? outcome(seen.unit.rows, rows, seen.bottles).lost : [];
+  const lost = seen ? losers(seen, rows) : [];
+  // One that stays after all is no longer agreed to: the warning went, so it is said again if that bottle comes back.
+  if (agreed.some((bottleId) => !lost.includes(bottleId))) setAgreed(agreed.filter((bottleId) => lost.includes(bottleId)));
+  if (lost.length === 0 && asked > 0) setAsked(0);
   const takesOut = lost.length;
   const result = missed.names.length > 0 ? checked(full, photos, seen, rows) : null;
   const problems: Problems = result && "problems" in result ? Object.fromEntries(Object.entries(result.problems).filter(([name]) => missed.names.includes(name))) : {};
@@ -183,23 +192,27 @@ export function UnitForm({ cellar, opened = null, aside = false, onSaved, onClos
     setRows(next);
     setHeld(0);
     setAsked(0);
-    if (seen) setAgreed(outcome(seen.unit.rows, next, seen.bottles).lost.filter((slot) => agreed.includes(slot) || !lost.includes(slot)));
+    if (seen) setAgreed(losers(seen, next).filter((bottleId) => agreed.includes(bottleId) || !lost.includes(bottleId)));
   }
   const field = (name: keyof Draft) => ({
     id: `${id}-${name}`, value: full[name], problem: problems[name], onChange: ({ target }: { target: { value: string } }) => set({ [name]: target.value }),
   });
+
+  /** Another phone changed the unit itself, so this can't be saved any more. What was sent says so with its own answer. */
+  const isOld = problem?.code === "STORAGE_UNIT_STALE" || (!isSame && !off);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setHeld(0);
     // While nobody knows whether it was saved, only exactly the same is sent, whatever the page has read since.
     if (unsure) return finish(await resend());
+    if (isOld) return answer.current?.focus();
     const ready = checked(full, photos, seen, rows);
     const names = "problems" in ready ? Object.keys(ready.problems) : [];
     setMissed(({ turn }) => ({ names, turn: turn + 1 }));
     // A field can also say itself what is wrong with it.
     if (!("command" in ready) || form.current?.querySelector("[data-unfinished]")) return;
-    if (lost.some((slot) => !agreed.includes(slot))) {
+    if (lost.some((bottleId) => !agreed.includes(bottleId))) {
       setAgreed(lost);
       return setAsked((times) => times + 1);
     }
@@ -214,9 +227,8 @@ export function UnitForm({ cellar, opened = null, aside = false, onSaved, onClos
     setDone(true);
     onSaved(saved.unitId);
   }
-  const link = problem ? wayOut(problem.code) : null;
+  const link = problem && !isOld ? wayOut(problem.code) : null;
   const [verb, sending] = unit ? [takesOut > 0 ? `Save and take out ${count(takesOut, "bottle", "bottles")}` : "Save", "Saving…"] : ["Add it", "Adding…"];
-  const isOld = problem?.code === "STORAGE_UNIT_STALE";
   /** Why a link on the page was turned away. */
   const staying = busy ? "This is still being sent. Wait for the answer before you leave."
     : isOld ? "This was changed after you opened it, so it can’t be saved. Press See what is saved before you leave."
@@ -252,7 +264,7 @@ export function UnitForm({ cellar, opened = null, aside = false, onSaved, onClos
             <PressButton onClick={() => { document.getElementById(`${id}-placeId`)?.focus(); askAgain(); }}>Look again</PressButton>
           </div>
         ) : null}
-        {unit ? <RowsEditor rows={rows} before={unit.rows} bottles={seen?.bottles ?? []} onChange={changeRows} disabled={off} /> : (
+        {unit ? <RowsEditor rows={rows} before={unit.rows} bottles={seen?.bottles ?? []} onChange={changeRows} onHalf={setHalf} disabled={off} /> : (
           <>
             <div className="grid gap-md sm:grid-cols-2">
               <Field label="Rows" {...field("rows")}>{(tied) => <input {...tied} type="text" inputMode="numeric" maxLength={4} autoComplete="off" className={INPUT} />}</Field>
@@ -271,16 +283,16 @@ export function UnitForm({ cellar, opened = null, aside = false, onSaved, onClos
         <PhotoPicker accountId={cellar.accountId} opened={start.photos} most={1} onChange={changePhotos} disabled={off} />
         {problems.photo ? <Wrong>{problems.photo}</Wrong> : null}
       </fieldset>
-      {problem || held > 0 ? (
+      {problem || isOld || held > 0 ? (
         <div ref={answer} tabIndex={-1} role="alert" className="grid justify-items-start gap-sm rounded-md bg-risk-wash p-sm text-control text-risk-ink outline-none">
-          <p>{held > 0 ? staying : problem?.words}</p>
+          <p>{held > 0 ? staying : isOld ? STORAGE_REFUSALS.STORAGE_UNIT_STALE.message : problem?.words}</p>
           {link && held === 0 ? <a href={link.href} target="_blank" rel="noopener" className="inline-flex min-h-11 items-center underline focus-ring">{link.label} (opens a new tab)</a> : null}
         </div>
       ) : null}
       {/* Always there, so that a screen reader hears the words arrive. */}
       {unit ? (
         <p ref={warning} tabIndex={-1} role="status" className="wrap-anywhere text-control font-medium outline-none">
-          {takesOut > 0 ? losing(takesOut, unit.place.path) : ""}{takesOut > 0 && asked > 0 ? " That is more than when you changed the rows. Press the button again to save it like this." : ""}
+          {takesOut > 0 ? losing(takesOut, unit.place.path) : ""}{takesOut > 0 && asked > 0 ? " That has changed since you changed the rows. Press the button again to save it like this." : ""}
         </p>
       ) : null}
       <div className="flex flex-wrap gap-sm">

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { STORAGE_COLUMNS_MAX, STORAGE_ROWS_MAX, type Row } from "@/domains/pilot/storage/port";
-import { addRow, asBefore, outcome, removeRow, setHolds, toggleGap, widenAll, widenOne } from "./row-edits";
+import { addRow, asBefore, outcome, removeRow, setHolds, toggleGap, toSend, widenAll, widenOne } from "./row-edits";
 
 const row = (patch: Partial<Row> = {}): Row => ({ columns: 4, holds: 1, pile: false, missing: [], height: 10, ...patch });
 const at = (one: number, column: number, place: number | null = 1) => ({ row: one, column, place });
@@ -39,8 +39,19 @@ describe("one opening more or fewer at an end", () => {
   it("lets go of the old row once none of its openings is left", () => {
     let rows = asBefore([row()]);
     for (let i = 0; i < STORAGE_COLUMNS_MAX; i += 1) rows = widenOne(widenOne(rows, 1, "left", 1), 1, "right", -1);
-    expect(rows).toEqual([{ ...row(), from: null }]);
+    expect(toSend(rows)).toEqual([{ ...row(), from: null }]);
     expect(outcome([row()], rows, [at(1, 1), at(1, 4)]).takesOut).toBe(2);
+  });
+  it("finds the bottles again when a row comes back from that far", () => {
+    const wide = [row({ columns: STORAGE_COLUMNS_MAX })];
+    let rows = asBefore(wide);
+    for (let i = 0; i < STORAGE_COLUMNS_MAX - 1; i += 1) rows = widenOne(rows, 1, "left", -1);
+    rows = widenOne(widenOne(rows, 1, "right", 1), 1, "left", -1);
+    expect(toSend(rows)[0].from).toBeNull();
+    for (let i = 0; i < STORAGE_COLUMNS_MAX; i += 1) rows = widenOne(rows, 1, "left", 1);
+    // One opening came on the right, so there is room for all but the first of the old ones.
+    expect(toSend(rows)[0].from).toEqual({ row: 1, shift: -1 });
+    expect(outcome(wide, rows, [at(1, 2), at(1, STORAGE_COLUMNS_MAX)]).takesOut).toBe(0);
   });
   it("does it to every row or to none", () => {
     expect(widenAll(start, "right", 1).map(({ columns }) => columns)).toEqual([5, 5]);

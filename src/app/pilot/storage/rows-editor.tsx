@@ -1,6 +1,7 @@
 "use client";
 
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
@@ -19,8 +20,9 @@ const WIDEST = `A row can have up to ${STORAGE_COLUMNS_MAX} openings.`;
  * Changes the rows of a unit on a picture of it: press an opening to remove it or put it back, or a row's number to change that row.
  * `before` and `bottles` are the unit as it is saved, so the picture shows where the bottles are and says which edit takes one out.
  */
-export function RowsEditor({ rows, before, bottles, onChange, disabled }: {
-  rows: NewRow[]; before: readonly Row[]; bottles: readonly Address[]; onChange: (rows: NewRow[]) => void; disabled: boolean;
+export function RowsEditor({ rows, before, bottles, onChange, onHalf, disabled }: {
+  rows: NewRow[]; before: readonly Row[]; bottles: readonly Address[]; onChange: (rows: NewRow[]) => void;
+  /** Whether the size of a pile is half typed. */ onHalf: (isHalf: boolean) => void; disabled: boolean;
 }) {
   const [chosen, setChosen] = useState(1);
   const [notice, setNotice] = useState("");
@@ -63,8 +65,11 @@ export function RowsEditor({ rows, before, bottles, onChange, disabled }: {
   }
   function choose(to: number) {
     if (to !== row && unfinished()) return;
-    setChosen(to);
-    setNotice(`Row ${to} is chosen. Its settings are under the picture.`);
+    // Drawn before the focus moves, so the settings already name their row.
+    flushSync(() => {
+      setChosen(to);
+      setNotice(`Row ${to} is chosen. Its settings are under the picture.`);
+    });
     // The picture can be taller than the screen, so the focus goes along.
     settings.current?.focus({ preventScroll: true });
     settings.current?.scrollIntoView({ block: "nearest" });
@@ -122,7 +127,7 @@ export function RowsEditor({ rows, before, bottles, onChange, disabled }: {
             {DEPTHS.map((key) => <option key={key} value={key}>{OPENINGS[key]}</option>)}
           </SelectField>
         </div>
-        {pile ? <PileSize key={`${row}-${rows.length}`} id={`${id}-pile`} holds={holds} onChange={(most) => hold(most, true)} /> : null}
+        {pile ? <PileSize key={`${row}-${rows.length}`} id={`${id}-pile`} holds={holds} onChange={(most) => hold(most, true)} onHalf={onHalf} /> : null}
         <div className="flex flex-wrap gap-xs">
           <PressButton size="sm" onClick={() => add("above")}>Add a row above</PressButton>
           <PressButton size="sm" onClick={() => add("below")}>Add a row below</PressButton>
@@ -158,10 +163,11 @@ function Ends({ name, onStep }: { name: string; onStep: (end: "left" | "right", 
 
 const pileSize = (typed: string) => (/^\d{1,3}$/.test(typed.trim()) && Number(typed) >= 2 && Number(typed) <= STORAGE_PILE_MAX ? Number(typed) : null);
 /** Keeps what is typed. Until it is a number that a pile can have, the pile is as it was, and `data-unfinished` stops the form. */
-function PileSize({ id, holds, onChange }: { id: string; holds: number; onChange: (holds: number) => void }) {
+function PileSize({ id, holds, onChange, onHalf }: { id: string; holds: number; onChange: (holds: number) => void; onHalf: (isHalf: boolean) => void }) {
   const [start] = useState(holds);
   const [typed, setTyped] = useState(String(holds));
   const wrong = pileSize(typed) === null;
+  useEffect(() => { onHalf(wrong); return () => onHalf(false); }, [onHalf, wrong]);
   function type(text: string) {
     setTyped(text);
     const most = pileSize(text) ?? start;

@@ -326,7 +326,7 @@ describe("changing its rows", () => {
     expect(alerts()).toEqual([STORAGE_REFUSALS.STORAGE_COUNT_CHANGED.message]);
     expect(await stored()).toMatchObject({ filled: 2 });
     await press("Save and take out 1 bottle");
-    expect(document.activeElement?.textContent).toMatch(/^1 bottle loses its slot and stays in Test kitchen\. That is more than/);
+    expect(document.activeElement?.textContent).toMatch(/^1 bottle loses its slot and stays in Test kitchen\. That has changed/);
     await press("Save and take out 1 bottle");
     expect(await stored()).toMatchObject({ unitVersion: 2, filled: 1 });
   });
@@ -343,7 +343,7 @@ describe("changing its rows", () => {
     // The enter key in the name sends the form too, far from the button and its words.
     await send();
     expect(server.sent).toEqual([]);
-    expect(document.activeElement?.textContent).toBe("2 bottles lose their slots and stay in Test kitchen. That is more than when you changed the rows. Press the button again to save it like this.");
+    expect(document.activeElement?.textContent).toBe("2 bottles lose their slots and stay in Test kitchen. That has changed since you changed the rows. Press the button again to save it like this.");
     await send();
     expect(server.sent).toMatchObject([{ command: { takesOut: 2 } }]);
     expect(await stored()).toMatchObject({ unitVersion: 2, filled: 0 });
@@ -358,6 +358,83 @@ describe("changing its rows", () => {
     await comeBack();
     expect(button("Save")).toBeDefined();
     expect(document.body.textContent).not.toContain("loses its slot");
+  });
+
+  it("asks again when another bottle stands where one was to go, and not when the same one moved", async () => {
+    await open();
+    await press("Change");
+    await opening("1/2");
+    await opening("1/1");
+    const at = (column: number) => ({ row: 1, column, place: 1 });
+    const first = { bottleId: bottles[0], from: { unitId, ...at(2) }, to: at(1) };
+    await command(server, { kind: "arrange", unitId, expectedVersion: 1, moves: [first] });
+    await comeBack();
+    server.sent = [];
+    await command(server, { kind: "arrange", unitId, expectedVersion: 1, moves: [{ ...first, from: { unitId, ...at(1) }, to: null }, { bottleId: bottles[1], from: null, to: at(1) }] });
+    await comeBack();
+    server.sent = [];
+    await send();
+    expect([server.sent, document.activeElement?.textContent]).toEqual([[], "1 bottle loses its slot and stays in Test kitchen. That has changed since you changed the rows. Press the button again to save it like this."]);
+    await send();
+    expect(server.sent).toMatchObject([{ command: { takesOut: 1 } }]);
+  });
+
+  it("asks again when more bottles came into a pile that is to go, or when one came back", async () => {
+    const pile = await command(server, { kind: "create_unit", name: "Test bin", look: "diamond", placeId: kitchen, rows: [{ ...plainRow, columns: 2, holds: 12, pile: true }], photo: null });
+    const to = { row: 1, column: 1, place: null };
+    const put = (bottleId: string, isIn: boolean) => command(server, { kind: "arrange", unitId: pile, expectedVersion: 1, moves: [{ bottleId, from: isIn ? null : { unitId: pile, ...to }, to: isIn ? to : null }] });
+    await put(bottles[1], true);
+    await open(pile);
+    await press("Change");
+    await opening("1/1");
+    await put(bottles[2], true);
+    await comeBack();
+    server.sent = [];
+    await send();
+    expect([server.sent, document.activeElement?.textContent?.startsWith("2 bottles lose")]).toEqual([[], true]);
+    for (const isIn of [false, true]) {
+      await put(bottles[2], isIn);
+      await comeBack();
+    }
+    server.sent = [];
+    await send();
+    expect(server.sent).toEqual([]);
+  });
+
+  it("says that the unit is another one by now as soon as it was read, and still what these rows would take out", async () => {
+    await open();
+    await press("Change");
+    await opening("1/2");
+    const { rows, place, look } = (await stored())!;
+    await command(server, { kind: "change_unit", unitId, expectedVersion: 1, name: "Theirs", look, placeId: place.placeId, photo: null, takesOut: 0, rows: rows.map((one) => ({ ...one, from: { row: 1, shift: 0 } })) });
+    await comeBack();
+    server.sent = [];
+    expect(alerts()).toEqual([STORAGE_REFUSALS.STORAGE_UNIT_STALE.message]);
+    expect(document.body.textContent).toContain("1 bottle loses its slot");
+    await send();
+    expect([server.sent, document.activeElement?.textContent]).toEqual([[], STORAGE_REFUSALS.STORAGE_UNIT_STALE.message]);
+    await press("See what is saved");
+    expect(document.querySelector("h1")!.textContent).toBe("Theirs");
+  });
+
+  it("holds the page while only the size of a pile is half typed", async () => {
+    const pile = await command(server, { kind: "create_unit", name: "Test bin", look: "diamond", placeId: kitchen, rows: [{ ...plainRow, columns: 1, holds: 12, pile: true }], photo: null });
+    await open(pile);
+    await press("Change");
+    await fill({ "Most bottles in one pile": "" });
+    await act(async () => { requestWorkspaceNavigation("/pilot/discovery"); });
+    expect(alerts()).toEqual(["This isn’t saved yet. Save it, or cancel, before you leave."]);
+  });
+
+  it("names the row before the focus comes to its settings", async () => {
+    await open();
+    await press("Change");
+    await press("Add a row below");
+    const settings = document.querySelector("fieldset fieldset")!;
+    const heard: (string | null)[] = [];
+    settings.addEventListener("focus", () => heard.push(settings.querySelector("legend")!.textContent));
+    await opening("1/0");
+    expect(heard).toEqual(["Row 1: 3 openings"]);
   });
 
   it("goes to the settings of the row that is chosen, and never leaves a pile half typed", async () => {

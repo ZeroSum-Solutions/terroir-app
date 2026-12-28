@@ -12,10 +12,10 @@ export function widen(row: NewRow, end: "left" | "right", by: 1 | -1): NewRow {
   const shift = end === "left" ? by : 0;
   const missing = row.missing.map((gap) => gap + shift).filter((gap) => gap >= 1 && gap <= columns);
   if (columns < 1 || columns > STORAGE_COLUMNS_MAX || missing.length >= columns) return row;
-  const from = row.from && { ...row.from, shift: row.from.shift + shift };
-  // So far along, no opening of the old row is in it any more.
-  return { ...row, columns, missing, from: from && Math.abs(from.shift) < STORAGE_COLUMNS_MAX ? from : null };
+  return { ...row, columns, missing, from: row.from && { ...row.from, shift: row.from.shift + shift } };
 }
+/** The rows as they are sent. One that went so far along that no opening of the old row is in it any more is a new row. Until then it can come back. */
+export const toSend = (rows: readonly NewRow[]): NewRow[] => rows.map((row) => (row.from && Math.abs(row.from.shift) >= STORAGE_COLUMNS_MAX ? { ...row, from: null } : row));
 export const widenOne = (rows: NewRow[], row: number, end: "left" | "right", by: 1 | -1) => change(rows, row, (one) => widen(one, end, by));
 /** Every row or none, so that what stands in one line stays in one line. */
 export function widenAll(rows: NewRow[], end: "left" | "right", by: 1 | -1): NewRow[] {
@@ -38,9 +38,9 @@ export function addRow(rows: NewRow[], beside: number, where: "above" | "below")
 }
 export const removeRow = (rows: NewRow[], row: number) => (rows.length > 1 ? rows.filter((_, index) => index !== row - 1) : rows);
 
-type Outcome = { takesOut: number; /** The slots of before that lose their bottle, by name. */ lost: string[]; slots: number; tooFull: Address | null; tooMany: boolean; /** The bottles in one opening of the new rows. */ inside: (row: number, column: number) => number };
+type Outcome<B> = { takesOut: number; /** The bottles that lose their slot. */ lost: B[]; slots: number; tooFull: Address | null; tooMany: boolean; /** The bottles in one opening of the new rows. */ inside: (row: number, column: number) => number };
 /** What these rows do to the bottles that are in the unit now, and whether they can be saved. */
-export function outcome(before: readonly Row[], after: readonly NewRow[], bottles: readonly Address[]): Outcome {
+export function outcome<B extends Address>(before: readonly Row[], after: readonly NewRow[], bottles: readonly B[]): Outcome<B> {
   const going = bottles.map((bottle) => slotAfter(before, after, bottle));
   const filled = new Map<string, number>();
   let tooFull: Address | null = null;
@@ -51,6 +51,6 @@ export function outcome(before: readonly Row[], after: readonly NewRow[], bottle
     if (to.place === null && filled.get(key)! > after[to.row - 1].holds) tooFull ??= to;
   }
   const slots = slotCount(after);
-  const lost = bottles.filter((_, index) => going[index] === null).map(({ row, column, place }) => `${row}/${column}/${place}`);
+  const lost = bottles.filter((_, index) => going[index] === null);
   return { takesOut: lost.length, lost, slots, tooFull, tooMany: slots > STORAGE_SLOTS_MAX, inside: (row, column) => filled.get(`${row}/${column}`) ?? 0 };
 }

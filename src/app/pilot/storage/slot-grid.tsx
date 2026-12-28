@@ -24,8 +24,8 @@ export type GridFocus = { at: Opening; turn: number };
  * An opening that is gone leaves the focus to the one that the Tab key goes to. The scroll that comes with the focus leaves an opening
  * partly under the row numbers, so it is a second step.
  */
-function focusOn(grid: HTMLElement | null, opening: string) {
-  const target = grid?.querySelector<HTMLElement>(`[data-opening="${opening}"]`) ?? grid?.querySelector<HTMLElement>('[tabindex="0"]');
+function focusOn(grid: HTMLElement | null, opening: string | null) {
+  const target = (opening === null ? null : grid?.querySelector<HTMLElement>(`[data-opening="${opening}"]`)) ?? grid?.querySelector<HTMLElement>('[tabindex="0"]');
   target?.focus({ preventScroll: true });
   target?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
@@ -61,7 +61,7 @@ export function SlotGrid({ label, rows, show, onPress, rowPress, gaps = false, f
   useLayoutEffect(() => {
     if (held.current === null || held.current.isConnected) return;
     held.current = null;
-    if ((document.activeElement ?? document.body) === document.body) grid.current?.querySelector<HTMLElement>('[tabindex="0"]')?.focus({ preventScroll: true });
+    if ((document.activeElement ?? document.body) === document.body) focusOn(grid.current, null);
   });
 
   const wanted = focus && `${focus.at.row}/${focus.at.column} ${focus.turn}`;
