@@ -101,10 +101,13 @@ export function useStorageCommand({ accountId, tenantId }: Cellar) {
 export type Command = ReturnType<typeof useStorageCommand>;
 
 type Place = StorageRead<"places">["rows"][number];
-/** Every place of the cellar, page after page. Null until all are there. */
+/**
+ * Every place of the cellar, page after page. Null until all are there. After no answer the ones from before stay, beside `problem`.
+ * After a refusal they go, because the person may not see them any more. While the page asks who is here, it is hidden anyway.
+ */
 export function usePlaces({ accountId, tenantId, check }: Cellar) {
   const [places, setPlaces] = useState<Place[] | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Refused | null>(null);
   const [again, setAgain] = useState(0);
   const doubt = useDoubt();
 
@@ -116,7 +119,10 @@ export function usePlaces({ accountId, tenantId, check }: Cellar) {
         const sent: Sent<StorageRead<"places">> = await readStorage({ view: "places", tenantId, ...(after === null ? {} : { after }) }, accountId, stop.signal);
         if (stop.signal.aborted) return;
         doubt(sent);
-        if (!sent.ok) return setProblem(sent.words);
+        if (!sent.ok) {
+          if (sent.code !== "unknown" && !doubted(sent.code)) setPlaces(null);
+          return setProblem(sent);
+        }
         [rows, after] = [[...rows, ...sent.value.rows], sent.value.next];
       } while (after !== null);
       setPlaces(rows);

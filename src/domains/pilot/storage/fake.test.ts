@@ -486,12 +486,12 @@ function storageRules(createWorld: () => StorageWorld | Promise<StorageWorld>) {
       for (const placeId of [vera.placeId, attic, vera.placeId]) await world().stock(bottle, { kind: "move", placeId });
       expect(await where(bottle)).toBeNull();
       const events = await past(bottle);
-      expect(events.map(({ reason, bottleVersion }) => [reason, bottleVersion])).toEqual([[null, 0], ["moved", 2]]);
+      expect(events.map(({ reason, bottleVersion }) => [reason, bottleVersion])).toEqual([[null, 0], ["moved", 1]]);
       // A page from before can't put it back either.
       for (const to of [at(1, 2), null]) await refused(arrange(vera, rack, [{ bottleId: bottle, from: { unitId: rack, ...at(1, 1) }, to }]), "STORAGE_BOTTLE_MOVED");
-      expect((await vera.read("find", { text: "exemple" })).rows[0]).toMatchObject({ bottleVersion: 3, spot: null });
+      expect((await vera.read("find", { text: "exemple" })).rows[0]).toMatchObject({ bottleVersion: 2, spot: null });
       await put(vera, rack, [bottle, at(1, 1)]);
-      expect((await past(bottle)).at(-1)).toMatchObject({ kind: "placed", bottleVersion: 3 });
+      expect((await past(bottle)).at(-1)).toMatchObject({ kind: "placed", bottleVersion: 2 });
     });
 
     it("adds nothing for a bottle without a slot, or when an opened one is poured and finished", async () => {

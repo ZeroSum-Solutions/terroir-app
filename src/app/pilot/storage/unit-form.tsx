@@ -36,7 +36,7 @@ function sizeProblems(draft: Draft): Problems {
     ...(slots !== null && slots > STORAGE_SLOTS_MAX && { rows: tooMany(slots) }),
   };
 }
-const tooMany = (slots: number) => `That makes ${count(slots, "slot", "slots")}. A rack can have up to ${STORAGE_SLOTS_MAX.toLocaleString("en")} here, so add it as two.`;
+const tooMany = (slots: number) => `That makes ${count(slots, "slot", "slots")}. A rack can have up to ${STORAGE_SLOTS_MAX.toLocaleString("en")} here. Use fewer rows or openings.`;
 
 /** The command for what was typed, or what is wrong with it. A new unit has all rows the same. Single ones are changed afterwards. */
 function checked(draft: Draft, photos: AttachedPhotos | null): { command: StorageCommand } | { problems: Problems } {
@@ -80,11 +80,16 @@ export function UnitForm({ cellar, aside, onSaved, onClose }: {
   const loading = useRef<HTMLParagraphElement>(null);
   const id = useId();
 
-  const dirty = JSON.stringify(draft) !== JSON.stringify(EMPTY) || photos === null || photos.photos.length > 0;
+  const off = busy || unsure || done;
+  // Only what is hidden stays as it was. What was said about leaving is over.
+  if (aside && held > 0) setHeld(0);
+  /** With one place there is nothing to choose, so it is no typing either. */
+  const only = places?.length === 1 ? places[0].placeId : "";
+  const dirty = JSON.stringify({ ...draft, placeId: draft.placeId === only ? "" : draft.placeId }) !== JSON.stringify(EMPTY) || photos === null || photos.photos.length > 0;
   useLeaveGuard(!aside && !done && (dirty || busy), () => { setHeld((times) => times + 1); return true; });
   useTyping(!aside && dirty && !busy && !done, () => onClose(problem !== null, unclear()));
   // The button that opened this is gone, and so is what stood here before. When it comes back, it says first why it is still here.
-  const step = places !== null ? (places.length === 0 ? "no place" : "form") : noPlaces ? null : "loading";
+  const step = places !== null ? (places.length === 0 && !off ? "no place" : "form") : noPlaces ? null : "loading";
   useEffect(() => { if (step && !aside) (answer.current ?? title.current ?? loading.current)?.focus(); }, [step, aside]);
   // The button that was pressed is off while it is sent, so the answer takes the focus. A field that is wrong takes it too.
   useEffect(() => { if (problem) answer.current?.focus(); }, [problem]);
@@ -96,9 +101,10 @@ export function UnitForm({ cellar, aside, onSaved, onClose }: {
   }, [held]);
   useEffect(() => { form.current?.querySelector<HTMLElement>("[aria-invalid], [data-problem]")?.focus(); }, [missed.turn]);
 
-  if (places === null && noPlaces) return <Failed words={noPlaces} onRetry={askAgain} onCancel={() => onClose(false, null)} />;
+  if (places === null && noPlaces) return <Failed words={noPlaces.words} onRetry={askAgain} onCancel={() => onClose(problem !== null, unclear())} />;
   if (places === null) return <p ref={loading} tabIndex={-1} role="status" className="text-control text-ink-soft outline-none">Loading your places…</p>;
-  if (places.length === 0) {
+  // What may have been saved keeps its form, so that it can be sent again.
+  if (places.length === 0 && !off) {
     return (
       <section className={CARD}>
         <h2 ref={title} tabIndex={-1} className="font-serif text-subheading outline-none">Add a place first</h2>
@@ -111,12 +117,16 @@ export function UnitForm({ cellar, aside, onSaved, onClose }: {
     );
   }
 
-  /** With one place there is nothing to choose. */
-  const full = { ...draft, placeId: draft.placeId || (places.length === 1 ? places[0].placeId : "") };
+  const chosen = places.find(({ placeId }) => placeId === draft.placeId);
+  /** A place that is gone has to be chosen anew, unless it is in what was sent. */
+  const full = { ...draft, placeId: draft.placeId === "" ? only : chosen || off ? draft.placeId : "" };
+  const stands = places.find(({ placeId }) => placeId === full.placeId);
   const { slots } = sizeOf(draft);
   const result = missed.names.length > 0 ? checked(full, photos) : null;
   const problems: Problems = result && "problems" in result ? Object.fromEntries(Object.entries(result.problems).filter(([name]) => missed.names.includes(name))) : {};
-  const set = (patch: Partial<Draft>) => { setDraft((last) => ({ ...last, ...patch })); setHeld(0); };
+  /** The only place stays the chosen one from the first typing on. The places can be read again, and be others then. */
+  const set = (patch: Partial<Draft>) => { setDraft((last) => ({ ...last, placeId: last.placeId || only, ...patch })); setHeld(0); };
+  const changePhotos = (next: AttachedPhotos | null) => { setPhotos(next); setHeld(0); };
   const field = (name: keyof Draft) => ({
     id: `${id}-${name}`, value: full[name], problem: problems[name], onChange: ({ target }: { target: { value: string } }) => set({ [name]: target.value }),
   });
@@ -138,7 +148,6 @@ export function UnitForm({ cellar, aside, onSaved, onClose }: {
     onSaved(saved.unitId);
   }
   const link = problem ? wayOut(problem.code) : null;
-  const off = busy || unsure || done;
   /** Why a link on the page was turned away. */
   const staying = busy ? "This is still being sent. Wait for the answer before you leave."
     : unsure ? "We don’t know if this was saved. Send it again, or press See what is saved, before you leave." : "This isn’t saved yet. Add it, or cancel, before you leave.";
@@ -156,18 +165,22 @@ export function UnitForm({ cellar, aside, onSaved, onClose }: {
           {(tied) => (
             <SelectField {...tied} className={INPUT}>
               <option value="">Choose a place</option>
+              {full.placeId !== "" && !stands ? <option value={full.placeId}>The place you chose</option> : null}
               {places.map(({ placeId, path }) => <option key={placeId} value={placeId}>{placeWords(path)}</option>)}
             </SelectField>
           )}
         </Field>
-        {/* The places from before are still here, but one that was added since is not. */}
-        {noPlaces ? (
+        {/* A small phone cuts a long choice off, and the end is what tells two shelves apart. */}
+        {stands && placeWords(stands.path).length > 20 ? <p className="wrap-anywhere text-control text-ink-soft">{placeWords(stands.path)}</p> : null}
+        {/* The places from before are still here, but one that was added since is not. Nothing can be chosen while the fields are off. */}
+        {noPlaces && !off ? (
           <div className="grid justify-items-start gap-sm">
-            <p role="alert" className="w-full rounded-md bg-risk-wash p-sm text-control text-risk-ink">We couldn’t look for new places. Check the connection, then try again.</p>
-            <PressButton onClick={askAgain}>Look again</PressButton>
+            <p role="alert" className="w-full rounded-md bg-risk-wash p-sm text-control text-risk-ink">{noPlaces.code === "unknown" ? "We couldn’t look for new places. Check the connection, then try again." : noPlaces.words}</p>
+            {/* This goes while it looks, so the choice takes the focus. */}
+            <PressButton onClick={() => { document.getElementById(`${id}-placeId`)?.focus(); askAgain(); }}>Look again</PressButton>
           </div>
         ) : null}
-        <div className="grid grid-cols-2 gap-md">
+        <div className="grid gap-md sm:grid-cols-2">
           <Field label="Rows" {...field("rows")}>{(tied) => <input {...tied} type="text" inputMode="numeric" maxLength={4} autoComplete="off" className={INPUT} />}</Field>
           <Field label="Openings in a row" {...field("columns")}>{(tied) => <input {...tied} type="text" inputMode="numeric" maxLength={4} autoComplete="off" className={INPUT} />}</Field>
         </div>
@@ -178,7 +191,7 @@ export function UnitForm({ cellar, aside, onSaved, onClose }: {
           <Field label="Most bottles in one pile" {...field("pile")}>{(tied) => <input {...tied} type="text" inputMode="numeric" maxLength={4} autoComplete="off" className={INPUT} />}</Field>
         ) : null}
         <p role="status" className="text-control text-ink-soft">{slots === null ? "Count the rows and the openings as you face it." : `That makes ${count(slots, "slot", "slots")}.`}</p>
-        <PhotoPicker accountId={cellar.accountId} opened={[]} most={1} onChange={setPhotos} disabled={off} />
+        <PhotoPicker accountId={cellar.accountId} opened={[]} most={1} onChange={changePhotos} disabled={off} />
         {problems.photo ? <Wrong>{problems.photo}</Wrong> : null}
       </fieldset>
       {problem || held > 0 ? (

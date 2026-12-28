@@ -9,10 +9,10 @@ export const placeWords = (path: readonly string[]) => path.join(COLLECTION_LOCA
 export const whereWords = ({ look, place }: Pick<StorageUnit, "look" | "place">) => `${look === "other" ? "In" : `${STORAGE_LOOKS[look]} in`} ${placeWords(place.path)}`;
 export const filledWords = ({ filled, rows }: Pick<StorageUnit, "filled" | "rows">) => `${filled.toLocaleString("en")} of ${count(slotCount(rows), "slot", "slots")} filled`;
 
-/** "6 rows, 8 across", as far as all rows are the same. */
+/** "6 rows, 8 across", as far as all rows are the same and none has a gap. */
 export function sizeWords(rows: readonly Row[]): string {
   const [{ columns, holds, pile }] = rows;
-  const across = rows.every((row) => row.columns === columns) ? `, ${columns} across` : "";
+  const across = rows.every((row) => row.columns === columns && row.missing.length === 0) ? `, ${columns} across` : "";
   const even = rows.every((row) => row.holds === holds && row.pile === pile);
   const deep = !even ? "" : pile ? `, up to ${holds} bottles in each opening` : holds > 1 ? `, ${holds} deep` : "";
   return `${count(rows.length, "row", "rows")}${across}${deep}`;

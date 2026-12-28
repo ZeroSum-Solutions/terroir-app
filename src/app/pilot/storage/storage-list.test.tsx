@@ -129,6 +129,7 @@ describe("the list", () => {
     const rack = await addUnit("Test rack");
     await addUnit("Test bin", { look: "diamond", placeId: shelf, rows: [{ ...plainRow, columns: 1, holds: 12, pile: true }] });
     await addUnit("Odd one", { look: "other", rows: [{ ...plainRow, holds: 2 }, { ...plainRow, columns: 3 }] });
+    await addUnit("Rack with a gap", { rows: [{ ...plainRow, missing: [2, 3] }] });
     await command(server, { kind: "arrange", unitId: rack, expectedVersion: 1, moves: [{ bottleId, from: null, to: { row: 1, column: 1, place: 1 } }] });
     const shown = await open();
     const cards = [...shown.querySelectorAll("li a")].map((card) => [...card.querySelectorAll("span span")].map((one) => one.textContent));
@@ -136,6 +137,7 @@ describe("the list", () => {
       ["Test rack", "Rack in Test kitchen", "2 rows, 4 across", "1 of 8 slots filled"],
       ["Test bin", "Diamond bins in Test kitchen / Test shelf", "1 row, 1 across, up to 12 bottles in each opening", "0 of 12 slots filled"],
       ["Odd one", "In Test kitchen", "2 rows", "0 of 11 slots filled"],
+      ["Rack with a gap", "Rack in Test kitchen", "1 row", "0 of 2 slots filled"],
     ]);
     expect(shown.querySelector("li a")!.getAttribute("href")).toBe(unitHref(server.cellar.tenantId, rack));
   });

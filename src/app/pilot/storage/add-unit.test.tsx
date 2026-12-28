@@ -79,7 +79,7 @@ describe("adding one", () => {
     await open();
     await typed({ Rows: "40", "Openings in a row": "40" });
     await send();
-    expect(wrong("Rows")).toBe("That makes 1,600 slots. A rack can have up to 1,200 here, so add it as two.");
+    expect(wrong("Rows")).toBe("That makes 1,600 slots. A rack can have up to 1,200 here. Use fewer rows or openings.");
     await fill({ Rows: "2", Name: "Rack \ud83c" });
     await send();
     expect([wrong("Rows"), wrong("Name")]).toEqual([null, "Some characters in this name can’t be saved. Type it again."]);
@@ -245,6 +245,17 @@ describe("adding one", () => {
     expect(requestWorkspaceNavigation("/pilot/discovery")).toBe(true);
   });
 
+  it("says again what is unknown when the person comes back to the form, not that they would leave", async () => {
+    await open();
+    await typed();
+    server.next = ["lost"];
+    await send();
+    await act(async () => { requestWorkspaceNavigation("/pilot/discovery"); });
+    await press("See what is saved");
+    await press(ADD);
+    expect(alerts()[0]).toContain("Check the connection and send it again.");
+  });
+
   it("says something else to a person who would leave while it is sent, or while nobody knows", async () => {
     const leave = () => act(async () => { requestWorkspaceNavigation("/pilot/discovery"); });
     await open();
@@ -406,6 +417,77 @@ describe("where it can stand", () => {
     await press("Look again");
     expect(alerts()).not.toContain(added);
     expect(field("Where it stands").textContent).toContain("Second place");
+  });
+
+  /** Coming back to the tab, with this answer about the places. The list is read in the same moment, so each read of places gets it. */
+  async function comeBackTo(answer: () => Response) {
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", (address: string, init?: RequestInit) => (String(address).includes("view=places") ? Promise.resolve(answer()) : real(address, init)));
+    await comeBack();
+    vi.stubGlobal("fetch", real);
+  }
+  const lost = () => new Response(null, { status: 502 });
+
+  it("gives the focus to the choice while it looks again", async () => {
+    await open();
+    await typed();
+    await comeBackTo(lost);
+    await act(async () => button("Look again").focus());
+    await press("Look again");
+    expect(document.activeElement).toBe(field("Where it stands"));
+  });
+
+  it("shows the refusal in its own words, and no place any more", async () => {
+    const shown = await open();
+    await typed();
+    await comeBackTo(() => Response.json({ code: "STORAGE_CELLAR_CLOSED", message: "This cellar is closed." }, { status: 403 }));
+    expect(alerts()).toEqual(["This cellar isn't open to this account."]);
+    expect(shown.textContent).not.toContain("Test kitchen");
+  });
+
+  it("offers no look for places while only the same can be sent again", async () => {
+    await open();
+    await typed();
+    server.next = ["lost"];
+    await send();
+    await comeBackTo(lost);
+    expect(document.querySelector("fieldset")!.disabled).toBe(true);
+    expect(() => button("Look again")).toThrow();
+  });
+
+  it("keeps the only place as the chosen one when there are more, and what was sent when there are none", async () => {
+    const places = (rows: object[]) => () => Response.json({ version: 1, accountId: server.signedIn, tenantId: server.cellar.tenantId, view: "places", body: { rows, next: null } });
+    await open();
+    await typed();
+    await server.world.addPlace(server.cellar, "Second place");
+    await comeBack();
+    expect(field("Where it stands").value).toBe(kitchen);
+    server.next = ["lost"];
+    await send();
+    await comeBackTo(places([]));
+    expect(field("Where it stands").value).toBe(kitchen);
+    await press("Send again");
+    expect([new Set(server.sent.map((one) => JSON.stringify(one))).size, await saved()]).toEqual([1, ["Test rack"]]);
+  });
+
+  it("asks for a new choice when the place is gone, and never takes another one by itself", async () => {
+    const hall = { placeId: crypto.randomUUID(), path: ["Test hall"], sealed: 0 };
+    await open();
+    await typed();
+    await comeBackTo(() => Response.json({ version: 1, accountId: server.signedIn, tenantId: server.cellar.tenantId, view: "places", body: { rows: [hall], next: null } }));
+    await send();
+    expect([wrong("Where it stands"), server.sent]).toEqual(["Choose where it stands.", []]);
+  });
+
+  it("shows a long place in full below the choice", async () => {
+    const shelf = await server.world.addPlace(server.cellar, "The shelf at the very end", kitchen);
+    const shown = await open();
+    await press(ADD);
+    const words = "Test kitchen / The shelf at the very end";
+    const below = () => [...shown.querySelectorAll("form p")].map((one) => one.textContent);
+    expect(below()).not.toContain(words);
+    await fill({ "Where it stands": shelf });
+    expect(below()).toContain(words);
   });
 
   it("has the focus while the places load, and when the first one is there", async () => {

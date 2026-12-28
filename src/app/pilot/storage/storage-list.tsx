@@ -88,7 +88,7 @@ function Units({ cellar }: { cellar: Cellar }) {
 }
 
 /** Whether this rack is the one that the command would add. */
-const isOf = (command: StorageCommand | null, unit: StorageUnit) => command?.kind === "create_unit" && command.name === unit.name && command.placeId === unit.place.placeId;
+const isOf = (command: StorageCommand | null, unit: StorageUnit) => command?.kind === "create_unit" && command.name === unit.name && command.look === unit.look && command.placeId === unit.place.placeId;
 
 function UnitCard({ unit, href }: { unit: StorageUnit; href: string }) {
   return (

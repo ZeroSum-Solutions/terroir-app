@@ -11,6 +11,9 @@ import {
 /**
  * Storage in memory: the rules of `port.ts` with no database, for tests and local screens until the migration is connected.
  * It holds invented bottles only, and forgets everything when the process ends. It is never a production adapter.
+ *
+ * Where it is simpler than the database: it has no limit of 60 changes an hour, every place is open, and `addPlace` takes the
+ * place around the new one on trust. The migration's own tests check those.
  */
 
 type Wine = Omit<StoredBottle, "bottleId" | "packageId">;
@@ -313,10 +316,11 @@ export function createFakeStorage(): FakeStorage {
     },
     async stock(bottleId, change) {
       const bottle = bottles.get(bottleId)!;
+      // The collection refuses this one before it changes the bottle.
+      if (change.kind === "move" && bottle.placeId === change.placeId) return;
       bottle.version += 1;
       if (change.kind === "put back") bottle.retired = false;
       if (change.kind === "pour" || change.kind === "put back") return;
-      if (change.kind === "move" && bottle.placeId === change.placeId) return;
       if (change.kind === "move") bottle.placeId = change.placeId;
       if (change.kind === "open") bottle.status = "open";
       if (change.kind === "finish") bottle.status = "closed";
