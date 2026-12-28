@@ -22,7 +22,7 @@ const PROTECTED_SCREENS = [
 ];
 /** A lane's fake, whole or in parts, and its tests. src/test/contracts/pilot-fakes.test.ts keeps the app from using it. */
 const LANE_FAKE = /^src\/domains\/pilot\/([a-z]+)\/fake(-[a-z0-9]+)*(\.test)?\.ts$/;
-/** The browser tests P registers, except people (sign-in) and market. */
+/** The browser tests P registers, except people (sign-in), feed (who may see what) and market. */
 const LANE_E2E = /^e2e\/pilot-(storage|inbox|clubs)\.test\.ts$/;
 
 /** The lane whose ordinary file this is, or null when the file is protected. */

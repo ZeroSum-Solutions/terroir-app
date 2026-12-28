@@ -128,7 +128,7 @@ describe("Playwright safety contract", () => {
     ];
   };
   test("a lane's own spec uses the shared helpers, and reaches the app by addresses it writes out", () => {
-    const specs = ["people", "storage", "inbox", "clubs", "market"].map((lane) => `e2e/pilot-${lane}.test.ts`);
+    const specs = ["people", "storage", "inbox", "clubs", "market", "feed"].map((lane) => `e2e/pilot-${lane}.test.ts`);
     expect(BROWSER_SPECS).toEqual(expect.arrayContaining(specs));
     for (const file of specs) expect(outsideTheLane(readFileSync(path.join(repoRoot, file), "utf8")), file).toEqual([]);
     // Making a moderator takes the owner of the database, so that helper is for one lane.
