@@ -26707,7 +26707,7 @@ begin
   'unitVersion',case k when 'delete_unit' then null when 'change_unit' then u.version+1 else u.version end));
 end $$;
 
-insert into public.write_allowances values('storage_map',60);
+insert into public.write_allowances(action,hourly) values('storage_map',60);
 
 -- 6. 0208's with storage units.
 create or replace function member_internal.can_see(p_viewer uuid,p_kind text,p_item uuid) returns boolean
@@ -26761,7 +26761,7 @@ end $$;
 
 -- folded of rules.ts. `lower` needs a collation that knows more than A to Z.
 create function member_internal.folded(p text) returns text language sql immutable set search_path='' as $$
- select translate(lower(translate(regexp_replace(normalize(p,nfkd),'[\u0300-\u036f]','','g'),U&'\2018\2019\02BC','''''''') collate "und-x-icu"),U&'\03C2',U&'\03C3') $$;
+ select translate(lower(translate(regexp_replace(normalize(p,nfkd),'[\u0300-\u036f\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7\u064b-\u0655\u0670]','','g'),U&'\2018\2019\02BC','''''''') collate "und-x-icu"),U&'\03C2',U&'\03C3') $$;
 
 -- Whether this is a query of storageQuerySchema without `tenantId`. False, never an error.
 create function member_internal.storage_query_ok(p jsonb) returns boolean language plpgsql immutable set search_path='' as $$

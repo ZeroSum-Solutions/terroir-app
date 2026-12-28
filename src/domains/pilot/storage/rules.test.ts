@@ -60,6 +60,11 @@ describe("a bottle's slot after the rows changed", () => {
     ["joins the pile when a deep row becomes one", [deep], [from(1, pile)], at(1, 2, 2), at(1, 2, null)],
     ["stays in a pile that holds less", [pile], [from(1, { ...pile, holds: 2 })], at(1, 2, null), at(1, 2, null)],
     ["is lost when a pile becomes a deep row", [pile], [from(1, deep)], at(1, 2, null), null],
+    ["is none in a column that had no opening, also when it has one now", [row(4, { missing: [2] })], [from(1, row(4))], at(1, 2), null],
+    ["is none left of the old columns", [row(4)], [from(1, row(5), 1)], at(1, 0), null],
+    ["is none right of the old columns", [row(4)], [from(1, row(5))], at(1, 5), null],
+    ["is none behind the old depth", [row(4)], [from(1, deep)], at(1, 2, 2), null],
+    ["is none without a place in a row that was no pile", [row(4)], [from(1, pile)], at(1, 2, null), null],
   ])("%s", (_name, before, after, address, expected) => {
     expect(slotAfter(before, after, address)).toEqual(expected);
   });
@@ -123,6 +128,13 @@ describe("search", () => {
     expect(matchesSearch(wine({ wineName: "Νάουσα" }), "ΝΑΟΥΣ")).toBe(true);
     expect(matchesSearch(wine({ wineName: "ΟΙΝΟΣ" }), "οίνος")).toBe(true);
     expect(searchText(wine({ wineName: "ΟΙΝΟΣ" }))).toBe("chateau exemple οινοσ 2019");
+  });
+
+  it("finds a Hebrew or an Arabic name with its vowel marks or without them", () => {
+    for (const [marked, plain] of [["\u05d9\u05b7\u05d9\u05b4\u05df", "\u05d9\u05d9\u05df"], ["\u0646\u064e\u0628\u0650\u064a\u0630", "\u0646\u0628\u064a\u0630"]]) {
+      expect(matchesSearch(wine({ wineName: marked }), plain!)).toBe(true);
+      expect(matchesSearch(wine({ wineName: plain }), marked!)).toBe(true);
+    }
   });
 
   it("knows a wine without a vintage, and says nothing for an unknown one", () => {

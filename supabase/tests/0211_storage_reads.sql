@@ -76,7 +76,7 @@ select is((select provolatile::text from pg_proc where oid='public.read_storage(
 
 -- folded of rules.ts, with the cases of its tests.
 select is(member_internal.folded(t),want,want) from (values('Château','chateau'),(U&'Cha\0302teau','chateau'),(U&'d\2018a\2019b\02BCc','d''a''b''c'),(U&'Cuv\00E9e \2116 5','cuvee no 5'),(U&'\039F\0399\039D\039F\03A3',U&'\03BF\03B9\03BD\03BF\03C3'),
- (U&'\039D\03AC\03BF\03C5\03C3\03B1',U&'\03BD\03B1\03BF\03C5\03C3\03B1'),(U&'\0130zmir I','izmir i'),(U&'a\00A0b\3000c','a b c'),(U&'\0301',''),(U&'Stra\00DFe',U&'stra\00DFe')) v(t,want);
+ (U&'\039D\03AC\03BF\03C5\03C3\03B1',U&'\03BD\03B1\03BF\03C5\03C3\03B1'),(U&'\0130zmir I','izmir i'),(U&'a\00A0b\3000c','a b c'),(U&'\0301',''),(U&'\05D9\05B7\05D9\05B4\05DF',U&'\05D9\05D9\05DF'),(U&'\0646\064E\0628\0650\064A\0630',U&'\0646\0628\064A\0630'),(U&'Stra\00DFe',U&'stra\00DFe')) v(t,want);
 
 -- The units.
 select is(pg_temp.read(1,'{"view":"units"}'),'{"units":[]}','no unit yet');
