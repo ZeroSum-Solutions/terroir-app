@@ -7800,6 +7800,10 @@ export type Database = {
       read_my_reports: { Args: { p_after: string }; Returns: Json }
       read_my_standing: { Args: never; Returns: Json }
       read_my_wines: { Args: { p_query: Json }; Returns: Json }
+      read_storage: {
+        Args: { p_query: Json; p_tenant_id: string }
+        Returns: Json
+      }
       reclaim_stuck_invoice_extract_jobs: {
         Args: { p_stuck_after_seconds: number }
         Returns: {
