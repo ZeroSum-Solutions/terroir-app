@@ -328,7 +328,7 @@ describe("joining and reading where one stands", () => {
     await signIn();
     replies.set(JOIN, raise("relation secret_table does not exist", "42P01", 404));
     await post(command);
-    expect(store.noted?.error).toMatchObject({ name: "PeopleUnavailable", cause: { code: "42P01" } });
+    expect(store.noted?.error).toMatchObject({ name: "MemberCallFailed", cause: { code: "42P01" } });
   });
 
   it("does not pass on what a fault said, and never calls it a refusal", async () => {
