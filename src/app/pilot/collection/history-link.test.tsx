@@ -8,6 +8,7 @@ import { entry } from "../bottles/entry";
 import { BottleRow } from "./collection-view";
 
 vi.mock("../bottles/entry", () => ({ entry: { path: "/pilot/collection", label: "Bottles", ready: true, also: ["/pilot/bottles"] } }));
+vi.mock("../market/entry", () => ({ entry: { path: "/pilot/market", label: "Market", ready: false } }));
 
 const id = (n: number) => `00000000-0000-0000-0000-${String(n).padStart(12, "0")}`;
 const bottle: CollectionWorkspace["bottles"][number] = {
