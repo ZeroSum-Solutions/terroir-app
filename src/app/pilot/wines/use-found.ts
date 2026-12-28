@@ -70,14 +70,18 @@ export function useFound(asked: Asked) {
   };
 }
 
-/** What there is to browse by. It only helps to choose, so without an answer the form works by its words and years alone. */
+/**
+ * What there is to browse by. It only helps to choose, so without an answer the form works by its words and years alone. The regions
+ * are those of one country, so another country has none before its own answer. Nothing stays after a change of the sign-in.
+ */
 export function useChoices(country: string): WinesRead<"choices"> | null {
   const { changes } = useSessionRevision();
-  const [choices, setChoices] = useState<WinesRead<"choices"> | null>(null);
+  const [read, setRead] = useState<{ country: string; changes: number; choices: WinesRead<"choices"> } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    void readChoices(country, controller.signal).then((sent) => { if (sent.ok && !controller.signal.aborted) setChoices(sent.data.body); });
+    void readChoices(country, controller.signal).then((sent) => { if (sent.ok && !controller.signal.aborted) setRead({ country, changes, choices: sent.data.body }); });
     return () => controller.abort();
   }, [country, changes]);
-  return choices;
+  if (read?.changes !== changes) return null;
+  return read.country === country ? read.choices : { ...read.choices, regions: [] };
 }

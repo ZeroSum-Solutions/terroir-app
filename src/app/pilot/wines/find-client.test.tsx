@@ -129,6 +129,27 @@ describe("finding a wine", () => {
   });
 });
 
+describe("what to browse by", () => {
+  const regions = (page: Element) => [...field(page, "Region").querySelectorAll("option")].map(({ value }) => value).filter(Boolean);
+  const countries = (page: Element) => field(page, "Country").querySelectorAll("option").length;
+
+  it("never offers the regions of the country before, also when the new ones can't be read", async () => {
+    const page = await open({ country: "France" });
+    expect(regions(page)).toEqual(["Gard"]);
+    server.onRead = async (reply, query) => { if (query.view === "choices") throw new TypeError("Failed to fetch"); return reply(); };
+    await fill(page, "Country", "Italia");
+    expect([regions(page), countries(page)]).toEqual([[], 3]);
+  });
+
+  it("goes when the sign-in changes and the next person is refused", async () => {
+    const page = await open();
+    expect([regions(page), countries(page)]).toEqual([["Gard"], 3]);
+    server.onRead = async () => Response.json({ code: "PEOPLE_AGE_NEEDED", message: "Confirm your age." }, { status: 403 });
+    await sessionChanged();
+    expect([regions(page), countries(page)]).toEqual([[], 1]);
+  });
+});
+
 describe("the address", () => {
   it("leaves out what the server would refuse, so an odd link still opens", () => {
     expect(askedOf({ text: ["a", "b"], style: "blue", country: " France ", fromYear: "abc", toYear: "2010", order: "newest", cursor: "x", tenantId: ADA })).toEqual({ country: "France", toYear: "2010", order: "newest" });
