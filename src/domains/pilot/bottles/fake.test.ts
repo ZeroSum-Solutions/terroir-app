@@ -172,6 +172,8 @@ describe("taking a sealed bottle out", () => {
   it("is refused for a bottle that was opened, and undoes only the last event", async () => {
     await done(open(await look()));
     expect(await send(ann, out(await look()))).toEqual(refused("BOTTLES_CHANGED"));
+    fake.retire(bottle);
+    expect(await send(ann, { kind: "put_back", bottleId: bottle, expectedVersion: 1, undoesKey: nextKey(), sameBottleHere: true })).toEqual(refused("BOTTLES_CHANGED"));
     [bottle] = fake.add(actor(ann), TINTO);
     const [first, second] = [nextKey(), nextKey()];
     await send(ann, out(await look()), first);
@@ -610,6 +612,18 @@ describe("what other lanes get", () => {
     const lines = await history();
     expect(lines[0]).toMatchObject({ kind: "added", place: { path: ["House"] } });
     expect(lines.filter(({ kind }) => kind === "placed" || kind === "left")).toMatchObject([{ kind: "placed", unitName: SLOT.unitName }, { kind: "left", unitName: "New name" }]);
+  });
+
+  it("gives the two lines of one change in a rack the same name, and leaves another person's names alone", async () => {
+    const [others] = fake.add(actor(ben), TINTO);
+    fake.put(others, SLOT);
+    fake.put(bottle, SLOT);
+    fake.put(bottle, { ...SLOT, unitName: "New name", slotName: "Row 2, column 2" });
+    fake.move(bottle, CELLAR);
+    fake.move(bottle, { ...HOME, path: ["House"] });
+    const names = (await history()).flatMap((line) => (line.kind === "placed" || line.kind === "left" ? [line.unitName] : []));
+    expect(names).toEqual([SLOT.unitName, "New name", "New name", "New name"]);
+    expect((await read({ view: "bottle", id: others }, ben)).bottle).toMatchObject({ slot: SLOT, place: HOME });
   });
 
   it("answers whole microseconds, whatever the clock says", async () => {

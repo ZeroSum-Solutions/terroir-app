@@ -81,9 +81,12 @@ export function createFakeBottles({ accounts, now = () => Date.now() }: { accoun
     return bottle;
   }
 
-  /** A place is read under the name it has now, also on old lines. The name that came last counts. */
-  function rename({ locationId, path }: Place): void {
-    const all = [...bottles.values()].flatMap(({ place, recorded }) => [place, ...recorded.flatMap((entry) =>
+  /**
+   * A place is read under the name it has now, also on old lines. The name that came last counts.
+   * A place comes here with its whole path and without the ids above it, so a new name does not reach the places inside it.
+   */
+  function rename(owner: string, { locationId, path }: Place): void {
+    const all = [...bottles.values()].filter((bottle) => bottle.owner === owner).flatMap(({ place, recorded }) => [place, ...recorded.flatMap((entry) =>
       (entry.kind === "added" ? [entry.place] : entry.kind === "move" ? [entry.from, entry.to] : []))]);
     for (const place of all) if (place.locationId === locationId) place.path = [...path];
   }
@@ -262,7 +265,7 @@ export function createFakeBottles({ accounts, now = () => Date.now() }: { accoun
           bottleId, owner, typed, wine: known?.wine ?? wine, capacityMl, place, slot: null, page: linked, gone: false, recorded: [added], claims: [],
           state: { status: "sealed", remainingMl: capacityMl, version: 0 },
         }));
-        rename(place);
+        rename(owner, place);
         return bottleId;
       });
     },
@@ -272,16 +275,16 @@ export function createFakeBottles({ accounts, now = () => Date.now() }: { accoun
       bottle.state = { ...bottle.state, version: bottle.state.version + 1 };
       bottle.recorded = [...bottle.recorded, structuredClone({ kind: "move", ...row(), version: bottle.state.version, from: bottle.place, to } as const)];
       bottle.place = structuredClone(to);
-      rename(to);
+      rename(bottle.owner, to);
       leave(bottle, "moved");
     },
     put(bottleId, slot) {
       const [bottle, time] = [stored(bottleId), at()];
       if (slot && bottle.state.status !== "sealed") throw new Error("only a sealed bottle can be in a slot");
+      // A rack has one name, also for the slot this bottle leaves now. What was written down before keeps the one from then.
+      for (const { owner, slot: other } of bottles.values()) if (slot && owner === bottle.owner && other?.unitId === slot.unitId) other.unitName = slot.unitName;
       leave(bottle, "owner", time);
       if (!slot) return;
-      // A rack has one name. What was written down before keeps the one from then.
-      for (const { slot: other } of bottles.values()) if (other?.unitId === slot.unitId) other.unitName = slot.unitName;
       bottle.slot = structuredClone(slot);
       bottle.recorded = [...bottle.recorded, { kind: "placed", ...row(time), version: bottle.state.version, ...bottle.slot }];
     },
