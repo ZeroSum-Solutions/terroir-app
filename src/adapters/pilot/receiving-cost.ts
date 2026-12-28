@@ -2,6 +2,7 @@ import { createAuthorityAdapter, ReceivingAdapterError, type ReceivingDb } from 
 import { mapCommitError, toOperationResult } from "./receiving-ledger";
 import { privateCostRecordSchema, costDraftWriteSchema, preparedCostSubmissionSchema } from "@/domains/pilot/receiving/cost-contract";
 import type { ReceivingScope } from "@/domains/pilot/receiving/review-draft";
+import { pause } from "@/lib/pilot/member-rpc";
 import type { z } from "zod";
 
 export async function canReceiveCost(client: ReceivingDb, scope: ReceivingScope, actorId: string): Promise<boolean> {
@@ -12,8 +13,17 @@ function record(value: unknown, scope: ReceivingScope) {
   if (!parsed.success || JSON.stringify(parsed.data.scope) !== JSON.stringify(scope)) throw new ReceivingAdapterError("cost_record_unreadable");
   return parsed.data;
 }
+// The grant gate (0164) is a try lock: it raises 40001 while any grant changes. A read keeps nothing, so asking again is safe,
+// and without it one passing collision locks the whole Receive screen until it is reloaded.
+const BUSY = new Set(["40001", "40P01", "55P03"]);
+const READ_ATTEMPTS = 4;
 export async function readCostRecord(client: ReceivingDb, scope: ReceivingScope, id: string | null) {
-  const { data, error } = await client.rpc("pilot_read_receiving_cost_draft", { p_business_id: scope.businessId, p_venue_id: scope.venueId, p_id: id });
+  const read = () => client.rpc("pilot_read_receiving_cost_draft", { p_business_id: scope.businessId, p_venue_id: scope.venueId, p_id: id });
+  let { data, error } = await read();
+  for (let attempt = 1; error && BUSY.has(error.code ?? "") && attempt < READ_ATTEMPTS; attempt += 1) {
+    await pause(40 * attempt + Math.floor(Math.random() * 40));
+    ({ data, error } = await read());
+  }
   if (error) throw mapCommitError(error);
   if (data === null) return null;
   const result = record(data, scope);
