@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { FakeProducers, type ProducersWorld } from "./fake";
-import type { ProducerCommand, ProducerRole } from "./port";
+import type { ProducerRole } from "./port";
 import { nobody, refused, stage, type Hands, type Said } from "./fake-stage";
 
 /** Pages, claims, moderators and teams. The adapter runs the same rules on the local database. */
