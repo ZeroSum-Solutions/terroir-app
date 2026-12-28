@@ -8,20 +8,23 @@ import { addComment, addPost, feed, installFeedServer, named, submit, type, uuid
 import FeedPage from "./page";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
-const picker = vi.hoisted(() => ({ props: null as PhotoPickerProps | null, mounts: 0 }));
-vi.mock("../media/photo-picker", async () => {
-  const { useEffect } = await import("react");
-  return { PhotoPicker: function Picker(props: PhotoPickerProps) { useEffect(() => { picker.mounts += 1; }, []); Object.assign(picker, { props }); return null; } };
-});
+const picker = vi.hoisted(() => ({ props: null as PhotoPickerProps | null }));
+vi.mock("../media/photo-picker", () => ({ PhotoPicker: (props: PhotoPickerProps) => { Object.assign(picker, { props }); return null; } }));
 
 installFeedServer();
-afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); Object.assign(picker, { props: null, mounts: 0 }); });
+afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); Object.assign(picker, { props: null }); });
 
 async function open(prepare?: (ada: ReturnType<typeof named>) => void | Promise<void>) {
   const ada = named(await member("ada", "Ada"), "Ada");
   await prepare?.(ada);
   server.account = ada.account;
   return { ada, page: await mount(FeedPage()) };
+}
+/** The same, with the form for a new post open. */
+async function write() {
+  const opened = await open();
+  await click(button(opened.page, "Write a post"));
+  return opened;
 }
 const cards = (page: Element) => [...page.querySelectorAll("article")].map((one) => one.textContent ?? "");
 const words = (page: Element) => page.querySelector("textarea")!;
@@ -92,29 +95,41 @@ describe("reading", () => {
 });
 
 describe("writing a post", () => {
-  it("sends the trimmed words to the chosen readers, empties the form and shows the post", async () => {
-    const { page } = await open();
-    const mounts = picker.mounts;
+  it("sends the trimmed words to the chosen readers, puts the form away and shows the post", async () => {
+    const { page } = await write();
     await type(words(page), "  A\tcold morning \n");
     await choose(page, "members");
     await submit(form(page));
     expect(feed.sent.map((one) => one.command)).toEqual([{ kind: "create_post", asPage: null, audience: "members", text: "A cold morning", wines: [], photos: null }]);
     expect(cards(page)[0]).toContain("A cold morning");
-    expect(words(page).value).toBe("");
-    expect(page.querySelector("input:checked")).toBeNull();
-    expect(picker.mounts).toBe(mounts + 1);
+    expect(page.querySelector("form")).toBeNull();
     expect(said(page)).toEqual(["Your post is shared."]);
     expect(document.activeElement!.textContent).toBe("Your post is shared.");
+    await click(button(page, "Write a post"));
+    expect([words(page).value, page.querySelector("input:checked"), said(page)]).toEqual(["", null, []]);
+  });
+  it("keeps the form away until it is asked for, and puts it away only while it is empty", async () => {
+    const { page } = await open();
+    expect(page.querySelector("form")).toBeNull();
+    await click(button(page, "Write a post"));
+    expect(document.activeElement).toBe(words(page));
+    const names = () => [...page.querySelectorAll("button")].map((one) => one.textContent);
+    await type(words(page), "Hello");
+    expect(names()).not.toContain("Not now");
+    await type(words(page), "");
+    await click(button(page, "Not now"));
+    expect(page.querySelector("form")).toBeNull();
+    expect(document.activeElement).toBe(button(page, "Write a post"));
   });
   it("sends photos without words", async () => {
-    const { page } = await open(), photos = { photos: [{ mediaId: uuid(), description: null }], shown: [] };
+    const { page } = await write(), photos = { photos: [{ mediaId: uuid(), description: null }], shown: [] };
     await pick(photos);
     await choose(page, "only_me");
     await submit(form(page));
     expect(feed.sent[0].command).toMatchObject({ text: null, photos });
   });
   it("sends nothing that is empty, without readers, with an unfinished photo or with unstorable words", async () => {
-    const { page } = await open();
+    const { page } = await write();
     await submit(form(page));
     expect(said(page)).toEqual(["Write something, or add a photo."]);
     expect(document.activeElement).toBe(words(page));
@@ -133,7 +148,7 @@ describe("writing a post", () => {
     expect(feed.sent).toEqual([]);
   });
   it("keeps everything as it was sent after a lost answer, and never posts it twice", async () => {
-    const { page } = await open();
+    const { page } = await write();
     await type(words(page), "Hello"); await choose(page, "members");
     feed.next = ["lost"];
     await submit(form(page));
@@ -145,10 +160,10 @@ describe("writing a post", () => {
     expect(keys()).toHaveLength(2);
     expect(feed.posts).toHaveLength(1);
     expect(cards(page)).toHaveLength(1);
-    expect(words(page).readOnly).toBe(false);
+    expect(page.querySelector("form")).toBeNull();
   });
   it("lets the person change it after a lost answer, as another post", async () => {
-    const { page } = await open();
+    const { page } = await write();
     await type(words(page), "Hello"); await choose(page, "members");
     feed.next = ["lost"];
     await submit(form(page));
@@ -160,7 +175,7 @@ describe("writing a post", () => {
     expect(cards(page)).toHaveLength(2);
   });
   it("keeps the words when the post is refused, and says why", async () => {
-    const { page } = await open();
+    const { page } = await write();
     await type(words(page), "Hello"); await choose(page, "members");
     feed.next = ["PEOPLE_CONSENT_NEEDED"];
     await submit(form(page));
@@ -170,7 +185,7 @@ describe("writing a post", () => {
     expect(document.activeElement!.textContent).toContain("Post");
   });
   it("sends one post for two presses in the same moment", async () => {
-    const { page } = await open(), wait = later();
+    const { page } = await write(), wait = later();
     await type(words(page), "Hello"); await choose(page, "members");
     feed.next = [wait.wait];
     await submit(form(page)); await submit(form(page));
@@ -179,7 +194,7 @@ describe("writing a post", () => {
     expect(cards(page)).toHaveLength(1);
   });
   it("holds someone who would leave their words behind, and lets them go once it is posted", async () => {
-    const { page } = await open();
+    const { page } = await write();
     const leave = async () => { const event = new Event("terroir:workspace-navigation", { cancelable: true }); await act(async () => { window.dispatchEvent(event); }); return !event.defaultPrevented; };
     expect(await leave()).toBe(true);
     await type(words(page), "Hello");
@@ -189,11 +204,13 @@ describe("writing a post", () => {
     expect(await leave()).toBe(true);
   });
   it("shows the next person nothing of the one before", async () => {
-    const { page } = await open();
+    const { page } = await write();
     await type(words(page), "Private words");
     const bo = await member("bo_example", "Bo");
     server.account = bo.account;
     await sessionChanged();
+    expect(page.querySelector("form")).toBeNull();
+    await click(button(page, "Write a post"));
     expect(words(page).value).toBe("");
   });
 });

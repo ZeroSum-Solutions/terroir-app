@@ -1,7 +1,8 @@
 "use client";
 
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
+import { PressButton } from "@/components/terroir-ui/press-button";
 import { feedCommandSchema, POST_TEXT_MAX } from "@/domains/pilot/feed/port";
 import type { AttachedPhotos } from "@/domains/pilot/media/port";
 import { AUDIENCES, type Audience } from "@/domains/pilot/people/port";
@@ -19,17 +20,27 @@ const SLOT = "post";
 const NO_PHOTOS: AttachedPhotos = { photos: [], shown: [] };
 type Problem = { field: "words" | "audience" | "photos"; text: string };
 
-/** Writes a new post: words, photos or both, and who can read it. */
-export function Composer({ kit, sender, onPosted }: { kit: Kit; sender: FeedSender; onPosted: () => void }) {
+type ComposerProps = { kit: Kit; sender: FeedSender; onPosted: () => void };
+
+/** The way to a new post. The form stays away until it is asked for, so that the posts come first. */
+export function Composer({ kit, sender, onPosted }: ComposerProps) {
+  const [isOpen, setIsOpen] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null), wasPutAway = useRef(false);
+  useEffect(() => { if (!isOpen && wasPutAway.current) { wasPutAway.current = false; opener.current?.focus(); } }, [isOpen]);
+  if (!isOpen) return <PressButton ref={opener} tone="primary" className="justify-self-start" onClick={() => { kit.unsay(); setIsOpen(true); }}>Write a post</PressButton>;
+  return <PostForm kit={kit} sender={sender} onPosted={() => { setIsOpen(false); onPosted(); }} onPutAway={() => { wasPutAway.current = true; setIsOpen(false); }} />;
+}
+
+/** Words, photos or both, and who can read them. */
+function PostForm({ kit, sender, onPosted, onPutAway }: ComposerProps & { onPutAway: () => void }) {
   const id = useId(), words = useRef<HTMLTextAreaElement>(null), firstLevel = useRef<HTMLInputElement>(null);
   const [text, setText] = useState("");
   const [audience, setAudience] = useState<Audience | null>(null);
   const [photos, setPhotos] = useState<AttachedPhotos | null>(NO_PHOTOS);
-  /** A new number gives an empty picker, after its photos went with a post. */
-  const [round, setRound] = useState(0);
   const [problem, setProblem] = useState<Problem | null>(null);
   const writing = useWriting(sender, SLOT);
   const isDirty = text.trim() !== "" || photos === null || photos.photos.length > 0;
+  useEffect(() => { words.current?.focus(); }, []);
   const held = useLeaveGuardWithWords(isDirty || writing.isSending,
     writing.isSending ? "Your post is still being sent. Wait for the answer, then leave." : "Your post isn't shared yet. Post it, or empty the form, then leave.");
   const wrong = (field: Problem["field"]) => problem?.field === field ? problem.text : null;
@@ -42,7 +53,6 @@ export function Composer({ kit, sender, onPosted }: { kit: Kit; sender: FeedSend
     setProblem(null);
     kit.unsay();
     if (await writing.submit(command) !== "ok") return;
-    setText(""); setAudience(null); setPhotos(NO_PHOTOS); setRound((value) => value + 1);
     kit.done("Your post is shared.", { takesFocus: true });
     onPosted();
   }
@@ -61,10 +71,13 @@ export function Composer({ kit, sender, onPosted }: { kit: Kit; sender: FeedSend
   }
   return (
     <form onSubmit={submit} noValidate aria-label="Write a post" aria-busy={writing.isSending || undefined} className={`${CARD} grid gap-md`}>
-      <h2 className="font-serif text-subheading">Write a post</h2>
+      <div className="flex min-h-11 flex-wrap items-center justify-between gap-sm">
+        <h2 className="font-serif text-subheading">Write a post</h2>
+        {isDirty || writing.isFixed ? null : <PressButton type="button" size="sm" onClick={onPutAway}>Not now</PressButton>}
+      </div>
       <WritingField id={`${id}-words`} label="Your words" value={text} most={POST_TEXT_MAX} rows={4} problem={wrong("words")} readOnly={writing.isFixed} fieldRef={words}
         onChange={(value) => { setText(value); setProblem(null); writing.forget(); }} />
-      <PhotoPicker key={round} accountId={kit.me.accountId} opened={[]} disabled={writing.isFixed} onChange={(value) => { setPhotos(value); setProblem((last) => last?.field === "photos" || (last && value?.photos.length) ? null : last); }} />
+      <PhotoPicker accountId={kit.me.accountId} opened={[]} disabled={writing.isFixed} onChange={(value) => { setPhotos(value); setProblem((last) => last?.field === "photos" || (last && value?.photos.length) ? null : last); }} />
       {wrong("photos") ? <p role="alert" className="text-control text-risk-ink">{wrong("photos")}</p> : null}
       <AudienceField id={`${id}-audience`} legend="Who can read it" levels={AUDIENCES} value={audience} disabled={writing.isFixed} problem={wrong("audience")} firstRef={firstLevel}
         onChange={(value) => { setAudience(value); setProblem(null); writing.forget(); }} />

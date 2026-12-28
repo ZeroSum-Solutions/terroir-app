@@ -51,7 +51,7 @@ function FewerReaders({ post, version, sender, onChanged }: { post: Post; versio
     if (outcome !== null) onChanged();
   }
   return (
-    <details className="w-full">
+    <details className="w-full border-t-0! pt-0!">
       <summary className="inline-flex min-h-11 cursor-pointer items-center text-control font-medium underline underline-offset-4 focus-ring">Show it to fewer people</summary>
       <form onSubmit={(event) => void save(event)} noValidate aria-label="Show it to fewer people" className="mt-sm grid justify-items-start gap-sm">
         <AudienceField id={id} legend="Who can still read it" levels={levels} value={audience} disabled={sender.busy} problem={problem}

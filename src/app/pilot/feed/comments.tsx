@@ -51,7 +51,7 @@ export function Comments({ postId, me, sender, list, canWrite, onChanged }: {
               <li key={row.commentId} className="grid gap-xs border-t border-rule py-md text-control">
                 {row.state === "gone" ? <p className="text-ink-soft">This comment isn&apos;t shown.</p> : (
                   <>
-                    <div className="flex flex-wrap items-start justify-between gap-x-md"><PersonName person={row.author} isMe={row.isMine} /><p className="text-ink-soft">{when(row.at)}</p></div>
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-md"><PersonName person={row.author} isMe={row.isMine} /><p className="text-ink-soft">{when(row.at)}</p></div>
                     {row.replyTo === null ? null : <InAnswer to={answered.get(row.replyTo)} />}
                     <p dir="auto" className="whitespace-pre-wrap wrap-anywhere text-base">{row.text}</p>
                     <div className="flex flex-wrap gap-xs">

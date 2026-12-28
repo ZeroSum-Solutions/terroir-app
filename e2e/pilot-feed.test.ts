@@ -82,6 +82,8 @@ test("a post with a photo is read and answered, and a moderator, a block and its
   // Ada shares words and a photo from a phone, and both are there after a reload.
   await expectSoundPage(adaPage, "/pilot/feed", "Feed");
   await adaPage.setViewportSize({ width: 390, height: 844 });
+  await press(adaPage, button(adaPage, "Write a post"));
+  await assertNoSeriousA11yViolations(adaPage, "writing a post");
   const form = adaPage.getByRole("form", { name: "Write a post" });
   await form.getByLabel("Your words").fill(words);
   await form.getByRole("radio", { name: "I took them myself" }).check();
@@ -163,8 +165,9 @@ test("a post with a photo is read and answered, and a moderator, a block and its
   await expect(comments(adaPage).filter({ hasText: answer })).toContainText("In answer to a comment that isn't shown");
   expect((await readsFor(adaPage, postId)).text).not.toContain(said);
   await gone(beaPage);
-  // Somebody else still has it all.
-  expect((await readsFor(moPage, postId)).text).toContain(said);
+  // Somebody else still has the post and its photo. A block between the two closes her comment to everybody.
+  const others = await readsFor(moPage, postId);
+  expect([others.status, others.text.includes(words), others.text.includes(answer), others.text.includes(said)]).toEqual([[200, 200, 200], true, true, false]);
   expect(await photoFor(moPage, mediaId)).toBe(200);
 
   // Ada deletes it. Its words and its photo go for everybody, and the comments stay.
@@ -173,7 +176,7 @@ test("a post with a photo is read and answered, and a moderator, a block and its
   await expect(adaPage.getByText("Your post is deleted.")).toBeVisible();
   await moPage.goto(`/pilot/feed/post?id=${postId}`);
   await expect(moPage.getByText("This post was deleted. The comments below it stay.")).toBeVisible();
-  await expect(comments(moPage).filter({ hasText: said })).toBeVisible();
+  await expect(comments(moPage).filter({ hasText: answer })).toBeVisible();
   expect((await readsFor(moPage, postId)).text).not.toContain(words);
   expect([await photoFor(moPage, mediaId), await photoFor(beaPage, mediaId)]).toEqual([404, 404]);
   expect(await commentAnyway(moPage, postId)).toEqual([404, "FEED_NOT_FOUND"]);
