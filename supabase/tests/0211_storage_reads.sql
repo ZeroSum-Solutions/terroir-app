@@ -118,7 +118,6 @@ select is(jsonb_array_length(pg_temp.read(1,jsonb_build_object('view','loose','i
 select is((select count(*)::integer from jsonb_array_elements(pg_temp.read(1,jsonb_build_object('view','loose','id',pg_temp.id('rack')))->'rows') x where x->'spot'<>'null'),0,'so none has one');
 
 -- Only sealed bottles that are still here.
-savepoint gone;
 set local session_replication_role=replica;
 update public.physical_bottles set retired=true where id=pg_temp.id('nv');
 update public.physical_bottles set status='open' where id=pg_temp.id('greek');
@@ -128,14 +127,16 @@ select is(pg_temp.find('zebra'),null,'nor found');
 select is(pg_temp.read(1,jsonb_build_object('view','unit','id',pg_temp.id('fridge')))->'loose','2','nor counted');
 select is((select x->'sealed' from jsonb_array_elements(pg_temp.read(1,'{"view":"places"}')->'rows') x where x->>'placeId'=pg_temp.id('kitchen')::text),'2','in its place either');
 select is(pg_temp.rows(pg_temp.read(1,jsonb_build_object('view','find','text',U&'\0301','after',pg_temp.id('greek')))) like '%b1%',true,'but a page can start after one');
-rollback to gone;
+set local session_replication_role=replica;
+update public.physical_bottles set retired=false where id=pg_temp.id('nv');
+update public.physical_bottles set status='sealed' where id=pg_temp.id('greek');
+set local session_replication_role=origin;
 
 -- Places, with their names from the cellar down.
 insert into s_id select 'shelf',(pg_temp.stock(1,120,jsonb_build_object('kind','location','name','Étagère','parentLocationId',pg_temp.id('cellar'),'locationKind','bin'))->>'locationId')::uuid;
 insert into s_id select 'attic',(pg_temp.stock(1,121,jsonb_build_object('kind','location','name','attic','parentLocationId',null,'locationKind','personal_cellar'))->>'locationId')::uuid;
 select is(pg_temp.read(1,'{"view":"places"}'),jsonb_build_object('rows',jsonb_build_array(jsonb_build_object('placeId',pg_temp.id('attic'),'path',array['attic'],'sealed',0),jsonb_build_object('placeId',pg_temp.id('cellar'),'path',array['Cellar'],'sealed',12),
  jsonb_build_object('placeId',pg_temp.id('shelf'),'path',array['Cellar','Étagère'],'sealed',0),jsonb_build_object('placeId',pg_temp.id('kitchen'),'path',array['Kitchen'],'sealed',4)),'next',null),'by name, each after the one that holds it');
-savepoint closed;
 set local session_replication_role=replica;
 update public.custody_locations set active=false where id=pg_temp.id('kitchen');
 set local session_replication_role=origin;
@@ -144,8 +145,9 @@ select is(pg_temp.read(1,jsonb_build_object('view','places','after',pg_temp.id('
 select is(pg_temp.read(1,jsonb_build_object('view','places','after',pg_temp.id('kitchen'))),'{"rows":[],"next":null}','also after one that closed since');
 select is(pg_temp.find('zebra'),'nv','and its bottles are still found');
 select is(pg_temp.read(1,'{"view":"units"}')->'units'->1->'place'->'path','["Kitchen"]','and its unit');
-rollback to closed;
-savepoint deep;
+set local session_replication_role=replica;
+update public.custody_locations set active=true where id=pg_temp.id('kitchen');
+set local session_replication_role=origin;
 set local session_replication_role=replica;
 insert into public.custody_locations(id,tenant_id,parent_location_id,kind,name) select pg_temp.uid('f2116000',n),pg_temp.cellar(1),case when n>1 then pg_temp.uid('f2116000',n-1) end,case when n>1 then 'bin' else 'personal_cellar' end,'Deep '||n from generate_series(1,105) n;
 set local session_replication_role=origin;
@@ -155,7 +157,9 @@ do $$declare j jsonb;last text;turn integer:=0;begin
  loop turn:=turn+1;j:=pg_temp.read(1,jsonb_build_object('view','places')||case when last is null then '{}' else jsonb_build_object('after',last) end);
   insert into s_places select turn,x->>'placeId' from jsonb_array_elements(j->'rows') x;last:=j->>'next';exit when last is null or turn>9;end loop;end $$;
 select is((select count(*)||' '||count(distinct id)||' '||max(n) from s_places),'109 109 3','three pages have every place once');
-rollback to deep;
+set local session_replication_role=replica;
+delete from public.custody_locations where id in(select pg_temp.uid('f2116000',n) from generate_series(1,105) n);
+set local session_replication_role=origin;
 
 -- Pages of bottles.
 select is(jsonb_array_length(pg_temp.add(1,130,pg_temp.id('wine'),pg_temp.id('kitchen'),90)),90,'ninety more');
