@@ -18,6 +18,22 @@ async function readWine(request: Request, { id, edition }: Asked<"wine">): Promi
   return page instanceof Response ? page : told("wine", reader.account?.accountId ?? null, page.value);
 }
 
+/** The wines that fit the words and the choices, the same for everyone. Catalog entries aren't searched yet, so `catalogs` is empty. */
+async function readFound(request: Request, query: Asked<"find">): Promise<Response> {
+  const reader = await openConsumerReader(request);
+  if (reader instanceof Response) return reader;
+  const found = await reader.readPublic("public_find_wines", { p_query: query }, WINES_VIEWS.find, REFUSALS);
+  return found instanceof Response ? found : told("find", reader.account?.accountId ?? null, found.value);
+}
+
+/** What the pages can be browsed by. */
+async function readChoices(request: Request, { country }: Asked<"choices">): Promise<Response> {
+  const reader = await openConsumerReader(request);
+  if (reader instanceof Response) return reader;
+  const choices = await reader.readPublic("public_wine_choices", { p_country: country ?? null }, WINES_VIEWS.choices, REFUSALS);
+  return choices instanceof Response ? choices : told("choices", reader.account?.accountId ?? null, choices.value);
+}
+
 /** The reader's own wines and those of the restaurants whose stock they may see. The database reads who they are from their token. */
 async function readMine(query: Asked<"mine">): Promise<Response> {
   const account = await openAccountReader();
@@ -29,12 +45,14 @@ async function readMine(query: Asked<"mine">): Promise<Response> {
 
 const told = (view: WinesQuery["view"], accountId: string | null, body: unknown) => Response.json({ version: 1, accountId, view, body }, { headers: NO_STORE });
 
-/** GET /api/pilot/wines. Finding, browsing, waiting merges and looking for words among one's own wines have no database function yet. */
+/** GET /api/pilot/wines. Waiting merges and looking for words among one's own wines have no database function yet. */
 export async function readWines(request: Request): Promise<Response> {
   const asked = new URL(request.url).searchParams;
   const { data: query } = winesQuerySchema.safeParse(Object.fromEntries(asked));
   if (!query || asked.size !== Object.keys(query).length) return words("WINES_REQUEST_INVALID", INVALID.message, INVALID.status);
   if (query.view === "wine") return readWine(request, query);
+  if (query.view === "find") return readFound(request, query);
+  if (query.view === "choices") return readChoices(request, query);
   if (query.view === "mine" && query.text === undefined) return readMine(query);
   return notReady();
 }

@@ -150,6 +150,7 @@ const UP = forms(
   ...BOTH, "create schema \\w+", "create table NAME\\(.*\\)", "create (?:unique )?index \\w+ on NAME(?:\\(| using ).*",
   "create trigger \\w+ .* on NAME .*execute function NAME\\(.*\\)", "alter table NAME (?:enable row level security|add column \\w+ .*)",
   "insert into NAME\\([^()]*\\) values(?:,?\\((?:[^()]|\\([^()]*\\))*\\))+",
+  "select NAME\\((\\w+)\\) from NAME \\1",
 );
 // Not "drop trigger", nor a policy: Supabase then also locks its own tables of sign-in, photos and live updates, and waits for each of
 // them (supautils.drop_trigger_grants). A trigger goes with its function: "drop function ... cascade".
@@ -249,6 +250,16 @@ const CHECKS = {
     ...up.filter((statement) => !UP.test(statement.head) && !onlyLooks(statement)),
     ...opening(down).rest.filter((statement) => !DOWN.test(statement.head) && !onlyLooks(statement, BUCKET) && !isGuard(statement)),
   ].map(({ head }) => `${head}: these checks can't read this form`),
+
+  "fills only its own tables from the rows that are there": ({ up, made }: Migration) =>
+    each(up, "select (NAME)\\(\\w+\\) from ").flatMap((name) => {
+      const by = made.find((one) => one.kind === "function" && one.name === name), own = made.filter(({ kind }) => kind === "table").map((one) => one.name);
+      const reads = made.filter(({ statement }) => / (?:stable|immutable) /.test(statement.head)).map((one) => one.name);
+      const rest = (by?.statement.bodies ?? []).flatMap(statements).map(({ head }) => head
+        .replace(new RegExp(`\\b(?:insert into|delete from) (${NAME})`, "g"), (all, table) => (own.includes(table) ? "" : all))
+        .replace(new RegExp(`\\b(${NAME})\\(`, "g"), (all, called) => (reads.includes(called) ? "(" : all)));
+      return by && !rest.some((head) => CHANGES.test(head)) ? [] : [`${name}: fills more than the tables made here`];
+    }),
 
   "makes no overload": ({ made, down }: Migration) => [made, functionsIn(down)].flatMap((list) =>
     list.filter(({ name }, i) => list.findIndex((other) => other.name === name) < i).map(({ name }) => `${name}: made twice, or an overload`)),
@@ -415,6 +426,16 @@ notify pgrst,'reload schema';`;
     const loud = (sql: string) => sql.replace(/\b(create|table|function|grant|execute|on|to|drop|lock|revoke|all|from|alter|do|insert|delete)\b/g, (word) => word.toUpperCase())
       .replace(/^/gm, "  /* note; */ ").replace(/$/gm, " -- ' ; $$");
     expect(sample(loud(UP), loud(DOWN))).toEqual([]);
+  });
+
+  it("accepts a function that fills a table made here, and nothing more", () => {
+    const fill = (body: string, name = "shop.fill") => sample(more(swap(UP, "revoke all on all functions in schema shop", `create function shop.fill(p public.actors) returns void language sql volatile set search_path='' as $$ ${body} $$;
+create function shop.fold(p text) returns text language sql immutable set search_path='' as $$ select lower(p) $$;\nrevoke all on all functions in schema shop`), `select ${name}(p) from public.actors p`), DOWN);
+    const good = "delete from shop.keys where id=p.actor_id;insert into shop.keys(id) select p.actor_id where shop.fold('A')='a'";
+    expect(fill(good)).toEqual([]);
+    for (const bad of ["insert into public.people(id) select p.actor_id", "delete from public.actors", "update public.actors set email=null", `${good};select public.left()`])
+      expect(fill(bad)).toEqual(["shop.fill: fills more than the tables made here"]);
+    expect(fill(good, "public.is_member")).toEqual(["public.is_member: fills more than the tables made here"]);
   });
 
   it("wants the answers of new commands deleted, and no others", () => {

@@ -1,0 +1,187 @@
+import { act, createElement, type ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { SAFETY_REFUSALS } from "@/domains/pilot/safety/port";
+import { cleanup, click, mount } from "@/test/render";
+import { askedOf, findAddress, type Asked } from "./find-address";
+import { FindClient } from "./find-client";
+import WinesPage from "./page";
+import { ADA, backToTab, button, installWinesServer, later, row, server, sessionChanged, uuid, visible } from "./wines.test-helper";
+
+vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
+const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
+
+installWinesServer();
+afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); router.push.mockReset(); router.replace.mockReset(); });
+const open = (asked: Asked = {}) => mount(<FindClient asked={asked} />);
+const finds = () => server.reads.filter(({ view }) => view === "find");
+const links = (page: Element) => [...page.querySelectorAll("a")].map((one) => [one.textContent, one.getAttribute("href")]);
+const field = (page: Element, label: string) => {
+  const id = [...page.querySelectorAll("label")].find((one) => one.textContent === label)!.htmlFor;
+  return page.querySelector<HTMLInputElement | HTMLSelectElement>(`[id="${id}"]`)!;
+};
+const fill = (page: Element, label: string, value: string) => act(async () => {
+  const input = field(page, label), kind = input instanceof HTMLSelectElement ? HTMLSelectElement : HTMLInputElement;
+  Object.getOwnPropertyDescriptor(kind.prototype, "value")!.set!.call(input, value);
+  input.dispatchEvent(new Event(input instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
+});
+const submit = (page: Element) => act(async () => { page.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+
+describe("finding a wine", () => {
+  it("shows a visitor every wine there is, with where it comes from and a way to its page", async () => {
+    server.rows = [row(1, { name: "Cuvée Modèle" }), row(2, { style: null, region: null, country: null, years: null })];
+    const page = await open(), text = visible(page);
+    expect(finds()).toEqual([{ view: "find", from: "page" }]);
+    for (const words of ["Every wine", "2 wines.", "Cuvée ModèleClos ExempleRed, Gard, FranceVintages 2018 to 2020", "Added by a member. Not checked yet."]) expect(text).toContain(words);
+    expect(page.querySelector("li a")!.getAttribute("href")).toBe(`/pilot/wines?id=${uuid(1)}`);
+    expect(links(page).at(-1)).toEqual(["Add a wine", "/pilot/wines?add=yes"]);
+  });
+
+  it("puts what is asked for in the address, where it can be shared", async () => {
+    const page = await open();
+    await fill(page, "Producer, wine or year", "  exemple ");
+    await fill(page, "Country", "Italia");
+    await fill(page, "Region", "Puglia");
+    await fill(page, "From year", "2010");
+    await submit(page);
+    expect(router.push).toHaveBeenCalledWith("/pilot/wines?text=exemple&country=Italia&region=Puglia&fromYear=2010", { scroll: false });
+    await fill(page, "Country", "France");
+    expect(field(page, "Region").value).toBe("");
+  });
+
+  it("asks for what the address says, and says how well each wine fits", async () => {
+    server.rows = [row(1), row(2, { producer: "Tenuta Prova" })];
+    const page = await open({ text: "prova", country: "Italia", order: "oldest" });
+    expect(finds()).toEqual([{ view: "find", from: "page", text: "prova", country: "Italia", order: "oldest" }]);
+    expect(visible(page)).toContain("What we found1 wine.");
+    expect(visible(page)).toContain("Every word matches");
+    expect([field(page, "Producer, wine or year").value, field(page, "Country").value, page.querySelector("details")!.open]).toEqual(["prova", "Italia", true]);
+  });
+
+  it("offers to add the wine when nothing is found, and keeps the words that were typed out of that address", async () => {
+    const page = await open({ text: "clos nulle part" });
+    expect(visible(page)).toContain("No wine found.");
+    expect(links(page)).toEqual([["Add a wine", "/pilot/wines?add=yes"]]);
+  });
+
+  it("says which years it can take, and asks nothing", async () => {
+    const page = await open();
+    await fill(page, "From year", "2020");
+    await fill(page, "To year", "2010");
+    await submit(page);
+    expect(page.querySelector("[role=alert]")!.textContent).toBe("Give years between 1800 and 2200, the earlier one first.");
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("goes on from the last wine, moves the focus to the first new one, and tries again after no answer", async () => {
+    server.rows = [1, 2, 3].map((n) => row(n));
+    server.limit = 2;
+    const page = await open();
+    expect(visible(page)).toContain("2 wines, and there are more.");
+    server.onRead = async () => { throw new TypeError("Failed to fetch"); };
+    await click(button(page, "Show more"));
+    expect(page.querySelectorAll("li")).toHaveLength(2);
+    server.onRead = async (reply) => reply();
+    await click(button(page, "Try again"));
+    expect(visible(page)).toContain("3 wines.");
+    expect(document.activeElement).toBe(page.querySelectorAll("li")[2]);
+    expect(button(page, "Show more")).toBeUndefined();
+  });
+
+  it("offers no other try for more wines when that would end the same, and the way to the age answer when that is missing", async () => {
+    server.rows = [1, 2, 3].map((n) => row(n));
+    server.limit = 2;
+    for (const [code, ways] of [["SETUP_ACTOR_DISABLED", []], ["PEOPLE_AGE_NEEDED", ["Answer on Your profile"]]] as const) {
+      server.onRead = async (reply) => reply();
+      const page = await open();
+      server.onRead = async () => Response.json({ code, message: "No." }, { status: 403 });
+      await click(button(page, "Show more"));
+      expect(page.querySelectorAll("li")).toHaveLength(2);
+      expect(page.querySelector("[role=alert]")!.textContent).toBe("No.");
+      expect([button(page, "Try again"), button(page, "Show more")]).toEqual([undefined, undefined]);
+      expect(links(page).map(([words]) => words).filter((words) => words === "Answer on Your profile")).toEqual(ways);
+      await cleanup();
+    }
+  });
+
+  it("says a style and the usual order in words, also when no wine has that style", async () => {
+    const page = await open(askedOf({ style: "fortified", order: "best" }));
+    const style = field(page, "Style") as HTMLSelectElement;
+    expect([style.value, style.selectedOptions[0].textContent, field(page, "Order").value]).toEqual(["fortified", "Fortified", ""]);
+    expect(page.textContent).not.toContain("best");
+  });
+
+  it("keeps the parts that were opened over a return to the tab, and asks again after another sign-in", async () => {
+    server.rows = [1, 2, 3].map((n) => row(n));
+    server.limit = 2;
+    const page = await open();
+    await click(button(page, "Show more"));
+    await backToTab();
+    expect([page.querySelectorAll("li").length, finds().length]).toEqual([3, 2]);
+    await sessionChanged();
+    expect([page.querySelectorAll("li").length, finds().length]).toEqual([2, 3]);
+  });
+
+  it("shows only the answer to what was asked last", async () => {
+    server.rows = [row(1), row(2, { producer: "Tenuta Prova" })];
+    const slow = later();
+    server.onRead = async (reply, query) => { if (query.view === "find") await slow.wait; return reply(); };
+    const page = await open({ text: "exemple" });
+    expect(visible(page)).toContain("Looking for wines…");
+    await slow.release();
+    expect(visible(page)).toContain("1 wine.");
+  });
+
+  it("asks a visitor for their age first, and shows any other refusal", async () => {
+    server.onRead = async () => Response.json({ code: "PEOPLE_AGE_NEEDED", message: "Confirm your age." }, { status: 403 });
+    window.history.replaceState(null, "", "/pilot/wines?text=prova");
+    const page = await open({ text: "prova" });
+    expect(router.replace.mock.calls.length + page.querySelectorAll("[role=alert]").length).toBeGreaterThan(0);
+    await cleanup();
+    server.onRead = async () => Response.json({ code: "SAFETY_NOT_OPEN", message: SAFETY_REFUSALS.SAFETY_NOT_OPEN.message }, { status: 403 });
+    expect(visible(await open())).toContain(SAFETY_REFUSALS.SAFETY_NOT_OPEN.message);
+  });
+
+  it("still finds by words when what to browse by can't be read", async () => {
+    server.rows = [row(1)];
+    server.onRead = async (reply, query) => { if (query.view === "choices") throw new TypeError("Failed to fetch"); return reply(); };
+    const page = await open({ country: "France" });
+    expect(visible(page)).toContain("1 wine.");
+    expect(field(page, "Country").value).toBe("France");
+  });
+});
+
+describe("what to browse by", () => {
+  const regions = (page: Element) => [...field(page, "Region").querySelectorAll("option")].map(({ value }) => value).filter(Boolean);
+  const countries = (page: Element) => field(page, "Country").querySelectorAll("option").length;
+
+  it("never offers the regions of the country before, also when the new ones can't be read", async () => {
+    const page = await open({ country: "France" });
+    expect(regions(page)).toEqual(["Gard"]);
+    server.onRead = async (reply, query) => { if (query.view === "choices") throw new TypeError("Failed to fetch"); return reply(); };
+    await fill(page, "Country", "Italia");
+    expect([regions(page), countries(page)]).toEqual([[], 3]);
+  });
+
+  it("goes when the sign-in changes and the next person is refused", async () => {
+    const page = await open();
+    expect([regions(page), countries(page)]).toEqual([["Gard"], 3]);
+    server.onRead = async () => Response.json({ code: "PEOPLE_AGE_NEEDED", message: "Confirm your age." }, { status: 403 });
+    await sessionChanged();
+    expect([regions(page), countries(page)]).toEqual([[], 1]);
+  });
+});
+
+describe("the address", () => {
+  it("leaves out what the server would refuse, so an odd link still opens", () => {
+    expect(askedOf({ text: ["a", "b"], style: "blue", country: " France ", fromYear: "abc", toYear: "2010", order: "newest", cursor: "x", tenantId: ADA })).toEqual({ country: "France", toYear: "2010", order: "newest" });
+    expect(askedOf({ fromYear: "2020", toYear: "2010", grape: "Syrah" })).toEqual({ grape: "Syrah" });
+    expect(findAddress({})).toBe("/pilot/wines");
+  });
+
+  it("opens finding, adding or one wine", async () => {
+    const at = async (params: Record<string, string>) => (await mount(await WinesPage({ searchParams: Promise.resolve(params) }))).querySelector("h1")!.textContent;
+    expect([await at({}), await at({ add: "yes" }), await at({ id: "broken" })]).toEqual(["Wines", "Add a wine", "Wine"]);
+  });
+});

@@ -1,0 +1,32 @@
+import Link from "next/link";
+
+import { FITS, WINE_STYLES, type Fit, type FoundWine } from "@/domains/pilot/wines/port";
+import { guarded } from "@/lib/pilot/guarded-link";
+import { Source } from "./wine-facts";
+import { wineAddress } from "./wines-api";
+
+/** A wine that has a page, as a list names it. */
+export type WinePageRow = Omit<Extract<FoundWine, { from: "page" }>, "fit"> & { fit?: Fit | null };
+
+function yearsOf(years: WinePageRow["years"]): string | null {
+  if (years === null) return null;
+  return years.first === years.last ? `Vintage ${years.first}` : `Vintages ${years.first} to ${years.last}`;
+}
+
+/** One wine in a list, and the way to its page. It says how well it fits the words, and never that it is the one. */
+export function WineRow({ wine: { wineId, producer, name, style, region, country, years, origin, fit } }: { wine: WinePageRow }) {
+  const href = wineAddress({ wineId, editionId: null });
+  const about = [style && WINE_STYLES[style], region, country].filter(Boolean).join(", "), listed = yearsOf(years);
+  return (
+    <li tabIndex={-1} className="py-md focus-ring">
+      <Link href={href} onClick={guarded(href)} className="block min-h-11 rounded-md text-control focus-ring">
+        <span className="block font-serif text-subheading underline-offset-4 hover:underline wrap-anywhere">{name}</span>
+        <span className="block font-medium wrap-anywhere">{producer}</span>
+        {about ? <span className="block text-ink-soft wrap-anywhere">{about}</span> : null}
+        {listed ? <span className="block text-ink-soft">{listed}</span> : null}
+        {fit ? <span className="block text-ink-soft">{FITS[fit]}</span> : null}
+      </Link>
+      <Source origin={origin} />
+    </li>
+  );
+}

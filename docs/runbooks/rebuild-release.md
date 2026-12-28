@@ -582,12 +582,31 @@ To stop new posts and comments at once: `update public.surface_switches set is_o
 What was written stays readable. Deleting, sharing a post with fewer people, reporting and blocking go on. Until step 4 the page
 opens, and a post is refused with a reason in words.
 
+### Migration 0215 on a database in use
+
+0215 adds five generated columns to `wine_pages`, three internal tables (every word once, each word
+with one letter left out, and the words of every page) and two reading
+functions, and the gate before a label photo is read.
+
+- **It rewrites `wine_pages` and locks it while it runs**, and then makes the words of every page. Reading and adding wines wait for
+  that long. Adding fifty thousand pages with their words took about half a minute on a laptop.
+- **A search stops after four seconds** and the page says that it could not load. On fifty thousand pages the slowest search we tried took
+  about 0.4 seconds on a laptop, and half a second with fifty thousand more pages whose words all begin or end the same.
+- **Known limit: one search may use all of its four seconds.** Many starts of one word (`aa`, `aaa` and so on), typed where tens of
+  thousands of pages were made with words that all begin that way, are not bounded otherwise. The time limit then stops the search. How
+  many pages one person can add in an hour is limited.
+- **Finding needs no switch.** It shows what `wine_page` let people add. Adding stays off until that switch is on.
+- **It switches no label reader on.** There is none: `/api/pilot/label` refuses a photo with `LABEL_READER_OFF` before it reads it.
+  Nobody may call `start_label_reading` either: the migration that comes with a reader grants it to `authenticated`.
+- **The undo loses nothing that somebody wrote.** The words are made again from the pages. It stops with
+  `FIND_WINES_DOWN_REQUIRES_NO_READING` while somebody started to read a label in the last hour.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213` and `0214`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214` and `0215`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
