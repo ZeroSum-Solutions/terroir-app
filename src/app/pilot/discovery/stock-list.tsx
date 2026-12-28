@@ -1,6 +1,7 @@
 "use client";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, Search, X } from "lucide-react";
+import { PressButton } from "@/components/terroir-ui/press-button";
 import { cn } from "@/lib/utils";
 import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
 import type { WineSearch } from "@/domains/wine-knowledge/find-wines";
@@ -18,6 +19,8 @@ type Props = WineRowActions & {
   /** The advice request, and anything that has to be read before the wines. */ children: ReactNode;
 };
 
+/** How many wines are drawn at first, and with each press. A whole cellar at once makes a phone slow. */
+const ROWS = 100;
 const CHIP = "min-h-11 rounded-pill border px-md text-control font-medium focus-ring disabled:cursor-not-allowed disabled:border-rule disabled:bg-surface-sunken disabled:text-ink-disabled";
 const chip = (on: boolean) => cn(CHIP, on ? "border-transparent bg-surface-inverse text-on-inverse" : "border-rule-strong bg-surface text-ink");
 
@@ -26,8 +29,13 @@ export function StockList({ children, ...p }: Props) {
   const chosen = p.selectionIds.length;
   const missing = p.search?.nearest?.missing ?? [];
   const matches = new Map([...p.search?.matches ?? [], ...p.search?.nearest?.matches ?? []].map(m => [m.packageId, m]));
+  const listed = `${p.filter} ${p.query}`;
+  /** How far down one search and filter a person went. Another search starts at the top again. */
+  const [reach, setReach] = useState({ listed, rows: ROWS });
+  const rows = reach.listed === listed ? reach.rows : ROWS;
+  const rest = p.visible.length - rows;
   const shown = missing.length
-    ? `No match for ${listWords(missing, "or")}.${p.nearest.length ? ` ${plural(p.nearest.length, "wine comes", "wines come")} near.` : ""}` : `${plural(p.visible.length, "wine", "wines")} shown.`;
+    ? `No match for ${listWords(missing, "or")}.${p.nearest.length ? ` ${plural(p.nearest.length, "wine comes", "wines come")} near.` : ""}` : rest > 0 ? `${plural(p.visible.length, "wine", "wines")} found, the first ${rows} shown.` : `${plural(p.visible.length, "wine", "wines")} shown.`;
   const status = p.adviceOn
     ? `${shown} ${chosen} of ${SHORTLIST_LIMIT} chosen for advice. ${p.selectionNotice || (chosen === SHORTLIST_LIMIT ? "Remove a chosen wine to add another." : "Filtering keeps your choices.")}`
     : shown;
@@ -37,6 +45,13 @@ export function StockList({ children, ...p }: Props) {
   const [picked, setPicked] = useState<{ query: string; id: string | null } | null>(null);
   const openId = picked?.query === p.query ? picked.id : p.search ? p.visible[0]?.packageId ?? null : null;
   const field = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null), firstNew = useRef<number | null>(null);
+  // The button moves below the new wines or goes, so the first new wine takes the focus.
+  useEffect(() => {
+    if (firstNew.current === null) return;
+    list.current?.children[firstNew.current]?.querySelector("button")?.focus();
+    firstNew.current = null;
+  }, [rows]);
   const row = (c: AdviceCandidate) => <WineRow key={c.packageId} c={c} match={matches.get(c.packageId)} open={c.packageId === openId} onOpen={open => setPicked({ query: p.query, id: open ? c.packageId : null })} {...p} />;
   return <section aria-labelledby="discovery-stock-heading">
     <div className="relative">
@@ -66,7 +81,8 @@ export function StockList({ children, ...p }: Props) {
     </div>
     <p role="status" aria-atomic="true" className={statusAdds ? "mt-3xs text-control text-ink-soft" : "sr-only"}>{status}</p>
     {p.search ? <ReadAs search={p.search} /> : null}
-    <div className="mt-3xs">{p.visible.map(row)}</div>
+    <div ref={list} className="mt-3xs">{p.visible.slice(0, rows).map(row)}</div>
+    {rest > 0 ? <PressButton className="mt-md" onClick={() => { firstNew.current = rows; setReach({ listed, rows: rows + ROWS }); }}>Show {Math.min(rest, ROWS)} more</PressButton> : null}
     {!p.stock.length ? <p className="mt-sm">No wines are in stock here right now.</p>
       : p.hidden ? <p className="mt-sm">{plural(p.hidden, "wine in stock matches", "wines in stock match")} this search, but the wine facts filter hides {p.hidden === 1 ? "it" : "them"}. Choose “All wines” in the filter to see {p.hidden === 1 ? "it" : "them"}.</p>
       : !p.visible.length && !p.nearest.length ? <p className="mt-sm">No wines match this search{p.canFilter ? " and filter" : ""}.{p.adviceOn ? " Your chosen wines are unchanged." : ""}</p> : null}

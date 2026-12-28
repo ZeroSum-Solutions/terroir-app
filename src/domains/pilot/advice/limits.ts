@@ -1,7 +1,7 @@
 /** The most recorded facts about one wine that a request for advice names. A wine keeps every fact it has, however many. */
 export const ADVICE_RECORD_LIMIT = 100;
 /** The most wines Discover lists, and the most recorded facts it reads for them. */
-export const DISCOVER_WINE_LIMIT = 1000;
+export const DISCOVER_WINE_LIMIT = 5000;
 export const DISCOVER_FACT_LIMIT = 10_000;
 /**
  * The longest advice request the contract allows: 8 wines, each with 100 ids and a label of 12,300 characters

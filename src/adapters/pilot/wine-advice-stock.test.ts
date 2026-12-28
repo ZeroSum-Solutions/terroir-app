@@ -266,7 +266,7 @@ describe("how much Discover can read", () => {
     expect(rowsRead.pilot_wine_fact_assertions).toBeLessThan(20_001);
   });
   it("says so when there are too many wines or facts, instead of failing without a reason", async () => {
-    const many = Array.from({ length: 1001 }, (_, i) => lot(2000 + i, 1, identity(5000 + i)));
+    const many = Array.from({ length: 5001 }, (_, i) => lot(2000 + i, 1, identity(10_000 + i)));
     await expect(readAdviceCandidates(db({ lots: many }).client, scope)).rejects.toBeInstanceOf(DiscoverTooLargeError);
     const facts = Array.from({ length: 10_001 }, (_, i) => fact(10_000 + i));
     await expect(readAdviceCandidates(db({ lots: [lot(20, 1)], facts }).client, scope)).rejects.toBeInstanceOf(DiscoverTooLargeError);

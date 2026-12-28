@@ -49,6 +49,22 @@ describe("finding a wine with no advice service connected", () => {
     expect(container.querySelector("[data-why]")).toBeNull();
     expect(container.textContent).not.toContain("connected yet");
   });
+  it("draws a large cellar 100 wines at a time, finds the last wine by name, and starts each search at the top", async () => {
+    const cellar = Array.from({ length: 1300 }, (_, i) => wine(1000 + i, `Exemplier ${String(i).padStart(4, "0")}`, null));
+    fetchMock.mockImplementation(async () => Response.json({ ...workspace, candidates: cellar }));
+    await act(async () => root.render(<DiscoveryClient />));
+    const more = () => [...container.querySelectorAll("button")].find(b => /^Show \d+ more$/.test(b.textContent ?? ""));
+    expect(container.querySelector("#discovery-stock-heading")!.textContent).toBe("In stock · 1300 wines");
+    expect(names()).toHaveLength(100);
+    await act(async () => more()!.click());
+    expect(names()).toHaveLength(200);
+    expect(document.activeElement?.textContent).toBe("Exemplier 0100");
+    await search("1299");
+    expect(names()).toContain("Exemplier 1299");
+    await search("exemplier");
+    expect(names()).toHaveLength(100);
+    expect(container.textContent).toContain("1300 wines found, the first 100 shown.");
+  });
   it("shows why a wine suits a dish and which recorded facts say so", async () => {
     await act(async () => root.render(<DiscoveryClient />));
     await search("steak");
