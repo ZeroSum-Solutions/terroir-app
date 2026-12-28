@@ -584,11 +584,13 @@ opens, and a post is refused with a reason in words.
 
 ### Migration 0215 on a database in use
 
-0215 adds five generated columns to `wine_pages`, an internal table with the words of every page and two reading functions, and the
-gate before a label photo is read.
+0215 adds five generated columns to `wine_pages`, two internal tables (every word once, and the words of every page) and two reading
+functions, and the gate before a label photo is read.
 
 - **It rewrites `wine_pages` and locks it while it runs**, and then makes the words of every page. Reading and adding wines wait for
   that long. Adding fifty thousand pages with their words took about half a minute on a laptop.
+- **A search stops after four seconds** and the page says that it could not load. On fifty thousand pages the slowest search we tried took
+  about a third of a second on a laptop.
 - **Finding needs no switch.** It shows what `wine_page` let people add. Adding stays off until that switch is on.
 - **It switches no label reader on.** There is none: `/api/pilot/label` refuses a photo with `LABEL_READER_OFF` before it reads it.
 - **The undo loses nothing that somebody wrote.** The words are made again from the pages. It stops with

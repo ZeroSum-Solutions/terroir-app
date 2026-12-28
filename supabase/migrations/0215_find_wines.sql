@@ -30,9 +30,9 @@ create function member_internal.find_words(p text,p_joined boolean) returns text
  select coalesce(array_agg(left(w,100) order by n) filter(where w<>''),'{}')
  from regexp_split_to_table(case when p_joined then regexp_replace(member_internal.fold_text(p),'[''’]|(?<=l)·(?=l)','','g') else member_internal.fold_text(p) end,
   '[^[:alnum:]]+') with ordinality x(w,n) $$;
--- For comparing a whole value, and for the order of a list.
+-- For comparing a whole value, of which nothing is cut, and for the order of a list.
 create function member_internal.plain_text(p text) returns text language sql immutable set search_path='' as $$
- select array_to_string(member_internal.find_words(p,false),' ') $$;
+ select btrim(regexp_replace(member_internal.fold_text(p),'[^[:alnum:]]+',' ','g'),' ') $$;
 create function member_internal.plain_name(p text) returns text language sql immutable set search_path='' as $$
  select left(member_internal.plain_text(p),100) $$;
 create function member_internal.plain_list(p text[]) returns text[] language sql immutable set search_path='' as $$
@@ -57,22 +57,24 @@ alter table public.wine_pages
 create index wine_pages_plain_idx on public.wine_pages(producer_plain,name_plain,wine_id);
 create index wine_page_editions_year_idx on public.wine_page_editions(year,wine_id);
 
--- Every word a page can be found by, in each form it can be typed in. `named` says which words of the two names it is a form of,
--- and `names` how many words those have, so that the words nobody typed can be counted.
+-- Every word that some page has or had, once. A typed word is compared with these, not with each page that has them. None is taken
+-- away: a word without a page finds nothing.
+create table member_internal.wine_words (word text collate "C" primary key);
+create index wine_words_end_idx on member_internal.wine_words(reverse(word) collate "C");
+-- Every word a page can be found by, in each form it can be typed in. `named` has a bit for each word of the two names, and a 1 for
+-- those that this is a form of, so that the words nobody typed can be counted.
 create table member_internal.wine_page_words (
  wine_id uuid not null references public.wine_pages(wine_id) on delete cascade,
  word text collate "C" not null,
- named integer[] not null,
- names integer not null,
+ named bit varying not null,
  primary key(wine_id,word)
 );
 create index wine_page_words_word_idx on member_internal.wine_page_words(word,wine_id);
-create index wine_page_words_end_idx on member_internal.wine_page_words(reverse(word) collate "C");
 
 create function member_internal.index_wine_page(p public.wine_pages) returns void
 language sql volatile security definer set search_path='' as $$
  delete from member_internal.wine_page_words w where w.wine_id=p.wine_id;
- with part as (
+ with part as materialized (
   select t.part,row_number() over(order by t.n)::integer n
   from regexp_split_to_table(member_internal.fold_text(p.producer||' '||p.name),'[^[:alnum:]''’·]+') with ordinality t(part,n) where t.part ~ '[[:alnum:]]'
  ), form as (
@@ -80,8 +82,12 @@ language sql volatile security definer set search_path='' as $$
   union all
   select x.word,null from unnest(array[p.region,p.country]||p.grapes) f(value) cross join lateral unnest(member_internal.find_words(f.value,true)||member_internal.find_words(f.value,false)) x(word)
  )
- insert into member_internal.wine_page_words(wine_id,word,named,names)
- select p.wine_id,f.word,coalesce(array_agg(distinct f.n) filter(where f.n is not null),'{}'),(select count(*) from part) from form f group by f.word $$;
+ insert into member_internal.wine_page_words(wine_id,word,named)
+ select p.wine_id,f.word,coalesce(bit_or(b.bits) filter(where f.n is not null),z.zero) from form f
+  cross join (select repeat('0',count(*)::integer)::varbit zero from part) z
+  cross join lateral (select case when f.n is null then z.zero else set_bit(z.zero,f.n-1,1) end bits) b group by f.word,z.zero;
+ -- In one order, so that two pages with the same new words don't wait for each other.
+ insert into member_internal.wine_words(word) select w.word from member_internal.wine_page_words w where w.wine_id=p.wine_id order by w.word on conflict do nothing $$;
 create function member_internal.wine_page_changed() returns trigger language plpgsql volatile security definer set search_path='' as $$
 begin
  perform member_internal.index_wine_page(new);
@@ -99,38 +105,43 @@ language sql stable security definer set search_path='' as $$
 
 -- How well each page fits the words: fitOf. A year fits a page with that vintage, and "nv" one with a non-vintage. A word is near
 -- when it is the start of one, or one slip away from one of five letters or more. One slip leaves the first or the last letters
--- as they are, so the two indexes find them all. A word typed twice counts twice, and is looked up once.
+-- as they are, so the two indexes find them all. A word typed twice counts twice.
+-- However much is typed, a word that many pages have is compared once, and a page's word is read once: each typed word is a bit,
+-- `same` has those that are this word and `any` those that are near too.
 create function member_internal.fit_wines(p_text text) returns table(wine_id uuid,fit text,missing integer,others integer)
 language sql stable security definer set search_path='' as $$
- with asked as materialized (
-  select x.word collate "C" word,count(*) times,x.word ~ '^[[:alpha:]]+$' letters,char_length(x.word) size,greatest(2,(char_length(x.word)-1)/2) sure,sum(count(*)) over() total
-  from unnest(member_internal.find_words(p_text,true)) x(word) group by x.word
- ), hit(word,times,wine_id,near,named) as (
-  select a.word,a.times,w.wine_id,2 near,w.named from asked a join member_internal.wine_page_words w on w.word=a.word
+ with typed as (select x.word collate "C" word,x.n::integer n,count(*) over()::integer total from unnest(member_internal.find_words(p_text,true)) with ordinality x(word,n)
+ ), asked as materialized (
+  select t.word,bit_or(set_bit(repeat('0',t.total)::varbit,t.n-1,1)) bits,repeat('0',t.total)::varbit zero,t.word collate "default" ~ '^[[:alpha:]]+$' letters,
+   char_length(t.word) size,greatest(2,(char_length(t.word)-1)/2) sure from typed t group by t.word,t.total
+ ), near as (
+  select a.bits same,a.bits any_bits,v.word from asked a join member_internal.wine_words v on v.word=a.word
   union all
-  select a.word,a.times,w.wine_id,1,w.named from asked a join member_internal.wine_page_words w on w.word>a.word and w.word<a.word||chr(1114111) where a.letters and a.size>1
+  select a.zero,a.bits,v.word from asked a join member_internal.wine_words v on v.word>a.word and v.word<a.word||chr(1114111) where a.letters and a.size>1
   union all
-  select a.word,a.times,w.wine_id,1,w.named from asked a join member_internal.wine_page_words w on w.word>=left(a.word,a.sure) and w.word<left(a.word,a.sure)||chr(1114111)
-  where a.letters and a.size>=4 and char_length(w.word) between greatest(5,a.size-1) and a.size+1 and w.word collate "default" ~ '^[[:alpha:]]+$' and member_internal.one_letter_slip(a.word,w.word)
+  select a.zero,a.bits,v.word from asked a join member_internal.wine_words v on v.word>=left(a.word,a.sure) and v.word<left(a.word,a.sure)||chr(1114111)
+  where a.letters and a.size>=4 and char_length(v.word) between greatest(5,a.size-1) and a.size+1 and v.word collate "default" ~ '^[[:alpha:]]+$' and member_internal.one_letter_slip(a.word,v.word)
   union all
-  select a.word,a.times,w.wine_id,1,w.named from asked a join member_internal.wine_page_words w on reverse(w.word) collate "C">=left(reverse(a.word),a.sure) collate "C"
-   and reverse(w.word) collate "C"<(left(reverse(a.word),a.sure)||chr(1114111)) collate "C"
-  where a.letters and a.size>=4 and char_length(w.word) between greatest(5,a.size-1) and a.size+1 and w.word collate "default" ~ '^[[:alpha:]]+$' and member_internal.one_letter_slip(a.word,w.word)
+  select a.zero,a.bits,v.word from asked a join member_internal.wine_words v on reverse(v.word) collate "C">=left(reverse(a.word),a.sure) collate "C"
+   and reverse(v.word) collate "C"<(left(reverse(a.word),a.sure)||chr(1114111)) collate "C"
+  where a.letters and a.size>=4 and char_length(v.word) between greatest(5,a.size-1) and a.size+1 and v.word collate "default" ~ '^[[:alpha:]]+$' and member_internal.one_letter_slip(a.word,v.word)
+ ), meant as materialized (select n.word,bit_or(n.same) same,bit_or(n.any_bits) any_bits from near n group by n.word
+ ), hit as (
+  select w.wine_id,m.same,m.any_bits,w.named from meant m join member_internal.wine_page_words w on w.word=m.word
   union all
-  select a.word,a.times,e.wine_id,2,'{}' from asked a join public.wine_page_editions e on e.year=case when a.word ~ '^[0-9]{4}$' then a.word::integer end
+  select e.wine_id,a.bits,a.bits,null from asked a join public.wine_page_editions e on e.year=case when a.word ~ '^[0-9]{4}$' then a.word::integer end
   union all
-  select a.word,a.times,e.wine_id,2,'{}' from asked a join public.wine_page_editions e on e.year is null where a.word='nv'
- ), word as (select h.wine_id,h.times,max(h.near) near from hit h group by h.word,h.times,h.wine_id
- ), page as (select w.wine_id,sum(w.times) found,bool_or(w.near=1) nearly,(select max(a.total) from asked a) total from word w group by w.wine_id
- ), typed as (select h.wine_id,count(distinct x.n) names from hit h cross join lateral unnest(h.named) x(n) group by h.wine_id)
- select p.wine_id,case when p.found<p.total then 'part' when p.nearly then 'close' else 'exact' end,(p.total-p.found)::integer,
-  ((select w.names from member_internal.wine_page_words w where w.wine_id=p.wine_id limit 1)-coalesce(t.names,0))::integer
- from page p left join typed t on t.wine_id=p.wine_id where p.found*2>=p.total $$;
+  select e.wine_id,a.bits,a.bits,null from asked a join public.wine_page_editions e on e.year is null where a.word='nv'
+ ), page as (
+  select h.wine_id,bit_or(h.same) same,bit_or(h.any_bits) any_bits,bit_or(h.named) named from hit h group by h.wine_id having bit_count(bit_or(h.any_bits))*2>=length(bit_or(h.any_bits)))
+ select p.wine_id,case when bit_count(p.any_bits)<length(p.any_bits) then 'part' when p.same<>p.any_bits then 'close' else 'exact' end,(length(p.any_bits)-bit_count(p.any_bits))::integer,
+  coalesce(length(p.named)-bit_count(p.named),(select length(w.named) from member_internal.wine_page_words w where w.wine_id=p.wine_id limit 1))::integer
+ from page p $$;
 
 -- `find`: twenty pages and the place after them. A place holds what the last row was ordered by, and a digest of what was asked:
--- with another question it is refused.
+-- with another question it is refused. PostgREST puts the time limit on the whole call, before the call starts.
 create function public.public_find_wines(p_query jsonb) returns jsonb
-language plpgsql stable security definer set search_path='' as $$
+language plpgsql stable security definer set search_path='' set statement_timeout='4s' as $$
 declare fields constant text[]:=array['view','text','from','style','country','region','grape','fromYear','toYear','order','cursor'];
  words text;way text;low integer;high integer;asked text;place jsonb;answer jsonb;
 begin
@@ -149,7 +160,10 @@ begin
  if p_query?'cursor' then
   begin
    place:=convert_from(decode(p_query->>'cursor','base64'),'UTF8')::jsonb;
-   if jsonb_typeof(place) is distinct from 'array' or jsonb_array_length(place)<>8 or place->>7 is distinct from asked then raise exception using errcode='22023',message='place';end if;
+   -- Four numbers and four texts. A null compares with nothing, so it would be an empty page.
+   if jsonb_typeof(place) is distinct from 'array' or place->>7 is distinct from asked
+    or (select string_agg(jsonb_typeof(x),' ' order by n) from jsonb_array_elements(place) with ordinality u(x,n)) is distinct from 'number number number number string string string string' then
+    raise exception using errcode='22023',message='place';end if;
    -- The casts below can't fail after these.
    perform (place->>0)::integer,(place->>1)::integer,(place->>2)::integer,(place->>3)::integer,(place->>6)::uuid;
   exception when others then raise exception using errcode='22023',message='WINES_REQUEST_INVALID';end;
@@ -185,7 +199,7 @@ end $$;
 -- `choices`: what the listed pages can be browsed by. Values that differ only in case, accents or signs are one, in the words of
 -- the page that was added first.
 create function public.public_wine_choices(p_country text) returns jsonb
-language plpgsql stable security definer set search_path='' as $$
+language plpgsql stable security definer set search_path='' set statement_timeout='4s' as $$
 declare answer jsonb;
 begin
  if char_length(p_country) not between 1 and 200 then raise exception using errcode='22023',message='WINES_REQUEST_INVALID';end if;
@@ -217,7 +231,9 @@ begin
  perform member_internal.assert_can_act(mine.actor_id,'read_label',null);
 end $$;
 
+alter table member_internal.wine_words enable row level security;
 alter table member_internal.wine_page_words enable row level security;
+revoke all on member_internal.wine_words from public,anon,authenticated,service_role;
 revoke all on member_internal.wine_page_words from public,anon,authenticated,service_role;
 revoke all on all functions in schema member_internal from public,anon,authenticated,service_role;
 revoke all on function public.public_find_wines(jsonb),public.public_wine_choices(text),public.start_label_reading() from public,anon,authenticated,service_role;

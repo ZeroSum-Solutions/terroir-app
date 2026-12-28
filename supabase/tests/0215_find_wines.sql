@@ -40,8 +40,10 @@ select is((select string_agg(r||' '||p.proname,', ' order by r,p.proname) from p
  and p.proname in ('public_find_wines','public_wine_choices','start_label_reading') and has_function_privilege(r,p.oid,'execute')),
  'authenticated start_label_reading, service_role public_find_wines, service_role public_wine_choices','one role for each function');
 select is((select count(*)::integer from pg_proc p,unnest(array['anon','authenticated','service_role']) r where p.pronamespace='member_internal'::regnamespace and has_function_privilege(r,p.oid,'execute')),0,'and none for the inner ones');
-select is((select string_agg(r||' '||p,', ') from unnest(array['anon','authenticated','service_role']) r,unnest(array['select','insert','update','delete']) p where has_table_privilege(r,'member_internal.wine_page_words',p)),null,'nobody reads or writes the words');
-select is((select relrowsecurity from pg_class where oid='member_internal.wine_page_words'::regclass),true,'row security is on');
+select is((select string_agg(r||' '||p||' '||t,', ') from unnest(array['anon','authenticated','service_role']) r,unnest(array['select','insert','update','delete']) p,unnest(array['wine_words','wine_page_words']) t
+ where has_table_privilege(r,'member_internal.'||t,p)),null,'nobody reads or writes the words');
+select is((select bool_and(relrowsecurity) from pg_class where oid in ('member_internal.wine_words'::regclass,'member_internal.wine_page_words'::regclass)),true,'row security is on');
+select is((select string_agg(p.proname,' ' order by p.proname) from pg_proc p where p.pronamespace='public'::regnamespace and p.proconfig @> array['statement_timeout=4s']),'public_find_wines public_wine_choices','a search has a time limit');
 
 -- Nothing is there yet.
 select is(public.public_find_wines('{"view":"find"}'),'{"wines":[],"next":null,"catalogs":[]}','an empty list on a new machine');
@@ -113,6 +115,10 @@ insert into s_fit values
  -- end of fits
 select is((select concat_ws(' ',f.fit,f.missing,f.others) from member_internal.fit_wines(r.words) f where f.wine_id=pg_temp.wine(r.key)),nullif(concat_ws(' ',r.fit,r.missing,r.others),''),
  r.words||' for '||r.key) from s_fit r;
+-- What bounds the work of a search: each word is there once, however many pages have it.
+select is((select string_agg(w.word,' ') from member_internal.wine_page_words w where not exists(select 1 from member_internal.wine_words v where v.word=w.word)),null,'every word of a page is one that typed words are compared with');
+select is((select concat_ws(' ',f.fit,f.missing,f.others) from member_internal.fit_wines((select string_agg('chatea'||chr(96+i),' ') from generate_series(1,25) i)) f where f.wine_id=pg_temp.wine('orsay')),'close 0 3','twenty-five words near the same one');
+select is((select concat_ws(' ',f.fit,f.missing,f.others) from member_internal.fit_wines(rtrim(repeat('orsay ',30)||repeat('hill ',29))) f where f.wine_id=pg_temp.wine('orsay')),'part 29 3','each time a word is typed counts');
 select is((select count(*)::integer from (select f.wine_id from s_fit r cross join lateral member_internal.fit_wines(r.words) f group by r.words,f.wine_id having count(*)>1) x),0,'a page is in a list once');
 
 -- The words follow the page.
@@ -168,6 +174,12 @@ select is(pg_temp.choices('countries','Spain'),pg_temp.choices('countries'),'whi
 select is(pg_temp.choices('grapes'),'Cabernet Franc 1, Gamay 1, Merlot 1, Pinot Noir 1, Riesling 1, Xarel·lo 1','grapes');
 select is(public.public_wine_choices(null)->'years','{"first":1998,"last":2021}','and the years');
 
+-- Values that differ only after a hundred letters are two. Undone, for the counts below.
+insert into public.wine_pages(added_by,producer,name,style,country,region,grapes) select pg_temp.member(1),'Long '||x,'Walk','fortified','Chile',repeat('a',100)||x,array[repeat('b',100)||x] from unnest(array['x','y']) x;
+select is((select count(*)::integer from jsonb_array_elements(pg_temp.find(jsonb_build_object(f,repeat(l,100)||'X'))->'wines')),1,'a whole long '||f) from (values('region','a'),('grape','b')) v(f,l);
+select is(pg_temp.choices('regions','Chile'),repeat('a',100)||'x 1, '||repeat('a',100)||'y 1','and two choices');
+delete from public.wine_pages where style='fortified';
+
 -- A page that was merged or hidden is in no list and in no count. Whoever reads: the functions don't ask who, and no block works on a page.
 create function pg_temp.act(p_key text,p_action text,p_number integer) returns text language sql as $$
  select format('insert into public.moderation_actions(kind,item_id,number,action,rule,note,reports_seen,moderator_actor_id,moderator_member_id) values(%L,%L,%s,%L,%L,%L,1,%L,%L);','wine_page',pg_temp.wine(p_key),p_number,p_action,
@@ -198,6 +210,9 @@ select is((select w.pages||' '||(select count(distinct x) from unnest(w.all_ids)
 create temporary table s_next as select public.public_find_wines('{"view":"find","style":"dessert"}')->>'next' place;
 select is(pg_temp.said(format('select public.public_find_wines(%L)',jsonb_build_object('view','find','style','dessert','cursor',place)||q)),a,'a place belongs to its question: '||q::text) from s_next,(values
  ('{}'::jsonb,'ok'),('{"text":"zz"}','22023 WINES_REQUEST_INVALID'),('{"order":"oldest"}','22023 WINES_REQUEST_INVALID'),('{"style":"red"}','22023 WINES_REQUEST_INVALID')) v(q,a);
+select is(pg_temp.said(format('select public.public_find_wines(%L)',jsonb_build_object('view','find','style','dessert','cursor',translate(encode(convert_to(jsonb_set(j,array[k],v)::text,'UTF8'),'base64'),E'\n','')))),
+ '22023 WINES_REQUEST_INVALID',format('a place with %s at %s',v,k)) from (select convert_from(decode(place,'base64'),'UTF8')::jsonb j from s_next) n,
+ (select k::text,'null'::jsonb v from generate_series(0,7) k union all values('0','"1"'::jsonb),('4','1'),('6','"x"'),('3','1.5e99')) x;
 
 -- Before a label photo is read. Nothing is kept but the use.
 create function pg_temp.start(who integer) returns text language sql as $$ select pg_temp.said(format('select pg_temp.as_user(%s);select public.start_label_reading()',coalesce(who::text,'null'))) $$;
