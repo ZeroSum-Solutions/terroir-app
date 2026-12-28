@@ -24,7 +24,7 @@ const rows = between("fits").map((line) => {
 
 it("reads every wine and every row", () => {
   expect(wines.size).toBe(7);
-  expect(rows).toHaveLength(42);
+  expect(rows).toHaveLength(45);
   expect(rows.filter(({ key }) => !wines.has(key))).toEqual([]);
 });
 

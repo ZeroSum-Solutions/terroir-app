@@ -618,7 +618,10 @@ functions, and the gate before a label photo is read.
 - **It rewrites `wine_pages` and locks it while it runs**, and then makes the words of every page. Reading and adding wines wait for
   that long. Adding fifty thousand pages with their words took about half a minute on a laptop.
 - **A search stops after four seconds** and the page says that it could not load. On fifty thousand pages the slowest search we tried took
-  about a quarter of a second on a laptop, and half a second with fifty thousand more pages whose words all begin or end the same.
+  about 0.4 seconds on a laptop, and half a second with fifty thousand more pages whose words all begin or end the same.
+- **Known limit: one search may use all of its four seconds.** Many starts of one word (`aa`, `aaa` and so on), typed where tens of
+  thousands of pages were made with words that all begin that way, are not bounded otherwise. The time limit then stops the search. How
+  many pages one person can add in an hour is limited.
 - **Finding needs no switch.** It shows what `wine_page` let people add. Adding stays off until that switch is on.
 - **It switches no label reader on.** There is none: `/api/pilot/label` refuses a photo with `LABEL_READER_OFF` before it reads it.
   Nobody may call `start_label_reading` either: the migration that comes with a reader grants it to `authenticated`.

@@ -43,7 +43,8 @@ export function AddForm({ accountId, page, onSomeoneElse }: { accountId: string;
   const held = useLeaveGuardWithWords(!isAdded && (sending || stuck !== null || (isDirty && choice === null)),
     sending || stuck ? "We don’t know yet if this wine was added. Wait for the answer or try again, then leave." : "This wine isn’t added yet. Add it, or empty the form, then leave.",
     refused ? WAY_ON[refused.code] ?? null : null);
-  useEffect(() => { if (draft) fillIn(form.current!, draft); }, [draft]);
+  // Back in the form it is no longer kept: what happens to this wine now says whether it is kept again.
+  useEffect(() => { if (draft) { fillIn(form.current!, draft); dropDraft(); } }, [draft]);
   useEffect(() => { if (refused) note.current?.focus(); }, [refused]);
   // The question goes when the person wants to change the form, and the focus with it.
   const isBack = useRef(false);
@@ -51,6 +52,7 @@ export function AddForm({ accountId, page, onSomeoneElse }: { accountId: string;
 
   async function send(command: AddCommand) {
     setRefused(null);
+    dropDraft();
     const sent = await run("add_wine", command, (operationKey) => sendWine(accountId, operationKey, command));
     if (!sent) return;
     setStuck(maybeDone(sent) ? command : null);
@@ -59,7 +61,6 @@ export function AddForm({ accountId, page, onSomeoneElse }: { accountId: string;
       return setRefused(sent);
     }
     if (sent.data.outcome === "choose") return setChoice({ command, pages: sent.data.pages });
-    dropDraft();
     setChoice(null);
     setIsAdded(true);
     router.push(wineAddress(sent.data.wine));

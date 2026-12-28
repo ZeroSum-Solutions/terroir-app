@@ -59,7 +59,7 @@ insert into s_wine(key,wine) values
  ('gora','{"producer":"Винарня Гора","name":"Река","style":"red","country":"Bulgaria","region":null,"grapes":[],"vintages":[]}'),
  ('block','{"producer":"Hill Estate","name":"Block 42 Pinot Noir","style":"red","country":"france","region":"Burgundy","grapes":["Pinot Noir"],"vintages":[2016,1998]}'),
  ('hills','{"producer":"Hill Estate","name":"Hill Hill","style":null,"country":null,"region":null,"grapes":[],"vintages":[]}'),
- ('kanji','{"producer":"山田ワイナリー","name":"ガメイ","style":"red","country":"Japan","region":"Yamanashi","grapes":["Gamay"],"vintages":[2020]}');
+ ('kanji','{"producer":"山田ワイナリー","name":"ガメイ 𠀀abc","style":"red","country":"Japan","region":"Yamanashi","grapes":["Gamay"],"vintages":[2020]}');
  -- end of wines
 update s_wine set id=('f2153000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid;
 create function pg_temp.wine(p text) returns uuid language sql as $$ select w.id from s_wine w where w.key=$1 $$;
@@ -90,6 +90,7 @@ insert into s_fit values
  ('orsay orsay hill','orsay','part',1,3),
  ('orsay hill hill','orsay',null,null,null),
  ('colleccio','cava','exact',0,2),
+ ('coŀlecció','cava','exact',0,2),
  ('col leccio','cava','exact',0,2),
  ('col·leccio brut nv','cava','exact',0,1),
  ('xarello','cava','exact',0,3),
@@ -108,8 +109,10 @@ insert into s_fit values
  ('hill 1998 burgundy','block','exact',0,5),
  ('hill','hills','exact',0,1),
  ('hill estate','hills','exact',0,0),
- ('山田','kanji','close',0,1),
- ('ガメイ','kanji','exact',0,1),
+ ('山田','kanji','close',0,2),
+ ('ガメイ','kanji','exact',0,2),
+ ('𠀀abc','kanji','exact',0,2),
+ ('𠀀abd','kanji',null,null,null),
  ('.*','block',null,null,null),
  ('% _','block',null,null,null);
  -- end of fits
@@ -117,8 +120,8 @@ select is((select concat_ws(' ',f.fit,f.missing,f.others) from member_internal.f
  r.words||' for '||r.key) from s_fit r;
 -- What bounds the work of a search: each word is there once, however many pages have it.
 select is((select string_agg(w.word,' ') from member_internal.wine_page_words w where not exists(select 1 from member_internal.wine_words v where v.word=w.word)),null,'every word of a page is one that typed words are compared with');
-select is((select string_agg(v.word,' ') from member_internal.wine_words v where char_length(v.word)>=5 and v.word collate "default" ~ '^[[:alpha:]]+$'
- and (select count(*) from member_internal.wine_word_gaps g where g.word=v.word)<>(select count(*) from member_internal.word_gaps(v.word))),null,'and has each form with a letter left out');
+select is((select string_agg(v.word,' ') from member_internal.wine_words v left join (select g.word,count(*) n from member_internal.wine_word_gaps g group by g.word) g on g.word=v.word
+ where char_length(v.word)>=5 and v.word collate "default" ~ '^[[:alpha:]]+$' and coalesce(g.n,0)<>(select count(*) from member_internal.word_gaps(v.word))),null,'and has each form with a letter left out');
 select is((select string_agg(x.typed,' ') from unnest(array['chateu','chateaux','chatexu','chaetau','hcateau','chatea','xchateau','hateau']) x(typed)
  where not exists(select 1 from member_internal.word_gaps(x.typed) a(gap) join member_internal.word_gaps('chateau') b(gap) using(gap))),null,'a letter less, more, other or swapped has a form in common');
 select is((select concat_ws(' ',f.fit,f.missing,f.others) from member_internal.fit_wines((select string_agg('chatea'||chr(96+i),' ') from generate_series(1,25) i)) f where f.wine_id=pg_temp.wine('orsay')),'close 0 3','twenty-five words near the same one');
@@ -183,8 +186,8 @@ select is(pg_temp.choices('grapes'),'Cabernet Franc 1, Gamay 1, Merlot 1, Pinot 
 select is(public.public_wine_choices(null)->'years','{"first":1998,"last":2021}','and the years');
 
 -- Values that differ only after a hundred letters are two. Undone, for the counts below.
-insert into public.wine_pages(added_by,producer,name,style,country,region,grapes) select pg_temp.member(1),'Long '||x,'Walk','fortified','Chile',repeat('a',100)||x,array[repeat('b',100)||x] from unnest(array['x','y']) x;
-select is((select count(*)::integer from jsonb_array_elements(pg_temp.find(jsonb_build_object(f,repeat(l,100)||'X'))->'wines')),1,'a whole long '||f) from (values('region','a'),('grape','b')) v(f,l);
+insert into public.wine_pages(added_by,producer,name,style,country,region,grapes) select pg_temp.member(1),'Long '||x,'Walk','fortified','Chile',repeat('a',100)||x,array[repeat('ß',50)||x] from unnest(array['x','y']) x;
+select is((select count(*)::integer from jsonb_array_elements(pg_temp.find(jsonb_build_object(f,repeat(l,100)||'X'))->'wines')),1,'a whole long '||f) from (values('region','a'),('grape','s')) v(f,l);
 select is(pg_temp.choices('regions','Chile'),repeat('a',100)||'x 1, '||repeat('a',100)||'y 1','and two choices');
 delete from public.wine_pages where style='fortified';
 
@@ -236,7 +239,7 @@ select is((select count(*)::integer from generate_series(1,59) i where pg_temp.s
 select is(pg_temp.start(1),'54000 SAFETY_SLOW_DOWN','and no more');
 select is(pg_temp.start(2),'ok','which is each person''s own number');
 select throws_ok($down$do $$begin
- if exists(select 1 from member_internal.allowance_uses u where u.action='read_label' and u.used_at>now()-interval '1 hour') then
+ if exists(select 1 from member_internal.allowance_uses where action='read_label' and used_at>current_timestamp-interval '1 hour') then
   raise exception using errcode='55000',message='FIND_WINES_DOWN_REQUIRES_NO_READING';end if;
 end $$;$down$,'55000','FIND_WINES_DOWN_REQUIRES_NO_READING','the down file refuses');
 select * from finish();
