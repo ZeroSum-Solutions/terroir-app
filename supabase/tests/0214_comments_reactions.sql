@@ -125,13 +125,19 @@ select is(pg_temp.after(q,format('select pg_temp.words(%s,pg_temp.post(''everyon
  ('select pg_temp.as_user(8);select public.set_member_contact(pg_temp.key(60),''block'',pg_temp.member(1))',2,'- Second Third / 2','a block between its writer and the author closes it to everyone')) v(q,who,want,w);
 select is(pg_temp.said(format('select pg_temp.talk(%s,%L)',who,p)),want,w) from (values(4,pg_temp.post('everyone'),'42501 FEED_NOT_FOUND','blocked'),(2,pg_temp.post('followers'),'42501 FEED_NOT_FOUND','not theirs to read'),(2,pg_temp.key(999),'42501 FEED_NOT_FOUND','no such post'),
  (6,pg_temp.post('everyone'),'42501 PEOPLE_AGE_NEEDED','an old age answer'),(9,pg_temp.post('everyone'),'42501 PEOPLE_NOT_JOINED','not joined'),(2,null,'22023 FEED_REQUEST_INVALID','no post asked for')) v(who,p,want,w);
-select is(pg_temp.said($$select pg_temp.talk(2,pg_temp.post('everyone'),'x')$$),'22023 FEED_REQUEST_INVALID','a place that isn''t one');
-select is(pg_temp.talk(3,pg_temp.post('followers')),'{"rows":[],"next":null}'::jsonb,'nothing said yet');
+select is(pg_temp.said(format('select pg_temp.talk(2,pg_temp.post(''everyone''),%L)',p)),'22023 FEED_REQUEST_INVALID',w) from (values('x','a place that isn''t one'),(pg_temp.key(999)::text,'a comment there is not'),
+ (pg_temp.c('members')::text,'one below another post'),('2026-01-01T00:00:00.000000Z_'||pg_temp.c('first'),'a time')) v(p,w);
+select is(pg_temp.talk(3,pg_temp.post('followers')),jsonb_build_object('postId',pg_temp.post('followers'),'rows','[]'::jsonb,'next',null),'nothing said yet');
+-- An author whose age answer is an old one: their own post opens, and nothing tells about the comments below it.
+create function pg_temp.old_age(i integer) returns text language sql as $$ select format('insert into public.age_confirmations(member_id,rule_version,country,data_region) values(pg_temp.member(%s),''age-0'',''US'',''local-synthetic'')',i) $$;
+select is(pg_temp.after(pg_temp.old_age(1),$$select pg_temp.opened(1,pg_temp.post('everyone'))#>>'{post,comments}'$$),'0','an author with an old age answer gets no number');
+select is(pg_temp.after(pg_temp.old_age(1)||';select pg_temp.unpost(1,64,pg_temp.post(''everyone''))',$$select pg_temp.said('select pg_temp.opened(1,pg_temp.post(''everyone''))')$$),'42501 PEOPLE_AGE_NEEDED','nor whether one is left below a deleted post');
 insert into s_post values('long',pg_temp.post_it(1,63,'Long','members'));
 insert into public.comments(post_id,author_member_id,text,written_at) select pg_temp.post('long'),pg_temp.member(2),'n'||n,now()-interval '1 day'+(n/2)*interval '1 second' from generate_series(1,120) n;
 create temporary table s_page as with recursive p(n,j) as (select 1,pg_temp.talk(3,pg_temp.post('long')) union all select n+1,pg_temp.talk(3,pg_temp.post('long'),j->>'next') from p where j->>'next' is not null) select * from p;
 select is((select string_agg(jsonb_array_length(j->'rows')::text,' ' order by n) from s_page),'50 50 20','fifty a page, and the last one says that it is the last');
 select is((select array_agg((r->>'commentId')::uuid order by n,o) from s_page,jsonb_array_elements(j->'rows') with ordinality x(r,o)),(select array_agg(c.comment_id order by c.written_at,c.comment_id) from public.comments c where c.post_id=pg_temp.post('long')),'each once, oldest first, also those of one moment');
+select is((select array_agg(j->>'next' order by n) from s_page),(select array_agg(l.id order by n) from (select n,(select r->>'commentId' from jsonb_array_elements(j->'rows') with ordinality x(r,o) order by o desc limit 1) id,j->>'next' m from s_page) k cross join lateral (select case when m is not null then k.id end id) l),'the next page starts after the last comment by its id, which tells no time');
 delete from public.comments where post_id=pg_temp.post('long');
 
 -- A smaller audience. The post is ana's; wes and max wrote below it.
@@ -345,17 +351,33 @@ select is(pg_temp.after(q,$$select (select count(*) from public.comments c where
  ('select pg_temp.as_user(2);select public.close_membership(pg_temp.key(110))','leaving deletes all of them'),('update auth.users set deleted_at=now() where id=pg_temp.account(2)','so does an account that is deleted')) v(q,w);
 select is(pg_temp.after($$select pg_temp.as_user(1);select public.close_membership(pg_temp.key(110))$$,$$select pg_temp.words(2,pg_temp.post('everyone'))$$),'- Third','the author of the post leaves: what others said below it stays');
 
+-- An account that is really removed takes the same way out.
+select is(pg_temp.after('delete from auth.users where id=pg_temp.account(2)',$$select (select count(*) from public.comments c where c.author_member_id=pg_temp.member(2) and c.text is not null)||' '||(select count(*) from public.comments c where c.text is not null)$$),'0 2','and an account that is removed');
+
+-- Who is held until the end: every pair, also the two others. Dan wrote the comment by hand, so nothing held him before.
+create function pg_temp.held(a integer,b integer) returns boolean language sql as $$ select exists(select 1 from pg_locks l,hashtextextended('member_pair:'||least(pg_temp.actor(a),pg_temp.actor(b))||':'||greatest(pg_temp.actor(a),pg_temp.actor(b)),200) h
+ where l.pid=pg_backend_pid() and l.locktype='advisory' and l.objsubid=1 and l.granted and (l.classid::bigint<<32|l.objid::bigint)=h) $$;
+insert into s_post values('held',pg_temp.post_it(1,120,'Held','members'));
+with made as (insert into public.comments(post_id,author_member_id,text) values(pg_temp.post('held'),pg_temp.member(10),'Held') returning comment_id) insert into s_said select 'held',comment_id from made;
+update public.surface_switches set is_on=true where kind='comment';
+select is(pg_temp.held(1,10)||' '||pg_temp.held(2,10)||' '||pg_temp.held(5,1)||' '||pg_temp.held(5,10),'false false false false','nobody holds them yet');
+select is(pg_temp.after($$select pg_temp.add(2,121,pg_temp.say(pg_temp.post('held'),'x',pg_temp.c('held')))$$,'select pg_temp.held(1,10)||'' ''||pg_temp.held(2,10)||'' ''||pg_temp.held(1,2)'),'true true true','an answer holds its writer, the one it answers and the author of the post, each pair');
+select is(pg_temp.after($$select pg_temp.report(5,122,pg_temp.c('held'))$$,'select pg_temp.held(5,1)||'' ''||pg_temp.held(5,10)'),'true true','a case holds the author of the post too');
+
 -- Order of the locks and checks, which one session can't show.
-select is((select p.prosrc ~ 'writer_profile.*replay.*assert_standing.*can_see.*closed_at is null for share.*lock_pair.*lock_item..post.*lock_item..comment.*assert_can_act.*can_see.*insert into public.comments' from pg_proc p where p.oid='public.add_comment(uuid,jsonb)'::regprocedure),true,'a comment asks before it waits and again under the locks');
+select is((select p.prosrc ~ 'writer_profile.*replay.*assert_standing.*can_see.*closed_at is null for share.*lock_people.*lock_item..post.*lock_item..comment.*assert_can_act.*can_see.*insert into public.comments' from pg_proc p where p.oid='public.add_comment(uuid,jsonb)'::regprocedure),true,'a comment asks before it waits and again under the locks');
 
 -- The down file. Each reason alone stops it.
 set local session_replication_role=replica;
 create temporary table s_kept as select * from public.content_reports where kind='comment';
 delete from public.content_reports where kind='comment';
+create temporary table s_aside as select * from public.comments where deleted_at is not null;
+delete from public.comments where deleted_at is not null;
 select throws_ok($down$do $$begin
  if exists(select 1 from public.comments) or exists(select 1 from public.content_reports where kind='comment') then raise exception using errcode='55000',message='COMMENTS_REACTIONS_DOWN_REQUIRES_NO_ROWS';end if;
-end $$;$down$,'55000','COMMENTS_REACTIONS_DOWN_REQUIRES_NO_ROWS','a comment is there');
-delete from public.comments where deleted_at is null;
+end $$;$down$,'55000','COMMENTS_REACTIONS_DOWN_REQUIRES_NO_ROWS','only one with its words');
+delete from public.comments;
+insert into public.comments select * from s_aside;
 select throws_ok($down$do $$begin
  if exists(select 1 from public.comments) or exists(select 1 from public.content_reports where kind='comment') then raise exception using errcode='55000',message='COMMENTS_REACTIONS_DOWN_REQUIRES_NO_ROWS';end if;
 end $$;$down$,'55000','COMMENTS_REACTIONS_DOWN_REQUIRES_NO_ROWS','only a deleted one');

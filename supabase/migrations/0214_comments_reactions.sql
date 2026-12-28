@@ -7,7 +7,7 @@
 -- `canSeeComment` of feed/rules.ts. can_see asks them again at every read.
 -- A DELETED COMMENT loses its words. The row stays with its writer, post and time, so that an answer still hangs from something.
 -- A PROFILE THAT CLOSES, by any path, deletes its comments in the same transaction.
--- LOCKS: the account, one's own profile, the other people by member id, the post, the comment. Then the state is read again.
+-- LOCKS: the account, one's own profile, everybody involved (lock_people), the post, the comment. Then the state is read again.
 --
 -- Refusals (SQLSTATE, message): 22023 FEED_REQUEST_INVALID, 23505 FEED_KEY_CONFLICT, 42501 FEED_NOT_FOUND, PT409 FEED_POST_CHANGED and
 -- FEED_AUDIENCE_FIXED, and those of 0199 to 0206.
@@ -52,14 +52,15 @@ language sql stable security definer set search_path='' as $$
   and (p_report or member_internal.writer_opens(p_viewer,c.author_member_id,c.post_id)),false) $$;
 
 -- What one reader finds below a post that is open to them: without those by people they muted. It asks once about each writer,
--- so a long conversation costs what its writers cost.
+-- so a long conversation costs what its writers cost. They are other people's words, so without a current age answer there are none:
+-- an author who opens their own post then finds no number either.
 create function member_internal.comments_for(p_reader uuid,p_post uuid) returns setof public.comments
 language sql stable security definer set search_path='' as $$
  with writers as materialized (select a.member_id from (select distinct c.author_member_id from public.comments c where c.post_id=p_post and c.deleted_at is null) o
    join public.member_profiles a on a.member_id=o.author_member_id
   where not member_internal.has_muted(p_reader,a.actor_id) and member_internal.writer_opens(p_reader,a.member_id,p_post))
  select c.* from public.comments c join writers w on w.member_id=c.author_member_id
- where c.post_id=p_post and c.deleted_at is null and not member_internal.is_hidden('comment',c.comment_id) $$;
+ where (member_internal.actor_standing(p_reader)).age_confirmed and c.post_id=p_post and c.deleted_at is null and not member_internal.is_hidden('comment',c.comment_id) $$;
 
 -- 0213's with comments: the words alone.
 create or replace function member_internal.item_facts(p_kind text,p_item uuid,out author_member_id uuid,out author_actor_id uuid,out shared boolean,
@@ -114,13 +115,29 @@ begin
   or exists(select 1 from public.content_reports r where r.kind=p_kind and r.item_id=p_item and r.author_actor_id=p_actor);
 end $$;
 
--- 0213's. A comment is below a post, so the post comes first.
+-- Holds two or three people: their accounts and open profiles, and then each pair of them, in one order for everybody. So a block
+-- between any two waits, also between two others than the caller, and so does an account that is being turned off.
+create function member_internal.lock_people(p_members uuid[]) returns void
+language plpgsql volatile security definer set search_path='' as $$
+declare pair text;
+begin
+ perform 1 from public.actors a where a.id in (select p.actor_id from public.member_profiles p where p.member_id=any(p_members)) order by a.id for share;
+ perform 1 from public.member_profiles p where p.member_id=any(p_members) and p.closed_at is null order by p.member_id for share;
+ for pair in select distinct 'member_pair:'||x.actor_id||':'||y.actor_id from public.member_profiles x join public.member_profiles y on x.actor_id<y.actor_id
+  where x.member_id=any(p_members) and y.member_id=any(p_members) order by 1 loop
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(pair,200));end loop;
+end $$;
+
+-- 0213's. A comment is below a post, so the post's author counts too, and the post comes first.
 create or replace function member_internal.lock_case(p_actor uuid,p_kind text,p_item uuid) returns void
 language plpgsql volatile security definer set search_path='' as $$
 declare writer uuid:=(member_internal.case_facts(p_kind,p_item)).author_member_id;
 begin
- if writer is not null then perform member_internal.lock_pair(p_actor,writer);end if;
- if p_kind='comment' then perform member_internal.lock_item('post',c.post_id) from public.comments c where c.comment_id=p_item;end if;
+ if p_kind='comment' then
+  perform member_internal.lock_people(array(select p.member_id from public.member_profiles p where p.actor_id=p_actor and p.closed_at is null)||writer||t.author_member_id)
+   from public.comments c join public.posts t on t.post_id=c.post_id where c.comment_id=p_item;
+  perform member_internal.lock_item('post',c.post_id) from public.comments c where c.comment_id=p_item;
+ elsif writer is not null then perform member_internal.lock_pair(p_actor,writer);end if;
  perform member_internal.lock_item(p_kind,p_item);
 end $$;
 
@@ -141,7 +158,8 @@ language sql stable security definer set search_path='' as $$
   'postedAt',member_internal.moment(p.posted_at),'changedAt',member_internal.moment(p.changed_at),'likes','{"count":0,"mine":false}'::jsonb,'comments',(select count(*) from member_internal.comments_for(p_reader,p.post_id)))
  from (select a.actor_id=p_reader own from public.member_profiles a where a.member_id=p.author_member_id) x $$;
 
--- 0213's, and a deleted post says so while this reader still finds a comment below it.
+-- 0213's, and a deleted post says so while this reader still finds a comment below it. That is about other people's words, so there the
+-- age is asked of its author too.
 create or replace function public.read_post(p_post_id uuid) returns jsonb
 language plpgsql stable security definer set search_path='' as $$
 declare mine public.member_profiles%rowtype;found public.posts%rowtype;
@@ -149,7 +167,7 @@ begin
  if p_post_id is null then raise exception using errcode='22023',message='FEED_REQUEST_INVALID';end if;
  mine:=member_internal.reader_profile();
  select * into found from public.posts p where p.post_id=p_post_id;
- if found.author_member_id is distinct from mine.member_id and not (member_internal.standing(mine.member_id)).age_confirmed then
+ if (found.author_member_id is distinct from mine.member_id or found.deleted_at is not null) and not (member_internal.standing(mine.member_id)).age_confirmed then
   raise exception using errcode='42501',message='PEOPLE_AGE_NEEDED';end if;
  if found.deleted_at is not null and member_internal.post_opens(mine.actor_id,p_post_id,false) and exists(select 1 from member_internal.comments_for(mine.actor_id,p_post_id)) then
   return member_internal.safety_answer('post',jsonb_build_object('state','deleted','postId',p_post_id));end if;
@@ -170,7 +188,7 @@ create trigger member_profiles_end_comments_trg after update of closed_at on pub
 -- under the locks. The person's own standing comes first: it says nothing about the post.
 create function public.add_comment(p_operation_key uuid,p_command jsonb) returns jsonb
 language plpgsql volatile security definer set search_path='' as $$
-declare uuid_shape constant text:='^"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"$';mine public.member_profiles%rowtype;prior jsonb;post uuid;answered uuid;other uuid;made uuid;
+declare uuid_shape constant text:='^"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"$';mine public.member_profiles%rowtype;prior jsonb;post uuid;answered uuid;made uuid;
 begin
  if p_operation_key is null or jsonb_typeof(p_command) is distinct from 'object' or not p_command ?& array['kind','postId','replyTo','text']
  or p_command-array['kind','postId','replyTo','text']<>'{}' or p_command->'kind'<>'"add_comment"' or (p_command->'postId')::text !~ uuid_shape
@@ -185,9 +203,7 @@ begin
   and exists(select 1 from public.comments c where c.comment_id=answered and c.post_id=post))) then raise exception using errcode='42501',message='FEED_NOT_FOUND';end if;
  perform 1 from public.member_profiles p where p.member_id=mine.member_id and p.closed_at is null for share;
  if not found then raise exception using errcode='42501',message='PEOPLE_NOT_JOINED';end if;
- for other in select p.author_member_id from public.posts p where p.post_id=post union select c.author_member_id from public.comments c where c.comment_id=answered order by 1 loop
-  if other<>mine.member_id then perform member_internal.lock_pair(mine.actor_id,other);end if;
- end loop;
+ perform member_internal.lock_people(array[mine.member_id]||array(select p.author_member_id from public.posts p where p.post_id=post union select c.author_member_id from public.comments c where c.comment_id=answered));
  perform member_internal.lock_item('post',post);
  if answered is not null then perform member_internal.lock_item('comment',answered);end if;
  perform member_internal.assert_can_act(mine.actor_id,'comment','comment');
@@ -247,26 +263,30 @@ begin
 end $$;
 
 -- Oldest first, fifty a page. A comment that this reader doesn't find keeps its place, without a word on why, only while one that they
--- do find answers it. They are other people's words, so the age is always asked.
+-- do find answers it. They are other people's words, so the age is always asked. The place of the next page is the id of a comment, not
+-- its time: the last one of a page can be one that the reader doesn't find. The answer names its post, for the route to check.
 create function public.read_comments(p_post_id uuid,p_after text) returns jsonb
 language plpgsql stable security definer set search_path='' as $$
-declare mine public.member_profiles%rowtype;mark record;most constant integer:=50;answer jsonb;
+declare mine public.member_profiles%rowtype;after_at timestamptz;after_id uuid;most constant integer:=50;answer jsonb;
 begin
- if p_post_id is null then raise exception using errcode='22023',message='FEED_REQUEST_INVALID';end if;
+ if p_post_id is null or p_after !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' then raise exception using errcode='22023',message='FEED_REQUEST_INVALID';end if;
  mine:=member_internal.reader_profile();
  if not (member_internal.standing(mine.member_id)).age_confirmed then raise exception using errcode='42501',message='PEOPLE_AGE_NEEDED';end if;
- mark:=member_internal.page_after('FEED',p_after);
  if not member_internal.post_opens(mine.actor_id,p_post_id,false) or (not member_internal.can_see(mine.actor_id,'post',p_post_id)
   and not exists(select 1 from member_internal.comments_for(mine.actor_id,p_post_id))) then raise exception using errcode='42501',message='FEED_NOT_FOUND';end if;
+ if p_after is not null then
+  select c.written_at,c.comment_id into after_at,after_id from public.comments c where c.post_id=p_post_id and c.comment_id=p_after::uuid;
+  if not found then raise exception using errcode='22023',message='FEED_REQUEST_INVALID';end if;
+ end if;
  with mine_to_read as materialized (select * from member_internal.comments_for(mine.actor_id,p_post_id)),
   places as (select r.*,true shown from mine_to_read r union all
    select c.*,false from public.comments c where c.comment_id in (select r.reply_to from mine_to_read r) and c.comment_id not in (select r.comment_id from mine_to_read r)),
-  found as (select * from places l where p_after is null or (l.written_at,l.comment_id)>(mark.at,mark.id) order by l.written_at,l.comment_id limit most+1),
+  found as (select * from places l where after_id is null or (l.written_at,l.comment_id)>(after_at,after_id) order by l.written_at,l.comment_id limit most+1),
   page as (select * from found f order by f.written_at,f.comment_id limit most)
- select jsonb_build_object('rows',(select coalesce(jsonb_agg(case when g.shown then jsonb_build_object('state','shown','commentId',g.comment_id,'author',member_internal.person(g.author_member_id),
+ select jsonb_build_object('postId',p_post_id,'rows',(select coalesce(jsonb_agg(case when g.shown then jsonb_build_object('state','shown','commentId',g.comment_id,'author',member_internal.person(g.author_member_id),
     'isMine',g.author_member_id=mine.member_id,'text',g.text,'replyTo',g.reply_to,'at',member_internal.moment(g.written_at),'likes','{"count":0,"mine":false}'::jsonb)
    else jsonb_build_object('state','gone','commentId',g.comment_id) end order by g.written_at,g.comment_id),'[]') from page g),
-  'next',case when (select count(*) from found)>most then (select member_internal.page_mark(g.written_at,g.comment_id) from page g order by g.written_at desc,g.comment_id desc limit 1) end) into answer;
+  'next',case when (select count(*) from found)>most then (select g.comment_id from page g order by g.written_at desc,g.comment_id desc limit 1) end) into answer;
  return member_internal.safety_answer('comments',answer);
 end $$;
 
