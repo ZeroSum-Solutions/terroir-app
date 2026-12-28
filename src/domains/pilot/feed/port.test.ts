@@ -81,6 +81,13 @@ describe("feed commands", () => {
     expect(takes({ ...create, asPage: id(40), audience: "only_me" })).toBe(false);
   });
 
+  it("takes no photos as shown before on a post that is new", () => {
+    const photos = { photos: [], shown: [] as string[] };
+    expect(takes({ ...create, photos })).toBe(true);
+    expect(takes({ ...create, photos: { ...photos, shown: [id(30)] } })).toBe(false);
+    expect(takes({ ...COMMANDS[1], photos: { ...photos, shown: [id(30)] } })).toBe(true);
+  });
+
   it.each([["post", create, POST_TEXT_MAX], ["comment", COMMANDS[4], COMMENT_TEXT_MAX]] as const)("takes a person's words for a %s as text, in measure", (_what, command, most) => {
     const parsed = feedCommandSchema.parse({ ...command, text: "  One.\nTwo <b>glasses</b>.  " });
     expect("text" in parsed && parsed.text).toBe("One.\nTwo <b>glasses</b>.");
@@ -141,6 +148,12 @@ describe("a receipt", () => {
     }
   });
 
+  it.each(["change_post", "change_audience"] as const)("proves a %s only with the version it was for or the next", (kind) => {
+    const command = { ...COMMANDS.find((one) => one.kind === kind), expectedVersion: 3 } as FeedCommand;
+    const proves = (postVersion: number) => matchesFeedReceipt(requestFor(command), { ...answered, kind, postId: id(1), postVersion });
+    expect([2, 3, 4, 5].map(proves)).toEqual([false, true, true, false]);
+  });
+
   it("proves it in whatever order an item or a target names its parts", () => {
     expect(matchesFeedReceipt(requestFor({ kind: "like", item: { id: id(1), kind: "post" } }), RECEIPTS[6])).toBe(true);
     expect(matchesFeedReceipt(requestFor({ kind: "follow", target: { id: id(20), kind: "wine_page" } }), RECEIPTS[8])).toBe(true);
@@ -199,6 +212,35 @@ describe("what a reader gets", () => {
     expect(feedViewAnswerSchema("latest").safeParse(answer).success).toBe(true);
     expect(feedViewAnswerSchema("person").safeParse(answer).success).toBe(false);
     expect(feedViewAnswerSchema("latest").safeParse({ ...answer, accountId: undefined }).success).toBe(false);
+  });
+
+  const reads = (more: object) => postSchema.safeParse({ ...post, ...more }).success;
+  it("gives the version to whoever can change the post, and to nobody else", () => {
+    expect(reads({ canChange: true, canDelete: true, postVersion: 2 })).toBe(true);
+    expect(reads({ canChange: false, canDelete: true, postVersion: null })).toBe(true);
+    for (const more of [{ canChange: false, canDelete: false, postVersion: 2 }, { canChange: true, canDelete: true, postVersion: null }, { canChange: true, canDelete: false, postVersion: 2 }]) {
+      expect(reads(more), JSON.stringify(more)).toBe(false);
+    }
+  });
+
+  it("has no producer's post that only its writer reads", () => {
+    const author = { state: "page", pageId: id(40), name: "Test estate" };
+    expect([reads({ author, audience: "everyone" }), reads({ author, audience: "only_me" })]).toEqual([true, false]);
+  });
+
+  it("gives a visitor only what is open to everyone, and nothing that needs an account", () => {
+    const says = (view: FeedView, accountId: string | null, body: unknown) => feedViewAnswerSchema(view).safeParse({ version: 1, accountId, view, body }).success;
+    for (const audience of ["everyone", "members", "followers", "only_me"]) {
+      const one = { ...post, audience };
+      for (const accountId of [null, id(8)]) {
+        const fits = accountId !== null || audience === "everyone";
+        expect(says("latest", accountId, { rows: [{ ...post, audience: "everyone" }, one], next: null }), `latest ${audience}`).toBe(fits);
+        expect(says("post", accountId, { state: "shown", post: one }), `post ${audience}`).toBe(fits);
+      }
+    }
+    for (const view of ["following", "follows", "records"] as const) expect([says(view, null, { rows: [], next: null }), says(view, id(8), { rows: [], next: null })], view).toEqual([false, true]);
+    expect(says("comments", null, { rows: [], next: null })).toBe(true);
+    expect(says("post", null, { state: "deleted", postId: id(1) })).toBe(true);
   });
 });
 

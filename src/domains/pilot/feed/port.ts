@@ -22,7 +22,7 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  * ONE ANSWER. Missing, deleted, hidden, private and blocked are the same: FEED_NOT_FOUND, or left out of a list. A list never
  *   says that it left something out. Changing or deleting what isn't one's own is FEED_NOT_FOUND too. It comes before every
  *   refusal that depends on the post, because that would show that it is there: FEED_POST_CHANGED, FEED_POST_EMPTY and
- *   FEED_AUDIENCE_FIXED, and in `change_audience` also FEED_REQUEST_INVALID for a page's post and whatever `assert_can_act` says.
+ *   FEED_AUDIENCE_FIXED, and in `change_audience` also FEED_REQUEST_INVALID for a page's post.
  * MUTES. A list with posts or comments by several people leaves out whoever the reader muted. One person's own list and a post
  *   that is opened by its id don't.
  * ORDER. Newest first by the time of posting, then by id. No other ranking, and nothing says that there is one. An edit moves
@@ -33,8 +33,9 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   account or closed profile. `followers` are those of the page and, for `can_see`, whoever is on the team that runs it now.
  *   The post belongs to the page and stays when its writer leaves; its photos go by Media's rules for their owner. `mayChange` in
  *   `producers/port.ts` says who may change it, which is its writer while they are on that team, and who may delete it, which is a
- *   manager too. `own` means the first here, so it ends when the writer leaves. `records` still lists it for them. Writing and
- *   changing ask `assert_page_act(actor, page, 'announce')`, then `assert_can_act`. Deleting asks only `page_role` and `mayChange`.
+ *   manager too. `own` means the first here, so it ends when the writer leaves. `records` still lists it for them, and Safety
+ *   still knows them as its author: they can't report it. `create_post` and `change_post` ask `assert_page_act(actor, page, 'announce')`,
+ *   then `assert_can_act`. `change_audience` and deleting ask only `page_role` and `mayChange`.
  *   What these refuse with a code that isn't below is FEED_NOT_FOUND. The post never becomes `only_me`: FEED_REQUEST_INVALID. A
  *   page that a moderator hid takes its posts along, and so does a team that lost the page over a false claim.
  * WHOSE IT IS. Posts, comments, likes and follows hold the member id. When a profile closes, by any path, everything here that
@@ -96,10 +97,10 @@ const content = { text: words(POST_TEXT_MAX).nullable(), wines: postWinesSchema 
 export const feedCommandSchema = z.discriminatedUnion("kind", [
   /**
    * Action `post`, kind `post`. It needs words, a photo or a wine: without any it is FEED_POST_EMPTY. `photos` goes to
-   * `attach_media`. For a new post its `shown` is empty.
+   * `attach_media`. A new post showed nothing yet, so its `shown` is empty.
    */
   z.strictObject({ kind: z.literal("create_post"), asPage: id.nullable(), audience: audienceSchema, ...content, photos: attachedPhotosSchema.nullable() })
-    .refine(({ asPage, audience }) => asPage === null || audience !== "only_me"),
+    .refine(({ asPage, audience, photos }) => (asPage === null || audience !== "only_me") && (photos === null || photos.shown.length === 0)),
   /**
    * Action `post`, kind `post`. The new words and wines as a whole. `photos` null leaves the photos as they are. FEED_POST_EMPTY as
    * above, by what the person listed and the photos they can see.
@@ -126,7 +127,7 @@ export const feedCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("add_comment"), postId: id, replyTo: id.nullable(), text: words(COMMENT_TEXT_MAX) }),
   /** One's own, also below a post that one can't open any more. The words and the likes go. The row stays with only its writer, its post and its time. */
   z.strictObject({ kind: z.literal("delete_comment"), commentId: id }),
-  /** Action `like`, with the kind of the item. A second one changes nothing. */
+  /** Action `like`, no kind: it writes nothing that can be reported. The person has to see the item. A second one changes nothing. */
   z.strictObject({ kind: z.literal("like"), item: feedItemSchema }),
   /** It goes by the person's own row alone: the answer is the same for any id, real or not. */
   z.strictObject({ kind: z.literal("unlike"), item: feedItemSchema }),
@@ -164,6 +165,8 @@ export type FeedReceipt = z.infer<typeof feedReceiptSchema>;
 /** Whether an answer proves that this request was carried out. Any other answer leaves the outcome unknown: keep the request and retry. */
 export function matchesFeedReceipt({ operationKey, command }: FeedRequest, receipt: FeedReceipt): boolean {
   if (receipt.operationKey !== operationKey || receipt.kind !== command.kind) return false;
+  // A change gives the version it was made for, when there was nothing to change, or the next one.
+  if ("expectedVersion" in command && "postVersion" in receipt && ![0, 1].includes(receipt.postVersion - command.expectedVersion)) return false;
   return (["postId", "commentId", "item", "target"] as const).every((name) => {
     const [asked, got] = [Reflect.get(command, name), Reflect.get(receipt, name)];
     return asked === undefined || asked === got || (asked.id !== undefined && asked.id === got?.id && asked.kind === got.kind);
@@ -201,7 +204,7 @@ export const postSchema = z.strictObject({
   likes: likesSchema,
   /** How many comments this reader would find below it. The ones that are gone don't count. */
   comments: count,
-});
+}).refine((post) => (post.postVersion !== null) === post.canChange && (post.canDelete || !post.canChange) && (post.author.state !== "page" || post.audience !== "only_me"));
 export type Post = z.infer<typeof postSchema>;
 
 export const commentSchema = z.discriminatedUnion("state", [
@@ -279,9 +282,15 @@ export const FEED_VIEWS = {
   records: pageOf(recordSchema, ROWS_PAGE),
 } as const satisfies Record<FeedView, z.ZodType>;
 export type FeedRead<V extends FeedView> = z.infer<(typeof FEED_VIEWS)[V]>;
+/** Whether a visitor may get this: no view that needs an account, and no post that isn't open to everyone. */
+const forVisitor = (view: FeedView, body: unknown): boolean => {
+  const { rows = [], post } = body as { rows?: { audience?: string }[]; post?: Post };
+  return (SIGNED_OUT_VIEWS as readonly FeedView[]).includes(view) && [...rows, ...(post ? [post] : [])].every(({ audience = "everyone" }) => audience === "everyone");
+};
 /** A read as the route answers it, with the signed-in account it was made for. Null for a visitor. */
 export const feedViewAnswerSchema = <V extends FeedView>(view: V) =>
-  z.strictObject({ version, accountId: id.nullable(), view: z.literal(view), body: FEED_VIEWS[view] });
+  z.strictObject({ version, accountId: id.nullable(), view: z.literal(view), body: FEED_VIEWS[view] })
+    .refine((answer) => answer.accountId !== null || forVisitor(view, (answer as { body: unknown }).body));
 
 /* ---------------------------------------------------------------- Refusals */
 
@@ -349,7 +358,8 @@ export interface FeedPort {
  * SAFETY learns two kinds, both switched off until their matrix rows are green. `can_see`, `could_open`, `item_facts` and
  *   `is_party` take `post` and then `comment`, by `./rules`. `item_facts` gives a post's words, then a line for each wine as an
  *   answer names it, because a report can be about a false wine; and `item_photos_for_report`. Of a comment, its words. `review_refusal` asks for a report by somebody else also when the block stands
- *   between the moderator and the post's author: their own report of a comment below that post doesn't open its case to them.
+ *   between the moderator and the post's author: their own report of a comment below that post doesn't open its case to them. Not
+ *   below a page's post: no block closes that, and a refusal would tell who wrote for the page.
  * NOTICES. `posts` also makes the table `notices` with `notify` and `forget_notice`, as `inbox/port.ts` asks: that port is on main
  *   first. What `comments_reactions` holds is the first to call them. A comment gives `post_commented` to the post's author and
  *   `comment_replied` to the author of the comment it answers, and only the second when they are the same person. A like gives
@@ -358,10 +368,11 @@ export interface FeedPort {
  *   they did themselves, or about a comment or a liked item that `can_see` closes to them: it would tell somebody who was shut out
  *   that the post is still there. The person who wrote a producer's post gets none. A command calls `notify` last of all, in order
  *   of member id.
- * LOCKS. After the account lock, a comment or a like takes `lock_pair` with the post's author and, when it answers or likes a comment,
+ * LOCKS. A command asks whether the person can see the item before it waits for anybody's row, or the wait would tell that it is
+ *   there, and again once it holds the locks. After the account lock, a comment or a like takes `lock_pair` with the post's author and, when it answers or likes a comment,
  *   with that comment's author: each person once, never oneself, in order of member id. So none lands after a block. Then a command
  *   on a post, or on anything below it, takes `lock_item('post', …)`, and one on a comment `lock_item('comment', …)`. Only then does
- *   it read the state, so none lands on a post that is deleted, narrowed or widened at that moment. A profile that closes takes no
+ *   it read the state, so none lands on a post that is deleted or narrowed at that moment. A profile that closes takes no
  *   item lock, because `lock_pair` holds its row. It deletes in whole statements. Whatever changes both takes likes before notices,
  *   `unlike` too, and rows of one table in order of id.
  */
