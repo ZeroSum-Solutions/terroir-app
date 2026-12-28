@@ -9,13 +9,11 @@ import type { StorageCommand, StorageUnit } from "@/domains/pilot/storage/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { Photo } from "../media/photo";
 import { CARD } from "../setup/setup-api";
-import { CellarOnly, Failed } from "./cellar-only";
+import { CellarOnly, Failed, OFF } from "./cellar-only";
+import { forgetWords, wordsFor } from "./parting-words";
 import { UnitForm } from "./unit-form";
 import { filledWords, sizeWords, unitHref, whereWords } from "./unit-words";
 import { useStorageRead, type Cellar } from "./use-storage";
-
-/** A button that can't be used for a moment looks so, and keeps the focus. */
-const OFF = "aria-disabled:translate-y-0 aria-disabled:cursor-not-allowed aria-disabled:border-rule aria-disabled:[background:var(--t-surface-sunken)] aria-disabled:text-ink-disabled aria-disabled:shadow-none aria-disabled:backdrop-blur-none";
 
 /** The racks, fridges and bins of one cellar, and the way to add one. */
 export function StorageList() {
@@ -28,8 +26,11 @@ function Units({ cellar }: { cellar: Cellar }) {
   const [form, setForm] = useState<"none" | "open" | "aside">("none");
   /** The rack that may have been saved, and what was in the list before it was sent. */
   const [unclear, setUnclear] = useState<{ command: StorageCommand | null; before: string[] } | null>(null);
+  /** What the page before had to say, until something is added. */
+  const [words, setWords] = useState(() => wordsFor(cellar));
   const closed = useRef(false);
   const add = useRef<HTMLButtonElement>(null);
+  const said = useRef<HTMLParagraphElement>(null);
   const page = useRef<HTMLDivElement>(null);
   const isOpen = form === "open";
   // The form that had the focus is gone. The button can go too, when the list is refused.
@@ -45,12 +46,19 @@ function Units({ cellar }: { cellar: Cellar }) {
   // Without a word the person would take the old list for what is saved.
   const unread = stale && refused !== null;
   useEffect(() => { if (unread && document.activeElement === add.current) showWhy(); }, [unread]);
+  const loaded = value !== null;
+  useEffect(() => {
+    if (!loaded) return;
+    forgetWords();
+    said.current?.focus();
+  }, [loaded]);
 
   // Once the list shows it, the form that sent it has nothing more to say. Until then a second one could be saved beside it.
   const isThere = form === "aside" && !stale && value !== null && value.units.some((unit) => !unclear?.before.includes(unit.unitId) && isOf(unclear?.command ?? null, unit));
   if (isThere) setForm("none");
   function begin() {
     if (stale) return showWhy();
+    setWords(null);
     // The one that isn't known yet keeps its form, with the list from before it was sent.
     if (form !== "aside") setUnclear({ command: null, before: (value?.units ?? []).map(({ unitId }) => unitId) });
     setForm("open");
@@ -76,6 +84,7 @@ function Units({ cellar }: { cellar: Cellar }) {
     return (
       <div className="grid gap-lg">
         {refused ? <Failed words={refused.words} onRetry={reload} /> : null}
+        {words ? <p ref={said} tabIndex={-1} className="wrap-anywhere text-control font-medium outline-none">{words}</p> : null}
         {/* What is saved can be something else than this list: a rack may have been added although no answer came. */}
         <p role="status" className={stale && !refused ? "text-control text-ink-soft" : "sr-only"}>{stale && !refused ? "Loading what is saved…" : ""}</p>
         {value.units.length === 0
