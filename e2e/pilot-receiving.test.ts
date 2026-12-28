@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { submitSignIn } from "./sign-in";
+import { CELLAR_HEADINGS, workbook } from "../src/test/fixtures/workbook";
 
 import {
   createPilotFreshFixture,
@@ -192,6 +193,56 @@ test.describe("pilot receiving journey", () => {
     await expect(page.locator("[data-pilot-receiving-confirm]")).toHaveCount(0);
     // Everything this click wrote is now permanent on the fresh profile — see
     // the immutability note in the header. `afterAll` reports it, not undoes it.
+  });
+
+  test("an owner drops a spreadsheet, checks it and saves the cellar; the same file again adds nothing", async ({ page }) => {
+    recordedReceipt = true;
+    if (!fixture) throw new Error("Pilot fixture was not created.");
+    await submitSignIn(page, fixture.actors.noGrant);
+    await page.waitForURL("**/pilot/**");
+    const made = await page.request.post("/api/pilot/setup", { headers: { origin: new URL(page.url()).origin }, data: { requestKey: crypto.randomUUID(), businessName: `Q Import House ${fixture.runId}`, venueName: "Cellar room", places: [] } });
+    expect(made.status()).toBe(200);
+    const { businessId, venueId } = await made.json() as { businessId: string; venueId: string };
+    const places = ["Chablis", "Pommard", "Volnay", "Meursault"];
+    const sheet = Buffer.from(workbook([CELLAR_HEADINGS, ...Array.from({ length: 250 }, (_, index) => [2000 + index % 20, null, `Domaine Exemplier ${places[index % 4]} Lot ${index}`, 6, 10.5, 63])]));
+    const save = async () => {
+      await expect(page.getByRole("heading", { name: "Check before saving" })).toBeVisible();
+      await expect(page.getByText("USD 15,750.00")).toBeVisible();
+      await page.getByRole("button", { name: "Save 250 wines" }).click();
+      await expect(page.getByRole("progressbar", { name: "Wines saved" })).toBeInViewport();
+      const saved = page.getByText("250 wines and 1,500 bottles saved for Cellar room.");
+      await expect(saved).toBeVisible({ timeout: 30_000 });
+      await expect(saved).toBeInViewport();
+    };
+    const inStock = async () => {
+      const read = await page.request.get(`/api/pilot/stock?businessId=${businessId}&venueId=${venueId}`);
+      expect(read.status()).toBe(200);
+      const { lots } = await read.json() as { lots: unknown[] };
+      expect(lots).toHaveLength(250);
+      return JSON.stringify(lots);
+    };
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/pilot/setup?businessId=${businessId}&venueId=${venueId}`);
+    await expect(page.getByRole("heading", { name: "Bring in a spreadsheet" })).toBeVisible();
+    // Dropped on the page's own background: nobody has to hit the box.
+    const dropped = await page.evaluateHandle((bytes) => {
+      const data = new DataTransfer();
+      data.items.add(new File([Uint8Array.from(atob(bytes), (letter) => letter.charCodeAt(0))], "Cellar list.xlsx"));
+      return data;
+    }, sheet.toString("base64"));
+    await page.dispatchEvent("body", "drop", { dataTransfer: dropped });
+    await page.getByLabel("Currency of the costs").selectOption("USD");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await save();
+    await expect(page.getByText("250 wines are on the list for Cellar room.")).toBeVisible();
+    const stock = await inStock();
+
+    // The same file under another name, with no currency to choose: the venue's costs already have one.
+    await page.getByLabel("Spreadsheet of your cellar").setInputFiles({ name: "Cellar list (1).xlsx", mimeType: "application/octet-stream", buffer: sheet });
+    await expect(page.getByText("Cellar room already has 250 wines.")).toBeVisible();
+    await save();
+    expect(await inStock()).toBe(stock);
   });
 
   test("an ambiguous identity offers no way to confirm", async ({ page }) => {

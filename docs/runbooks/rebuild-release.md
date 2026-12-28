@@ -727,12 +727,23 @@ It must say `UPDATE 1`. `UPDATE 0` means that fewer than two moderators can work
 To stop new pages, claims and edits at once: `update public.surface_switches set is_on = false, changed_at = clock_timestamp() where kind = 'producer_page';`
 What is there stays readable, and can still be reported and hidden.
 
+### Migration 0221 on a database in use
+
+0221 adds one function, `pilot_import_cellar`, and changes no table and no row. It runs as the caller, so it can do only what
+the owner already can: list wines and receive bottles.
+
+- **The database goes first.** The code that runs before it doesn't call the function.
+- **An import isn't one undo.** Each row with bottles is a delivery of its own and is taken back like any other. Try a new file on a
+  restaurant without stock.
+- **The same file never counts twice at one venue.** A file that was edited and saved again is another file: its bottles are added on top.
+- **The undo is always possible.** What was imported stays.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219` and `0220`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220` and `0221`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.

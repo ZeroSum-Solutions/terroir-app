@@ -6,6 +6,7 @@ vi.mock("@/lib/supabase/server", () => ({ createClient: mocks.create }));
 import { GET, POST } from "./route";
 import { POST as VENUES } from "./venues/route";
 import { POST as WINES } from "./wines/route";
+import { POST as CELLAR } from "./cellar-import/route";
 import { GET as TEAM, POST as SET_ACCESS } from "../team/route";
 import { POST as REVOKE } from "../team/revoke/route";
 
@@ -260,5 +261,33 @@ describe("request bodies", () => {
     const text = await response.text();
     expect(JSON.parse(text).code).toBe("SETUP_REQUEST_INVALID");
     expect(text).not.toContain("private.person");
+  });
+});
+
+describe("bring in a cellar", () => {
+  const line = { row: 2, producer: "Domaine Exemple", wine: "Village Rouge", vintageKind: "year", vintageYear: 2015, volumeMl: 750, bottles: 6, costMinor: "4250" };
+  const body = { businessId: id(1), venueId: id(2), fileSha256: "a".repeat(64), currency: "USD", lines: [line] };
+  const saved = { version: 1, kind: "import_cellar", businessId: id(1), venueId: id(2), lines: 1, deliveries: 1, bottles: 6, savedBefore: 0 };
+  const send = (value: unknown) => CELLAR(post("/api/pilot/setup/cellar-import", value));
+
+  it("sends the file's fingerprint and the rows, and answers what was saved", async () => {
+    mocks.rpc.mockResolvedValue({ data: saved, error: null });
+    const response = await send(body);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(saved);
+    expect(mocks.rpc).toHaveBeenCalledWith("pilot_import_cellar", { p_business_id: id(1), p_venue_id: id(2), p_source: { sha256: body.fileSha256, currency: "USD" }, p_lines: [line] });
+  });
+  it.each([
+    ["no rows", { ...body, lines: [] }], ["a cost with a fraction", { ...body, lines: [{ ...line, costMinor: "42.5" }] }],
+    ["a field it doesn't know", { ...body, lines: [{ ...line, notes: [] }] }], ["201 rows", { ...body, lines: Array.from({ length: 201 }, (_, index) => ({ ...line, row: index + 1 })) }],
+  ])("refuses %s before the database", async (_what, value) => {
+    expect((await send(value)).status).toBe(400);
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+  it.each([["STOCK_OPERATION_CONFLICT", "23505", 409], ["STOCK_PERMISSION_DENIED", "42501", 403], ["SETUP_NOT_OWNER", "42501", 403]])("passes on %s", async (message, code, status) => {
+    mocks.rpc.mockResolvedValue(refusal(code, message));
+    const response = await send(body);
+    expect(response.status).toBe(status);
+    expect(await response.json()).toMatchObject({ code: message });
   });
 });

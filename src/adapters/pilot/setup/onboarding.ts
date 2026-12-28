@@ -1,6 +1,7 @@
 import type { z } from "zod";
 
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
+import { importCellarResultSchema, type CellarLine } from "@/domains/setup/cellar-import/contract";
 import {
   addWinesResultSchema, createRestaurantResultSchema, isSetupRefusal, revokeResultSchema, setAccessResultSchema,
   setupStatusSchema, teamListSchema, venueResultSchema,
@@ -88,6 +89,12 @@ export function addWines(client: ReceivingDb, input: { requestKey: string; busin
   return call(client, "pilot_setup_add_wines", {
     p_request_key: input.requestKey, p_business_id: input.businessId, p_venue_id: input.venueId, p_wines: input.wines,
   }, addWinesResultSchema, options);
+}
+
+export function importCellar(client: ReceivingDb, input: { businessId: string; venueId: string; fileSha256: string; currency: string; lines: CellarLine[] }, options?: SetupRpcOptions) {
+  return call(client, "pilot_import_cellar", {
+    p_business_id: input.businessId, p_venue_id: input.venueId, p_source: { sha256: input.fileSha256, currency: input.currency }, p_lines: input.lines,
+  }, importCellarResultSchema, options);
 }
 
 export function readTeam(client: ReceivingDb, businessId: string, options?: SetupRpcOptions) {

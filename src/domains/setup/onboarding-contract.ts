@@ -131,7 +131,7 @@ export const teamListSchema = z.object({
 }).strict();
 export type TeamList = z.infer<typeof teamListSchema>;
 
-/** Every refusal the 0175 functions raise, with the status and the plain message a route answers. */
+/** Every refusal the 0175 functions and the cellar import (0221) raise, with the status and the plain message a route answers. */
 export const SETUP_REFUSALS = {
   SETUP_AUTH_REQUIRED: { status: 401, message: "Sign in again to continue." },
   SETUP_ACTOR_DISABLED: { status: 403, message: "This account is turned off. Ask the restaurant's owner to check it." },
@@ -142,6 +142,8 @@ export const SETUP_REFUSALS = {
   SETUP_ALREADY_OWNS: { status: 409, message: "This account already has a restaurant." },
   SETUP_VENUE_NAME_TAKEN: { status: 409, message: "Another venue already has that name." },
   SETUP_VENUE_LIMIT: { status: 409, message: "A restaurant can have up to 20 venues here." },
+  STOCK_OPERATION_CONFLICT: { status: 409, message: "Some rows of this file were already brought in here with other names, numbers or costs. Those stay as they were saved." },
+  STOCK_PERMISSION_DENIED: { status: 403, message: "Your access to this venue changed. Ask the restaurant's owner to check it." },
   TEAM_ACCOUNT_UNAVAILABLE: { status: 422, message: "That email can't be given access. Check the spelling, or ask for an account to be set up for it." },
   TEAM_SELF: { status: 400, message: "You can't change your own access here. Ask another owner." },
   TEAM_LAST_OWNER: { status: 409, message: "A restaurant needs at least one owner. Add another owner first." },

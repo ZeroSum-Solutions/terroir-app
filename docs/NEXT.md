@@ -42,6 +42,9 @@ Learn, Story, Market (0219) and Producers (0220). Clubs has only its stub page.
 - Nothing links to the waiting claims (`/pilot/producers/manage?claims=waiting`). Add it to the moderation desk.
 - Producer pages have no photos, no following and no posts of their own yet.
 
+On the restaurant side, `/pilot/setup` takes a whole cellar from an .xlsx or CSV file (0221): dropped or chosen, read in the
+browser, checked, then saved 200 rows at a time.
+
 Follow-ups from the last reviews, none of which shows anyone something they could not already read:
 
 - Market: rows stay on an open listing when a re-read gets no answer (`market-lists.tsx`); closing the offer

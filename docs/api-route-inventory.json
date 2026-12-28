@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "generatorVersion": 1,
   "sourceRoot": "src/app/api",
-  "routeFileCount": 166,
-  "discoveredOperationCount": 212,
+  "routeFileCount": 167,
+  "discoveredOperationCount": 213,
   "discoveredOperations": [
     {
       "operationId": "api:GET:/api/assistant",
@@ -1397,6 +1397,17 @@
       "path": "/api/pilot/setup",
       "source": {
         "file": "src/app/api/pilot/setup/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/setup/cellar-import",
+      "method": "POST",
+      "path": "/api/pilot/setup/cellar-import",
+      "source": {
+        "file": "src/app/api/pilot/setup/cellar-import/route.ts",
         "exportKind": "function-declaration",
         "localName": "POST",
         "moduleSpecifier": null
