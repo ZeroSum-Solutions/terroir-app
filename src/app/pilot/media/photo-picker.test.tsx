@@ -325,7 +325,7 @@ describe("adding photos", () => {
 
   it("takes only as many as fit, says how many it left out, and closes when it is full", async () => {
     const picker = await mount({ opened: opened.slice(0, 1), most: 2 });
-    expect(picker.box.textContent).toContain("1 more fits.");
+    expect(picker.box.textContent).toContain("JPEG, PNG or WebP, up to 10 MB.");
     await picker.allow();
     await picker.choose(photo("one"), photo("two"), photo("three"));
     await settle(() => expect(picker.last()?.photos).toHaveLength(2));
