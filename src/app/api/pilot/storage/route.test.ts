@@ -14,11 +14,12 @@ const ORIGIN = "http://127.0.0.1:3100", RUN = "POST /rest/v1/rpc/run_storage_com
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [tenantId, operationKey, unitId, placeId, bottleId, other] = [1, 2, 3, 4, 5, 6].map(id);
 
-const raise = (message: string, code = "42501", status = 403) => () => Response.json({ code, message, details: null, hint: null }, { status });
+const raise = (message: string, code = "42501", status = 403, more: { details?: string; hint?: string } = {}) => () => Response.json({ code, message, details: null, hint: null, ...more }, { status });
 const says = (value: unknown) => () => Response.json(value);
 const told = async (response: Response) => {
   expect(response.headers.get("cache-control")).toBe("no-store");
-  return { status: response.status, ...await response.json() as object };
+  // Last, so that nothing in the body stands in for it.
+  return { ...await response.json() as object, status: response.status };
 };
 const get = async (query: string) => told(await GET(new Request(`${ORIGIN}/api/pilot/storage${query}`)));
 const sent = (command: object, more: object = {}, headers: Record<string, string> = { Origin: ORIGIN }) => new Request(`${ORIGIN}/api/pilot/storage`, {
@@ -49,12 +50,14 @@ describe("what a person does with their racks", () => {
     [change, { ...saved, kind: "change_unit", unitVersion: 3 }, { unitVersion: 2 }],
     [remove, { ...saved, kind: "delete_unit", unitVersion: null }, { unitId: other }],
     [arrange, { ...saved, kind: "arrange", unitVersion: 2 }, { kind: "change_unit" }],
-  ])("goes whole to the database, with their token, their cellar and their key: $kind", async (command, answer, wrong) => {
+  ])("goes whole to the database, with their token, their cellar and their key: $0.kind", async (command, answer, wrong) => {
     const token = await signIn();
     replies.set(RUN, says(answer));
     expect(await post(command)).toEqual({ status: 200, ...answer });
     expect(calls.map((call) => [call.what, call.token])).toEqual([["GET user", token], [RUN, token]]);
     expect(calls[1].body).toEqual({ p_tenant_id: tenantId, p_operation_key: operationKey, p_command: command });
+    replies.set(RUN, says({ ...answer, replayed: true }));
+    expect(await post(command)).toEqual({ status: 200, ...answer, replayed: true });
     // A whole and valid answer to another request is no answer.
     for (const more of [wrong, { operationKey: other }]) {
       replies.set(RUN, says({ ...answer, ...more }));
@@ -79,6 +82,20 @@ describe("what a person does with their racks", () => {
     }
   });
 
+  it("names the bottle that stopped a move, when it is one of those sent", async () => {
+    await signIn();
+    const two = { ...arrange, moves: [...arrange.moves, { bottleId: other, from: null, to: { ...slot, column: 2 } }] };
+    for (const code of ["STORAGE_NOT_FOUND", "STORAGE_BOTTLE_MOVED", "STORAGE_BOTTLE_NOT_SEALED", "STORAGE_BOTTLE_ELSEWHERE"] as const) {
+      const { status, message } = STORAGE_REFUSALS[code];
+      for (const [details, more] of [[other, { bottleId: other }], [placeId, {}], ["row 7 of public.physical_bottles", {}]] as const) {
+        replies.set(RUN, raise(code, "PT409", 409, { details }));
+        expect(await post(two)).toEqual({ status, code, message, ...more });
+      }
+    }
+    replies.set(RUN, raise("STORAGE_SLOT_TAKEN", "PT409", 409, { details: other }));
+    expect(await post(two)).not.toHaveProperty("bottleId");
+  });
+
   it("says that nothing was saved only when that is sure", async () => {
     await signIn();
     replies.set(RUN, raise("deadlock detected", "40P01", 500));
@@ -94,6 +111,9 @@ describe("what a person does with their racks", () => {
     replies.set(RUN, raise("Could not find the function public.run_storage_command", "PGRST202", 404));
     replies.set(READ, raise("Could not find the function public.read_storage", "PGRST202", 404));
     expect(await post(create)).toMatchObject({ status: 503, code: "not_ready" });
+    // It is there and takes something else: a fault, and still nothing ran.
+    replies.set(RUN, raise("Could not find the function public.run_storage_command", "PGRST202", 404, { hint: "Perhaps you meant to call the function public.run_storage_command(p_command)" }));
+    expect(await post(create)).toMatchObject({ status: 503, code: "STORAGE_UNAVAILABLE", message: expect.stringContaining("this try saved nothing") as string });
     expect(await get(`?view=units&tenantId=${tenantId}`)).toMatchObject({ status: 503, code: "not_ready" });
   });
 
@@ -153,6 +173,14 @@ describe("what a person reads of their racks", () => {
     expect(calls.map((call) => [call.what, call.token, call.body])).toEqual([["GET user", token, null], [READ, token, { p_tenant_id: tenantId, p_query: { view, ...more } }]]);
     replies.set(READ, says({ ...body, actorId: other }));
     expect(await get(query)).toMatchObject({ status: 503 });
+  });
+
+  it("takes no other unit's answer, and no loose bottle that has a slot", async () => {
+    await signIn();
+    for (const [view, body] of [["unit", { unit: { ...unit, unitId: other }, bottles: [], loose: 0 }], ["loose", { rows: [found], next: null }]] as const) {
+      replies.set(READ, says(body));
+      expect(await get(`?view=${view}&tenantId=${tenantId}&id=${unitId}`)).toMatchObject({ status: 503 });
+    }
   });
 
   it("says nothing about saving when it is refused", async () => {

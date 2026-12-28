@@ -1,3 +1,5 @@
+import type { z } from "zod";
+
 import { createStorageCommands } from "@/adapters/pilot/storage/storage-commands";
 import { isMediaRefusal, MEDIA_REFUSALS } from "@/domains/pilot/media/port";
 import { isPeopleRefusal, PEOPLE_REFUSALS } from "@/domains/pilot/people/port";
@@ -14,20 +16,32 @@ import { PilotBodyError, readPilotJson } from "@/lib/pilot/request-body";
 import { NO_STORE } from "@/lib/pilot/scope-context";
 
 const words = (code: string, message: string, status: number) => Response.json({ code, message }, { status, headers: NO_STORE });
-/** A refusal keeps the words of the lane that names it. */
-function refuse(code: string): Response {
+/** A refusal keeps the words of the lane that names it. `bottleId` is the bottle that stopped an `arrange`. */
+function refuse(code: string, bottleId?: string): Response {
   const refusal = isStorageRefusal(code) ? STORAGE_REFUSALS[code] : isMediaRefusal(code) ? MEDIA_REFUSALS[code]
     : isSafetyRefusal(code) ? SAFETY_REFUSALS[code] : isPeopleRefusal(code) ? PEOPLE_REFUSALS[code] : null;
   if (!refusal) throw new TypeError("Not a refusal.");
-  return words(code, refusal.message, refusal.status);
+  return Response.json({ code, message: refusal.message, ...(bottleId ? { bottleId } : {}) }, { status: refusal.status, headers: NO_STORE });
 }
 /** Only about this try: an earlier one with the same key may have been saved, and its answer lost. */
 function nothingSaved(cause: unknown): Response {
   noteFailure(cause);
   return words("STORAGE_UNAVAILABLE", "Terroir can't answer right now, and this try saved nothing. Try again in a moment.", 503);
 }
-/** The app may reach a server before the migration that brings the function (0210). Then nothing ran. */
-const isMissing = (error: unknown): boolean => error instanceof MemberCallFailed && (error.cause as { code?: unknown } | undefined)?.code === "PGRST202";
+/**
+ * The database API found no such function, so nothing ran. It names the function in its hint when that is there and takes other
+ * arguments: a fault. Without the hint the app reached a server before the migration that brings the function (0210).
+ */
+function notRun(error: unknown): "missing" | "mismatch" | null {
+  const cause = error instanceof MemberCallFailed ? error.cause as { code?: unknown; hint?: unknown } | undefined : undefined;
+  if (cause?.code !== "PGRST202") return null;
+  return String(cause.hint).includes("public.run_storage_command(") ? "mismatch" : "missing";
+}
+/** The unit that was asked for, and among the loose bottles none that has a slot. */
+function answers(query: { view: string; id?: string }, body: unknown): boolean {
+  if (query.view === "unit") return (body as z.infer<typeof STORAGE_VIEWS.unit>).unit.unitId === query.id;
+  return query.view !== "loose" || (body as z.infer<typeof STORAGE_VIEWS.loose>).rows.every(({ spot }) => spot === null);
+}
 
 /** GET /api/pilot/storage. The database reads from their token who asks, and checks that the cellar is theirs. */
 export async function readStorage(request: Request): Promise<Response> {
@@ -38,7 +52,8 @@ export async function readStorage(request: Request): Promise<Response> {
   // The screen looks at the sign-in again only when the refusal has this name, which the shared reader doesn't give.
   if (account instanceof Response) return account.status === 401 ? refuse("SETUP_AUTH_REQUIRED") : account;
   const { tenantId, ...query } = data;
-  const read = await account.read<unknown>("read_storage", { p_tenant_id: tenantId, p_query: query }, STORAGE_VIEWS[query.view], STORAGE_REFUSALS);
+  const view: z.ZodType<unknown> = STORAGE_VIEWS[query.view];
+  const read = await account.read("read_storage", { p_tenant_id: tenantId, p_query: query }, view.refine((body) => answers(query, body)), STORAGE_REFUSALS);
   return read instanceof Response ? read
     : Response.json({ version: 1, accountId: account.accountId, tenantId, view: query.view, body: read.value }, { headers: NO_STORE });
 }
@@ -57,10 +72,11 @@ export async function commandStorage(request: Request): Promise<Response> {
   if (!("user" in session)) return session.ended ? refuse("SETUP_AUTH_REQUIRED") : nothingSaved(session.error);
   try {
     const result = await createStorageCommands({ accountId: session.user.id, rpc: callsAs(session.accessToken) }).run(asked);
-    return result.ok ? Response.json(result.value, { headers: NO_STORE }) : refuse(result.code);
+    return result.ok ? Response.json(result.value, { headers: NO_STORE }) : refuse(result.refusal, result.bottleId);
   } catch (error) {
-    if (isMissing(error)) return notReady();
-    if (error instanceof MemberCallFailed && error.nothingDone) return nothingSaved(error);
+    const unrun = notRun(error);
+    if (unrun === "missing") return notReady();
+    if (unrun || (error instanceof MemberCallFailed && error.nothingDone)) return nothingSaved(error);
     noteFailure(error);
     return refuse("STORAGE_UNCONFIRMED");
   }
