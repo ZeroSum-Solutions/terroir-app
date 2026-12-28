@@ -6,6 +6,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { LISTING_DAYS, MARKET_TERMS, marketQuerySchema, type MarketRead } from "@/domains/pilot/market/port";
 
 import { PRIMARY_LINK } from "../setup/setup-api";
+import { CHOOSE } from "./choose-bottle";
 import { useFocusAt } from "./focus";
 import { LeftOver, useCleared, useUnsent } from "./held-words";
 import { checkListing, isSame, stillWrong, typedWords, type ListingProblems, type ListingTyped } from "./listing-check";
@@ -24,7 +25,7 @@ const NOTHING: ListingTyped = { amount: "", currency: "", note: "" };
 /** Where the owner of a sealed bottle offers it to the other members. */
 export function ListBottle({ bottleId }: { bottleId: string }) {
   if (!marketQuerySchema.safeParse({ view: "bottle", id: bottleId }).success) {
-    return <div className="grid justify-items-start gap-md"><p className="text-body-lg">Choose a sealed bottle from your collection to list it.</p><AppLink primary href={COLLECTION}>Go to your collection</AppLink></div>;
+    return <div className="grid justify-items-start gap-md"><p className="text-body-lg">Choose a sealed bottle from your collection to list it.</p><AppLink primary href={CHOOSE}>Choose a bottle</AppLink></div>;
   }
   return (
     <SignedInOnly hasFields why="Sign in to list a bottle from your collection.">
@@ -184,7 +185,7 @@ function Done({ listed: { listingId, expiresAt, replayed }, isUnread, isNew }: {
   return (
     <div className="grid justify-items-start gap-md">
       <h2 ref={title} tabIndex={-1} className="font-serif text-heading-sm font-bold focus-ring">{replayed && isUnread ? "Your bottle was listed" : "Your bottle is listed"}</h2>
-      <p className="text-body-lg">{!replayed && isNew ? `Members can see it until ${dayWords(expiresAt)}. We tell you when somebody asks about it.` : `${replayed ? "Your first try was saved. " : ""}The listing shows how it stands now.`}</p>
+      <p className="text-body-lg">{!replayed && isNew ? `Members can see it until ${dayWords(expiresAt)}. Look under “Your listings” to see who asked.` : `${replayed ? "Your first try was saved. " : ""}The listing shows how it stands now.`}</p>
       <div className="flex flex-wrap gap-sm">
         <AppLink primary href={listingPage(listingId)}>See the listing</AppLink>
         <AppLink href={COLLECTION}>Go to your collection</AppLink>

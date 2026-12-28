@@ -7,10 +7,11 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { sellerSteps } from "@/domains/pilot/market/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 
+import { CHOOSE } from "./choose-bottle";
 import { focusIsFree, useFocusKept } from "./focus";
 import { ListingSteps } from "./listing-steps";
 import { NotRead } from "./market-answers";
-import { AppLink, COLLECTION, listingPage, personWords, WineHead } from "./market-parts";
+import { AppLink, listingPage, personWords, WineHead } from "./market-parts";
 import { dayWords, ownStateWords, priceWords } from "./market-words";
 import { SignedInOnly } from "./signed-in-only";
 import { useMarketPages, type MarketPages, type PagedQuery, type RowOf } from "./use-market-pages";
@@ -83,7 +84,7 @@ function Listings({ accountId, check, wineId, sellerId }: { accountId: string; c
       >
         {(listing) => <ListingRow listing={listing}><Offered listing={listing} /></ListingRow>}
       </PagedRows>
-      {one ? null : <div><AppLink href={COLLECTION}>List one of your bottles</AppLink></div>}
+      {one ? null : <div><AppLink href={CHOOSE}>List one of your bottles</AppLink></div>}
     </div>
   );
 }
@@ -102,7 +103,7 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
     <>
       {list.held && list.held.rows.length > 0 ? <NotCounted accountId={accountId} check={check} /> : null}
       <PagedRows list={list} rowKey={({ listingId }) => listingId} older="Show earlier listings" empty={(
-        <div className="grid justify-items-start gap-md"><p className="text-body-lg">You haven’t listed a bottle yet. Choose a sealed one from your collection.</p><AppLink primary href={COLLECTION}>Go to your collection</AppLink></div>
+        <div className="grid justify-items-start gap-md"><p className="text-body-lg">You haven’t listed a bottle yet. Choose a sealed one from your collection.</p><AppLink primary href={CHOOSE}>Choose a bottle</AppLink></div>
       )}>
         {(listing) => (listing.own.hidden ? <Hidden accountId={accountId} listing={listing} onDone={() => list.read("all")} />
           : <ListingRow listing={listing}><p>{ownStateWords(listing, listing.own.outcome)}</p><Waiting own={listing.own} /></ListingRow>)}

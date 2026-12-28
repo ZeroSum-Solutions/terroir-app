@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { MARKET_TERMS, type Price } from "@/domains/pilot/market/port";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
@@ -149,6 +149,8 @@ describe("making an offer", () => {
   });
 
   it("never lets the offer before it stand as the answer to the new one, also when the page can't be read again", async () => {
+    // The page can't read when the offer was made, so it says today by its own clock.
+    vi.useFakeTimers({ now: Date.parse("2026-12-26T12:00:00Z"), toFake: ["Date"] });
     const { page, server } = await openAsked({ offer: eur("15000"), prepare: ({ server: { world }, offerId }) => run(world, sam, { kind: "decline_offer", offerId }) });
     expect(mine(page).textContent).toContain("The seller declined your offer of EUR 150.00.");
     await press(page, "Make another offer");

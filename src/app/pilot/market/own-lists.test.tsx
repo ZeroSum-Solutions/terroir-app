@@ -123,10 +123,10 @@ describe("one's own listings", () => {
     expect(named(await show(<MyListings />), "Take it down").getAttribute("aria-label")).toBe("Take it down, a bottle without a wine page");
   });
 
-  it("leads to the collection when there is none", async () => {
+  it("leads to the choice of a bottle when there is none", async () => {
     await pretendMarket(sam);
     const page = await show(<MyListings />);
-    expect(named(page, "Go to your collection").getAttribute("href")).toBe("/pilot/collection");
+    expect(named(page, "Choose a bottle").getAttribute("href")).toBe("/pilot/market?show=choose");
   });
 });
 

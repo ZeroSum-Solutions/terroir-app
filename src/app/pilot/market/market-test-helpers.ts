@@ -141,6 +141,7 @@ export function onScreens() {
     await elsewhere();
     turnedOff.disconnect();
     vi.unstubAllGlobals();
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 }
