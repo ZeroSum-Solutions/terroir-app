@@ -23,6 +23,8 @@ describe("slots", () => {
     [at(2, 2), false], [at(3, 1, null), false],
     // A pile has no places, and every other opening does.
     [at(3, 2, 1), false], [at(1, 1, null), false],
+    // Only whole numbers.
+    [at(1.5, 1), false], [at(1, 1.5), false], [at(2, 1, 1.5), false],
   ])("%j is a slot: %s", (address, expected) => {
     expect(hasSlot(rows, address)).toBe(expected);
   });
@@ -50,6 +52,8 @@ describe("a bottle's slot after the rows changed", () => {
     ["is lost with a column taken away on the right", [row(4)], [from(1, row(3))], at(1, 4), null],
     ["is lost when its opening is", [row(4)], [from(1, row(4, { missing: [3] }))], at(1, 3), null],
     ["is lost with its row", [row(4), row(4)], [from(1, row(4))], at(2, 1), null],
+    ["is none when there was no such row", [row(4)], [from(2, row(4))], at(2, 1), null],
+    ["is lost when a pile becomes a row with one in each opening", [pile], [from(1, row(4))], at(1, 2, null), null],
     ["follows two rows that change places", [row(4), row(4)], [from(2, row(4)), from(1, row(4))], at(1, 2), at(2, 2)],
     ["is lost at the back of a row that is less deep now", [deep], [from(1, row(4))], at(1, 2, 2), null],
     ["stays in front of it", [deep], [from(1, row(4))], at(1, 2, 1), at(1, 2, 1)],

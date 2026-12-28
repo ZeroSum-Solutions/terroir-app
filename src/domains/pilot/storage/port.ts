@@ -41,8 +41,8 @@ import { canHoldGrid, slotCount } from "./rules";
  * LEAVING. Closing the profile changes nothing here. So the migration also replaces `end_membership`: while the account stays, the
  *   keys and answers of these commands stay too, as Media's do. They hold only ids and versions. When the account goes, Media
  *   deletes its photos. The rest stays for nobody to read, like the bottles, until there is a retention rule.
- * SAFETY AND MEDIA. The migration adds `storage_unit` to `can_see`: yes only for the actor who owns the unit's tenant, for a unit
- *   that still exists. For everyone else, a visitor and a moderator too, it answers no and never raises, because the same photo
+ * SAFETY AND MEDIA. The migration adds `storage_unit` to `can_see`: yes only for the actor who can open the unit's cellar as WHOSE says, so
+ *   with an active grant and a tenant that isn't archived, for a unit that still exists. For everyone else, a visitor and a moderator too, it answers no and never raises, because the same photo
  *   can also be on a post. It adds no row to `surface_switches`: nobody can report a storage map.
  */
 export { canHoldGrid, folded, hasSlot, matchesSearch, searchText, slotAfter, slotCount, slotName } from "./rules";
@@ -125,9 +125,9 @@ type Corner = z.infer<typeof corner>;
 const words = (max: number) => z.string().trim().min(1).max(max)
   .refine((text) => !hasLoneSurrogate(text) && !/[\u0000-\u001f\u007f-\u009f]/.test(text));
 /**
- * What a person says about a unit, always as a whole. A unit has one photo or none. The function calls `attach_media` with this photo
- * as `photos`, and as `shown` the one that is on the unit, so a new photo replaces the old one. `corners` belong to this
- * photo alone: the database keeps its id beside them, with no foreign key. A photo that Media has deleted since is
+ * What a person says about a unit, always as a whole. A unit has one photo or none. The function calls `attach_media` with
+ * `photos` as `[{mediaId, description}]` or `[]`, and as `shown` the one that is on the unit, so a new photo replaces the old one.
+ * `corners` belong to this photo alone and Media never gets them: the unit keeps them beside the photo's id, with no foreign key. A photo that Media has deleted since is
  * MEDIA_NOT_FOUND here and null in a read. Bottles stay where they are, whatever happens to the photo.
  */
 const said = {
@@ -149,8 +149,9 @@ const moveSchema = z.strictObject({ bottleId: id, from: z.strictObject({ unitId:
 export const storageCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("create_unit"), ...said, rows: rowsSchema }),
   /**
-   * Bottles go along with their rows, as `slotAfter` says. Those that lose their slot stay in their place, loose. A pile
-   * can't be made smaller than what is in it: STORAGE_PILE_TOO_SMALL, because nobody could say which bottle goes. If the
+   * Bottles go along with their rows, as `slotAfter` says. Those that lose their slot stay in their place, loose. After
+   * `slotAfter`, no opening of a pile may have more bottles than its new `holds`, also when it was a deep row before:
+   * STORAGE_PILE_TOO_SMALL, because nobody could say which bottle goes. If the
    * database numbers the places in a pile, a change numbers them again from 1, so none is above the new `holds`. Another
    * `placeId` needs a unit that no bottle stays in: otherwise STORAGE_PLACE_IN_USE.
    */
@@ -166,7 +167,9 @@ export const storageCommandSchema = z.discriminatedUnion("kind", [
 ]).refine((command) => {
   if (command.kind !== "arrange") return true;
   const { unitId, moves } = command;
-  const slots = moves.flatMap(({ to }) => to && to.place !== null ? [`${to.row}/${to.column}/${to.place}`] : []);
+  /** Outside a pile a slot has one bottle, so two can't come from it or go to it. */
+  const slots = moves.flatMap(({ from, to }) => [from && { ...from, side: "from" }, to && { ...to, unitId, side: "to" }])
+    .flatMap((slot) => slot && slot.place !== null ? [`${slot.side} ${slot.unitId}/${slot.row}/${slot.column}/${slot.place}`] : []);
   return new Set(moves.map(({ bottleId }) => bottleId)).size === moves.length && new Set(slots).size === slots.length
     && moves.every(({ from, to }) => {
       if (from === null || to === null) return from === null ? to !== null : from.unitId === unitId;
@@ -277,8 +280,8 @@ export const storageViewAnswerSchema = <V extends StorageView>(view: V) =>
 
 /**
  * One row of `slot_events`, append-only. `eventId` is the row's `id`. Moving from slot to slot is one "left" and one "placed".
- *   at                  `clock_timestamp()`, read once when the command holds its locks, and never `now()`. So a slot is never
- *                       emptied earlier than the stock event that caused it. It is at least one microsecond after the bottle's newest
+ *   at                  `clock_timestamp()`, read once when the command holds its locks, and never `now()`. So a slot is not
+ *                       emptied earlier than the stock event that caused it, unless the server's clock went back between them. It is at least one microsecond after the bottle's newest
  *                       `at`, also when the server's clock went back. Only the "left" and "placed" of one move share it, "left" first.
  *   unitName, slotName  the words as they were. Renaming, changing or deleting the unit never changes or removes a row.
  *   reason              null for "placed". For "left": the owner took it out or moved it, the unit's rows changed, the unit was
@@ -307,7 +310,7 @@ export type SlotEvent = z.infer<typeof slotEventSchema>;
 export const STORAGE_REFUSALS = {
   SETUP_AUTH_REQUIRED: SETUP_REFUSALS.SETUP_AUTH_REQUIRED,
   SETUP_ACTOR_DISABLED: { status: 403, message: "This account is turned off." },
-  [ACCOUNT_CHANGED]: { status: 409, message: "Someone else is signed in on this device now, so nothing was saved." },
+  [ACCOUNT_CHANGED]: { status: 409, message: "Someone else is signed in on this device now. Look at the page again." },
   STORAGE_CELLAR_CLOSED: { status: 403, message: "This cellar isn't open to this account." },
   STORAGE_REQUEST_INVALID: { status: 400, message: "Check the details and try again." },
   STORAGE_KEY_CONFLICT: { status: 409, message: "This request was already used for something else. Nothing new was saved." },
@@ -363,7 +366,10 @@ export interface StoragePort {
  *                STORAGE_BOTTLE_ELSEWHERE. These raise the bottle's id as the error's DETAIL, and the message stays the code
  *                alone. A retired bottle is not found. Last, STORAGE_SLOT_TAKEN, which names no bottle.
  *
- * LOCKS. First the account, then the actor's row for share, then the grant and the tenant as `lock_physical_scope(p_tenant_id, null,
- *   'collection')` takes them, so a storage command and a stock command on one cellar wait for each other. Then the bottles in
- *   order of id, then the unit and its slots, then its photo. The trigger runs with the bottle locked and takes only the slot.
+ * LOCKS. First the account, then `scope_internal.grant_membership_gate(false)`, then the actor's row for share: `lock_linker()` of 0209 takes
+ *   these three. While a grant is being changed the gate raises 40001 SCOPE_GRANTS_RETRY_TRANSACTION, which kept nothing, so the same
+ *   request can be sent again. Then the grant and the tenant as `lock_physical_scope(p_tenant_id, null, 'collection')` takes them, so a
+ *   storage command and a stock command on one cellar wait for each other. Then the bottles in order of id, and only those of this cellar,
+ *   so nobody waits for, or learns of, somebody else's. Then the unit and its slots, then its photo. `arrange` changes slots of other units
+ *   too, without their rows: the tenant's lock already keeps every other storage command on this cellar out. The trigger runs with the bottle locked and takes only the slot.
  */
