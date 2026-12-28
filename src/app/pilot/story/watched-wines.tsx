@@ -147,7 +147,7 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
               <li key={row.wineId} data-wine={row.wineId} className={styles.watched}>
                 <div className={styles.about}>
                   {row.wine === null ? <p className={styles.name}>This wine’s page is hidden right now</p>
-                    : <Link href={`/pilot/wines?id=${row.wineId}`} className={`${styles.wine} focus-ring`}><span dir="auto" className={styles.quiet}>{row.wine.producer}</span><span dir="auto" className={styles.name}>{row.wine.name}</span></Link>}
+                    : <Link href={`/pilot/wines?id=${row.wineId}`} className={`${styles.wine} focus-ring`}><span dir="auto" className={styles.quiet}>{row.wine.producer}</span>{" "}<span dir="auto" className={styles.name}>{row.wine.name}</span></Link>}
                   <p className={styles.facts}>{row.watch.newCount > 0 ? <span className={styles.new}>{newWords(row.watch.newCount)}</span> : null}<span>Watched since <bdi>{dateWords(row.watch.since)}</bdi></span></p>
                 </div>
                 <PressButton size="sm" aria-label={`Stop watching ${nameOf(row)}`} busy={isStopping && asked === row.wineId} disabled={isStopping} onClick={() => void stop(row)}>Stop watching</PressButton>

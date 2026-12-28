@@ -159,7 +159,9 @@ describe("watching a wine", () => {
     await choose(null);
     await settle();
     expect([alert(), marks().length]).toEqual([undefined, 0]);
-    server.next = [Response.json({ version: 1, accountId: bo, view: "story", body: {} })];
+    // The recheck reads the story again, and the server names the same person.
+    const forBo = () => Response.json({ version: 1, accountId: bo, view: "story", body: {} });
+    server.next = [forBo(), forBo()];
     await press("Stop watching");
     expect(alert()).toBe("Someone else is signed in on this device now.");
   });

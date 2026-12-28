@@ -35,7 +35,7 @@ describe("the watched wines", () => {
     post();
     post();
     await open();
-    expect(rows().map((row) => row.querySelector("a")!.textContent)).toEqual(["Invented EstateBarolo", "Invented EstateSoave", "Invented EstateGavi"]);
+    expect(rows().map((row) => row.querySelector("a")!.textContent)).toEqual(["Invented Estate Barolo", "Invented Estate Soave", "Invented Estate Gavi"]);
     expect(rows()[0].textContent).toContain("2 new");
     expect(rows()[0].querySelector("a")!.getAttribute("href")).toBe(`/pilot/wines?id=${barolo}`);
     expect(document.querySelector("h2")!.textContent).toBe("New about 1 of 3 wines");

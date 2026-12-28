@@ -2,6 +2,7 @@ import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { STORY_PAGE } from "@/domains/pilot/story/port";
+import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, click } from "@/test/render";
 
 import { button, heldBack, openPanel as open, otherField, press, pretendStory, settle, watched } from "./story.test-helper";
@@ -122,12 +123,28 @@ describe("an open report", () => {
     expect(entries()).toBe(0);
   });
 
-  it.each([["STORY_NOT_FOUND", 404, true], ["SETUP_ACTOR_DISABLED", 403, true], ["SETUP_AUTH_REQUIRED", 401, false]])("when the older entries are refused with %s", async (code, status, stays) => {
+  it("stays when the reader comes back to the tab, though its entry is gone by then", async () => {
+    const server = await watched((s) => s.post(), (s) => s.post());
+    const [gone] = server.story.items;
+    await open();
+    await report(gone);
+    gone.hidden = true;
+    server.post();
+    await act(async () => { requestPilotVisibilityCheck(); });
+    await settle();
+    expect([server.reads.length, note(), entries()]).toEqual([2, NOTE, 2]);
+    await press("Not now");
+    expect([note(), entries(), document.querySelector(`[data-entry$="${gone.id}"]`)]).toEqual([null, 2, null]);
+  });
+
+  it.each([["STORY_NOT_FOUND", 404, true], ["SETUP_ACTOR_DISABLED", 403, true], ["SETUP_AUTH_REQUIRED", 401, false], ["age_needed", 403, false]])("when the older entries are refused with %s", async (code, status, stays) => {
     const server = pretendStory();
     for (let n = 0; n <= STORY_PAGE; n += 1) server.post();
     const { page } = await open();
     const late = heldBack();
-    server.next = [late.held.then(() => Response.json({ code }, { status }))];
+    const refusal = () => Response.json({ code }, { status });
+    // The second is for the recheck, which reads the story again.
+    server.next = [late.held.then(refusal), refusal()];
     await press("Show older entries");
     await report(server.story.items.at(-1)!);
     await late.go();
@@ -136,6 +153,6 @@ describe("an open report", () => {
     if (stays) await press("Not now");
     await settle();
     expect(entries()).toBe(0);
-    expect(page.innerHTML === "").toBe(code === "STORY_NOT_FOUND");
+    expect(page.innerHTML === "").toBe(code === "STORY_NOT_FOUND" || code === "age_needed");
   });
 });

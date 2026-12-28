@@ -1,9 +1,11 @@
+import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { STORY_PAGE } from "@/domains/pilot/story/port";
+import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, mount } from "@/test/render";
 
-import { ana, barolo, bo, button, focusAround, heldBack, loseFocus, member, openPanel as open, otherField, press, pretendStory, uuid, y2015, y2016 } from "./story.test-helper";
+import { ana, barolo, bo, button, focusAround, heldBack, loseFocus, member, openPanel as open, otherField, press, pretendStory, settle, uuid, watched, y2015, y2016 } from "./story.test-helper";
 import { WinePanel } from "./wine-panel";
 
 afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); otherField().remove(); });
@@ -162,10 +164,43 @@ describe("the story on a wine page", () => {
   it("shows nothing while the page itself asks about age, or while this part isn't there", async () => {
     const server = pretendStory();
     for (const [status, code] of [[403, "age_needed"], [403, "PEOPLE_AGE_NEEDED"], [503, "not_ready"], [404, "STORY_NOT_FOUND"]] as const) {
-      server.next = [Response.json({ code }, { status })];
+      const refusal = () => Response.json({ code }, { status });
+      server.next = [refusal(), refusal()];
       expect((await open()).page.innerHTML).toBe("");
       await cleanup();
     }
+  });
+
+  it.each([[ana, 1], [null, 0]])("asks who is here when the server asks for an age as it does a visitor, unless it is one: %s", async (accountId, times) => {
+    const server = pretendStory(accountId);
+    server.post();
+    const rechecks = vi.fn();
+    window.addEventListener("terroir:session-changed", rechecks);
+    const refusal = () => Response.json({ code: "age_needed" }, { status: 403 });
+    server.next = [refusal(), refusal()];
+    const { page } = await open(accountId);
+    expect([page.innerHTML, rechecks.mock.calls.length]).toEqual(["", times]);
+    window.removeEventListener("terroir:session-changed", rechecks);
+  });
+
+  it("reads the story again as far down as it was open when the reader comes back to the tab, but not what is only new", async () => {
+    const server = await watched(...Array.from({ length: STORY_PAGE + 1 }, () => (s: ReturnType<typeof pretendStory>) => { s.post(); }));
+    const back = async () => { await act(async () => { requestPilotVisibilityCheck(); }); await settle(); };
+    await open();
+    await press("Show older entries");
+    server.post();
+    await back();
+    expect(entries()).toHaveLength(STORY_PAGE + 2);
+    await press("Only new");
+    const before = server.reads.length;
+    await back();
+    expect(server.reads).toHaveLength(before);
+    // A fault takes nothing away.
+    await press("Only new");
+    const shown = entries().length;
+    server.next = ["lost"];
+    await back();
+    expect([entries().length, button("Try again") !== undefined]).toEqual([shown, true]);
   });
 
   it("says that it is loading, and offers another try after a fault", async () => {

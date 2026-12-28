@@ -4,8 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { StoryEntry, StoryRead } from "@/domains/pilot/story/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
+import { AGE_NEEDED } from "@/lib/pilot/age-contract";
 import { recheckAccount } from "@/lib/pilot/page-account";
 
+import { useSessionRevision } from "../setup/setup-api";
 import { readStory, type Refused } from "./story-api";
 
 type Task = "all" | "older";
@@ -21,7 +23,8 @@ const joined = (rows: StoryEntry[], more: StoryEntry[]) => {
  * One wine's story, a page at a time. Another vintage, or only what is new, starts from the top, and nothing of what was
  * there before is shown for it. `all` reads it again as far down as it was open, and the old rows stay until then. `again`
  * does the same for whatever is chosen by then: `isBehind` says that this is still to come, and `isUnread` that what is here
- * is from before it. Before an entry goes, `untilFree` is asked with the ones that stay.
+ * is from before it. A return to the tab reads it again too, but not "Only new": what was marked as read by itself would go
+ * from under the reader. Before an entry goes, `untilFree` is asked with the ones that stay.
  */
 export function useStory({ wineId, editionId, onlyNew, accountId, untilFree }: {
   wineId: string; editionId: string | null; onlyNew: boolean; accountId: string | null; untilFree: (kept: string[], stopped: AbortSignal) => Promise<void>;
@@ -33,6 +36,8 @@ export function useStory({ wineId, editionId, onlyNew, accountId, untilFree }: {
   const [refused, setRefused] = useState<{ about: string; task: Task; why: Refused } | null>(null);
   const [turn, setTurn] = useState(0);
   const [settled, setSettled] = useState(0);
+  const { checks } = useSessionRevision();
+  const returns = onlyNew ? 0 : checks;
   const shown = useRef<Held | null>(null);
   const reading = useRef<AbortController | null>(null);
   const rechecked = useRef(false);
@@ -57,7 +62,8 @@ export function useStory({ wineId, editionId, onlyNew, accountId, untilFree }: {
       // Stopped by a newer read, or because the panel left the page.
       if (got === null || stop.signal.aborted) return null;
       if (!got.ok) {
-        const isSomeoneElse = got.code === ACCOUNT_CHANGED || got.code === "SETUP_AUTH_REQUIRED";
+        // The server asks a visitor for an age in this way, and a member in another. So whoever opened this signed in is signed out now.
+        const isSomeoneElse = got.code === ACCOUNT_CHANGED || got.code === "SETUP_AUTH_REQUIRED" || (got.code === AGE_NEEDED && accountId !== null);
         // Nothing waits when someone else may be here now: what was typed is private to who was signed in.
         if (!isSomeoneElse && got.code !== "unknown") await untilFree([], stop.signal);
         if (stop.signal.aborted) return null;
@@ -90,7 +96,7 @@ export function useStory({ wineId, editionId, onlyNew, accountId, untilFree }: {
     let left = false;
     queueMicrotask(() => { if (!left) void read("all"); });
     return () => { left = true; reading.current?.abort(); };
-  }, [read]);
+  }, [read, returns]);
 
   /** For a mark that is sent without reading again: nothing counts as new any more, and the entries on the page keep their label. */
   function markRead(readTo: string) {
