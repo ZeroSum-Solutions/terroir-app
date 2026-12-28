@@ -99,6 +99,10 @@ export function UnitForm({ cellar, opened = null, aside = false, onSaved, onClos
   const [held, setHeld] = useState(0);
   /** It is saved, and the next page is on its way. */
   const [done, setDone] = useState(false);
+  /** The slots that the person's own edits empty. A read in the background can add others, and those are said before anything is sent. */
+  const [agreed, setAgreed] = useState<readonly string[]>([]);
+  /** How often it was said that more bottles lose their slot by now. */
+  const [asked, setAsked] = useState(0);
   const { places: read, problem: noPlaces, reload: askAgain } = usePlaces(cellar);
   /** Once the form is here it stays, with its photo and what may be on its way, also when the places are refused later. */
   const [begun, setBegun] = useState(false);
@@ -107,6 +111,7 @@ export function UnitForm({ cellar, opened = null, aside = false, onSaved, onClos
   const form = useRef<HTMLFormElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const answer = useRef<HTMLDivElement>(null);
+  const warning = useRef<HTMLParagraphElement>(null);
   const loading = useRef<HTMLParagraphElement>(null);
   const id = useId();
 
@@ -136,6 +141,7 @@ export function UnitForm({ cellar, opened = null, aside = false, onSaved, onClos
     answer.current?.scrollIntoView?.({ block: "nearest" });
   }, [held]);
   useEffect(() => { form.current?.querySelector<HTMLElement>("[aria-invalid], [data-problem]")?.focus(); }, [missed.turn]);
+  useEffect(() => { if (asked > 0) warning.current?.focus(); }, [asked]);
   const moved = problem !== null && BOTTLES_MOVED.includes(problem.code);
   useEffect(() => { if (moved) reload?.(); }, [moved, reload]);
 
@@ -162,7 +168,8 @@ export function UnitForm({ cellar, opened = null, aside = false, onSaved, onClos
   const trouble = noPlaces ? (noPlaces.code === "unknown" ? "We couldn’t look for new places. Check the connection, then try again." : noPlaces.words)
     : read?.length === 0 ? "Your collection has no place any more. Add one there, then look again." : null;
   const { slots } = sizeOf(draft);
-  const takesOut = seen ? outcome(seen.unit.rows, rows, seen.bottles).takesOut : 0;
+  const lost = seen ? outcome(seen.unit.rows, rows, seen.bottles).lost : [];
+  const takesOut = lost.length;
   const result = missed.names.length > 0 ? checked(full, photos, seen, rows) : null;
   const problems: Problems = result && "problems" in result ? Object.fromEntries(Object.entries(result.problems).filter(([name]) => missed.names.includes(name))) : {};
   /** The only place stays the chosen one from the first typing on. The places can be read again, and be others then. */
@@ -172,6 +179,12 @@ export function UnitForm({ cellar, opened = null, aside = false, onSaved, onClos
     setHeld(0);
     if (next === null || next.photos.length > 0) setDraft((last) => ({ ...last, placeId: last.placeId || only }));
   };
+  function changeRows(next: NewRow[]) {
+    setRows(next);
+    setHeld(0);
+    setAsked(0);
+    if (seen) setAgreed(outcome(seen.unit.rows, next, seen.bottles).lost.filter((slot) => agreed.includes(slot) || !lost.includes(slot)));
+  }
   const field = (name: keyof Draft) => ({
     id: `${id}-${name}`, value: full[name], problem: problems[name], onChange: ({ target }: { target: { value: string } }) => set({ [name]: target.value }),
   });
@@ -186,6 +199,11 @@ export function UnitForm({ cellar, opened = null, aside = false, onSaved, onClos
     setMissed(({ turn }) => ({ names, turn: turn + 1 }));
     // A field can also say itself what is wrong with it.
     if (!("command" in ready) || form.current?.querySelector("[data-unfinished]")) return;
+    if (lost.some((slot) => !agreed.includes(slot))) {
+      setAgreed(lost);
+      return setAsked((times) => times + 1);
+    }
+    setAsked(0);
     // The only place may not be the only one by the time the answer is here.
     setDraft((last) => ({ ...last, placeId: full.placeId }));
     finish(await send(ready.command));
@@ -234,7 +252,7 @@ export function UnitForm({ cellar, opened = null, aside = false, onSaved, onClos
             <PressButton onClick={() => { document.getElementById(`${id}-placeId`)?.focus(); askAgain(); }}>Look again</PressButton>
           </div>
         ) : null}
-        {unit ? <RowsEditor rows={rows} before={unit.rows} bottles={seen?.bottles ?? []} onChange={(next) => { setRows(next); setHeld(0); }} disabled={off} /> : (
+        {unit ? <RowsEditor rows={rows} before={unit.rows} bottles={seen?.bottles ?? []} onChange={changeRows} disabled={off} /> : (
           <>
             <div className="grid gap-md sm:grid-cols-2">
               <Field label="Rows" {...field("rows")}>{(tied) => <input {...tied} type="text" inputMode="numeric" maxLength={4} autoComplete="off" className={INPUT} />}</Field>
@@ -260,7 +278,11 @@ export function UnitForm({ cellar, opened = null, aside = false, onSaved, onClos
         </div>
       ) : null}
       {/* Always there, so that a screen reader hears the words arrive. */}
-      {unit ? <p role="status" className="text-control font-medium">{takesOut > 0 ? losing(takesOut, unit.place.path) : ""}</p> : null}
+      {unit ? (
+        <p ref={warning} tabIndex={-1} role="status" className="wrap-anywhere text-control font-medium outline-none">
+          {takesOut > 0 ? losing(takesOut, unit.place.path) : ""}{takesOut > 0 && asked > 0 ? " That is more than when you changed the rows. Press the button again to save it like this." : ""}
+        </p>
+      ) : null}
       <div className="flex flex-wrap gap-sm">
         <PressButton tone="primary" type="submit" busy={busy || done}>{done ? (unit ? "Saved" : "Added. Opening it…") : busy ? sending : unsure ? "Send again" : verb}</PressButton>
         <PressButton disabled={busy || done} onClick={() => onClose(problem !== null, unclear())}>{unsure || isOld ? "See what is saved" : "Cancel"}</PressButton>

@@ -56,6 +56,14 @@ export function SlotGrid({ label, rows, show, onPress, rowPress, gaps = false, f
   const row = Math.min(stop.row, rows.length);
   const tab = { row, column: closest(openings(row), stop.column) };
 
+  // What has the focus can go when the rows are read again. Then the focus goes on at the Tab key's stop.
+  const held = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    if (held.current === null || held.current.isConnected) return;
+    held.current = null;
+    if ((document.activeElement ?? document.body) === document.body) grid.current?.querySelector<HTMLElement>('[tabindex="0"]')?.focus({ preventScroll: true });
+  });
+
   const wanted = focus && `${focus.at.row}/${focus.at.column} ${focus.turn}`;
   useLayoutEffect(() => { if (wanted) focusOn(grid.current, wanted.split(" ")[0]); }, [wanted]);
 
@@ -80,9 +88,12 @@ export function SlotGrid({ label, rows, show, onPress, rowPress, gaps = false, f
 
   return (
     <div className={styles.scroll}>
-      {/* The buttons inside have the focus, one at a time. The columns of a screen reader are the openings, so the row's number has none. */}
+      {/* The buttons inside have the focus, one at a time. A row's number is a column of its own only when it is a button. */}
       {/* eslint-disable-next-line jsx-a11y/interactive-supports-focus */}
-      <div ref={grid} role="grid" aria-label={label} aria-rowcount={rows.length} aria-colcount={wide} className={styles.grid} onKeyDown={move}>
+      <div
+        ref={grid} role="grid" aria-label={label} aria-rowcount={rows.length} aria-colcount={wide + 1 - first} className={styles.grid} style={{ "--wide": wide } as object}
+        onKeyDown={move} onFocus={({ target }) => { held.current = target; }} onBlur={() => { held.current = null; }}
+      >
         {rows.map(({ columns, missing, height }, index) => {
           const number = index + 1;
           return (
@@ -95,8 +106,8 @@ export function SlotGrid({ label, rows, show, onPress, rowPress, gaps = false, f
               ) : null}
               <div role="row" aria-rowindex={number} className={styles.row} style={{ "--height": Math.min(Math.max(height, 8), 20) / 10 } as object}>
                 {rowPress ? (
-                  <div role="rowheader" className={styles.number}>
-                    <button {...button({ row: number, column: 0 }, () => rowPress.onSelect(number))} aria-pressed={rowPress.selected === number} aria-label={`Row ${number}`} className={cn(styles.pick, "focus-ring")}>{number}</button>
+                  <div role="rowheader" aria-colindex={1} className={styles.number}>
+                    <button {...button({ row: number, column: 0 }, () => rowPress.onSelect(number))} aria-pressed={rowPress.selected === number} aria-label={`Row ${number}`} className={cn(styles.pick, "focus-ring-inset")}>{number}</button>
                   </div>
                 ) : <span aria-hidden="true" className={styles.number}>{number}</span>}
                 {Array.from({ length: columns }, (_, at) => at + 1).map((column) => {
@@ -104,7 +115,7 @@ export function SlotGrid({ label, rows, show, onPress, rowPress, gaps = false, f
                   const at = { row: number, column };
                   const { words, text, look, lit } = show(at);
                   return (
-                    <div key={column} role="gridcell" aria-colindex={column} className={styles.cell}>
+                    <div key={column} role="gridcell" aria-colindex={column + 1 - first} className={styles.cell}>
                       <button {...button(at, () => onPress(at))} aria-label={words} data-look={look} data-lit={lit || undefined} className={cn(styles.opening, "focus-ring")}>
                         <span className={styles.mark}>{text}</span>
                       </button>

@@ -57,7 +57,7 @@ describe("as the page of a unit shows it", () => {
     await act(async () => { buttons(shown).at(-1)!.focus(); });
     await click(buttons(shown).at(-1)!);
     expect(names(shown)).toEqual(["1/1", "1/2"]);
-    expect(stops(shown)).toEqual(["1/2"]);
+    expect([stops(shown), focused()]).toEqual([["1/2"], "1/2"]);
   });
 
   it("goes to the opening that the page names, and shows the one that is lit", async () => {
@@ -80,6 +80,9 @@ describe("as the page that changes the rows shows it", () => {
     expect(names(shown).slice(0, 6)).toEqual(["Row 1", "1/1", "1/2", "1/3", "1/4", "Row 2"]);
     expect(buttons(shown).filter((one) => one.getAttribute("aria-pressed") === "true").map((one) => one.textContent)).toEqual(["2"]);
     expect(stops(shown)).toEqual(["Row 1"]);
+    // A row's number is a cell too now, so the openings come after it.
+    expect(shown.querySelector('[role="grid"]')!.getAttribute("aria-colcount")).toBe("5");
+    expect([...shown.querySelectorAll('[role="row"]')[1].children].map((one) => one.getAttribute("aria-colindex"))).toEqual(["1", "2", "3"]);
     await act(async () => { buttons(shown)[0].focus(); });
     await keys("ArrowRight", "ArrowRight");
     expect(focused()).toBe("1/2");

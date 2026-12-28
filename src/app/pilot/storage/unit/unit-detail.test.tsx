@@ -234,9 +234,11 @@ describe("changing its rows", () => {
     await open();
     await press("Change");
     await opening("1/2");
-    expect(said()).toEqual(["Row 1, column 2 has no opening now. 1 bottle loses its slot.", "1 bottle loses its slot and stays in Test kitchen."]);
-    expect(button("Save and take out 1 bottle").type).toBe("submit");
-    await send();
+    expect(said()).toEqual(["Row 1, column 2 has no opening now.", "1 bottle loses its slot and stays in Test kitchen."]);
+    expect(document.body.textContent).toContain("1 row with 2 slots now. 1 bottle loses its slot.");
+    server.sent = [];
+    await press("Save and take out 1 bottle");
+    expect(server.sent).toMatchObject([{ command: { kind: "change_unit", takesOut: 1 } }]);
     expect(await stored()).toMatchObject({ unitVersion: 2, filled: 0 });
     expect(await slot()).toBeNull();
   });
@@ -323,9 +325,57 @@ describe("changing its rows", () => {
     await send();
     expect(alerts()).toEqual([STORAGE_REFUSALS.STORAGE_COUNT_CHANGED.message]);
     expect(await stored()).toMatchObject({ filled: 2 });
-    expect(button("Save and take out 1 bottle").type).toBe("submit");
-    await send();
+    await press("Save and take out 1 bottle");
+    expect(document.activeElement?.textContent).toMatch(/^1 bottle loses its slot and stays in Test kitchen\. That is more than/);
+    await press("Save and take out 1 bottle");
     expect(await stored()).toMatchObject({ unitVersion: 2, filled: 1 });
+  });
+
+  it("never takes out a bottle that came in meanwhile before it has said so", async () => {
+    await open();
+    await press("Change");
+    await opening("1/2");
+    await opening("1/1");
+    const moves = [{ bottleId: bottles[1], from: null, to: { row: 1, column: 1, place: 1 } }];
+    await command(server, { kind: "arrange", unitId, expectedVersion: 1, moves });
+    await comeBack();
+    server.sent = [];
+    // The enter key in the name sends the form too, far from the button and its words.
+    await send();
+    expect(server.sent).toEqual([]);
+    expect(document.activeElement?.textContent).toBe("2 bottles lose their slots and stay in Test kitchen. That is more than when you changed the rows. Press the button again to save it like this.");
+    await send();
+    expect(server.sent).toMatchObject([{ command: { takesOut: 2 } }]);
+    expect(await stored()).toMatchObject({ unitVersion: 2, filled: 0 });
+  });
+
+  it("stops saying that a bottle loses its slot when another phone has moved it", async () => {
+    await open();
+    await press("Change");
+    await opening("1/2");
+    const from = { unitId, row: 1, column: 2, place: 1 };
+    await command(server, { kind: "arrange", unitId, expectedVersion: 1, moves: [{ bottleId: bottles[0], from, to: { row: 1, column: 1, place: 1 } }] });
+    await comeBack();
+    expect(button("Save")).toBeDefined();
+    expect(document.body.textContent).not.toContain("loses its slot");
+  });
+
+  it("goes to the settings of the row that is chosen, and never leaves a pile half typed", async () => {
+    await open();
+    await press("Change");
+    await press("Add a row below");
+    await opening("1/0");
+    const settings = document.querySelector("fieldset fieldset")!;
+    expect([document.activeElement === settings, settings.querySelector("legend")!.textContent]).toEqual([true, "Row 1: 3 openings"]);
+    await fill({ "In each opening of row 1": "pile", "Most bottles in one pile": "20" });
+    await fill({ "Most bottles in one pile": "1" });
+    for (const leave of [() => opening("2/0"), () => press("Add a row above"), () => press("Add a row below")]) {
+      await leave();
+      expect([said(), document.activeElement, field("Most bottles in one pile").value]).toEqual([["Finish the pile of row 1 first."], field("Most bottles in one pile"), "1"]);
+    }
+    await fill({ "Most bottles in one pile": "20" });
+    await opening("2/0");
+    expect(settings.querySelector("legend")!.textContent).toBe("Row 2: 3 openings");
   });
 
   it.each([

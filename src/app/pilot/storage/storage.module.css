@@ -1,16 +1,17 @@
 /* The grid of a unit. It scrolls sideways inside its card, so each opening keeps a size that a finger can hit. */
 /* What has the focus stays clear of the row numbers, which lie on top of the openings. */
 .scroll { overflow-x: auto; overscroll-behavior-x: contain; margin-inline: -8px; padding: 4px 8px 8px; scroll-padding-inline: 56px 12px; }
-.grid { display: grid; gap: 4px; min-width: max-content; }
+/* `--wide` is how many openings the widest row has. The same column stands at the same place in every row, and a shorter row leaves room on the right. */
+.grid { display: grid; gap: 4px; min-width: calc(44px + 48px * var(--wide)); }
 .row { display: flex; align-items: stretch; gap: 4px; }
 .number {
-  position: sticky; left: -8px; z-index: 1; display: grid; flex: none; place-items: center; width: 44px; background: var(--t-surface);
+  position: sticky; left: 0; z-index: 1; display: grid; flex: none; place-items: center; width: 44px; background: var(--t-surface);
   color: var(--t-ink-soft); font-size: 14px; font-variant-numeric: tabular-nums;
 }
 .numbers { color: var(--t-ink-soft); font-size: 12px; font-variant-numeric: tabular-nums; line-height: 16px; text-align: center; }
 .pick { width: 44px; height: 100%; min-height: 44px; border: 0; border-radius: 12px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .pick[aria-pressed="true"] { background: var(--t-surface-inverse); color: var(--t-on-inverse); font-weight: 600; }
-.cell, .gap { flex: 1 0 44px; }
+.cell, .gap { flex: none; width: calc((100% - 44px) / var(--wide) - 4px); }
 .opening {
   display: grid; place-items: center; width: 100%; height: calc(44px * var(--height)); min-height: 44px; padding: 0; border: 0; border-radius: 12px;
   background: var(--t-surface-sunken); color: var(--t-ink); cursor: pointer; touch-action: manipulation;

@@ -45,8 +45,7 @@ export function RowsEditor({ rows, before, bottles, onChange, disabled }: {
       stood.current = null;
       return setNotice(refused);
     }
-    const more = outcome(before, next, bottles).takesOut - takesOut;
-    setNotice(more > 0 ? `${words} ${count(more, "bottle loses its slot", "bottles lose their slots")}.`.trim() : words);
+    setNotice(words);
     onChange(next);
   }
   /** An edit with a button or a field under the picture, which stays where it is on the screen. */
@@ -54,12 +53,24 @@ export function RowsEditor({ rows, before, bottles, onChange, disabled }: {
     stood.current = settings.current?.getBoundingClientRect().top ?? null;
     edit(...given);
   }
+  /** A pile whose size is half typed keeps its row chosen, because what is typed goes with the field. */
+  function unfinished() {
+    const field = settings.current?.querySelector<HTMLElement>("[data-unfinished]");
+    if (!field) return false;
+    setNotice(`Finish the pile of row ${row} first.`);
+    field.focus();
+    return true;
+  }
   function choose(to: number) {
+    if (to !== row && unfinished()) return;
     setChosen(to);
     setNotice(`Row ${to} is chosen. Its settings are under the picture.`);
+    // The picture can be taller than the screen, so the focus goes along.
+    settings.current?.focus({ preventScroll: true });
     settings.current?.scrollIntoView({ block: "nearest" });
   }
   function add(where: "above" | "below") {
+    if (unfinished()) return;
     const next = addRow(rows, row, where);
     editBelow(next, where === "above" ? `A new row is above. The old row ${row} is row ${row + 1} now, of ${next.length}.` : `A new row is below. It is row ${row + 1} of ${next.length}.`, `There can be up to ${STORAGE_ROWS_MAX} rows.`);
     // The new row is the chosen one, also when the row that was chosen before is gone.
@@ -100,9 +111,9 @@ export function RowsEditor({ rows, before, bottles, onChange, disabled }: {
       />
       <div className="grid gap-2xs text-control">
         <p role="status" className="min-h-6">{notice}</p>
-        <p className="text-ink-soft">{count(rows.length, "row", "rows")} with {count(slots, "slot", "slots")} now.</p>
+        <p className="text-ink-soft">{count(rows.length, "row", "rows")} with {count(slots, "slot", "slots")} now.{takesOut > 0 ? ` ${count(takesOut, "bottle loses its slot", "bottles lose their slots")}.` : ""}</p>
       </div>
-      <fieldset ref={settings} disabled={disabled} className="grid min-w-0 gap-sm rounded-md bg-surface-raised p-md">
+      <fieldset ref={settings} tabIndex={-1} disabled={disabled} className="focus-ring grid min-w-0 gap-sm rounded-md bg-surface-raised p-md">
         <legend className="float-left w-full text-control font-semibold">Row {row}: {openings(rows[row - 1])}</legend>
         <Ends name={`of row ${row}`} onStep={step} />
         <div>
