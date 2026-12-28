@@ -76,7 +76,8 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
     const other = chat?.sides.find((side) => side.memberId !== me.memberId);
     if (!chat || !mine || !other) return null;
     const them = profileOf(other.memberId);
-    const state = chatState({ mine: sideOf(mine), other: sideOf(other), blocked: blocked(me, them), unreachable: gone(them) || withdrawn(them) });
+    const isThere = mine.joined || messages.some((row) => row.chatId === chat.chatId && !isRemoved(row));
+    const state = isThere ? chatState({ mine: sideOf(mine), other: sideOf(other), blocked: blocked(me, them), unreachable: gone(them) || withdrawn(them) }) : null;
     const takenBack = messages.every((row) => row.chatId !== chat.chatId || row.by !== me.memberId || row.deleted);
     return { chat, mine, other, them, state, takenBack };
   }
@@ -109,7 +110,7 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
     return chats.map((chat) => look(me, chat)).filter(isFound).flatMap((found) => {
       if ((found.state === "request") !== (view === "requests")) return [];
       const seen = messagesIn(me, found.chat);
-      if (view === "requests" && (muted(me, found.them) || seen.every(isRemoved))) return [];
+      if (view === "requests" && muted(me, found.them)) return [];
       const newest = seen.at(-1);
       return [{ key: pair(found.chat.at, found.chat.chatId), row: { ...chatOf(me, found), last: newest ? messageOf(me, newest) : null } }];
     });
@@ -287,7 +288,7 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
       case "counts": {
         const [unread, requests, fresh] = [chatRows(me, "chats").filter(({ row }) => row.unread > 0), chatRows(me, "requests"), noticeRows(me).filter(({ row }) => row.isNew)]
           .map((rows) => Math.min(rows.length, INBOX_COUNT_MAX));
-        return { ...answered, view: "counts", chats: unread, requests, notices: fresh };
+        return { ...answered, view: "counts", me: me.memberId, chats: unread, requests, notices: fresh };
       }
       case "chats": return { ...answered, view: "chats", ...pageOf(chatRows(me, "chats"), query.after, "newest") };
       case "requests": return { ...answered, view: "requests", ...pageOf(chatRows(me, "requests"), query.after, "newest") };
@@ -307,7 +308,7 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
         const { rows, next } = pageOf(all.map((row) => ({ key: pair(row.at, row.messageId), row: messageOf(me, row) })), query.before, "newest");
         const marks = mine.joined && other.joined && nameOf(them).state === "member";
         const seenByOther = marks ? all.findLast((row) => row.by === me.memberId && row.at <= other.seen)?.messageId ?? null : null;
-        return { ...answered, view: "chat", chat: chatOf(me, found), messages: rows.reverse(), next, seenByOther };
+        return { ...answered, view: "chat", me: me.memberId, chat: chatOf(me, found), messages: rows.reverse(), next, seenByOther };
       }
     }
   }

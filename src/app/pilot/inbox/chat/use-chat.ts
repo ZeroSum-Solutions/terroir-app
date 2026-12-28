@@ -18,7 +18,7 @@ const WHOLE_EVERY_MS = 30_000;
 type Task = "all" | "older" | "quiet" | "newest";
 export type OpenChat = {
   /** Null until the first read has answered. */ held: HeldChat | null;
-  /** The server doesn't show this chat any more. What was read before stays on the page, so that it can still be reported. */ gone: boolean;
+  /** The server doesn't show this chat any more. What was read before stays on the page of the same profile, so that it can still be reported. */ gone: boolean;
   task: "all" | "older" | null; problem: (Refused & { task: Task }) | null;
   /** Reads what the page holds again, as far back as it goes. */ again: () => Promise<void>;
   /** Reads the messages before those on the page. The answer puts them there, so the caller can keep the place of what is being read. */
@@ -26,6 +26,27 @@ export type OpenChat = {
   /** Reads the newest messages now, because one was just added. */ newest: () => Promise<void>;
   /** The server has just deleted this message. */ removed: (messageId: string) => void;
 };
+
+/**
+ * Whether the page of a chat that isn't there any more may stay for a report. The account can be the same and the profile a new one,
+ * so its member id has to be the one that read the chat. A request also goes when its message was deleted, and then there is nothing
+ * to report: the server lists what can be, for the profile that is open now.
+ */
+async function mayStay({ me, chat, messages }: HeldChat, accountId: string, signal: AbortSignal): Promise<Sent<boolean>> {
+  if (chat.state !== "request") {
+    const now = await readInbox({ view: "counts" }, accountId, signal);
+    return now.ok ? { ok: true, value: now.value.me === me } : now;
+  }
+  const held = new Set(messages.map(({ messageId }) => messageId));
+  let after: string | undefined;
+  do {
+    const sent = await readInbox({ view: "received", after }, accountId, signal);
+    if (!sent.ok) return sent;
+    if (sent.value.rows.some(({ messageId }) => held.has(messageId))) return { ok: true, value: true };
+    after = sent.value.next ?? undefined;
+  } while (after !== undefined);
+  return { ok: true, value: false };
+}
 
 /**
  * One chat, read again from the start each time `check` changes and every few seconds after that. While `isHeld` says so, the page
@@ -67,17 +88,18 @@ export function useChat(chatId: string, accountId: string, check: unknown, isHel
     try {
       do {
         const cursor = kind === "older" || (isWhole && next !== null) ? next?.next ?? undefined : undefined;
+        let isGone = false;
         let sent: Sent<ChatAnswer> = await readInbox({ view: "chat", id: chatId, before: cursor }, accountId, stop.signal);
         if (!sent.ok && sent.code === "INBOX_NOT_FOUND" && before !== null) {
-          // That is also what somebody else hears who has signed in since. The counts name whose they are.
-          const who = await readInbox({ view: "counts" }, accountId, stop.signal);
-          if (!who.ok) sent = who;
+          // That is also what somebody else hears who has signed in since, and the same person under a new profile.
+          const stays = await mayStay(before, accountId, stop.signal);
+          if (stays.ok) isGone = stays.value;
+          else sent = stays;
         }
         if (stop.signal.aborted) return null;
         recheck(sent.ok ? null : sent.code);
         if (!sent.ok) {
           reading.current = null;
-          const isGone = sent.code === "INBOX_NOT_FOUND" && before !== null;
           if (isGone) setGone(true);
           else if (sent.code !== "unknown") { shown.current = null; setHeld(null); }
           // What the person asked for and didn't get stays said while nothing else is known.

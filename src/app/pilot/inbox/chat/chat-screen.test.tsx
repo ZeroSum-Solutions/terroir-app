@@ -527,6 +527,35 @@ describe("who may read a chat", () => {
     expect(messages()).toEqual([]);
   });
 
+  it.each(["blocked", "left"])("shows nothing of an earlier profile's chat to a new one on the same account, also in a chat that was %s", async (how) => {
+    const chatId = await talk();
+    await say(chatId, "ana", "Only for the old profile");
+    await say(chatId, "bo", "And mine");
+    const page = await open(chatId);
+    if (how === "blocked") {
+      await server.world.block(server.ana, server.bo);
+      await again();
+      expect(messages()).toEqual(["Ana: Only for the old profile", "You: And mine"]);
+    }
+    // Closed and joined again on another device. The sign-in is the same.
+    await server.world.close(server.bo.accountId);
+    await server.world.join({ accountId: server.bo.accountId });
+    await again();
+    expect(messages()).toEqual([]);
+    expect(page.textContent).toContain("We can’t find that chat");
+  });
+
+  it("keeps the page of a request that is gone while its message can be reported, and no longer than that", async () => {
+    const { chatId, messageId } = await write(server.world, server.ana, server.bo, "Rude");
+    await open(chatId);
+    await server.world.block(server.ana, server.bo);
+    await again();
+    expect(messages()).toEqual(["Ana: Rude"]);
+    await run(server.world, server.ana, { kind: "delete", messageId });
+    await again();
+    expect(messages()).toEqual([]);
+  });
+
   it("says that the chat is gone, keeps what was read, and goes on by itself once it is back", async () => {
     const chatId = await talk();
     await say(chatId, "ana", "Hello");

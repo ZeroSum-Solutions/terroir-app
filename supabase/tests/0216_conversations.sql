@@ -145,6 +145,9 @@ select is(pg_temp.said($$select pg_temp.write(1,41,2,'Other')$$),'23505 INBOX_KE
 select is((select count(*)::integer from member_internal.requests r where to_jsonb(r)::text like '%Hello max%'),0,'no stored answer holds the words');
 select is(pg_temp.list(1,'chats')||' | '||pg_temp.list(1,'requests')||' | '||pg_temp.counts(1),'max waiting 0 >Hello max | none | 0 0 0','it waits for ana');
 select is(pg_temp.list(2,'chats')||' | '||pg_temp.list(2,'requests')||' | '||pg_temp.counts(2),'none | ana request 0 Hello max | 0 1 0','max has a request, and nothing unread');
+create function pg_temp.names(who integer) returns text language plpgsql as $$
+begin perform pg_temp.as_user(who);return concat_ws(' ',public.read_inbox_counts()->>'me'=pg_temp.member(who)::text,public.read_chat(pg_temp.id('chat'),null)->>'me'=pg_temp.member(who)::text);end $$;
+select is(pg_temp.names(1)||' '||pg_temp.names(2),'t t t t','a chat and the counts say which profile they are for');
 select is(pg_temp.chat(1,pg_temp.id('chat'))||', '||pg_temp.chat(2,pg_temp.id('chat')),'waiting 0 / >Hello max, request 0 / Hello max','each may open it');
 select is(pg_temp.said($$select pg_temp.write(1,42,2,'Again')$$)||', '||pg_temp.said($$select pg_temp.send(1,42,pg_temp.letter(pg_temp.to_chat(pg_temp.id('chat')),'Again'))$$),'PT409 INBOX_REQUEST_WAITS, PT409 INBOX_REQUEST_WAITS','one message until there is an answer');
 select is(pg_temp.way(1,2)||', '||pg_temp.way(2,1),'wait chat member, at_once chat member','what each may do now');
@@ -168,6 +171,14 @@ select is(pg_temp.after($$select pg_temp.act(2,50,'leave',pg_temp.id('chat'));se
  'max waiting 0 >Please | none | 0 0 0 | 1 1 | 2','and in a new chat too');
 select is(pg_temp.after($$select pg_temp.act(2,50,'leave',pg_temp.id('chat'));select pg_temp.write(2,51,1,'Well then')$$,$$select concat_ws(' | ',pg_temp.chat(1,pg_temp.id('chat')),pg_temp.chat(2,pg_temp.id('chat')))$$),'open 1 / >Hello max Well then | open 1 / Hello max >Well then','who said no may still write, and that is a yes');
 select is(pg_temp.after($$select pg_temp.act(1,51,'delete',pg_temp.id('first'))$$,$$select concat_ws(' | ',pg_temp.list(2,'requests'),pg_temp.counts(2),pg_temp.way(1,2))$$),'none | 0 0 0 | as_request chat member','a request that was taken back is not listed');
+-- Nobody says yes to nothing: a request with no message to see isn't there for who was asked, and still is for its writer.
+create function pg_temp.hide(p_message uuid,p_author integer) returns void language sql as $$ insert into public.moderation_actions(kind,item_id,number,action,rule,note,reports_seen,moderator_actor_id,moderator_member_id,author_actor_id)
+ values('message',p_message,1,'hide','spam','x',1,pg_temp.actor(7),pg_temp.member(7),pg_temp.actor(p_author)) $$;
+select is(pg_temp.after(q,$$select concat_ws(' | ',pg_temp.said('select pg_temp.chat(2,pg_temp.id(''chat''))'),pg_temp.said('select pg_temp.act(2,53,''accept'',pg_temp.id(''chat''))'),
+  pg_temp.said('select pg_temp.send(2,54,pg_temp.letter(pg_temp.to_chat(pg_temp.id(''chat'')),''Yes?''))'),pg_temp.said('select pg_temp.act(2,55,''seen'',pg_temp.id(''chat''),pg_temp.id(''first''))'),pg_temp.chat(1,pg_temp.id('chat')))$$),
+ '42501 INBOX_NOT_FOUND | 42501 INBOX_NOT_FOUND | 42501 INBOX_NOT_FOUND | 42501 INBOX_NOT_FOUND | waiting 0 / >-','no yes to a request that '||w)
+ from (values($$select pg_temp.act(1,51,'delete',pg_temp.id('first'))$$,'was taken back'),($$select pg_temp.hide(pg_temp.id('first'),1)$$,'a moderator hid')) v(q,w);
+select is(pg_temp.after($$select pg_temp.act(1,51,'delete',pg_temp.id('first'));select pg_temp.write(1,52,2,'Once more')$$,$$select pg_temp.list(2,'requests')||' | '||(pg_temp.act(2,53,'accept',pg_temp.id('chat'))->>'outcome')$$),'ana request 0 Once more | done','and there is one again with the next message');
 select is(pg_temp.after($$select pg_temp.act(1,51,'leave',pg_temp.id('chat'));select pg_temp.write(1,52,2,'Second');select pg_temp.act(2,53,'leave',pg_temp.id('chat'))$$,$$select pg_temp.list(2,'requests')||' | '||pg_temp.list(1,'chats')$$),'none | max waiting 0 >Second','a no given on an older request goes for the newest');
 select is(pg_temp.after($$select pg_temp.act(1,51,'leave',pg_temp.id('chat'));select pg_temp.write(1,52,2,'Second');select pg_temp.act(2,53,'no',pg_temp.id('chat'))$$,$$select concat_ws(' | ',pg_temp.act(2,53,'no',pg_temp.id('chat'))->>'replayed',pg_temp.list(2,'requests'),pg_temp.list(1,'chats'))$$),'true | none | max waiting 0 >Second','and so does one that is only for a request');
 
@@ -310,8 +321,6 @@ create function pg_temp.opens() returns text language sql as $$ select string_ag
  member_internal.could_open(pg_temp.actor(1),'message',pg_temp.id('first')),member_internal.could_open(pg_temp.actor(2),'message',pg_temp.id('first')),
  member_internal.can_see(pg_temp.actor(8),'message',pg_temp.id('first')) or member_internal.could_open(pg_temp.actor(8),'message',pg_temp.id('first')) or member_internal.can_see(pg_temp.actor(7),'message',pg_temp.id('first')) or member_internal.could_open(pg_temp.actor(7),'message',pg_temp.id('first'))
   or member_internal.can_see(null,'message',pg_temp.id('first')) or member_internal.could_open(null,'message',pg_temp.id('first'))]) with ordinality x(a,o) $$;
-create function pg_temp.hide(p_message uuid,p_author integer) returns void language sql as $$ insert into public.moderation_actions(kind,item_id,number,action,rule,note,reports_seen,moderator_actor_id,moderator_member_id,author_actor_id)
- values('message',p_message,1,'hide','spam','x',1,pg_temp.actor(7),pg_temp.member(7),pg_temp.actor(p_author)) $$;
 select is(pg_temp.after(q,'select pg_temp.opens()'),a,w) from (values
  ('select 1','yyyyn','both people, and no one else'),($$select pg_temp.hide(pg_temp.id('first'),1)$$,'nnnnn','hidden by a moderator'),($$select pg_temp.act(1,140,'delete',pg_temp.id('first'))$$,'nnnnn','deleted'),
  ($$select pg_temp.act(2,140,'leave',pg_temp.id('chat'))$$,'ynyyn','max left'),($$select pg_temp.act(1,140,'leave',pg_temp.id('chat'))$$,'nyyyn','ana left'),($$select pg_temp.block(2,140,'block',1)$$,'nnyyn','blocked'),

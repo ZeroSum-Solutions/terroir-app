@@ -683,6 +683,9 @@ function chatRules(createWorld: () => InboxWorld | Promise<InboxWorld>) {
       const request = await ana.write(cy, "Rude too");
       await world.hide(request.messageId);
       expect([await cy.list("requests"), await cy.counts()]).toEqual([[], [0, 0, 0]]);
+      // Nobody says yes to nothing.
+      for (const no of [cy.chat(request.chatId), cy.accept(request.chatId), cy.reply(request.chatId, "Yes?")]) await refused(no, "INBOX_NOT_FOUND");
+      expect((await ana.chat(request.chatId)).chat.state).toBe("waiting");
       await refused(ana.write(cy, "Rude again"), "INBOX_REQUEST_WAITS");
       expect((await ana.drop(request.messageId)).outcome).toBe("done");
     });
