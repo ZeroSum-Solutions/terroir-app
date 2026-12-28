@@ -9,8 +9,8 @@ import { PilotBodyError, readPilotJson } from "@/lib/pilot/request-body";
 import { refuse, unavailable, words } from "./feed-answers";
 import { NO_STORE } from "@/lib/pilot/scope-context";
 
-/** The longest request there can be is a change of a post: 5,000 letters, ten photos with a description each and twelve wines. A letter can be twelve bytes (an escaped surrogate pair), which makes about 100,000. */
-const BODY_LIMIT = 114688;
+/** The longest request there can be is a change of a post: 5,000 letters, ten photos with a description each and twelve wines. A letter can be twelve bytes (an escaped surrogate pair), and with all else escaped too that makes about 116,000. */
+const BODY_LIMIT = 131072;
 /** Only about this try: an earlier one with the same key may have gone through, and its answer been lost. */
 const NOTHING_DONE = "Terroir can't answer right now, and this try changed nothing. Try again in a moment.";
 /** It doesn't promise that a retry does nothing twice: closing the profile in between erases the keys. */

@@ -36,6 +36,7 @@ function saidYes(): string {
 }
 
 const create = { kind: "create_post", asPage: null, audience: "members", text: "A quiet red.", wines: [], photos: null };
+const UNSURE = "We don't know if this went through. Try again in a moment.";
 const comment = { kind: "add_comment", postId, replyTo: null, text: "I liked it too." };
 const saved = { version: 1, operationKey, replayed: false };
 const created = { ...saved, kind: "create_post", postId, postVersion: 1 };
@@ -91,7 +92,7 @@ describe("what a person does with a post", () => {
     // A whole and valid answer to another request is no answer.
     for (const wrong of [another, { ...answer, operationKey: third }]) {
       replies.set(name, says(wrong));
-      expect(await post(command)).toMatchObject({ status: 503, code: "FEED_UNCONFIRMED", message: expect.stringMatching(/^We don't know if this went through\./u) as string });
+      expect(await post(command)).toMatchObject({ status: 503, code: "FEED_UNCONFIRMED", message: UNSURE });
     }
     // Someone else signed in since the page was opened: nothing of theirs is touched.
     calls.length = 0;
@@ -127,6 +128,9 @@ describe("what a person does with a post", () => {
       replies.set(CREATE, raise(code));
       expect(await post(create)).toEqual({ status: FEED_REFUSALS[code].status, code, message: FEED_REFUSALS[code].message });
     }
+    // An earlier try may have gone through, so these words don't say that nothing changed.
+    replies.set(CREATE, raise("SETUP_ACTOR_DISABLED"));
+    expect(await post(create)).toEqual({ status: 403, code: "SETUP_ACTOR_DISABLED", message: "This account is turned off." });
     replies.set(CREATE, raise("PEOPLE_NOT_FOUND"));
     expect(await post(create)).toMatchObject({ status: 404, message: PEOPLE_REFUSALS.PEOPLE_NOT_FOUND.message });
   });
@@ -137,7 +141,7 @@ describe("what a person does with a post", () => {
     expect(await post(create)).toMatchObject({ status: 503, code: "FEED_UNAVAILABLE", message: expect.stringContaining("this try changed nothing") as string });
     for (const unsure of [raise("canceling statement", "57014", 500), raise("something nobody named", "P0001", 400)]) {
       replies.set(CREATE, unsure);
-      expect(await post(create)).toMatchObject({ status: 503, code: "FEED_UNCONFIRMED" });
+      expect(await post(create)).toMatchObject({ status: 503, code: "FEED_UNCONFIRMED", message: UNSURE });
     }
     replies.set(CREATE, missing("create_post"));
     expect(await post(create)).toMatchObject({ status: 503, code: "not_ready" });
@@ -152,7 +156,7 @@ describe("what a person does with a post", () => {
     for (const command of [{ kind: "create_post" }, { ...create, actorId: third }, { ...create, text: " " }, { ...create, audience: undefined }, { ...comment, audience: "members" }, { kind: "toString" }]) {
       expect(await post(command)).toMatchObject({ status: 400, code: "FEED_REQUEST_INVALID" });
     }
-    for (const body of [JSON.stringify({ version: 1, accountId: alice.id, operationKey, command: create }).padEnd(114689), "{"]) {
+    for (const body of [JSON.stringify({ version: 1, accountId: alice.id, operationKey, command: create }).padEnd(131073), "{"]) {
       expect(await told(await POST(new Request(`${ORIGIN}/api/pilot/feed`, { method: "POST", headers: { Origin: ORIGIN }, body })))).toMatchObject({ status: 400, code: "FEED_REQUEST_INVALID" });
     }
     expect(calls).toEqual([]);
@@ -163,11 +167,12 @@ describe("what a person does with a post", () => {
     replies.set(CREATE, says(created));
     const photos = Array.from({ length: 10 }, (_, index) => ({ mediaId: `${mediaId.slice(0, -2)}${10 + index}`, description: "酒".repeat(300) }));
     expect(await post({ ...create, text: "酒".repeat(5000), photos: { photos, shown: [] } })).toMatchObject({ status: 200, postId });
-    // The longest command of all, with each letter outside the first 65,536 and escaped, so twelve bytes. It gets as far as the answer that this isn't open yet.
+    // The longest command of all, with each letter outside the first 65,536, and every name and value escaped. It gets as far as the answer that this isn't open yet.
     const wines = Array.from({ length: 12 }, (_, index) => ({ wineId: `${third.slice(0, -2)}${10 + index}`, editionId: `${mediaId.slice(0, -2)}${30 + index}` }));
     const longest = { kind: "change_post", postId, expectedVersion: Number.MAX_SAFE_INTEGER, text: "🍷".repeat(5000), wines, shownWines: wines, photos: { photos: photos.map((photo) => ({ ...photo, description: "🍷".repeat(300) })), shown: photos.map((photo) => photo.mediaId) } };
-    const body = JSON.stringify({ version: 1, accountId: alice.id, operationKey, command: longest }).replaceAll("🍷", "\\ud83c\\udf77");
-    expect(body.length).toBeGreaterThan(96_000);
+    const body = JSON.stringify({ version: 1, accountId: alice.id, operationKey, command: longest })
+      .replace(/"([^"]*)"/gu, (_, inside: string) => `"${Array.from({ length: inside.length }, (_unit, index) => `\\u${inside.charCodeAt(index).toString(16).padStart(4, "0")}`).join("")}"`);
+    expect(body.length).toBeGreaterThan(115_000);
     expect(await told(await POST(new Request(`${ORIGIN}/api/pilot/feed`, { method: "POST", headers: { Origin: ORIGIN }, body })))).toMatchObject({ status: 403, code: "SAFETY_NOT_OPEN" });
   });
 
