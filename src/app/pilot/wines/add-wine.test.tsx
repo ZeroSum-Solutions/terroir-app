@@ -15,7 +15,7 @@ installWinesServer();
 afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); router.push.mockReset(); });
 async function open(account: string | null = ADA) {
   server.account = account;
-  return mount(<AddWine words="clos exemple" />);
+  return mount(<AddWine />);
 }
 const input = (page: Element, name: string) => page.querySelector<HTMLInputElement>(`[name="${name}"]`)!;
 const fill = (page: Element, values: Record<string, string | true>) => act(async () => {
@@ -33,12 +33,11 @@ describe("adding a wine", () => {
   it("asks a visitor to sign in, and comes back to the same words", async () => {
     const page = await open(null);
     expect(page.querySelector("form")).toBeNull();
-    expect([...page.querySelectorAll("a")].find((one) => one.textContent === "Sign in")!.getAttribute("href")).toBe(`/login?next=${encodeURIComponent("/pilot/wines?add=yes&words=clos+exemple")}`);
+    expect([...page.querySelectorAll("a")].find((one) => one.textContent === "Sign in")!.getAttribute("href")).toBe(`/login?next=${encodeURIComponent("/pilot/wines?add=yes")}`);
   });
 
   it("sends what the label says, leaves out what isn't known, and opens the new page", async () => {
     const page = await open();
-    expect(visible(page)).toContain("You looked for “clos exemple”.");
     await fill(page, { producer: "  Clos   Exemple ", name: "Cuvée Neuve", year: "2020", style: "red", grapes: "Syrah, Grenache,", country: "France" });
     await submit(page);
     expect(server.sent).toEqual([{ ...added({ style: "red", country: "France", grapes: ["Syrah", "Grenache"] }), vintage: 2020 }]);

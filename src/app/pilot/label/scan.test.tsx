@@ -42,7 +42,7 @@ describe("words", () => {
     expect(scan.links()).toEqual([
       ["Open this wine: Quinta Inventada, Reserva. Red, Portugal", "/pilot/wines?id=7e000000-0000-0000-0000-000000000007"],
       ["Open this wine: Quinta Inventada, Reserva. White, Portugal", "/pilot/wines?id=7e000000-0000-0000-0000-000000000008"],
-      ["It’s none of these: add a wine", "/pilot/wines?add=yes&words=Quinta+Inventada+Reserva+2020"],
+      ["It’s none of these: add a wine", "/pilot/wines?add=yes"],
     ]);
     expect(scan.page.querySelector("input[type=radio], [aria-selected], [aria-pressed]")).toBeNull();
     const asks = vi.fn((event: Event) => event.preventDefault());
@@ -66,7 +66,7 @@ describe("words", () => {
     expect([scan.status(), scan.rows()]).toEqual(["No wine found.", []]);
     expect(scan.page.textContent).toMatch(/Nothing found.*For “Kellerei Nirgends”.*Check the spelling/);
     expect(scan.page.textContent).not.toMatch(/No wine catalog/);
-    expect(scan.links()).toEqual([["Add a wine", "/pilot/wines?add=yes&words=Kellerei+Nirgends"]]);
+    expect(scan.links()).toEqual([["Add a wine", "/pilot/wines?add=yes"]]);
     server.wines = [];
     await scan.find("Kellerei Nirgends");
     expect(scan.page.textContent).toMatch(/No wine catalog is loaded here/);

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 
-import { editionIdSchema, findTextSchema, wineIdSchema } from "@/domains/pilot/wines/port";
+import { editionIdSchema, wineIdSchema } from "@/domains/pilot/wines/port";
 import styles from "../service/pilot-flow.module.css";
 import { AddWine } from "./add-wine";
 import { askedOf } from "./find-address";
@@ -20,11 +20,11 @@ export default async function WinesPage({ searchParams }: { searchParams: Promis
 }
 
 function partFor(params: Params) {
-  const { id, edition, add, words } = params;
+  const { id, edition, add } = params;
   if (id !== undefined) {
     const wineId = wineIdSchema.safeParse(id).data ?? null, editionId = editionIdSchema.safeParse(edition).data ?? null;
     return <WineClient key={wineId} id={wineId} edition={editionId} brokenEdition={edition !== undefined && editionId === null} />;
   }
-  if (add !== undefined) return <AddWine words={findTextSchema.safeParse(words).data ?? null} />;
+  if (add !== undefined) return <AddWine />;
   return <FindClient asked={askedOf(params)} />;
 }

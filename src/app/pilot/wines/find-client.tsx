@@ -8,7 +8,7 @@ import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-butto
 import { guarded } from "@/lib/pilot/guarded-link";
 import styles from "../service/pilot-flow.module.css";
 import { PRIMARY_LINK } from "../setup/setup-api";
-import { addAddress, findAddress, type Asked } from "./find-address";
+import { ADD_ADDRESS, findAddress, type Asked } from "./find-address";
 import { FindForm } from "./find-form";
 import { useFound } from "./use-found";
 import { WineRow } from "./wine-row";
@@ -40,7 +40,7 @@ export function FindClient({ asked }: { asked: Asked }) {
         {list && list.wines.length > 0 ? (
           <div className="grid justify-items-start gap-sm border-t border-rule pt-lg">
             <p className="text-control">Is your wine not here?</p>
-            <Link href={addAddress(asked.text)} onClick={guarded(addAddress(asked.text))} className={SECONDARY_LINK}>Add a wine</Link>
+            <Link href={ADD_ADDRESS} onClick={guarded(ADD_ADDRESS)} className={SECONDARY_LINK}>Add a wine</Link>
           </div>
         ) : null}
         {refused && list === null ? (
@@ -80,7 +80,7 @@ function Results({ asked, found }: { asked: Asked; found: ReturnType<typeof useF
       {list && count === 0 ? (
         <div className="mt-md grid justify-items-start gap-sm">
           <p className={SOFT}>{isAsked ? "Check the spelling, or leave out a word or a choice. If the wine isn’t here yet, you can add it." : "Nobody has added a wine yet. You can add the first."}</p>
-          <Link href={addAddress(asked.text)} onClick={guarded(addAddress(asked.text))} className={PRIMARY_LINK}>Add a wine</Link>
+          <Link href={ADD_ADDRESS} onClick={guarded(ADD_ADDRESS)} className={PRIMARY_LINK}>Add a wine</Link>
         </div>
       ) : null}
       {list && count > 0 ? (

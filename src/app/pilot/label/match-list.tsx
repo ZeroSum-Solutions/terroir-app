@@ -5,7 +5,7 @@ import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import { MATCH_WORDS, type LabelFound, type LabelMatch } from "@/domains/pilot/label/port";
 import { CATALOGS, vintageWords, WINE_STYLES, wineWords } from "@/domains/pilot/wines/port";
 import { guarded } from "@/lib/pilot/guarded-link";
-import { addAddress } from "../wines/find-address";
+import { ADD_ADDRESS } from "../wines/find-address";
 
 const SOFT = "text-control text-ink-soft";
 
@@ -16,7 +16,7 @@ const SOFT = "text-control text-ink-soft";
 export function MatchList({ found: { words, matches, catalogs }, top, onOpen }: {
   found: LabelFound; /** What to bring into view. */ top: RefObject<HTMLDivElement | null>; /** When a wine is pressed, before the rest of the page is asked. */ onOpen: () => void;
 }) {
-  const title = useId(), add = addAddress(words);
+  const title = useId();
   return (
     <section aria-labelledby={title} className="grid gap-md">
       <div ref={top} className="scroll-mb-[50vh]">
@@ -28,8 +28,8 @@ export function MatchList({ found: { words, matches, catalogs }, top, onOpen }: 
       {matches.length > 0 && <ul className="grid gap-sm">
         {matches.map((match) => <Match key={match.wine.from === "page" ? match.wine.wineId : `${match.wine.entry.catalog}-${match.wine.entry.entryId}`} {...match} onOpen={onOpen} />)}
       </ul>}
-      {/* The words go along, so that nobody has to read the label twice. */}
-      <Link href={add} onClick={(event) => { onOpen(); guarded(add)(event); }} className={`${SECONDARY_LINK} justify-self-start`}>{matches.length === 0 ? "Add a wine" : "It’s none of these: add a wine"}</Link>
+      {/* The words stay here, where Back finds them: an address would keep them for the next person. */}
+      <Link href={ADD_ADDRESS} onClick={(event) => { onOpen(); guarded(ADD_ADDRESS)(event); }} className={`${SECONDARY_LINK} justify-self-start`}>{matches.length === 0 ? "Add a wine" : "It’s none of these: add a wine"}</Link>
     </section>
   );
 }

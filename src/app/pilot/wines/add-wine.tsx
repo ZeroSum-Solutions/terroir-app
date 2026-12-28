@@ -10,13 +10,13 @@ import styles from "../service/pilot-flow.module.css";
 import { HeldScreen } from "../setup/held-screen";
 import { CARD, PRIMARY_LINK } from "../setup/setup-api";
 import { AddForm } from "./add-form";
-import { addAddress } from "./find-address";
+import { ADD_ADDRESS } from "./find-address";
 import { signInTo } from "./wines-api";
 
 const FIND = "/pilot/wines";
 
-/** The page that adds a wine nobody has added yet. `words` is what the person looked for before. */
-export function AddWine({ words }: { words: string | null }) {
+/** The page that adds a wine nobody has added yet. */
+export function AddWine() {
   return (
     <>
       <header className={styles.pageHead}>
@@ -25,15 +25,14 @@ export function AddWine({ words }: { words: string | null }) {
       </header>
       <div className="grid gap-lg">
         <Link href={FIND} onClick={guarded(FIND)} className="inline-flex min-h-11 items-center justify-self-start text-control font-medium underline underline-offset-2 focus-ring">Back to finding wines</Link>
-        {words ? <p className="text-control text-ink-soft wrap-anywhere">You looked for “{words}”.</p> : null}
-        <SignedIn page={addAddress(words ?? undefined)} />
+        <SignedIn />
       </div>
     </>
   );
 }
 
 /** The form is for the account that the server names, and hidden while that is asked again. Somebody else starts with an empty one. */
-function SignedIn({ page }: { page: string }) {
+function SignedIn() {
   const { state, session, reload } = useSignedInAccount();
   /** Who was here last. An answer that never came says nothing about them, so what they typed stays, hidden, until one does. */
   const [last, setLast] = useState<{ accountId: string; session: number } | null>(null);
@@ -49,7 +48,7 @@ function SignedIn({ page }: { page: string }) {
       <h2 className="font-serif text-subheading">Sign in to add a wine</h2>
       <p className="mt-xs text-control text-ink-soft">Members add the wines here. You can find and read them without signing in.</p>
       {/* Plain link: /login is a document-only entrance. */}
-      <a href={signInTo(page)} className={`mt-md ${PRIMARY_LINK}`}>Sign in</a>
+      <a href={signInTo(ADD_ADDRESS)} className={`mt-md ${PRIMARY_LINK}`}>Sign in</a>
     </section>
   );
   const accountId = named ?? (last?.session === session ? last.accountId : null);
@@ -62,7 +61,7 @@ function SignedIn({ page }: { page: string }) {
   ) : <p role="status" className="text-control text-ink-soft">Checking who is signed in…</p>;
   return (
     <HeldScreen held={state.kind === "ready" ? null : { message: failure }} onRetry={reload} onClear={() => setCleared((value) => value + 1)}>
-      <AddForm key={`${accountId} ${session} ${cleared}`} accountId={accountId} page={page} onSomeoneElse={reload} />
+      <AddForm key={`${accountId} ${session} ${cleared}`} accountId={accountId} page={ADD_ADDRESS} onSomeoneElse={reload} />
     </HeldScreen>
   );
 }

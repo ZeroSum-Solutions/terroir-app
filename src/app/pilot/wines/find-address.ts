@@ -1,4 +1,4 @@
-import { FIND_TEXT_MAX, findTextSchema, winesQuerySchema } from "@/domains/pilot/wines/port";
+import { winesQuerySchema } from "@/domains/pilot/wines/port";
 
 /** What `/pilot/wines` can be asked for without an id. It stands in the address, so a search can be shared and Back undoes it. */
 export const ASKED_KEYS = ["text", "style", "country", "region", "grape", "fromYear", "toYear", "order"] as const;
@@ -25,8 +25,5 @@ export function findAddress(asked: Asked): string {
   return query.size === 0 ? "/pilot/wines" : `/pilot/wines?${query}`;
 }
 
-/** The form that adds a wine. `words` is what somebody looked for, so that they can read it there again. */
-export function addAddress(words?: string): string {
-  const known = findTextSchema.safeParse(words).data;
-  return `/pilot/wines?${new URLSearchParams({ add: "yes", ...(known ? { words: known.slice(0, FIND_TEXT_MAX) } : {}) })}`;
-}
+/** The form that adds a wine. What somebody read off a label never goes along: an address stays in the browser's history. */
+export const ADD_ADDRESS = "/pilot/wines?add=yes";

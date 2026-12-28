@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SAFETY_REFUSALS } from "@/domains/pilot/safety/port";
 import { cleanup, click, mount } from "@/test/render";
-import { addAddress, askedOf, findAddress, type Asked } from "./find-address";
+import { askedOf, findAddress, type Asked } from "./find-address";
 import { FindClient } from "./find-client";
 import WinesPage from "./page";
 import { ADA, backToTab, button, installWinesServer, later, row, server, sessionChanged, uuid, visible } from "./wines.test-helper";
@@ -59,10 +59,10 @@ describe("finding a wine", () => {
     expect([field(page, "Producer, wine or year").value, field(page, "Country").value, page.querySelector("details")!.open]).toEqual(["prova", "Italia", true]);
   });
 
-  it("offers to add the wine when nothing is found, with the words that were typed", async () => {
+  it("offers to add the wine when nothing is found, and keeps the words that were typed out of that address", async () => {
     const page = await open({ text: "clos nulle part" });
     expect(visible(page)).toContain("No wine found.");
-    expect(links(page)).toEqual([["Add a wine", "/pilot/wines?add=yes&words=clos+nulle+part"]]);
+    expect(links(page)).toEqual([["Add a wine", "/pilot/wines?add=yes"]]);
   });
 
   it("says which years it can take, and asks nothing", async () => {
@@ -133,11 +133,11 @@ describe("the address", () => {
   it("leaves out what the server would refuse, so an odd link still opens", () => {
     expect(askedOf({ text: ["a", "b"], style: "blue", country: " France ", fromYear: "abc", toYear: "2010", order: "newest", cursor: "x", tenantId: ADA })).toEqual({ country: "France", toYear: "2010", order: "newest" });
     expect(askedOf({ fromYear: "2020", toYear: "2010", grape: "Syrah" })).toEqual({ grape: "Syrah" });
-    expect([findAddress({}), addAddress("  "), addAddress("a\nb")]).toEqual(["/pilot/wines", "/pilot/wines?add=yes", "/pilot/wines?add=yes&words=a+b"]);
+    expect(findAddress({})).toBe("/pilot/wines");
   });
 
   it("opens finding, adding or one wine", async () => {
     const at = async (params: Record<string, string>) => (await mount(await WinesPage({ searchParams: Promise.resolve(params) }))).querySelector("h1")!.textContent;
-    expect([await at({}), await at({ add: "yes", words: "prova" }), await at({ id: "broken" })]).toEqual(["Wines", "Add a wine", "Wine"]);
+    expect([await at({}), await at({ add: "yes" }), await at({ id: "broken" })]).toEqual(["Wines", "Add a wine", "Wine"]);
   });
 });
