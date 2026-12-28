@@ -65,6 +65,11 @@ create function pg_temp.keys(j jsonb) returns text language sql as $$ select str
 -- The rows of an answer by the names that s_id gives their bottles.
 create function pg_temp.rows(j jsonb) returns text language sql as $$ select string_agg(coalesce((select s.what from s_id s where s.id=(x#>>'{bottle,bottleId}')::uuid),x#>>'{bottle,bottleId}','no bottle'),' ' order by n) from jsonb_array_elements(j->'rows') with ordinality l(x,n) $$;
 create function pg_temp.find(t text) returns text language sql as $$ select pg_temp.rows(pg_temp.read(1,jsonb_build_object('view','find','text',t))) $$;
+-- One page of a list that has more: it has both keys and a row, and `next` is its last row.
+create function pg_temp.page(q jsonb,after text) returns jsonb language plpgsql as $$ declare j jsonb;begin
+ j:=pg_temp.read(1,q||case when after is null then '{}' else jsonb_build_object('after',after) end);
+ if pg_temp.keys(j) is distinct from 'next rows' or jsonb_array_length(j->'rows')=0 or (j->'next'<>'null' and j->>'next' is distinct from coalesce(j#>>'{rows,-1,placeId}',j#>>'{rows,-1,bottle,bottleId}')) then raise exception 'not a page: %',j;end if;
+ return j;end $$;
 -- A wine with its own words, and one bottle of it.
 create function pg_temp.own(k integer,producer text,wine text,vintage text,year integer,place text default 'kitchen') returns uuid language sql as $$ select (pg_temp.add(1,k+500,(pg_temp.stock(1,k,jsonb_build_object('kind','identity',
  'producerName',producer,'wineName',wine,'vintageKind',vintage,'vintageYear',year,'volumeMl',750,'sourceRef','Made up','rights','owner-created','consent',true,'consentVersion','collection-v1'))->>'packageId')::uuid,pg_temp.id(place),1)->>0)::uuid $$;
@@ -126,7 +131,7 @@ select is(pg_temp.rows(pg_temp.read(1,jsonb_build_object('view','loose','id',pg_
 select is(pg_temp.find('zebra'),null,'nor found');
 select is(pg_temp.read(1,jsonb_build_object('view','unit','id',pg_temp.id('fridge')))->'loose','2','nor counted');
 select is((select x->'sealed' from jsonb_array_elements(pg_temp.read(1,'{"view":"places"}')->'rows') x where x->>'placeId'=pg_temp.id('kitchen')::text),'2','in its place either');
-select is(pg_temp.rows(pg_temp.read(1,jsonb_build_object('view','find','text',U&'\0301','after',pg_temp.id('greek')))) like '%b1%',true,'but a page can start after one');
+select is((select jsonb_array_length(j->'rows')||' '||(pg_temp.rows(j) like '%b1%')||' '||(pg_temp.rows(j) like '%chateau%') from pg_temp.read(1,jsonb_build_object('view','find','text',U&'\0301','after',pg_temp.id('greek'))) j),'12 true false','but a page can start after one');
 set local session_replication_role=replica;
 update public.physical_bottles set retired=false where id=pg_temp.id('nv');
 update public.physical_bottles set status='sealed' where id=pg_temp.id('greek');
@@ -152,12 +157,14 @@ set local session_replication_role=replica;
 insert into public.custody_locations(id,tenant_id,parent_location_id,kind,name) select pg_temp.uid('f2116000',n),pg_temp.cellar(1),case when n>1 then pg_temp.uid('f2116000',n-1) end,case when n>1 then 'bin' else 'personal_cellar' end,'Deep '||n from generate_series(1,105) n;
 set local session_replication_role=origin;
 select is((select jsonb_array_length(j->'path')||' '||(j#>>'{path,0}')||' '||(j#>>'{path,-1}') from member_internal.storage_place(pg_temp.cellar(1),pg_temp.uid('f2116000',105)) j),'100 Deep 6 Deep 105','a very deep place leaves out the outermost names');
-create temporary table s_places(n integer,id text) on commit drop;
+create temporary table s_places(k integer generated always as identity,n integer,id text);
 do $$declare j jsonb;last text;turn integer:=0;begin
- loop turn:=turn+1;j:=pg_temp.read(1,jsonb_build_object('view','places')||case when last is null then '{}' else jsonb_build_object('after',last) end);
-  insert into s_places select turn,x->>'placeId' from jsonb_array_elements(j->'rows') x;last:=j->>'next';exit when last is null or turn>9;end loop;
- if last is not null or jsonb_array_length(j->'rows')=0 then raise exception 'a page with rows said that more follow, and none did';end if;end $$;
-select is((select count(*)||' '||count(distinct id)||' '||max(n) from s_places),'109 109 3','three pages have every place once');
+ loop turn:=turn+1;j:=pg_temp.page('{"view":"places"}',last);
+  insert into s_places(n,id) select turn,x->>'placeId' from jsonb_array_elements(j->'rows') with ordinality l(x,i) order by i;last:=j->>'next';exit when last is null or turn>9;end loop;
+ if last is not null then raise exception 'the pages never end';end if;end $$;
+select is((select string_agg(c::text,' ' order by n) from (select n,count(*) c from s_places group by n) x),'50 50 9','a hundred and nine places on three pages');
+select is((select count(distinct id)::integer from s_places),109,'every place once');
+select is((select jsonb_array_length(j->'rows')||' '||(j->>'next' is null) from pg_temp.page('{"view":"places"}',(select id from s_places where k=59)) j),'50 true','a last page can be full');
 set local session_replication_role=replica;
 delete from public.custody_locations where id in(select pg_temp.uid('f2116000',n) from generate_series(1,105) n);
 set local session_replication_role=origin;
@@ -166,12 +173,19 @@ set local session_replication_role=origin;
 select is(jsonb_array_length(pg_temp.add(1,130,pg_temp.id('wine'),pg_temp.id('kitchen'),90)),90,'ninety more');
 create temporary table s_found(n integer generated always as identity,turn integer,id uuid,words text);
 do $$declare j jsonb;last text;turn integer:=0;begin
- loop turn:=turn+1;j:=pg_temp.read(1,'{"view":"find","text":"e"}'::jsonb||case when last is null then '{}' else jsonb_build_object('after',last) end);
+ loop turn:=turn+1;j:=pg_temp.page('{"view":"find","text":"e"}',last);
   insert into s_found(turn,id,words) select turn,(x#>>'{bottle,bottleId}')::uuid,member_internal.folded(x#>>'{bottle,producerName}') from jsonb_array_elements(j->'rows') with ordinality l(x,i) order by i;last:=j->>'next';exit when last is null or turn>9;end loop;
- if last is not null or jsonb_array_length(j->'rows')=0 then raise exception 'a page with rows said that more follow, and none did';end if;end $$;
+ if last is not null then raise exception 'the pages never end';end if;end $$;
 select is((select string_agg(c::text,' ' order by turn) from (select turn,count(*) c from s_found group by turn) x),'50 50 6','a hundred and six bottles on three pages');
 select is((select count(distinct id)::integer from s_found),106,'each once');
+select is((select jsonb_array_length(j->'rows')||' '||(j->>'next' is null) from pg_temp.page('{"view":"find","text":"e"}',(select id::text from s_found where n=56)) j),'50 true','a last page can be full here too');
 select is((select bool_and(n=want) from (select n,row_number() over(order by words collate "C",id) want from s_found) x),true,'in one order');
+-- Four wines of one producer, whose bottles have their ids the other way round.
+create temporary table s_sorted as select n,pg_temp.own(140+n,'Sorted',w,'year',y) id,w||' '||y name from (values(1,'Blanc',1999),(2,'Blanc',2005),(3,'Rouge',1990),(4,'Zinfandel',1980)) v(n,w,y);
+set local session_replication_role=replica;
+update public.physical_bottles b set lot_id=x.lot_id,lot_ordinal=x.n+1 from (select a.id,a.n,l.lot_id from (select id,row_number() over(order by id desc) n from s_sorted) a join (select s.n,p.lot_id from s_sorted s join public.physical_bottles p on p.id=s.id) l on l.n=a.n) x where b.id=x.id;
+set local session_replication_role=origin;
+select is((select array_agg((x#>>'{bottle,wineName}')||' '||(x#>>'{bottle,vintageYear}') order by i) from jsonb_array_elements(pg_temp.read(1,'{"view":"find","text":"sorted"}')->'rows') with ordinality l(x,i)),(select array_agg(name order by n) from s_sorted),'by wine and vintage before the id');
 
 -- Whose.
 select is(pg_temp.look(who,q),want,format('%s %s',who,q)) from (values(1,jsonb_build_object('view','unit','id',pg_temp.key(999)),'42501 STORAGE_NOT_FOUND'),(2,jsonb_build_object('view','unit','id',pg_temp.id('rack')),'42501 STORAGE_NOT_FOUND'),
