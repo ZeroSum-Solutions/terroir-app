@@ -42,7 +42,8 @@ export function NotRead({ problem, isOld = false, isPart = false, isHolding = fa
   const out = wayOut(problem.code);
   return (
     <div className="grid justify-items-start gap-md">
-      <p role="alert" className={RISK_NOTICE}>{problem.words}</p>
+      {/* Nothing is wrong with a part that isn't open yet. */}
+      {problem.code === "SAFETY_NOT_OPEN" ? <p role="status" className="text-body-lg">{problem.words}</p> : <p role="alert" className={RISK_NOTICE}>{problem.words}</p>}
       {out && isHolding ? <BesideLink look={PRIMARY_LINK} href={out.href}>{out.words}</BesideLink>
         : out ? <AppLink primary={!isPart} href={out.href}>{out.words}</AppLink> : problem.code === "not_ready" ? null : elsewhere ?? <AppLink href={COLLECTION}>Go to your collection</AppLink>}
     </div>

@@ -199,6 +199,8 @@ describe("reading Market", () => {
       replies.set(rpc("read_listings"), raise(code));
       expect(await get("?view=browse")).toEqual({ status: 403, code, message: expect.not.stringContaining("saved") });
     }
+    replies.set(rpc("read_bottle_to_list"), raise("SAFETY_NOT_OPEN"));
+    expect(await get(`?view=bottle&id=${bottleId}`)).toEqual({ status: 403, code: "SAFETY_NOT_OPEN", message: MARKET_REFUSALS.SAFETY_NOT_OPEN.message });
     replies.set(rpc("read_listings"), raise("MARKET_REQUEST_INVALID", "22023", 400));
     expect(await get("?view=browse&after=x")).toEqual(INVALID);
     replies.set(rpc("read_listing"), raise("MARKET_NOT_FOUND"));

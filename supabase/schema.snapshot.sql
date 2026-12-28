@@ -29238,6 +29238,7 @@ end $$;
 create function public.read_bottle_to_list(p_bottle uuid) returns jsonb language plpgsql stable security definer set search_path='' as $$
 declare mine public.member_profiles%rowtype:=member_internal.reader_profile();w record;listing uuid;named jsonb;
 begin if p_bottle is null then raise exception using errcode='22023',message='MARKET_REQUEST_INVALID';end if;
+ if not exists(select 1 from public.surface_switches s where s.kind='listing' and s.is_on) then raise exception using errcode='42501',message='SAFETY_NOT_OPEN';end if;
  select * into w from member_internal.own_bottle(mine.actor_id,p_bottle);
  if not found then perform member_internal.assert_age(mine);raise exception using errcode='42501',message='MARKET_NOT_FOUND';end if;
  if w.sealed then select l.listing_id into listing from public.listings l where l.bottle_id=p_bottle and l.outcome is null;end if;

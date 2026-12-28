@@ -305,6 +305,7 @@ const pageOf = <T extends z.ZodType>(row: T) => z.strictObject({ rows: z.array(r
 /**
  * Every read, by the `view` the route takes. An account that hasn't joined gets PEOPLE_NOT_JOINED. The reader's own listings,
  * enquiries and bottles never need an age answer. For anything else, real or not, PEOPLE_AGE_NEEDED comes before MARKET_NOT_FOUND.
+ * While listing is switched off, `bottle` is SAFETY_NOT_OPEN for every bottle, so nobody fills in a form that can't be sent.
  */
 export const MARKET_VIEWS = {
   browse: pageOf(listingCardSchema),

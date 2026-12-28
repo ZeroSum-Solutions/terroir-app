@@ -54,6 +54,14 @@ describe("listing a bottle", () => {
     expect(page.textContent).toContain("Your bottle is listed");
   });
 
+  it("says that it isn't open yet while listing is switched off, without a form and not as an error", async () => {
+    const { server, page } = await open(({ world }) => world.switchKind("listing", false));
+    expect(page.querySelector("[role=status]")?.textContent).toBe("Listing a bottle isn’t open yet.");
+    expect([alertOf(page), page.querySelector("form"), page.querySelector("button")]).toEqual([undefined, null, null]);
+    expect(links(page)).toEqual([["Go to your collection", "/pilot/collection"]]);
+    expect(server.sent).toEqual([]);
+  });
+
   it("says before the button what listing means", async () => {
     const { page } = await open();
     for (const words of ["Every member can see the listing for 30 days, with your name on it.", "It shows no history of the bottle and says so.", "Terroir takes no money, holds no bottle and sends nothing."]) {

@@ -452,6 +452,7 @@ function marketRules(createWorld: () => MarketWorld | Promise<MarketWorld>) {
       }
       await world.switchKind("listing", false);
       await refused(reopen(), "SAFETY_NOT_OPEN");
+      await refused(sam.read({ view: "bottle", id: listingId }), "SAFETY_NOT_OPEN");
       await world.switchKind("listing", true);
       await world.hide("listing", listingId);
       await refused(reopen(), "MARKET_NOT_FOUND");

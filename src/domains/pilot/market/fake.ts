@@ -313,6 +313,7 @@ export function createMarketWorld(clock: () => number = () => Date.now()): Marke
         return enquiry && seesEnquiry(me, enquiry) ? row(me, enquiry) : refuse("MARKET_NOT_FOUND");
       }
       case "bottle": {
+        if (off.has("listing")) return refuse("SAFETY_NOT_OPEN");
         if (bottles.get(query.id)?.owner !== me) assertAge(me);
         const bottle = ownBottle(me, query.id);
         const { bottleId, sizeMl, sealed } = bottle;

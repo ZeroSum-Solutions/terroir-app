@@ -31,6 +31,7 @@ const READ_WORDS: Partial<Record<MarketRefusalCode, string>> = {
   PEOPLE_AGE_NEEDED: `Confirm that you are ${AGE_RULE.minimumAge} or older to see this.`,
   MARKET_REQUEST_INVALID: "This address isn’t right, so there is nothing to show.",
   MARKET_NOT_FOUND: MARKET_REFUSALS.MARKET_NOT_FOUND.message,
+  SAFETY_NOT_OPEN: "Listing a bottle isn’t open yet.",
 };
 
 /** The code of a refusal, or null when the answer says nothing for sure. A 401 needs none. */

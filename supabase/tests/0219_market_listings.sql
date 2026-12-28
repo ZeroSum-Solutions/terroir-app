@@ -109,6 +109,7 @@ create temporary table s_stock as select pg_temp.stock_now() was;
 -- Off until somebody turns it on.
 select is((select string_agg(kind||' '||is_on,', ' order by kind) from public.surface_switches where kind like 'listing%'),'listing false, listing_enquiry false','both kinds land switched off');
 select is(pg_temp.try(1,40,pg_temp.new('b1')),'42501 SAFETY_NOT_OPEN','so nothing is listed');
+select is(pg_temp.said(format('select pg_temp.bottle(1,%L)',b)),'42501 SAFETY_NOT_OPEN',w) from (values(pg_temp.id('b1'),'and the page of a bottle says so before anybody types'),(pg_temp.key(900),'also of one that is not there')) v(b,w);
 update public.surface_switches set is_on=true where kind='listing';
 
 -- Rights.
@@ -143,6 +144,7 @@ select is(pg_temp.try(1,42,c),want,w) from (values
  (pg_temp.new('b2',null,repeat('x',1001)),'22023 MARKET_REQUEST_INVALID','a long note'),(pg_temp.new('b2')||'{"more":1}','22023 MARKET_REQUEST_INVALID','one key more'),(pg_temp.new('b2')-'note','22023 MARKET_REQUEST_INVALID','one key less'),
  ('null','22023 MARKET_REQUEST_INVALID','nothing')) v(c,want,w);
 select is(pg_temp.try(2,42,pg_temp.new('b2')),'42501 MARKET_NOT_FOUND','somebody else''s bottle');
+select is(pg_temp.after('select pg_temp.open(43,''b2'')','select pg_temp.try(1,42,pg_temp.new(''b2''))||'' ''||(pg_temp.bottle(1,pg_temp.id(''b2''))->>''state'')'),'PT409 MARKET_BOTTLE_GONE bottle_gone','one that was opened');
 select is(pg_temp.try(who,42,pg_temp.new('b2')),want,w) from (values(5,'42501 PEOPLE_AGE_NEEDED','an old age answer'),(6,'42501 SAFETY_SUSPENDED','a suspended member'),(7,'42501 PEOPLE_NOT_JOINED','whoever has not joined'),(null,'42501 SETUP_AUTH_REQUIRED','nobody')) v(who,want,w);
 select is(pg_temp.said(format('select %s',c)),want,w) from (values
  ('pg_temp.browse(5)','42501 PEOPLE_AGE_NEEDED','an old age answer reads nothing'),('pg_temp.browse(7)','42501 PEOPLE_NOT_JOINED','nor whoever has not joined'),('pg_temp.browse(null)','42501 SETUP_AUTH_REQUIRED','nor a visitor'),
