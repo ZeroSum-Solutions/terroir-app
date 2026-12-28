@@ -1,5 +1,9 @@
-import type { ComponentType } from "react";
-import type { WinePanelProps } from "../shell/wine-panels";
+"use client";
 
-/** Listings of this wine. Shows nothing until this lane builds it. */
-export const WinePanel: ComponentType<WinePanelProps> = () => null;
+import type { WinePanelProps } from "../shell/wine-panels";
+import { PanelListings } from "./panel-listings";
+
+/** Members' listings of this wine. Market is for members, so a visitor sees nothing here. */
+export function WinePanel({ wineId, accountId }: WinePanelProps) {
+  return accountId === null ? null : <PanelListings of={{ wineId }} title="Offered by members" accountId={accountId} />;
+}

@@ -77,7 +77,7 @@ describe("Playwright safety contract", () => {
     // Requests a spec makes from Node (page.request) do not pass through the browser's proxy flags.
     // A second session is opened in one place, with no options: options could name another proxy, and so another address.
     const session = "await browser.newContext();";
-    for (const file of [...BROWSER_SPECS, "e2e/sign-in.ts", "e2e/a11y.ts", "e2e/sound-page.ts", "e2e/two-people.ts", "e2e/newcomer.ts", "e2e/moderator.ts", "e2e/wine-owners.ts", "e2e/open-feed.ts"]) {
+    for (const file of [...BROWSER_SPECS, "e2e/sign-in.ts", "e2e/a11y.ts", "e2e/sound-page.ts", "e2e/two-people.ts", "e2e/newcomer.ts", "e2e/moderator.ts", "e2e/wine-owners.ts", "e2e/open-feed.ts", "e2e/open-market.ts"]) {
       const written = codeOnly(file, readFileSync(path.join(repoRoot, file), "utf8"));
       const code = file === "e2e/two-people.ts" ? written.replace(session, "") : written;
       expect(written.includes(session), file).toBe(file === "e2e/two-people.ts");
@@ -128,7 +128,7 @@ describe("Playwright safety contract", () => {
     ];
   };
   test("a lane's own spec uses the shared helpers, and reaches the app by addresses it writes out", () => {
-    const specs = ["people", "storage", "inbox", "clubs", "market"].map((lane) => `e2e/pilot-${lane}.test.ts`);
+    const specs = ["people", "storage", "inbox", "clubs"].map((lane) => `e2e/pilot-${lane}.test.ts`);
     expect(BROWSER_SPECS).toEqual(expect.arrayContaining(specs));
     for (const file of specs) expect(outsideTheLane(readFileSync(path.join(repoRoot, file), "utf8")), file).toEqual([]);
     // Making a moderator takes the owner of the database, so that helper is for one lane.
@@ -143,6 +143,10 @@ describe("Playwright safety contract", () => {
     const feed = readFileSync(path.join(repoRoot, "e2e/pilot-feed.test.ts"), "utf8");
     expect(outsideTheLane(feed, ["./open-feed"])).toEqual([]);
     expect(outsideTheLane(feed)).toEqual(["./open-feed"]);
+    // And for switching the market on.
+    const market = readFileSync(path.join(repoRoot, "e2e/pilot-market.test.ts"), "utf8");
+    expect(outsideTheLane(market, ["./open-market"])).toEqual([]);
+    expect(outsideTheLane(market)).toEqual(["./open-market"]);
   });
   test.each([
     ['import { createClient } from "pg";'], ['import { readFileSync } from "node:fs";'], ['import { help } from "../src/test/fixtures/pilot-fresh";'], ['const net = require("node:net");'], ["await import(`./${helper}`);"], ["await import(helper);"], ['require("node:" + name);'],
