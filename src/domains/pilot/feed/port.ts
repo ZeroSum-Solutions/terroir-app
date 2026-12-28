@@ -298,8 +298,8 @@ export const feedViewAnswerSchema = <V extends FeedView>(view: V) =>
 /** Every refusal, with the status and the plain message a route answers. The database raises the code as its message. */
 export const FEED_REFUSALS = {
   SETUP_AUTH_REQUIRED: SAFETY_REFUSALS.SETUP_AUTH_REQUIRED,
-  SETUP_ACTOR_DISABLED: SAFETY_REFUSALS.SETUP_ACTOR_DISABLED,
-  /** Not "nothing was saved": an earlier try with the same key may have been, before the other person signed in. */
+  /** These two don't say "nothing was saved": an earlier try with the same key may have been. */
+  SETUP_ACTOR_DISABLED: { status: 403, message: "This account is turned off." },
   [ACCOUNT_CHANGED]: { status: 409, message: "Someone else is signed in on this device now." },
   /** From `assert_can_act`, in its order. A read gives the first two. */
   PEOPLE_NOT_JOINED: PEOPLE_REFUSALS.PEOPLE_NOT_JOINED,

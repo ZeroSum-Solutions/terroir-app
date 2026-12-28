@@ -95,7 +95,7 @@ describe("what a person does with a post", () => {
     }
     // Someone else signed in since the page was opened: nothing of theirs is touched.
     calls.length = 0;
-    expect(await post(command, { accountId: third })).toMatchObject({ status: 409, code: "ACCOUNT_CHANGED" });
+    expect(await post(command, { accountId: third })).toEqual({ status: 409, code: "ACCOUNT_CHANGED", message: "Someone else is signed in on this device now." });
     expect(asked()).toEqual(["GET user"]);
   });
 
@@ -152,7 +152,7 @@ describe("what a person does with a post", () => {
     for (const command of [{ kind: "create_post" }, { ...create, actorId: third }, { ...create, text: " " }, { ...create, audience: undefined }, { ...comment, audience: "members" }, { kind: "toString" }]) {
       expect(await post(command)).toMatchObject({ status: 400, code: "FEED_REQUEST_INVALID" });
     }
-    for (const body of [JSON.stringify({ version: 1, accountId: alice.id, operationKey, command: create }).padEnd(65537), "{"]) {
+    for (const body of [JSON.stringify({ version: 1, accountId: alice.id, operationKey, command: create }).padEnd(114689), "{"]) {
       expect(await told(await POST(new Request(`${ORIGIN}/api/pilot/feed`, { method: "POST", headers: { Origin: ORIGIN }, body })))).toMatchObject({ status: 400, code: "FEED_REQUEST_INVALID" });
     }
     expect(calls).toEqual([]);
@@ -163,6 +163,12 @@ describe("what a person does with a post", () => {
     replies.set(CREATE, says(created));
     const photos = Array.from({ length: 10 }, (_, index) => ({ mediaId: `${mediaId.slice(0, -2)}${10 + index}`, description: "酒".repeat(300) }));
     expect(await post({ ...create, text: "酒".repeat(5000), photos: { photos, shown: [] } })).toMatchObject({ status: 200, postId });
+    // The longest command of all, with each letter outside the first 65,536 and escaped, so twelve bytes. It gets as far as the answer that this isn't open yet.
+    const wines = Array.from({ length: 12 }, (_, index) => ({ wineId: `${third.slice(0, -2)}${10 + index}`, editionId: `${mediaId.slice(0, -2)}${30 + index}` }));
+    const longest = { kind: "change_post", postId, expectedVersion: Number.MAX_SAFE_INTEGER, text: "🍷".repeat(5000), wines, shownWines: wines, photos: { photos: photos.map((photo) => ({ ...photo, description: "🍷".repeat(300) })), shown: photos.map((photo) => photo.mediaId) } };
+    const body = JSON.stringify({ version: 1, accountId: alice.id, operationKey, command: longest }).replaceAll("🍷", "\\ud83c\\udf77");
+    expect(body.length).toBeGreaterThan(96_000);
+    expect(await told(await POST(new Request(`${ORIGIN}/api/pilot/feed`, { method: "POST", headers: { Origin: ORIGIN }, body })))).toMatchObject({ status: 403, code: "SAFETY_NOT_OPEN" });
   });
 
   it("gives up on a body that never ends, before it calls anything", async () => {
