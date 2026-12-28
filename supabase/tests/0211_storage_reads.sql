@@ -101,7 +101,7 @@ select is((select j->'bottles'->0->'bottle' from s_unit),jsonb_build_object('bot
 
 -- Finding: more wines, in the kitchen.
 insert into s_id values('chateau',pg_temp.own(100,'Château Exemple','Cuvée d’Été','year',2019)),('nv',pg_temp.own(101,'Zebra','Brut','non_vintage',null)),('unknown',pg_temp.own(102,'alpha','100% _ Red','unknown',null)),('greek',pg_temp.own(103,'Demo',U&'\039D\03AC\03BF\03C5\03C3\03B1','year',1999));
-select is(pg_temp.find(t),want,t) from (values('chateau','chateau'),('EXEMPLE d''ete','chateau'),('2019 cuvee','chateau'),('nv','nv'),('brut zebra','nv'),('100%','unknown'),('_','unknown'),('%','unknown'),(U&'\039D\0391\039F\03A5\03A3','greek'),
+select is(pg_temp.find(t),want,'finds: '||translate(t,U&'\2028\3000','  ')) from (values('chateau','chateau'),('EXEMPLE d''ete','chateau'),('2019 cuvee','chateau'),('nv','nv'),('brut zebra','nv'),('100%','unknown'),('_','unknown'),('%','unknown'),(U&'\039D\0391\039F\03A5\03A3','greek'),
  (U&'zebra\3000brut','nv'),(U&'zebra\2028brut','nv'),('nothing like it',null),('zebra 2019',null),(U&'\0301 2019','chateau')) v(t,want);
 select is(jsonb_array_length(pg_temp.read(1,jsonb_build_object('view','find','text',U&'\0301'))->'rows'),16,'accents alone match every bottle');
 select is((select string_agg(distinct x#>>'{bottle,producerName}','|') from jsonb_array_elements(pg_temp.read(1,'{"view":"find","text":"a"}')->'rows') x),'alpha|Château Exemple|Made up|Zebra','every wine with an a in its words');
