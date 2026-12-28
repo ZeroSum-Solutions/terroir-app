@@ -47,7 +47,7 @@ const KEPT: Record<Extract<HistoryEntry, { kind: "open" }>["preservation"], stri
 };
 /** Why a bottle left its slot, in Storage's words and in ours. */
 export const LEFT: Record<Extract<HistoryEntry, { kind: "left" }>["reason"], string> = {
-  owner: "You took it out.", unit_changed: "The slots there were changed.", unit_deleted: "That storage was removed from the map.",
+  owner: "You moved it or took it out.", unit_changed: "The slots there were changed.", unit_deleted: "That storage was removed from the map.",
   moved: "The bottle was moved.", opened: "The bottle was opened.", finished: "The bottle was finished.", retired: "The bottle left your collection.",
 };
 
