@@ -44,8 +44,9 @@ const MEMBER_MIGRATIONS = [
   "0215_find_wines",
   "0216_conversations",
   "0217_lessons",
+  "0219_market_listings",
 ];
-const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports,public.moderation_actions,public.moderator_grants,public.member_media,public.wine_pages,public.wine_page_links,public.storage_units,public.slot_placements,public.slot_events,public.posts,public.comments,public.conversations,public.conversation_members,public.messages,public.lessons,public.lesson_versions,public.lesson_progress,member_internal.requests cascade;"
+const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports,public.moderation_actions,public.moderator_grants,public.member_media,public.wine_pages,public.wine_page_links,public.storage_units,public.slot_placements,public.slot_events,public.posts,public.comments,public.conversations,public.conversation_members,public.messages,public.lessons,public.lesson_versions,public.lesson_progress,public.listings,public.listing_enquiries,public.listing_offers,member_internal.requests cascade;"
   + "set local storage.allow_delete_query='true';delete from storage.objects where bucket_id='member-media';set local storage.allow_delete_query='false';";
 
 /**
@@ -60,6 +61,17 @@ const REFUSALS = {
       + " values('lesson',gen_random_uuid(),1,gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),true,'spam','x','[]','{}',repeat('0',64));",
     "a decision about a lesson": "insert into public.moderation_actions(kind,item_id,number,action,rule,note,reports_seen,moderator_actor_id,moderator_member_id)"
       + " values('lesson',gen_random_uuid(),1,'hide','spam','x',1,gen_random_uuid(),gen_random_uuid());",
+  } },
+  "0219_market_listings": { error: "MARKET_LISTINGS_DOWN_REQUIRES_NO_ROWS", rows: {
+    "a listing": "insert into public.listings(seller_id,bottle_id,owner_tenant_id,size_ml,wine_id,expires_at) values(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),750,gen_random_uuid(),clock_timestamp());",
+    "a report of a listing": "insert into public.content_reports(kind,item_id,number,reporter_actor_id,author_actor_id,author_member_id,shared,reason,item_text,photos,photo_ids,digest)"
+      + " values('listing',gen_random_uuid(),1,gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),false,'spam','x','[]','{}',repeat('0',64));",
+    "a report of an enquiry": "insert into public.content_reports(kind,item_id,number,reporter_actor_id,author_actor_id,author_member_id,shared,reason,item_text,photos,photo_ids,digest)"
+      + " values('listing_enquiry',gen_random_uuid(),1,gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),false,'spam','x','[]','{}',repeat('0',64));",
+    "a decision about a listing": "insert into public.moderation_actions(kind,item_id,number,action,rule,note,reports_seen,moderator_actor_id,moderator_member_id)"
+      + " values('listing',gen_random_uuid(),1,'hide','spam','x',1,gen_random_uuid(),gen_random_uuid());",
+    "a decision about an enquiry": "insert into public.moderation_actions(kind,item_id,number,action,rule,note,reports_seen,moderator_actor_id,moderator_member_id)"
+      + " values('listing_enquiry',gen_random_uuid(),1,'hide','spam','x',1,gen_random_uuid(),gen_random_uuid());",
   } },
 };
 
