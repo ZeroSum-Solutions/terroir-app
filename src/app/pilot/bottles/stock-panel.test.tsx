@@ -56,7 +56,7 @@ describe("opening a bottle and pouring from it", () => {
   it("pours some, or throws it away with a reason", async () => {
     await opened();
     await press("Pour or throw away");
-    expect(note()).toBe("It is recorded with the time now. You can undo it until the bottle is finished.");
+    expect(note()).toBe("It is recorded with the time now. You can undo it until the bottle is finished, or counted again.");
     expect(form()?.textContent).toContain("How much, in ml. 750 ml were left when you began.");
     expect(document.querySelector('[name="reason"]')).toBeNull();
     await choose("pour", { amount: "150" });
@@ -524,7 +524,9 @@ describe("a send that nobody knows the end of", () => {
     expect([alerts(), status(), button("Pour or throw away")]).toEqual([[], ON_ITS_WAY, undefined]);
     const reads = server.reads.length;
     await post.go();
-    expect([alerts(), button("Pour or throw away") !== undefined, server.reads.length]).toEqual([[DOUBT], true, reads + 1]);
+    expect([alerts(), button("Pour or throw away"), server.reads.length]).toEqual([[DOUBT], undefined, reads + 1]);
+    await press("I have looked");
+    expect([alerts(), document.activeElement]).toEqual([[DOUBT], button("Pour or throw away")]);
   });
 
   it("is still named when the page could not be read meanwhile", async () => {
@@ -643,4 +645,137 @@ it("shows nothing of a send to somebody else who signed in meanwhile", async () 
   await post.go();
   expect([text().includes("You’re signed out"), alerts(), form()]).toEqual([true, [], null]);
   expect(vi.mocked(fetch).mock.calls.length).toBeLessThan(20);
+});
+
+describe("an answer that finds the page another one than at the press", () => {
+  /** The form is cleared while the account can't be checked. */
+  async function clear() {
+    server.nextAccount = ["lost"];
+    await comeBack();
+    await press("Clear what I typed");
+    await press("Try again");
+  }
+  async function pourSome() {
+    await opened();
+    await press("Pour or throw away");
+    await choose("pour", { amount: "150" });
+  }
+
+  it("lets nothing new be sent after a form that was cleared with a lost answer, until the page was read and looked at", async () => {
+    await pourSome();
+    server.nextSent = ["saved but lost"];
+    await press("Save");
+    // Read once for the cleared form, and once for the return.
+    server.next = ["lost", "lost"];
+    await clear();
+    expect([alerts()[0], button("I have looked"), button("Pour or throw away"), button("Undo: ")]).toEqual([DOUBT, undefined, undefined, undefined]);
+    await press("Try again");
+    expect([facts()?.includes("Open, 600 of 750 ml left"), button("Pour or throw away")]).toEqual([true, undefined]);
+    await press("I have looked");
+    expect(button("Pour or throw away")).toBeDefined();
+  });
+
+  it("offers nothing for a bottle that changed, also when it was read again while the answer was awaited", async () => {
+    await pourSome();
+    const post = later();
+    server.nextSent = [post.wait.then(() => fails("BOTTLES_CHANGED", 409))];
+    await press("Save");
+    await comeBack();
+    server.next = ["lost"];
+    await post.go();
+    expect([alerts()[0], button("Pour or throw away"), button("Finish it")]).toEqual([CHANGED, undefined, undefined]);
+    await press("Try again");
+    expect(button("Pour or throw away")).toBeDefined();
+  });
+
+  it.each(["BOTTLES_NOT_FOUND", "SETUP_ACTOR_DISABLED"] as const)("hides the bottle at once after %s, until it can be read", async (code) => {
+    await pourSome();
+    server.nextSent = [fails(code, BOTTLES_REFUSALS[code].status)];
+    server.next = ["lost"];
+    await press("Save");
+    expect([text().includes("Tinto"), lines(), form(), alerts()[0], document.activeElement?.tagName]).toEqual([false, [], null, BOTTLES_REFUSALS[code].message, "H1"]);
+    await press("Try again");
+    // Why the pour wasn't saved stays, beside the bottle.
+    expect([text().includes("Tinto"), alerts()]).toEqual([true, [BOTTLES_REFUSALS[code].message]]);
+  });
+
+  it("holds the page while a cleared form is still being sent", async () => {
+    await pourSome();
+    const post = later();
+    server.nextSent = [post.wait];
+    await press("Save");
+    await clear();
+    const link = document.querySelector('a[href="/pilot/collection"]')!;
+    expect([status(), await isKept(link)]).toEqual([ON_ITS_WAY, true]);
+    await post.go();
+    expect(await isKept(link)).toBe(false);
+  });
+
+  it("goes to the words that say it is saved while the line is not read yet, and then to the line", async () => {
+    await pourSome();
+    const read = later();
+    server.next = [read.wait];
+    button("Save")!.focus();
+    await press("Save");
+    expect(document.activeElement?.textContent).toBe(SAVED);
+    await read.go();
+    expect(document.activeElement).toBe(lines().at(-1));
+  });
+});
+
+describe("two presses before the first one is drawn", () => {
+  const twice = async (words: string) => {
+    await act(async () => { for (let i = 0; i < 2; i += 1) button(words)!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); });
+    await settle();
+  };
+  it("finish the bottle once, to the end", async () => {
+    await open();
+    await press("Finish it");
+    await choose("pour");
+    await act(async () => { for (let i = 0; i < 2; i += 1) form()!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    await settle();
+    expect([kinds(), status()]).toEqual([["open", "pour", "close"], "Finished."]);
+  });
+  it("undo once, and keep the question while nobody knows the end of it", async () => {
+    await drink(server, bottle, 2);
+    await open();
+    await press("Undo: ");
+    server.nextSent = ["lost"];
+    await twice("Yes, undo it");
+    expect([server.sent.length, alerts(), button("Send again") !== undefined]).toEqual([1, [UNKNOWN], true]);
+  });
+});
+
+it("keeps the question about a line through a failed account check, whatever is pressed meanwhile", async () => {
+  await drink(server, bottle, 2);
+  await open();
+  await press("Undo: ");
+  server.nextSent = ["lost"];
+  await press("Yes, undo it");
+  server.nextAccount = ["lost"];
+  await comeBack();
+  expect(dialog()).toBeNull();
+  await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  await press("Try again");
+  expect(button("Send again")).toBeDefined();
+  await press("Send again");
+  expect([keys(), status()]).toEqual([1, "Undone. Both lines stay in the history."]);
+});
+
+it("doesn't say of a new pour that a part of it was saved because that was so before", async () => {
+  await open();
+  await press("Finish it");
+  await choose("pour");
+  server.nextSent = [null, fails("BOTTLES_CHANGED", 409)];
+  await press("Finish it");
+  expect(alerts()).toEqual([PART]);
+  await press("Pour or throw away");
+  await choose("pour", { amount: "150" });
+  server.nextSent = [fails("BOTTLES_UNAVAILABLE", 503)];
+  await press("Save");
+  server.nextAccount = ["lost"];
+  await comeBack();
+  await press("Clear what I typed");
+  await press("Try again");
+  expect([alerts().length, alerts()[0]?.startsWith("What you recorded of the bottle earlier wasn’t saved.")]).toEqual([1, true]);
 });

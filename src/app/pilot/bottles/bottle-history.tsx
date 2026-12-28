@@ -4,13 +4,14 @@ import { useEffect, useRef, useState } from "react";
 
 import { ActionDialog } from "@/components/action-dialog";
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { bottleIdSchema, type BottleState, type HistoryEntry, type OwnBottle } from "@/domains/pilot/bottles/port";
+import { bottleIdSchema, type BottlesRefusalCode, type BottleState, type HistoryEntry, type OwnBottle } from "@/domains/pilot/bottles/port";
 
 import { useLeaveGuard, useOnClear } from "../setup/setup-api";
 import { RISK } from "./form-parts";
 import { HistoryLine } from "./history-line";
 import { newestLines, placeWords, stateWords, vintageWords } from "./history-words";
 import { undoOf, undoQuestion, type LineQuestion } from "./line-question";
+import type { Refused } from "./bottles-api";
 import { Failed, SignedInOnly } from "./signed-in-only";
 import { StockPanel, type StockAsked } from "./stock-panel";
 import { ToCollection } from "./to-collection";
@@ -26,10 +27,13 @@ export function BottleHistory({ bottleId }: { bottleId: string | null }) {
   if (bottleId === null || !bottleIdSchema.safeParse(bottleId).success) return <Elsewhere words="This address doesn’t name a bottle." />;
   return (
     <SignedInOnly title="Bottle history" back={`/pilot/bottles?id=${bottleId}`} onClear={isOpen ? () => setCleared((value) => value + 1) : undefined}>
-      {(accountId, check) => <History key={`${accountId}:${bottleId}`} accountId={accountId} bottleId={bottleId} check={check} cleared={cleared} onOpen={setOpen} />}
+      {(accountId, check, isHeld) => <History key={`${accountId}:${bottleId}`} accountId={accountId} bottleId={bottleId} check={check} isHeld={isHeld} cleared={cleared} onOpen={setOpen} />}
     </SignedInOnly>
   );
 }
+
+/** Refusals after which the bottle on screen can't stand as it is. */
+const ABOUT_THE_BOTTLE: ReadonlySet<string> = new Set<BottlesRefusalCode>(["BOTTLES_CHANGED", "BOTTLES_NOT_FOUND", "SETUP_ACTOR_DISABLED"]);
 
 const Elsewhere = ({ words }: { words: string }) => (
   <>
@@ -39,10 +43,10 @@ const Elsewhere = ({ words }: { words: string }) => (
   </>
 );
 
-function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: string; bottleId: string; check: number; cleared: number; onOpen: (isOpen: boolean) => void }) {
+function History({ accountId, bottleId, check, isHeld, cleared, onOpen }: { accountId: string; bottleId: string; check: number; isHeld: boolean; cleared: number; onOpen: (isOpen: boolean) => void }) {
   const { held, task, problem, read } = useBottlePages({ view: "bottle", id: bottleId }, accountId, check);
   const heading = useRef<HTMLHeadingElement>(null), list = useRef<HTMLOListElement>(null), retry = useRef<HTMLButtonElement>(null);
-  const acting = useRef<HTMLButtonElement>(null), refused = useRef<HTMLParagraphElement>(null), unsure = useRef<HTMLParagraphElement>(null);
+  const acting = useRef<HTMLButtonElement>(null), refused = useRef<HTMLParagraphElement>(null), unsure = useRef<HTMLParagraphElement>(null), told = useRef<HTMLParagraphElement>(null);
   const goOn = useGoOn(list, retry, task !== null);
   /** What is being recorded of the bottle. */
   const [stock, setStock] = useState<StockAsked | null>(null);
@@ -56,9 +60,17 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
   const isUnsure = back.problem?.code === "unknown";
   // Its key is only here. The dialog covers the links, so only leaving the page itself has to be held.
   useLeaveGuard(back.busy || isUnsure);
-  /** What was on screen when the ledger said that the bottle is another one by now. Nothing can be done with it until a newer read. */
-  const [outdated, setOutdated] = useState<typeof held>(null);
-  const isBehind = outdated !== null && outdated === held;
+  /** The last read before a refusal that says something of the bottle itself: it is another one by now, or this person may not see it any more. That stands until a newer read. */
+  const [doubted, setDoubted] = useState<{ held: typeof held; refused: Refused } | null>(null);
+  const against = doubted !== null && doubted.held === held ? doubted.refused : null;
+  const isBehind = against?.code === "BOTTLES_CHANGED", isBarred = against !== null && !isBehind;
+  /** An answer can come after a newer read than the one from when it was sent. */
+  const heldNow = useRef(held);
+  useEffect(() => { heldNow.current = held; }, [held]);
+  function heed(refused: Refused | null) {
+    if (refused && ABOUT_THE_BOTTLE.has(refused.code)) setDoubted({ held: heldNow.current, refused });
+  }
+  useEffect(() => { if (isBarred && (document.activeElement ?? document.body) === document.body) heading.current?.focus(); }, [isBarred]);
 
   /** "Try again" goes while the list is read, so the reader waits at the end of it. */
   const beforeRetry = () => ((list.current?.lastElementChild as HTMLElement | null | undefined) ?? heading.current)?.focus({ preventScroll: true });
@@ -72,7 +84,7 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
       return;
     }
     const line = lineOf(list.current, said.entryId);
-    if (focusIsFree(list.current, null)) (line ?? acting.current ?? heading.current)?.focus();
+    if (focusIsFree(list.current, null) || document.activeElement === told.current) (line ?? acting.current ?? heading.current)?.focus();
     const isLater = line === null && held !== null && held.last.next !== null;
     queueMicrotask(() => setSaid((now) => now && { words: isLater ? `${now.words} It is further down, with the later lines.` : now.words, entryId: null }));
   }, [said, task, problem, held]);
@@ -98,6 +110,7 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
   /** One question at a time, and nothing more about the one before. */
   function ask(about: { question: LineQuestion } | { stock: StockAsked }) {
     setSaid(null);
+    setPart(false);
     reading.current = null;
     for (const command of [take, back]) command.reset();
     if ("stock" in about) setStock(about.stock); else setQuestion(about.question);
@@ -127,9 +140,10 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
   }
   async function answer({ command, done, goOnAt }: LineQuestion) {
     const receipt = await back.send(command);
+    if (receipt === undefined) return;
     if (receipt) setSaid({ words: done, entryId: goOnAt(receipt) });
-    if (receipt || back.lastCode() !== "unknown") setQuestion(null);
-    if (back.lastCode() === "BOTTLES_CHANGED") setOutdated(held);
+    if (receipt || back.last()?.code !== "unknown") setQuestion(null);
+    heed(back.last());
     void read("all");
   }
   // The form is drawn only beside the list.
@@ -148,7 +162,7 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
       }}
     />
   ) : null;
-  const bottle = held && newestOf(held.last.bottle, [take.state, back.state]);
+  const bottle = isBarred ? null : held && newestOf(held.last.bottle, [take.state, back.state]);
   // One heading before and after the first answer, so the focus can stay on it.
   const head = (
     <header className={held ? undefined : "mb-md"}>
@@ -159,18 +173,25 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
   if (refusal === "BOTTLES_NOT_FOUND" || refusal === "not_ready" || refusal === "SETUP_ACTOR_DISABLED") {
     return <>{head}<p role="alert" className="mb-md text-control">{problem?.refused.words}</p><ToCollection words="Go to your collection" /></>;
   }
+  if (isBarred) return <>{head}<p role="alert" className="mb-md text-control">{against.words}</p>{failed}<ToCollection words="Go to your collection" /></>;
   if (held === null || bottle === null) return <>{head}{failed ?? <p role="status" className="text-control text-ink-soft">Loading…</p>}</>;
   const rows = newestLines(held.rows);
   return (
     <>
       {head}
       <StockPanel
-        bottle={bottle} asked={stock} isPart={isPart} isTold={back.problem?.code === "BOTTLES_SERVICE_OFF"} isBehind={isBehind} command={take} first={acting}
+        bottle={bottle} asked={stock} isPart={isPart} isTold={back.problem?.code === "BOTTLES_SERVICE_OFF"} isBehind={isBehind} isRead={task === null && problem === null} command={take} first={acting}
         onAsk={(asked) => ask({ stock: asked })} onClose={() => end(true)}
-        onDone={(words, entryId) => { setStock(null); setSaid({ words, entryId }); void read("all"); }}
+        onDone={(words, entryId) => {
+          setStock(null);
+          setSaid({ words, entryId });
+          // The button goes with its form, and the new line comes only with the next read.
+          setTimeout(() => { if (document.activeElement === document.body) told.current?.focus({ preventScroll: true }); });
+          void read("all");
+        }}
         onRefused={(isOver, isLater) => {
           if (isOver) setStock(null);
-          if (take.lastCode() === "BOTTLES_CHANGED") setOutdated(held);
+          heed(take.last());
           setPart(isLater);
           void read("all");
         }}
@@ -182,13 +203,13 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
         <h2 id="history" className="font-serif text-subheading font-bold">Where it has been</h2>
         <p className="mt-xs text-control text-ink-soft">The oldest line comes first, after any line without a date.</p>
         <div className="my-md grid justify-items-start gap-sm">
-          <p role="status" className="text-control empty:sr-only">{said?.words}</p>
+          <p ref={told} tabIndex={-1} role="status" className="text-control focus-ring empty:sr-only">{said?.words}</p>
           {back.problem && question === null ? <p ref={refused} tabIndex={-1} role="alert" className={`${RISK} focus-ring`}>{back.problem.words}</p> : null}
         </div>
         <ol ref={list} className="grid gap-sm">
           {rows.map((entry) => {
             // While the list is behind, a line can look as if it wasn't undone yet.
-            const undo = isOpen || take.busy || isBehind || bottle.state.version !== held.last.bottle.state.version ? null : undoOf(entry, bottle, rows);
+            const undo = isOpen || take.busy || take.isUnseen || isBehind || bottle.state.version !== held.last.bottle.state.version ? null : undoOf(entry, bottle, rows, held.last.next === null);
             return <HistoryLine key={entry.entryId} entry={entry} onUndo={undo && (() => ask({ question: undoQuestion(entry, undo) }))} />;
           })}
         </ol>
@@ -200,7 +221,7 @@ function History({ accountId, bottleId, check, cleared, onOpen }: { accountId: s
         </div>
       </section>
       <ActionDialog
-        open={question !== null} title={question?.title ?? ""} description={question?.description ?? ""} confirmLabel={isUnsure ? "Send again" : question?.yes ?? ""} cancelLabel={isUnsure ? "Close" : question?.no}
+        open={question !== null && !isHeld} title={question?.title ?? ""} description={question?.description ?? ""} confirmLabel={isUnsure ? "Send again" : question?.yes ?? ""} cancelLabel={isUnsure ? "Close" : question?.no}
         tone="neutral" busy={back.busy} onClose={() => { if (question) keep(question); }} onConfirm={() => { if (question) void answer(question); }}
       >
         {back.problem ? <p ref={unsure} tabIndex={-1} role="alert" className={`${RISK} focus-ring`}>{back.problem.words}</p> : null}

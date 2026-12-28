@@ -95,7 +95,7 @@ export function ActionDialog({
         aria-labelledby={titleId}
         aria-describedby={descriptionId}
         aria-busy={busy || undefined}
-        className="w-full rounded-t-card card-surface p-lg pb-[calc(var(--safe-bottom)+var(--spacing-lg))] sm:max-w-[420px] sm:rounded-card sm:pb-lg"
+        className="max-h-full w-full overflow-y-auto rounded-t-card card-surface p-lg pb-[calc(var(--safe-bottom)+var(--spacing-lg))] sm:max-w-[420px] sm:rounded-card sm:pb-lg"
       >
         <h2 id={titleId} className="font-serif text-[24px] font-normal leading-tight text-ink">
           {title}

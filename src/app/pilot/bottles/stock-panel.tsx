@@ -31,10 +31,11 @@ type Ends = {
 };
 
 /** What can be done with the bottle now. Each stock command takes the bottle as the person saw it, so one that changed meanwhile is refused, never changed twice. */
-export function StockPanel({ bottle, asked, isPart, isTold, isBehind, command, first, onAsk, ...ends }: Ends & {
+export function StockPanel({ bottle, asked, isPart, isTold, isBehind, isRead, command, first, onAsk, ...ends }: Ends & {
   /** As the page has it now. */ bottle: OwnBottle; asked: StockAsked | null; /** What was refused was the rest of something. */ isPart: boolean;
   /** The page says already that the right to it is gone. */ isTold: boolean;
   /** The ledger has a newer state than the page, so nothing can be done with this one. */ isBehind: boolean;
+  /** The page has read the bottle and its lines, and isn't reading them again. */ isRead: boolean;
   command: Command; /** The first button. */ first: Ref<HTMLButtonElement>; onAsk: (asked: StockAsked) => void;
 }) {
   const { problem, missed } = command;
@@ -48,14 +49,22 @@ export function StockPanel({ bottle, asked, isPart, isTold, isBehind, command, f
     reason.current?.scrollIntoView?.({ block: "center" });
   }, [words]);
   const actions = stockActions(bottle);
+  // Its form was cleared, and that held the page before.
+  const staying = useLeaveGuardWithWords(asked === null && command.busy, leaveWords(true, false));
+  const row = useRef<HTMLDivElement>(null);
+  function goOn() {
+    flushSync(command.seen);
+    (row.current?.querySelector<HTMLElement>("button") ?? reason.current)?.focus({ preventScroll: true });
+  }
   return (
     <div className="mt-md grid justify-items-start gap-sm empty:hidden">
       {words === null ? null : <p ref={reason} tabIndex={-1} role="alert" className={`${RISK} focus-ring`}>{words}</p>}
       {asked !== null ? <StockForm key={asked.action} {...asked} {...ends} command={command} />
         // Its form was cleared. A new one would have another key, so the same pour could be written twice.
-        : command.busy ? <p role="status" className="text-control">{ON_ITS_WAY}</p>
+        : command.busy ? <><p role="status" className="text-control">{ON_ITS_WAY}</p>{staying}</>
+        : command.isUnseen ? (isRead ? <PressButton onClick={goOn}>I have looked</PressButton> : null)
         : isBehind || actions.length === 0 ? null : (
-          <div className="flex flex-wrap gap-sm">
+          <div ref={row} className="flex flex-wrap gap-sm">
             {actions.map((action, index) => <PressButton key={action} data-action={action} ref={index === 0 ? first : undefined} tone={index === 0 ? "primary" : "secondary"} onClick={() => onAsk({ action, bottle })}>{NAMES[action]}</PressButton>)}
           </div>
         )}
@@ -67,11 +76,11 @@ export function StockPanel({ bottle, asked, isPart, isTold, isBehind, command, f
 const TITLES: Record<StockAction, string> = { open: "Open this bottle", draw: "Pour or throw away", finish: "Finish this bottle" };
 const NOTES: Record<StockAction, string> = {
   open: "It is recorded with the time now. This can’t be undone.",
-  draw: "It is recorded with the time now. You can undo it until the bottle is finished.",
+  draw: "It is recorded with the time now. You can undo it until the bottle is finished, or counted again.",
   finish: "It is recorded with the time now. This can’t be undone, and no earlier pour can be undone after it.",
 };
 
-function StockForm({ action, bottle, command: { send, busy, problem, lastCode }, onDone, onRefused, onClose }: StockAsked & Ends & { command: Command }) {
+function StockForm({ action, bottle, command: { send, busy, problem, last }, onDone, onRefused, onClose }: StockAsked & Ends & { command: Command }) {
   const id = useId();
   const form = useRef<HTMLFormElement>(null), title = useRef<HTMLHeadingElement>(null), save = useRef<HTMLButtonElement>(null);
   const [problems, setProblems] = useState<StockProblems>({});
@@ -81,6 +90,8 @@ function StockForm({ action, bottle, command: { send, busy, problem, lastCode },
   const [left, setLeft] = useState<{ commands: StockCommand[]; isLater: boolean } | null>(null);
   /** From the first command to the last receipt: it is never free in between. */
   const [isRunning, setRunning] = useState(false);
+  /** The same, for a second press that comes before that is drawn. */
+  const running = useRef(false);
   /** The form was cleared, or somebody else is here now, or nobody. Asking again who is here doesn’t stop it. */
   const isGone = useRef(false);
   useEffect(() => { isGone.current = false; return () => { isGone.current = true; }; }, []);
@@ -92,7 +103,7 @@ function StockForm({ action, bottle, command: { send, busy, problem, lastCode },
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (!form.current || waits) return;
+    if (!form.current || waits || running.current) return;
     if (unsure) return void deliver(left);
     const checked = checkStock(action, bottle, new FormData(form.current));
     // Drawn before the focus moves, so the field already names its problem, and drawn anew so it is said each time.
@@ -103,6 +114,7 @@ function StockForm({ action, bottle, command: { send, busy, problem, lastCode },
   }
   /** One after the other, the next only after a receipt, and none once the form is gone. If it stops halfway, the bottle is truly in that state. */
   async function deliver({ commands, isLater }: { commands: StockCommand[]; isLater: boolean }) {
+    running.current = true;
     setRunning(true);
     for (const [index, command] of commands.entries()) {
       const rest = { commands: commands.slice(index), isLater: isLater || index > 0 };
@@ -110,10 +122,11 @@ function StockForm({ action, bottle, command: { send, busy, problem, lastCode },
       const receipt = await send(command);
       const isLast = rest.commands.length === 1;
       if (receipt && !isLast && !isGone.current) continue;
+      running.current = false;
       setRunning(false);
       if (receipt) onDone(isLast ? savedWords(receipt, DONE[action]) : PART, receipt.entryId);
       // Nothing at all was saved, so the form can stay as it was typed. After a part of it the bottle is another one.
-      else if (lastCode() !== "not_saved" || rest.isLater || isGone.current) onRefused(lastCode() !== "unknown", rest.isLater);
+      else if (last()?.code !== "not_saved" || rest.isLater || isGone.current) onRefused(last()?.code !== "unknown", rest.isLater);
       return;
     }
   }

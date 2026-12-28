@@ -22,6 +22,8 @@ export function useBottleCommand(accountId: string) {
   const [problem, setProblem] = useState<Refused | null>(null);
   /** A refusal that no form has said, because its own was gone. The page says it. */
   const [missed, setMissed] = useState<Refused | null>(null);
+  /** Nobody knows if it was saved, and its form is gone without the person closing it. The same thing under a new key could be written twice, so they look first. */
+  const [isUnseen, setUnseen] = useState(false);
   /** The bottle as the last receipt of a stock command had it. */
   const [state, setState] = useState<BottleState | null>(null);
   const kept = useRef<{ command: string; operationKey: string } | null>(null);
@@ -29,14 +31,14 @@ export function useBottleCommand(accountId: string) {
   /** Whether the form of what is on its way is gone. */
   const isLeft = useRef(false);
   /** How the last one was refused. The state is only there at the next render. */
-  const last = useRef<Refused["code"] | null>(null);
+  const last = useRef<Refused | null>(null);
 
-  async function send(command: BottleCommand): Promise<BottleReceipt | null> {
-    // A second press can come before the button is drawn as busy.
-    if (sending.current) return null;
+  /** The receipt, or null when there is none. Undefined for a second press that came before the button was drawn as busy: the first one still brings its answer. */
+  async function send(command: BottleCommand): Promise<BottleReceipt | null | undefined> {
+    if (sending.current) return undefined;
     const text = JSON.stringify(command);
     const operationKey = kept.current?.command === text ? kept.current.operationKey : crypto.randomUUID();
-    const isDoubted = last.current === "unknown" && kept.current?.command === text;
+    const isDoubted = last.current?.code === "unknown" && kept.current?.command === text;
     kept.current = { command: text, operationKey };
     sending.current = true;
     isLeft.current = false;
@@ -48,26 +50,31 @@ export function useBottleCommand(accountId: string) {
     const sent = isDoubted && !answer.ok && !KEY_IS_NEW.has(answer.code) ? UNKNOWN : answer;
     sending.current = false;
     setBusy(false);
-    last.current = sent.ok ? null : sent.code;
+    last.current = sent.ok ? null : sent;
     if (sent.ok) {
       kept.current = null;
       if (sent.value.state) setState(sent.value.state);
       return sent.value;
     }
-    if (isLeft.current && last.current !== "unknown") setMissed(sent); else setProblem(sent);
+    if (isLeft.current && sent.code !== "unknown") setMissed(sent); else setProblem(sent);
+    if (isLeft.current && sent.code === "unknown") setUnseen(true);
     return null;
   }
   /** For when a question is opened: an old problem is no longer news. The key stays, so the same command is still done once. */
   function reset() {
     setProblem(null);
     setMissed(null);
+    setUnseen(false);
   }
+  /** The person has looked at the bottle, and goes on. */
+  const seen = () => setUnseen(false);
   /** For when its form goes. `isRead`: the person has read there how it was refused. */
   function leave(isRead: boolean) {
     isLeft.current = sending.current;
+    if (problem?.code === "unknown" && !isRead) setUnseen(true);
     if (problem === null || problem.code === "unknown") return;
     setProblem(null);
     if (!isRead) setMissed(problem);
   }
-  return { send, busy, problem, missed, state, reset, leave, lastCode: () => last.current };
+  return { send, busy, problem, missed, isUnseen, seen, state, reset, leave, last: () => last.current };
 }
