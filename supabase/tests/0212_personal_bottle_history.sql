@@ -90,7 +90,10 @@ select is(pg_temp.run(1,22,pg_temp.arrange(1,pg_temp.move('b1','[1,1,1]','[1,3,1
 select is(pg_temp.kinds(pg_temp.read(1,'b1')),'added, placed 0, left 0, placed 0','out of the old slot, then into the new one');
 select is((select string_agg(x->>'slotName',', ' order by n) from jsonb_array_elements(pg_temp.read(1,'b1')->'rows') with ordinality l(x,n)),'Row 1, column 1, Row 1, column 1, Row 1, column 3','each with its slot');
 select is(pg_temp.line(pg_temp.read(1,'b1'),3)->>'at',pg_temp.line(pg_temp.read(1,'b1'),4)->>'at','and those two at one time');
-select matches(pg_temp.line(pg_temp.read(1,'b1'),3)->>'at','^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$','a UTC time with microseconds');
+select matches(pg_temp.line(pg_temp.read(1,'b1'),3)->>'at','^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$','a time with microseconds');
+set local time zone 'Pacific/Honolulu';
+select is((pg_temp.line(pg_temp.read(1,'b1'),2)->>'at')::timestamptz,(select min(e.at) from public.slot_events e where e.bottle_id=pg_temp.id('b1')),'in UTC, wherever the session is');
+set local time zone 'UTC';
 -- The ids are random. Here "placed" has the lower one, and "left" still comes first.
 set local session_replication_role=replica;
 update public.slot_events set event_id=pg_temp.uid('f2128000',1) where event_id=(select (pg_temp.line(pg_temp.read(1,'b1'),4)->>'entryId')::uuid);
@@ -192,7 +195,13 @@ select is(pg_temp.broken(q),'XX000 BOTTLE_HISTORY_INCOMPLETE',q) from unnest(arr
  format('update public.receipt_lines l set receipt_id=(select r.id from public.receipts r where r.owner_tenant_id=%L) where l.owner_tenant_id=%L',pg_temp.cellar(2),pg_temp.cellar(1)),
  format('update public.physical_stock_events set operation_id=(select o.id from public.stock_operations o where o.owner_tenant_id=%L limit 1),entry_ordinal=99 where bottle_id=%L and event_kind=''waste''',pg_temp.cellar(2),pg_temp.id('b1')),
  format('update public.physical_stock_events set operation_id=%L where bottle_id=%L and event_kind=''waste''',pg_temp.key(999),pg_temp.id('b1')),
- format('update public.physical_stock_events set after_state=after_state||''{"stateVersion":0}'' where bottle_id=%L and event_kind=''open''',pg_temp.id('b1'))]) q;
+ format('update public.physical_bottles set lot_id=(select b.lot_id from public.physical_bottles b where b.id=%L),lot_ordinal=99 where id=%L',pg_temp.id('theirs'),pg_temp.id('b1')),
+ format('update public.stock_lots set origin_disposition_id=(select k.origin_disposition_id from public.stock_lots k where k.owner_tenant_id=%L) where owner_tenant_id=%L',pg_temp.cellar(2),pg_temp.cellar(1)),
+ format('update public.receipt_line_dispositions set receipt_line_id=(select l.id from public.receipt_lines l where l.owner_tenant_id=%L) where owner_tenant_id=%L',pg_temp.cellar(2),pg_temp.cellar(1)),
+ format('update public.receipts set venue_id=%L where owner_tenant_id=%L',pg_temp.key(998),pg_temp.cellar(1)),format('update public.receipt_lines set venue_id=%L where owner_tenant_id=%L',pg_temp.key(998),pg_temp.cellar(1)),
+ format('update public.stock_operations o set venue_id=%L,grant_scope_kind=''venue'' from public.physical_stock_events e where e.operation_id=o.id and e.bottle_id=%L and e.event_kind=''waste''',pg_temp.key(998),pg_temp.id('b1')),
+ -- Its time is after the receipt, so only its version is wrong.
+ format('update public.physical_stock_events set after_state=after_state||''{"stateVersion":0}'',recorded_at=(select max(r.received_at) from public.receipts r where r.owner_tenant_id=%L)+interval ''1 microsecond'' where bottle_id=%L and event_kind=''open''',pg_temp.cellar(1),pg_temp.id('b1'))]) q;
 select is(pg_temp.broken('select 1'),'ok','and is not there otherwise');
 select is(pg_temp.broken(format('update public.physical_bottles set venue_id=%L where id=%L',pg_temp.key(998),pg_temp.id('b1'))),'42501 BOTTLES_NOT_FOUND','a restaurant''s bottle is not found, whoever owns it');
 
