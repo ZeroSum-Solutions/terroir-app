@@ -12,9 +12,9 @@ export function slotCount(rows: readonly Row[]): number {
 
 /** Whether these rows have this slot. A pile has no order, so its bottles have no place number. */
 export function hasSlot(rows: readonly Row[], { row, column, place }: Address): boolean {
-  const at = rows.at(row - 1);
-  if (row < 1 || !at || column < 1 || column > at.columns || at.missing.includes(column)) return false;
-  return at.pile ? place === null : place !== null && place >= 1 && place <= at.holds;
+  const at = rows[row - 1];
+  if (!at || !Number.isInteger(column) || column < 1 || column > at.columns || at.missing.includes(column)) return false;
+  return at.pile ? place === null : Number.isInteger(place) && place !== null && place >= 1 && place <= at.holds;
 }
 
 const DEPTHS: Readonly<Record<number, readonly string[]>> = { 2: ["front", "back"], 3: ["front", "middle", "back"] };
@@ -26,13 +26,14 @@ export function slotName(rows: readonly Row[], { row, column, place }: Address):
 
 /**
  * Where a bottle is after its unit got new rows, or null when it loses its slot. A row takes its bottles along through
- * `from`. In a deep row, places count from the front. When a pile becomes a deep row, every bottle in it loses its slot,
+ * `from`. In a deep row, places count from the front. When a pile becomes any other row, every bottle in it loses its slot,
  * because a pile never said which one was in front.
  */
 export function slotAfter(before: readonly Row[], after: readonly NewRow[], address: Address): Address | null {
   const index = after.findIndex(({ from }) => from?.row === address.row);
   const row = after[index];
-  if (!row?.from || (before[address.row - 1].pile && !row.pile)) return null;
+  const old = before[address.row - 1];
+  if (!row?.from || !old || (old.pile && !row.pile)) return null;
   const moved = { row: index + 1, column: address.column + row.from.shift, place: row.pile ? null : address.place };
   return hasSlot(after, moved) ? moved : null;
 }
@@ -53,7 +54,8 @@ export function canHoldGrid(corners: Corners): boolean {
 /**
  * Without accents and in small letters, so "chateau" finds "Château". Phones type a curly apostrophe, and a Greek sigma looks
  * different at the end of a word, so each has one form. In SQL: NFKD, drop U+0300 to U+036F, make U+2018, U+2019 and U+02BC an
- * apostrophe, `lower`, then make U+03C2 a U+03C3. `lower` needs a collation that knows more than A to Z, so not "C".
+ * apostrophe, `lower`, then make U+03C2 a U+03C3. `lower` needs a collation that knows
+ * more than A to Z and no one language's own letters, so `und-x-icu` and not "C".
  */
 export const folded = (text: string) => text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019\u02bc]/g, "'")
   .toLowerCase().replace(/\u03c2/g, "\u03c3");

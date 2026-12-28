@@ -160,6 +160,9 @@ describe("arranging", () => {
     expect(arranges(move(1, { ...one, unitId: id(6) }, one))).toBe(true);
     expect(arranges(move(1, null, slot(1, 1, null)), move(2, null, slot(1, 1, null)))).toBe(true);
     expect(arranges(move(1, null, slot(1, 11)), move(2, null, slot(11, 1)))).toBe(true);
+    const pile = { ...one, place: null };
+    expect(arranges(move(1, pile, null), move(2, pile, null))).toBe(true);
+    expect(arranges(move(1, one, null), move(2, { ...one, unitId: id(6) }, two))).toBe(true);
   });
 
   it("refuses a bottle twice, a slot twice, and a move that does nothing or belongs to another unit", () => {
@@ -167,6 +170,7 @@ describe("arranging", () => {
     expect(arranges(move(1, null, one), move(1, one, two))).toBe(false);
     expect(arranges(move(1, null, one), move(2, null, one))).toBe(false);
     expect(arranges(move(1, one, one))).toBe(false);
+    expect(arranges(move(1, one, null), move(2, one, null))).toBe(false);
     expect(arranges(move(1, null, null))).toBe(false);
     expect(arranges(move(1, { ...one, unitId: id(6) }, null))).toBe(false);
   });
