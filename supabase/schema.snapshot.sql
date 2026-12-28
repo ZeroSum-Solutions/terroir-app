@@ -27755,7 +27755,7 @@ begin
  perform 1 from public.conversations c where c.chat_id in (select m.chat_id from public.conversation_members m where m.member_id=new.member_id) order by c.chat_id for update;
  -- Somebody on either side of a block has left it too, so that no later unblock brings it back or tells whose the closed profile was.
  update public.conversation_members m set left_at=greatest(clock_timestamp(),c.at) from public.conversations c,public.member_profiles o
-  where c.chat_id=m.chat_id and o.member_id=m.member_id and m.left_at is null
+  where c.chat_id=m.chat_id and m.chat_id in (select x.chat_id from public.conversation_members x where x.member_id=new.member_id) and o.member_id=m.member_id and m.left_at is null
    and (m.member_id=new.member_id or (m.other_id=new.member_id and member_internal.blocked_between(new.actor_id,o.actor_id)));
  return null;
 end $$;
@@ -27860,7 +27860,7 @@ begin
  else
   chat:=n.chat_id;
   update public.conversations c set at=stamp where c.chat_id=chat;
-  if not asks then update public.conversation_members m set joined=true,left_at=null where m.chat_id=chat;end if;
+  if not asks then update public.conversation_members m set joined=true,left_at=null where m.chat_id=chat and (not m.joined or m.left_at is not null);end if;
  end if;
  insert into public.messages(chat_id,writer_id,text,wine_id,edition_id,written_at) values(chat,mine.member_id,p_command->>'text',(wine->>'wineId')::uuid,(wine->>'editionId')::uuid,stamp)
   returning message_id into made;
