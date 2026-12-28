@@ -74,7 +74,7 @@ Run repo commands through `bash scripts/local/candidate-env.sh`, as `AGENTS.md` 
 | 0214 | `comments_reactions` | Feed | `comments`: writing, deleting and reading them. `reactions` (likes) come in a later migration | Same as the post. Writes: members who can see it | `posts` |
 | 0215 | `find_wines` | Wines, Label | Finding wine pages by words, facts and years (`public_find_wines`), what they can be browsed by (`public_wine_choices`), and the words of each page; `start_label_reading` with its hourly number. The migrations planned below take later numbers | Finding: everyone. A reading: nobody until a reader is set up, then joined members | `wine_pages`, `member_moderation` |
 | 0215 | `wine_reviews` | Reviews | `wine_reviews`, `wine_review_versions`, `wine_statements` (source, licence, confidence) | By audience; totals: everyone. Reviews: self. Statements: moderators | `member_safety`, `wine_pages` |
-| 0216 | `conversations` | Inbox | `conversations`, `conversation_members`, `messages` | Members of the conversation only | `member_safety`, `member_media`, `wine_pages`, `posts` |
+| 0216 | `conversations` | Inbox | `conversations`, `conversation_members`, `messages`: chats between two people. Notices and `open_chat` come in a later migration | Members of the conversation only | `member_safety`, `member_media`, `wine_pages`, `posts` |
 | 0217 | `producer_pages` | Producers | `producer_pages`, `producer_members`, `producer_claims`; `posts.producer_page_id`, so an announcement is a post and feed, comments, reports, blocks and stories already cover it; own-wine reviews labelled; messages to a page | Pages: everyone. Members and claims: the team and moderators | `member_safety`, `wine_pages`, `wine_reviews`, `posts`, `conversations` |
 | 0218 | `clubs` | Clubs | `clubs`, `club_members`, `club_invites`; the club room, whose members follow club membership | Public clubs: everyone. Private: members. Writes: organisers | `posts`, `conversations` |
 | 0219 | `club_events` | Clubs | `club_events`, `event_rsvps`, `event_wines`, `event_notes` | By event audience. Attendee list and exact address: organisers and currently accepted, unblocked guests, checked on every read | `wine_reviews`, `clubs` |
@@ -247,6 +247,7 @@ No lane owns `src/domains/custody/`, `src/domains/wine-knowledge/` or the restau
 - **Edge cases:** a block mid-chat; sending offline; a repeated send; leaving a group; a suspended member; a hidden tab.
 - **Acceptance checks:** two browsers see a message within ten seconds; no message is lost or doubled after a dropped connection; a person removed from a club can't read its room.
 - **PR slices:** 1. Port, fake. 2. List and requests. 3. Conversation. 4. Send and recover. 5. Adapter. 6. Group and club rooms. 7. Notices.
+- **Not there yet:** sharing a wine in a message (the API takes one, the form has no way to pick it), and a screen to report what somebody wrote before a block took the chat away (the API lists those messages, no screen does).
 - **Out of scope:** open chat rooms per wine (posts and comments on the wine page do this); push, mail, calls, encryption claims. Realtime needs its own protected P PR.
 
 ### L11. Producers

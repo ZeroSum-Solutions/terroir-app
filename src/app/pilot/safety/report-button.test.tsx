@@ -42,6 +42,17 @@ describe("the report button", () => {
     expect([note().value, document.querySelectorAll("input:checked").length]).toEqual(["", 0]);
   });
 
+  it("says of a private chat that the other person may guess who reported it, and promises nothing more", async () => {
+    const said = { kind: "message" as const, id: crypto.randomUUID() };
+    pretendSafety().safety.put({ ...said, writer: member(ana), text: "Rude", insiders: [ana, bo] });
+    await open(said);
+    expect(dialog()!.textContent).toContain("We don’t tell the other person, but only the two of you read this chat, so they may guess.");
+    await choose(REASONS.harassment);
+    await send();
+    expect(dialog()!.textContent).toContain("the person who wrote it may guess");
+    expect(dialog()!.textContent).not.toContain("Nobody is told");
+  });
+
   it("asks for a reason first, and for words when the reason is something else", async () => {
     const server = pretendSafety();
     // As newer browsers do.

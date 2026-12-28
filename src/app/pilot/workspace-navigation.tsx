@@ -8,10 +8,11 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { workspacesSchema, workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { guarded } from "@/lib/pilot/guarded-link";
-import { installPilotSessionBridge, isPilotVisibilityCheck, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { SIGNED_OUT_EVENT, installPilotSessionBridge, isPilotVisibilityCheck, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { readFetch } from "@/lib/pilot/read-fetch";
 import { useRetryOnReconnect } from "./shell/connection-notice";
 import { AskTerroirButton, GlobalAskDrawer, firstPath, isAskAvailable, isCurrent, manageEntries, publicEntries, sectionsAt, shownWorkspace, TabSections, workEntries, type ConsumerTab, type NavigationEntry } from "./shell";
+import { clearInboxDrafts } from "./setup/setup-api";
 import { AccountMenu, useMenuSignOut } from "./shell/account-menu";
 import { useSettingsMenu } from "./shell/settings-menu";
 import { useWideLayout } from "./shell/use-wide-layout";
@@ -50,11 +51,13 @@ export function WorkspaceNavigation() {
       setState((previous) => previous.kind === "signed-out" && isPilotVisibilityCheck(event) ? previous : { kind: "loading" }); setSessionRevision((value) => value + 1);
     };
     window.addEventListener("terroir:session-changed", changed);
-    return () => { disposeBridge(); window.removeEventListener("terroir:session-changed", changed); };
+    window.addEventListener(SIGNED_OUT_EVENT, clearInboxDrafts);
+    return () => { disposeBridge(); window.removeEventListener(SIGNED_OUT_EVENT, clearInboxDrafts); window.removeEventListener("terroir:session-changed", changed); };
   }, []);
 
   useEffect(() => {
-    if (onTour) return;
+    // The tour shows nobody's own things. It asks only once somebody may have signed out, for what they left in this tab.
+    if (onTour && sessionRevision === 0) return;
     const controller = new AbortController();
     // A repeat read that fails must not take away a good answer for the same session: that would close
     // Ask Terroir, stop a question on its way and lose the one being typed.
