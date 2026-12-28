@@ -10,6 +10,7 @@ import { safetyRequestSchema } from "@/domains/pilot/safety/port";
 import { storageRequestSchema } from "@/domains/pilot/storage/port";
 import { feedRequestSchema } from "@/domains/pilot/feed/port";
 import { inboxRequestSchema } from "@/domains/pilot/inbox/port";
+import { learnRequestSchema } from "@/domains/pilot/learn/port";
 import { winesRequestSchema } from "@/domains/pilot/wines/port";
 import { AGE_RULE } from "@/lib/pilot/age-contract";
 import { observePilotFailures, REFERENCE_HEADER } from "./failure-observer";
@@ -44,7 +45,7 @@ let stop: () => void;
 /** What a handler needs before it opens a session; every other one opens it first. */
 const QUERY: Record<string, string> = {
   "GET people": "?view=me", "GET safety": "?view=blocks", "GET team": `?businessId=${ID}`, "GET setup/venue-settings": `?businessId=${ID}&venueId=${ID}`,
-  "GET wines": "?view=mine", "GET feed": "?view=latest", "GET inbox": "?view=counts", "GET storage": `?view=units&tenantId=${ID}`, "GET bottles": `?view=bottle&id=${ID}`,
+  "GET wines": "?view=mine", "GET feed": "?view=latest", "GET inbox": "?view=counts", "GET learn": "?view=lessons", "GET storage": `?view=units&tenantId=${ID}`, "GET bottles": `?view=bottle&id=${ID}`,
 };
 const SESSION = JSON.stringify({ email: "guest@example.test", password: "synthetic" });
 const BODY: Record<string, string> = {
@@ -58,6 +59,7 @@ const BODY: Record<string, string> = {
   "POST wines": JSON.stringify(winesRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "add_vintage", wineId: ID, vintage: 2015 } })),
   "POST feed": JSON.stringify(feedRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "delete_post", postId: ID } })),
   "POST inbox": JSON.stringify(inboxRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "leave", chatId: ID, onlyRequest: false } })),
+  "POST learn": JSON.stringify(learnRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "unfinish", lessonId: ID } })),
   "POST storage": JSON.stringify(storageRequestSchema.parse({ version: 1, accountId: ID, tenantId: ID, operationKey: ID, command: { kind: "delete_unit", unitId: ID, expectedVersion: 1, takesOut: 0 } })),
   "POST bottles": JSON.stringify(bottleRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "close", bottleId: ID, expectedVersion: 1 } })),
   "POST session/recovery": JSON.stringify({ email: "guest@example.test" }),

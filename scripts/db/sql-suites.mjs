@@ -43,9 +43,25 @@ const MEMBER_MIGRATIONS = [
   "0214_comments_reactions",
   "0215_find_wines",
   "0216_conversations",
+  "0217_lessons",
 ];
-const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports,public.moderation_actions,public.moderator_grants,public.member_media,public.wine_pages,public.wine_page_links,public.storage_units,public.slot_placements,public.slot_events,public.posts,public.comments,public.conversations,public.conversation_members,public.messages,member_internal.allowance_uses,member_internal.requests cascade;"
+const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports,public.moderation_actions,public.moderator_grants,public.member_media,public.wine_pages,public.wine_page_links,public.storage_units,public.slot_placements,public.slot_events,public.posts,public.comments,public.conversations,public.conversation_members,public.messages,public.lessons,public.lesson_versions,public.lesson_progress,member_internal.allowance_uses,member_internal.requests cascade;"
   + "set local storage.allow_delete_query='true';delete from storage.objects where bucket_id='member-media';set local storage.allow_delete_query='false';";
+
+/**
+ * What a down file must refuse over, one row at a time, by the name of its migration. The runner sends the real down file with that
+ * row there, and wants this error from it. The rows need no members, so foreign keys are off while they are written.
+ */
+const REFUSALS = {
+  "0217_lessons": { error: "LESSONS_DOWN_REQUIRES_NO_ROWS", rows: {
+    "a lesson": "insert into public.lessons default values;",
+    "a removed lesson": "insert into public.lessons(removed_at,removed_by) values(clock_timestamp(),gen_random_uuid());",
+    "a report of a lesson": "insert into public.content_reports(kind,item_id,number,reporter_actor_id,author_actor_id,author_member_id,shared,reason,item_text,photos,photo_ids,digest)"
+      + " values('lesson',gen_random_uuid(),1,gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),true,'spam','x','[]','{}',repeat('0',64));",
+    "a decision about a lesson": "insert into public.moderation_actions(kind,item_id,number,action,rule,note,reports_seen,moderator_actor_id,moderator_member_id)"
+      + " values('lesson',gen_random_uuid(),1,'hide','spam','x',1,gen_random_uuid(),gen_random_uuid());",
+  } },
+};
 
 /** Active forward pgTAP suites run against the full bootstrapped schema (0001..latest). */
 export const FORWARD_SQL_SUITES = [
@@ -113,6 +129,7 @@ export const ROLLBACK_DOWN_ASSERTIONS = [
  * Recent additive migrations verified by a rolled-back down -> up round-trip on the bootstrapped stack.
  * A pair may name a `seed` file, sent between down and up, and a `check` file, sent after up. `unwind` names the down files of
  * later migrations that build on this one, sent first; the ROLLBACK brings them back. `clear` runs before all of them.
+ * `refuses` holds the rows that its down file must stop over (REFUSALS), each tried in a transaction of its own.
  */
 export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
   name: "0170_agent_receiving_proposals", up: "supabase/migrations/0170_agent_receiving_proposals.sql",
@@ -191,6 +208,7 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
   down: "supabase/migrations/down/0197_correct_counted_delivery.down.sql",
 }, ...MEMBER_MIGRATIONS.map((name, index) => ({
   name, up: `supabase/migrations/${name}.sql`, down: `supabase/migrations/down/${name}.down.sql`, clear: NO_MEMBERS,
+  ...(REFUSALS[name] && { refuses: REFUSALS[name] }),
   ...(index < MEMBER_MIGRATIONS.length - 1 && { unwind: MEMBER_MIGRATIONS.slice(index + 1).map((later) => `supabase/migrations/down/${later}.down.sql`).reverse() }),
 }))];
 
@@ -371,6 +389,28 @@ export function roundtripScript(pair, systemIdentifier, root = REPO_ROOT, marker
     check, `select '${ROUND_TRIP_COMPLETE}';`, "ROLLBACK;"].join("\n");
 }
 
+/** What a refusal prints when the down file let the row go. */
+const DOWN_DID_NOT_REFUSE = "DOWN_DID_NOT_REFUSE";
+
+/** The real down file of a pair, sent while `row` is there. psql stops at its error; if there is none, the last line says so.
+ * Notices are off, because the error text that comes back is cut and they would fill it. */
+export function refusalScript(pair, row, systemIdentifier, root = REPO_ROOT) {
+  return ["\\set AUTOCOMMIT off", "BEGIN;", clusterGuardSql(systemIdentifier), "set local client_min_messages=warning;", pair.clear ?? "", ...roundtripFiles({ name: pair.name, unwind: pair.unwind }, root),
+    "set local session_replication_role=replica;", row, "set local session_replication_role=origin;", ...roundtripFiles({ name: pair.name, down: pair.down }, root),
+    `select '${DOWN_DID_NOT_REFUSE}';`, "ROLLBACK;"].join("\n");
+}
+
+/** Each row that the down file of a pair must refuse over. Any other error, or none, fails the run. */
+function checkRefusals(pair, read, systemIdentifier) {
+  const { error, rows } = pair.refuses;
+  for (const [what, row] of Object.entries(rows)) {
+    let said = "no error";
+    try { read.sql(refusalScript(pair, row, systemIdentifier)); } catch (thrown) { said = thrown.message; }
+    if (!new RegExp(`ERROR: +${error}$`, "m").test(said)) throw new Error(`the down file of ${pair.name} did not refuse ${what} with ${error}: ${said}`);
+    console.log(`rollback refused with ${error} over ${what}: ${pair.name}`);
+  }
+}
+
 function runRollback(history, stack, only) {
   assertCleanInventory();
   const downCheck = spawnSync("node", ["scripts/check-down-migrations.mjs"], { cwd: REPO_ROOT, stdio: "inherit" });
@@ -382,6 +422,7 @@ function runRollback(history, stack, only) {
   try {
     const { read, systemIdentifier } = checkedStack(stack, history, forwardPsql());
     for (const pair of pairs) {
+      if (pair.refuses) checkRefusals(pair, read, systemIdentifier);
       const output = read.sql(roundtripScript(pair, systemIdentifier));
       if (output.split("\n").at(-1) !== ROUND_TRIP_COMPLETE) throw new Error(`round trip of ${pair.name} did not run to its end`);
       console.log(`rollback down->up ${pair.check ? "check" : "smoke test"} ok (rolled back): ${pair.name}`);

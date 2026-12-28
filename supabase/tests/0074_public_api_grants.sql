@@ -43,7 +43,8 @@ select ok(
         'content_reports',
         'moderator_grants', 'moderation_actions',
         'member_media', 'member_media_uses', 'wine_pages', 'wine_page_editions', 'wine_page_links',
-        'storage_units', 'slot_placements', 'slot_events', 'posts', 'comments', 'conversations', 'conversation_members', 'messages'
+        'storage_units', 'slot_placements', 'slot_events', 'posts', 'comments', 'conversations', 'conversation_members', 'messages',
+        'lessons', 'lesson_versions', 'lesson_progress'
       )
       and not (
         has_table_privilege('service_role', format('%I.%I', schemaname, tablename), 'select')
@@ -111,7 +112,8 @@ select ok(
         'content_reports',
         'moderator_grants', 'moderation_actions',
         'member_media', 'member_media_uses', 'wine_pages', 'wine_page_editions', 'wine_page_links',
-        'storage_units', 'slot_placements', 'slot_events', 'posts', 'comments', 'conversations', 'conversation_members', 'messages'
+        'storage_units', 'slot_placements', 'slot_events', 'posts', 'comments', 'conversations', 'conversation_members', 'messages',
+        'lessons', 'lesson_versions', 'lesson_progress'
       )
       and not (
         has_table_privilege('authenticated', format('%I.%I', schemaname, tablename), 'select')
@@ -151,7 +153,8 @@ select ok(
         'content_reports',
         'moderator_grants', 'moderation_actions',
         'member_media', 'member_media_uses', 'wine_pages', 'wine_page_editions', 'wine_page_links',
-        'storage_units', 'slot_placements', 'slot_events', 'posts', 'comments', 'conversations', 'conversation_members', 'messages'
+        'storage_units', 'slot_placements', 'slot_events', 'posts', 'comments', 'conversations', 'conversation_members', 'messages',
+        'lessons', 'lesson_versions', 'lesson_progress'
         )
       )
       and has_table_privilege('authenticated', format('%I.%I', schemaname, tablename), 'insert,update,delete')
