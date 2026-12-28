@@ -235,12 +235,17 @@ create function pg_temp.suspend(i integer) returns void language sql as $$ inser
  values('member_profile',pg_temp.member(i),1,'suspend','spam','x',1,now()+interval '7 days',pg_temp.actor(7),pg_temp.member(7),pg_temp.actor(i)) $$;
 select is(pg_temp.after('select pg_temp.suspend(10)',$$select concat_ws(' | ',pg_temp.list(10,'requests'),pg_temp.said('select pg_temp.act(10,98,''accept'',pg_temp.id(''held''))'),pg_temp.said('select pg_temp.write(10,98,5,''x'')'),pg_temp.act(10,98,'leave',pg_temp.id('held'))->>'outcome')$$),
  'cleo request 0 Hello dan | 42501 SAFETY_SUSPENDED | 42501 SAFETY_SUSPENDED | done','a suspended person reads and says no');
--- Whoever may not write learns nothing about anybody else: the same answer for a person or a chat that is there and for one that isn't.
-create function pg_temp.asks(who integer) returns text language sql as $$ select string_agg(distinct pg_temp.said(q),', ') from unnest(array[format('select pg_temp.write(%s,196,1,''x'')',who),
- format('select pg_temp.send(%s,196,pg_temp.letter(pg_temp.to_one(1,%s)||jsonb_build_object(''memberId'',pg_temp.key(903)),''x''))',who,who),
- format('select pg_temp.act(%s,196,''accept'',pg_temp.id(''held''))',who),format('select pg_temp.act(%s,196,''accept'',pg_temp.id(''chat''))',who),format('select pg_temp.act(%s,196,''accept'',pg_temp.key(903))',who)]) q $$;
-select is(pg_temp.after(q,format('select pg_temp.asks(%s)',i)),a,'one answer to everything: '||a) from (values('select 1',6,'42501 PEOPLE_AGE_NEEDED'),('select pg_temp.suspend(10)',10,'42501 SAFETY_SUSPENDED'),('select pg_temp.block(1,195,''block'',10);select pg_temp.suspend(10)',10,'42501 SAFETY_SUSPENDED'),
- ('select pg_temp.as_user(10);select public.set_member_consent(pg_temp.key(99),false,''membership-test-1'')',10,'42501 PEOPLE_CONSENT_NEEDED')) v(q,i,a);
+-- Whoever may not write learns nothing about anybody else: one answer for a person who is there, one who blocked them, one who doesn't exist, and any chat.
+create function pg_temp.writes(who integer) returns text[] language sql as $$ select array[format('select pg_temp.send(%s,196,pg_temp.letter(pg_temp.to_one(1,%s)||jsonb_build_object(''memberId'',pg_temp.key(903)),''x''))',who,who),
+ format('select pg_temp.write(%s,196,1,''x'')',who)] $$;
+create function pg_temp.accepts(who integer) returns text[] language sql as $$ select array_agg(format('select pg_temp.act(%s,196,''accept'',%s)',who,id)) from unnest(array['pg_temp.id(''held'')','pg_temp.id(''chat'')','pg_temp.key(903)']) id $$;
+create function pg_temp.answers(q text[]) returns text language sql as $$ select string_agg(distinct pg_temp.said(one),', ') from unnest(q) one $$;
+select is(pg_temp.after(v.first,'select pg_temp.answers(pg_temp.writes(10))'),v.a,'who may write hears the difference, '||v.w) from (values('select 1','42501 INBOX_NOT_FOUND, ok','so these rows would show it'),
+ ('select pg_temp.block(1,195,''block'',10)','42501 INBOX_NOT_FOUND','and a block is like nobody')) v(first,a,w);
+select is(pg_temp.after(b.first||v.first,format('select pg_temp.answers(pg_temp.writes(%s)%s)',v.i,case when v.a<>'42501 SAFETY_NOT_OPEN' then format('||pg_temp.accepts(%s)',v.i) end)),v.a,'one answer to everything'||b.w||': '||v.a)
+ from (values('select 1',6,'42501 PEOPLE_AGE_NEEDED'),('select pg_temp.suspend(10)',10,'42501 SAFETY_SUSPENDED'),('update public.surface_switches set is_on=false where kind=''message''',10,'42501 SAFETY_NOT_OPEN'),
+  ('select pg_temp.as_user(10);select public.set_member_consent(pg_temp.key(99),false,''membership-test-1'')',10,'42501 PEOPLE_CONSENT_NEEDED')) v(first,i,a)
+ cross join lateral (values('',''),(format('select pg_temp.block(1,195,''block'',%s);',v.i),', also from one who blocked them')) b(first,w);
 select is(pg_temp.after('select pg_temp.suspend(5)',$$select pg_temp.act(5,98,'delete',pg_temp.id('held_first'))->>'outcome'$$),'done','and deletes what they wrote');
 select is(pg_temp.after($$select pg_temp.as_user(5);select public.set_member_consent(pg_temp.key(99),false,'membership-test-1')$$,$$select concat_ws(' | ',pg_temp.said('select pg_temp.write(5,98,2,''x'')'),pg_temp.act(5,98,'leave',pg_temp.id('held'))->>'outcome',pg_temp.act(5,197,'delete',pg_temp.id('held_first'))->>'outcome')$$),'42501 PEOPLE_CONSENT_NEEDED | done | done','so does who withdrew consent');
 select is(pg_temp.after($$insert into public.age_confirmations(member_id,rule_version,country,data_region) values(pg_temp.member(5),'age-0','US','local-synthetic')$$,$$select concat_ws(' | ',pg_temp.act(5,98,'leave',pg_temp.id('held'))->>'outcome',pg_temp.act(5,197,'delete',pg_temp.id('held_first'))->>'outcome')$$),'done | done','and an old age answer');
@@ -366,7 +371,7 @@ begin perform pg_temp.as_user(12);
 select is(pg_temp.walk_mine(),'2 60 60','the records too');
 
 -- Order of the locks and checks, which one session can't show.
-select is((select p.prosrc ~ 'writer_profile.*replay.*can_reach.*hold_pair.*can_reach.*next_with.*assert_can_act.*profile_access.*insert into public.conversations.*insert into public.messages.*attach_media.*remember' from pg_proc p where p.oid='public.send_message(uuid,jsonb)'::regprocedure),true,'a message asks before it waits and again under the locks');
+select is((select p.prosrc ~ 'writer_profile.*replay.*assert_standing.*surface_switches.*can_reach.*hold_pair.*can_reach.*next_with.*assert_can_act.*profile_access.*insert into public.conversations.*insert into public.messages.*attach_media.*remember' from pg_proc p where p.oid='public.send_message(uuid,jsonb)'::regprocedure),true,'a message asks before it waits and again under the locks');
 select is((select p.prosrc ~ 'for share.*lock_pair.*for update' from pg_proc p where p.proname='hold_pair'),true,'one''s profile, the pair, then the chats');
 
 -- To delete and to leave, once without an undo: the down file finds an answer of each.

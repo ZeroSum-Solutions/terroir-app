@@ -9,7 +9,6 @@
 -- A PROFILE THAT CLOSES, by any path, leaves its chats in the same transaction. What it wrote stays for the other person.
 -- LOCKS: the account, one's own profile, the pair, the chat's row, then the person (assert_can_act) and the photos. A closing has its profile
 -- first and then the rows of its chats in the order of their ids. A command holds both profiles before it takes a chat, so they never cross.
---
 -- Refusals (SQLSTATE, message): 22023 INBOX_REQUEST_INVALID and INBOX_SELF, 23505 INBOX_KEY_CONFLICT, 42501 INBOX_NOT_FOUND and
 -- INBOX_WINE_NOT_FOUND, PT409 INBOX_REQUEST_WAITS, INBOX_CLOSED, INBOX_PHOTOS_LATER, INBOX_ANSWERED and INBOX_PROFILE_CHANGED, and those of 0199 to 0206.
 do $$begin
@@ -222,8 +221,9 @@ begin
  if prior is not null then return prior;end if;
  -- A closed profile took its keys with it, so what it may have sent already doesn't go out again under the next one.
  if (goes->>'from')::uuid<>mine.member_id then raise exception using errcode='PT409',message='INBOX_PROFILE_CHANGED';end if;
- -- The writer's own standing says nothing about anybody else. Then whoever is not there for them, before any wait. The locks ask all again.
+ -- The writer's own standing and the switch say nothing about anybody else. Then whoever is not there for them, before any wait. The locks ask all again.
  perform member_internal.assert_standing(mine.actor_id);
+ if not exists(select 1 from public.surface_switches w where w.kind='message' and w.is_on) then raise exception using errcode='42501',message='SAFETY_NOT_OPEN';end if;
  if goes->>'kind'='member' then
   them:=(goes->>'memberId')::uuid;
   if exists(select 1 from public.member_profiles p where p.member_id=them and p.actor_id=mine.actor_id) then raise exception using errcode='22023',message='INBOX_SELF';end if;

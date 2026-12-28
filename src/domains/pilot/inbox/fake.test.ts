@@ -555,7 +555,8 @@ function chatRules(createWorld: () => InboxWorld | Promise<InboxWorld>) {
     it("sends nothing while messages are switched off, and still accepts, reads and leaves", async () => {
       const { chatId } = await ana.write(bo, "Hello");
       await world.switchOn(false);
-      await refused(ana.write(cy, "Hello"), "SAFETY_NOT_OPEN");
+      // The same for a person who is there, a private page and nobody at all.
+      for (const to of [cy, await world.join({ audience: "only_me" }), { accountId: crypto.randomUUID(), memberId: crypto.randomUUID() }]) await refused(ana.write(to, "Hello"), "SAFETY_NOT_OPEN");
       await bo.accept(chatId);
       await refused(bo.reply(chatId, "Hi"), "SAFETY_NOT_OPEN");
       expect(await bo.says(chatId)).toEqual(["Hello"]);

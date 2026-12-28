@@ -181,6 +181,7 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
   function send(me: Profile, { to, text, wine, photos: attached }: Command<"send">) {
     if (to.kind === "member" && to.from !== me.memberId) refuse("INBOX_PROFILE_CHANGED");
     assertStanding(me);
+    if (!switchedOn) refuse("SAFETY_NOT_OPEN");
     const reached = to.kind === "member" ? reach(me, to.memberId) : within(me, to.chatId);
     const { them, found, next } = reached;
     if (next === "wait") refuse("INBOX_REQUEST_WAITS");

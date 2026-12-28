@@ -57,10 +57,10 @@ import { NOTICE_KINDS } from "./rules";
  *   hold the other's profile while its own is changed: it locks the rows of its chats in the order of their ids, and then
  *   changes either side. In one chat every message is later than the one before, by a microsecond if need be. So a page that
  *   has seen a message has been given every earlier one it may see.
- * Order of `send`. INBOX_PROFILE_CHANGED; the writer's own standing (`assert_standing`, first in `accept` as well), so that
- *   nobody who may not write learns who is there; INBOX_SELF; then INBOX_NOT_FOUND for a chat that isn't there or a member id that is unknown, blocked or
- *   unreachable (`./rules`); INBOX_CLOSED; INBOX_REQUEST_WAITS. Then `assert_can_act`, once, with the action that
- *   `nextMessage` gives, because it counts the use. Only then the page of a first message, the photos and the wine.
+ * Order of `send`. INBOX_PROFILE_CHANGED; the writer's own standing (`assert_standing`, first in `accept` as well) and
+ *   SAFETY_NOT_OPEN while messages are off, so that nobody who may not write learns who is there; INBOX_SELF; then
+ *   INBOX_NOT_FOUND for a chat that isn't there or a member id that is unknown, blocked or unreachable (`./rules`);
+ *   INBOX_CLOSED; INBOX_REQUEST_WAITS. Then `assert_can_act`, once, with the action that `nextMessage` gives, because it counts the use. Only then the page of a first message, the photos and the wine.
  * Deleting removes the words, the wine and the photos (`detach_media`) for both, and leaves the row with its time. No key
  *   and no stored answer holds what a message said: S's `request_digest` is enough. A deleted message can't be reported.
  * Safety. This migration adds the kind `message` to the switches (off), `can_see`, `could_open`, `item_facts`, `is_party` and
