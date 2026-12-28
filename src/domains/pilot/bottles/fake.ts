@@ -164,9 +164,9 @@ export function createFakeBottles({ accounts, now = () => Date.now() }: { accoun
     const key = `${actorId}/${stock || isYear ? "ledger" : "claim"}/${operationKey}`;
     const known = receipts.get(key);
     const bottle = ownBottle(actorId, command.bottleId);
-    // The ledger looks at its own keys only after the bottle and the grant.
+    // The ledger's keys belong to the bottle's collection, so whose bottle it is comes first.
     const isLedgers = stock && command.kind !== "take_out" && command.kind !== "put_back";
-    if (isLedgers && !bottle) return refuse("BOTTLES_NOT_FOUND");
+    if ((stock || isYear) && !bottle) return refuse("BOTTLES_NOT_FOUND");
     if (isLedgers && canService === false) return refuse("BOTTLES_SERVICE_OFF");
     if (known) return JSON.stringify(known.command) === JSON.stringify(command) ? give({ ...known, replayed: true }) : refuse("BOTTLES_KEY_CONFLICT");
     if (!bottle) return refuse("BOTTLES_NOT_FOUND");

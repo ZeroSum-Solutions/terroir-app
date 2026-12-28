@@ -159,11 +159,12 @@ describe("taking a sealed bottle out", () => {
     expect(await send(ann, command)).toEqual(refused("BOTTLES_CHANGED"));
   });
 
-  it("finds the key of a retry while the bottle is gone, and before it looks whose bottle it is", async () => {
+  it("finds the key of a retry while the bottle is gone, once it knows whose bottle it is", async () => {
     const [key, command] = [nextKey(), out(await look())];
     await send(ann, command, key);
     expect(await send(ann, command, key)).toMatchObject({ ok: true, value: { replayed: true } });
-    expect(await send(ann, { ...command, bottleId: id(5) }, key)).toEqual(refused("BOTTLES_KEY_CONFLICT"));
+    expect(await send(ann, { ...command, expectedVersion: 7 }, key)).toEqual(refused("BOTTLES_KEY_CONFLICT"));
+    expect(await send(ann, { ...command, bottleId: id(5) }, key)).toEqual(refused("BOTTLES_NOT_FOUND"));
     expect(await send(ann, command)).toEqual(refused("BOTTLES_CHANGED"));
     for (const who of [ann, ben]) expect(await send(who, { ...command, bottleId: who === ann ? id(5) : bottle })).toEqual(refused("BOTTLES_NOT_FOUND"));
   });
@@ -235,11 +236,11 @@ describe("correcting the year of a wine", () => {
     expect((await history(old)).slice(1)).toMatchObject([{ before: unknown, after: none }, { before: none, after: { vintageKind: "year", vintageYear: 2016 } }]);
   });
 
-  it("looks for the key first, then whose bottle it is, the vintage on the page and the date", async () => {
+  it("looks whose bottle it is first, then for the key, the vintage on the page and the date", async () => {
     const key = nextKey();
     await send(ann, correct(2018, 2016), key);
-    expect(await send(ann, correct(2027, 2016, id(99)), key)).toEqual(refused("BOTTLES_KEY_CONFLICT"));
-    expect(await send(ann, correct(2027, 2016, id(99)))).toEqual(refused("BOTTLES_NOT_FOUND"));
+    expect(await send(ann, correct(2027, 2016, id(99)), key)).toEqual(refused("BOTTLES_NOT_FOUND"));
+    expect(await send(ann, correct(2027, 2016), key)).toEqual(refused("BOTTLES_KEY_CONFLICT"));
     expect(await send(ann, correct(2027, 2016))).toEqual(refused("BOTTLES_CHANGED"));
   });
 
