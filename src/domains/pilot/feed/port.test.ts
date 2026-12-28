@@ -19,7 +19,7 @@ const COMMANDS = [
   { kind: "change_post", postId: id(1), expectedVersion: 1, text: null, wines: [], shownWines: [wine(20)], photos: { photos: [{ mediaId: id(30), description: null }], shown: [] } },
   { kind: "change_audience", postId: id(1), expectedVersion: 1, audience: "only_me" },
   { kind: "delete_post", postId: id(1) },
-  { kind: "add_comment", postId: id(1), replyTo: null, audience: "members", text: "Well said." },
+  { kind: "add_comment", postId: id(1), replyTo: null, text: "Well said." },
   { kind: "delete_comment", commentId: id(2) },
   { kind: "like", item: { kind: "post", id: id(1) } },
   { kind: "unlike", item: { kind: "comment", id: id(2) } },
@@ -240,7 +240,7 @@ describe("feed refusals", () => {
       expect(message, code).toMatch(/^[A-Z].*\.$/);
     }
     // The other codes of this lane say what is saved or not. This one is for reads too, and the last says what still works.
-    const silent = ["FEED_NOT_FOUND", "FEED_AUDIENCE_FIXED"];
+    const silent = ["FEED_NOT_FOUND", "FEED_AUDIENCE_FIXED", "FEED_REQUEST_INVALID"];
     for (const code of ["MEDIA_NOT_FOUND", ...Object.keys(FEED_REFUSALS).filter((name) => name.startsWith("FEED_"))] as (keyof typeof FEED_REFUSALS)[]) {
       expect(/Nothing (new )?was saved\./.test(FEED_REFUSALS[code].message), code).toBe(!silent.includes(code));
     }

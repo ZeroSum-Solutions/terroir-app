@@ -108,23 +108,22 @@ export const feedCommandSchema = z.discriminatedUnion("kind", [
     kind: z.literal("change_post"), postId: id, expectedVersion: postVersion, ...content, shownWines: shownWinesSchema, photos: attachedPhotosSchema.nullable(),
   }),
   /**
-   * A smaller audience is taking something back. A larger one is a write: action `post`, kind `post`. It is refused with
-   * FEED_AUDIENCE_FIXED once anybody else has ever commented, also when that comment is gone: they wrote for the readers
-   * they were told about. The same audience is no write: once `expectedVersion` fits, it changes nothing and gives that version.
+   * Only to a smaller audience, which is taking something back. A larger one is always FEED_AUDIENCE_FIXED: whoever commented wrote
+   * for the readers they were told about, and an answer that depended on it would tell the author of a comment they can't see.
+   * The same audience is no write: once `expectedVersion` fits, it changes nothing and gives that version.
    */
   z.strictObject({ kind: z.literal("change_audience"), postId: id, expectedVersion: postVersion, audience: audienceSchema }),
   /**
    * The words, the wines, the photos (`detach_media`) and the likes go. The row stays with only its author, its audience and its
    * time (and its page and team, if it has them), so that the comments below it still hang from something. Works on a post that a
-   * moderator hid too.
+   * moderator hid too. What a report copied before is Safety's and stays by its rules, for the desk alone.
    */
   z.strictObject({ kind: z.literal("delete_post"), postId: id }),
   /**
-   * Action `comment`, kind `comment`. `replyTo` is any comment on the same post that the person can see. `audience` is the one that
-   * the post's answer gave when they wrote. Once the post has a wider one it is FEED_POST_CHANGED, so nobody's words reach readers
-   * they weren't told about. A comment can't be changed.
+   * Action `comment`, kind `comment`. `replyTo` is any comment on the same post that the person can see. A post
+   * never gets more readers, so nobody's words reach any that they weren't told about. A comment can't be changed.
    */
-  z.strictObject({ kind: z.literal("add_comment"), postId: id, replyTo: id.nullable(), audience: audienceSchema, text: words(COMMENT_TEXT_MAX) }),
+  z.strictObject({ kind: z.literal("add_comment"), postId: id, replyTo: id.nullable(), text: words(COMMENT_TEXT_MAX) }),
   /** One's own, also below a post that one can't open any more. The words and the likes go. The row stays with only its writer, its post and its time. */
   z.strictObject({ kind: z.literal("delete_comment"), commentId: id }),
   /** Action `like`, with the kind of the item. A second one changes nothing. */
@@ -309,7 +308,7 @@ export const FEED_REFUSALS = {
   FEED_WINE_NOT_FOUND: { status: 409, message: "One of these wines can't be found any more. Take it out or choose it again. Nothing was saved." },
   FEED_POST_EMPTY: { status: 422, message: "Add some words, a photo or a wine first. Nothing was saved." },
   FEED_POST_CHANGED: { status: 409, message: "This post changed after you opened it. Nothing was saved. Look at it again." },
-  FEED_AUDIENCE_FIXED: { status: 409, message: "Someone has commented, so more people can't be let in now. You can still choose fewer." },
+  FEED_AUDIENCE_FIXED: { status: 409, message: "A post can't be opened to more people later. You can choose fewer, or write a new one." },
 } as const satisfies Record<string, { status: number; message: string }>;
 export type FeedRefusalCode = keyof typeof FEED_REFUSALS;
 export function isFeedRefusal(code: string): code is FeedRefusalCode {
@@ -342,15 +341,17 @@ export interface FeedPort {
  *   everyone.
  *
  * IN STEPS. The first `posts` has create_post without wines, delete_post, `latest` without years and read_post. The first
- *   `comments_reactions` has add_comment, delete_comment and read_comments, and brings in the deleted post. All the rest comes in later
- *   migrations: the other commands and views, wines, years, notices and visitors. Until its own is there, each is SAFETY_NOT_OPEN,
+ *   `comments_reactions` has add_comment, delete_comment, read_comments and change_audience, so an author can close a post without deleting it, and brings in
+ *   the deleted post. All the rest comes in later migrations: the other commands and views, wines, years, notices and visitors. What was
+ *   written before there are notices gives none. Until its own is there, each is SAFETY_NOT_OPEN,
  *   also for a visitor, and never left out in silence: a post with wines is refused, not saved without them.
  *
  * SAFETY learns two kinds, both switched off until their matrix rows are green. `can_see`, `could_open`, `item_facts` and
  *   `is_party` take `post` and then `comment`, by `./rules`. `item_facts` gives a post's words, then a line for each wine as an
- *   answer names it, because a report can be about a false wine; and `item_photos_for_report`. Of a comment, its words.
+ *   answer names it, because a report can be about a false wine; and `item_photos_for_report`. Of a comment, its words. `review_refusal` asks for a report by somebody else also when the block stands
+ *   between the moderator and the post's author: their own report of a comment below that post doesn't open its case to them.
  * NOTICES. `posts` also makes the table `notices` with `notify` and `forget_notice`, as `inbox/port.ts` asks: that port is on main
- *   first. `comments_reactions` is the first to call them. A comment gives `post_commented` to the post's author and
+ *   first. What `comments_reactions` holds is the first to call them. A comment gives `post_commented` to the post's author and
  *   `comment_replied` to the author of the comment it answers, and only the second when they are the same person. A like gives
  *   `post_liked` or `comment_liked`, and `unlike` forgets it. What is deleted needs no call, and neither does a profile that closes:
  *   Inbox's list asks each time whether `can_see` opens the item and whether the person can be named. Nobody gets one about what
