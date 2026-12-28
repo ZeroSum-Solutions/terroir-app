@@ -12,6 +12,7 @@ import { installPilotSessionBridge, isPilotVisibilityCheck, requestWorkspaceNavi
 import { readFetch } from "@/lib/pilot/read-fetch";
 import { useRetryOnReconnect } from "./shell/connection-notice";
 import { AskTerroirButton, GlobalAskDrawer, firstPath, isAskAvailable, isCurrent, manageEntries, publicEntries, sectionsAt, shownWorkspace, TabSections, workEntries, type ConsumerTab, type NavigationEntry } from "./shell";
+import { clearInboxDrafts } from "./setup/setup-api";
 import { AccountMenu, useMenuSignOut } from "./shell/account-menu";
 import { useSettingsMenu } from "./shell/settings-menu";
 import { useWideLayout } from "./shell/use-wide-layout";
@@ -54,14 +55,15 @@ export function WorkspaceNavigation() {
   }, []);
 
   useEffect(() => {
-    if (onTour) return;
+    // The tour shows nobody's own things. It asks only once somebody may have signed out, for what they left in this tab.
+    if (onTour && sessionRevision === 0) return;
     const controller = new AbortController();
     // A repeat read that fails must not take away a good answer for the same session: that would close
     // Ask Terroir, stop a question on its way and lose the one being typed.
     const failed = () => setState((shown) => shown.kind === "ready" && shown.sessionRevision === sessionRevision ? shown : { kind: "unavailable" });
     void readFetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal }).then(async (response) => {
       if (controller.signal.aborted) return;
-      if (response.status === 401) { setState({ kind: "signed-out" }); return; }
+      if (response.status === 401) { clearInboxDrafts(); setState({ kind: "signed-out" }); return; }
       // Signed in, with no access to anything yet: an answer, not a failure.
       if (response.status === 403) { setState({ kind: "ready", sessionRevision, contexts: [] }); return; }
       const parsed = workspacesSchema.safeParse(await response.json().catch(() => null));

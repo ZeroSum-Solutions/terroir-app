@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { inboxCommandSchema, isInboxRefusal, provesNothingDone, type InboxCommand } from "@/domains/pilot/inbox/port";
 
-import { readDraft, saveDraft } from "../../setup/setup-api";
+import { INBOX_SLOT, readDraft, saveDraft } from "../../setup/setup-api";
 import type { ResultOf, Sent } from "../inbox-api";
 
 export type SendCommand = Extract<InboxCommand, { kind: "send" }>;
@@ -36,13 +36,13 @@ const outboxSchema = z.strictObject({
 const allSchema = z.record(z.string(), outboxSchema);
 
 /**
- * All places of one account, kept for this tab with whatever else that account typed. So they go with it, when that person signs
- * out or somebody else signs in. A browser that keeps nothing still sends, but what waits there goes with the page.
+ * All places of one account, kept for this tab with whatever else that account typed. So they go with it when that person signs out
+ * or somebody else signs in, and also as soon as this tab hears that nobody is signed in. A browser that keeps nothing still sends,
+ * but what waits there goes with the page.
  */
-const SLOT = "inbox:v1";
 function readAll(accountId: string): Record<string, Outbox> {
   try {
-    return allSchema.parse(JSON.parse(readDraft(accountId, SLOT) ?? "{}"));
+    return allSchema.parse(JSON.parse(readDraft(accountId, INBOX_SLOT) ?? "{}"));
   } catch {
     return {};
   }
@@ -54,7 +54,7 @@ export function keepOutbox(accountId: string, place: Place, { draft, entries }: 
   const waiting = entries.filter(({ sentAs }) => sentAs === null);
   const all = { ...readAll(accountId), [place]: { draft, entries: waiting } };
   if (!isUnsent({ draft, entries })) delete all[place];
-  saveDraft(accountId, SLOT, Object.keys(all).length === 0 ? null : JSON.stringify(all));
+  saveDraft(accountId, INBOX_SLOT, Object.keys(all).length === 0 ? null : JSON.stringify(all));
 }
 
 export const doubt = (words = "We didn’t get an answer to this, so it may have arrived already."): Why => ({ code: "doubt", words });
@@ -94,22 +94,24 @@ export function toChange({ draft, entries }: Outbox, entry: Outgoing): Outbox {
   return { draft: together(...out.map(({ command }) => command.text), draft), entries: entries.filter((one) => !out.includes(one)) };
 }
 
-/** The answers that say a profile was closed, and its keys with it. A message that went off before may have arrived. */
+/** The answers that say a profile was closed, or may have been, and its keys with it. A message that went off before may have arrived. */
 const KEYS_GONE: Readonly<Record<string, string>> = {
   PEOPLE_NOT_JOINED: "Your profile was closed before we got an answer, so this may have arrived already.",
+  INBOX_NOT_FOUND: "This chat isn’t there any more, and we got no answer before that, so this may have arrived already.",
   INBOX_PROFILE_CHANGED: "You have a new profile since you wrote this, so it may have arrived already from the one before.",
 };
 
 /**
  * What an answer means for a message: it arrived, or it waits for the person and why. Null when it may still have arrived and can
  * go again by itself. `wasTried` is whether it had gone off before without a clear answer: then a word from something in front of
- * the server proves nothing, and neither does a closed profile, because the keys go with it.
+ * the server proves nothing, and neither does a closed profile, because the keys go with it. A message into a chat doesn't say which
+ * profile it is from, so after a new profile its answer is that the chat isn't there.
  */
-export function outcomeOf(sent: Sent<ResultOf<SendCommand>>, wasTried: boolean): Pick<Outgoing, "tried" | "refused" | "sentAs"> | null {
+export function outcomeOf(sent: Sent<ResultOf<SendCommand>>, wasTried: boolean, to: SendCommand["to"]["kind"]): Pick<Outgoing, "tried" | "refused" | "sentAs"> | null {
   if (sent.ok) return { tried: true, refused: null, sentAs: sent.value.messageId };
   const { code, words } = sent;
   if (code === "unknown") return null;
-  const isWord = !isInboxRefusal(code) || Object.hasOwn(KEYS_GONE, code);
+  const isWord = !isInboxRefusal(code) || (Object.hasOwn(KEYS_GONE, code) && (code !== "INBOX_NOT_FOUND" || to === "chat"));
   if (!isWord && !provesNothingDone(code)) return null;
   if (isWord && wasTried) return { tried: true, sentAs: null, refused: { ...doubt(KEYS_GONE[code]), ...(code === "INBOX_PROFILE_CHANGED" ? { code } : null) } };
   return { tried: false, sentAs: null, refused: { code, words } };

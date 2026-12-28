@@ -135,6 +135,21 @@ export function clearSetupStorage(keepAccount?: string): void {
   } catch { /* Storage is optional. */ }
 }
 
+/** The place among the drafts for what a person writes to somebody else, with the messages that wait to be sent. */
+export const INBOX_SLOT = "inbox:v1";
+/**
+ * Removes that of every account. The server has said that nobody is signed in, and a tab can't tell a sign-out in another one from a
+ * sign-in that ran out. Setup typing stays for the same person. Private messages don't.
+ */
+export function clearInboxDrafts(): void {
+  try {
+    for (let index = sessionStorage.length - 1; index >= 0; index -= 1) {
+      const name = sessionStorage.key(index);
+      if (name?.startsWith(PREFIX) && name.endsWith(`:draft:${INBOX_SLOT}`)) sessionStorage.removeItem(name);
+    }
+  } catch { /* Storage is optional. */ }
+}
+
 /**
  * Counts session events. `checks` grows on every one (a return to the tab only re-reads); `changes` grows only on a
  * real session change, which also clears stored drafts so another account never inherits them.
