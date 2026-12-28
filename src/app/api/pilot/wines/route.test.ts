@@ -235,6 +235,8 @@ describe("finding a wine", () => {
   it("refuses a place in the list that has gone, and is no answer when it isn't whole or not there yet", async () => {
     replies.set(FIND, raise("WINES_REQUEST_INVALID"));
     expect(await get("?view=find&cursor=old", saidYes())).toEqual({ status: 400, code: "WINES_REQUEST_INVALID", message: "Something in this request isn't right." });
+    replies.set(FIND, raise("canceling statement due to statement timeout", "57014", 500));
+    expect(await get("?view=find&text=clos"), "a search that ran out of time").toMatchObject({ status: 503 });
     replies.set(FIND, says({ ...found, wines: [{ ...row, addedBy: third }] }));
     expect(await get("?view=find", saidYes())).toMatchObject({ status: 503 });
     for (const [view, name] of [["find", FIND], ["choices", CHOICES]] as const) {
