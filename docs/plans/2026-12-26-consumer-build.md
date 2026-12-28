@@ -246,6 +246,7 @@ No lane owns `src/domains/custody/`, `src/domains/wine-knowledge/` or the restau
 - **Edge cases:** a block mid-chat; sending offline; a repeated send; leaving a group; a suspended member; a hidden tab.
 - **Acceptance checks:** two browsers see a message within ten seconds; no message is lost or doubled after a dropped connection; a person removed from a club can't read its room.
 - **PR slices:** 1. Port, fake. 2. List and requests. 3. Conversation. 4. Send and recover. 5. Adapter. 6. Group and club rooms. 7. Notices.
+- **Not there yet:** sharing a wine in a message (the API takes one, the form has no way to pick it), and a screen to report what somebody wrote before a block took the chat away (the API lists those messages, no screen does).
 - **Out of scope:** open chat rooms per wine (posts and comments on the wine page do this); push, mail, calls, encryption claims. Realtime needs its own protected P PR.
 
 ### L11. Producers
