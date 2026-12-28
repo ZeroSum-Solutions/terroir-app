@@ -554,7 +554,7 @@ Safety: four know the new kind, and a report, a decision and the check before a 
 
 ### Migration 0214 on a database in use
 
-0214 adds one empty table for comments, and a trigger on `member_profiles`. It replaces seven functions of 0213 and the moderator's
+0214 adds one empty table for comments, and a trigger on `member_profiles`. It replaces eight functions of 0213 and the moderator's
 own-interest check of Safety, so they know comments.
 
 - **Comments start switched off.** The row `comment` of `surface_switches` is separate from the row `post`. Reading and deleting need no
