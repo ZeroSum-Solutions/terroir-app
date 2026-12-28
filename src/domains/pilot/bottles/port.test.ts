@@ -6,6 +6,7 @@ import {
   historyEntrySchema, isBottlesRefusal, isStockCommand, matchBottleReceipt, OUT_REASONS, ownBottleSchema, preservationSchema, stockCommandSchema, WASTE_REASONS,
   type BottleReceipt, type BottleRequest,
 } from "./port";
+import { SLOT_LEFT_REASONS } from "../storage/port";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const at = "2026-05-10T18:00:00.000001Z";
@@ -173,6 +174,12 @@ describe("receipts", () => {
     version: 1, operationKey: sent.operationKey, replayed: false, command: sent.command, entryId: id(6), state: { status: "open", remainingMl: 600, version: 4 },
   };
 
+  /** The bottle after each stock command of `COMMANDS`. */
+  const AFTER: Record<string, unknown> = {
+    open: { status: "open", remainingMl: 750, version: 4 }, pour: receipt.state, waste: receipt.state, close: { status: "closed", remainingMl: 0, version: 4 },
+    undo: { status: "open", remainingMl: 900, version: 4 }, take_out: { status: "sealed", remainingMl: 750, version: 4 }, put_back: { status: "sealed", remainingMl: 750, version: 4 },
+  };
+
   it("matches the answer to exactly this request, in any order of fields", () => {
     for (const replayed of [false, true]) expect(matchBottleReceipt(sent, { ...receipt, replayed })).toEqual({ ...receipt, replayed });
     expect([...loose(bottleReceiptSchema, receipt), ...lacking(bottleReceiptSchema, receipt)]).toEqual([]);
@@ -181,6 +188,25 @@ describe("receipts", () => {
     const untidy = request({ kind: "add_claim", bottleId: id(1), claim: { ...claim, words: " Trimmed " } }) as BottleRequest;
     const said = { ...receipt, state: null, command: { kind: "add_claim", bottleId: id(1), claim: { ...claim, words: "Trimmed" } } };
     expect(matchBottleReceipt(untidy, said)).toEqual(said);
+  });
+
+  it("doesn't match a state that the command can't have made", () => {
+    const state = (status: string, remainingMl: number, version = 4) => ({ status, remainingMl, version });
+    const cases: [number, unknown, unknown[]][] = [
+      [0, state("open", 750), [state("sealed", 750), state("open", 0), state("closed", 0)]],
+      [1, state("open", 600), [state("closed", 0), state("open", 599), state("open", 750)]],
+      [2, state("open", 600), [state("sealed", 600), state("open", 601)]],
+      [3, state("closed", 0), [state("open", 0), state("sealed", 750)]],
+      [4, state("open", 900), [state("open", 750), state("open", 600), state("sealed", 900)]],
+      [5, state("sealed", 750), [state("open", 750), state("closed", 0)]],
+      [6, state("sealed", 750), [state("open", 750), state("closed", 0)]],
+    ];
+    for (const [index, right, wrong] of cases) {
+      const asked = bottleRequestSchema.parse(request(COMMANDS[index]));
+      const answer = { ...receipt, command: asked.command };
+      expect(matchBottleReceipt(asked, { ...answer, state: right }), asked.command.kind).not.toBeNull();
+      for (const other of [...wrong, { ...(right as object), version: 3 }, { ...(right as object), version: 19 }]) expect(matchBottleReceipt(asked, { ...answer, state: other }), `${asked.command.kind} ${JSON.stringify(other)}`).toBeNull();
+    }
   });
 
   it("doesn't match another key, another command, or something that is no receipt", () => {
@@ -194,14 +220,15 @@ describe("receipts", () => {
   it("shows the bottle after a stock command and never after another, and how many bottles only for a corrected year", () => {
     for (const command of COMMANDS) {
       const stock = kinds(stockCommandSchema).includes(String(command.kind));
-      const counted = { ...receipt, command, state: stock ? receipt.state : null, bottles: 6 };
+      const state = AFTER[String(command.kind)] ?? null;
+      const counted = { ...receipt, command, state, bottles: 6 };
       expect(ok(bottleReceiptSchema, counted), String(command.kind)).toBe(command.kind === "correct_year");
       if (command.kind === "correct_year") {
         expect([ok(bottleReceiptSchema, { ...counted, bottles: 0 }), ok(bottleReceiptSchema, { ...counted, bottles: undefined }), ok(bottleReceiptSchema, { ...counted, state: receipt.state })]).toEqual([false, false, false]);
         continue;
       }
       expect(isStockCommand(bottleRequestSchema.parse(request(command)).command)).toBe(stock);
-      expect(ok(bottleReceiptSchema, { ...receipt, command }), String(command.kind)).toBe(stock);
+      expect(ok(bottleReceiptSchema, { ...receipt, command, state: state ?? receipt.state }), String(command.kind)).toBe(stock);
       expect(ok(bottleReceiptSchema, { ...receipt, command, state: null }), String(command.kind)).toBe(!stock);
     }
   });
@@ -232,20 +259,29 @@ describe("reads", () => {
     const odd = "tab\tand blank ";
     const [added, , , waste] = ENTRIES;
     for (const entry of [
-      { ...added, note: odd }, { ...waste, reason: "" }, { ...TOLD, said: { ...claim, words: odd } }, { ...TOLD, said: { ...claim, kind: "other", words: null } }, { ...LEFT, reason: null },
+      { ...added, note: odd }, { ...waste, reason: "" }, { ...TOLD, said: { ...claim, words: odd } }, { ...TOLD, said: { ...claim, kind: "other", words: null } }, 
       { ...ENTRIES[8], reason: "old", note: odd }, { ...ENTRIES[6], remainingMl: 0 }, { ...TOLD, earlier: Array(CLAIMS_MAX - 1).fill({ ...row, said: claim }) },
     ]) {
       expect(ok(historyEntrySchema, entry)).toBe(true);
     }
   });
 
+  it("takes only the reasons that Storage has for leaving a slot", () => {
+    for (const reason of SLOT_LEFT_REASONS) expect(ok(historyEntrySchema, { ...LEFT, reason })).toBe(true);
+    for (const reason of [null, "", "sold"]) expect(ok(historyEntrySchema, { ...LEFT, reason })).toBe(false);
+  });
+
   it("refuses a bottle that can't exist", () => {
     expect(ok(ownBottleSchema, bottle)).toBe(true);
     for (const [status, remainingMl, fits] of [["sealed", 700, false], ["open", 0, true], ["open", 750, true], ["open", 751, false], ["closed", 0, true], ["closed", 1, false], ["sealed", 0, false]] as const) {
-      expect(ok(ownBottleSchema, { ...bottle, state: { status, remainingMl, version: 2 } }), `${status} ${remainingMl}`).toBe(fits);
+      expect(ok(ownBottleSchema, { ...bottle, slot: null, state: { status, remainingMl, version: 2 } }), `${status} ${remainingMl}`).toBe(fits);
     }
-    for (const [ml, fits] of [[30_000, true], [30_001, false], [1.5, false], [0, false]] as const) {
+    for (const [ml, fits] of [[30_000, true], [30_001, false], [50, true], [49, false], [50.5, false], [0, false]] as const) {
       expect(ok(ownBottleSchema, { ...bottle, capacityMl: ml, state: { ...bottle.state, remainingMl: ml } }), String(ml)).toBe(fits);
+    }
+    // Opening, finishing and taking out empty the slot.
+    for (const change of [{ state: { status: "open", remainingMl: 750, version: 2 } }, { state: { status: "closed", remainingMl: 0, version: 2 } }, { gone: true }]) {
+      expect([ok(ownBottleSchema, { ...bottle, ...change }), ok(ownBottleSchema, { ...bottle, ...change, slot: null })]).toEqual([false, true]);
     }
     for (const vintageKind of ["non_vintage", "unknown"]) expect(ok(ownBottleSchema, { ...bottle, wine: { ...bottle.wine, vintageKind, vintageYear: null } })).toBe(true);
     for (const key of Object.keys(bottle)) expect(ok(ownBottleSchema, { ...bottle, [key]: undefined }), key).toBe(false);

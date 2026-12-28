@@ -138,7 +138,7 @@ describe("finishing a bottle", () => {
     ["sealed", 750, ["open", "pour", "close"]], ["open", 600, ["pour", "close"]], ["open", 1, ["pour", "close"]], ["open", 0, ["close"]], ["closed", 0, []],
   ])("takes a bottle that is %s with %i ml all the way, one valid step at a time", (status, remainingMl, kinds) => {
     let state: BottleState | null = { status, remainingMl, version: 4 };
-    const commands = finishCommands({ bottleId: id(1), state }, { kind: "pour" });
+    const commands = finishCommands({ bottleId: id(1), gone: false, state }, { kind: "pour" });
     expect(commands.map(({ kind }) => kind)).toEqual(kinds);
     for (const command of commands) {
       expect(stockCommandSchema.parse(command)).toEqual(command);
@@ -148,7 +148,7 @@ describe("finishing a bottle", () => {
   });
 
   it("throws the rest away with the reason that was given, and says nothing about how the bottle was kept", () => {
-    const commands = finishCommands({ bottleId: id(1), state: { status: "sealed", remainingMl: 750, version: 0 } }, { kind: "waste", reason: "corked" });
+    const commands = finishCommands({ bottleId: id(1), gone: false, state: { status: "sealed", remainingMl: 750, version: 0 } }, { kind: "waste", reason: "corked" });
     expect(commands).toEqual([
       { kind: "open", bottleId: id(1), expectedVersion: 0, preservation: "none" },
       { kind: "waste", bottleId: id(1), expectedVersion: 1, remainingMl: 750, amountMl: 750, reason: "corked" },
@@ -157,8 +157,14 @@ describe("finishing a bottle", () => {
   });
 });
 
+describe("a bottle that is gone", () => {
+  it("has nothing to finish", () => {
+    expect(finishCommands({ bottleId: id(1), gone: true, state: { status: "sealed", remainingMl: 750, version: 4 } }, { kind: "pour" })).toEqual([]);
+  });
+});
+
 describe("undoing an entry", () => {
-  const bottle = { bottleId: id(1), gone: false, state: { status: "open", remainingMl: 450, version: 6 } } as const;
+  const bottle = { bottleId: id(1), gone: false, capacityMl: 750, state: { status: "open", remainingMl: 450, version: 6 } } as const;
   const day = time("2026-05-10");
 
   it("puts back exactly what that entry took, on the bottle as it is now", () => {
@@ -170,8 +176,13 @@ describe("undoing an entry", () => {
     expect(stockCommandSchema.safeParse(undoCommand(bottle, wasted)).success).toBe(true);
   });
 
+  it("isn't offered when the wine wouldn't fit in the bottle, because somebody measured it since", () => {
+    const at = (remainingMl: number) => undoCommand({ ...bottle, state: { ...bottle.state, remainingMl } }, pour(3, 4, day));
+    expect([at(750 - 150)?.kind, at(750 - 149)]).toEqual(["undo", null]);
+  });
+
   it("puts a bottle back that is still gone, and only once", () => {
-    const gone = { bottleId: id(1), gone: true, state: { status: "sealed", remainingMl: 750, version: 6 } } as const;
+    const gone = { bottleId: id(1), gone: true, capacityMl: 750, state: { status: "sealed", remainingMl: 750, version: 6 } } as const;
     const back = { kind: "put_back", bottleId: id(1), expectedVersion: 6, undoesKey: id(503), sameBottleHere: true };
     expect(undoCommand(gone, out(3, 6))).toEqual(back);
     expect(stockCommandSchema.parse(back)).toEqual(back);

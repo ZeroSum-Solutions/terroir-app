@@ -70,14 +70,25 @@ export function stateAfter({ state, capacityMl, gone }: Pick<OwnBottle, "state" 
   return command.remainingMl === state.remainingMl && remainingMl >= 0 && remainingMl <= capacityMl ? { ...state, remainingMl, version } : null;
 }
 
+/** Whether a bottle can be in this state just after this command. A receipt has no capacity, so the volume after an opening isn't checked. */
+export function isAfter(command: StockCommand, { status, remainingMl, version }: BottleState): boolean {
+  if (version !== command.expectedVersion + 1) return false;
+  if (command.kind === "take_out" || command.kind === "put_back") return status === "sealed";
+  if (command.kind === "close") return status === "closed";
+  if (status !== "open") return false;
+  if (command.kind === "open") return remainingMl > 0;
+  return remainingMl === command.remainingMl + (command.kind === "undo" ? command.amountMl : -command.amountMl);
+}
+
 /**
- * What finishing a bottle takes. The ledger closes only an empty open bottle, so the rest is poured or thrown away first, and a
- * bottle whose opening nobody recorded is opened first. A page keeps every command with its own key before it sends the first, and
- * sends the next one only after a receipt for the one before. If it stops halfway, the bottle is truly in that state.
+ * What finishing a bottle takes, or nothing for one that is finished or gone. The ledger closes only an empty open bottle, so the
+ * rest is poured or thrown away first, and a bottle whose opening nobody recorded is opened first. A page keeps every command with its
+ * own key before it sends the first, and sends the next one only after a receipt for the one before. If it stops halfway, the bottle is
+ * truly in that state.
  */
-export function finishCommands({ bottleId, state }: Pick<OwnBottle, "bottleId" | "state">, rest: { kind: "pour" } | { kind: "waste"; reason: WasteReason }): StockCommand[] {
+export function finishCommands({ bottleId, state, gone }: Pick<OwnBottle, "bottleId" | "state" | "gone">, rest: { kind: "pour" } | { kind: "waste"; reason: WasteReason }): StockCommand[] {
   const { status, remainingMl, version } = state;
-  if (status === "closed") return [];
+  if (status === "closed" || gone) return [];
   const steps = [
     ...(status === "sealed" ? [{ kind: "open", bottleId, preservation: "none" } as const] : []),
     ...(remainingMl > 0 ? [{ ...rest, bottleId, remainingMl, amountMl: remainingMl }] : []),
@@ -89,14 +100,15 @@ export function finishCommands({ bottleId, state }: Pick<OwnBottle, "bottleId" |
 /**
  * The command that undoes this entry, or null when it can't be undone: a pour or waste of a bottle that is open and not gone, or the
  * taking out of one that is still gone. A screen looks at `canService` before it offers a command of the ledger, so this doesn't, and
- * putting back doesn't need it. A later `count` forbids an undo too, but isn't seen here: the ledger then answers
- * BOTTLES_UNDO_UNAVAILABLE. The command says that the same bottle is still here, so ask the person that first.
+ * putting back doesn't need it. What wouldn't fit in the bottle can't be put back: somebody measured it since. A later `count`
+ * forbids an undo that would fit too, but isn't seen here: the ledger then answers BOTTLES_UNDO_UNAVAILABLE. The command says that the same bottle is still here, so ask the person that first.
  */
-export function undoCommand({ bottleId, state, gone }: Pick<OwnBottle, "bottleId" | "state" | "gone">, entry: HistoryEntry): StockCommand | null {
+export function undoCommand({ bottleId, state, capacityMl, gone }: Pick<OwnBottle, "bottleId" | "state" | "capacityMl" | "gone">, entry: HistoryEntry): StockCommand | null {
   if (entry.kind === "take_out") {
     return entry.undone || !gone ? null : { kind: "put_back", bottleId, expectedVersion: state.version, undoesKey: entry.operationKey, sameBottleHere: true };
   }
   if ((entry.kind !== "pour" && entry.kind !== "waste") || entry.undone || gone || state.status !== "open") return null;
   const { amountMl, operationKey } = entry;
+  if (state.remainingMl + amountMl > capacityMl) return null;
   return { kind: "undo", bottleId, expectedVersion: state.version, remainingMl: state.remainingMl, amountMl, undoesKey: operationKey, sameBottleHere: true };
 }
