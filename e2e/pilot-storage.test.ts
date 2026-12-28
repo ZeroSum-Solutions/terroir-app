@@ -71,7 +71,7 @@ test("a collector opens a bottle, pours from it, and finds that in its history a
   await page.reload();
   await expect(page.getByText("Open, 600 of 750 ml left", { exact: true })).toBeVisible();
   await expect(lines.filter({ hasText: "Poured 150 ml" })).toHaveCount(1);
-  await expect(lines.filter({ hasText: "The bottle was opened." })).toHaveCount(1);
+  await expect(lines.getByRole("heading", { name: "Opened", exact: true })).toHaveCount(1);
   const history = new URL(page.url());
   await expectSoundPage(page, `${history.pathname}${history.search}`, "Vallée");
 });
