@@ -6,7 +6,7 @@ import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 
 import { ListBottle } from "./list-bottle";
 import { eur, latestOffer, openAsked, openListing, terms } from "./listing-test-helpers";
-import { agree, alertOf, back, bea, dialog, holdAccount, later, named, onScreens, press, pretendMarket, run, sam, section, show, terrasses, type, uuid, type Server } from "./market-test-helpers";
+import { agree, alertOf, back, bea, dialog, holdAccount, later, named, onScreens, press, pretendMarket, run, sam, section, show, terrasses, type, uuid, ways, type Server } from "./market-test-helpers";
 import { PanelListings } from "./panel-listings";
 
 const holds = () => act(async () => { expect(requestWorkspaceNavigation("/pilot/market")).toBe(false); });
@@ -66,6 +66,19 @@ describe("what was typed for a listing that moved on", () => {
     expect(page.textContent).not.toContain("Where was it kept?");
     expect(requestWorkspaceNavigation("/pilot/market")).toBe(true);
     expect(server.sent).toEqual([]);
+  });
+
+  it("keeps a question when the listing closes and can't be read any more", async () => {
+    const { server, bottleId, page } = await openListing({ reader: bea });
+    await type(page, "words", "Where was it kept?");
+    await server.world.useBottle(bottleId);
+    await back();
+    expect(ways(page)).not.toContain("Send");
+    const shown = [...page.querySelectorAll("p")].filter((one) => !one.closest("[hidden]")).map(({ textContent }) => textContent);
+    expect(shown).toContain("Where was it kept?");
+    await holds();
+    await press(page, "Drop what I typed");
+    expect(requestWorkspaceNavigation("/pilot/market")).toBe(true);
   });
 
   it("keeps an offer when the wine's page is hidden, and takes no new one", async () => {
