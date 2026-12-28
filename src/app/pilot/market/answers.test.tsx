@@ -292,7 +292,7 @@ describe("the seller's answer to an offer", () => {
     await server.world.set(bea, { consent: "withdrawn" });
     server.next = ["lost"];
     await press(dialog(), "Decline");
-    expect(alertOf(theirs(page))).toBe("That question can’t be shown any more. We don’t know if your answer to its offer was saved.");
+    expect(alertOf(theirs(page))).toBe("That question can’t be shown any more. We don’t know if your answer was saved.");
   });
 
   it("keeps the newest answer when a read from before it comes late", async () => {

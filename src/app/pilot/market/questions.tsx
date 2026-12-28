@@ -57,11 +57,11 @@ export function Questions({ accountId, listing, isSettled, check, onDone }: {
   );
 }
 
-/** What is left of a question that went while the seller answered its offer. */
+/** What is left of a question that went while the seller answered it, or its offer. */
 function Gone({ isUnsure }: { isUnsure: boolean }) {
   const words = useRef<HTMLParagraphElement>(null);
   useFocusAt(words, 1);
-  return <p ref={words} role="alert" tabIndex={-1} className={`${RISK_NOTICE} focus-ring`}>That question can’t be shown any more. {isUnsure ? "We don’t know if your answer to its offer was saved." : "Nothing was saved."}</p>;
+  return <p ref={words} role="alert" tabIndex={-1} className={`${RISK_NOTICE} focus-ring`}>That question can’t be shown any more. {isUnsure ? "We don’t know if your answer was saved." : "Nothing was saved."}</p>;
 }
 
 function Question({ accountId, listing, enquiry, ...rest }: {
@@ -73,22 +73,30 @@ function Question({ accountId, listing, enquiry, ...rest }: {
       <PersonName person={enquiry.buyer} />
       <Said enquiry={enquiry} />
       {enquiry.offer ? <TheirOffer accountId={accountId} listing={listing} enquiry={enquiry} offer={enquiry.offer} {...rest} onTaken={() => box.current?.closest("li")?.focus()} /> : null}
-      <Answer accountId={accountId} enquiry={enquiry} />
+      <Answer accountId={accountId} enquiry={enquiry} {...rest} />
       <div className="-ml-sm"><ReportThis item={{ kind: "listing_enquiry", id: enquiry.enquiryId }} accountId={accountId} /></div>
     </div>
   );
 }
 
 /** The seller's yes to a chat with this buyer. It says nothing by itself, so the way to the chat takes its place. */
-function Answer({ accountId, enquiry }: { accountId: string; enquiry: Enquiry }) {
+function Answer({ accountId, enquiry, onStart, onDone, onRefused }: {
+  accountId: string; enquiry: Enquiry; onStart: () => void; /** Reads the question again. */ onDone: () => Promise<void>; onRefused: (isUnsure: boolean | null) => void;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const [opened, setOpened] = useState<string | null>(null);
-  const { send, busy, problem } = useMarketCommand(accountId);
+  const { send, busy, problem, know } = useMarketCommand(accountId);
   useEffect(() => { if (opened !== null && focusIsFree(null)) box.current?.querySelector("a")?.focus(); }, [opened]);
   const chatId = enquiry.chatId ?? opened, about = personWords(enquiry.buyer);
 
+  // The page shows the chat, so what was said about opening it is settled, also for when the question goes later.
+  const isSettled = chatId !== null && problem !== null;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when it shows
+  useEffect(() => { if (isSettled) { know(); onRefused(null); } }, [isSettled]);
+
   async function answer() {
-    const done = await send({ kind: "answer_enquiry", enquiryId: enquiry.enquiryId });
+    onStart();
+    const done = await send({ kind: "answer_enquiry", enquiryId: enquiry.enquiryId }, onDone, onRefused);
     if (done) setOpened(done.chatId);
   }
 

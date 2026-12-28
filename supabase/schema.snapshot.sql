@@ -29179,15 +29179,14 @@ create function member_internal.hold_consent() returns trigger language plpgsql 
 begin perform 1 from public.member_profiles p where p.member_id=new.member_id for no key update;return new;end $$;
 create trigger member_consents_hold_trg before insert on public.member_consents for each row when (not new.agreed) execute function member_internal.hold_consent();
 -- The one chat of two people with both of them in it, or a new one when either had left it. The caller holds the pair (hold_pair), and
--- both have said yes: the buyer asked, and the seller answers. As send_message does it, without a message.
+-- both have said yes: the buyer asked, and the seller answers. As send_message does it, without a message: a chat that was there keeps its time.
 create function member_internal.open_chat(p_mine public.member_profiles,p_other uuid) returns uuid language plpgsql volatile security definer set search_path='' as $$
 declare n record;chat uuid;stamp timestamptz;begin select * into n from member_internal.next_with(p_mine,p_other);
- if n.state='open' then return n.chat_id;end if;stamp:=greatest(clock_timestamp(),n.at+interval '1 microsecond',n.other_left_at+interval '1 microsecond');
- if n.next like 'new%' then
+ if n.state='open' then return n.chat_id;end if;if n.next like 'new%' then stamp:=greatest(clock_timestamp(),n.at+interval '1 microsecond',n.other_left_at+interval '1 microsecond');
   insert into public.conversations(at) values(stamp) returning conversations.chat_id into chat;
   insert into public.conversation_members(chat_id,member_id,other_id,joined) values(chat,p_mine.member_id,p_other,true),(chat,p_other,p_mine.member_id,true);
  else
-  chat:=n.chat_id;update public.conversations c set at=stamp where c.chat_id=chat;update public.conversation_members m set joined=true,left_at=null where m.chat_id=chat;
+  chat:=n.chat_id;update public.conversation_members m set joined=true,left_at=null where m.chat_id=chat;
  end if;
  return chat;end $$;
 -- The shape of every command, by marketCommandSchema.
@@ -29214,9 +29213,10 @@ begin
  if p_key is null or not coalesce(p_command->>'kind'=any(p_kinds),false) or not member_internal.market_command_ok(p_command) then raise exception using errcode='22023',message='MARKET_REQUEST_INVALID';end if;
  mine:=member_internal.writer_profile();
  prior:=member_internal.replay('MARKET',mine.actor_id,'market_'||(p_command->>'kind'),p_key,p_command);end $$;
--- One's own profile and, when there is another person, the two of them: a leaving, a block or a chat of theirs goes first or waits.
+-- One's own profile and, when there is another person, the two of them: a leaving, a block or a chat of theirs goes first or waits. Whoever may not act now makes nobody wait. assert_can_act asks it again behind the lock.
 create function member_internal.market_hold(p_mine public.member_profiles,p_other uuid) returns void language plpgsql volatile security definer set search_path='' as $$
-begin if p_other<>p_mine.member_id then perform member_internal.hold_pair(p_mine,p_other);return;end if;
+begin if p_other<>p_mine.member_id then perform member_internal.assert_standing(p_mine.actor_id);
+  if not exists(select 1 from public.surface_switches w where w.kind='listing_enquiry' and w.is_on) then raise exception using errcode='42501',message='SAFETY_NOT_OPEN';end if;perform member_internal.hold_pair(p_mine,p_other);return;end if;
  perform 1 from public.member_profiles p where p.member_id=p_mine.member_id and p.closed_at is null for share;
  if not found then raise exception using errcode='42501',message='PEOPLE_NOT_JOINED';end if;end $$;
 create function member_internal.market_done(p_mine public.member_profiles,p_key uuid,p_command jsonb,p_about jsonb) returns jsonb language plpgsql volatile security definer set search_path='' as $$

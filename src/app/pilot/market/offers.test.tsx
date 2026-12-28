@@ -188,6 +188,10 @@ describe("making an offer", () => {
     await back();
     expect(mine(page).textContent).toContain("The seller changed this listing after you started.");
     expect(page.querySelector<HTMLInputElement>("[name=amount]")!.value).toBe("150");
+    // So the first press after a return to the tab sends nothing on terms that the buyer hasn't looked at.
+    expect(named(page, "Send offer")).toBeUndefined();
+    await press(page, "I’ve looked at it again");
+    expect(server.sent).toEqual([]);
   });
 
   it("sends a lost offer again only as it was, and on a changed listing only after another look", async () => {

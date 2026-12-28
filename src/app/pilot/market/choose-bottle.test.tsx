@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { mount } from "@/test/render";
 
-import { alertOf, named, onScreens, press, sam, settle, uuid } from "./market-test-helpers";
+import { alertOf, back, named, onScreens, press, sam, settle, uuid } from "./market-test-helpers";
 import MarketPage from "./page";
 
 const identity = { package_id: uuid(20), wine_id: uuid(21), producer_name: "Clos Exemple", wine_name: "Les Terrasses", vintage_kind: "year", vintage_year: 2019, volume_ml: 750, package_kind: "bottle", rights: "owner-created", release_id: uuid(22) };
@@ -37,12 +37,27 @@ describe("choosing a bottle to list", () => {
     expect(named(page, "Go to your collection")?.getAttribute("href")).toBe("/pilot/collection");
   });
 
-  it("offers another try when it can't be read, and takes no other account's bottles", async () => {
-    const page = await choose(collection([bottle(5)], uuid(2)), collection([bottle(5)]));
+  it("offers another try when it can't be read", async () => {
+    const page = await choose(new Response(null, { status: 500 }), collection([bottle(5)]));
     expect(alertOf(page)).toContain("We couldn’t load your bottles.");
     expect(links(page)).toEqual([]);
     await press(page, "Try again");
     expect(links(page)).toHaveLength(1);
+  });
+
+  it.each([
+    ["somebody else's", () => collection([bottle(6)], uuid(2)), "Someone else is signed in on this device now."], ["a sign-in that is over", () => new Response(null, { status: 401 }), "Sign in"],
+  ])("clears the list on an answer that is %s, and asks once who is signed in", async (_, doubted, words) => {
+    // The first shows bottles. The return to the page gets the doubt, and so does the read after the question.
+    const page = await choose(collection([bottle(5)]), doubted(), doubted());
+    expect(links(page)).toHaveLength(1);
+    const asked = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/pilot/account").length, before = asked();
+    await back();
+    expect(links(page)).toEqual([]);
+    expect(alertOf(page)).toContain(words);
+    expect(named(page, "Try again")).toBeUndefined();
+    // Once for the return, and once for the doubt.
+    expect(asked()).toBe(before + 2);
   });
 
   it("says so when the account has no collection", async () => {

@@ -32,7 +32,7 @@ export function PriceFields({ legend, hint, reads, fixed, typed, problems, disab
     <fieldset className="min-w-0">
       <legend className="font-serif text-subheading font-bold">{legend}</legend>
       <p id={`${id}-hint`} className="text-control text-ink-soft">{hint}</p>
-      <div className="mt-sm grid grid-cols-2 gap-sm">
+      <div className="mt-sm grid gap-sm sm:grid-cols-2">
         <Labelled htmlFor={`${id}-amount`} label="Amount"><input {...field("amount", `${id}-hint`)} type="text" inputMode="decimal" autoComplete="off" maxLength={24} className={`${INPUT} tabular-nums`} /></Labelled>
         {fixed ? <div className="min-w-0"><p className="text-control">Currency</p><p className="mt-xs flex min-h-11 items-center text-body-lg">{fixed}, {NAMES.of(fixed)}</p></div> : (
           <Labelled htmlFor={`${id}-currency`} label="Currency">

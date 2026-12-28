@@ -195,6 +195,15 @@ create function pg_temp.send(who integer,k integer) returns text language plpgsq
  return public.send_message(pg_temp.key(k),jsonb_build_object('kind','send','to',jsonb_build_object('kind','chat','chatId',pg_temp.id('chat2')),'text','Hello','wine',null,'photos','[]'::jsonb))->>'chatId';end $$;
 select is(pg_temp.send(2,56)||' '||pg_temp.send(1,57),pg_temp.id('chat2')||' '||pg_temp.id('chat2'),'and both write in it');
 
+-- A yes in a chat that is there already, as a request or as one that was open: no message came, so it keeps its place in Inbox.
+create function pg_temp.old_chat(who integer,p_joined boolean,c jsonb) returns text language plpgsql as $$ declare chat uuid;answered uuid;begin
+ delete from public.messages;update public.listing_enquiries set chat_id=null;delete from public.conversation_members;delete from public.conversations;
+ insert into public.conversations(at) values('2026-01-02T03:04:05Z') returning chat_id into chat;
+ insert into public.conversation_members(chat_id,member_id,other_id,joined) values(chat,pg_temp.member(who),pg_temp.member(1),true),(chat,pg_temp.member(1),pg_temp.member(who),p_joined);
+ answered:=(pg_temp.run(1,157,c)->>'chatId')::uuid;
+ return (answered=chat)||' '||(select (k.at='2026-01-02T03:04:05Z')||' '||(select bool_and(m.joined) from public.conversation_members m where m.chat_id=chat) from public.conversations k where k.chat_id=chat);end $$;
+select is(pg_temp.after('select 1',format('select pg_temp.old_chat(2,%L,%L)',joined,pg_temp.reply(pg_temp.id('q2')))),'true true true',w) from (values(false,'an answer to who had written a request keeps the time of the chat'),(true,'and to who had an open one')) v(joined,w);
+
 -- Offers.
 select is(pg_temp.try(who,157,c),want,w) from (values
  (2,pg_temp.offer(pg_temp.id('q2'),pg_temp.price('15000'),2),'PT409 MARKET_LISTING_CHANGED','a listing they have not seen'),(2,pg_temp.offer(pg_temp.id('q2'),pg_temp.price('15000'),1,'old'),'PT409 MARKET_TERMS_CHANGED','old terms'),
@@ -223,6 +232,7 @@ select is(pg_temp.try(1,62,pg_temp.reopen(pg_temp.id('l1'))),'PT409 MARKET_NOT_N
 select is(pg_temp.after('update public.listings set expires_at=clock_timestamp()','select pg_temp.sees(2,pg_temp.id(''l1''))||'' ''||pg_temp.sees(4,pg_temp.id(''l1''))||'' ''||jsonb_array_length(pg_temp.browse(4)->''rows'')||'' ''||pg_temp.try(1,62,pg_temp.accept(pg_temp.id(''o2'')))||'' ''||pg_temp.try(1,63,pg_temp.change(pg_temp.id(''l1''),1,pg_temp.price(''18000''),''Bought on release''))'),
  'expired MARKET_NOT_FOUND 0 PT409 MARKET_NOT_NOW ok','its days are over, until the seller saves it again');
 
+select is(pg_temp.after('select 1',format('select pg_temp.old_chat(2,false,%L)',pg_temp.accept(pg_temp.id('o2')))),'true true true','a yes to an offer keeps the time of a request that was there');
 -- A block during an offer.
 select is(pg_temp.after('select pg_temp.as_user(2);select public.set_member_contact(pg_temp.key(64),''block'',pg_temp.member(1))',
  'select pg_temp.offers(pg_temp.id(''l1''))||'' ''||pg_temp.sees(2,pg_temp.id(''l1''))||'' ''||pg_temp.try(1,65,pg_temp.accept(pg_temp.id(''o2'')))||'' ''||jsonb_array_length(pg_temp.asked(1,''selling'')->''rows'')||'' ''||pg_temp.try(1,66,pg_temp.accept(pg_temp.id(''o3'')))'),
@@ -244,6 +254,15 @@ select is(pg_temp.after(first,format('select pg_temp.waits_on(%s,%s,%L)',who,oth
  ('select pg_temp.as_user(2);select public.set_member_contact(pg_temp.key(64),''block'',pg_temp.member(1))',1,2,pg_temp.accept(pg_temp.id('o2')),'42501 MARKET_NOT_FOUND false false','a seller says yes to who blocked them'),
  ('select pg_temp.as_user(2);select public.set_member_contact(pg_temp.key(64),''block'',pg_temp.member(1))',1,2,pg_temp.reply(pg_temp.id('q2')),'42501 MARKET_NOT_FOUND false false','or answers them'),
  ('select 1',4,1,pg_temp.ask(pg_temp.id('l1')),'ok true true','who may ask does take both')) v(first,who,other,c,want,w);
+
+-- Nor does whoever may not act now. Their own standing and the switch are asked before any wait.
+create function pg_temp.suspend(who integer) returns text language sql as $$ select format('insert into public.moderation_actions(kind,item_id,number,action,rule,note,reports_seen,moderator_actor_id,moderator_member_id,author_actor_id)
+ values(''member_profile'',%L,1,''suspend'',''spam'',''x'',1,%L,%L,%L)',pg_temp.member(who),pg_temp.actor(4),pg_temp.member(4),pg_temp.actor(who)) $$;
+create function pg_temp.old_age(who integer) returns text language sql as $$ select format('set local session_replication_role=replica;update public.age_confirmations set rule_version=''age-0'' where member_id=%L;set local session_replication_role=origin',pg_temp.member(who)) $$;
+select is(pg_temp.after(stop.first,format('select pg_temp.waits_on(%s,%s,%L)',v.who,v.other,v.c)),'42501 '||stop.want||' false false',v.w||', '||stop.w) from (values
+ (3,1,pg_temp.ask(pg_temp.id('l1')),'asks'),(2,1,pg_temp.offer(pg_temp.id('q2'),pg_temp.price('15500')),'offers'),(1,2,pg_temp.reply(pg_temp.id('q2')),'answers'),(1,2,pg_temp.accept(pg_temp.id('o2')),'says yes')) v(who,other,c,w)
+ cross join lateral (values(pg_temp.suspend(v.who),'SAFETY_SUSPENDED','while suspended'),(pg_temp.old_age(v.who),'PEOPLE_AGE_NEEDED','with an old age answer'),
+ ('update public.surface_switches set is_on=false where kind=''listing_enquiry''','SAFETY_NOT_OPEN','while questions are off')) stop(first,want,w);
 
 -- The same mark says what a command holds until it is done, so nobody changes it between the check and the save.
 create function pg_temp.holds(t text,k text,v uuid,q text) returns text language plpgsql as $$ declare answer text;kept jsonb;begin

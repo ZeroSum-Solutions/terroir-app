@@ -143,10 +143,10 @@ describe("what members asked the seller", () => {
 
   it("goes on in the row when the chat turns out to be open already", async () => {
     const server = await pretendMarket(sam);
-    const page = await show(<OneListing listingId={(await listed(server)).listingId} />);
-    server.next = ["saved but lost"];
-    await press(page, "Answer in a chat");
+    const { listingId, enquiryId } = await listed(server);
+    const page = await show(<OneListing listingId={listingId} />);
     named(page, "Answer in a chat").focus();
+    await run(server.world, sam, { kind: "answer_enquiry", enquiryId });
     await back();
     expect(named(page, "Open the chat")).toBeDefined();
     expect(document.activeElement).toBe(section(page, "Questions about it").querySelector("li"));
@@ -171,6 +171,33 @@ describe("what members asked the seller", () => {
     await press(page, "Answer in a chat");
     expect(server.sent[1]).toEqual(server.sent[0]);
     expect(named(page, "Open the chat")).toBeDefined();
+  });
+
+  it.each([["blocked the seller", ({ world }: Server) => world.block(bea, sam)], ["hid their name", ({ world }: Server) => world.set(bea, { consent: "withdrawn" })]])(
+    "takes a question away that can't be answered any more, because the buyer %s", async (_, go) => {
+      const server = await pretendMarket(sam);
+      const page = await show(<OneListing listingId={(await listed(server)).listingId} />);
+      await go(server);
+      await press(page, "Answer in a chat");
+      const questions = section(page, "Questions about it");
+      expect(named(questions, "Answer in a chat")).toBeUndefined();
+      expect(questions.textContent).toBe("Questions about itThat question can’t be shown any more. Nothing was saved.There are no questions to show.");
+      expect(document.activeElement?.getAttribute("role")).toBe("alert");
+    });
+
+  it("shows the chat that was opened although its answer got lost, and has no doubt about it later", async () => {
+    const server = await pretendMarket(sam);
+    const page = await show(<OneListing listingId={(await listed(server)).listingId} />);
+    server.next = ["saved but lost"];
+    await press(page, "Answer in a chat");
+    const questions = section(page, "Questions about it");
+    expect(named(questions, "Open the chat")).toBeDefined();
+    expect(named(questions, "Answer in a chat")).toBeUndefined();
+    expect(document.activeElement).toBe(questions.querySelector("li"));
+    await server.world.set(bea, { consent: "withdrawn" });
+    await press(page, "Take it down");
+    await press(dialog(), "Take it down");
+    expect(questions.textContent).not.toContain("That question can’t be shown any more.");
   });
 
   it("claims nothing when there are none, and never shows one listing's questions on another", async () => {
