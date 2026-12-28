@@ -347,6 +347,20 @@ function chatRules(createWorld: () => InboxWorld | Promise<InboxWorld>) {
       expect(await seen()).toEqual(before);
     });
 
+    it("lets no message of the old profile go out again from the new one, though its key is gone", async () => {
+      await world.follow(bo, ana);
+      const key = crypto.randomUUID();
+      await ana.write(bo, "Hello", {}, key);
+      await world.close(ana.accountId);
+      const again = hands(world, await world.join({ accountId: ana.accountId }));
+      await refused(ana.write(bo, "Hello", {}, key), "INBOX_PROFILE_CHANGED");
+      await refused(ana.write(bo, "Hello"), "INBOX_PROFILE_CHANGED");
+      expect(await bo.list("chats")).toEqual(["Hello closed"]);
+      expect((await again.with(bo)).from).toBe(again.memberId);
+      await again.write(bo, "Hello");
+      expect([await bo.list("chats"), await bo.list("requests")]).toEqual([["Hello closed"], ["Hello request"]]);
+    });
+
     it("ends a mute and a no in what is left behind: nothing there is new, and a new profile may ask again", async () => {
       const chatId = await talk();
       await world.mute(ana, bo);
@@ -804,7 +818,7 @@ function chatRules(createWorld: () => InboxWorld | Promise<InboxWorld>) {
       expect((await bo.drop(messageId)).outcome).toBe("done");
       expect(await copy()).toEqual(["Second"]);
       expect(await ana.says(chatId)).toEqual(["Hello", "removed", "removed"]);
-      expect((await hands(world, { accountId: await world.addAccount(), memberId: "" }).read({ view: "records" })).messages).toEqual([]);
+      expect((await hands(world, { accountId: await world.addAccount(), memberId: crypto.randomUUID() }).read({ view: "records" })).messages).toEqual([]);
     });
   });
 
@@ -820,7 +834,7 @@ function chatRules(createWorld: () => InboxWorld | Promise<InboxWorld>) {
     });
 
     it("needs a membership, and an account that is on", async () => {
-      const outsider = hands(world, { accountId: await world.addAccount(), memberId: "" });
+      const outsider = hands(world, { accountId: await world.addAccount(), memberId: crypto.randomUUID() });
       for (const view of ["counts", "chats", "requests", "notices"] as const) await refused(outsider.read({ view }), "PEOPLE_NOT_JOINED");
       await refused(outsider.write(ana, "Hello"), "PEOPLE_NOT_JOINED");
       await world.set(ana.accountId, { turnedOff: true });

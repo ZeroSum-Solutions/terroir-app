@@ -63,7 +63,7 @@ export const asked = ({ draft, entries }: Outbox): Outbox => ({
   draft, entries: entries.map((entry) => (entry.refused !== null || entry.sentAs !== null ? entry : { ...entry, refused: entry.tried ? doubt() : { code: "untried", words: "This wasn’t sent." } })),
 });
 /** It is not at the other person's, and nothing is on its way there. */
-const isStillHere = ({ tried, refused, sentAs }: Outgoing) => sentAs === null && (refused === null ? !tried : refused.code !== "doubt");
+const isStillHere = ({ tried, sentAs }: Outgoing) => sentAs === null && !tried;
 /** Those that wait behind this one and were never sent. */
 export const behind = (entries: readonly Outgoing[], entry: Outgoing) => entries.slice(entries.indexOf(entry) + 1).filter((one) => one.refused === null && isStillHere(one));
 
@@ -94,6 +94,12 @@ export function toChange({ draft, entries }: Outbox, entry: Outgoing): Outbox {
   return { draft: together(...out.map(({ command }) => command.text), draft), entries: entries.filter((one) => !out.includes(one)) };
 }
 
+/** The answers that say a profile was closed, and its keys with it. A message that went off before may have arrived. */
+const KEYS_GONE: Readonly<Record<string, string>> = {
+  PEOPLE_NOT_JOINED: "Your profile was closed before we got an answer, so this may have arrived already.",
+  INBOX_PROFILE_CHANGED: "You have a new profile since you wrote this, so it may have arrived already from the one before.",
+};
+
 /**
  * What an answer means for a message: it arrived, or it waits for the person and why. Null when it may still have arrived and can
  * go again by itself. `wasTried` is whether it had gone off before without a clear answer: then a word from something in front of
@@ -103,9 +109,9 @@ export function outcomeOf(sent: Sent<ResultOf<SendCommand>>, wasTried: boolean):
   if (sent.ok) return { tried: true, refused: null, sentAs: sent.value.messageId };
   const { code, words } = sent;
   if (code === "unknown") return null;
-  const isWord = !isInboxRefusal(code) || code === "PEOPLE_NOT_JOINED";
+  const isWord = !isInboxRefusal(code) || Object.hasOwn(KEYS_GONE, code);
   if (!isWord && !provesNothingDone(code)) return null;
-  if (isWord && wasTried) return { tried: true, sentAs: null, refused: code === "PEOPLE_NOT_JOINED" ? doubt("Your profile was closed before we got an answer, so this may have arrived already.") : doubt() };
+  if (isWord && wasTried) return { tried: true, sentAs: null, refused: { ...doubt(KEYS_GONE[code]), ...(code === "INBOX_PROFILE_CHANGED" ? { code } : null) } };
   return { tried: false, sentAs: null, refused: { code, words } };
 }
 

@@ -45,8 +45,8 @@ import { NOTICE_KINDS } from "./rules";
  *   with the profile too: only blocks and mutes go with the person. When either had blocked the other at that moment, the other
  *   person has left that chat too. From then on neither a block nor a mute is asked in it, because a new one would tell whose
  *   the closed profile was. So `can_see` asks `blocked_between` only while both profiles are open, and what a closed profile
- *   wrote never counts as unread. Closing deletes the stored answers as well: a page doesn't send again what it still holds
- *   then.
+ *   wrote never counts as unread. Closing deletes the stored answers as well, so a first message names the profile it is
+ *   `from`: one that a page still holds can't go out a second time under the next profile (INBOX_PROFILE_CHANGED).
  * Withdrawn consent. The other person sees none of that person's messages, no name and no read mark, and can't write. It is the
  *   consent of that member id. Photos go by Media's own rule, which is the person's newest consent.
  * Suspended people read, leave, say no and delete, as Safety's `assert_can_act` is asked for `send` and `accept` alone.
@@ -143,9 +143,12 @@ const namedWineSchema = z.strictObject({
 });
 export type NamedWine = z.infer<typeof namedWineSchema>;
 
-/** `member` starts a chat or finds the one there is. `chat` writes in one that the writer has open. */
+/**
+ * `member` starts a chat or finds the one there is. `from` is the writer's own member id, as `with` gave it, and stays with the
+ * message for good. Any other id than their profile's now is INBOX_PROFILE_CHANGED. `chat` writes in one that the writer has open.
+ */
 const targetSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("member"), memberId: memberIdSchema }),
+  z.strictObject({ kind: z.literal("member"), memberId: memberIdSchema, from: memberIdSchema }),
   z.strictObject({ kind: z.literal("chat"), chatId: chatIdSchema }),
 ]);
 
@@ -300,9 +303,9 @@ export const INBOX_VIEWS = {
   /**
    * Before writing to a person, by member id. INBOX_NOT_FOUND where a message to them would be, and for one's own id, also one of
    * an earlier profile (which `send` answers with INBOX_SELF). `chatId`: the chat to open, or null when there is none that the
-   * reader can write in or is waiting in. `message`: now `at_once`, `as_request` (so without photos), or `wait` for an answer.
+   * reader can write in or is waiting in. `from`: the reader's own member id, for `send`. `message`: now `at_once`, `as_request` (so without photos), or `wait` for an answer.
    */
-  with: read("with", { other: personSchema, chatId: chatIdSchema.nullable(), message: z.enum(["at_once", "as_request", "wait"]) }),
+  with: read("with", { from: memberIdSchema, other: personSchema, chatId: chatIdSchema.nullable(), message: z.enum(["at_once", "as_request", "wait"]) }),
   /**
    * For a report or a block after the fact, newest first: messages of the last INBOX_RECEIVED_DAYS days that somebody else wrote to
    * the reader and that no other view shows them now, because somebody left, blocked the other or withdrew consent, or because
@@ -358,12 +361,12 @@ export function isInboxRefusal(code: string): code is InboxRefusalCode {
   return Object.hasOwn(INBOX_REFUSALS, code);
 }
 /**
- * These four come before the key is looked up, so an earlier try of the same request may have been carried out: keep the
- * request, as after a fault. Any other refusal proves that it never was: let the request go, and don't send it again unasked.
- * After PEOPLE_NOT_JOINED the keys are gone too, so sending it again under a new profile could do it twice: ask the person.
+ * After these an earlier try of the same request may have been carried out: keep the request, as after a fault. The first four
+ * come before the key is looked up, and with the last two the key is gone, because the profile was closed: ask the person then.
+ * Any other refusal proves that it never was: let the request go, and don't send it again unasked.
  */
-const BEFORE_THE_KEY: readonly InboxRefusalCode[] = ["SETUP_AUTH_REQUIRED", "SETUP_ACTOR_DISABLED", ACCOUNT_CHANGED, "PEOPLE_NOT_JOINED"];
-export const provesNothingDone = (code: InboxRefusalCode): boolean => !BEFORE_THE_KEY.includes(code);
+const PROVES_NOTHING: readonly InboxRefusalCode[] = ["SETUP_AUTH_REQUIRED", "SETUP_ACTOR_DISABLED", ACCOUNT_CHANGED, "PEOPLE_NOT_JOINED", "INBOX_PROFILE_CHANGED"];
+export const provesNothingDone = (code: InboxRefusalCode): boolean => !PROVES_NOTHING.includes(code);
 
 /* ---------------------------------------------------------------- What the fake and the real adapter both provide */
 

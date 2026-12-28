@@ -234,7 +234,7 @@ describe("a first message", () => {
     await send("Hello Ana");
     await cleanup();
     await write(server.world, server.ana, server.bo, "Hi Bo");
-    await run(server.world, server.bo, { kind: "send", to: { kind: "member", memberId: server.ana.memberId }, text: "From my phone", wine: null, photos: [] });
+    await run(server.world, server.bo, { kind: "send", to: { kind: "member", memberId: server.ana.memberId, from: server.bo.memberId }, text: "From my phone", wine: null, photos: [] });
     await open(`with=${server.ana.memberId}`);
     await follow();
     expect([messages(), outgoing()]).toEqual([["Ana: Hi Bo", "You: From my phone"], ["You: Hello Ana"]]);
@@ -441,8 +441,38 @@ describe("a first message", () => {
     await open(`with=${server.ana.memberId}`);
     expect(await requestsOfAna()).toEqual([]);
     expect(alertText()).toBe("We didn’t get an answer to this, so it may have arrived already.");
+    // That was to go from the profile that is closed now.
     await press("Send again");
+    expect(await requestsOfAna()).toEqual([]);
+    expect(alertText()).toContain("You have a new profile since you wrote this");
+    expect(buttons()).toEqual(["Change it", "Throw it away"]);
+    await press("Change it");
+    await press("Send");
     expect(await requestsOfAna()).toEqual(["Hello Ana"]);
+  });
+
+  it.each([["lost", []], ["saved but lost", ["closed: Hello Ana"]]] as const)("is not sent twice when the profile was closed and made anew between two tries by itself (the first one was %s)", async (first, there) => {
+    await server.world.follow(server.ana, server.bo);
+    const wait = await openWithClock(`with=${server.ana.memberId}`);
+    server.next = [first];
+    await type("Hello Ana");
+    await click(button("Send"));
+    await wait(100);
+    await server.world.close(server.bo.accountId);
+    await server.world.join({ accountId: server.bo.accountId, displayName: "Somebody new" });
+    await wait(40_000);
+    expect(new Set(keysSent()).size).toBe(1);
+    expect(keysSent()).toHaveLength(2);
+    expect(await chatsOfAna()).toEqual(there);
+    expect(outgoing()).toEqual(["You: Hello Ana"]);
+    expect(alertText()).toContain("You have a new profile since you wrote this, so it may have arrived already");
+    expect(buttons()).not.toContain("Send again");
+    // It goes when the person says so.
+    await click(button("Change it"));
+    await wait(100);
+    await click(button("Send"));
+    await wait(100);
+    expect(await chatsOfAna()).toEqual(expect.arrayContaining([...there, "request: Hello Ana"]));
   });
 
   it("is not sent by itself after the profile was closed", async () => {

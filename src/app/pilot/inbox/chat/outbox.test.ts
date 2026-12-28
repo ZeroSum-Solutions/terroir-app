@@ -33,8 +33,8 @@ describe("what waits in the tab", () => {
     const box = {
       draft: "and this",
       entries: [
-        message("Unanswered", { tried: true }), message("In doubt", { tried: true, refused: doubt() }), message("Refused", { tried: true, refused: REFUSED }),
-        message("With a photo", { tried: true, refused: REFUSED }, [photo]), message(null, { refused: REFUSED }, [photo]), message("Behind"), message("Arrived", { tried: true, sentAs: crypto.randomUUID() }),
+        message("Unanswered", { tried: true }), message("In doubt", { tried: true, refused: doubt() }), message("Refused", { refused: REFUSED }),
+        message("With a photo", { refused: REFUSED }, [photo]), message(null, { refused: REFUSED }, [photo]), message("Behind"), message("Arrived", { tried: true, sentAs: crypto.randomUUID() }),
       ],
     };
     keepOutbox(me, person, { draft: "Written before", entries: [] });
@@ -44,7 +44,7 @@ describe("what waits in the tab", () => {
   });
 
   it("takes a message back to be changed with those that were never sent behind it", () => {
-    const [before, one, two, three] = [message("Before", { tried: true, refused: doubt() }), message("One", { tried: true, refused: REFUSED }), message("Two", {}, [photo]), message("Three", { tried: true })];
+    const [before, one, two, three] = [message("Before", { tried: true, refused: doubt() }), message("One", { refused: REFUSED }), message("Two", {}, [photo]), message("Three", { tried: true })];
     const entries = [before, one, two, three];
     expect(texts(behind(entries, one))).toEqual(["Two"]);
     const changed = toChange({ draft: "more", entries }, one);

@@ -32,11 +32,11 @@ begin
 end $$;
 create function pg_temp.letter(p_to jsonb,p_text text,p_more jsonb default '{}') returns jsonb language sql as $$
  select jsonb_build_object('kind','send','to',p_to,'text',p_text,'wine',null,'photos','[]'::jsonb)||p_more $$;
-create function pg_temp.to_one(i integer) returns jsonb language sql as $$ select jsonb_build_object('kind','member','memberId',pg_temp.member(i)) $$;
+create function pg_temp.to_one(i integer,p_from integer default 1) returns jsonb language sql as $$ select jsonb_build_object('kind','member','memberId',pg_temp.member(i),'from',coalesce(pg_temp.member(p_from),pg_temp.key(998))) $$;
 create function pg_temp.to_chat(p uuid) returns jsonb language sql as $$ select jsonb_build_object('kind','chat','chatId',p) $$;
 create function pg_temp.send(who integer,k integer,p_command jsonb) returns jsonb language plpgsql as $$ begin perform pg_temp.as_user(who);return public.send_message(pg_temp.key(k),p_command);end $$;
-create function pg_temp.write(who integer,k integer,p_to integer,p_text text) returns jsonb language sql as $$ select pg_temp.send(who,k,pg_temp.letter(pg_temp.to_one(p_to),p_text)) $$;
--- accept, leave, delete and seen.
+create function pg_temp.write(who integer,k integer,p_to integer,p_text text) returns jsonb language sql as $$ select pg_temp.send(who,k,pg_temp.letter(pg_temp.to_one(p_to,who),p_text)) $$;
+-- accept, leave, no (a leave of a request only), delete and seen.
 create function pg_temp.act(who integer,k integer,p_kind text,p_id uuid,p_message uuid default null) returns jsonb language plpgsql as $$
 declare c jsonb:=jsonb_build_object('kind',p_kind)||case when p_kind='delete' then jsonb_build_object('messageId',p_id) when p_kind='seen' then jsonb_build_object('chatId',p_id,'messageId',p_message) else jsonb_build_object('chatId',p_id) end;
 begin perform pg_temp.as_user(who);
@@ -199,7 +199,7 @@ select is(pg_temp.said(format('select pg_temp.send(1,80,%L)',c)),'22023 INBOX_RE
  (pg_temp.letter(pg_temp.to_one(2),'x','{"text":5}'),'a number for words'),(pg_temp.letter(pg_temp.to_one(2),'x','{"more":1}'),'one field too many'),(pg_temp.letter(pg_temp.to_one(2),'x')-'photos','no photos field'),
  (pg_temp.letter(pg_temp.to_one(2),'x','{"photos":null}'),'null for photos'),(pg_temp.letter(pg_temp.to_one(2),'x','{"photos":[1,2,3,4,5]}'),'five photos'),(pg_temp.letter(pg_temp.to_one(2),'x','{"wine":"x"}'),'a word for a wine'),
  (pg_temp.letter(pg_temp.to_one(2),'x','{"wine":{"wineId":"x","editionId":null}}'),'a wine without an id'),(pg_temp.letter(pg_temp.to_one(2),'x','{"wine":{"wineId":"f2163000-0000-4000-8000-000000000001"}}'),'a wine without its vintage field'),
- (pg_temp.letter('"x"','x'),'a word for whom'),(pg_temp.letter('null','x'),'nobody'),(pg_temp.letter('{"kind":"member"}','x'),'a member without an id'),(pg_temp.letter('{"kind":"club","clubId":"x"}','x'),'a club'),
+ (pg_temp.letter('"x"','x'),'a word for whom'),(pg_temp.letter('null','x'),'nobody'),(pg_temp.letter('{"kind":"member"}','x'),'a member without an id'),(pg_temp.letter(pg_temp.to_one(2)-'from','x'),'nobody it is from'),(pg_temp.letter(pg_temp.to_one(2)||'{"from":null}','x'),'null for whom it is from'),(pg_temp.letter('{"kind":"club","clubId":"x"}','x'),'a club'),
  (pg_temp.letter(pg_temp.to_one(2)||'{"chatId":"x"}','x'),'both a member and a chat'),(pg_temp.letter(pg_temp.to_one(2),'x','{"kind":"leave"}'),'another kind'),('[]'::jsonb,'no object'),(null,'nothing')) v(c,w);
 select is(pg_temp.said(format('select pg_temp.as_user(1);select public.%s(pg_temp.key(80),%L)',f,c)),'22023 INBOX_REQUEST_INVALID',f||' '||coalesce(c::text,'null'))
  from unnest(array['accept_chat','leave_chat','delete_message','mark_chat_seen']) f,unnest(array[null,'[]','{}','{"kind":"send"}','{"kind":"accept","chatId":"x"}','{"kind":"leave","chatId":7,"onlyRequest":true}','{"kind":"leave","chatId":"f2163000-0000-4000-8000-000000000001"}','{"kind":"leave","chatId":"f2163000-0000-4000-8000-000000000001","onlyRequest":null}','{"kind":"leave","chatId":"f2163000-0000-4000-8000-000000000001","onlyRequest":"true"}','{"kind":"delete","messageId":null}','{"kind":"seen","chatId":"f2163000-0000-4000-8000-000000000001"}','{"kind":"leave","chatId":"f2163000-0000-4000-8000-000000000001","onlyRequest":true,"more":1}']::jsonb[]) c;
@@ -222,7 +222,7 @@ select is(pg_temp.list(8,'chats')||' '||pg_temp.list(8,'requests')||' '||pg_temp
 -- Who may write at all.
 select is(pg_temp.said(format('select pg_temp.write(%s,95,%s,''x'')',coalesce(i::text,'null'),t)),a,w) from (values
  (null,2,'42501 SETUP_AUTH_REQUIRED','nobody'),(9,2,'42501 PEOPLE_NOT_JOINED','who has not joined'),(6,2,'42501 PEOPLE_AGE_NEEDED','an old age answer'),(4,1,'42501 INBOX_NOT_FOUND','who is blocked'),(1,4,'42501 INBOX_NOT_FOUND','and who blocked')) v(i,t,a,w);
-select is(pg_temp.said($$select pg_temp.send(1,95,pg_temp.letter(jsonb_build_object('kind','member','memberId',pg_temp.key(903)),'x'))$$),'42501 INBOX_NOT_FOUND','a member id that is not there');
+select is(pg_temp.said($$select pg_temp.send(1,95,pg_temp.letter(pg_temp.to_one(2)||jsonb_build_object('memberId',pg_temp.key(903)),'x'))$$),'42501 INBOX_NOT_FOUND','a member id that is not there');
 select is(pg_temp.said(format('select pg_temp.%s',q)),a,q) from (values('list(null,''chats'')','42501 SETUP_AUTH_REQUIRED'),('counts(null)','42501 SETUP_AUTH_REQUIRED'),('list(9,''chats'')','42501 PEOPLE_NOT_JOINED'),('counts(9)','42501 PEOPLE_NOT_JOINED'),
  ('list(6,''requests'')','42501 PEOPLE_AGE_NEEDED'),('counts(6)','42501 PEOPLE_AGE_NEEDED'),('received(6)','42501 PEOPLE_AGE_NEEDED'),('way(6,1)','42501 PEOPLE_AGE_NEEDED'),('way(1,4)','42501 INBOX_NOT_FOUND'),('way(4,1)','42501 INBOX_NOT_FOUND')) v(q,a);
 select is(pg_temp.after(format('insert into member_internal.allowance_uses(actor_id,action) select pg_temp.actor(1),%L from generate_series(1,%s)',a,n),format('select pg_temp.said(%L)',q)),'54000 SAFETY_SLOW_DOWN',a||' has its limit') from (values
@@ -283,6 +283,13 @@ create function pg_temp.close(i integer,k integer) returns void language sql as 
 select is(pg_temp.after('select pg_temp.close(1,132)',$$select concat_ws(' | ',pg_temp.list(2,'chats') like '%closed 0%',pg_temp.chat(2,pg_temp.id('chat')) like 'closed 0 / Hello max >Hello ana How is the Barolo?%',pg_temp.said('select pg_temp.write(2,133,1,''x'')'),(select bool_and(m.left_at is not null) from public.conversation_members m where m.member_id=pg_temp.member(1)),pg_temp.counts(2))$$),
  't | t | 42501 INBOX_NOT_FOUND | t | 0 0 0','a closed profile has left, and what it wrote stays');
 select is(pg_temp.after($$select pg_temp.block(2,132,'block',1);select pg_temp.close(1,133)$$,$$select pg_temp.list(2,'chats')||' | '||pg_temp.received(2)$$),'none | 4 0','with a block, the other has left it too');
+-- A closed profile takes its keys along. A message that went off from it goes out no more from the next one, under any key.
+select pg_temp.as_user(3);
+select is((public.read_chat_with(pg_temp.member(1))->>'from')::uuid,pg_temp.member(3),'the page of a first message knows whom it is from');
+select is(pg_temp.said(format('select pg_temp.send(1,136,%L)',pg_temp.letter(pg_temp.to_one(2,3),'x'))),'PT409 INBOX_PROFILE_CHANGED','nobody writes from somebody else''s profile');
+select is(pg_temp.after($$select pg_temp.follow(10,11);select pg_temp.write(11,137,10,'Hello from eva');select pg_temp.close(11,138);select pg_temp.join_as(11,139,'eva_again')$$,
+ $$select concat_ws(' | ',pg_temp.said('select pg_temp.write(11,137,10,''Hello from eva'')'),pg_temp.said('select pg_temp.write(11,140,10,''Hello from eva'')'),pg_temp.list(10,'chats'),(select count(*) from public.messages t where t.text='Hello from eva'))$$),
+ 'PT409 INBOX_PROFILE_CHANGED | PT409 INBOX_PROFILE_CHANGED | [former] closed 0 Hello from eva | 1','the same try after closing and joining again');
 select is(pg_temp.after('select pg_temp.close(1,132)',$$select pg_temp.list(3,'chats')||' | '||pg_temp.said('select pg_temp.join_as(1,134,''ana_again'')')||' | '||pg_temp.list(1,'chats')||' | '||jsonb_array_length(public.read_my_messages(null)->'messages')$$),'[former] closed 0 Hello fay | ok | none | 5','joining again brings none back, but the record of what was written');
 select is(pg_temp.after('delete from auth.users where id=pg_temp.account(1)',$$select split_part(pg_temp.chat(2,pg_temp.id('chat')),' /',1)||' | '||pg_temp.said('select pg_temp.write(2,133,1,''x'')')$$),'closed 0 | 42501 INBOX_NOT_FOUND','so does an account that is deleted');
 select is(pg_temp.after('select pg_temp.close(5,132)',$$select pg_temp.list(10,'requests')||' | '||pg_temp.counts(10)||' | '||pg_temp.received(10)$$),'none | 0 0 0 | 1 0','a request of a closed profile is gone, but can be reported');

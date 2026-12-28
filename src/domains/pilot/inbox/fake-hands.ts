@@ -31,7 +31,7 @@ export function hands(world: InboxWorld, who: Joined) {
   return {
     ...who, run, read,
     write: (to: Joined, text: string | null, extras: Extras = {}, key?: string) =>
-      run({ kind: "send", to: { kind: "member", memberId: to.memberId }, text, wine: null, photos: [], ...extras }, key),
+      run({ kind: "send", to: { kind: "member", memberId: to.memberId, from: who.memberId }, text, wine: null, photos: [], ...extras }, key),
     reply: (chatId: string, text: string | null, extras: Extras = {}, key?: string) => run({ kind: "send", to: { kind: "chat", chatId }, text, wine: null, photos: [], ...extras }, key),
     accept: (chatId: string) => run({ kind: "accept", chatId }),
     leave: (chatId: string) => run({ kind: "leave", chatId, onlyRequest: false }),

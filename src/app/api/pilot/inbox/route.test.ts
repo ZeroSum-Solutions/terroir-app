@@ -28,7 +28,7 @@ const raw = async (body: string) => told(await POST(new Request(`${ORIGIN}/api/p
 const signIn = async () => (await signInAs(alice)).access;
 
 const at = "2026-12-28T10:00:00.000000Z";
-const send = { kind: "send", to: { kind: "member", memberId }, text: "Hello there.", wine: null, photos: [] };
+const send = { kind: "send", to: { kind: "member", memberId, from: third }, text: "Hello there.", wine: null, photos: [] };
 const saved = { version: 1, operationKey, replayed: false };
 const arrived = { ...saved, kind: "send", chatId, messageId, at, state: "waiting" };
 const done = (kind: string, more: object = { chatId }) => ({ ...saved, kind, ...more, outcome: "done" });
@@ -45,7 +45,7 @@ const READS: [query: string, name: string, args: object, body: object][] = [
   ["?view=requests&after=next", "read_my_requests", { p_after: "next" }, { rows: [{ ...chat, state: "request", unread: 0, last: message }], next: null }],
   [`?view=chat&id=${chatId}`, "read_chat", { p_chat_id: chatId, p_before: null }, { chat, messages: [message], next: null, seenByOther: null }],
   [`?view=chat&id=${chatId}&before=older`, "read_chat", { p_chat_id: chatId, p_before: "older" }, { chat, messages: [{ messageId, mine: true, at, state: "removed" }], next: null, seenByOther: messageId }],
-  [`?view=with&id=${memberId}`, "read_chat_with", { p_member_id: memberId }, { other, chatId: null, message: "as_request" }],
+  [`?view=with&id=${memberId}`, "read_chat_with", { p_member_id: memberId }, { from: third, other, chatId: null, message: "as_request" }],
   ["?view=received", "read_received_messages", { p_after: null }, { rows: [{ messageId, at, memberId: null }], next: null }],
   ["?view=records", "read_my_messages", { p_after: null }, { messages: [{ messageId, chatId, at, text: "Mine.", wine: null, photoIds: [mediaId] }], next: null }],
 ];
@@ -116,7 +116,7 @@ describe("what a person does in a chat", () => {
     expect(await post(send)).toMatchObject({ status: 401, code: "SETUP_AUTH_REQUIRED" });
     await signIn();
     for (const headers of [{ Origin: "https://elsewhere.example" }, {}] as Record<string, string>[]) expect(await told(await POST(sent(send, {}, headers)))).toMatchObject({ status: 403, code: "NOT_ALLOWED" });
-    for (const command of [{ kind: "send" }, { ...send, actorId: third }, { ...send, text: null }, { ...send, text: " " }, { ...send, to: { kind: "club", clubId: third } }, { kind: "leave", chatId: "1" }, { kind: "toString" }]) {
+    for (const command of [{ kind: "send" }, { ...send, actorId: third }, { ...send, text: null }, { ...send, text: " " }, { ...send, to: { kind: "club", clubId: third } }, { kind: "leave", chatId: "1", onlyRequest: false }, { kind: "leave", chatId }, { ...send, to: { kind: "member", memberId } }, { kind: "toString" }]) {
       expect(await post(command)).toMatchObject({ status: 400, code: "INBOX_REQUEST_INVALID" });
     }
     for (const body of ["{", JSON.stringify({ version: 1, accountId: alice.id, operationKey, command: send }).padEnd(65537)]) expect(await raw(body)).toMatchObject({ status: 400, code: "INBOX_REQUEST_INVALID" });

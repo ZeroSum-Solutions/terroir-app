@@ -27811,7 +27811,7 @@ begin
  if p_operation_key is null or jsonb_typeof(p_command) is distinct from 'object' or not p_command ?& array['kind','to','text','wine','photos']
  or p_command-array['kind','to','text','wine','photos']<>'{}' or p_command->'kind'<>'"send"' then raise exception using errcode='22023',message='INBOX_REQUEST_INVALID';end if;
  goes:=p_command->'to';wine:=p_command->'wine';pictures:=p_command->'photos';
- if not coalesce(case goes->>'kind' when 'member' then goes-array['kind','memberId']='{}' and (goes->'memberId')::text ~ uuid_shape
+ if not coalesce(case goes->>'kind' when 'member' then goes-array['kind','memberId','from']='{}' and (goes->'memberId')::text ~ uuid_shape and (goes->'from')::text ~ uuid_shape
    when 'chat' then goes-array['kind','chatId']='{}' and (goes->'chatId')::text ~ uuid_shape end,false)
  or not (p_command->'text'='null' or (jsonb_typeof(p_command->'text')='string' and member_internal.words_ok(p_command->>'text',2000)))
  or not coalesce(case jsonb_typeof(wine) when 'null' then true when 'object' then wine-array['wineId','editionId']='{}' and (wine->'wineId')::text ~ uuid_shape
@@ -27823,6 +27823,8 @@ begin
  if prior is not null then return prior;end if;
  -- Whoever is not there for the writer is refused before anything is waited for, and all is asked again under the locks.
  if goes->>'kind'='member' then
+  -- A closed profile took its keys with it, so what it may have sent already doesn't go out again under the next one.
+  if (goes->>'from')::uuid<>mine.member_id then raise exception using errcode='PT409',message='INBOX_PROFILE_CHANGED';end if;
   them:=(goes->>'memberId')::uuid;
   if exists(select 1 from public.member_profiles p where p.member_id=them and p.actor_id=mine.actor_id) then raise exception using errcode='22023',message='INBOX_SELF';end if;
   if not member_internal.can_reach(mine.actor_id,them) then raise exception using errcode='42501',message='INBOX_NOT_FOUND';end if;
@@ -28044,7 +28046,7 @@ begin
   raise exception using errcode='42501',message='INBOX_NOT_FOUND';end if;
  select * into n from member_internal.next_with(mine,p_member_id);
  if n.next not in ('same_chat','wait') and member_internal.profile_access(mine.actor_id,p_member_id) is null then raise exception using errcode='42501',message='INBOX_NOT_FOUND';end if;
- return member_internal.inbox_answer('with',jsonb_build_object('other',member_internal.name_in_chat(mine.actor_id,p_member_id,n.other_joined),
+ return member_internal.inbox_answer('with',jsonb_build_object('from',mine.member_id,'other',member_internal.name_in_chat(mine.actor_id,p_member_id,n.other_joined),
   'chatId',case when n.state in ('open','waiting','request') then n.chat_id end,
   'message',case when n.next='wait' then 'wait' when n.next in ('new_request','same_request') then 'as_request' else 'at_once' end));
 end $$;

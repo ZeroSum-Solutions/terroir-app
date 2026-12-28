@@ -58,7 +58,7 @@ export async function run<K extends InboxCommand["kind"]>(world: InboxWorld, { a
   return answer.value as Extract<InboxResult, { kind: K }>;
 }
 export const write = (world: InboxWorld, from: Joined, to: Joined, text: string, more: Partial<Command<"send">> = {}) =>
-  run(world, from, { kind: "send", to: { kind: "member", memberId: to.memberId }, text, wine: null, photos: [], ...more });
+  run(world, from, { kind: "send", to: { kind: "member", memberId: to.memberId, from: from.memberId }, text, wine: null, photos: [], ...more });
 
 /** One press on a button of the sheet that is open. */
 export async function pressInSheet(words: string) {

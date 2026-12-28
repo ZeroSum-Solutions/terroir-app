@@ -173,6 +173,7 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
   }
 
   function send(me: Profile, { to, text, wine, photos: attached }: Command<"send">) {
+    if (to.kind === "member" && to.from !== me.memberId) refuse("INBOX_PROFILE_CHANGED");
     const reached = to.kind === "member" ? reach(me, to.memberId) : within(me, to.chatId);
     const { them, found, next } = reached;
     if (next === "wait") refuse("INBOX_REQUEST_WAITS");
@@ -288,7 +289,7 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
         assertCanOpen(reached);
         const { them, found, next } = reached;
         const chatId = found && ["open", "waiting", "request"].includes(found.state ?? "") ? found.chat.chatId : null;
-        return { ...answered, view: "with", other: nameFor(them, found?.other.joined === true), chatId, message: next === "wait" ? "wait" : next.endsWith("request") ? "as_request" : "at_once" };
+        return { ...answered, view: "with", from: me.memberId, other: nameFor(them, found?.other.joined === true), chatId, message: next === "wait" ? "wait" : next.endsWith("request") ? "as_request" : "at_once" };
       }
       case "chat": {
         const found = chatFor(me, query.id);

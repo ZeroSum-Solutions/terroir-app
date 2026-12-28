@@ -35,7 +35,7 @@ const staysInTheTab = () => false;
  */
 export const useKeptFromLoss = (waits: boolean) => useLeaveGuard(waits, staysInTheTab);
 
-/** A first message that was left here without an answer is not sent by itself: it could be a second one, under a new profile. */
+/** A first message that was left here without an answer is not sent by itself: the person may think otherwise by now. */
 function reopen(accountId: string, place: Place): Outbox {
   const box = openOutbox(accountId, place);
   return place.startsWith("with=") ? asked(box) : box;

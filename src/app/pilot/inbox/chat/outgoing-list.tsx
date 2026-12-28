@@ -16,8 +16,8 @@ export type OutgoingListProps = Pick<UseOutbox, "draft" | "write" | "entries" | 
   /** A first message in doubt can be sent again though nothing new can: the server knows it by its key, and says if it arrived. */ canSettle?: boolean;
 };
 
-/** With the same photos in it, it would be refused again. */
-const NOT_AGAIN = ["INBOX_PHOTOS_LATER", "MEDIA_NOT_FOUND"];
+/** With the same photos in it, or from a profile that is closed, it would be refused again. */
+const NOT_AGAIN = ["INBOX_PHOTOS_LATER", "MEDIA_NOT_FOUND", "INBOX_PROFILE_CHANGED"];
 
 /** What becomes of the photos, and of the messages behind this one, when its words are taken somewhere else. */
 function whatIsLost(entries: Outgoing[], entry: Outgoing, takesPhotos: boolean): string | null {
