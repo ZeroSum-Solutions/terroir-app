@@ -55,7 +55,7 @@ describe("reading", () => {
     expect(cards(page)).toHaveLength(2);
     expect(cards(page)[0]).toContain("Ada (you)");
     expect(cards(page)[0]).toContain("Only you see this.");
-    expect(cards(page)[1]).toMatch(/Bo.*Shared with followers\..*A cold morning\nin the rows.*Open post \(1 comment\)/su);
+    expect(cards(page)[1]).toMatch(/Bo.*Shared with followers\..*A cold morning\nin the rows.*Open post \(1 comment\)/u);
     expect([...page.querySelectorAll("article a")].at(-1)!.getAttribute("href")).toBe(`/pilot/feed/post?id=${id}`);
   });
   it("shows the first photo, and says how many more there are", async () => {

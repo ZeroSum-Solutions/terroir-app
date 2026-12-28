@@ -80,6 +80,13 @@ describe("reading a post", () => {
     expect(visible(page)).toContain("We can't find that post");
     expect(visible(page)).not.toMatch(/A cold morning|First|Second/u);
   });
+  it("takes the comments away when only their answer says so yet", async () => {
+    const { page } = await open();
+    feed.nextRead = [undefined, "FEED_NOT_FOUND"];
+    await backToTab();
+    expect(feed.reads.slice(-2)).toEqual(["post", "comments"]);
+    expect(talk(page)).toEqual([]);
+  });
   it("opens later comments, and says so to who writes one before that", async () => {
     const { page, post, bo } = await open();
     feed.page = 2;
