@@ -1,10 +1,11 @@
-import { notReady } from "@/lib/pilot/not-ready";
+import { commandInbox } from "./inbox-http";
+import { readInbox } from "./inbox-reads";
 
-/** Inbox: conversations, requests and notices. Not connected yet. */
-export async function GET(): Promise<Response> {
-  return notReady();
+/** Inbox: chats between two people, and requests. Notices are not open yet. */
+export async function GET(request: Request): Promise<Response> {
+  return readInbox(request);
 }
 
-export async function POST(): Promise<Response> {
-  return notReady();
+export async function POST(request: Request): Promise<Response> {
+  return commandInbox(request);
 }
