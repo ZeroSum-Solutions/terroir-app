@@ -67,7 +67,7 @@ test("a collector opens a bottle, pours from it, and finds that in its history a
   await page.waitForURL((url) => url.pathname === "/pilot/bottles" && url.searchParams.get("id") === target);
   await expect(page.getByRole("heading", { level: 1, name: "Vallée", exact: true })).toBeVisible();
   await expect(page.getByText("Sealed, 750 ml", { exact: true })).toBeVisible();
-  await expect(page.getByText(`Bottle ID …${target.slice(-8)}`, { exact: true })).toBeVisible();
+  await expect(page.getByText(`Bottle ID ${target}`, { exact: true })).toBeVisible();
   const lines = page.getByRole("region", { name: "Where it has been" }).getByRole("listitem");
   await expect(lines.filter({ hasText: "Added to your collection" })).toHaveCount(1);
   await press(page, "Open it");

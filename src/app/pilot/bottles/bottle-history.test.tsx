@@ -43,7 +43,7 @@ describe("one bottle's history", () => {
     await tell();
     const page = await open();
     expect(headings()).toEqual(["Tinto"]);
-    expect(page.querySelector("header")?.textContent).toBe("TintoCasa Verde, 2016Finished, 750 mlHome, BasementOnly you can see this." + `Bottle ID …${bottle.slice(-8)}`);
+    expect(page.querySelector("header")?.textContent).toBe("TintoCasa Verde, 2016Finished, 750 mlHome, BasementOnly you can see this." + `Bottle ID ${bottle}`);
     expect(document.getElementById(page.querySelector("section")?.getAttribute("aria-labelledby") ?? "")?.textContent).toBe("Where it has been");
     expect(text()).toContain("The oldest line comes first, after any line without a date.");
     expect(titles()).toEqual(["Received as a gift", "Added to your collection", "Moved to Home, Basement", "Put in Hall rack", "Opened", "Left Hall rack", "Threw away 750 ml", "Finished"]);

@@ -138,9 +138,8 @@ describe("a photo that was sent", () => {
     await settle(() => kept.length === 1);
   }
 
-  it.each([[false, "failed"], [true, "failed"], [false, "slow"], [true, "slow"]])("holds the page after another change, and can be removed there (back on the tab before: %s, the read after it: %s)", async (cameBack, outcome) => {
+  it.each(["failed", "slow"])("holds the page after another change, and can be removed there (the read after it: %s)", async (outcome) => {
     const container = await mount();
-    if (cameBack) { await act(async () => requestPilotVisibilityCheck()); await settle(() => !find(container, "Grow your collection")!.closest("[hidden]")); }
     await choose(container, "one.png");
     read = () => outcome === "slow" ? new Promise(() => {}) : Response.json({}, { status: 503 });
     await saveAPlace(container);
@@ -150,6 +149,25 @@ describe("a photo that was sent", () => {
     await press(container, "Remove photo");
     expect(container.textContent).not.toContain("one.png");
     expect(leave()).toBe("left");
+  });
+
+  it.each(["failed", "slow"])("shows nothing after a return to the tab until a read says whose collection it is (the read after a change: %s)", async (outcome) => {
+    const container = await mount();
+    await act(async () => requestPilotVisibilityCheck());
+    await settle(() => !find(container, "Grow your collection")!.closest("[hidden]"));
+    await choose(container, "one.png");
+    read = () => outcome === "slow" ? new Promise(() => {}) : Response.json({}, { status: 503 });
+    await saveAPlace(container);
+    if (outcome === "failed") await settle(() => container.textContent!.includes("Your collection didn’t load."));
+    // Someone else can have signed in from another window. What can't be seen can't be removed, so it holds nobody.
+    expect(find(container, "Remove photo")!.closest("[hidden]")).not.toBeNull();
+    expect(leave()).toBe("left");
+    if (outcome === "slow") return;
+    read = () => Response.json(data);
+    await press(container, "Try again");
+    await settle(() => !find(container, "Remove photo")!.closest("[hidden]"));
+    expect(container.textContent).toContain("one.png");
+    expect(leave()).toBe("stayed");
   });
 
   it("holds nobody when its check ends after the page was hidden and can't be read", async () => {

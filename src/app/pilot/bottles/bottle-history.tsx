@@ -253,8 +253,8 @@ function Facts({ bottle, bottleId }: { bottle: OwnBottle; bottleId: string }) {
       <p className="mt-md text-control font-semibold">{stateWords(bottle)}</p>
       {gone ? null : <p className="text-control">{slot ? `${placeWords(place)}: ${slot.unitName}, ${slot.slotName}` : placeWords(place)}</p>}
       <p className="text-control text-ink-soft">Only you can see this.</p>
-      {/* As the collection has it beside two bottles of one wine. */}
-      <p className="text-control text-ink-soft">Bottle ID …{bottleId.slice(-8)}</p>
+      {/* The collection has the end of it beside two bottles of one wine. */}
+      <p className="text-control wrap-anywhere text-ink-soft">Bottle ID {bottleId}</p>
     </>
   );
 }

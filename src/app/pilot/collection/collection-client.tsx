@@ -67,8 +67,6 @@ export function CollectionClient({ selector }: {
             if (response.ok && parsed.success) {
                 lastContext.current = parsed.data; setRetained(false); setData({ identity, value: parsed.data }); setNotice("");
                 setResolved({ identity, revision: request.revision, current: true });
-                // The account is confirmed, so a later read of the same collection hides nothing.
-                setRequest(value => value.revision === request.revision && value.visibility ? { ...value, visibility: false } : value);
             } else {
                 if (response.status === 401 || response.status === 403) setData(null);
                 setResolved({ identity, revision: request.revision, current: false });
