@@ -56,6 +56,8 @@ const REFUSALS = {
     "a removed lesson": "insert into public.lessons(removed_at,removed_by) values(clock_timestamp(),gen_random_uuid());",
     "a report of a lesson": "insert into public.content_reports(kind,item_id,number,reporter_actor_id,author_actor_id,author_member_id,shared,reason,item_text,photos,photo_ids,digest)"
       + " values('lesson',gen_random_uuid(),1,gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),true,'spam','x','[]','{}',repeat('0',64));",
+    "a decision about a lesson": "insert into public.moderation_actions(kind,item_id,number,action,rule,note,reports_seen,moderator_actor_id,moderator_member_id)"
+      + " values('lesson',gen_random_uuid(),1,'hide','spam','x',1,gen_random_uuid(),gen_random_uuid());",
   } },
 };
 

@@ -1,10 +1,11 @@
--- Down 0217: 0214 as it was. It stops while a lesson was ever written, also a removed one, or a report names one.
+-- Down 0217: 0214 as it was. It stops while a lesson was ever written, also a removed one, or a report or a decision names one.
 -- Only the first lock waits. If another is busy, the file stops with 55P03 before it changes anything: run it again.
 lock table public.actors in access exclusive mode;
 lock table public.member_profiles,public.content_reports,public.moderation_actions,public.lessons,public.lesson_versions,public.lesson_progress,public.surface_switches,
  public.write_allowances,member_internal.allowance_uses,member_internal.requests in access exclusive mode nowait;
 do $$begin
- if exists(select 1 from public.lessons) or exists(select 1 from public.content_reports where kind='lesson') then raise exception using errcode='55000',message='LESSONS_DOWN_REQUIRES_NO_ROWS';end if;
+ if exists(select 1 from public.lessons) or exists(select 1 from public.content_reports where kind='lesson') or exists(select 1 from public.moderation_actions where kind='lesson') then
+  raise exception using errcode='55000',message='LESSONS_DOWN_REQUIRES_NO_ROWS';end if;
 end $$;
 -- Its trigger on the profiles goes with it.
 drop function member_internal.end_lesson_progress() cascade;

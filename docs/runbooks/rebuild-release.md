@@ -594,7 +594,7 @@ opens, and a post is refused with a reason in words.
   version of it. Agree on one who doesn't write or revise lessons.
 - **Removing a lesson erases the words of all its versions.** That can't be undone. Hiding it at the desk can.
 - **A profile that closes loses its finished lessons**, in the same transaction. The lessons it wrote stay, because they are Terroir's.
-- **The undo stops once a lesson exists**, also a removed one, or a report of one, with `LESSONS_DOWN_REQUIRES_NO_ROWS`. From then on,
+- **The undo stops once a lesson exists**, also a removed one, or a report of one or a decision about one, with `LESSONS_DOWN_REQUIRES_NO_ROWS`. From then on,
   repair forward.
 
 To let moderators write lessons, once per environment. The database is at 0217 or later, the code that runs has `/pilot/learn` and
