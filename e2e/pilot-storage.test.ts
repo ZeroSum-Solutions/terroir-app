@@ -196,3 +196,46 @@ test("a collector gives twelve bottles a slot, and finds one again after a reloa
   await expect(page.getByText("The bottle you looked for has no slot here.")).toBeVisible();
   await expect(page.locator("[data-lit]")).toHaveCount(0);
 });
+
+/** Each run leaves one invented member with eleven bottles in a rack. */
+test("a collector gives every bottle a slot from one suggestion, takes it back, and finds it saved after a reload", async ({ openSession }) => {
+  test.setTimeout(180_000);
+  const page = await openSession(), cleo = newcomer("Cleo Example");
+  await page.setViewportSize({ width: 320, height: 568 });
+  await signUp(page, cleo);
+  await signIn(page, cleo);
+  await stock(page, [{ wineName: "Colline", vintageYear: 2018, bottles: 6 }, { wineName: "Vallée", vintageYear: 2020, bottles: 3 }, { wineName: "Sommet", vintageYear: 2021, bottles: 2 }]);
+  await page.goto("/pilot/storage");
+  await press(page, "Add a rack, fridge or bin");
+  await page.getByLabel("Name", { exact: true }).fill("Hall rack");
+  await page.getByLabel("Rows", { exact: true }).fill("3");
+  await page.getByLabel("Openings in a row", { exact: true }).fill("4");
+  await press(page, "Add it");
+  await expect(page.getByRole("heading", { level: 1, name: "Hall rack", exact: true })).toBeVisible();
+
+  await press(page, "Suggest places");
+  await sheetSays(page, "Suggested places");
+  await expect(page.getByText("Nothing is saved until you confirm.", { exact: true })).toBeVisible();
+  const lines = await page.getByRole("dialog").getByRole("listitem").allInnerTexts();
+  expect(lines).toHaveLength(3);
+  const shown = lines.flatMap((line) => line.match(/Row \d, column \d/g) ?? []).sort();
+  expect(new Set(shown).size).toBe(11);
+  await assertNoSeriousA11yViolations(page, "suggested places at 320 px");
+  await fits(page, 320);
+  await expect(page.getByText("0 of 12 slots filled", { exact: true })).toHaveCount(1);
+  await press(page, "Put 11 bottles there");
+  await expect(page.getByText("11 bottles have a slot now.", { exact: true })).toBeVisible();
+  await expect(page.getByText("11 of 12 slots filled", { exact: true })).toBeVisible();
+  await press(page, "Undo");
+  await expect(page.getByText("0 of 12 slots filled", { exact: true })).toBeVisible();
+
+  await press(page, "Suggest places");
+  await press(page, "Put 11 bottles there");
+  await expect(page.getByText("11 of 12 slots filled", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("11 of 12 slots filled", { exact: true })).toBeVisible();
+  // What was saved is what was shown.
+  const filled = await page.locator("[data-opening][data-look=full]").evaluateAll((all) => all.map((one) => one.getAttribute("aria-label")!.split(":")[0]));
+  expect(filled.sort()).toEqual(shown);
+  await expect(page.getByRole("button", { name: "Suggest places", exact: true })).toHaveCount(0);
+});
