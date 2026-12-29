@@ -4,10 +4,11 @@ import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { slotName, type Address, type StorageRead } from "@/domains/pilot/storage/port";
+import { slotCount, slotName, type Address, type StorageRead } from "@/domains/pilot/storage/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { useSettledPress } from "../../safety/settled-press";
 import { CARD } from "../../setup/setup-api";
+import { OFF } from "../cellar-only";
 import { SlotGrid, type GridFocus, type Opening, type OpeningLook } from "../slot-grid";
 import { addressOf, byWine, inOpening, isDeep, markOf, openingName, openingOf, reversed, roomIn, sameSlot, shortWords, wineWords, type InSlot, type Move } from "../slots";
 import type { Refused } from "../storage-api";
@@ -15,6 +16,7 @@ import styles from "../storage.module.css";
 import { count, placeWords, storageHref } from "../unit-words";
 import type { Cellar, Command } from "../use-storage";
 import { OpeningSheet } from "./opening-sheet";
+import { SuggestSheet } from "./suggest-sheet";
 import { Trouble } from "./trouble";
 
 type Opened = StorageRead<"unit">;
@@ -63,6 +65,8 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
   const { unit, bottles } = opened;
   const { send, resend, busy, problem, unsure, clear } = command;
   const [open, setOpen] = useState<{ at: Opening; version: number } | null>(null);
+  /** The sheet with a place for every bottle is open. */
+  const [suggesting, setSuggesting] = useState(false);
   const [mover, setMover] = useState<{ bottleId: string; words: string; from: Address; version: number; /** It was somewhere else since. Then it stays where it is, also when it comes back. */ off?: "moved" | "gone" } | null>(null);
   /** The change that the words above the slots are about. */
   const [said, setSaid] = useState<Step | null>(null);
@@ -94,10 +98,10 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
     (section.current?.querySelector<HTMLElement>(`[data-opening="${lost}"]`) ?? section.current?.querySelector<HTMLElement>('[data-opening][tabindex="0"]'))?.focus();
   }, [lost, section]);
   useEffect(() => {
-    if (at) return;
+    if (at || suggesting) return;
     const timer = setTimeout(() => setQuiet(false), QUIET_MS);
     return () => clearTimeout(timer);
-  }, [at]);
+  }, [at, suggesting]);
   /** Where the bottle is that the person looked for. When it has no slot here, it is the bottle itself. */
   const aim = !sure ? null : sought ? `${sought.row}/${sought.column}` : wanted;
   const shown = useRef<string | null>(null);
@@ -142,7 +146,7 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
   /** Without an opening it is the first one, or the one that had the focus last. */
   const focusOn = (to: Opening | null) => setFocus((before) => ({ at: { row: to?.row ?? 0, column: to?.column ?? 0 }, turn: (before?.turn ?? 0) + 1 }));
   /** Nothing of a change is under way any more. */
-  const settle = () => { setOpen(null); setMover(null); };
+  const settle = () => { setOpen(null); setMover(null); setSuggesting(false); };
   async function carryOut(step: Step, sending: ReturnType<Command["send"]>) {
     setLast(step);
     setSaid(null);
@@ -186,6 +190,13 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
     if (roomIn(unit.rows, bottles, to).length > 0) return put(moving, { ...to, place: null });
     setSaid({ version: unit.unitVersion, moves: [], undo: false, full: to, words: `${openingName(to)} is full. Choose another one, or take a bottle out of it first.` });
   }
+  function suggest() {
+    onSeen();
+    setMover(null);
+    setSaid(null);
+    setQuiet(true);
+    setSuggesting(true);
+  }
   function stop() {
     focusOn(moving);
     settle();
@@ -221,7 +232,7 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
     const undo = <PressButton size="sm" disabled={stale} onClick={() => arrange({ version: said.version, moves: reversed(said.moves, unit.unitId), words: "It is as it was before.", undo: false })}>Undo</PressButton>;
     return { words: saidWords!, more: stale ? "Loading the slots…" : undefined, button: said.undo ? undo : null };
   }
-  const now = at || quiet ? null : notice();
+  const now = at || suggesting || quiet ? null : notice();
   const single = unit.rows.filter(({ holds }) => holds === 1).length;
 
   return (
@@ -237,7 +248,7 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
             </div>
           ) : null}
         </div>
-        {at || !trouble ? null : <div className="mt-md">{trouble}</div>}
+        {at || suggesting || !trouble ? null : <div className="mt-md">{trouble}</div>}
       </div>
       <div className="mt-md grid gap-md">
         {/* One of these stands here, so the slots move as little as they can. */}
@@ -255,12 +266,21 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
           label={`Slots of ${unit.name}`} rows={unit.rows} show={show} onPress={press} waiting={waiting}
           onWaiting={showWhy} focus={focus}
         />
+        {opened.loose > 0 && slotCount(unit.rows) > bottles.length && !moving ? (
+          <div><PressButton aria-disabled={waiting || undefined} className={OFF} onClick={() => { if (waiting) showWhy(); else suggest(); }}>Suggest places</PressButton></div>
+        ) : null}
       </div>
       {at ? (
         <OpeningSheet
           cellar={cellar} opened={opened} at={at} moving={moving} place={placeWords(unit.place.path)} busy={busy} old={stale || old} failed={refused !== null} trouble={trouble} arrange={change} onReload={reload}
           onMove={(bottle) => { focusOn(at); setOpen(null); setMover({ bottleId: bottle.bottle.bottleId, words: shortWords(bottle), from: addressOf(bottle), version: unit.unitVersion }); }}
           onPut={(to) => { if (moving) put(moving, to); }} onClose={() => { if (problem) return look(); focusOn(at); setOpen(null); }}
+        />
+      ) : null}
+      {suggesting ? (
+        <SuggestSheet
+          cellar={cellar} opened={opened} place={placeWords(unit.place.path)} busy={busy} old={stale || old} failed={refused !== null} trouble={trouble} arrange={change} onReload={reload}
+          onClose={() => { if (problem) look(); else setSuggesting(false); }}
         />
       ) : null}
     </section>
