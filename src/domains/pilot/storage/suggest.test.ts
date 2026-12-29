@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { hasSlot, STORAGE_ARRANGE_MAX, storageCommandSchema, type Address, type Row, type StoredBottle } from "./port";
 import { slotCount } from "./rules";
-import { compareScores, scorePlaces, suggestPlaces, type Place } from "./suggest";
+import { compareScores, scorePlaces, suggestPlaces, suggestPlacesInTurns, type Place } from "./suggest";
 
 let made = 0;
 const newId = () => { made += 1; return `00000000-0000-4000-8000-${String(made).padStart(12, "0")}`; };
@@ -82,6 +82,29 @@ describe.each(UNITS)("in %s", (_name, rows, amounts) => {
     const [suggested, plain] = [places, inOrder(rows, bottles, loose)].map((some) => scorePlaces(rows, bottles, loose, some));
     expect(suggested.placed).toBe(plain.placed);
     expect(compareScores(suggested, plain)).toBeLessThanOrEqual(0);
+  });
+});
+
+describe("in turns", () => {
+  const { signal } = new AbortController();
+  it.each(UNITS)("gives the same answer in %s", async (_name, rows, amounts) => {
+    const { bottles, loose } = fill(rows, amounts);
+    expect(await suggestPlacesInTurns(signal, rows, bottles, loose)).toEqual(suggestPlaces(rows, bottles, loose));
+  });
+  it("lets the page go on in between, in the largest rack with a hundred wines", async () => {
+    const [rows, loose] = [times(30, () => row(40)), times(100, (index) => bottle(`Wine ${index}`, `Producer ${index % 40}`))];
+    let turns = 0;
+    const clock = setInterval(() => { turns += 1; }, 0);
+    const places = await suggestPlacesInTurns(signal, rows, [], loose);
+    clearInterval(clock);
+    expect(places).toHaveLength(100);
+    expect(turns).toBeGreaterThan(5);
+  });
+  it("stops when nobody waits for it any more", async () => {
+    const stop = new AbortController();
+    const wait = suggestPlacesInTurns(stop.signal, times(30, () => row(40)), [], times(100, (index) => bottle(`Wine ${index}`)));
+    stop.abort();
+    expect(await wait).toBeNull();
   });
 });
 

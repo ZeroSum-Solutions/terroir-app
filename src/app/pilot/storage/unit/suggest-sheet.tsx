@@ -4,7 +4,8 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { slotName, STORAGE_ARRANGE_MAX, type StorageRead } from "@/domains/pilot/storage/port";
-import { suggestPlaces, type Place } from "@/domains/pilot/storage/suggest";
+import { slotCount } from "@/domains/pilot/storage/rules";
+import { suggestPlacesInTurns, type Place, type suggestPlaces } from "@/domains/pilot/storage/suggest";
 import { cn } from "@/lib/utils";
 import { useSettledPress } from "../../safety/settled-press";
 import { byWine, type Move } from "../slots";
@@ -15,8 +16,6 @@ import type { Cellar } from "../use-storage";
 import { Sheet } from "./sheet";
 
 const WRONG = "grid justify-items-start gap-sm rounded-md bg-risk-wash p-sm text-control text-risk-ink";
-/** The words can be drawn before the search starts, because nothing else happens while it runs. */
-const DRAWN_MS = 30;
 
 /** "Row 1, column 3; 4 in Row 5, column 1". Only a pile takes more than one in the same slot. */
 function slotWords(names: readonly string[]): string {
@@ -43,16 +42,17 @@ export function SuggestSheet({ cellar, opened: { unit, bottles, loose: total }, 
   /** What a suggestion is about. The same slots with the same bottles have the same one. */
   const about = loose && !old ? JSON.stringify([unit.rows, bottles, loose.map(({ bottle }) => bottle)]) : null;
   const [made, setMade] = useState<{ about: string; places: Place[]; again: boolean } | null>(null);
+  const known = made !== null && made.about === about;
   useEffect(() => {
-    if (about === null) return;
-    const timer = setTimeout(() => {
-      const [theirs, there, free] = JSON.parse(about) as Parameters<typeof suggestPlaces>;
-      const places = suggestPlaces(theirs, there, free);
-      setMade((last) => ({ about, places, again: last !== null && (last.again || last.about !== about) }));
-    }, DRAWN_MS);
-    return () => clearTimeout(timer);
-  }, [about]);
-  const ready = made !== null && made.about === about ? made : null;
+    if (about === null || known) return;
+    const stop = new AbortController();
+    const [theirs, there, free] = JSON.parse(about) as Parameters<typeof suggestPlaces>;
+    void suggestPlacesInTurns(stop.signal, theirs, there, free).then((places) => {
+      if (places) setMade((last) => ({ about, places, again: last !== null && (last.again || last.about !== about) }));
+    });
+    return () => stop.abort();
+  }, [about, known]);
+  const ready = known ? made : null;
   // Another suggestion can come under a finger that was about to confirm the one before.
   const settled = useSettledPress(ready?.about);
 
@@ -60,7 +60,9 @@ export function SuggestSheet({ cellar, opened: { unit, bottles, loose: total }, 
   const going = new Map(places.map(({ bottleId, to }) => [bottleId, to]));
   const wines = byWine((loose ?? []).filter(({ bottle }) => going.has(bottle.bottleId)));
   const amount = count(places.length, "bottle", "bottles");
-  const left = total - places.length;
+  // The bottles were read after the slots, so when all of them are here they are counted themselves.
+  const left = (next === null ? rows?.length ?? 0 : Math.max(total, rows?.length ?? 0)) - places.length;
+  const room = slotCount(unit.rows) - bottles.length > places.length;
   const confirm = () => arrange(places.map(({ bottleId, to }) => ({ bottleId, from: null, to })), `${amount} ${places.length === 1 ? "has" : "have"} a slot now.`);
 
   return (
@@ -77,7 +79,7 @@ export function SuggestSheet({ cellar, opened: { unit, bottles, loose: total }, 
         </div>
       ) : null}
       <p role="status" className="text-control text-ink-soft">
-        {ready ? `${ready.again ? "Something was changed meanwhile, so this is a new suggestion. " : ""}${places.length === 0 ? `No bottle in ${place} can go in a free slot here.` : "Nothing is saved until you confirm."}`
+        {trouble ? "" : ready ? `${ready.again ? "Something was changed meanwhile, so this is a new suggestion. " : ""}${places.length === 0 ? `No bottle in ${place} can go in a free slot here.` : "Nothing is saved until you confirm."}`
           : failed || refused ? "" : "Looking for good places…"}
       </p>
       {places.length === 0 ? null : (
@@ -85,7 +87,7 @@ export function SuggestSheet({ cellar, opened: { unit, bottles, loose: total }, 
           <div><PressButton tone="primary" onClick={confirm}>Put {amount} there</PressButton></div>
           {left > 0 ? (
             <p className="text-control text-ink-soft">
-              {count(left, "bottle stays", "bottles stay")} without a slot, because {places.length === STORAGE_ARRANGE_MAX ? `one suggestion has up to ${STORAGE_ARRANGE_MAX} bottles` : "there is no more room"}.
+              {count(left, "bottle stays", "bottles stay")} without a slot, because {room ? `one suggestion has up to ${STORAGE_ARRANGE_MAX} bottles` : "there is no more room"}.
             </p>
           ) : null}
           <ul className="grid gap-md text-control">

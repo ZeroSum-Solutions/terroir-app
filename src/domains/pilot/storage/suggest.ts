@@ -268,7 +268,7 @@ class Search {
    * Puts these wines in, in this order. None of them is in the plan yet. When there isn't room for all, some get only a part of their
    * bottles, because two together can be better than six that are spread. Changes `plan` and `boxes`.
    */
-  private refill(plan: Plan, boxes: Boxes, wines: readonly number[]): void {
+  private *refill(plan: Plan, boxes: Boxes, wines: readonly number[]): Generator<void, void> {
     let rest = this.total - plan.reduce((sum, inside) => sum + inside.length, 0);
     const amounts = new Map<number, number>();
     for (const whole of this.short && this.next() < 0.7 ? [false, true] : [true]) for (const wine of wines) {
@@ -277,7 +277,10 @@ class Search {
       amounts.set(wine, had + more);
       rest -= more;
     }
-    for (const wine of wines) if (amounts.get(wine)) this.insert(plan, boxes, wine, amounts.get(wine)!);
+    for (const wine of wines) if (amounts.get(wine)) {
+      this.insert(plan, boxes, wine, amounts.get(wine)!);
+      yield;
+    }
   }
 
   /** The wines to take out and put back: one, and some that are anywhere, of its producer, or near it. */
@@ -295,13 +298,14 @@ class Search {
     return [first, ...others.slice(0, amount).map(({ wine }) => wine)];
   }
 
-  run(): Plan {
+  /** Stops after each wine that it puts in, so that the page can do something else in between. */
+  *run(): Generator<void, Plan> {
     const { wines, rooms, next } = this;
     const all = wines.map((_, wine) => wine);
     let now: Plan = rooms.map(() => []);
     // The producer with the most bottles first, and of each one the wine with the most.
     const size = this.producers.map((producer) => producer.wines.reduce((sum, wine) => sum + wines[wine].amount, 0));
-    this.refill(now, all.map(() => null), [...all].sort((a, b) =>
+    yield* this.refill(now, all.map(() => null), [...all].sort((a, b) =>
       size[wines[b].producer] - size[wines[a].producer] || wines[a].producer - wines[b].producer || wines[b].amount - wines[a].amount));
     let judged = this.judge(now);
     let best = { plan: now, score: judged.score };
@@ -314,7 +318,7 @@ class Search {
       const boxes = judged.boxes.map((box, wine) => (out.has(wine) ? null : box));
       const bySize = next() < 0.5;
       const order = [...out].map((wine) => ({ wine, rank: bySize ? next() / wines[wine].amount : next() })).sort((a, b) => a.rank - b.rank);
-      this.refill(trial, boxes, order.map(({ wine }) => wine));
+      yield* this.refill(trial, boxes, order.map(({ wine }) => wine));
       const then = this.judge(trial);
       // A little worse is fine now and then, because the way to a better plan can go through it.
       if (compareScores(then.score, judged.score) <= 0 || then.score.wine <= best.score.wine + (next() < 0.1 ? 1 : 0)) [now, judged] = [trial, then];
@@ -347,14 +351,32 @@ function inOrder(rooms: readonly Room[], loose: readonly StoredBottle[]): Place[
   return loose.slice(0, Math.min(free.length, STORAGE_ARRANGE_MAX)).map(({ bottleId }, index) => ({ bottleId, to: free[index] }));
 }
 
+function* steps(rows: readonly Row[], bottles: readonly InSlot[], loose: readonly StoredBottle[]): Generator<void, Place[]> {
+  const rooms = roomsOf(rows, bottles);
+  if (rooms.length === 0 || loose.length === 0) return [];
+  const search = new Search(rooms, rows, bottles, loose);
+  const [plain, found] = [inOrder(rooms, loose), search.places(yield* search.run(), loose)];
+  return compareScores(scorePlaces(rows, bottles, loose, found), scorePlaces(rows, bottles, loose, plain)) <= 0 ? found : plain;
+}
+
 /**
  * A free slot for as many of the loose bottles as fit, up to what one `arrange` command takes. Bottles in a slot stay there. By
  * `scorePlaces` it is never worse than filling the free slots in order.
  */
-export function suggestPlaces(rows: readonly Row[], bottles: readonly InSlot[], loose: readonly StoredBottle[]): Place[] {
-  const rooms = roomsOf(rows, bottles);
-  if (rooms.length === 0 || loose.length === 0) return [];
-  const search = new Search(rooms, rows, bottles, loose);
-  const [plain, found] = [inOrder(rooms, loose), search.places(search.run(), loose)];
-  return compareScores(scorePlaces(rows, bottles, loose, found), scorePlaces(rows, bottles, loose, plain)) <= 0 ? found : plain;
+export function suggestPlaces(...about: Parameters<typeof steps>): Place[] {
+  const search = steps(...about);
+  for (;;) { const { done, value } = search.next(); if (done) return value; }
+}
+
+/** How long the search holds the page at a time. */
+const TURN_MS = 12;
+/** The same answer as `suggestPlaces`, in short turns, so a press or Escape is heard while it runs. Null when `signal` stopped it. */
+export async function suggestPlacesInTurns(signal: AbortSignal, ...about: Parameters<typeof steps>): Promise<Place[] | null> {
+  const search = steps(...about);
+  while (!signal.aborted) {
+    const until = performance.now() + TURN_MS;
+    do { const { done, value } = search.next(); if (done) return value; } while (performance.now() < until);
+    await new Promise((next) => setTimeout(next, 0));
+  }
+  return null;
 }

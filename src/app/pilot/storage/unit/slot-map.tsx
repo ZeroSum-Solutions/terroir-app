@@ -133,6 +133,15 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
     if (document.activeElement === document.body) (bar.current?.querySelector<HTMLElement>("[data-why]") ?? section.current?.querySelector<HTMLElement>('[data-opening][tabindex="0"]'))?.focus({ preventScroll: true });
   });
 
+  /** The button that opened the suggestion can be gone when its sheet closes, because another phone gave the last bottle a slot. */
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!suggesting && asked.current && document.activeElement === document.body) {
+      (section.current?.querySelector<HTMLElement>("[data-suggest]") ?? section.current?.querySelector<HTMLElement>('[data-opening][tabindex="0"]'))?.focus({ preventScroll: true });
+    }
+    asked.current = suggesting;
+  }, [suggesting, section]);
+
   /** The link in the words about the bottle goes while the slots are read again. */
   const link = useRef<Element | null>(null);
   useEffect(() => {
@@ -190,10 +199,10 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
     if (roomIn(unit.rows, bottles, to).length > 0) return put(moving, { ...to, place: null });
     setSaid({ version: unit.unitVersion, moves: [], undo: false, full: to, words: `${openingName(to)} is full. Choose another one, or take a bottle out of it first.` });
   }
+  /** What was said last comes back when the sheet closes without a change, with its Undo. */
   function suggest() {
     onSeen();
     setMover(null);
-    setSaid(null);
     setQuiet(true);
     setSuggesting(true);
   }
@@ -267,7 +276,7 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
           onWaiting={showWhy} focus={focus}
         />
         {opened.loose > 0 && slotCount(unit.rows) > bottles.length && !moving ? (
-          <div><PressButton aria-disabled={waiting || undefined} className={OFF} onClick={() => { if (waiting) showWhy(); else suggest(); }}>Suggest places</PressButton></div>
+          <div><PressButton data-suggest="" aria-disabled={waiting || undefined} className={OFF} onClick={() => { if (waiting) showWhy(); else suggest(); }}>Suggest places</PressButton></div>
         ) : null}
       </div>
       {at ? (

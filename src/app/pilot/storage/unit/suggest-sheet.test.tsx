@@ -50,7 +50,7 @@ describe("suggested places", () => {
     expect(sheet()).toBeNull();
     expect(await savedWines()).toEqual(["red", "red", "red", "white", "white"]);
     // What was saved is what was shown.
-    const rows = (await rack.saved()).map(([id, { row, column }]) => [id, `Row ${row}, column ${column}`] as const);
+    const rows = (await rack.saved()).map(([id, { row, column, place }]) => [id, place === null || row !== 2 ? `Row ${row}, column ${column}` : `Row ${row}, column ${column}, ${place === 1 ? "front" : "back"}`] as const);
     expect(rows.every(([id, spot]) => shown[rack.red.includes(id) ? 1 : 3]!.includes(spot))).toBe(true);
     expect(status()).toEqual(["5 bottles have a slot now."]);
   });
@@ -105,6 +105,37 @@ describe("suggested places", () => {
 });
 
 describe("when something changes meanwhile", () => {
+  it("counts the bottles that are there now, not those from when the slots were read", async () => {
+    await rack.change([{ ...plainRow, columns: 2, from: 1 }]);
+    await open();
+    await rack.server.world.addBottles(rack.server.cellar, rack.kitchen, rack.wine("Amber"), 3);
+    await ask();
+    expect(sheet()!.textContent).toContain("6 bottles stay without a slot, because there is no more room.");
+  });
+
+  it("keeps the Undo of the change before when the next suggestion is closed", async () => {
+    await rack.server.world.addBottles(rack.server.cellar, rack.kitchen, rack.wine("Amber"), 100);
+    await rack.change([{ ...plainRow, columns: 2, holds: 100, pile: true, from: 1 }]);
+    await open();
+    await ask();
+    await press("Put 100 bottles there");
+    await ask();
+    await press("Close");
+    await press("Undo");
+    expect(await rack.saved()).toEqual([]);
+  });
+
+  it("gives the focus to a slot when the button that opened it is gone", async () => {
+    await rack.change([{ ...plainRow, columns: 1, from: 1 }]);
+    await open();
+    await ask();
+    await rack.put(rack.red[0], at(1, 1));
+    await comeBack();
+    await press("Close");
+    expect(named("Suggest places")).toBe(false);
+    expect(document.activeElement?.getAttribute("data-opening")).toBe("1/1");
+  });
+
   it("works it out again when the person comes back to other slots", async () => {
     await open();
     await ask();
@@ -153,9 +184,13 @@ describe("when something changes meanwhile", () => {
     expect(named("Put 5 bottles there")).toBe(true);
   });
 
-  it("ignores the second half of a double tap on what has just appeared", async () => {
+  it("ignores the second half of a double tap on “Try again”, when the suggestion has just taken its place", async () => {
     await open();
+    rack.server.nextRead = ["lost"];
     await press("Suggest places");
+    // The sheet has a guard of its own for the first moment.
+    await act(async () => { await new Promise((done) => setTimeout(done, 450)); });
+    await click(button("Try again"));
     for (let i = 0; i < 100 && !named("Put 5 bottles there"); i += 1) await act(async () => { await new Promise((done) => setTimeout(done, 5)); });
     await act(async () => { button("Put 5 bottles there").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 2 })); });
     expect(rack.server.sent).toEqual([]);
