@@ -9,6 +9,7 @@ import { WineClient } from "./wine-client";
 import { ADA, backToTab, BEN, button, installWinesServer, later, LINKED, NV, OLD_ID, own, PAGE, server, sessionChanged, uuid, visible, WINE, Y2019, Y2020 } from "./wines.test-helper";
 
 vi.mock("next/link", () => ({ default: ({ children, scroll, ...props }: Record<string, unknown>) => createElement("a", { ...props, "data-scroll": String(scroll) }, children as ReactNode) }));
+vi.mock("next/image", () => ({ default: () => createElement("img", { alt: "" }) }));
 const router = vi.hoisted(() => ({ replace: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 /** What the other lanes' parts were last given, and null while a part has not been on the page. */
@@ -30,6 +31,26 @@ describe("a wine's page", () => {
     expect(text).not.toContain("Your wines on this page");
     expect(server.reads).toEqual([{ view: "wine", id: WINE }]);
     expect(given).toEqual({ panels: { wineId: WINE, editionId: null, accountId: null }, report: { item: { kind: "wine_page", id: WINE }, accountId: null } });
+  });
+
+  it("says how such a wine tastes, what goes with it and where it is from, and that none of it is about this bottle", async () => {
+    const [style, country, grapes] = PAGE.facts;
+    server.page = { ...PAGE, facts: [style, country, { field: "region", value: "Bordeaux", origin: country.origin }, grapes] };
+    const page = await open(WINE, Y2019), text = visible(page), part = (id: string) => page.querySelector(`[aria-labelledby="${id}"]`)!.textContent;
+    expect(text).toContain("Red · Bordeaux, France · Syrah, Grenache");
+    expect(part("wine-taste")).toContain("Typical of red wine from Syrah and Grenache. From Terroir's wine guide, not a tasting of this bottle.");
+    expect(part("wine-food")).toContain("Beef");
+    expect(part("wine-serving")).toContain("15 to 18 °C (59 to 64 °F)");
+    expect(part("wine-year")).toContain("In Bordeaux: Hot and dry");
+    expect(part("wine-region")).toContain("Known for");
+    expect(part("wine-grapes")).toContain("Called Shiraz in Australia");
+  });
+
+  it("guesses nothing for a wine without facts", async () => {
+    server.page = { ...PAGE, facts: [] };
+    const page = await open();
+    for (const id of ["wine-taste", "wine-food", "wine-serving", "wine-year", "wine-region", "wine-grapes"]) expect(page.querySelector(`#${id}`)).toBeNull();
+    expect(page.querySelector("img")).toBeNull();
   });
 
   it("says once where the page comes from, and again only in a part with something from elsewhere", async () => {

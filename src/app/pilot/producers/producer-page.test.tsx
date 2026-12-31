@@ -302,6 +302,17 @@ describe("the panel on a wine's page", () => {
     expect((await open(panel(await server.world.addWine("Somebody Else", "Tinto")))).innerHTML).toBe("");
   });
 
+  it("tells the producer's own story, but not when two share the name", async () => {
+    const pageId = await add("Bodega Ejemplo"), wineId = await server.world.addWine("Bodega Ejemplo", "Tinto");
+    await accept(server.world, ana.accountId, pageId);
+    await run(server.world, ana.accountId, { kind: "save_page", pageId, expectedVersion: 1, name: "Bodega Ejemplo", region: null, about: "Four generations on one hill." });
+    const page = await open(panel(wineId));
+    expect([page.querySelector("h2")?.textContent, page.querySelector("p")?.textContent]).toEqual(["The producer’s story", "Four generations on one hill."]);
+    await cleanup();
+    await add("Bodega Ejemplo", "AR");
+    expect((await open(panel(wineId))).textContent).not.toContain("Four generations");
+  });
+
   it("stays away when it can't be read", async () => {
     server.nextRead = [refusal("not_ready", 503)];
     expect((await open(panel(ana.memberId))).innerHTML).toBe("");

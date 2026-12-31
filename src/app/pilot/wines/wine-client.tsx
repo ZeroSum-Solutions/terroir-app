@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
-import type { WinesRead } from "@/domains/pilot/wines/port";
+import { kindOf } from "@/domains/pilot/wines/guide/guide";
+import { WINE_STYLES, type WinesRead } from "@/domains/pilot/wines/port";
 import { askForAge } from "@/lib/pilot/age-visit";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { confirmAccount, sessionCount } from "@/lib/pilot/page-account";
@@ -18,6 +19,8 @@ import { useRetryOnReconnect } from "../shell/connection-notice";
 import { WinePanels } from "../shell/wine-panels";
 import { OwnWines } from "./own-wines";
 import { Facts, Source, Vintages } from "./wine-facts";
+import { WineBackground, WineTaste } from "./wine-guide";
+import { StyleBottle } from "./wine-photo";
 import { NOT_READY, readWine, signInTo, wineAddress } from "./wines-api";
 
 const ME = "/pilot/people/me";
@@ -88,16 +91,19 @@ export function WineClient({ id, edition, brokenEdition = false }: { id: string 
   if (!shown) return <><Head name="Wine" />{(refused?.check === checks ? failed : null) ?? <p role="status" className="text-control text-ink-soft">Loading…</p>}</>;
 
   const { page, accountId } = shown;
-  const chosen = page.vintages.find(({ editionId }) => editionId === edition) ?? null;
+  const chosen = page.vintages.find(({ editionId }) => editionId === edition) ?? null, kind = kindOf(page.facts);
+  const summary = [kind.style && WINE_STYLES[kind.style], [kind.region, kind.country].filter(Boolean).join(", "), kind.grapes.slice(0, 3).join(", ")].filter(Boolean).join(" · ");
   return (
     <>
-      <Head name={page.name} producer={page.producer}>
+      <Head name={page.name} producer={page.producer} photo={kind.style ? <StyleBottle style={kind.style} id={page.wineId} className="h-52 w-auto sm:h-72" eager /> : null}>
+        {summary ? <p className="wrap-anywhere">{summary}</p> : null}
         <div className="mt-sm"><Source origin={page.origin} /></div>
       </Head>
       <div ref={content} tabIndex={-1} className="grid gap-lg text-control outline-none">
         {held ? null : failed}
         {brokenEdition || (edition !== null && chosen === null && page.editionId === null) ? <p role="status" className="text-ink-soft">This page doesn&apos;t list the vintage in that link, so it shows the wine as a whole.</p> : null}
         <Vintages wineId={page.wineId} vintages={page.vintages} chosen={chosen} pageOrigin={page.origin} />
+        <WineTaste kind={kind} />
         <Facts facts={page.facts} pageOrigin={page.origin} />
         {/* Another session has nothing of the one before it, so its parts go instead of being hidden. */}
         <HeldScreen held={held} onRetry={readAgain}>
@@ -116,17 +122,23 @@ export function WineClient({ id, edition, brokenEdition = false }: { id: string 
             </div>
           )}
         </HeldScreen>
+        <WineBackground kind={kind} vintage={chosen?.vintage ?? null} />
       </div>
     </>
   );
 }
 
-function Head({ name, producer, children }: { name: string; producer?: string; children?: ReactNode }) {
+function Head({ name, producer, photo, children }: { name: string; producer?: string; /** Stands for the style of the wine. */ photo?: ReactNode; children?: ReactNode }) {
+  const words = (
+    <div className="min-w-0">
+      {producer ? <p className="mb-xs font-medium wrap-anywhere">{producer}</p> : null}
+      <h1 className={`font-serif wrap-break-word hyphens-auto ${photo ? "text-[clamp(30px,8.5vw,56px)]!" : ""}`}>{name}</h1>
+      {children}
+    </div>
+  );
   return (
     <header className={styles.pageHead}>
-      {producer ? <p className="mb-xs font-medium wrap-anywhere">{producer}</p> : null}
-      <h1 className="font-serif wrap-anywhere">{name}</h1>
-      {children}
+      {photo ? <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-md">{words}{photo}</div> : words}
     </header>
   );
 }
