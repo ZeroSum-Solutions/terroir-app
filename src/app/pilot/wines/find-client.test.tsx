@@ -8,7 +8,8 @@ import { FindClient } from "./find-client";
 import WinesPage from "./page";
 import { ADA, backToTab, button, installWinesServer, later, row, server, sessionChanged, uuid, visible } from "./wines.test-helper";
 
-vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
+vi.mock("next/link", () => ({ default: ({ children, scroll: _, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
+vi.mock("next/image", () => ({ default: () => createElement("img", { alt: "" }) }));
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 
@@ -34,8 +35,27 @@ describe("finding a wine", () => {
     const page = await open(), text = visible(page);
     expect(finds()).toEqual([{ view: "find", from: "page" }]);
     for (const words of ["Every wine", "2 wines.", "Cuvée ModèleClos ExempleRed, Gard, FranceVintages 2018 to 2020", "Added by a member. Not checked yet."]) expect(text).toContain(words);
-    expect(page.querySelector("li a")!.getAttribute("href")).toBe(`/pilot/wines?id=${uuid(1)}`);
+    expect(page.querySelector("li[tabindex] a")!.getAttribute("href")).toBe(`/pilot/wines?id=${uuid(1)}`);
     expect(links(page).at(-1)).toEqual(["Add a wine", "/pilot/wines?add=yes"]);
+  });
+
+  it("starts somebody without a name in mind from a meal or a style that has wines, and not once something was asked for", async () => {
+    server.rows = [row(1)];
+    const page = await open(), starts = links(page).filter(([, href]) => href === "/pilot/wines?style=red").map(([words]) => words);
+    expect(starts).toEqual(["SteakRed wines", "PastaRed wines", "Hard cheeseRed wines", "Red"]);
+    expect(visible(page)).not.toContain("White wines");
+    const reds = await open({ style: "red" });
+    expect(visible(reds)).toContain("Red wines1 wine.");
+    expect(visible(reds)).not.toContain("What are you eating?");
+    expect(reds.querySelector("details")!.open).toBe(false);
+  });
+
+  it("says where wines come from once when it is the same for all, and else for each", async () => {
+    const said = (text: string) => text.split("Not checked yet.").length - 1, [one, two] = [row(1), row(2)];
+    server.rows = [one, two];
+    expect(said(visible(await open()))).toBe(1);
+    server.rows = [one, two, row(3, { origin: { ...one.origin, name: "Somebody else" } })];
+    expect(said(visible(await open()))).toBe(3);
   });
 
   it("puts what is asked for in the address, where it can be shared", async () => {
@@ -81,11 +101,11 @@ describe("finding a wine", () => {
     expect(visible(page)).toContain("2 wines, and there are more.");
     server.onRead = async () => { throw new TypeError("Failed to fetch"); };
     await click(button(page, "Show more"));
-    expect(page.querySelectorAll("li")).toHaveLength(2);
+    expect(page.querySelectorAll("li[tabindex]")).toHaveLength(2);
     server.onRead = async (reply) => reply();
     await click(button(page, "Try again"));
     expect(visible(page)).toContain("3 wines.");
-    expect(document.activeElement).toBe(page.querySelectorAll("li")[2]);
+    expect(document.activeElement).toBe(page.querySelectorAll("li[tabindex]")[2]);
     expect(button(page, "Show more")).toBeUndefined();
   });
 
@@ -97,7 +117,7 @@ describe("finding a wine", () => {
       const page = await open();
       server.onRead = async () => Response.json({ code, message: "No." }, { status: 403 });
       await click(button(page, "Show more"));
-      expect(page.querySelectorAll("li")).toHaveLength(2);
+      expect(page.querySelectorAll("li[tabindex]")).toHaveLength(2);
       expect(page.querySelector("[role=alert]")!.textContent).toBe("No.");
       expect([button(page, "Try again"), button(page, "Show more")]).toEqual([undefined, undefined]);
       expect(links(page).map(([words]) => words).filter((words) => words === "Answer on Your profile")).toEqual(ways);
@@ -118,9 +138,9 @@ describe("finding a wine", () => {
     const page = await open();
     await click(button(page, "Show more"));
     await backToTab();
-    expect([page.querySelectorAll("li").length, finds().length]).toEqual([3, 2]);
+    expect([page.querySelectorAll("li[tabindex]").length, finds().length]).toEqual([3, 2]);
     await sessionChanged();
-    expect([page.querySelectorAll("li").length, finds().length]).toEqual([2, 3]);
+    expect([page.querySelectorAll("li[tabindex]").length, finds().length]).toEqual([2, 3]);
   });
 
   it("shows only the answer to what was asked last", async () => {

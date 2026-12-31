@@ -8,6 +8,7 @@ import { FIND_TEXT_MAX, findTextSchema, VINTAGE_MAX, VINTAGE_MIN, WINE_STYLES, t
 import { RISK_NOTICE } from "../people/form-parts";
 import { INPUT } from "../setup/setup-api";
 import { findAddress, isAskable, type Asked, type AskedKey } from "./find-address";
+import { QuickStarts } from "./quick-starts";
 import { useChoices } from "./use-found";
 
 type Option = { value: string; words: string };
@@ -24,7 +25,8 @@ export function FindForm({ asked, onFind }: { asked: Asked; onFind: (asked: Aske
   const [shown, setShown] = useState(address);
   if (shown !== address) { setShown(address); setFields(asked); setProblem(null); }
   const choices = useChoices(fields.country ?? "");
-  const isNarrowed = FACTS.some((key) => asked[key] !== undefined);
+  // A style alone is what a tile asks for. Its wines come first then, not the other choices.
+  const isNarrowed = FACTS.some((key) => key !== "style" && asked[key] !== undefined);
 
   const change = (key: AskedKey) => ({ target }: { target: { value: string } }) => {
     setProblem(null);
@@ -85,6 +87,7 @@ export function FindForm({ asked, onFind }: { asked: Asked; onFind: (asked: Aske
         {problem?.field === "years" ? <p id={`${id}-years-problem`} role="alert" className={`mt-sm ${RISK_NOTICE}`}>{problem.words}</p> : null}
       </details>
       <PressButton type="submit" tone="primary" size="lg" className="justify-self-start">Find wines</PressButton>
+      {address === findAddress({}) && choices ? <QuickStarts styles={choices.styles.map(({ value }) => value)} /> : null}
     </form>
   );
 }

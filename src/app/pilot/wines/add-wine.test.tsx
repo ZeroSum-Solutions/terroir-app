@@ -7,7 +7,8 @@ import { cleanup, click, mount } from "@/test/render";
 import { AddWine } from "./add-wine";
 import { ADA, backToTab, BEN, button, installWinesServer, NEW, row, server, sessionChanged, uuid, visible, Y2020 } from "./wines.test-helper";
 
-vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
+vi.mock("next/link", () => ({ default: ({ children, scroll: _, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
+vi.mock("next/image", () => ({ default: () => createElement("img", { alt: "" }) }));
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 

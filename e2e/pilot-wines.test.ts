@@ -109,7 +109,7 @@ test("a restaurant and a collector link their own wine to one page, and nobody s
   for (const reader of [outsider.page, visitor]) {
     await sayAge(reader, id);
     await expect(reader.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
-    await expect(reader.getByText("Gamay")).toBeVisible();
+    await expect(reader.getByRole("region", { name: "About this wine" }).getByText("Gamay")).toBeVisible();
   }
   await expect(outsider.page.getByText(NO_LINK)).toBeVisible();
   await expect(visitor.getByRole("main").getByRole("link", { name: "Sign in", exact: true })).toHaveAttribute("href", `/login?next=${encodeURIComponent(address)}`);

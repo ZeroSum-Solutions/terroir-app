@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { selectedWorkspace, workspacesSchema, workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
@@ -10,7 +11,7 @@ import { failureMessage } from "../login/password-form";
 import { useAnswerGuard } from "./setup/setup-api";
 import { useRetryOnReconnect } from "./shell/connection-notice";
 import { WorkspaceHome } from "./home/workspace-home";
-import { PressButton } from "@/components/terroir-ui/press-button";
+import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 
 type ViewState = { kind: "loading" | "denied" | "unavailable" } | { kind: "signed-out"; message?: string } | { kind: "sign-out-unfinished"; message: string } | { kind: "ready"; contexts: WorkspaceContext[] };
 const CARD = "rounded-card border border-rule bg-surface p-lg shadow-card sm:p-xl";
@@ -148,6 +149,10 @@ export function PilotClient() {
             Sign in
           </PressButton>
         </form>
+        <div className="mt-lg grid justify-items-start gap-sm border-t border-rule pt-lg">
+          <p className="text-control">No account? You can look round first: how a wine tastes, what goes with it and where it is from.</p>
+          <Link href="/pilot/wines" className={SECONDARY_LINK}>Explore wines</Link>
+        </div>
       </section>
     );
   }
