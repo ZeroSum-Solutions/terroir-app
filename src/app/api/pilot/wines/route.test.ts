@@ -40,6 +40,7 @@ const typed = { producer: "Clos Exemple", name: "Cuvée Modèle", style: "red", 
 const named = { wineId, editionId, producer: "Clos Exemple", name: "Cuvée Modèle", vintage: 2019, style: "red" };
 const own = { owner: { tenantId, venueId: null }, packageId, wineId };
 const add = { kind: "add_wine", wine: typed, vintage: 2019, notThese: [] };
+const fromCatalog = { ...add, wine: { catalog: "xwines", entryId: "100001" }, vintage: null };
 const link = { kind: "link", ...own };
 const saved = { version: 1, operationKey, replayed: false };
 const linked = { ...saved, kind: "link", outcome: "linked", packageId, wine: { wineId, editionId } };
@@ -64,6 +65,7 @@ afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(
 describe("what a person does with a wine page", () => {
   it.each([
     [add, ADD, { ...saved, kind: "add_wine", result: { outcome: "added", wine: named } }, { ...saved, kind: "add_wine", result: { outcome: "added", wine: { ...named, vintage: 2018 } } }],
+    [fromCatalog, ADD, { ...saved, kind: "add_wine", result: { outcome: "already_there", wine: { ...named, editionId: null, vintage: null } } }, { ...saved, kind: "add_vintage", outcome: "added", wine: named }],
     [{ kind: "add_vintage", wineId, vintage: 2019 }, ADD_VINTAGE, { ...saved, kind: "add_vintage", outcome: "already_there", wine: named }, { ...saved, kind: "add_vintage", outcome: "added", wine: { ...named, vintage: 2018 } }],
     [link, LINK, linked, { ...linked, packageId: third }],
     [{ kind: "unlink", ...own }, UNLINK, { ...saved, kind: "unlink", outcome: "unlinked", packageId }, { ...saved, kind: "unlink", outcome: "unlinked", packageId: third }],
@@ -213,12 +215,14 @@ describe("a wine's page", () => {
 describe("finding a wine", () => {
   const row = { from: "page", wineId, checked: false, origin, producer: "Clos Exemple", name: "Cuvée Modèle", style: "red", country: "France", region: null, years: { first: 2019, last: 2019 }, fit: "exact" };
   const found = { wines: [row], next: "next page", catalogs: [] };
+  const entry = { from: "catalog", entry: { catalog: "xwines", entryId: "100001" }, producer: "Clos Exemple", name: "Cuvée Modèle", style: "red", country: null, region: null, years: null, fit: "close" };
   const choices = { styles: [{ value: "red", wines: 1 }], countries: [{ value: "France", wines: 1 }], regions: [], grapes: [{ value: "Gamay", wines: 1 }], years: { first: 2019, last: 2019 } };
 
   it.each([
     ["?view=find", "find", FIND, found, { p_query: { view: "find" } }],
     ["?view=find&text=%20Clos%0AExemple%20&style=red&country=France&grape=Gamay&fromYear=2015&toYear=2020&order=newest&cursor=next%20page", "find", FIND, found,
       { p_query: { view: "find", text: "Clos Exemple", style: "red", country: "France", grape: "Gamay", fromYear: 2015, toYear: 2020, order: "newest", cursor: "next page" } }],
+    ["?view=find&text=exemple&from=catalog", "find", FIND, { wines: [entry], next: null, catalogs: ["xwines"] }, { p_query: { view: "find", text: "exemple", from: "catalog" } }],
     ["?view=choices", "choices", CHOICES, choices, { p_country: null }],
     ["?view=choices&country=France", "choices", CHOICES, choices, { p_country: "France" }],
   ])("is one answer for everyone who confirmed their age, read with the server's own key: %s", async (query, view, name, body, args) => {

@@ -738,12 +738,23 @@ the owner already can: list wines and receive bottles.
 - **The same file never counts twice at one venue.** A file that was edited and saved again is another file: its bottles are added on top.
 - **The undo is always possible.** What was imported stays.
 
+### Migration 0223 on a database in use
+
+0223 lets people find the wines of the X-Wines catalog and add a page from one. It keeps a tidied copy of each entry beside the catalog.
+
+- **The database goes first.** The code that runs before it asks for pages only, or refuses an entry, and works on.
+- **It reads the whole catalog once**, about two minutes for 100,000 wines, and holds `xwines_catalog` and `wine_pages` while it does.
+  On an empty catalog it takes no time, and the copy is made while the catalog is loaded with `scripts/seed-xwines.ts`.
+- **A new load of the catalog** changes the facts of pages that came from it, never their names or vintages. Rows that say the same cost nothing.
+- **A list that was open during the change** may ask to start again: its place in the list has a new form.
+- **The undo stops once a page came from an entry**, with `XWINES_SEARCH_DOWN_REQUIRES_NO_ROWS`. From then on, repair forward.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220` and `0221`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221` and `0223`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.

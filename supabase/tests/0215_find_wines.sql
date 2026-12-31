@@ -8,6 +8,7 @@ do $forward_suite$ begin if current_setting('terroir.forward_suite', true) is di
 select no_plan();
 -- What the browser journeys or people left in this database is out of the way until the rollback.
 truncate public.wine_pages cascade;
+truncate member_internal.xwines_entries cascade;
 
 -- 1 ana, 2 ben, 3 mia moderates, 4 has not joined, 5 old has an old age answer, 6 sue is suspended.
 create function pg_temp.account(i integer) returns uuid language sql immutable as $$ select ('f2151000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid $$;
@@ -146,7 +147,7 @@ select is(pg_temp.keys(q),k,what) from (values
  ('{"text":"nothing like it"}',null,'no wine'),
  ('{"text":"!!!"}',null,'signs alone find nothing'),
  ('{"from":"page"}','cava orsay block hills strasse gora kanji','pages alone'),
- ('{"from":"catalog","text":"hill"}',null,'no catalog is searched yet'),
+ ('{"from":"catalog","text":"hill"}',null,'no page is in a catalog'),
  ('{"style":"red"}','orsay block gora kanji','a style'),
  ('{"country":"FRANCE"}','orsay block','a country in any letters'),
  ('{"country":"Fran"}',null,'but whole'),

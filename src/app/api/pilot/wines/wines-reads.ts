@@ -18,7 +18,7 @@ async function readWine(request: Request, { id, edition }: Asked<"wine">): Promi
   return page instanceof Response ? page : told("wine", reader.account?.accountId ?? null, page.value);
 }
 
-/** The wines that fit the words and the choices, the same for everyone. Catalog entries aren't searched yet, so `catalogs` is empty. */
+/** The wines that fit the words and the choices, the same for everyone. After the pages come the entries of X-Wines that have none (0223). LWIN isn't searched yet. */
 async function readFound(request: Request, query: Asked<"find">): Promise<Response> {
   const reader = await openConsumerReader(request);
   if (reader instanceof Response) return reader;

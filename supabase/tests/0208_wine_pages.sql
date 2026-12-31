@@ -110,7 +110,7 @@ select is(pg_temp.said(format('select public.add_wine_page(%L,%L)',pg_temp.key(5
  '{"kind":"add_wine","wine":{"catalog":"other","entryId":"1"},"vintage":null,"notThese":[]}','{"kind":"add_wine","wine":{"producer":"A","name":"B"},"vintage":null,"notThese":[]}']) c;
 select is(pg_temp.said(format('select public.add_wine_vintage(%L,%L)',pg_temp.key(52),c)),'22023 WINES_REQUEST_INVALID','and of the other one') from unnest(array[null,'1','{}','{"kind":"add_vintage","wineId":"x","vintage":2016}',
  format('{"kind":"add_vintage","wineId":"%s","vintage":null}',pg_temp.key(1)),format('{"kind":"add_vintage","wineId":"%s"}',pg_temp.key(1))]) c;
-select is(pg_temp.said(format('select pg_temp.add(1,53,%L)','{"catalog":"lwin","entryId":"1012345"}')),'42501 WINES_NOT_FOUND','no page comes from a catalog yet');
+select is(pg_temp.said(format('select pg_temp.add(1,53,%L)','{"catalog":"lwin","entryId":"1012345"}')),'42501 WINES_NOT_FOUND','no page comes from LWIN yet');
 select is(pg_temp.said($$select pg_temp.add(4,54,pg_temp.typed('Hill'))$$),'42501 PEOPLE_NOT_JOINED','not without joining');
 select is((select count(*)::integer from public.wine_pages where producer='Zz Suite Estate'),4,'none of these added a page');
 
