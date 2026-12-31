@@ -7123,6 +7123,64 @@ export type Database = {
           },
         ]
       }
+      wine_prices: {
+        Row: {
+          added_at: string
+          amount_minor: number | null
+          currency: string | null
+          deleted_at: string | null
+          edition_id: string | null
+          member_id: string
+          price_id: string
+          seen_on: string | null
+          shop: string | null
+          wine_id: string
+        }
+        Insert: {
+          added_at?: string
+          amount_minor?: number | null
+          currency?: string | null
+          deleted_at?: string | null
+          edition_id?: string | null
+          member_id: string
+          price_id?: string
+          seen_on?: string | null
+          shop?: string | null
+          wine_id: string
+        }
+        Update: {
+          added_at?: string
+          amount_minor?: number | null
+          currency?: string | null
+          deleted_at?: string | null
+          edition_id?: string | null
+          member_id?: string
+          price_id?: string
+          seen_on?: string | null
+          shop?: string | null
+          wine_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "wine_prices_edition_id_fkey"
+            columns: ["edition_id"]
+            referencedRelation: "wine_page_editions"
+            referencedColumns: ["edition_id"]
+          },
+          {
+            foreignKeyName: "wine_prices_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "wine_prices_wine_id_fkey"
+            columns: ["wine_id"]
+            referencedRelation: "wine_pages"
+            referencedColumns: ["wine_id"]
+          },
+        ]
+      }
       wine_reference_notes: {
         Row: {
           body: string | null
@@ -7172,6 +7230,98 @@ export type Database = {
             columns: ["canonical_wine_id"]
             referencedRelation: "canonical_wines"
             referencedColumns: ["id"]
+          },
+        ]
+      }
+      wine_review_versions: {
+        Row: {
+          half_stars: number
+          review_id: string
+          text: string | null
+          version: number
+          written_at: string
+        }
+        Insert: {
+          half_stars: number
+          review_id: string
+          text?: string | null
+          version: number
+          written_at: string
+        }
+        Update: {
+          half_stars?: number
+          review_id?: string
+          text?: string | null
+          version?: number
+          written_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "wine_review_versions_review_id_fkey"
+            columns: ["review_id"]
+            referencedRelation: "wine_reviews"
+            referencedColumns: ["review_id"]
+          },
+        ]
+      }
+      wine_reviews: {
+        Row: {
+          audience: string
+          changed_at: string | null
+          deleted_at: string | null
+          edition_id: string | null
+          half_stars: number | null
+          member_id: string
+          review_id: string
+          text: string | null
+          version: number
+          wine_id: string
+          written_at: string
+        }
+        Insert: {
+          audience: string
+          changed_at?: string | null
+          deleted_at?: string | null
+          edition_id?: string | null
+          half_stars?: number | null
+          member_id: string
+          review_id?: string
+          text?: string | null
+          version?: number
+          wine_id: string
+          written_at?: string
+        }
+        Update: {
+          audience?: string
+          changed_at?: string | null
+          deleted_at?: string | null
+          edition_id?: string | null
+          half_stars?: number | null
+          member_id?: string
+          review_id?: string
+          text?: string | null
+          version?: number
+          wine_id?: string
+          written_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "wine_reviews_edition_id_fkey"
+            columns: ["edition_id"]
+            referencedRelation: "wine_page_editions"
+            referencedColumns: ["edition_id"]
+          },
+          {
+            foreignKeyName: "wine_reviews_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "wine_reviews_wine_id_fkey"
+            columns: ["wine_id"]
+            referencedRelation: "wine_pages"
+            referencedColumns: ["wine_id"]
           },
         ]
       }
@@ -8706,6 +8856,7 @@ export type Database = {
         Args: { p_edition_id: string; p_wine_id: string }
         Returns: Json
       }
+      public_wine_reviews: { Args: { p_query: Json }; Returns: Json }
       public_wine_story: {
         Args: { p_after: string; p_edition_id: string; p_wine_id: string }
         Returns: Json
@@ -8776,6 +8927,7 @@ export type Database = {
         Returns: Json
       }
       read_watched_wines: { Args: never; Returns: Json }
+      read_wine_reviews: { Args: { p_query: Json }; Returns: Json }
       read_wine_story: {
         Args: {
           p_after: string
@@ -9032,6 +9184,14 @@ export type Database = {
         Returns: Json
       }
       write_producer: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
+      }
+      write_wine_price: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
+      }
+      write_wine_review: {
         Args: { p_command: Json; p_operation_key: string }
         Returns: Json
       }

@@ -1,4 +1,4 @@
--- Down 0223: 0221 as it was, and 0222 where it is there. It stops while a page was made from an entry, because the page would lose its
+-- Down 0223: 0222 as it was. It stops while a page was made from an entry, because the page would lose its
 -- source. The entries and their words are made again from the catalog.
 -- Only the first lock waits. If another is busy, the file stops with 55P03 before it changes anything: run it again.
 lock table public.xwines_catalog in access exclusive mode;

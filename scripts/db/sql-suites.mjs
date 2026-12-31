@@ -47,9 +47,10 @@ const MEMBER_MIGRATIONS = [
   "0218_wine_watches",
   "0219_market_listings",
   "0220_producer_pages",
+  "0222_wine_reviews",
   "0223_xwines_search",
 ];
-const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports,public.moderation_actions,public.moderator_grants,public.member_media,public.wine_pages,public.wine_page_links,public.storage_units,public.slot_placements,public.slot_events,public.posts,public.comments,public.wine_watches,public.conversations,public.conversation_members,public.messages,public.lessons,public.lesson_versions,public.lesson_progress,public.listings,public.listing_enquiries,public.listing_offers,public.producer_pages,public.producer_claims,public.producer_decisions,public.producer_places,public.producer_invites,public.producer_history,public.producer_saves,member_internal.allowance_uses,member_internal.requests cascade;"
+const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports,public.moderation_actions,public.moderator_grants,public.member_media,public.wine_pages,public.wine_page_links,public.storage_units,public.slot_placements,public.slot_events,public.posts,public.comments,public.wine_watches,public.wine_reviews,public.wine_review_versions,public.wine_prices,public.conversations,public.conversation_members,public.messages,public.lessons,public.lesson_versions,public.lesson_progress,public.listings,public.listing_enquiries,public.listing_offers,public.producer_pages,public.producer_claims,public.producer_decisions,public.producer_places,public.producer_invites,public.producer_history,public.producer_saves,member_internal.allowance_uses,member_internal.requests cascade;"
   + "set local storage.allow_delete_query='true';delete from storage.objects where bucket_id='member-media';set local storage.allow_delete_query='false';";
 
 /**
@@ -85,6 +86,18 @@ const REFUSALS = {
       + " values('producer_page',gen_random_uuid(),1,gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),true,'spam','x','[]','{}',repeat('0',64));",
     "a decision about a producer page": "insert into public.moderation_actions(kind,item_id,number,action,rule,note,reports_seen,moderator_actor_id,moderator_member_id)"
       + " values('producer_page',gen_random_uuid(),1,'hide','spam','x',1,gen_random_uuid(),gen_random_uuid());",
+  } },
+  "0222_wine_reviews": { error: "WINE_REVIEWS_DOWN_REQUIRES_NO_ROWS", rows: {
+    "a review": "insert into public.wine_reviews(member_id,wine_id,audience,half_stars) values(gen_random_uuid(),gen_random_uuid(),'everyone',8);",
+    "a price": "insert into public.wine_prices(member_id,wine_id,amount_minor,currency,shop,seen_on) values(gen_random_uuid(),gen_random_uuid(),1,'EUR','x','2026-01-01');",
+    "a report of a review": "insert into public.content_reports(kind,item_id,number,reporter_actor_id,author_actor_id,author_member_id,shared,reason,item_text,photos,photo_ids,digest)"
+      + " values('wine_review',gen_random_uuid(),1,gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),false,'spam','x','[]','{}',repeat('0',64));",
+    "a report of a price": "insert into public.content_reports(kind,item_id,number,reporter_actor_id,author_actor_id,author_member_id,shared,reason,item_text,photos,photo_ids,digest)"
+      + " values('wine_price',gen_random_uuid(),1,gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),false,'spam','x','[]','{}',repeat('0',64));",
+    "a decision about a review": "insert into public.moderation_actions(kind,item_id,number,action,rule,note,reports_seen,moderator_actor_id,moderator_member_id)"
+      + " values('wine_review',gen_random_uuid(),1,'hide','spam','x',1,gen_random_uuid(),gen_random_uuid());",
+    "a decision about a price": "insert into public.moderation_actions(kind,item_id,number,action,rule,note,reports_seen,moderator_actor_id,moderator_member_id)"
+      + " values('wine_price',gen_random_uuid(),1,'hide','spam','x',1,gen_random_uuid(),gen_random_uuid());",
   } },
 };
 

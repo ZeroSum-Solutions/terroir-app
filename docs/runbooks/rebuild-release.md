@@ -738,6 +738,27 @@ the owner already can: list wines and receive bottles.
 - **The same file never counts twice at one venue.** A file that was edited and saved again is another file: its bottles are added on top.
 - **The undo is always possible.** What was imported stays.
 
+### Migration 0222 on a database in use
+
+0222 adds three empty tables, for reviews of a wine, their earlier versions and the prices that members saw, and one trigger on
+`member_profiles`. It replaces `item_facts_but_pages`, `can_see_but_pages`, `could_open_but_pages` and `is_party_but_pages` (0220), which
+learn the kinds `wine_review` and `wine_price`. A later migration that adds a kind replaces those again, from the text in 0222.
+
+- **The database goes first.** Until it is there, the code answers "not ready" and the wine page shows no reviews.
+- **Writing starts switched off**, by the rows `wine_review` and `wine_price` of `surface_switches`. Reading and deleting one's own need no switch.
+- **An average shows from five people.** Reviews by whoever works or worked for the producer are labelled and never count.
+- **A price names nobody to readers.** A moderator who gets a report sees who added it.
+- **The undo stops once a review or a price was ever written**, also a deleted one, or a report or a decision about one, with
+  `WINE_REVIEWS_DOWN_REQUIRES_NO_ROWS`. From then on, repair forward.
+
+To open reviews and prices, once per environment. The database is at 0222 or later, the code that runs shows them on `/pilot/wines` and
+has `/pilot/safety/desk`, and two people are moderators (0204 above says how). As `postgres`:
+`update public.surface_switches set is_on = true, changed_at = clock_timestamp() where kind in ('wine_review', 'wine_price') and (select count(*) from public.moderator_grants g where g.revoked_at is null and member_internal.moderator_refusal(g.actor_id) is null) > 1;`
+It must say `UPDATE 2`. `UPDATE 0` means that fewer than two moderators can work at the desk.
+
+To stop new reviews and prices at once: `update public.surface_switches set is_on = false, changed_at = clock_timestamp() where kind in ('wine_review', 'wine_price');`
+What is there stays readable, and can still be deleted, reported and hidden.
+
 ### Migration 0223 on a database in use
 
 0223 lets people find the wines of the X-Wines catalog and add a page from one. It keeps a tidied copy of each entry beside the catalog.
@@ -754,7 +775,7 @@ the owner already can: list wines and receive bottles.
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221` and `0223`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222` and `0223`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.

@@ -1,7 +1,7 @@
 -- 0223: finding the wines of the X-Wines catalog (0131), and adding a page from one of its entries. The contract is
 -- src/domains/pilot/wines/port.ts (`find` with `from`, and `add_wine` with a catalog entry). LWIN is not searched yet, and an
 -- entry of it is WINES_NOT_FOUND.
--- Additive. Requires 0221; it lands after 0222 and uses nothing of it.
+-- Additive. Requires 0215; it lands after 0222 and uses nothing of it.
 --
 -- An entry is not a page. Reading makes nothing: a page is made when a member adds the entry, and then the entry leaves the list.
 -- A page from an entry keeps the entry's names and vintages. Its facts follow the catalog: a trigger writes them again when a newer
