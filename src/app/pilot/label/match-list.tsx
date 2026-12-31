@@ -6,12 +6,13 @@ import { MATCH_WORDS, type LabelFound, type LabelMatch } from "@/domains/pilot/l
 import { CATALOGS, vintageWords, WINE_STYLES, wineWords } from "@/domains/pilot/wines/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { ADD_ADDRESS } from "../wines/find-address";
+import { entryAddress, wineAddress } from "../wines/wines-api";
 
 const SOFT = "text-control text-ink-soft";
 
 /**
  * The wines that the words could mean. Each says how sure it is, and none is chosen for the person, also when there is only one.
- * No server gives a catalog entry yet. Before one does, an entry has to lead to a way to add it as a page.
+ * A catalog's wine opens too, with the vintage on the label. Its own page is where it can be added.
  */
 export function MatchList({ found: { words, matches, catalogs }, top, onOpen }: {
   found: LabelFound; /** What to bring into view. */ top: RefObject<HTMLDivElement | null>; /** When a wine is pressed, before the rest of the page is asked. */ onOpen: () => void;
@@ -38,6 +39,7 @@ function Match({ wine, confidence, vintage, onOpen }: LabelMatch & { onOpen: () 
   const { producer, name, style, region, country, years } = wine;
   const about = [style && WINE_STYLES[style], region, country].filter(Boolean).join(", ");
   const listed = years && (years.first === years.last ? `Vintage ${years.first}` : `Vintages ${years.first} to ${years.last}`);
+  const href = wine.from === "page" ? wineAddress({ wineId: wine.wineId, editionId: null }) : entryAddress(wine.entry, vintage);
   return (
     <li className="grid justify-items-start gap-sm rounded-card border border-rule bg-surface p-md [overflow-wrap:anywhere]">
       <div>
@@ -48,12 +50,11 @@ function Match({ wine, confidence, vintage, onOpen }: LabelMatch & { onOpen: () 
         {listed && <p className={SOFT}>{listed}</p>}
         {vintage !== null && <p className={SOFT}>Your label says {vintageWords(vintage)}.</p>}
       </div>
-      {wine.from === "page" ? (
-        <Link href={`/pilot/wines?id=${wine.wineId}`} onClick={(event) => { onOpen(); guarded(`/pilot/wines?id=${wine.wineId}`)(event); }} className={SECONDARY_LINK}>
-          {/* The style and the place, because an estate can call its red and its white the same. */}
-          Open this wine<span className="sr-only">: {wineWords({ producer, name, vintage: null })}{about && `. ${about}`}</span>
-        </Link>
-      ) : <p className={SOFT}>From a catalog: {CATALOGS[wine.entry.catalog].name}, {CATALOGS[wine.entry.catalog].licence}. You can’t open or add it from here yet.</p>}
+      {wine.from === "catalog" && <p className={SOFT}>From a catalog: {CATALOGS[wine.entry.catalog].name}, {CATALOGS[wine.entry.catalog].licence}.</p>}
+      <Link href={href} onClick={(event) => { onOpen(); guarded(href)(event); }} className={SECONDARY_LINK}>
+        {/* The style and the place, because an estate can call its red and its white the same. */}
+        Open this wine<span className="sr-only">: {wineWords({ producer, name, vintage: null })}{about && `. ${about}`}</span>
+      </Link>
     </li>
   );
 }

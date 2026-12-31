@@ -106,7 +106,7 @@ export async function openScan() {
     alert: () => seen("[role=alert]")[0]?.textContent ?? null,
     status: () => seen("[role=status]").map((one) => one.textContent).join(""),
     rows: () => seen("li").map((row) => [row.querySelector("p")!.textContent, row.querySelector("h3")!.textContent]),
-    /** Opens the first wine that has a page. The router isn't there, so this page stays until a test takes it away. */
+    /** Opens the first wine. The router isn't there, so this page stays until a test takes it away. */
     async open() {
       const link = seen("li a")[0];
       link.addEventListener("click", (event) => event.preventDefault());

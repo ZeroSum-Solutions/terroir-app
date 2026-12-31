@@ -56,8 +56,22 @@ describe("words", () => {
     const scan = await openScan();
     await scan.find("Domaine Fictif Les Terrasses");
     expect(scan.rows().slice(0, 2)).toEqual([["Likely", "Les Terrasses"], ["Possible", "Les Terrasses"]]);
-    expect(scan.page.textContent).toContain("From a catalog: LWIN, © Liv-ex Ltd, CC BY 4.0. You can’t open or add it from here yet.");
+    expect(scan.page.textContent).toContain("From a catalog: LWIN, © Liv-ex Ltd, CC BY 4.0.");
     expect(scan.page.textContent).not.toMatch(/not on terroir|new wine/i);
+  });
+
+  it("open a catalog's wine too, with the vintage on the label, and Back finds the list again", async () => {
+    const listed = server.wines.find((wine) => wine.from === "catalog" && wine.name === "Garnacha")!;
+    server.wines = [{ ...listed, from: "catalog", entry: { catalog: "xwines", entryId: "990000001" } } as typeof listed];
+    const scan = await openScan();
+    await scan.find("Bodega Ninguna Garnacha");
+    const [words, address] = scan.links()[0];
+    expect([words, address]).toEqual([expect.stringMatching(/^Open this wine: Bodega Ninguna, Garnacha\./), "/pilot/wines?entry=990000001"]);
+    await scan.find("Bodega Ninguna Garnacha 2020");
+    expect(scan.links()[0]).toEqual([words, "/pilot/wines?entry=990000001&vintage=2020"]);
+    await scan.open();
+    await cleanup();
+    expect((await openScan()).links()[0][1]).toBe("/pilot/wines?entry=990000001&vintage=2020");
   });
 
   it("say that nothing was found, and whether there was a catalog to look in", async () => {
