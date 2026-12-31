@@ -8852,6 +8852,10 @@ export type Database = {
       public_producers: { Args: { p_query: Json }; Returns: Json }
       public_read_media: { Args: { p_media_id: string }; Returns: boolean }
       public_wine_choices: { Args: { p_country: string }; Returns: Json }
+      public_wine_entry: {
+        Args: { p_catalog: string; p_entry_id: string }
+        Returns: Json
+      }
       public_wine_page: {
         Args: { p_edition_id: string; p_wine_id: string }
         Returns: Json

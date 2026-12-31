@@ -7,9 +7,12 @@ import {
   catalogEntrySchema, editionIdSchema, namedWineSchema, originSchema, pickedWineSchema, storedWordsSchema as stored, vintageSchema, wineIdSchema,
   wineStyleSchema, yearSchema as year,
 } from "./naming";
+import { entryViewSchema, FACT_FIELDS, factFieldSchema, wineFactSchema } from "./facts";
 
 /** Ids, vintages, names, sources and catalogs: what every lane that names a wine reads. */
 export * from "./naming";
+/** What is known about a wine, on its page or in a catalog. */
+export * from "./facts";
 /** What a route answers when the database says no. */
 export * from "./refusals";
 
@@ -48,11 +51,6 @@ export const typedWineSchema = z.strictObject({
   country: typed(100).nullable(), region: typed(WINE_TEXT_MAX).nullable(), grapes,
 });
 export type TypedWine = z.infer<typeof typedWineSchema>;
-
-/** What a page says about its wine besides the two names. */
-export const FACT_FIELDS = ["style", "country", "region", "grapes"] as const;
-export const factFieldSchema = z.enum(FACT_FIELDS);
-export type FactField = z.infer<typeof factFieldSchema>;
 
 /** The names and facts of one page as one read gave them, each with its source, its confidence and whether it was checked: a
  * digest that changes whenever any of them does, so also after a check that dropped nothing. */
@@ -247,6 +245,8 @@ export const winesQuerySchema = z.discriminatedUnion("view", [
   /** What can be chosen to browse by, over all pages that show. The regions are those of `country` when one is given. */
   z.strictObject({ view: z.literal("choices"), country: asked }),
   z.strictObject({ view: z.literal("wine"), id: wineIdSchema, edition: editionIdSchema.optional() }),
+  /** One entry of a catalog, as `find` names it. Reading makes no page. */
+  z.strictObject({ view: z.literal("entry"), ...catalogEntrySchema.shape }),
   /**
    * The reader's own wines and those of the restaurants whose stock they may see, while the approval there is in force. With
    * `id`, those linked to that page. With `linked`, those linked to any page that shows, for a copy of their data. (Pages and
@@ -276,12 +276,6 @@ export const foundWineSchema = z.discriminatedUnion("from", [
 export type FoundWine = z.infer<typeof foundWineSchema>;
 
 const fact = { origin: originSchema };
-export const wineFactSchema = z.discriminatedUnion("field", [
-  z.strictObject({ field: z.literal("style"), value: wineStyleSchema, ...fact }),
-  z.strictObject({ field: z.enum(["country", "region"]), value: stored, ...fact }),
-  z.strictObject({ field: z.literal("grapes"), value: z.array(stored).min(1), ...fact }),
-]);
-export type WineFact = z.infer<typeof wineFactSchema>;
 
 const choices = z.array(z.strictObject({ value: stored, wines: count })).max(CHOICES_LIMIT);
 /** One wine of the reader, as its owner recorded it. `wine` is the page and vintage it is linked to, by ids alone. */
@@ -295,7 +289,7 @@ const ownWineSchema = z.strictObject({
  * Every read, by the `view` the route takes. Whatever order a list has, what is still equal goes by id last, so that no row is
  * shown twice or left out between two parts of it. In `mine` one package can have a row for each venue, so there the id is the
  * owner, the venue and the package together. For an entry it is the catalog and the entry's id.
- * `find`, `choices` and `wine` are for everyone behind `openConsumerReader`, signed out too, and one function answers all of
+ * `find`, `choices`, `wine` and `entry` are for everyone behind `openConsumerReader`, signed out too, and one function answers all of
  * them alike. `mine` and `merges` are for a signed-in person, behind `openAccountReader`.
  */
 export const WINES_VIEWS = {
@@ -319,6 +313,7 @@ export const WINES_VIEWS = {
     /** One for each field that is known, in the order of `FACT_FIELDS`. */ facts: z.array(wineFactSchema).max(FACT_FIELDS.length),
     /** From old to new, then non-vintage. */ vintages: z.array(z.strictObject({ editionId: editionIdSchema, vintage: vintageSchema, ...fact })),
   }),
+  entry: entryViewSchema,
   mine: z.strictObject({ wines: z.array(ownWineSchema).max(OWN_LIMIT), next: cursor.nullable() }),
   merges: z.strictObject({
     merges: z.array(z.strictObject({ mergeId: id, goes: pageRow, stays: pageRow, suggestedAt: at })).max(OWN_LIMIT), next: cursor.nullable(),
@@ -344,8 +339,8 @@ export interface WinesPort {
 /**
  * THE FUNCTIONS OF THE MIGRATION. `p_command` and `p_query` are what the schemas above give after parsing.
  *
- * To `service_role` alone, and the same for every reader: public_find_wines(p_query jsonb), public_wine_choices(p_country text)
- *   and public_wine_page(p_wine_id uuid, p_edition_id uuid), each answering its view's body. No signed-in twin is needed.
+ * To `service_role` alone, and the same for every reader: public_find_wines(p_query jsonb), public_wine_choices(p_country text),
+ *   public_wine_page(p_wine_id uuid, p_edition_id uuid) and public_wine_entry(p_catalog text, p_entry_id text), each answering its view's body. No signed-in twin is needed.
  * To `authenticated`, who is read from the token. Each command takes (p_operation_key uuid, p_command jsonb) and answers its
  *   part of `winesResultSchema`: add_wine_page, add_wine_vintage, link_own_wine, unlink_own_wine, suggest_wine_merge,
  *   decide_wine_merge, check_wine_page. And read_my_wines(p_query jsonb) and read_wine_merges(p_cursor text). An account without

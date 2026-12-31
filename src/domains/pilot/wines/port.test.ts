@@ -110,7 +110,7 @@ describe("every object in and out", () => {
   it("is closed, so nothing can say who added, suggested or linked something", () => {
     const views = Object.keys(WINES_VIEWS).map((view) => [view, winesViewAnswerSchema(view as WinesView)] as const);
     const all: (readonly [string, z.ZodType])[] = [["request", winesRequestSchema], ["result", winesResultSchema], ["query", winesQuerySchema], ...views];
-    expect(all).toHaveLength(8);
+    expect(all).toHaveLength(9);
     for (const [name, schema] of all) expect(open(z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }), name)).toEqual([]);
   });
 });

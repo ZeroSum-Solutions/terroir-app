@@ -255,6 +255,36 @@ describe("finding a wine", () => {
   });
 });
 
+describe("an entry of a catalog", () => {
+  const ENTRY = rpc("public_wine_entry"), asks = "?view=entry&catalog=xwines&entryId=100001", rating = { average: 3.857, count: 1200 };
+  const source = { name: "X-Wines", url: "https://github.com/rogerioxavier/X-Wines", licence: "CC0 1.0", confidence: "medium" };
+  const entry = {
+    entry: { catalog: "xwines", entryId: "100001" }, wineId: null, producer: "Clos Exemple", name: "Cuvée Modèle", origin: source, facts: [{ field: "style", value: "red", origin: source }],
+    vintages: [{ vintage: 2019, rating }, { vintage: "non_vintage", rating: null }], catalog: { abv: 13.5, body: "Medium-bodied", acidity: null, dishes: ["Beef"], rating },
+  };
+  it("opens for a visitor who confirmed their age, and is read with the server's own key", async () => {
+    replies.set(ENTRY, says(entry));
+    expect(await get(asks)).toMatchObject({ status: 403, code: "age_needed" });
+    expect(calls).toEqual([]);
+    expect(await get(asks, saidYes())).toEqual({ status: 200, version: 1, accountId: null, view: "entry", body: entry });
+    expect(calls).toEqual([{ what: ENTRY, token: SERVER_KEY, apikey: SERVER_KEY, body: { p_catalog: "xwines", p_entry_id: "100001" } }]);
+  });
+  it("is one answer for missing and hidden, not ready before its migration, and no answer when it isn't whole", async () => {
+    replies.set(ENTRY, raise("WINES_NOT_FOUND"));
+    expect(await get(asks, saidYes())).toMatchObject({ status: 404, code: "WINES_NOT_FOUND" });
+    replies.set(ENTRY, missing("public_wine_entry"));
+    expect(await get(asks, saidYes())).toMatchObject({ status: 503, code: "not_ready" });
+    for (const catalog of [{ ...entry.catalog, rating: { average: 0, count: 0 } }, { ...entry.catalog, website: "x" }]) {
+      replies.set(ENTRY, says({ ...entry, catalog }));
+      expect(await get(asks, saidYes())).toMatchObject({ status: 503 });
+    }
+  });
+  it.each(["?view=entry&catalog=xwines", "?view=entry&catalog=other&entryId=1", "?view=entry&catalog=xwines&entryId=x"])("asks nothing for a broken question: %s", async (query) => {
+    expect(await get(query, saidYes())).toMatchObject({ status: 400, code: "WINES_REQUEST_INVALID" });
+    expect(calls).toEqual([]);
+  });
+});
+
 describe("one's own wines", () => {
   it.each([["?view=mine", { view: "mine" }], [`?view=mine&id=${wineId}`, { view: "mine", id: wineId }], ["?view=mine&linked=yes&cursor=next%20page", { view: "mine", linked: "yes", cursor: "next page" }]])("are read as their owner, without an age answer: %s", async (query, asks) => {
     expect(await get(query)).toMatchObject({ status: 401, code: "SETUP_AUTH_REQUIRED" });

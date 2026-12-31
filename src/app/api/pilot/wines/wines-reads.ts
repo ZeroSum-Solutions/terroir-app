@@ -26,6 +26,14 @@ async function readFound(request: Request, query: Asked<"find">): Promise<Respon
   return found instanceof Response ? found : told("find", reader.account?.accountId ?? null, found.value);
 }
 
+/** One entry of a catalog, the same for everyone. It has no page yet, or names the one it has. */
+async function readEntry(request: Request, { catalog, entryId }: Asked<"entry">): Promise<Response> {
+  const reader = await openConsumerReader(request);
+  if (reader instanceof Response) return reader;
+  const entry = await reader.readPublic("public_wine_entry", { p_catalog: catalog, p_entry_id: entryId }, WINES_VIEWS.entry, REFUSALS);
+  return entry instanceof Response ? entry : told("entry", reader.account?.accountId ?? null, entry.value);
+}
+
 /** What the pages can be browsed by. */
 async function readChoices(request: Request, { country }: Asked<"choices">): Promise<Response> {
   const reader = await openConsumerReader(request);
@@ -52,6 +60,7 @@ export async function readWines(request: Request): Promise<Response> {
   if (!query || asked.size !== Object.keys(query).length) return words("WINES_REQUEST_INVALID", INVALID.message, INVALID.status);
   if (query.view === "wine") return readWine(request, query);
   if (query.view === "find") return readFound(request, query);
+  if (query.view === "entry") return readEntry(request, query);
   if (query.view === "choices") return readChoices(request, query);
   if (query.view === "mine" && query.text === undefined) return readMine(query);
   return notReady();
