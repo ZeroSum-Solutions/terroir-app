@@ -5,15 +5,16 @@ import { useEffect, useEffectEvent, useState } from "react";
 
 import { askForAge } from "@/lib/pilot/age-visit";
 import { confirmAccount, sessionCount } from "@/lib/pilot/page-account";
-import type { WinesRead } from "@/domains/pilot/wines/port";
+import type { FoundWine, WinesRead } from "@/domains/pilot/wines/port";
 import { mayPass } from "../setup/held-screen";
 import { useSessionRevision, type Refused } from "../setup/setup-api";
 import { useRetryOnReconnect } from "../shell/connection-notice";
 import { findAddress, type Asked } from "./find-address";
-import type { WinePageRow } from "./wine-row";
 import { readChoices, readFound } from "./wines-api";
 
-type Read = { stamp: string; /** Who the answer was for, null for a visitor. */ accountId: string | null; wines: WinePageRow[]; next: string | null };
+type Read = { stamp: string; /** Who the answer was for, null for a visitor. */ accountId: string | null; wines: FoundWine[]; next: string | null; /** There is a catalog to look through, which takes words. */ hasCatalog: boolean };
+/** A page and an entry of a catalog each have ids of their own. */
+export const keyOf = (wine: FoundWine) => wine.from === "page" ? wine.wineId : `${wine.entry.catalog}-${wine.entry.entryId}`;
 /** `cursor` is null for the first part of a list. `again` grows with each new try. */
 type Place = { stamp: string; cursor: string | null; again: number };
 
@@ -40,13 +41,12 @@ export function useFound(asked: Asked) {
         return;
       }
       if (sent.data.accountId !== null && !confirmAccount(sent.data.accountId)) return;
-      const { wines, next } = sent.data.body;
-      const rows = wines.flatMap((wine) => wine.from === "page" ? [wine] : []);
+      const { wines, next, catalogs } = sent.data.body;
       setFailed(null);
       // A page added meanwhile can move a row, so one that is here already is not added twice.
       setRead((before) => {
-        const kept = cursor === null || before?.stamp !== stamp ? [] : before.wines, had = new Set(kept.map(({ wineId }) => wineId));
-        return { stamp, accountId: sent.data.accountId, wines: [...kept, ...rows.filter(({ wineId }) => !had.has(wineId))], next };
+        const kept = cursor === null || before?.stamp !== stamp ? [] : before.wines, had = new Set(kept.map(keyOf));
+        return { stamp, accountId: sent.data.accountId, wines: [...kept, ...wines.filter((wine) => !had.has(keyOf(wine)))], next, hasCatalog: catalogs.length > 0 };
       });
     });
   });

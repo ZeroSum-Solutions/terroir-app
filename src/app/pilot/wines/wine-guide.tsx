@@ -43,8 +43,9 @@ function Meter({ one: { axis, value, words } }: { one: AxisValue }) {
 }
 
 /** How this kind of wine tastes, what to eat with it and how to serve it. It shows only what the facts of the page settle. */
-export function WineTaste({ kind }: { kind: WineKind }) {
-  const taste = tasteOf(kind), pairings = pairingsFor(kind), serving = servingFor(kind);
+export function WineTaste({ kind, listed }: { kind: WineKind; /** What a catalog says it goes with, which then stands in for the guide's own list. */ listed?: { dishes: readonly string[]; by: string } }) {
+  const taste = tasteOf(kind), guide = pairingsFor(kind), serving = servingFor(kind), isListed = listed !== undefined && listed.dishes.length > 0;
+  const pairings = isListed ? { dishes: listed.dishes, classics: guide?.classics ?? [] } : guide;
   return (
     <>
       {taste ? (
@@ -59,7 +60,7 @@ export function WineTaste({ kind }: { kind: WineKind }) {
         <Part id="wine-food" title="Goes well with">
           <Chips label="Dishes" words={pairings.dishes} />
           {pairings.classics.length > 0 ? <p className="text-control"><span className="font-medium">A classic match:</span> {listOf(pairings.classics)}.</p> : null}
-          <p className={SOFT}>Rules of thumb from Terroir&apos;s pairing guide.</p>
+          <p className={SOFT}>{isListed ? `The dishes are from ${listed.by}${pairings.classics.length > 0 ? ", the classic match from Terroir's pairing guide" : ""}.` : "Rules of thumb from Terroir's pairing guide."}</p>
         </Part>
       ) : null}
       {serving ? (
