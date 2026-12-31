@@ -13,7 +13,7 @@ import { findAddress, type Asked } from "./find-address";
 import type { WinePageRow } from "./wine-row";
 import { readChoices, readFound } from "./wines-api";
 
-type Read = { stamp: string; wines: WinePageRow[]; next: string | null };
+type Read = { stamp: string; /** Who the answer was for, null for a visitor. */ accountId: string | null; wines: WinePageRow[]; next: string | null };
 /** `cursor` is null for the first part of a list. `again` grows with each new try. */
 type Place = { stamp: string; cursor: string | null; again: number };
 
@@ -46,7 +46,7 @@ export function useFound(asked: Asked) {
       // A page added meanwhile can move a row, so one that is here already is not added twice.
       setRead((before) => {
         const kept = cursor === null || before?.stamp !== stamp ? [] : before.wines, had = new Set(kept.map(({ wineId }) => wineId));
-        return { stamp, wines: [...kept, ...rows.filter(({ wineId }) => !had.has(wineId))], next };
+        return { stamp, accountId: sent.data.accountId, wines: [...kept, ...rows.filter(({ wineId }) => !had.has(wineId))], next };
       });
     });
   });

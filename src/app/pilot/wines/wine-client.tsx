@@ -21,6 +21,7 @@ import { OwnWines } from "./own-wines";
 import { Facts, Source, Vintages } from "./wine-facts";
 import { WineBackground, WineTaste } from "./wine-guide";
 import { StyleBottle } from "./wine-photo";
+import { TotalsLine, useTotals } from "./wine-totals";
 import { NOT_READY, readWine, signInTo, wineAddress } from "./wines-api";
 
 const ME = "/pilot/people/me";
@@ -66,6 +67,7 @@ export function WineClient({ id, edition, brokenEdition = false }: { id: string 
     return () => controller.abort();
   }, [id, edition, checks, changes, again, router]);
 
+  const totals = useTotals(shown === null ? [] : [shown.page.wineId], shown?.accountId ?? null);
   // After a session change nothing that was confirmed before counts, and only the newest failure says why it takes long.
   const held = shown === null ? null : shown.session === changes ? heldBy(shown.confirmed, checks) : { message: refused?.check === checks ? refused.message : null };
   const content = useSheetsAside(held);
@@ -97,6 +99,7 @@ export function WineClient({ id, edition, brokenEdition = false }: { id: string 
     <>
       <Head name={page.name} producer={page.producer} photo={kind.style ? <StyleBottle style={kind.style} id={page.wineId} className="h-52 w-auto sm:h-72" eager /> : null}>
         {summary ? <p className="wrap-anywhere">{summary}</p> : null}
+        <div className="mt-xs text-control empty:hidden"><TotalsLine totals={totals.get(page.wineId)} /></div>
         <div className="mt-sm"><Source origin={page.origin} /></div>
       </Head>
       <div ref={content} tabIndex={-1} className="grid gap-lg text-control outline-none">
