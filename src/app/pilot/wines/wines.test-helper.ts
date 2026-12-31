@@ -1,6 +1,7 @@
 import { act } from "react";
 import { beforeEach, vi } from "vitest";
 
+import type { ReviewsRead } from "@/domains/pilot/reviews/port";
 import { CATALOGS, MEMBER_ORIGIN, WINES_REFUSALS, winesQuerySchema, winesRequestSchema, type WinesCommand, type WinesQuery, type WinesRead, type WinesRefusalCode } from "@/domains/pilot/wines/port";
 
 /**
@@ -39,6 +40,7 @@ export const server = {
   page: PAGE, account: null as string | null, wines: [] as OwnWine[],
   /** How many rows of `mine` or `find` one answer holds. */
   limit: 50,
+  /** What members rated and paid, by wine. The reviews lane answers it. */ totals: [] as ReviewsRead<"totals">["rows"],
   reads: [] as WinesQuery[], sent: [] as WinesCommand[], keys: [] as string[],
   onRead: passOn as (reply: Reply, query: WinesQuery) => Promise<Response>, onSend: passOn as (reply: Reply) => Promise<Response>, onAccount: passOn as (reply: Reply) => Promise<Response>,
 };
@@ -85,13 +87,17 @@ function run(body: string): Response {
 /** Call it once at the top of a test file. */
 export function installWinesServer(): void {
   beforeEach(() => {
-    Object.assign(server, { page: PAGE, account: null, wines: [], limit: 50, reads: [], sent: [], keys: [], rows: [], same: [], choices: CHOICES, onRead: passOn, onSend: passOn, onAccount: passOn });
+    Object.assign(server, { page: PAGE, account: null, wines: [], limit: 50, reads: [], sent: [], keys: [], rows: [], same: [], choices: CHOICES, totals: [], onRead: passOn, onSend: passOn, onAccount: passOn });
     sessionStorage.clear();
     // The page still knows whose it was in the test before.
     window.dispatchEvent(new Event("terroir:session-changed"));
     vi.stubGlobal("fetch", vi.fn((address: string, init?: RequestInit) => {
       const url = new URL(address, "http://local.test");
       if (url.pathname === "/api/pilot/account") return server.onAccount(() => server.account === null ? signedOut() : Response.json({ accountId: server.account, email: null }));
+      if (url.pathname === "/api/pilot/reviews") {
+        const asked = url.searchParams.get("wineIds")!.split(",");
+        return Promise.resolve(Response.json({ version: 1, accountId: server.account, view: "totals", body: { rows: server.totals.filter(({ wineId }) => asked.includes(wineId)) } }));
+      }
       if (url.pathname !== "/api/pilot/wines") throw new Error(`Not a Wines request: ${address}`);
       if (init?.method === "POST") return server.onSend(() => run(String(init.body)));
       const query = winesQuerySchema.parse(Object.fromEntries(url.searchParams));

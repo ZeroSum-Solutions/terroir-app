@@ -50,6 +50,20 @@ describe("finding a wine", () => {
     expect(reds.querySelector("details")!.open).toBe(false);
   });
 
+  it("says what members rated and paid, and nothing for a wine without either", async () => {
+    server.rows = [row(1), row(2), row(3)];
+    server.totals = [
+      { wineId: uuid(1), rating: { count: 12, average: 4.3 }, prices: [{ currency: "EUR", low: "1800", high: "2450", count: 6 }] },
+      { wineId: uuid(2), rating: { count: 2, average: null }, prices: [] }, { wineId: uuid(3), rating: { count: 0, average: null }, prices: [] },
+    ];
+    const rows = [...(await open()).querySelectorAll("li[tabindex]")].map((one) => one.textContent);
+    expect(rows[0]).toContain("4.3 of 5 stars12 ratings");
+    expect(rows[0]).toMatch(/18\.00 to .*24\.50/);
+    expect(rows[1]).toContain("2 ratings");
+    expect(rows[1]).not.toContain("stars");
+    expect(rows[2]).not.toContain("rating");
+  });
+
   it("says where wines come from once when it is the same for all, and else for each", async () => {
     const said = (text: string) => text.split("Not checked yet.").length - 1, [one, two] = [row(1), row(2)];
     server.rows = [one, two];

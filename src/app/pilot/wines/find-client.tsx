@@ -14,6 +14,7 @@ import { FindForm } from "./find-form";
 import { useFound } from "./use-found";
 import { isSameOrigin, Source } from "./wine-facts";
 import { WineRow } from "./wine-row";
+import { useTotals } from "./wine-totals";
 import { isFinal } from "./wines-api";
 
 const SOFT = "text-control text-ink-soft";
@@ -82,6 +83,7 @@ function Results({ asked, found }: { asked: Asked; found: ReturnType<typeof useF
   /** The first of the rows that "Show more" is to bring. The button goes, or is below them, so that row takes the focus. */
   const awaited = useRef<number | null>(null);
   const count = list?.wines.length ?? 0, isAsked = findAddress(asked) !== "/pilot/wines";
+  const totals = useTotals(list?.wines.map(({ wineId }) => wineId) ?? [], list?.accountId ?? null);
   const sameOrigin = list !== null && count > 0 && list.wines.every(({ origin }) => isSameOrigin(origin, list.wines[0].origin));
   useEffect(() => {
     if (awaited.current === null || count <= awaited.current) return;
@@ -101,7 +103,7 @@ function Results({ asked, found }: { asked: Asked; found: ReturnType<typeof useF
       {list && count > 0 ? (
         <>
           <ul ref={rows} className="mt-sm divide-y divide-rule border-y border-rule">
-            {list.wines.map((wine) => <WineRow key={wine.wineId} wine={wine} saysSource={!sameOrigin} />)}
+            {list.wines.map((wine) => <WineRow key={wine.wineId} wine={wine} saysSource={!sameOrigin} totals={totals.get(wine.wineId)} />)}
           </ul>
           {sameOrigin ? <div className="mt-sm"><Source origin={list.wines[0].origin} /></div> : null}
         </>

@@ -4,6 +4,7 @@ import { FITS, WINE_STYLES, type Fit, type FoundWine } from "@/domains/pilot/win
 import { guarded } from "@/lib/pilot/guarded-link";
 import { Source } from "./wine-facts";
 import { StyleBottle } from "./wine-photo";
+import { TotalsLine, type WineTotals } from "./wine-totals";
 import { wineAddress } from "./wines-api";
 
 /** A wine that has a page, as a list names it. */
@@ -15,7 +16,7 @@ function yearsOf(years: WinePageRow["years"]): string | null {
 }
 
 /** One wine in a list, and the way to its page. It says how well it fits the words, and never that it is the one. */
-export function WineRow({ wine: { wineId, producer, name, style, region, country, years, origin, fit }, saysSource = true }: { wine: WinePageRow; /** False where the list says it once for every row. */ saysSource?: boolean }) {
+export function WineRow({ wine: { wineId, producer, name, style, region, country, years, origin, fit }, saysSource = true, totals }: { wine: WinePageRow; /** What members rated and paid, if anything is known. */ totals?: WineTotals; /** False where the list says it once for every row. */ saysSource?: boolean }) {
   const href = wineAddress({ wineId, editionId: null });
   const about = [style && WINE_STYLES[style], region, country].filter(Boolean).join(", "), listed = yearsOf(years);
   return (
@@ -26,6 +27,7 @@ export function WineRow({ wine: { wineId, producer, name, style, region, country
         <span className="block font-serif text-subheading underline-offset-4 hover:underline wrap-anywhere">{name}</span>
         <span className="block font-medium wrap-anywhere">{producer}</span>
         {about ? <span className="block text-ink-soft wrap-anywhere">{about}</span> : null}
+        <TotalsLine totals={totals} />
         {listed ? <span className="block text-ink-soft">{listed}</span> : null}
         {fit ? <span className="block text-ink-soft">{FITS[fit]}</span> : null}
         </span>
