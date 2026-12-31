@@ -13,8 +13,9 @@ const FIELDS: Record<WineFact["field"], string> = { style: "Style", country: "Co
 const valueOf = (fact: WineFact): string => fact.field === "style" ? WINE_STYLES[fact.value] : fact.field === "grapes" ? fact.value.join(", ") : fact.value;
 
 const keyOf = ({ name, url, licence, confidence }: Origin) => JSON.stringify([name, url, licence, confidence]);
+export const isSameOrigin = (one: Origin, other: Origin) => keyOf(one) === keyOf(other);
 /** The page says below its title where it comes from. A part says it again only when some of it comes from elsewhere, and then of everything in it. */
-const saysMore = (things: { origin: Origin }[], pageOrigin: Origin) => things.some(({ origin }) => keyOf(origin) !== keyOf(pageOrigin));
+const saysMore = (things: { origin: Origin }[], pageOrigin: Origin) => things.some(({ origin }) => !isSameOrigin(origin, pageOrigin));
 
 /** What comes from one place is shown together, with that place below it once. Two facts that differ in any part of it are apart. */
 function byOrigin<T extends { origin: Origin }>(things: T[]): { origin: Origin; things: T[] }[] {

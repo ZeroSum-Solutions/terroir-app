@@ -37,6 +37,8 @@ schema lane in that plan.
 In the app, each behind its switch in `surface_switches`: members, posts and comments, wine pages, Inbox,
 Learn, Story, Market (0219), Producers (0220), and reviews and prices on a wine page (0222). Clubs has only its stub page.
 
+- A wine page says how such a wine usually tastes, what goes with it, how to serve it, and tells of its region, vintage and grapes. That is
+  worked out from the page's facts by `src/domains/pilot/wines/guide/`. Its texts are general notes that nobody in the trade has checked yet.
 - Market's sale terms (`market-terms-test-1`) are test wording. The owner approves real terms before real use.
 - Not built in Market: a notice to the other side, a shared bottle history, and taking a sold bottle out of stock.
 - Nothing links to the waiting claims (`/pilot/producers/manage?claims=waiting`). Add it to the moderation desk.
