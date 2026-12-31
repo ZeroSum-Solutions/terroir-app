@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { kindOf } from "@/domains/pilot/wines/guide/guide";
+import { kindOf, type WineKind } from "@/domains/pilot/wines/guide/guide";
 import { WINE_STYLES, type WinesRead } from "@/domains/pilot/wines/port";
 import { askForAge } from "@/lib/pilot/age-visit";
 import { guarded } from "@/lib/pilot/guarded-link";
@@ -94,7 +94,7 @@ export function WineClient({ id, edition, brokenEdition = false }: { id: string 
 
   const { page, accountId } = shown;
   const chosen = page.vintages.find(({ editionId }) => editionId === edition) ?? null, kind = kindOf(page.facts);
-  const summary = [kind.style && WINE_STYLES[kind.style], [kind.region, kind.country].filter(Boolean).join(", "), kind.grapes.slice(0, 3).join(", ")].filter(Boolean).join(" · ");
+  const summary = summaryOf(kind);
   return (
     <>
       <Head name={page.name} producer={page.producer} photo={kind.style ? <StyleBottle style={kind.style} id={page.wineId} className="h-52 w-auto sm:h-72" eager /> : null}>
@@ -131,7 +131,11 @@ export function WineClient({ id, edition, brokenEdition = false }: { id: string 
   );
 }
 
-function Head({ name, producer, photo, children }: { name: string; producer?: string; /** Stands for the style of the wine. */ photo?: ReactNode; children?: ReactNode }) {
+/** The style, the place and the first grapes, on one line. */
+export const summaryOf = (kind: WineKind) =>
+  [kind.style && WINE_STYLES[kind.style], [kind.region, kind.country].filter(Boolean).join(", "), kind.grapes.slice(0, 3).join(", ")].filter(Boolean).join(" · ");
+
+export function Head({ name, producer, photo, children }: { name: string; producer?: string; /** Stands for the style of the wine. */ photo?: ReactNode; children?: ReactNode }) {
   const words = (
     <div className="min-w-0">
       {producer ? <p className="mb-xs font-medium wrap-anywhere">{producer}</p> : null}

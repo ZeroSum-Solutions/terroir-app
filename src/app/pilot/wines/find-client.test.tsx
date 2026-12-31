@@ -6,7 +6,7 @@ import { cleanup, click, mount } from "@/test/render";
 import { askedOf, findAddress, type Asked } from "./find-address";
 import { FindClient } from "./find-client";
 import WinesPage from "./page";
-import { ADA, backToTab, button, installWinesServer, later, row, server, sessionChanged, uuid, visible } from "./wines.test-helper";
+import { ADA, backToTab, button, entryRow, installWinesServer, later, row, server, sessionChanged, uuid, visible } from "./wines.test-helper";
 
 vi.mock("next/link", () => ({ default: ({ children, scroll: _, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
 vi.mock("next/image", () => ({ default: () => createElement("img", { alt: "" }) }));
@@ -33,7 +33,7 @@ describe("finding a wine", () => {
   it("shows a visitor every wine there is, with where it comes from and a way to its page", async () => {
     server.rows = [row(1, { name: "Cuvée Modèle" }), row(2, { style: null, region: null, country: null, years: null })];
     const page = await open(), text = visible(page);
-    expect(finds()).toEqual([{ view: "find", from: "page" }]);
+    expect(finds()).toEqual([{ view: "find" }]);
     for (const words of ["Every wine", "2 wines.", "Cuvée ModèleClos ExempleRed, Gard, FranceVintages 2018 to 2020", "Added by a member. Not checked yet."]) expect(text).toContain(words);
     expect(page.querySelector("li[tabindex] a")!.getAttribute("href")).toBe(`/pilot/wines?id=${uuid(1)}`);
     expect(links(page).at(-1)).toEqual(["Add a wine", "/pilot/wines?add=yes"]);
@@ -64,6 +64,18 @@ describe("finding a wine", () => {
     expect(rows[2]).not.toContain("rating");
   });
 
+  it("lists the wines of the catalog for words, after those of members, and says that it takes words", async () => {
+    server.rows = [row(1)];
+    server.entries = [entryRow(77, { producer: "Clos Exemple" })];
+    expect(visible(await open())).toContain("Type a producer or a wine above to look through the whole catalog.");
+    const page = await open({ text: "exemple" }), [mine, listed] = page.querySelectorAll("li[tabindex]");
+    expect(visible(page)).not.toContain("Type a producer");
+    expect(listed.textContent).toContain("Reserva 77Clos ExempleRed, Rioja, SpainVintages 2015 to 2016Every word matchesFrom X-Wines");
+    expect(listed.querySelector("a")!.getAttribute("href")).toBe("/pilot/wines?entry=77");
+    expect(mine.textContent).not.toContain("X-Wines");
+    expect(visible(page)).toContain("X-Wines, CC0 1.0. From its source, not checked.");
+  });
+
   it("says where wines come from once when it is the same for all, and else for each", async () => {
     const said = (text: string) => text.split("Not checked yet.").length - 1, [one, two] = [row(1), row(2)];
     server.rows = [one, two];
@@ -87,7 +99,7 @@ describe("finding a wine", () => {
   it("asks for what the address says, and says how well each wine fits", async () => {
     server.rows = [row(1), row(2, { producer: "Tenuta Prova" })];
     const page = await open({ text: "prova", country: "Italia", order: "oldest" });
-    expect(finds()).toEqual([{ view: "find", from: "page", text: "prova", country: "Italia", order: "oldest" }]);
+    expect(finds()).toEqual([{ view: "find", text: "prova", country: "Italia", order: "oldest" }]);
     expect(visible(page)).toContain("What we found1 wine.");
     expect(visible(page)).toContain("Every word matches");
     expect([field(page, "Producer, wine or year").value, field(page, "Country").value, page.querySelector("details")!.open]).toEqual(["prova", "Italia", true]);

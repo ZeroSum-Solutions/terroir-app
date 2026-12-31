@@ -63,7 +63,7 @@ export function Facts({ facts, pageOrigin }: { facts: WineFact[]; pageOrigin: Or
 }
 
 const CHOICE = "inline-flex min-h-11 min-w-11 items-center justify-center rounded-pill border px-md text-control font-medium focus-ring";
-const CHOSEN = `${CHOICE} border-ink bg-ink text-surface hover:text-surface`, OTHER = `${CHOICE} border-rule-strong bg-surface text-ink`;
+export const CHOSEN = `${CHOICE} border-ink bg-ink text-surface hover:text-surface`, OTHER = `${CHOICE} border-rule-strong bg-surface text-ink`;
 const inWords = ({ vintage }: Edition) => vintage === "non_vintage" ? "Non-vintage" : vintageWords(vintage);
 
 /** One vintage, or the wine as a whole. Each choice is an address of its own, so it can be shared and Back undoes it. */

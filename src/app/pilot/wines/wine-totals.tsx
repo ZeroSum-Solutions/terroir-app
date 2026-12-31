@@ -36,6 +36,12 @@ export function useTotals(wineIds: readonly string[], accountId: string | null):
 }
 const NONE: ReadonlyMap<string, WineTotals> = new Map();
 
+/** The number is for the eye, the words for whoever hears the page. */
+export function Stars({ average }: { average: number }) {
+  const shown = average.toFixed(1);
+  return <span className="font-semibold"><span aria-hidden="true">★ {shown}</span><span className="sr-only">{shown} of 5 stars</span></span>;
+}
+
 /** One line: the average once enough people rated it, how many did, and the range of prices in the currency with the most. */
 export function TotalsLine({ totals }: { totals: WineTotals | undefined }) {
   if (!totals) return null;
@@ -43,7 +49,7 @@ export function TotalsLine({ totals }: { totals: WineTotals | undefined }) {
   if (count === 0 && !price) return null;
   return (
     <span className="flex flex-wrap gap-x-sm">
-      {average === null ? null : <span className="font-semibold"><span aria-hidden="true">★ {average.toFixed(1)}</span><span className="sr-only">{average.toFixed(1)} of 5 stars</span></span>}
+      {average === null ? null : <Stars average={average} />}
       {count === 0 ? null : <span className="text-ink-soft">{countOf(count, "rating", "ratings")}</span>}
       {price ? <span className="font-medium">{rangeWords(price)}</span> : null}
     </span>

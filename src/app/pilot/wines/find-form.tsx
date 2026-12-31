@@ -70,7 +70,7 @@ export function FindForm({ asked, onFind }: { asked: Asked; onFind: (asked: Aske
         <label htmlFor={`${id}-text`} className="text-control">Producer, wine or year</label>
         <input id={`${id}-text`} type="text" maxLength={FIND_TEXT_MAX} autoComplete="off" autoCapitalize="none" spellCheck={false} enterKeyHint="search" className={INPUT}
           value={fields.text ?? ""} onChange={change("text")} aria-invalid={problem?.field === "text" || undefined} aria-describedby={`${id}-text-hint${problem?.field === "text" ? ` ${id}-text-problem` : ""}`} />
-        <p id={`${id}-text-hint`} className="mt-xs text-control text-ink-soft">Nearly right is enough. Leave it empty to see every wine.</p>
+        <p id={`${id}-text-hint`} className="mt-xs text-control text-ink-soft">Nearly right is enough. Leave it empty to see the wines that members added.</p>
         {problem?.field === "text" ? <p id={`${id}-text-problem`} role="alert" className={`mt-xs ${RISK_NOTICE}`}>{problem.words}</p> : null}
       </div>
       <details open={isNarrowed || undefined}>

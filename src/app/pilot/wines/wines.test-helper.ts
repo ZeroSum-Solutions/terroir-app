@@ -10,6 +10,7 @@ import { CATALOGS, MEMBER_ORIGIN, WINES_REFUSALS, winesQuerySchema, winesRequest
  * `server` to sign someone in or to spoil an answer.
  */
 type OwnWine = WinesRead<"mine">["wines"][number];
+type EntryRow = Extract<WinesRead<"find">["wines"][number], { from: "catalog" }>;
 type Row = Extract<WinesRead<"find">["wines"][number], { from: "page" }>;
 type Reply = () => Response;
 const passOn = async (reply: Reply) => reply();
@@ -34,7 +35,18 @@ export const CHOICES: WinesRead<"choices"> = {
   styles: [{ value: "red", wines: 2 }], countries: [{ value: "France", wines: 2 }, { value: "Italia", wines: 1 }], regions: [{ value: "Gard", wines: 2 }], grapes: [{ value: "Syrah", wines: 1 }], years: { first: 2018, last: 2020 },
 };
 
+export const ENTRY: WinesRead<"entry"> = {
+  entry: { catalog: "xwines", entryId: "77" }, wineId: null, producer: "Bodega Ejemplo", name: "Reserva", origin: listed,
+  facts: [{ field: "style", value: "red", origin: listed }, { field: "country", value: "Spain", origin: listed }, { field: "region", value: "Rioja", origin: listed }, { field: "grapes", value: ["Tempranillo"], origin: listed }],
+  vintages: [{ vintage: 2015, rating: { average: 4.4, count: 31 } }, { vintage: 2016, rating: null }],
+  catalog: { abv: 13.5, body: "Full-bodied", acidity: "High", dishes: ["Lamb", "Stewed beans"], rating: { average: 4.12, count: 1234 } },
+};
+export const entryRow = (n: number, more: Partial<EntryRow> = {}): EntryRow => ({
+  from: "catalog", entry: { catalog: "xwines", entryId: String(n) }, producer: "Bodega Ejemplo", name: `Reserva ${n}`, style: "red", country: "Spain", region: "Rioja", years: { first: 2015, last: 2016 }, fit: "exact", ...more,
+});
+
 export const server = {
+  /** What a catalog lists. Finding gives its rows after the pages, and only for words. */ entry: ENTRY, entries: [] as EntryRow[],
   /** What there is to find, and those of them whose names are the same as the ones somebody adds. */
   rows: [] as Row[], same: [] as Row[], choices: CHOICES,
   page: PAGE, account: null as string | null, wines: [] as OwnWine[],
@@ -54,11 +66,12 @@ function read(query: WinesQuery): Response {
   const answer = (body: unknown) => Response.json({ version: 1, accountId: server.account, view: query.view, body });
   if (query.view === "wine") return query.id !== WINE && query.id !== OLD_ID ? refusal("WINES_NOT_FOUND")
     : answer({ ...server.page, editionId: server.page.vintages.find(({ editionId }) => editionId === query.edition)?.editionId ?? null });
+  if (query.view === "entry") return query.entryId === server.entry.entry.entryId ? answer(server.entry) : refusal("WINES_NOT_FOUND");
   if (query.view === "choices") return answer({ ...server.choices, regions: query.country === "Italia" ? [{ value: "Puglia", wines: 1 }] : server.choices.regions });
   if (query.view === "find") {
-    const { text } = query, all = server.rows.filter(({ producer, name }) => !text || `${producer} ${name}`.toLowerCase().includes(text.toLowerCase()));
+    const { text } = query, all = [...server.rows, ...text ? server.entries : []].filter(({ producer, name }) => !text || `${producer} ${name}`.toLowerCase().includes(text.toLowerCase()));
     const from = Number(query.cursor ?? 0), to = from + server.limit;
-    return answer({ wines: all.slice(from, to).map((one) => ({ ...one, fit: text ? "exact" : null })), next: to < all.length ? String(to) : null, catalogs: [] });
+    return answer({ wines: all.slice(from, to).map((one) => ({ ...one, fit: text ? "exact" : null })), next: to < all.length ? String(to) : null, catalogs: server.entries.length > 0 ? ["xwines"] : [] });
   }
   if (query.view !== "mine") throw new Error(`Not a read of this page: ${query.view}`);
   if (server.account === null) return signedOut();
@@ -73,8 +86,7 @@ function run(body: string): Response {
   if (accountId !== server.account) return refusal("ACCOUNT_CHANGED");
   if (command.kind === "add_wine") {
     const pages = server.same.filter(({ wineId }) => !command.notThese.includes(wineId)).slice(0, 10).map(({ fit: _, ...page }) => page);
-    if ("catalog" in command.wine) throw new Error("Not a command of this page: a catalog entry");
-    const { producer, name, style } = command.wine;
+    const { producer, name, style } = "catalog" in command.wine ? { ...server.entry, style: "red" as const } : command.wine;
     const result = pages.length > 0 ? { outcome: "choose", pages } : { outcome: "added", wine: { wineId: NEW, editionId: command.vintage === null ? null : Y2020, producer, name, vintage: command.vintage, style } };
     return Response.json({ version: 1, operationKey, replayed: false, kind: "add_wine", result });
   }
@@ -87,7 +99,7 @@ function run(body: string): Response {
 /** Call it once at the top of a test file. */
 export function installWinesServer(): void {
   beforeEach(() => {
-    Object.assign(server, { page: PAGE, account: null, wines: [], limit: 50, reads: [], sent: [], keys: [], rows: [], same: [], choices: CHOICES, totals: [], onRead: passOn, onSend: passOn, onAccount: passOn });
+    Object.assign(server, { entry: ENTRY, entries: [], page: PAGE, account: null, wines: [], limit: 50, reads: [], sent: [], keys: [], rows: [], same: [], choices: CHOICES, totals: [], onRead: passOn, onSend: passOn, onAccount: passOn });
     sessionStorage.clear();
     // The page still knows whose it was in the test before.
     window.dispatchEvent(new Event("terroir:session-changed"));

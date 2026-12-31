@@ -1,5 +1,5 @@
 import {
-  matchesWinesResult, winesResultSchema, winesViewAnswerSchema, type PickedWine, type WineOwner, type WinesCommand, type WinesRequest, type WinesResult,
+  matchesWinesResult, winesResultSchema, winesViewAnswerSchema, type CatalogEntry, type PickedWine, type Vintage, type WineOwner, type WinesCommand, type WinesRequest, type WinesResult,
 } from "@/domains/pilot/wines/port";
 import { mayPass } from "../setup/held-screen";
 import { sendSetup, type Refused, type Sent } from "../setup/setup-api";
@@ -18,22 +18,27 @@ const UNKNOWN = /^(?:WINES_UNCONFIRMED|HTTP_\d+|OFFLINE|SETUP_UNREADABLE)$/;
 const GIVE_UP_MS = 30_000;
 
 export const wineAddress = ({ wineId, editionId }: PickedWine) => `/pilot/wines?${new URLSearchParams({ id: wineId, ...(editionId === null ? {} : { edition: editionId }) })}`;
+/** The page of a catalog's wine that nobody made a page of yet. X-Wines is the catalog when the address names none. */
+export const entryAddress = ({ catalog, entryId }: CatalogEntry, vintage: Vintage | null) =>
+  `/pilot/wines?${new URLSearchParams({ entry: entryId, ...(catalog === "xwines" ? {} : { catalog }), ...(vintage === null ? {} : { vintage: String(vintage) }) })}`;
 /** Comes back to `page` after signing in. Use a plain link: /login is a document-only entrance. */
 export const signInTo = (page: string) => `/login?next=${encodeURIComponent(page)}`;
 
 /** The shared reader answers some faults with a status and no code. Its words are about setup. */
-async function read<V extends "wine" | "mine" | "find" | "choices">(view: V, query: Record<string, string>, signal: AbortSignal) {
+async function read<V extends "wine" | "entry" | "mine" | "find" | "choices">(view: V, query: Record<string, string>, signal: AbortSignal) {
   const sent = await sendSetup(`${API}?${new URLSearchParams({ view, ...query })}`, winesViewAnswerSchema(view), { signal });
   return sent.ok || !sent.code.startsWith("HTTP_") ? sent : { ...sent, message: READ_FAILED };
 }
 /** One page, the same for everyone, and who is signed in here. */
 export const readWine = (id: string, edition: string | null, signal: AbortSignal) => read("wine", { id, ...(edition === null ? {} : { edition }) }, signal);
+/** One wine of a catalog, the same for everyone. It names the page that was made from it, if there is one. */
+export const readEntry = (entry: CatalogEntry, signal: AbortSignal) => read("entry", { ...entry }, signal);
 /** The reader's own wines that are linked to the page `id`, or with null those that are linked to none. */
 export const readMine = (id: string | null, cursor: string | null, signal: AbortSignal) =>
   read("mine", { ...(id === null ? {} : { id }), ...(cursor === null ? {} : { cursor }) }, signal);
-/** Wines that have a page, which are all that can be opened. Everyone gets the same ones. */
+/** Wines that have a page, and with words also those that only a catalog lists. Everyone gets the same ones. */
 export const readFound = (asked: Asked, cursor: string | null, signal: AbortSignal) =>
-  read("find", { from: "page", ...asked, ...(cursor === null ? {} : { cursor }) }, signal);
+  read("find", { ...asked, ...(cursor === null ? {} : { cursor }) }, signal);
 /** What there is to browse by. The regions are those of `country`, or with an empty one those of every country. */
 export const readChoices = (country: string, signal: AbortSignal) => read("choices", country === "" ? {} : { country }, signal);
 

@@ -5,13 +5,13 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef } from "react";
 
 import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
-import { WINE_STYLES, type WineStyle } from "@/domains/pilot/wines/port";
+import { CATALOGS, WINE_STYLES, type WineStyle } from "@/domains/pilot/wines/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 import styles from "../service/pilot-flow.module.css";
 import { PRIMARY_LINK, type Refused } from "../setup/setup-api";
 import { ADD_ADDRESS, findAddress, type Asked } from "./find-address";
 import { FindForm } from "./find-form";
-import { useFound } from "./use-found";
+import { keyOf, useFound } from "./use-found";
 import { isSameOrigin, Source } from "./wine-facts";
 import { WineRow } from "./wine-row";
 import { useTotals } from "./wine-totals";
@@ -20,7 +20,7 @@ import { isFinal } from "./wines-api";
 const SOFT = "text-control text-ink-soft";
 const ME = "/pilot/people/me";
 
-/** Finding and browsing the wines that have a page, for a visitor too. */
+/** Finding wines, and browsing those that have a page, for a visitor too. */
 export function FindClient({ asked }: { asked: Asked }) {
   const router = useRouter();
   const found = useFound(asked);
@@ -72,9 +72,9 @@ function statusOf({ list, refused, isGoingOn }: ReturnType<typeof useFound>): st
 }
 
 /** A style alone has a name of its own. */
-function headingOf(asked: Asked): string {
+function headingOf(asked: Asked, hasCatalog: boolean): string {
   if (asked.style !== undefined && findAddress(asked) === findAddress({ style: asked.style })) return `${WINE_STYLES[asked.style as WineStyle]} wines`;
-  return findAddress(asked) === findAddress({}) ? "Every wine" : "What we found";
+  return findAddress(asked) === findAddress({}) ? hasCatalog ? "Wines from members" : "Every wine" : "What we found";
 }
 
 function Results({ asked, found }: { asked: Asked; found: ReturnType<typeof useFound> }) {
@@ -83,8 +83,10 @@ function Results({ asked, found }: { asked: Asked; found: ReturnType<typeof useF
   /** The first of the rows that "Show more" is to bring. The button goes, or is below them, so that row takes the focus. */
   const awaited = useRef<number | null>(null);
   const count = list?.wines.length ?? 0, isAsked = findAddress(asked) !== "/pilot/wines";
-  const totals = useTotals(list?.wines.map(({ wineId }) => wineId) ?? [], list?.accountId ?? null);
-  const sameOrigin = list !== null && count > 0 && list.wines.every(({ origin }) => isSameOrigin(origin, list.wines[0].origin));
+  const pages = list?.wines.flatMap((wine) => wine.from === "page" ? [wine] : []) ?? [], listing = list?.wines.find((wine) => wine.from === "catalog")?.entry.catalog;
+  /** The catalog is only looked through for words. */ const needsWords = list !== null && list.hasCatalog && asked.text === undefined;
+  const totals = useTotals(pages.map(({ wineId }) => wineId), list?.accountId ?? null);
+  const sameOrigin = pages.length > 0 && pages.every(({ origin }) => isSameOrigin(origin, pages[0].origin));
   useEffect(() => {
     if (awaited.current === null || count <= awaited.current) return;
     rows.current?.querySelectorAll("li")[awaited.current]?.focus();
@@ -92,20 +94,22 @@ function Results({ asked, found }: { asked: Asked; found: ReturnType<typeof useF
   }, [count]);
   return (
     <section aria-labelledby={title}>
-      <h2 id={title} className="font-serif text-subheading">{headingOf(asked)}</h2>
+      <h2 id={title} className="font-serif text-subheading">{headingOf(asked, list?.hasCatalog ?? false)}</h2>
       <p role="status" className={SOFT}>{statusOf(found)}</p>
+      {needsWords ? <p className={SOFT}>These are the wines that members added. Type a producer or a wine above to look through the whole catalog.</p> : null}
       {list && count === 0 ? (
         <div className="mt-md grid justify-items-start gap-sm">
-          <p className={SOFT}>{isAsked ? "Check the spelling, or leave out a word or a choice. If the wine isn’t here yet, you can add it." : "Nobody has added a wine yet. You can add the first."}</p>
+          <p className={SOFT}>{needsWords ? "Or add a wine yourself." : isAsked ? "Check the spelling, or leave out a word or a choice. If the wine isn’t here yet, you can add it." : "Nobody has added a wine yet. You can add the first."}</p>
           <Link href={ADD_ADDRESS} onClick={guarded(ADD_ADDRESS)} className={PRIMARY_LINK}>Add a wine</Link>
         </div>
       ) : null}
       {list && count > 0 ? (
         <>
           <ul ref={rows} className="mt-sm divide-y divide-rule border-y border-rule">
-            {list.wines.map((wine) => <WineRow key={wine.wineId} wine={wine} saysSource={!sameOrigin} totals={totals.get(wine.wineId)} />)}
+            {list.wines.map((wine) => <WineRow key={keyOf(wine)} wine={wine} saysSource={!sameOrigin} totals={wine.from === "page" ? totals.get(wine.wineId) : undefined} />)}
           </ul>
-          {sameOrigin ? <div className="mt-sm"><Source origin={list.wines[0].origin} /></div> : null}
+          {sameOrigin ? <div className="mt-sm"><Source origin={pages[0].origin}>{listing ? "The others: " : null}</Source></div> : null}
+          {listing ? <div className="mt-sm"><Source origin={{ ...CATALOGS[listing], confidence: "medium" }}>Wines marked {CATALOGS[listing].name}: </Source></div> : null}
         </>
       ) : null}
       {list && refused ? (
