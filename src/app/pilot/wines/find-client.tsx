@@ -72,9 +72,9 @@ function statusOf({ list, refused, isGoingOn }: ReturnType<typeof useFound>): st
 }
 
 /** A style alone has a name of its own. */
-function headingOf(asked: Asked): string {
+function headingOf(asked: Asked, hasCatalog: boolean): string {
   if (asked.style !== undefined && findAddress(asked) === findAddress({ style: asked.style })) return `${WINE_STYLES[asked.style as WineStyle]} wines`;
-  return findAddress(asked) === findAddress({}) ? "Every wine" : "What we found";
+  return findAddress(asked) === findAddress({}) ? hasCatalog ? "Wines from members" : "Every wine" : "What we found";
 }
 
 function Results({ asked, found }: { asked: Asked; found: ReturnType<typeof useFound> }) {
@@ -94,7 +94,7 @@ function Results({ asked, found }: { asked: Asked; found: ReturnType<typeof useF
   }, [count]);
   return (
     <section aria-labelledby={title}>
-      <h2 id={title} className="font-serif text-subheading">{headingOf(asked)}</h2>
+      <h2 id={title} className="font-serif text-subheading">{headingOf(asked, list?.hasCatalog ?? false)}</h2>
       <p role="status" className={SOFT}>{statusOf(found)}</p>
       {needsWords ? <p className={SOFT}>These are the wines that members added. Type a producer or a wine above to look through the whole catalog.</p> : null}
       {list && count === 0 ? (
@@ -108,7 +108,7 @@ function Results({ asked, found }: { asked: Asked; found: ReturnType<typeof useF
           <ul ref={rows} className="mt-sm divide-y divide-rule border-y border-rule">
             {list.wines.map((wine) => <WineRow key={keyOf(wine)} wine={wine} saysSource={!sameOrigin} totals={wine.from === "page" ? totals.get(wine.wineId) : undefined} />)}
           </ul>
-          {sameOrigin ? <div className="mt-sm"><Source origin={pages[0].origin}>{listing ? "Wines that members can rate: " : null}</Source></div> : null}
+          {sameOrigin ? <div className="mt-sm"><Source origin={pages[0].origin}>{listing ? "The others: " : null}</Source></div> : null}
           {listing ? <div className="mt-sm"><Source origin={{ ...CATALOGS[listing], confidence: "medium" }}>Wines marked {CATALOGS[listing].name}: </Source></div> : null}
         </>
       ) : null}
