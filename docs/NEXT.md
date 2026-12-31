@@ -32,14 +32,16 @@ in many small pull requests at once. The list below is the restaurant track. It 
 and its drafts stay as they are. A migration from either track takes the next free number through the
 schema lane in that plan.
 
-## The consumer side on 2026-12-28
+## The consumer side on 2026-12-31
 
 In the app, each behind its switch in `surface_switches`: members, posts and comments, wine pages, Inbox,
-Learn, Story, Market (0219) and Producers (0220). Clubs has only its stub page.
+Learn, Story, Market (0219), Producers (0220), and reviews and prices on a wine page (0222). Clubs has only its stub page.
 
 - Market's sale terms (`market-terms-test-1`) are test wording. The owner approves real terms before real use.
 - Not built in Market: a notice to the other side, a shared bottle history, and taking a sold bottle out of stock.
 - Nothing links to the waiting claims (`/pilot/producers/manage?claims=waiting`). Add it to the moderation desk.
+- Reviews: no ratings from outside Terroir, and reviews are not in a wine's story yet. The rating asks each writer's standing, about
+  0.4 ms a review: keep a total per wine before one wine has thousands.
 - Producer pages have no photos, no following and no posts of their own yet.
 
 On the restaurant side, `/pilot/setup` takes a whole cellar from an .xlsx or CSV file (0221): dropped or chosen, read in the
