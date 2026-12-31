@@ -142,6 +142,9 @@ insert into s_answer values('orsay',pg_temp.add(2,31,pg_temp.entry(990000001),'n
 select is((select j#>>'{result,outcome}' from s_answer where what='orsay')||' '||(pg_temp.wine('orsay')<>pg_temp.wine('typed')),'added true','and the entry gets its own once the person said so');
 select is(pg_temp.add(1,32,pg_temp.entry(990000001))#>>'{result,wine,wineId}',pg_temp.wine('orsay')::text,'which the next one gets without a question');
 
+-- A load keeps its plans, and one made while the tables were empty would read all of them for each row.
+select is((select string_agg(p.proname,' ' order by p.proname) from pg_proc p where p.pronamespace='member_internal'::regnamespace and p.proconfig @> array['enable_seqscan=off']),'index_xwines xwines_changed','a load never reads a whole table for one row');
+
 -- Who and what is refused.
 select is(pg_temp.said(format('select pg_temp.add(%s,%s,%L,%L)',who,k,w,v)),a,what) from (values
  (1,40,'{"catalog":"lwin","entryId":"990000001"}','null','42501 WINES_NOT_FOUND','LWIN is not here yet'),(1,41,'{"catalog":"xwines","entryId":"990000099"}','null','42501 WINES_NOT_FOUND','no such entry'),
