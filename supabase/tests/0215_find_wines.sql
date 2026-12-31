@@ -44,7 +44,7 @@ select is((select count(*)::integer from pg_proc p,unnest(array['anon','authenti
 select is((select string_agg(r||' '||p||' '||t,', ') from unnest(array['anon','authenticated','service_role']) r,unnest(array['select','insert','update','delete']) p,unnest(array['wine_words','wine_word_gaps','wine_page_words']) t
  where has_table_privilege(r,'member_internal.'||t,p)),null,'nobody reads or writes the words');
 select is((select bool_and(relrowsecurity) from pg_class where oid in ('member_internal.wine_words'::regclass,'member_internal.wine_word_gaps'::regclass,'member_internal.wine_page_words'::regclass)),true,'row security is on');
-select is((select string_agg(p.proname,' ' order by p.proname) from pg_proc p where p.pronamespace='public'::regnamespace and p.proconfig @> array['statement_timeout=4s']),'public_find_wines public_wine_choices','a search has a time limit');
+select is((select string_agg(p.proname,' ' order by p.proname) from pg_proc p where p.pronamespace='public'::regnamespace and p.proconfig @> array['statement_timeout=4s']),'public_find_wines public_wine_choices public_wine_entry','a search has a time limit, and so has reading an entry');
 
 -- Nothing is there yet.
 select is(public.public_find_wines('{"view":"find"}'),'{"wines":[],"next":null,"catalogs":[]}','an empty list on a new machine');
