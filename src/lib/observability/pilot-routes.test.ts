@@ -13,6 +13,7 @@ import { inboxRequestSchema } from "@/domains/pilot/inbox/port";
 import { learnRequestSchema } from "@/domains/pilot/learn/port";
 import { marketRequestSchema } from "@/domains/pilot/market/port";
 import { producerRequestSchema } from "@/domains/pilot/producers/port";
+import { reviewsRequestSchema } from "@/domains/pilot/reviews/port";
 import { storyRequestSchema } from "@/domains/pilot/story/port";
 import { winesRequestSchema } from "@/domains/pilot/wines/port";
 import { AGE_RULE } from "@/lib/pilot/age-contract";
@@ -48,7 +49,7 @@ let stop: () => void;
 /** What a handler needs before it opens a session; every other one opens it first. */
 const QUERY: Record<string, string> = {
   "GET people": "?view=me", "GET safety": "?view=blocks", "GET team": `?businessId=${ID}`, "GET setup/venue-settings": `?businessId=${ID}&venueId=${ID}`,
-  "GET wines": "?view=mine", "GET feed": "?view=latest", "GET inbox": "?view=counts", "GET learn": "?view=lessons", "GET producers": "?view=mine", "GET market": "?view=browse", "GET story": "?view=watched", "GET storage": `?view=units&tenantId=${ID}`, "GET bottles": `?view=bottle&id=${ID}`,
+  "GET wines": "?view=mine", "GET feed": "?view=latest", "GET inbox": "?view=counts", "GET learn": "?view=lessons", "GET producers": "?view=mine", "GET reviews": `?view=totals&wineIds=${ID}`, "GET market": "?view=browse", "GET story": "?view=watched", "GET storage": `?view=units&tenantId=${ID}`, "GET bottles": `?view=bottle&id=${ID}`,
 };
 const SESSION = JSON.stringify({ email: "guest@example.test", password: "synthetic" });
 const BODY: Record<string, string> = {
@@ -64,6 +65,7 @@ const BODY: Record<string, string> = {
   "POST inbox": JSON.stringify(inboxRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "leave", chatId: ID, onlyRequest: false } })),
   "POST learn": JSON.stringify(learnRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "unfinish", lessonId: ID } })),
   "POST market": JSON.stringify(marketRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "answer_enquiry", enquiryId: ID } })),
+  "POST reviews": JSON.stringify(reviewsRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "delete_price", priceId: ID } })),
   "POST producers": JSON.stringify(producerRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "leave", pageId: ID, placeId: ID, endTeam: false } })),
   "POST story": JSON.stringify(storyRequestSchema.parse({ version: 1, accountId: ID, operationKey: ID, command: { kind: "watch", wineId: ID } })),
   "POST storage": JSON.stringify(storageRequestSchema.parse({ version: 1, accountId: ID, tenantId: ID, operationKey: ID, command: { kind: "delete_unit", unitId: ID, expectedVersion: 1, takesOut: 0 } })),
