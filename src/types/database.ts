@@ -6962,18 +6962,21 @@ export type Database = {
         Row: {
           added_at: string
           edition_id: string
+          from_entry: boolean
           wine_id: string
           year: number | null
         }
         Insert: {
           added_at?: string
           edition_id?: string
+          from_entry?: boolean
           wine_id: string
           year?: number | null
         }
         Update: {
           added_at?: string
           edition_id?: string
+          from_entry?: boolean
           wine_id?: string
           year?: number | null
         }
@@ -7063,6 +7066,7 @@ export type Database = {
           region_plain: string | null
           style: string | null
           wine_id: string
+          xwines_id: number | null
         }
         Insert: {
           added_at?: string
@@ -7082,6 +7086,7 @@ export type Database = {
           region_plain?: string | null
           style?: string | null
           wine_id?: string
+          xwines_id?: number | null
         }
         Update: {
           added_at?: string
@@ -7101,6 +7106,7 @@ export type Database = {
           region_plain?: string | null
           style?: string | null
           wine_id?: string
+          xwines_id?: number | null
         }
         Relationships: [
           {
