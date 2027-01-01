@@ -43,7 +43,7 @@ select ok(
         'content_reports',
         'moderator_grants', 'moderation_actions',
         'member_media', 'member_media_uses', 'wine_pages', 'wine_page_editions', 'wine_page_links',
-        'storage_units', 'slot_placements', 'slot_events', 'posts', 'comments', 'conversations', 'conversation_members', 'messages',
+        'storage_units', 'slot_placements', 'slot_events', 'posts', 'post_items', 'comments', 'conversations', 'conversation_members', 'messages',
         'lessons', 'lesson_versions', 'lesson_progress', 'wine_watches', 'listings', 'listing_enquiries', 'listing_offers',
         'notices', 'notice_marks', 'wine_reviews', 'wine_review_versions', 'wine_prices', 'producer_pages', 'producer_claims', 'producer_decisions', 'producer_places',
         'producer_invites', 'producer_history', 'producer_saves'
@@ -114,7 +114,7 @@ select ok(
         'content_reports',
         'moderator_grants', 'moderation_actions',
         'member_media', 'member_media_uses', 'wine_pages', 'wine_page_editions', 'wine_page_links',
-        'storage_units', 'slot_placements', 'slot_events', 'posts', 'comments', 'conversations', 'conversation_members', 'messages',
+        'storage_units', 'slot_placements', 'slot_events', 'posts', 'post_items', 'comments', 'conversations', 'conversation_members', 'messages',
         'lessons', 'lesson_versions', 'lesson_progress', 'wine_watches', 'listings', 'listing_enquiries', 'listing_offers',
         'notices', 'notice_marks', 'wine_reviews', 'wine_review_versions', 'wine_prices', 'producer_pages', 'producer_claims', 'producer_decisions', 'producer_places',
         'producer_invites', 'producer_history', 'producer_saves'
@@ -157,7 +157,7 @@ select ok(
         'content_reports',
         'moderator_grants', 'moderation_actions',
         'member_media', 'member_media_uses', 'wine_pages', 'wine_page_editions', 'wine_page_links',
-        'storage_units', 'slot_placements', 'slot_events', 'posts', 'comments', 'conversations', 'conversation_members', 'messages',
+        'storage_units', 'slot_placements', 'slot_events', 'posts', 'post_items', 'comments', 'conversations', 'conversation_members', 'messages',
         'lessons', 'lesson_versions', 'lesson_progress', 'wine_watches', 'listings', 'listing_enquiries', 'listing_offers',
         'notices', 'notice_marks', 'wine_reviews', 'wine_review_versions', 'wine_prices', 'producer_pages', 'producer_claims', 'producer_decisions', 'producer_places',
         'producer_invites', 'producer_history', 'producer_saves'
