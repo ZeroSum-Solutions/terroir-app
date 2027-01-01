@@ -10,7 +10,7 @@ import { BottleHistory } from "./bottle-history";
 import {
   actorOf, alerts, ana, bo, button, CELLAR, comeBack, drink, fails, GIFT, HOME, later, leave, lines, press, pretendBottles, RACK, settle, status, text, TINTO, uuid,
 } from "./bottles-test-helpers";
-import BottlesPage, { metadata } from "./page";
+import BottlesPage, { generateMetadata } from "./page";
 
 let server: ReturnType<typeof pretendBottles>;
 let bottle: string;
@@ -70,7 +70,10 @@ describe("one bottle's history", () => {
     await cleanup();
     await mount(await BottlesPage({ searchParams: Promise.resolve({ id: [bottle, bottle] }) }));
     expect(text()).toContain("This address doesn’t name a bottle.");
-    expect(metadata.title).toBe("Bottle history");
+    for (const id of [bottle, "", [bottle, bottle]]) expect((await generateMetadata({ searchParams: Promise.resolve({ id }) })).title).toBe("Bottle history");
+    await cleanup();
+    await mount(await BottlesPage({ searchParams: Promise.resolve({ id: "" }) }));
+    expect(text()).toContain("This address doesn’t name a bottle.");
   });
 });
 
