@@ -72,7 +72,7 @@ function Bottle({ listing }: { listing: Listing }) {
       </div>
       {own ? null : <div><p className="text-control text-ink-soft">Offered by</p><PersonName person={seller} /><p className="text-control">{stateWords(listing)}</p></div>}
       {note === null ? null : <div><h2 className="font-serif text-subheading font-bold">{own ? "Your note" : "The seller’s note"}</h2><p className="mt-xs whitespace-pre-line wrap-anywhere text-control">{note}</p></div>}
-      {wine ? <AppLink href={`/pilot/wines?${new URLSearchParams({ id: wine.wineId, ...(wine.editionId && { vintage: wine.editionId }) })}`}>See the wine’s page</AppLink> : own ? <AppLink href={COLLECTION}>Go to your collection</AppLink> : null}
+      {wine ? <AppLink href={`/pilot/wines?${new URLSearchParams({ id: wine.wineId, ...(wine.editionId && { edition: wine.editionId }) })}`}>See the wine’s page</AppLink> : own ? <AppLink href={COLLECTION}>Go to your collection</AppLink> : null}
     </div>
   );
 }

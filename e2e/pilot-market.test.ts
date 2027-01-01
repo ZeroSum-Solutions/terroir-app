@@ -108,6 +108,13 @@ test("a member lists a bottle, another asks and offers, and the yes leaves the r
   expect(read.status()).toBe(200);
   for (const secret of [listed, PLACE, SOURCE]) expect(sent).not.toContain(secret);
 
+  // The way to the wine opens the vintage that is listed.
+  await buyer.getByRole("link", { name: "See the wine’s page", exact: true }).click();
+  await buyer.waitForURL(({ pathname }) => pathname === "/pilot/wines");
+  await expect(buyer.getByRole("heading", { level: 1 })).toContainText(name);
+  await expect(buyer.locator('[aria-current="true"]').filter({ hasText: /^2019$/ })).toBeVisible();
+  await buyer.goto(`/pilot/market/listing?id=${listingId}`);
+
   // They ask, and offer.
   await buyer.getByRole("textbox", { name: "Ask the seller", exact: true }).fill("How did you keep it?");
   await press(buyer, "Send");
