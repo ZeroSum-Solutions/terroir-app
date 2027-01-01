@@ -23,9 +23,11 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   an organiser puts them out is removed all the same (`remove_person`), and the removal says that the place had already
  *   ended, whoever ended it.
  * Endings. For 30 days (`CLUB_REPORT_DAYS`) the database keeps each place that ended: whose, under which member id, which
- *   place, when, and whether the person ended it or somebody else did. An invite that did nothing because of a block isn't
- *   kept, and a place that ended with its profile was ended by neither. The person's own way in clears theirs, an invite or a
- *   request doesn't. Four things read it and nothing else shows it: Reports, `is_party`, Notices and `remove_person`.
+ *   place, its `since`, when it ended, and whether the person ended it or somebody else did. An invite that did nothing because
+ *   of a block isn't kept, and a place that ended with its profile was ended by neither. The person's own way in marks theirs,
+ *   an invite or a request doesn't. Four things read the ones without a mark: Reports, `is_party`, Notices and `remove_person`.
+ *   A marked one counts for none of them. It stays its 30 days for Inbox alone, which reads both kinds: whoever comes back can
+ *   still report what was written in the club's room before. Nothing else shows an ending.
  * Organisers. All have the same rights, but only the one who took the role first can close the club, and only an earlier one
  *   can take the role from a later one or put them out (`standsAbove`). So nobody loses a club to somebody they let in. The
  *   club's page names organisers to every member of Terroir, so nobody gets the role without a yes of their own.
