@@ -201,6 +201,27 @@ describe("getting in and out", () => {
     expect([said(), buttons()]).toEqual(["You left the club.", ["Join this club", "Report"]]);
   });
 
+  it("leads those who are in the club to its room, also once it is closed, and nobody else", async () => {
+    const { server } = here, clubId = await server.start("request"), room = () => link("Open the club’s chat")?.getAttribute("href") ?? null, its = `/pilot/inbox/chat?club=${clubId}`;
+    await open(clubId);
+    expect(room()).toBeNull();
+    await press("Ask to join");
+    expect([place(), room()]).toEqual([expect.stringMatching(/^You asked to join/), null]);
+    await server.run(ana, { kind: "admit_person", clubId, memberId: member(bo), from: "asked" });
+    await server.run(ana, { kind: "admit_person", clubId, memberId: member(cy), from: "none" });
+    await comeBack();
+    expect([place(), room()]).toEqual([expect.stringMatching(/^You’re a member/), its]);
+    await signIn(server, cy);
+    expect([place(), room()]).toEqual([expect.stringMatching(/^You’re invited/), null]);
+    await signIn(server, ana);
+    expect([place(), room()]).toEqual([expect.stringMatching(/^You run this club/), its]);
+    await signIn(server, null);
+    expect(room()).toBeNull();
+    await server.run(ana, { kind: "close_club", clubId });
+    await signIn(server, bo);
+    expect([place(), room()]).toEqual([expect.stringMatching(/^You’re a member/), its]);
+  });
+
   it("says who decides, asks where an organiser says yes, and takes the request back", async () => {
     const page = await open(await here.server.start("request"));
     expect(page.textContent).toContain("An organiser says yes or no.");
@@ -307,7 +328,7 @@ describe("getting in and out", () => {
     await press("Join this club");
     expect([said(), place(), buttons()]).toEqual(["You’re in.", "You’re a member", ["Report"]]);
     await release();
-    expect(place()).toBe("You’re a memberMembersLeave the club");
+    expect(place()).toBe("You’re a memberOpen the club’s chatMembersLeave the club");
     await press("Leave the club");
     here.server.nextRead = [noAnswer()];
     await press("Leave");
@@ -335,7 +356,7 @@ describe("getting in and out", () => {
     await comeBack();
     await release();
     // The card says already where they are, and it took the focus of the button that went.
-    expect([said(), place(), focused()]).toEqual(["You’re in.", "You’re a memberMembersLeave the club", place()]);
+    expect([said(), place(), focused()]).toEqual(["You’re in.", "You’re a memberOpen the club’s chatMembersLeave the club", place()]);
   });
 
   it("says no more what was done when the club says otherwise", async () => {
@@ -469,7 +490,7 @@ describe("the offer to run a club", () => {
     await press("Close it for good");
     expect(place()).toBe("You run this club");
     await release();
-    expect([said(), page.textContent?.includes("Porto · Closed · 1 member"), place()]).toEqual(["The club is closed.", true, "You run this clubMembersLeave the club"]);
+    expect([said(), page.textContent?.includes("Porto · Closed · 1 member"), place()]).toEqual(["The club is closed.", true, "You run this clubOpen the club’s chatMembersLeave the club"]);
     await press("Leave the club");
     expect(focused()).toBe("Leave the club? You won’t run it any more. This club is closed. If you leave, you can’t read it any more.");
   });
@@ -483,7 +504,7 @@ describe("when something goes wrong", () => {
     await press("Join this club");
     expect([alertText()?.includes("we don’t know if this was saved"), focused()]).toEqual([true, alertText()]);
     await release();
-    expect([alertText(), place()]).toEqual(["We didn’t get a clear answer, so we looked again. This page shows how it is now.", `You’re a member${alertText()}MembersLeave the club`]);
+    expect([alertText(), place()]).toEqual(["We didn’t get a clear answer, so we looked again. This page shows how it is now.", `You’re a member${alertText()}Open the club’s chatMembersLeave the club`]);
   });
 
   it("says once that there is no connection, not in two places", async () => {
