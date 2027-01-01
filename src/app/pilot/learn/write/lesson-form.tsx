@@ -219,8 +219,13 @@ export function LessonForm({ accountId, authors = [], lesson, right, shown, fail
           {typed ? <AskFirst label="Throw away" question="Throw away what you typed here? You can’t undo this." yes="Throw it away" no="Keep it" busy={busy} onYes={() => close(true)} /> : null}
         </div>
       </form>
-      {/* Beside the form and not in it: finding a wine would publish the lesson too. */}
-      {choosing ? <WineChoice words={typed && !kept ? WINE_WORDS : { ...WINE_WORDS, then: `${WINE_WORDS.then} This tab keeps what you typed.` }} opener={addWine} onClose={() => setChoosing(false)} onChoose={choseWine} /> : null}
+      {/* Beside the form and not in it: finding a wine would publish the lesson too. Hidden here as well, because a sheet can be seen and used inside a part that can't. */}
+      {choosing ? (
+        <div hidden={!shown}>
+          <WineChoice words={{ ...WINE_WORDS, leaving: !typed ? undefined : kept ? "This tab keeps what you typed." : "Do that in a new tab, because this device can’t keep what you typed." }}
+            opener={addWine} onClose={() => setChoosing(false)} onChoose={choseWine} />
+        </div>
+      ) : null}
     </Own>
   );
 }

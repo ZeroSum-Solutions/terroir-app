@@ -1,6 +1,6 @@
 import type { z } from "zod";
 
-import { lessonContentSchema, lessonNoteSchema, lessonSourceSchema, LESSON_LIMITS, type LearnRead, type LessonContent, type LessonWine } from "@/domains/pilot/learn/port";
+import { lessonContentSchema, lessonNoteSchema, lessonSourceSchema, LESSON_LIMITS, type LearnRead, type LessonContent, type LessonWine, type NamedWine } from "@/domains/pilot/learn/port";
 import { wineWords } from "@/domains/pilot/wines/port";
 
 import { readDraft, saveDraft } from "../../setup/setup-api";
@@ -65,7 +65,9 @@ export function keptOf(text: string | null): Kept | null {
     const kept = JSON.parse(text ?? "null") as Kept | null;
     if (kept === null || typeof kept.base !== "number") return null;
     const parts = [kept.unsure, kept.draft.sections, kept.draft.sources, kept.draft.wines];
-    return typeof kept.draft.title === "string" && parts.every(Array.isArray) && kept.draft.wines.every(({ words }) => typeof words === "string") ? kept : null;
+    if (typeof kept.draft.title !== "string" || !parts.every(Array.isArray)) return null;
+    // An earlier form kept the parts of a wine's name and not its words.
+    return { ...kept, draft: { ...kept.draft, wines: (kept.draft.wines as (Omit<Wine, "words" | "added"> & NamedWine & Partial<Wine>)[]).map((wine) => ({ ...wine, words: wine.words ?? wineWords(wine), added: wine.added ?? false })) } };
   } catch {
     return null;
   }

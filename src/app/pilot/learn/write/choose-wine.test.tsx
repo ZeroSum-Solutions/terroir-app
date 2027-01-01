@@ -5,7 +5,7 @@ import { LESSON_LIMITS, type LearnRead } from "@/domains/pilot/learn/port";
 import { MEMBER_ORIGIN } from "@/domains/pilot/wines/port";
 import { cleanup, mount } from "@/test/render";
 
-import { button, content, mo, press, pretendLearn, publish, settle, type, uuid, v2019, wine } from "../learn.test-helper";
+import { button, content, keepNothing, mo, press, pretendLearn, publish, settle, type, uuid, v2019, wine } from "../learn.test-helper";
 import { LessonForm } from "./lesson-form";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
@@ -123,6 +123,24 @@ describe("a wine for a lesson", () => {
     expect(page.textContent).toBe("revise: done");
   });
 
+  it.each([["nothing", false, ""], ["something", false, "This tab keeps what you typed."], ["something", true, "Do that in a new tab, because this device can’t keep what you typed."]])("says what becomes of the words when the wine has no page yet: %s typed, the device keeps nothing: %s", async (typed, full, says) => {
+    if (full) keepNothing();
+    server.learn.wines.clear();
+    const page = await open();
+    if (typed === "something") await type(page, "Title", "Why cork matters");
+    await choose(page);
+    const lines = [...sheet()!.querySelectorAll("p")].map(({ textContent }) => textContent);
+    expect(lines.filter((line) => line.startsWith("You can add it yourself."))).toEqual(says ? [`You can add it yourself. ${says}`] : []);
+    expect(lines.join(" ")).not.toContain("undefined");
+  });
+
+  it("is read out again when the same one is chosen again", async () => {
+    const page = await open();
+    await choose(page, "Slope", "2019");
+    await press(page, "Add a wine");
+    expect(said(page)).toBe("");
+  });
+
   it("leaves the lesson as it is when nothing is chosen", async () => {
     const page = await open();
     await press(page, "Add a wine");
@@ -134,7 +152,10 @@ describe("a wine for a lesson", () => {
     const page = await open();
     await press(page, "Add a wine");
     await type(sheet()!, "Producer, wine or year", "Example");
-    for (const shown of [false, true]) await act(async () => setHere({ shown, failed: false }));
+    for (const shown of [false, true]) {
+      await act(async () => setHere({ shown, failed: false }));
+      expect(sheet()?.closest("[hidden]") === null).toBe(shown);
+    }
     expect(sheet()?.querySelector("input")?.value).toBe("Example");
     for (const shown of [false, true]) {
       await act(async () => setHere({ shown, failed: !shown }));

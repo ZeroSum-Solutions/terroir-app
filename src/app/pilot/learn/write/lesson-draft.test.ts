@@ -90,7 +90,12 @@ describe("words that this tab kept", () => {
     expect(keptOf(JSON.stringify(kept))).toEqual(kept);
   });
 
-  it.each([null, "{", "7", "{}", JSON.stringify({ ...kept, base: undefined }), JSON.stringify({ ...kept, unsure: undefined }), JSON.stringify({ ...kept, draft: { ...draft, wines: undefined } }), JSON.stringify({ ...kept, draft: { ...draft, title: 7 } }), JSON.stringify({ ...kept, draft: { ...draft, wines: lesson.wines } })])("are none when they can't be read: %s", (text) => {
+  it("come back from an earlier form too, which kept its wines in another way", () => {
+    const before = { ...kept, draft: { ...draft, title: "An hour of typing", wines: lesson.wines.map((wine) => ({ ...wine, off: false })) } };
+    expect(keptOf(JSON.stringify(before))).toMatchObject({ draft: { title: "An hour of typing", wines: draft.wines } });
+  });
+
+  it.each([null, "{", "7", "{}", JSON.stringify({ ...kept, base: undefined }), JSON.stringify({ ...kept, unsure: undefined }), JSON.stringify({ ...kept, draft: { ...draft, wines: undefined } }), JSON.stringify({ ...kept, draft: { ...draft, title: 7 } })])("are none when they can't be read: %s", (text) => {
     expect(keptOf(text)).toBeNull();
   });
 });
