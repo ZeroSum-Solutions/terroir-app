@@ -691,7 +691,7 @@ them, so they know listings and enquiries.
 - **A listing changes no stock.** The trigger on `physical_bottles` only marks the listing of a bottle that was opened or taken out,
   and ends its waiting offers. It refuses no stock change. A stock change of a listed bottle waits for an offer on it that is being accepted.
 - **Nothing here takes a payment or ships.** The two people finish the sale outside Terroir. The bottle stays in the seller's
-  collection, because no command takes it out after a sale. An accepted offer opens a chat between them, in the tables of 0216. Writing in it needs the switch `message`.
+  collection until they take it out as sold (0227). An accepted offer opens a chat between them, in the tables of 0216. Writing in it needs the switch `message`.
 - **The wording that both sides agree to is test text** (`market-terms-test-1`). The owner supplies the real one before people outside
   the team use Market. It is in `market_terms()` and in the app's `MARKET_TERMS`, and both change together.
 - **The undo stops once a listing exists**, also one that ended, or a report or a decision about one, with
@@ -835,12 +835,33 @@ joins or sets up a restaurant waits too, and so does a change to an account. App
 - **Take 0228 back before 0227, and before 0197, 0193, 0178, 0176 or 0175.** It relies on all of them, and the database does not
   stop them being taken back first.
 
+### Migration 0229 on a database in use
+
+0229 adds the notices of the Inbox: two empty tables, a trigger on `member_profiles` and one on `member_blocks`. It replaces the functions
+behind a follow and a comment, which give notices from then on, and the counts of the Inbox. Nothing that was done before gives one.
+
+- **It waits for people who join, change or close a profile, or block somebody**, and they wait for it, for the moment in which the triggers
+  go in.
+- **Nobody can switch notices off.** What they are about has its own switch: while comments are off, there are no notices of comments.
+- **A notice shows only what its reader may see at that moment.** A list that got shorter is no fault: something was deleted or hidden,
+  somebody was blocked or muted, or a person withdrew their consent. The row is still there, and it comes back when that ends. Only the
+  notices of a follow don't come back after a block, because the block ended the follow.
+- **Known limit: one read asks about 200 notices at most.** When 200 new ones on top can't be shown, a page is empty and still leads on, and
+  the number of new ones leaves out those below. A deleted comment doesn't count for the 200, and somebody who was blocked counts once.
+- **The number of new ones takes longer the more there are**, up to about 0.2 seconds for a hundred or more.
+- **A profile that closes takes its notices along.** What it did stays in the other people's rows, and no list shows it.
+- **A later trigger on these two tables** must have a name that sorts before `member_profiles_zz_notices_trg` and
+  `member_blocks_zz_notices_trg`, and must not give or forget a notice. A migration that needs that adds it to `end_notices`, which then
+  locks the notices of everybody concerned at once. Two triggers that each took such a lock would stop two people who close their
+  profiles at the same moment. The suite of 0229 checks both rules.
+- **The undo stops once anybody has a notice or has marked theirs as seen**, with `NOTICES_DOWN_REQUIRES_NO_ROWS`. From then on, repair forward.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227` and `0228`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228` and `0229`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] Public sign-up is off in Auth: `GET /auth/v1/settings` answers `"disable_signup": true`, also after the last change to Auth's settings.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.

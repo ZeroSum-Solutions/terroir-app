@@ -54,10 +54,11 @@ const MEMBER_MIGRATIONS = [
   "0226_personal_bottles_of_wine",
   "0227_personal_bottle_out",
   "0228_personal_wine_year",
+  "0229_notices",
 ];
 /** Down files of member migrations that build on the stock functions of 0197, the last one first. */
 const STOCK_AFTER_0197 = ["supabase/migrations/down/0228_personal_wine_year.down.sql", "supabase/migrations/down/0227_personal_bottle_out.down.sql"];
-const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports,public.moderation_actions,public.moderator_grants,public.member_media,public.wine_pages,public.wine_page_links,public.storage_units,public.slot_placements,public.slot_events,public.posts,public.comments,public.wine_watches,public.wine_reviews,public.wine_review_versions,public.wine_prices,public.conversations,public.conversation_members,public.messages,public.lessons,public.lesson_versions,public.lesson_progress,public.listings,public.listing_enquiries,public.listing_offers,public.producer_pages,public.producer_claims,public.producer_decisions,public.producer_places,public.producer_invites,public.producer_history,public.producer_saves,public.collection_year_corrections,member_internal.allowance_uses,member_internal.requests cascade;"
+const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.notices,public.notice_marks,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports,public.moderation_actions,public.moderator_grants,public.member_media,public.wine_pages,public.wine_page_links,public.storage_units,public.slot_placements,public.slot_events,public.posts,public.comments,public.wine_watches,public.wine_reviews,public.wine_review_versions,public.wine_prices,public.conversations,public.conversation_members,public.messages,public.lessons,public.lesson_versions,public.lesson_progress,public.listings,public.listing_enquiries,public.listing_offers,public.producer_pages,public.producer_claims,public.producer_decisions,public.producer_places,public.producer_invites,public.producer_history,public.producer_saves,public.collection_year_corrections,member_internal.allowance_uses,member_internal.requests cascade;"
   + "set local storage.allow_delete_query='true';delete from storage.objects where bucket_id='member-media';set local storage.allow_delete_query='false';"
   // The ledger lets nobody delete a row, so its guards are off for the operations that the older schema can't hold, and what they wrote.
   + "set local session_replication_role='replica';create temporary table gone_ops on commit drop as select id from public.stock_operations where kind in ('collection_take_out','collection_year');"
@@ -70,6 +71,10 @@ const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,pub
  * row there, and wants this error from it. The rows need no members, so foreign keys are off while they are written.
  */
 const REFUSALS = {
+  "0229_notices": { error: "NOTICES_DOWN_REQUIRES_NO_ROWS", rows: {
+    "a notice": "insert into public.notices(to_id,by_id,kind,at) values(gen_random_uuid(),gen_random_uuid(),'followed',clock_timestamp());",
+    "a mark": "insert into public.notice_marks(member_id,seen_to) values(gen_random_uuid(),clock_timestamp());",
+  } },
   "0217_lessons": { error: "LESSONS_DOWN_REQUIRES_NO_ROWS", rows: {
     "a lesson": "insert into public.lessons default values;",
     "a removed lesson": "insert into public.lessons(removed_at,removed_by) values(clock_timestamp(),gen_random_uuid());",
