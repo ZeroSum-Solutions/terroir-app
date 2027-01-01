@@ -1,0 +1,4 @@
+/* A club's name is as long as its organiser made it, so it is set smaller than our own titles. */
+.head h1.name { font-size: clamp(32px, 9vw, 56px); line-height: 1.05; overflow-wrap: anywhere; }
+/* What an organiser wrote, with their own line breaks. Each line runs in the direction of its own script. */
+.written { white-space: pre-line; overflow-wrap: anywhere; unicode-bidi: plaintext; }
