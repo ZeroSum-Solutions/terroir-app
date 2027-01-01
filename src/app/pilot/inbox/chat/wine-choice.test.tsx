@@ -181,7 +181,8 @@ describe("the list of wines", () => {
     expect(link?.getAttribute("href")).toBe("/pilot/wines?entry=77");
     expect(link?.textContent).toContain(`Close spelling. From ${CATALOGS.xwines.name}`);
     expect(buttons().filter((words) => words?.includes("Reserva"))).toHaveLength(1);
-    expect(page()).toContain("These have no page here yet. Open one and add it.");
+    expect(page()).toContain("These have no page here yet. Open one and add it. Then you can choose it in your message.");
+    expect(document.querySelector('form[role="search"] ul[aria-label="Wines that can go into a message"]')?.textContent).toContain("Reserva");
     expect(page()).not.toContain("Your photos don’t");
   });
 

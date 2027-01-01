@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MEMBER_ORIGIN, type FoundWine } from "@/domains/pilot/wines/port";
 import { cleanup, click, mount } from "@/test/render";
 
+import { ADD_ADDRESS } from "../wines/find-address";
+import { entryAddress } from "../wines/wines-api";
 import { button, settle } from "./inbox-test-helpers";
 import { WineChoice, type ChosenWine, type WineChoiceWords } from "./wine-choice";
 
@@ -20,6 +22,7 @@ const LIST = { list: "Wines that can go on this list", then: "Then you can put i
 const chosen = vi.fn<(wine: ChosenWine) => void>();
 /** What the page that the sheet stands on says when it is asked if it may be left. */
 const asked = vi.fn<(event: Event) => void>();
+const destinations = () => asked.mock.calls.map(([event]) => (event as CustomEvent<{ destination: string }>).detail.destination);
 
 beforeEach(() => {
   chosen.mockClear();
@@ -101,18 +104,18 @@ describe("the sheet that finds a wine, on any page", () => {
     expect(sheet()?.textContent).toContain(`You can add it yourself. ${leaving}`);
   });
 
-  it.each([["Les", "Les Pierres"], ["Nothing like it", "Add a wine"]])("closes before the page is asked if it may be left (%s)", async (text, link) => {
+  it.each([["Les", "Les Pierres", entryAddress({ catalog: "xwines", entryId: "7" }, null)], ["Nothing like it", "Add a wine", ADD_ADDRESS]])("closes before the page is asked if it may be left (%s)", async (text, link, address) => {
     let seen: unknown;
     asked.mockImplementation((event) => { seen = [sheet(), focused()]; event.preventDefault(); });
     await look(text);
     expect(await follow(link)).toBe(false);
     expect(seen).toEqual([null, "Put a wine on the list"]);
-    expect(asked).toHaveBeenCalledTimes(1);
+    expect(destinations()).toEqual([address]);
   });
 
-  it("stays, and asks nobody, when the link opens another tab", async () => {
+  it.each([{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }])("stays, and asks nobody, when the link opens another tab (%o)", async (keys) => {
     await look("Les");
-    expect(await follow("Les Pierres", { ctrlKey: true })).toBe(true);
+    expect(await follow("Les Pierres", keys)).toBe(true);
     expect(sheet()).not.toBeNull();
     expect(asked).not.toHaveBeenCalled();
   });

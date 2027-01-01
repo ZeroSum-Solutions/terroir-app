@@ -35,7 +35,7 @@ export type WineChoiceWords = {
 /** Finds a wine, and then its vintage. Only a wine that has a page can be chosen: whoever reads of it opens it there. */
 export function WineChoice({ words, opener, onChoose, onClose }: {
   words: WineChoiceWords; /** The button that it came from, which gets the focus back. */ opener: RefObject<HTMLButtonElement | null>;
-  /** The sheet stays open until the page takes it away. */ onChoose: Choose; onClose: () => void;
+  /** The page takes the sheet away at once after either, in the same call: another choice can come from one that stays. */ onChoose: Choose; onClose: () => void;
 }) {
   const [typed, setTyped] = useState("");
   /** Each search starts a new list, also one for the same words. */
