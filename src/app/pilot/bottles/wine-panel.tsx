@@ -89,7 +89,7 @@ function YourBottles({ wineId, editionId, accountId }: WinePanelProps & { accoun
         ) : null}
         {failed === null ? null : (
           <Failed
-            retry={retry} words={isLost && held !== null ? OVER : FAILED}
+            retry={retry} words={isLost && rows.length > 0 ? OVER : FAILED}
             onRetry={() => {
               // This button goes while the list is read.
               if (failed.task === "more") goOn(); else heading.current?.focus({ preventScroll: true });

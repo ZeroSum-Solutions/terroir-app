@@ -161,6 +161,12 @@ describe("bottles that can't be loaded", () => {
     expect([seen().length, status(), alerts()]).toEqual([1, "", []]);
   });
 
+  it("are not called more bottles when none are here", async () => {
+    server.next = [fails("BOTTLES_REQUEST_INVALID", 400)];
+    await open();
+    expect(alerts()).toEqual([FAILED]);
+  });
+
   it("are read again when the connection returns", async () => {
     server.bottles.add(actorOf(ana), OF_2016);
     server.next = ["lost"];
@@ -238,6 +244,20 @@ describe("many bottles", () => {
     expect(server.reads).toHaveLength(2);
     await read.go();
     expect([document.activeElement, button(MORE)?.getAttribute("aria-disabled")]).toEqual([button(MORE), null]);
+  });
+
+  it("leave somebody alone who is elsewhere when the connection returns", async () => {
+    server.bottles.add(actorOf(ana), { ...OF_2016, count: BOTTLES_PAGE_LIMIT + 1 });
+    await mount(<><input aria-label="A note" /><WinePanel {...wine} /></>);
+    await settle();
+    await press(MORE);
+    server.next = ["lost"];
+    await press(MORE);
+    const note = document.querySelector("input")!;
+    note.focus();
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    await settle();
+    expect([seen().length, document.activeElement]).toEqual([BOTTLES_PAGE_LIMIT + 1, note]);
   });
 
   it("can be read from the start when there is no going on", async () => {
