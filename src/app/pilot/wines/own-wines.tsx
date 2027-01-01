@@ -10,6 +10,7 @@ import { focusIsFree } from "../people/use-focus-trail";
 import { mayPass } from "../setup/held-screen";
 import { CARD, type Refused } from "../setup/setup-api";
 import { useRetryOnReconnect } from "../shell/connection-notice";
+import { announceLinkChange } from "./use-link-changes";
 import { isFinal, NOT_READY, readMine, sendLink, type LinkCommand } from "./wines-api";
 
 type OwnWine = WinesRead<"mine">["wines"][number];
@@ -96,8 +97,9 @@ export function OwnWines({ wineId, accountId, check }: { wineId: string; account
     if (sent.ok && kind === "link") setChoosing(false);
     if (sent.ok && kind === "unlink") linked.drop(keyOf(wine));
     setSaid(sent.ok ? { tone: "ok", text: DONE[kind], kind } : { tone: "risk", text: sent.message, kind });
-    // Also after a refusal or no answer: the list then shows what is stored.
+    // Also after a refusal or no answer: the list and the other parts of the page then show what is stored.
     setVersion((value) => value + 1);
+    announceLinkChange();
   }
 
   return (

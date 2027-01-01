@@ -1,9 +1,10 @@
-import { act } from "react";
+import { act, useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { WINES_REFUSALS } from "@/domains/pilot/wines/port";
 import { cleanup, click, mount } from "@/test/render";
 import { OwnWines } from "./own-wines";
+import { useLinkChanges } from "./use-link-changes";
 import { ADA, BEN, button, installWinesServer, later, LINKED, own, refusal, server, uuid, visible, WINE } from "./wines.test-helper";
 
 installWinesServer();
@@ -183,6 +184,31 @@ describe("the reader's own bottles of a wine", () => {
     expect(rows(page)).toEqual([]);
     await click(button(page, "Try again"));
     expect(rows(page)).toHaveLength(2);
+  });
+
+  it("has the other parts of the page read again once a press is answered or lost, without asking who is here", async () => {
+    server.account = ADA;
+    server.wines = [own(1)];
+    const read = vi.fn(), asked = vi.fn(), gate = later();
+    function Panel() {
+      const changes = useLinkChanges();
+      useEffect(() => { read(changes); }, [changes]);
+      return null;
+    }
+    window.addEventListener("terroir:session-changed", asked);
+    const page = await mount(<><Panel /><OwnWines wineId={WINE} accountId={ADA} check={0} /></>);
+    await click(button(page, "Link one of your wines"));
+    server.onSend = async (reply) => { await gate.wait; return reply(); };
+    await click(button(page, row("This one", 1)));
+    // Not before the answer: it would read what was there before.
+    expect(read).toHaveBeenCalledTimes(1);
+    await gate.release();
+    expect(read).toHaveBeenCalledTimes(2);
+    server.onSend = async (reply) => { reply(); throw new TypeError("Network lost"); };
+    await click(button(page, row("Remove link", 1)));
+    expect(read).toHaveBeenCalledTimes(3);
+    window.removeEventListener("terroir:session-changed", asked);
+    expect(asked).not.toHaveBeenCalled();
   });
 
   it("asks who is here when someone else is signed in now", async () => {
