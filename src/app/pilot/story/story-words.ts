@@ -1,3 +1,4 @@
+import type { EventTime } from "@/domains/pilot/clubs/port";
 import { FORMER_MEMBER, NAME_HIDDEN, type Audience } from "@/domains/pilot/people/port";
 import type { StoryDate, StoryEntry, StoryKind, StorySource } from "@/domains/pilot/story/port";
 
@@ -22,13 +23,13 @@ export function dateWords(date: StoryDate, locale?: string, timeZone?: string): 
 }
 
 /** The clock on the wall where the tasting is, and the place whose clock it is, because the reader may be far away. */
-export function startWords({ startsLocal, timeZone }: { startsLocal: string; timeZone: string }, locale?: string): string {
+export function startWords({ startsLocal, timeZone }: Pick<EventTime, "startsLocal" | "timeZone">, locale?: string): string {
   const starts = parts(locale, "UTC", { ...DAY, hour: "numeric", minute: "2-digit" }).format(new Date(`${startsLocal}:00Z`));
   return `${starts}, ${timeZone.split("/").at(-1)!.replaceAll("_", " ")} time`;
 }
 
 /** The date that an entry stands under. */
-export const entryDate = (entry: StoryEntry, locale?: string) => (entry.kind === "club_event" ? startWords(entry, locale) : dateWords(entry.date, locale));
+export const entryDate = (entry: StoryEntry, locale?: string) => (entry.kind === "club_event" ? startWords(entry.time, locale) : dateWords(entry.date, locale));
 
 /** With its word, because a bare year beside a date reads like another date. */
 export function vintageWords(vintages: StoryEntry["vintages"]): string {
