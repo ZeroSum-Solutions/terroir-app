@@ -573,14 +573,18 @@ describe("changing its rows", () => {
 
 describe("until what is saved is on the page", () => {
   const why = () => document.querySelector("[data-why]");
-  /** Another phone changes the rack while the form is open, and there is no connection when the person wants to see that. */
-  async function lostAfterRefusal() {
+  /** Another phone changes the rack while the form is open. */
+  async function changedMeanwhile() {
     await open();
     await press("Change");
     const { rows, place, look } = (await stored())!;
     await command(server, {
       kind: "change_unit", unitId, expectedVersion: 1, name: "Theirs", look, placeId: place.placeId, photo: null, takesOut: 0, rows: rows.map((row) => ({ ...row, from: { row: 1, shift: 0 } })),
     });
+  }
+  /** There is no connection when the person wants to see that. */
+  async function lostAfterRefusal() {
+    await changedMeanwhile();
     await send();
     server.nextRead = ["lost"];
     await press("See what is saved");
@@ -647,6 +651,14 @@ describe("until what is saved is on the page", () => {
     expect(document.activeElement).toBe(button("Change"));
     await press("Change");
     expect(document.activeElement).toBe(why());
+  });
+
+  it("says why a link is turned away when another phone changed it before anything was sent", async () => {
+    await changedMeanwhile();
+    await fill({ Name: "Mine" });
+    await comeBack();
+    await act(async () => { requestWorkspaceNavigation("/pilot/discovery"); });
+    expect(alerts()).toEqual(["This was changed after you opened it, so it can’t be saved. Press See what is saved before you leave."]);
   });
 
   it("says that it is gone when another phone deleted it while the form was open", async () => {

@@ -29,6 +29,13 @@ export const unitHref = (tenantId: string, unitId: string) => `/pilot/storage/un
 export const foundHref = (tenantId: string, unitId: string, bottleId: string) => `${unitHref(tenantId, unitId)}&${new URLSearchParams({ bottle: bottleId })}`;
 export const collectionHref = (tenantId: string) => `/pilot/collection?${new URLSearchParams({ tenantId })}`;
 
+/** Why a link on the page was turned away. `open` is for what was not sent yet, or was refused and can still be put right. */
+export function stayWords({ busy, isOld, unsure }: { busy: boolean; isOld: boolean; unsure: boolean }, open: string): string {
+  if (busy) return "This is still being sent. Wait for the answer before you leave.";
+  if (isOld) return "This was changed after you opened it, so it can’t be saved. Press See what is saved before you leave.";
+  return unsure ? "We don’t know if this was saved. Send it again, or press See what is saved, before you leave." : open;
+}
+
 /** Where a person can put right why they may not add or change a unit now. */
 export function wayOut(code: string): { href: string; label: string } | null {
   if (code === "PEOPLE_NOT_JOINED") return { href: "/pilot/people/join", label: "Join" };

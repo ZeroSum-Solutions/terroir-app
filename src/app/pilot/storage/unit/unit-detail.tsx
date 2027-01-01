@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { guarded } from "@/lib/pilot/guarded-link";
 import type { StorageUnit } from "@/domains/pilot/storage/port";
-import { Photo } from "../../media/photo";
+import { useSettledPress } from "../../safety/settled-press";
 import styles from "../../service/pilot-flow.module.css";
 import { CARD, useLeaveGuardWithWords } from "../../setup/setup-api";
 import { CellarOnly, Failed, Named, OFF } from "../cellar-only";
@@ -16,9 +16,13 @@ import { UnitForm } from "../unit-form";
 import { count, filledWords, placeWords, sizeWords, storageHref, whereWords } from "../unit-words";
 import { useStorageCommand, useStorageRead, type Cellar } from "../use-storage";
 import { DeleteUnit } from "./delete-unit";
+import { FitPhoto } from "./fit-photo";
+import { PhotoWithSlots } from "./photo-stage";
 import { SlotMap, type Step } from "./slot-map";
 
 const TITLE = "Storage unit";
+/** What takes the place of the slots, and has a button that opens it. */
+type Part = "change" | "delete" | "fit";
 
 /** One rack, fridge or bin: what it is, where it stands, its photo and how full it is, and the way to change or delete it. */
 export function UnitDetail() {
@@ -40,7 +44,7 @@ function Unit({ id, wanted, cellar }: { id: string; wanted: string | null; cella
   const held = useLeaveGuardWithWords(command.busy || (command.unsure && canResend), command.busy ? "Your change is still being saved. Wait for the answer before you leave."
     : "We don’t know yet if your last change was saved. Press Send again before you leave.");
   const removal = useStorageCommand(cellar);
-  const [doing, setDoing] = useState<"change" | "delete" | null>(null);
+  const [doing, setDoing] = useState<Part | null>(null);
   const [saved, setSaved] = useState(false);
   // It says so of what was sent before.
   if (saved && (command.busy || command.problem !== null)) setSaved(false);
@@ -53,10 +57,13 @@ function Unit({ id, wanted, cellar }: { id: string; wanted: string | null; cella
   const stay = useLeaveGuardWithWords(removal.busy, "This is still being deleted. Wait for the answer before you leave.");
   const [lit, setLit] = useState(wanted !== null);
   /** The part that was closed last, so its button takes the focus back. */
-  const closed = useRef<"change" | "delete" | null>(null);
+  const closed = useRef<Part | null>(null);
   const buttons = useRef<HTMLDivElement>(null);
+  // They come under the finger that closed a part, and the second half of a double tap there would open another one.
+  const settledPress = useSettledPress(doing);
+  const buttonFor = (part: Part) => buttons.current?.querySelector<HTMLElement>(`[data-for="${part}"]`);
   useEffect(() => {
-    if (doing === null && closed.current) buttons.current?.querySelector<HTMLElement>(`[data-for="${closed.current}"]`)?.focus();
+    if (doing === null && closed.current) (buttonFor(closed.current) ?? buttonFor("change"))?.focus();
   }, [doing]);
   const page = useRef<HTMLDivElement>(null);
   /** Why nothing can be changed now. It can stand far above the buttons. */
@@ -64,12 +71,15 @@ function Unit({ id, wanted, cellar }: { id: string; wanted: string | null; cella
   // Without a word the person would take what the page shows for what is saved. After a save there is one beside the buttons.
   const unread = stale && refused !== null && !saved;
   useEffect(() => { if (unread && buttons.current?.contains(document.activeElement)) showWhy(); }, [unread]);
+  // Another phone can take the photo off, and the button that has the focus goes with it.
+  const pictured = Boolean(value?.unit.photo);
+  useEffect(() => { if (!pictured && closed.current === "fit" && document.activeElement === document.body) buttonFor("change")?.focus({ preventScroll: true }); }, [pictured]);
 
   /** Gone, but what the person typed stays until they stop, also while it is looked for again. The server saves nothing for it any more. */
   const shown = value ?? (doing === "change" ? seen : null);
-  // Any other refusal can mean that they may not see it any more, so the form goes for good.
-  if (!value && doing === "change" && refused && refused.code !== "STORAGE_NOT_FOUND" && refused.code !== "unknown") setDoing(null);
-  /** The last change of the slots was saved. It is said when they are not there to show it. */
+  // Any other refusal can mean that they may not see it any more, so the form goes for good. So do the corners on the photo of a unit that is gone.
+  if (!value && refused && refused.code !== "unknown" && (doing === "fit" || (doing === "change" && refused.code !== "STORAGE_NOT_FOUND"))) setDoing(null);
+  /** The last change of the slots was saved. It is said when they are not there to show it, unless the person went on to something else. */
   const [settled, setSettled] = useState(false);
   const [sending, setSending] = useState(command.busy);
   if (sending !== command.busy) {
@@ -116,12 +126,13 @@ function Unit({ id, wanted, cellar }: { id: string; wanted: string | null; cella
   const close = (again: boolean, done = false) => { closed.current = doing; setDoing(null); setSaved(done); if (again) reload(); };
   /** What was sent from the slots, or the newest picture of them, comes first. Meanwhile the buttons do nothing, and keep the focus. */
   const waiting = command.busy || command.problem !== null || stale;
-  const begin = (part: "change" | "delete") => ({
+  const begin = (part: Part) => ({
     "data-for": part, "aria-disabled": waiting || undefined, className: OFF,
   });
-  function start(part: "change" | "delete") {
+  function start(part: Part) {
     if (waiting) return refused || command.problem ? showWhy() : undefined;
     setSaved(false);
+    setSettled(false);
     if (part === "delete" && value) setDoomed(value.unit);
     setLit(false);
     setDoing(part);
@@ -144,10 +155,11 @@ function Unit({ id, wanted, cellar }: { id: string; wanted: string | null; cella
           </p>
         </section>
         {doing === "change" ? <UnitForm cellar={cellar} opened={shown} onSaved={() => close(true, true)} onClose={(again) => close(again)} reload={reload} />
+          : doing === "fit" ? <FitPhoto cellar={cellar} opened={shown} onSaved={() => close(true, true)} onClose={close} />
           : doing === "delete" ? <DeleteUnit command={removal} unit={doomed ?? unit} done={gone} onDeleted={deleted} onClose={close} /> : (
             <>
               <SlotMap cellar={cellar} opened={shown} command={command} last={last} setLast={setLast} stale={stale} old={old} refused={refused} wanted={lit ? wanted : null} onSeen={() => setLit(false)} reload={reload} />
-              {unit.photo ? <Photo photo={unit.photo} /> : null}
+              {unit.photo ? <PhotoWithSlots opened={shown} photo={unit.photo} lit={(lit && !stale && !old && !refused && shown.bottles.find(({ bottle }) => bottle.bottleId === wanted)) || null} /> : null}
             </>
           )}
         {stay}
@@ -156,7 +168,8 @@ function Unit({ id, wanted, cellar }: { id: string; wanted: string | null; cella
           {/* Always there, so that a screen reader hears the words arrive. */}
           <p role="status" className="text-control font-medium">{saved ? "Your changes are saved." : (stale || !value) && !refused ? "Loading what is saved…" : ""}</p>
           {doing === null ? (
-            <div ref={buttons} className="flex flex-wrap gap-sm">
+            <div ref={buttons} className="flex flex-wrap gap-sm" onClickCapture={settledPress}>
+              {unit.photo ? <PressButton {...begin("fit")} onClick={() => start("fit")}>Fit the slots to the photo</PressButton> : null}
               <PressButton {...begin("change")} onClick={() => start("change")}>Change</PressButton>
               <PressButton {...begin("delete")} onClick={() => start("delete")}>Delete</PressButton>
             </div>
