@@ -3,14 +3,14 @@
 import Link from "next/link";
 
 import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
-import type { ClubPlace, ClubsRead } from "@/domains/pilot/clubs/port";
+import { isIn, type ClubPlace, type ClubsRead } from "@/domains/pilot/clubs/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 
 import { signInTo } from "../../people/people-api";
 import { CARD, PRIMARY_LINK } from "../../setup/setup-api";
 import { ClubActions } from "../club-actions";
 import { ClubsProblem } from "../clubs-reader";
-import { clubHref, PLACE_WORDS } from "../clubs-words";
+import { clubHref, PLACE_WORDS, roomHref } from "../clubs-words";
 import { CommandButton } from "../command-button";
 import type { ClubsSender } from "../use-clubs-command";
 
@@ -50,7 +50,7 @@ function Mine({ club: { clubId, access, closed }, me: { memberId, place, can }, 
   const joined = (result: object) => ("place" in result && result.place === "asked" ? onDone("You asked to join. We’ll tell you when an organiser lets you in.", "asked") : onDone("You’re in.", "member"));
   const enter = can.includes("join") ? <CommandButton tone="primary" sender={sender} command={join} working="Joining…" onDone={joined}>{place === "invited" ? "Accept the invite" : "Join this club"}</CommandButton>
     : can.includes("ask") ? <CommandButton tone="primary" sender={sender} command={join} working="Asking…" onDone={joined}>Ask to join</CommandButton> : null;
-  const people = clubHref(clubId, "people"), edit = clubHref(clubId, "edit");
+  const room = roomHref(clubId), people = clubHref(clubId, "people"), edit = clubHref(clubId, "edit");
 
   return (
     <section tabIndex={-1} className={`${CARD} grid gap-md text-control focus-ring`} aria-label={LABEL}>
@@ -63,7 +63,8 @@ function Mine({ club: { clubId, access, closed }, me: { memberId, place, can }, 
       {place === "none" ? (enter ? <div>{enter}</div> : null) : (
         <ClubActions clubId={clubId} place={place} can={can} closed={closed} access={access} sender={sender} above={above} onDone={onDone} onAsk={onAsk}>
           {enter}
-          {place === "member" || place === "organiser" ? <Link href={people} onClick={guarded(people)} className={SECONDARY_LINK}>{place === "organiser" && !closed ? "Members and requests" : "Members"}</Link> : null}
+          {isIn(place) ? <Link href={room} onClick={guarded(room)} className={SECONDARY_LINK}>Open the club’s chat</Link> : null}
+          {isIn(place) ? <Link href={people} onClick={guarded(people)} className={SECONDARY_LINK}>{place === "organiser" && !closed ? "Members and requests" : "Members"}</Link> : null}
           {can.includes("edit") ? <Link href={edit} onClick={guarded(edit)} className={SECONDARY_LINK}>Change the club</Link> : null}
           {can.includes("take_role") ? <CommandButton tone="primary" sender={sender} command={role("organiser")} onDone={() => onDone("You run this club now.", "organiser")}>Run it too</CommandButton> : null}
           {can.includes("refuse_role") ? <CommandButton sender={sender} command={role("member")} onDone={() => onDone("You said no. You’re still a member.", "member")}>No, thanks</CommandButton> : null}
