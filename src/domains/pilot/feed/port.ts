@@ -38,7 +38,8 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   then `assert_can_act`. `change_audience` and deleting ask only `page_role` and `mayChange`, and deleting
  *   a colleague's post also whether the person is suspended: SAFETY_SUSPENDED.
  *   What these refuse with a code that isn't below is FEED_NOT_FOUND. The post never becomes `only_me`: FEED_REQUEST_INVALID. A
- *   page that a moderator hid takes its posts along, and so does a team that lost the page over a false claim.
+ *   page that a moderator hid takes its posts along for everybody but its team, and a team that lost the page over a false claim
+ *   takes them along for everybody.
  * WHOSE IT IS. Posts, comments, likes and follows hold the member id. When a profile closes, by any path, everything here that
  *   belongs to it, except what was written for a page, is deleted in the same transaction. The result is the same as if its owner
  *   had done it one by one: with the profile gone, nobody could take it down any more. So "Former member" never stands beside a
