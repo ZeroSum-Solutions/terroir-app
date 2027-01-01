@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { mount } from "@/test/render";
 
+import { SafetySheet } from "../safety/safety-sheet";
 import type { Refused } from "./clubs-api";
 import { ClubsProblem, ClubsReader } from "./clubs-reader";
 import { alertText, bo, buttons, comeBack, cy, eachTest, focused, goTo, link, loseAccount, press, settle, signIn } from "./clubs-test-helpers";
@@ -34,6 +35,28 @@ describe("whose page it is", () => {
     expect(shown()).toBe("held");
     await coming;
     expect(shown()).toBe(`${bo} 3`);
+  });
+
+  it("puts an open sheet aside while nobody can say whose it is, so that the way on can be pressed", async () => {
+    const Page = () => { const [isOpen, setIsOpen] = useState(false); return isOpen ? <SafetySheet title="A sheet" onClose={() => setIsOpen(false)}><textarea /></SafetySheet> : <button onClick={() => setIsOpen(true)}>Open it</button>; };
+    await mount(<ClubsReader>{(accountId) => <Page key={accountId} />}</ClubsReader>);
+    await settle();
+    await press("Open it");
+    const sheet = () => document.querySelector("dialog");
+    document.querySelector("textarea")!.value = "Half a report";
+    let back = loseAccount();
+    await comeBack();
+    expect([sheet()?.open, alertText()]).toEqual([false, "We can’t show which account is signed in right now."]);
+    back();
+    await press("Try again");
+    expect([sheet()?.open, document.querySelector("textarea")?.value]).toEqual([true, "Half a report"]);
+    // It comes back to nobody else.
+    back = loseAccount();
+    await comeBack();
+    back();
+    here.server.signedIn = cy;
+    await press("Try again");
+    expect(sheet()).toBeNull();
   });
 
   it("is a visitor's, who keeps it when a return to the tab gets no answer", async () => {
