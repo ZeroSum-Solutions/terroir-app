@@ -90,6 +90,12 @@ function run(body: string): Response {
     const result = pages.length > 0 ? { outcome: "choose", pages } : { outcome: "added", wine: { wineId: NEW, editionId: command.vintage === null ? null : Y2020, producer, name, vintage: command.vintage, style } };
     return Response.json({ version: 1, operationKey, replayed: false, kind: "add_wine", result });
   }
+  if (command.kind === "add_vintage") {
+    const { vintage } = command, had = server.page.vintages.find((edition) => edition.vintage === vintage), editionId = had?.editionId ?? NEW;
+    if (!had) server.page = { ...server.page, vintages: [{ editionId, vintage, origin: typed }, ...server.page.vintages] };
+    const wine = { wineId: WINE, editionId, producer: PAGE.producer, name: PAGE.name, vintage, style: "red" };
+    return Response.json({ version: 1, operationKey, replayed: false, kind: "add_vintage", outcome: had ? "already_there" : "added", wine });
+  }
   if (command.kind !== "link" && command.kind !== "unlink") throw new Error(`Not a command of this page: ${command.kind}`);
   const { kind, packageId } = command, wine = kind === "link" ? LINKED : null;
   server.wines = server.wines.map((one) => one.packageId === packageId ? { ...one, wine } : one);

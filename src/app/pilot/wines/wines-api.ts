@@ -64,3 +64,13 @@ export async function sendWine(accountId: string, operationKey: string, command:
   if (!sent.ok) return sent;
   return sent.data.kind === "add_wine" ? { ok: true, data: sent.data.result } : { ok: false, status: 502, code: "SETUP_UNREADABLE", message: UNSURE };
 }
+
+export type VintageResult = Extract<WinesResult, { kind: "add_vintage" }>;
+/** As `sendWine`, for a vintage that a page lacks. */
+export async function sendVintage(accountId: string, operationKey: string, wineId: string, vintage: Vintage): Promise<Sent<VintageResult>> {
+  const request: WinesRequest = { version: 1, accountId, operationKey, command: { kind: "add_vintage", wineId, vintage } };
+  const answer = winesResultSchema.refine((result) => matchesWinesResult(request, result));
+  const sent = await sendSetup(API, answer, { body: request, signal: AbortSignal.timeout(GIVE_UP_MS) });
+  if (!sent.ok) return sent;
+  return sent.data.kind === "add_vintage" ? { ok: true, data: sent.data } : { ok: false, status: 502, code: "SETUP_UNREADABLE", message: UNSURE };
+}

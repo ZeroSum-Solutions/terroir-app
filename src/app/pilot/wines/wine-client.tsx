@@ -17,6 +17,7 @@ import { CARD, PRIMARY_LINK, useSessionRevision, type Refused } from "../setup/s
 import { useSheetsAside } from "../setup/use-sheets-aside";
 import { useRetryOnReconnect } from "../shell/connection-notice";
 import { WinePanels } from "../shell/wine-panels";
+import { AddVintage } from "./add-vintage";
 import { OwnWines } from "./own-wines";
 import { Facts, Source, Vintages } from "./wine-facts";
 import { WineBackground, WineTaste } from "./wine-guide";
@@ -26,8 +27,8 @@ import { NOT_READY, readWine, signInTo, wineAddress } from "./wines-api";
 
 const ME = "/pilot/people/me";
 
-/** The page and who it was read for. `check` is the latest check that named them, also after one that failed. `session` is the session change it was read in: after another one, it is not known who is here. */
-type Shown = { page: WinesRead<"wine">; accountId: string | null; confirmed: Confirmed; check: number; session: number };
+/** The page, the vintage it was asked for, and who it was read for. `check` is the latest check that named them, also after one that failed. `session` is the session change it was read in: after another one, it is not known who is here. */
+type Shown = { page: WinesRead<"wine">; edition: string | null; accountId: string | null; confirmed: Confirmed; check: number; session: number };
 
 /**
  * One wine's page, for a visitor too. Its facts are the same for everyone and stay on screen while the page asks again who is
@@ -53,7 +54,7 @@ export function WineClient({ id, edition, brokenEdition = false }: { id: string 
         const { accountId, body } = sent.data;
         // Someone else than before starts the page over, and it asks again.
         if (accountId !== null && !confirmAccount(accountId)) return;
-        setShown({ page: body, accountId, confirmed: confirmedAt(checks), check: checks, session: changes });
+        setShown({ page: body, edition, accountId, confirmed: confirmedAt(checks), check: checks, session: changes });
         setRefused(null);
         // An old id answers the page or the vintage that it became part of.
         if (body.wineId !== id || (body.editionId !== null && body.editionId !== edition)) router.replace(wineAddress(body), { scroll: false });
@@ -94,7 +95,7 @@ export function WineClient({ id, edition, brokenEdition = false }: { id: string 
 
   const { page, accountId } = shown;
   const chosen = page.vintages.find(({ editionId }) => editionId === edition) ?? null, kind = kindOf(page.facts);
-  const summary = summaryOf(kind);
+  const summary = summaryOf(kind), address = wineAddress({ wineId: page.wineId, editionId: chosen?.editionId ?? null });
   return (
     <>
       <Head name={page.name} producer={page.producer} photo={kind.style ? <StyleBottle style={kind.style} id={page.wineId} className="h-52 w-auto sm:h-72" eager /> : null}>
@@ -104,8 +105,11 @@ export function WineClient({ id, edition, brokenEdition = false }: { id: string 
       </Head>
       <div ref={content} tabIndex={-1} className="grid gap-lg text-control outline-none">
         {held ? null : failed}
-        {brokenEdition || (edition !== null && chosen === null && page.editionId === null) ? <p role="status" className="text-ink-soft">This page doesn&apos;t list the vintage in that link, so it shows the wine as a whole.</p> : null}
-        <Vintages wineId={page.wineId} vintages={page.vintages} chosen={chosen} pageOrigin={page.origin} />
+        {brokenEdition || (edition !== null && edition === shown.edition && chosen === null && page.editionId === null) ? <p role="status" className="text-ink-soft">This page doesn&apos;t list the vintage in that link, so it shows the wine as a whole.</p> : null}
+        <Vintages wineId={page.wineId} vintages={page.vintages} chosen={chosen} pageOrigin={page.origin}>
+          {accountId === null || shown.session !== changes ? null
+            : <AddVintage key={`${page.wineId} ${accountId}`} accountId={accountId} wineId={page.wineId} vintages={page.vintages} page={address} />}
+        </Vintages>
         <WineTaste kind={kind} />
         <Facts facts={page.facts} pageOrigin={page.origin} />
         {/* Another session has nothing of the one before it, so its parts go instead of being hidden. */}
@@ -115,8 +119,8 @@ export function WineClient({ id, edition, brokenEdition = false }: { id: string 
               {accountId === null
                 ? (
                   <div className="grid justify-items-start gap-sm">
-                    <p>Do you have this wine? Sign in to link yours to this page.</p>
-                    <a href={signInTo(wineAddress({ wineId: page.wineId, editionId: chosen?.editionId ?? null }))} className={PRIMARY_LINK}>Sign in</a>
+                    <p>Do you have this wine? Sign in to link yours to this page, or to add a vintage that is missing.</p>
+                    <a href={signInTo(address)} className={PRIMARY_LINK}>Sign in</a>
                   </div>
                 )
                 : <OwnWines key={`${page.wineId} ${accountId}`} wineId={page.wineId} accountId={accountId} check={shown.check} />}

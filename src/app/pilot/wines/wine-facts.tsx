@@ -67,7 +67,7 @@ export const CHOSEN = `${CHOICE} border-ink bg-ink text-surface hover:text-surfa
 const inWords = ({ vintage }: Edition) => vintage === "non_vintage" ? "Non-vintage" : vintageWords(vintage);
 
 /** One vintage, or the wine as a whole. Each choice is an address of its own, so it can be shared and Back undoes it. */
-export function Vintages({ wineId, vintages, chosen, pageOrigin }: { wineId: string; vintages: Edition[]; chosen: Edition | null; pageOrigin: Origin }) {
+export function Vintages({ wineId, vintages, chosen, pageOrigin, children }: { wineId: string; vintages: Edition[]; chosen: Edition | null; pageOrigin: Origin; /** The way to add one. */ children?: ReactNode }) {
   const choice = (editionId: string | null, words: string) => {
     const href = wineAddress({ wineId, editionId }), now = (chosen?.editionId ?? null) === editionId;
     return <li key={editionId}><Link href={href} scroll={false} onClick={guarded(href)} aria-current={now ? "true" : undefined} className={now ? CHOSEN : OTHER}>{words}</Link></li>;
@@ -87,6 +87,7 @@ export function Vintages({ wineId, vintages, chosen, pageOrigin }: { wineId: str
           </div>
         </>
       )}
+      {children}
     </section>
   );
 }
