@@ -13,9 +13,13 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
 let server: ReturnType<typeof pretendLearn>;
 const hill = uuid(61), origin = { ...MEMBER_ORIGIN, confidence: "low" as const };
 const ADDED = "Example Estate, Slope, 2019";
+/** A wine that only a catalog lists, until somebody adds its page. */
+const terrace = uuid(62), terrace2020 = uuid(72), ENTRY = { catalog: "xwines", entryId: "7" }, LISTED = { producer: "Example Estate", name: "Terrace" };
+let isListed: boolean;
 
 beforeEach(() => {
   server = pretendLearn(mo);
+  isListed = false;
   server.learn.wines.set(hill, { ...server.learn.wines.get(wine)!, name: "Hill", editions: {} });
   // A browser gives the focus back to what had it when the sheet opened. The pretend one of the tests doesn't.
   const { showModal, close } = HTMLDialogElement.prototype, had = new WeakMap<HTMLDialogElement, HTMLElement>();
@@ -26,9 +30,16 @@ beforeEach(() => {
   vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
     const url = new URL(address, "http://test"), view = url.searchParams.get("view");
     if (url.pathname !== "/api/pilot/wines") return fetch(address, init);
+    if (init?.body) {
+      const { operationKey, command: { vintage } } = JSON.parse(init.body as string);
+      server.learn.wines.set(terrace, { ...server.learn.wines.get(wine)!, ...LISTED, editions: { [terrace2020]: vintage } });
+      return Response.json({ version: 1, operationKey, replayed: false, kind: "add_wine", result: { outcome: "added", wine: { wineId: terrace, editionId: terrace2020, ...LISTED, vintage, style: "red" } } });
+    }
     const all = [...server.learn.wines].map(([wineId, { producer, name, editions }]) => ({ wineId, producer, name, editions }));
     const one = all.find(({ wineId }) => wineId === url.searchParams.get("id"));
-    const body = view === "find" ? { wines: all.map(({ wineId, producer, name }) => ({ from: "page", wineId, checked: false, origin, producer, name, style: "red", country: null, region: null, years: null, fit: "exact" })), next: null, catalogs: ["xwines"] }
+    const about = { style: "red", country: null, region: null, years: null, fit: "exact" };
+    const body = view === "find" ? { wines: [...all.map(({ wineId, producer, name }) => ({ from: "page", wineId, checked: false, origin, producer, name, ...about })), ...(isListed ? [{ from: "catalog", entry: ENTRY, ...LISTED, ...about }] : [])], next: null, catalogs: ["xwines"] }
+      : view === "entry" ? { entry: ENTRY, wineId: null, ...LISTED, origin, facts: [], vintages: [{ vintage: 2020, rating: null }], catalog: { abv: null, body: null, acidity: null, dishes: [], rating: null } }
       : { wineId: one!.wineId, editionId: null, producer: one!.producer, name: one!.name, origin, checked: false, factsVersion: "a".repeat(64), facts: [], vintages: Object.entries(one!.editions).map(([editionId, vintage]) => ({ editionId, vintage, origin })) };
     return Response.json({ version: 1, accountId: mo, view, body });
   });
@@ -123,7 +134,7 @@ describe("a wine for a lesson", () => {
     expect(page.textContent).toBe("revise: done");
   });
 
-  it.each([["nothing", false, ""], ["something", false, "This tab keeps what you typed."], ["something", true, "Do that in a new tab, because this device can’t keep what you typed."]])("says what becomes of the words when the wine has no page yet: %s typed, the device keeps nothing: %s", async (typed, full, says) => {
+  it.each([["nothing", false, ""], ["something", false, "This tab keeps what you typed."], ["something", true, "Open links in a new tab, because this device can’t keep what you typed."]])("says what becomes of the words when the wine has no page yet: %s typed, the device keeps nothing: %s", async (typed, full, says) => {
     if (full) keepNothing();
     server.learn.wines.clear();
     const page = await open();
@@ -132,6 +143,22 @@ describe("a wine for a lesson", () => {
     const lines = [...sheet()!.querySelectorAll("p")].map(({ textContent }) => textContent);
     expect(lines.filter((line) => line.startsWith("You can add it yourself."))).toEqual([`You can add it yourself. Then come back here and choose it.${says && ` ${says}`}`]);
     expect(lines.join(" ")).not.toContain("undefined");
+  });
+
+  it("can come from a catalog, and gets its page before it goes into the lesson", async () => {
+    keepNothing();
+    isListed = true;
+    const page = await open(await publish(server.learn));
+    await type(page, "What you changed", "A wine.");
+    await choose(page, "Terrace");
+    expect([...sheet()!.querySelectorAll("p")].map(({ textContent }) => textContent)).toContain("Its catalog page says more about it. Open links in a new tab, because this device can’t keep what you typed.");
+    const vintage = sheet()!.querySelector("select")!;
+    await act(async () => { vintage.value = "2020"; vintage.dispatchEvent(new Event("change", { bubbles: true })); });
+    await press(sheet()!, "Add this wine");
+    expect([sheet(), rows(page), said(page)]).toEqual([null, ["Example Estate, Terrace, 2020Take off"], "Example Estate, Terrace, 2020 is in this lesson."]);
+    await press(page, "Publish this version");
+    expect(server.sent.map(({ command }) => command)).toMatchObject([{ kind: "revise", content: { wines: [{ wineId: terrace, editionId: terrace2020 }] } }]);
+    expect(page.textContent).toBe("revise: done");
   });
 
   it("is read out again when the same one is chosen again", async () => {
