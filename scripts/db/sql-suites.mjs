@@ -55,6 +55,7 @@ const MEMBER_MIGRATIONS = [
   "0227_personal_bottle_out",
   "0228_personal_wine_year",
   "0229_notices",
+  "0230_personal_bottles_gone",
 ];
 /** Down files of member migrations that build on the stock functions of 0197, the last one first. */
 const STOCK_AFTER_0197 = ["supabase/migrations/down/0228_personal_wine_year.down.sql", "supabase/migrations/down/0227_personal_bottle_out.down.sql"];

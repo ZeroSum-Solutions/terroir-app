@@ -9092,6 +9092,7 @@ export type Database = {
         Args: { p_after: string; p_view: string }
         Returns: Json
       }
+      read_my_gone_bottles: { Args: { p_after?: string }; Returns: Json }
       read_my_lessons: { Args: { p_query: Json }; Returns: Json }
       read_my_listings: { Args: { p_after: string }; Returns: Json }
       read_my_media: { Args: { p_after: string }; Returns: Json }
