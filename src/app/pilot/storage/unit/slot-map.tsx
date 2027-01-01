@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { slotCount, slotName, type Address, type StorageRead } from "@/domains/pilot/storage/port";
@@ -24,6 +25,8 @@ import { Trouble } from "./trouble";
 type Opened = StorageRead<"unit">;
 /** What to say when a change is saved, and the moves that would undo it. They name slots of the rows as they were at `version`. */
 export type Step = { version: number; moves: Move[]; words: string; undo: boolean; /** It was sent again, so other changes can have come after it. */ again?: boolean; /** Nothing was changed, because this pile is full. */ full?: Opening; /** The slots were seen to be otherwise since. Then it stays past, also when they are the same again. */ past?: boolean };
+/** The keys that go to a slot or press it. Others, such as Alt before Tab or a key for a screenshot, leave the page as it is. */
+const SLOT_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "Tab", "Enter", " "]);
 /** A closing sheet keeps the page behind it silent for a moment, and a screen reader would miss what appears there then. */
 const QUIET_MS = 60;
 const photoTop = (section: HTMLElement | null) => section?.querySelector("img")?.getBoundingClientRect().top ?? 0;
@@ -76,11 +79,11 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
   const [said, setSaid] = useState<Step | null>(null);
   const [focus, setFocus] = useState<GridFocus | null>(null);
   const [quiet, setQuiet] = useState(false);
-  /** The person works on the photo, with a finger or a mouse. The focus still goes to the slots, but the page doesn't leave the photo for them. It ends with a key, a press in the grid, or when the photo leaves the screen. */
+  /** The person works on the photo, with a finger or a mouse. The focus still goes to the slots, but the page doesn't leave the photo for them. It ends with a key that goes to a slot, a press in the grid, or when the photo leaves the screen. */
   const [pressedThere, setOnPhoto] = useState(false);
   const onPhoto = pressedThere && Boolean(unit.photo?.corners);
   const { section, bar } = useClear(onPhoto);
-  /** Where the photo was on the screen when it was pressed. What stands above the slots can get another height with that press, and not every browser makes up for it. */
+  /** Where the photo was on the screen when this began or ended. What stands above the slots can get another height then, and not every browser makes up for it. */
   const stood = useRef<number | null>(null);
   useLayoutEffect(() => {
     if (stood.current === null) return;
@@ -88,6 +91,10 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
     stood.current = null;
     if (Math.abs(by) > 0.5) window.scrollBy({ top: by, behavior: "instant" });
   });
+  function goOn(there: boolean) {
+    if (onPhoto || there) stood.current = photoTop(section.current);
+    setOnPhoto(there);
+  }
   const gone = useRef<HTMLParagraphElement>(null);
   /** Other rows can have come from another phone. Then an opening that was pressed before is another one now, or none. */
   const at = open?.version === unit.unitVersion ? open.at : null;
@@ -201,8 +208,7 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
     change([move(bottle, to), move(other, addressOf(bottle))], shortWords(other) === words ? "The two bottles changed places." : `${words} is now in ${slotName(unit.rows, to)}, and ${shortWords(other)} in ${slotName(unit.rows, addressOf(bottle))}.`);
   }
   function press(to: Opening, seenOnPhoto = false) {
-    if (seenOnPhoto) stood.current = photoTop(section.current);
-    setOnPhoto(seenOnPhoto);
+    goOn(seenOnPhoto);
     onSeen();
     const row = unit.rows[to.row - 1];
     if (!moving || isDeep(row)) {
@@ -264,8 +270,8 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
   const single = unit.rows.filter(({ holds }) => holds === 1).length;
   const help = <p className="text-control text-ink-soft">Press a slot to see what is in it, or to put a bottle there. Row 1 is at the top, and column 1 on the left.</p>;
   /** With the keyboard it is the slot with the focus that has to be seen. What is typed in a sheet, or closes it, leaves the photo where it is. */
-  function onKeys({ target }: KeyboardEvent) {
-    if (!(target as Element).closest("dialog")) setOnPhoto(false);
+  function onKeys({ target, key, altKey, ctrlKey, metaKey }: KeyboardEvent) {
+    if (SLOT_KEYS.has(key) && !altKey && !ctrlKey && !metaKey && !(target as Element).closest("dialog")) setOnPhoto(false);
   }
 
   return (
@@ -300,10 +306,10 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
           onWaiting={showWhy} focus={focus} still={onPhoto}
         />
         {/* Before the button, which comes and goes. Its room stays for somebody on the photo, because a page that gets shorter at its end moves. */}
-        {unit.photo ? <PhotoWithSlots opened={opened} photo={unit.photo} lit={moving ?? sought} onPress={(to) => { if (waiting) showWhy(); else press(to, true); }} onGone={() => setOnPhoto(false)} /> : null}
+        {unit.photo ? <PhotoWithSlots opened={opened} photo={unit.photo} lit={moving ?? sought} onPress={(to) => { if (waiting) showWhy(); else press(to, true); }} onGone={() => flushSync(() => goOn(false))} /> : null}
         {opened.loose > 0 && slotCount(unit.rows) > bottles.length && !moving ? (
           <div><PressButton data-suggest="" aria-disabled={waiting || undefined} className={OFF} onClick={() => { if (waiting) showWhy(); else suggest(); }}>Suggest places</PressButton></div>
-        ) : onPhoto ? <div data-room="" className="min-h-11" /> : null}
+        ) : onPhoto ? <div key="room" className="invisible"><PressButton tabIndex={-1}>Suggest places</PressButton></div> : null}
       </div>
       {at ? (
         <OpeningSheet

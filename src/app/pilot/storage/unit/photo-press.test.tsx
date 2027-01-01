@@ -69,7 +69,7 @@ async function pressPhoto(row: number, column: number, of: number, detail = 1) {
   await quiet();
 }
 const look = (spot: string) => shown.querySelector<HTMLElement>(`[data-spot="${spot}"]`)!.dataset.look;
-const key = (name: string, target: Element = document.activeElement!) => act(async () => { target.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })); });
+const key = (name: string, target: Element = document.activeElement!, how: KeyboardEventInit = {}) => act(async () => { target.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...how })); });
 const lit = () => [...shown.querySelectorAll<HTMLElement>("[data-spot][data-lit]")].map(({ dataset }) => dataset.spot);
 
 it("puts a bottle in the slot that was pressed on the photo, and stays with the photo", async () => {
@@ -127,12 +127,17 @@ it("keeps the photo where it is while words come and go above it", async () => {
   expect(over()).toEqual([false, false, false]);
 });
 
+/** The photo stands 30 pixels lower while `lower` says so. What the page scrolls to make up for it. */
+function measured(lower: () => boolean) {
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(() => DOMRect.fromRect({ x: 200, y: lower() ? 130 : 100, width: 1000, height: 600 }));
+  return vi.spyOn(window, "scrollBy").mockImplementation(() => {});
+}
+
 it("moves the page back under the finger when the words above the slots get another height with the first press", async () => {
-  const scrollBy = vi.spyOn(window, "scrollBy").mockImplementation(() => {});
   await cleanup();
   await open(rack.red[0]);
   const long = () => shown.textContent!.includes("That slot is lit.");
-  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(() => DOMRect.fromRect({ x: 200, y: long() ? 130 : 100, width: 1000, height: 600 }));
+  const scrollBy = measured(long);
   expect(long()).toBe(true);
   await pressPhoto(1, 1, 4);
   expect([long(), scrollBy.mock.calls]).toEqual([false, [[{ top: -30, behavior: "instant" }]]]);
@@ -142,7 +147,8 @@ it("moves the page back under the finger when the words above the slots get anot
 });
 
 it("keeps what is below the photo as high as it was, so that the end of the page stays where it is", async () => {
-  const below = () => [...shown.querySelectorAll("[data-suggest], [data-room]")].map((one) => [one.hasAttribute("data-room"), Boolean(shown.querySelector("img")!.compareDocumentPosition(one) & Node.DOCUMENT_POSITION_FOLLOWING)]);
+  // The room is the same button, which cannot be seen or reached, so it is as high at every size of the text.
+  const below = () => [...shown.querySelectorAll<HTMLElement>("button")].filter((one) => one.textContent === "Suggest places").map((one) => [one.parentElement!.className.includes("invisible") && one.tabIndex === -1, Boolean(shown.querySelector("img")!.compareDocumentPosition(one) & Node.DOCUMENT_POSITION_FOLLOWING)]);
   expect(below()).toEqual([[false, true]]);
   await pressPhoto(1, 1, 4);
   await pressNamed(`Move ${RED}`);
@@ -152,6 +158,34 @@ it("keeps what is below the photo as high as it was, so that the end of the page
   await pressSlot("1/1");
   await pressNamed(`Move ${RED}`);
   expect(below()).toEqual([]);
+});
+
+it.each([["scrolls the photo off the screen", () => photoSeen(false, 600)], ["presses a slot in the grid", () => opening("1/2").click()]])("makes up for the room that the words get when somebody %s during a move", async (_, leave) => {
+  await pressPhoto(1, 1, 4);
+  await pressNamed(`Move ${RED}`);
+  const over = () => shown.querySelector("#slots-title ~ div")!.className.includes("over");
+  const scrollBy = measured(() => !over());
+  await act(async () => leave());
+  expect([over(), scrollBy.mock.calls]).toEqual([false, [[{ top: 30, behavior: "instant" }]]]);
+});
+
+it("scrolls nothing for somebody who works in the grid", async () => {
+  await cleanup();
+  await open(rack.red[0]);
+  const scrollBy = measured(() => shown.textContent!.includes("That slot is lit."));
+  await act(async () => photoSeen(false, 600));
+  await pressSlot("1/2");
+  expect([shown.textContent!.includes("That slot is lit."), scrollBy.mock.calls]).toEqual([false, []]);
+});
+
+it("stays with the photo for a key that goes to no slot", async () => {
+  await pressPhoto(1, 1, 4);
+  await pressNamed(`Move ${RED}`);
+  const over = () => shown.querySelector("#slots-title ~ div")!.className.includes("over");
+  for (const [name, how] of [["Control", { ctrlKey: true }], ["Alt", { altKey: true }], ["Shift", { shiftKey: true }], ["Tab", { altKey: true }], ["ArrowRight", { metaKey: true }], ["+", { ctrlKey: true }], ["PrintScreen", {}]] as const) await key(name, document.activeElement!, how);
+  expect(over()).toBe(true);
+  await key("Tab", document.activeElement!, { shiftKey: true });
+  expect(over()).toBe(false);
 });
 
 it("keeps the help while the slots are read again after a move", async () => {
