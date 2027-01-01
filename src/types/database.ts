@@ -8904,6 +8904,10 @@ export type Database = {
       read_member_contact: { Args: { p_member_id: string }; Returns: Json }
       read_member_profile: { Args: { p_member_id: string }; Returns: Json }
       read_member_records: { Args: never; Returns: Json }
+      read_my_bottles_of_wine: {
+        Args: { p_after?: string; p_edition_id?: string; p_wine_id: string }
+        Returns: Json
+      }
       read_my_chats: { Args: { p_after: string }; Returns: Json }
       read_my_follows: {
         Args: { p_after: string; p_view: string }

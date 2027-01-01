@@ -51,6 +51,7 @@ const MEMBER_MIGRATIONS = [
   "0223_xwines_search",
   "0224_xwines_entry",
   "0225_scope_check_plans",
+  "0226_personal_bottles_of_wine",
 ];
 const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports,public.moderation_actions,public.moderator_grants,public.member_media,public.wine_pages,public.wine_page_links,public.storage_units,public.slot_placements,public.slot_events,public.posts,public.comments,public.wine_watches,public.wine_reviews,public.wine_review_versions,public.wine_prices,public.conversations,public.conversation_members,public.messages,public.lessons,public.lesson_versions,public.lesson_progress,public.listings,public.listing_enquiries,public.listing_offers,public.producer_pages,public.producer_claims,public.producer_decisions,public.producer_places,public.producer_invites,public.producer_history,public.producer_saves,member_internal.allowance_uses,member_internal.requests cascade;"
   + "set local storage.allow_delete_query='true';delete from storage.objects where bucket_id='member-media';set local storage.allow_delete_query='false';";
@@ -143,6 +144,7 @@ export const FORWARD_SQL_SUITES = [
   "supabase/tests/agent_stock_summary.test.sql",
   "supabase/tests/descriptor_families.test.sql",
   "supabase/tests/identity_merge.test.sql",
+  "supabase/tests/member_block_matrix.test.sql",
   "supabase/tests/restaurant_onboarding.test.sql",
   "supabase/tests/shared_runtime_behaviors.sql",
   "supabase/tests/wine_profile_cellar_context.test.sql",
