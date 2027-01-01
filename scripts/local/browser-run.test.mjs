@@ -1,7 +1,7 @@
 // node --test scripts/local/browser-run.test.mjs — the browser half of verify:phase; no stack needed.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -13,7 +13,7 @@ import {
 } from "./browser-run.mjs";
 import { CANDIDATE, REPO_ROOT } from "./candidate-target.mjs";
 import { assertStackUnchanged } from "./live-stack.mjs";
-import { appServerKind, endTree, orphanFinder, processTable, trackTree } from "./process-tree.mjs";
+import { appServerKind, endTree, orphanFinder, portListeners, processTable, trackTree, workingDirectory } from "./process-tree.mjs";
 import { analyzePlaywright, verdict } from "./verify-phase.mjs";
 
 const SCOPE = "e2e/pilot-scope.test.ts";
@@ -146,6 +146,22 @@ test("a listener on the port keeps the lock only when it is this checkout's, or 
   const blind = async () => { throw Object.assign(new Error("left"), { stillRunning: { pids: [], unsure: [2, 5], groups: [11], reason: "no list" } }); };
   assert.deepEqual((await run({ supervise: blind, holder: () => ({ pids: [2] }) })).stillRunning, found([2], { unsure: [5], groups: [11], reason: "no list" }));
   assert.deepEqual((await run({ supervise: failed, portHeld: async () => null })).stillRunning, { pids: [9] });
+});
+
+test("the listener is found under the name that Next gives its server", async () => {
+  const cwd = realpathSync(tmpdir());
+  const server = spawn(process.execPath, ["-e", `process.title = "next-server (v16.5.3)";
+    const net = require("node:net").createServer().listen(0, "127.0.0.1", () => console.log(net.address().port));`], { cwd, stdio: ["ignore", "pipe", "inherit"] });
+  try {
+    const [said] = await once(server.stdout, "data");
+    const port = Number(String(said));
+    assert.deepEqual(portListeners(port).map((pid) => [pid, workingDirectory(pid)]), [[server.pid, cwd]]);
+    server.kill("SIGKILL");
+    await once(server, "exit");
+    assert.deepEqual(portListeners(port), []);
+  } finally {
+    server.kill("SIGKILL");
+  }
 });
 
 /** A child that starts its own server-like process in another process group, as Playwright starts a web server. */
