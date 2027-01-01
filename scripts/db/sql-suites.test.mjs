@@ -444,9 +444,13 @@ test("rollback checks every file of its round trips before it takes the lock or 
 /**
  * The tables that the guards of a down file look at. It reads one way of writing a guard, the one the member migrations use:
  * `if exists(select 1 from <schema>.<table>[ where ...])[ or exists(...)] then raise ..., message='<NAME>_DOWN_REQUIRES_<WHAT>';end if;`.
- * A `do` block that raises in any other way is refused, and so is a guard's message outside such a block.
+ * A `do` block that raises in any other way is refused, and so is a guard's message outside such a block. LENT is no guard over rows: it
+ * asks whether the account has lent itself the role that owns the access checks.
  */
-function guardedTables(text) {
+const LENT = " if exists(select 1 from pg_auth_members m where m.roleid='scope_authorizer'::regrole and m.member=current_user::regrole and m.grantor=current_user::regrole) then\n"
+  + "  raise exception using errcode='55000',message='SCOPE_CHECK_PLANS_ROLE_ALREADY_BORROWED';end if;\n";
+function guardedTables(file) {
+  const text = file.replace(LENT, "");
   const blocks = [...text.matchAll(/\bdo\b[^$;]*(\$\w*\$)([\s\S]*?)\1/gi)].map(([, , body]) => body).join("\n");
   const guards = [...blocks.matchAll(/ if ((?:(?! then\b)[\s\S])*) then\s+raise exception using errcode='55000',message='[A-Z]+(?:_[A-Z]+)*_DOWN_REQUIRES_[A-Z_]+';end if;/g)];
   for (const [where, sign] of [[text, /_down_requires_/gi], [blocks, /\braise\s+exception\b/gi]]) assert.equal(guards.length, [...where.matchAll(sign)].length, "a guard that this test can't read");
@@ -465,6 +469,8 @@ test("a guard that is written another way is refused, not read as none", () => {
   assert.deepEqual(guardedTables(guard("exists(SELECT 1 FROM public.sample WHERE a='x')")), ["public.sample"]);
   assert.deepEqual(guardedTables(guard(`${one} or exists(select 1 from storage.objects where bucket_id='sample')`, `\n  ${raise}`)), ["public.sample", "storage.objects"]);
   assert.deepEqual(guardedTables(`${guard(one)}do $other$ begin\n if a then b; end if;\n if exists(select 1 from public.other) then ${raise}\nend $other$;\n`), ["public.sample", "public.other"]);
+  assert.deepEqual(guardedTables(`do $$begin\n${LENT}end $$;\n${guard(one)}`), ["public.sample"]);
+  for (const other of [LENT.replace("exists", "not exists"), LENT.replace(" from pg_auth_members m", " from public.sample m"), LENT + LENT]) assert.throws(() => guardedTables(`do $$begin\n${other}end $$;\n`), /can't read/, other);
   for (const other of [
     "exists(select 1\n from public.sample)", "exists(select 1 from public.sample a join public.other b on true)", "exists(select 1 from public.sample,public.other)",
     "exists(select 1 from only public.sample)", 'exists(select 1 from public."sample")', "exists(select 1 from sample)", "exists(table public.sample)", "(select count(*) from public.sample)>0",

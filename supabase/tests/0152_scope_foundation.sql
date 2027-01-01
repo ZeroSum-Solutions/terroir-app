@@ -150,7 +150,7 @@ SELECT is(
      AND p.proname IN ('current_actor_id','scope_visible','scope_capability')
      AND p.prosecdef
      AND p.proowner = 'scope_authorizer'::regrole
-     AND p.proconfig = ARRAY['search_path=""']),
+     AND p.proconfig @> ARRAY['search_path=""'] AND p.proconfig <@ ARRAY['search_path=""','plan_cache_mode=force_generic_plan']),
   3, 'three public-callable helpers are definer-owned with empty search path'
 );
 SELECT ok(
