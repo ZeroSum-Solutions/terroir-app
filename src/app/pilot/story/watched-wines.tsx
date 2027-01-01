@@ -18,6 +18,7 @@ import { dateWords } from "./story-words";
 import styles from "./story.module.css";
 import { useWatch } from "./use-watch";
 import { newWords, WAY_ON } from "./watch-bar";
+import { filterWatched, WatchedFilterBar } from "./watched-filter";
 
 /** The signed-in person's watched wines, for the account the server names. The list goes out of sight while that is asked again. */
 export function WatchedWines() {
@@ -63,11 +64,20 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
   const retry = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLUListElement>(null);
+  const filterInput = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState("");
+  const [onlyNew, setOnlyNew] = useState(false);
   const reading = useRef<AbortController | null>(null);
   const rechecked = useRef(false);
   const { send, problem } = useWatch(accountId);
+  // What is new comes first. In each part the order stays: the last one watched on top.
+  const fresh = rows ? rows.filter((row) => row.watch.newCount > 0) : [];
+  const rest = rows ? rows.filter((row) => row.watch.newCount === 0) : [];
+  const ordered = [...fresh, ...rest];
+  const hasFilter = query.trim() !== "" || onlyNew;
+  const visible = hasFilter ? filterWatched(ordered, query, onlyNew) : ordered;
   // The next row moves up to where the finger is. A list that was read again without a change moves nothing, so its rows stay ready.
-  const settledPress = useSettledPress(`${rows?.map(({ wineId, watch }) => `${wineId} ${watch.newCount > 0}`)} ${refused?.words} ${problem?.words}`);
+  const settledPress = useSettledPress(`${visible.map(({ wineId, watch }) => `${wineId} ${watch.newCount > 0}`)} ${onlyNew} ${refused?.words} ${problem?.words}`);
 
   const read = useCallback(async () => {
     reading.current?.abort();
@@ -133,17 +143,49 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
   if (refused?.code === "not_ready") return <p className="text-control text-ink-soft">{refused.words}</p>;
   const failed = refused ? <Failed words={refused.words} button={retry} onRetry={() => void readAgain()} /> : null;
   if (rows === null) return failed ?? <p role="status" className="text-control text-ink-soft">Loading your wines…</p>;
-  // What is new comes first. In each part the order stays: the last one watched on top.
-  const [fresh, rest] = [rows.filter((row) => row.watch.newCount > 0), rows.filter((row) => row.watch.newCount === 0)];
+  const problemHidden = Boolean(
+    problem && !isStopping && asked
+    && ordered.some((row) => row.wineId === asked)
+    && !visible.some((row) => row.wineId === asked),
+  );
+
+  function clearFilter() {
+    setQuery("");
+    setOnlyNew(false);
+    (ordered.length > 1 ? filterInput.current : heading.current)?.focus({ preventScroll: true });
+  }
+
   return (
     <div className="grid gap-md">
       {failed}
       <section className={styles.panel}>
         <h2 ref={heading} tabIndex={-1} className="font-serif text-subheading focus-ring">{fresh.length > 0 ? (rows.length === 1 ? "New about this wine" : `New about ${fresh.length} of ${rows.length} wines`) : rows.length > 0 ? "Nothing new" : "You don’t watch any wines"}</h2>
         <p role="status" className={`${styles.quiet} ${styles.status}`}>{said}</p>
-        {rows.length === 0 ? <><p className={styles.quiet}>Open a wine and choose “Watch this wine”. When something is added to its story, you’ll see it here.</p><Link href="/pilot/wines" className={PRIMARY_LINK}>Find a wine</Link></> : (
+        <WatchedFilterBar
+          rows={ordered}
+          inputRef={filterInput}
+          fallbackFocus={heading}
+          query={query}
+          onQuery={setQuery}
+          onlyNew={onlyNew}
+          onOnlyNew={setOnlyNew}
+          shown={visible.length}
+        />
+        {problemHidden && problem ? <p role="alert" className={styles.alert}>{problem.words}</p> : null}
+        {rows.length === 0 ? <><p className={styles.quiet}>Open a wine and choose “Watch this wine”. When something is added to its story, you’ll see it here.</p><Link href="/pilot/wines" className={PRIMARY_LINK}>Find a wine</Link></> : visible.length === 0 && hasFilter ? (
+          <div className="grid justify-items-start gap-sm">
+            <p className={styles.quiet}>No watched wine matches this filter.</p>
+            <button
+              type="button"
+              onClick={clearFilter}
+              className="min-h-11 rounded-pill border border-edge bg-surface px-md text-body-sm font-medium text-ink transition-colors hover:border-ink focus-ring"
+            >
+              Clear filter
+            </button>
+          </div>
+        ) : (
           <ul ref={list} className={styles.entries} onClickCapture={settledPress}>
-            {[...fresh, ...rest].map((row) => (
+            {visible.map((row) => (
               <li key={row.wineId} data-wine={row.wineId} className={styles.watched}>
                 <div className={styles.about}>
                   {row.wine === null ? <p className={styles.name}>This wine’s page is hidden right now</p>
