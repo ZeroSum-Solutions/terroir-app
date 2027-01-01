@@ -20,7 +20,10 @@ let atEnd: (isIn: boolean) => void = () => undefined;
 
 const rows = () => [...document.querySelectorAll<HTMLElement>("[data-message]")];
 /** A removed one is lower than it was, and lower than what counts as a line. */
-const height = (row: Element) => (row.textContent?.includes("was removed") ? 40 : row.querySelector("a") ? 150 : row.textContent?.includes("tall") ? 1000 : row.querySelector("[class*=photos]") ? 1000 : 100);
+const height = (row: Element) => (row.textContent?.includes("was removed") ? 40 : photosOf(row) + wordsOf(row) + (row.querySelector("a") ? 50 : 0));
+/** The photos stand above the words, and the wine below them. */
+const photosOf = (row: Element) => (row.querySelector("[class*=photos]") ? 900 : 0);
+const wordsOf = (row: Element) => (row.textContent?.includes("tall") ? 1000 : 100);
 const sum = (some: Element[]) => some.reduce((all, one) => all + height(one), 0);
 
 /** Bo reads the chat with Ana. What Ana wrote goes when she withdraws her consent. */
@@ -41,6 +44,8 @@ beforeEach(async () => {
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
     const all = rows(), at = all.indexOf(this as HTMLElement);
     if (at >= 0) return new DOMRect(0, HEAD + sum(all.slice(0, at)) - scrolled, 300, height(this));
+    const its = this.matches("[data-message] p[dir]") ? this.closest("[data-message]")! : null;
+    if (its) return new DOMRect(0, its.getBoundingClientRect().top + photosOf(its), 300, wordsOf(its));
     if (this.matches('ol[aria-label="Messages"]')) return new DOMRect(0, HEAD - scrolled, 300, sum(all));
     return this.matches("[class*=dock]") ? new DOMRect(0, FLOOR, 300, 60) : new DOMRect();
   });
@@ -112,18 +117,19 @@ describe("the place of a reader in a chat", () => {
     expect(row("b tall").getBoundingClientRect().bottom).toBe(300);
     await consent("given");
     expect(row("b tall").getBoundingClientRect().bottom).toBe(300);
+    // Once it fills less than that, the place is where b2 begins.
+    scrollInto(1510);
+    await consent("withdrawn");
+    expect(topOf("b2")).toBe(390);
   });
 
   // The one before it, which the edge of the screen cuts, doesn't move either.
-  it("is where a message begins that gets lower, when the reader deletes it or somebody else does", async () => {
-    await open("b1", "b2", "b3", "a4", "b5", "b6", "b7", "b8", "b9");
-    for (const [words, by] of [["b3", server.bo], ["a4", server.ana]] as const) {
-      const at = rows().indexOf(row(words));
-      scrolled += rows()[at].getBoundingClientRect().top - 50;
-      await run(server.world, by, { kind: "delete", messageId: row(words).dataset.message! });
-      await again();
-      expect([at - 1, at, at + 1].map((n) => rows()[n].getBoundingClientRect().top)).toEqual([words === "b3" ? -50 : 10, 50, 90]);
-    }
+  it.each([["the reader", "b2"], ["somebody else", "a2"]])("is where a message begins that gets lower, when %s deletes it", async (_, words) => {
+    await open("b1", words, "b3", "b4", "b5", "b6", "b7");
+    scrollInto(50);
+    await run(server.world, words === "b2" ? server.bo : server.ana, { kind: "delete", messageId: row(words).dataset.message! });
+    await again();
+    expect([topOf("b1"), topOf("was removed"), topOf("b3")]).toEqual([-50, 50, 90]);
   });
 
   it("is where a message begins when its wine goes, and when that comes back", async () => {
@@ -138,6 +144,25 @@ describe("the place of a reader in a chat", () => {
       await again();
       expect([topOf("b2"), topOf("Try it"), topOf("b3")]).toEqual([-50, 50, 50 + high]);
     }
+  });
+
+  it("is that of the words when somebody is in the middle of them, and a wine or a photo around them goes", async () => {
+    const wine = await server.world.addWine(), mediaId = await server.world.addPhoto(server.ana.accountId);
+    await open("b1", "b2");
+    await run(server.world, server.ana, { kind: "send", to: { kind: "chat", chatId }, text: "a tall one", wine, photos: [{ mediaId, description: null }] });
+    await tell("b3");
+    await again();
+    const words = () => row("a tall one").querySelector("p[dir]")!.getBoundingClientRect().top;
+    scrollInto(200 + 900 + 400);
+    expect([topOf("a tall one"), words()]).toEqual([-1300, -400]);
+    for (const hidden of [true, false]) {
+      await server.world.hide(wine.wineId, hidden);
+      await again();
+      expect([words(), topOf("b3")]).toEqual([-400, hidden ? 600 : 650]);
+    }
+    await server.world.removePhoto(mediaId);
+    await again();
+    expect([topOf("a tall one"), words()]).toEqual([-400, -400]);
   });
 
   it("is that of a removed message too, which is lower than a line", async () => {
@@ -158,6 +183,14 @@ describe("the place of a reader in a chat", () => {
     await consent("withdrawn");
     expect(topOf("b2")).toBe(before[1]);
     expect(topOf("b1")).not.toBe(before[0]);
+  });
+
+  it("is that of one with something open also while what stands above the messages is on the screen", async () => {
+    await open(...talk);
+    await click(row("b1").querySelector("[aria-expanded]")!);
+    scrollInto(-100);
+    await consent("withdrawn");
+    expect(topOf("b1")).toBe(300);
   });
 
   it("isn't that of one with something open above the screen", async () => {
@@ -184,7 +217,7 @@ describe("the place of a reader in a chat", () => {
     expect([topOf("b1"), topOf("b2")]).toEqual([0, 100]);
   });
 
-  it("is at the next one when a message that fills the screen is deleted", async () => {
+  it("is at what is left of a message that filled the screen, when it is deleted", async () => {
     await open("b1", "b2");
     const { messageId } = await tell("a tall one");
     await tell("b3");
@@ -192,11 +225,10 @@ describe("the place of a reader in a chat", () => {
     scrollInto(400);
     await run(server.world, server.ana, { kind: "delete", messageId });
     await again();
-    // What is left of it comes first.
     expect([topOf("b2"), topOf("was removed"), topOf("b3")]).toEqual([-100, 0, 40]);
   });
 
-  it("is at the next one too when the photo goes that fills the screen", async () => {
+  it("is at the rest of a message too, when its photo goes that filled the screen", async () => {
     await open("b1", "b2");
     const mediaId = await server.world.addPhoto(server.ana.accountId);
     await run(server.world, server.ana, { kind: "send", to: { kind: "chat", chatId }, text: "Look", wine: null, photos: [{ mediaId, description: null }] });
