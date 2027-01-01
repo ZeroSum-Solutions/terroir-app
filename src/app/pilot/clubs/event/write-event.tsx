@@ -52,7 +52,7 @@ function Planner({ clubId, accountId, check, onPlanned }: { clubId: string; acco
   if (opened) {
     return (
       <div className="grid gap-lg">
-        <p className="text-control text-ink-soft">For <bdi className="wrap-anywhere">{opened.name}</bdi></p>
+        <p className="text-control text-ink-soft">For <bdi className="wrap-anywhere">{opened.name}</bdi>. You add the wines afterwards.</p>
         {/* The next page says "Loading…" first, and is so short then that the browser would stay at the end of it. */}
         <EventForm accountId={accountId} of={opened} backTo={href} onSaved={(saved, isHere) => { if (isHere() && "eventId" in saved) { onPlanned(saved.eventId); window.scrollTo(0, 0); router.replace(eventHref(saved.eventId)); } }} />
       </div>

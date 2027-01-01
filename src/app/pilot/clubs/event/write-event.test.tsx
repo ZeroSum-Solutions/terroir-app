@@ -77,10 +77,10 @@ describe("planning a tasting", () => {
     here.server.signedIn = ana;
     follow();
     await plan(await here.server.start("public"));
-    expect(document.querySelector("main")?.textContent).not.toContain("You add the wines");
+    expect(document.querySelector("main")?.textContent).toContain("You add the wines afterwards.");
     fill();
     await press("Plan the tasting");
-    expect([title(), said(), focused(), link("Change the tasting") === null]).toEqual(["Six reds", "The tasting is planned.", "The tasting is planned.", false]);
+    expect([title(), said(), focused(), link("Change the tasting") === null, link("Add wines") === null]).toEqual(["Six reds", "The tasting is planned.", "The tasting is planned.", false, false]);
     await comeBack();
     expect(said()).toBe("");
   });

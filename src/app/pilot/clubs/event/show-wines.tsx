@@ -29,7 +29,7 @@ export function RunWines({ event: { eventId, wines }, isOld, ...rest }: Omit<Pro
   const covered = wines.flatMap(({ pourId, shownAt }) => (shownAt === null ? [pourId] : [])), href = eventHref(eventId, "wines");
   return (
     <div className="mt-md flex flex-wrap gap-xs">
-      {wines.length > 0 ? <Link href={href} onClick={guarded(href)} className={SECONDARY_LINK}>Change the list</Link> : null}
+      <Link href={href} onClick={guarded(href)} className={SECONDARY_LINK}>{wines.length > 0 ? "Change the list" : "Add wines"}</Link>
       {covered.length > 1 && !isOld ? (
         <AskFirst sender={rest.sender} command={{ kind: "show_wines", eventId, pourIds: covered }} press="Show every wine" about={`Show all ${covered.length} covered wines now? Everyone who can see this tasting sees them then, and you can’t cover them again.`}
           yes="Show them all" no="Keep them covered" working="Showing…" onAsk={rest.onAsk} onDone={() => rest.onDone(`${covered.length} wines are shown now.`)} />
