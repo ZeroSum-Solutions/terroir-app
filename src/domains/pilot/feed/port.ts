@@ -33,7 +33,7 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   account or closed profile. `followers` are those of the page and, for `can_see`, whoever is on the team that runs it now.
  *   The post belongs to the page and stays when its writer leaves; its photos go by Media's rules for their owner. `mayChange` in
  *   `producers/port.ts` says who may change it, which is its writer while they are on that team, and who may delete it, which is a
- *   manager too. `own` means the first here, so it ends when the writer leaves. `records` still lists it for them, and Safety
+ *   manager too, but not for somebody else's post while suspended. `own` means the first here, so it ends when the writer leaves. `records` still lists it for them, and Safety
  *   still knows them as its author: they can't report it. `create_post` and `change_post` ask `assert_page_act(actor, page, 'announce')`,
  *   then `assert_can_act`. `change_audience` and deleting ask only `page_role` and `mayChange`.
  *   What these refuse with a code that isn't below is FEED_NOT_FOUND. The post never becomes `only_me`: FEED_REQUEST_INVALID. A
@@ -354,15 +354,19 @@ export interface FeedPort {
  *
  * IN STEPS. The first `posts` has create_post without wines, delete_post, `latest` without years and read_post. The first
  *   `comments_reactions` has add_comment, delete_comment, read_comments and change_audience, so an author can close a post without deleting it, and brings in
- *   the deleted post. All the rest comes in later migrations: the other commands and views, wines, years, notices and visitors. What was
- *   written before there are notices gives none. Until its own is there, each is SAFETY_NOT_OPEN,
- *   also for a visitor, and never left out in silence: a post with wines is refused, not saved without them.
+ *   the deleted post. `post_wines` has the wines of a post, the view `wine`, and the three functions for visitors with `latest` and
+ *   `wine`. Posts by a producer's page come after it: create_post with a page but without photos or `followers`, delete_post and the view
+ *   `producer`; `canChange` is false there until change_audience takes them. All the rest comes in later migrations: the other
+ *   commands and views, years and notices. What was written before there are notices gives none. Until its own is there, each is
+ *   SAFETY_NOT_OPEN, also for a visitor, and never left out in silence: a post with a page is refused, not saved without it.
  *
  * SAFETY learns two kinds, both switched off until their matrix rows are green. `can_see`, `could_open`, `item_facts` and
  *   `is_party` take `post` and then `comment`, by `./rules`. `item_facts` gives a post's words, then a line for each wine as an
  *   answer names it, because a report can be about a false wine; and `item_photos_for_report`. Of a comment, its words. `review_refusal` asks for a report by somebody else also when the block stands
  *   between the moderator and the post's author: their own report of a comment below that post doesn't open its case to them. Not
- *   below a page's post: no block closes that, and a refusal would tell who wrote for the page.
+ *   below a page's post: no block closes that, and a refusal would tell who wrote for the page. What it gives of a page's post
+ *   begins with the line "Written as <the page's name>, <its country>", also while the page is hidden. Somebody who reported one
+ *   never hears that a suspension was lifted (`report_outcome`): two reports that turn at one moment would name its writer.
  * NOTICES. `posts` also makes the table `notices` with `notify` and `forget_notice`, as `inbox/port.ts` asks: that port is on main
  *   first. What `comments_reactions` holds is the first to call them. A comment gives `post_commented` to the post's author and
  *   `comment_replied` to the author of the comment it answers, and only the second when they are the same person. A like gives
@@ -378,5 +382,7 @@ export interface FeedPort {
  *   on a post, or on anything below it, takes `lock_item('post', …)`, and one on a comment `lock_item('comment', …)`. Only then does
  *   it read the state, so none lands on a post that is deleted or narrowed at that moment. A profile that closes takes no
  *   item lock, because `lock_pair` holds its row. It deletes in whole statements. Whatever changes both takes likes before notices,
- *   `unlike` too, and rows of one table in order of id.
+ *   `unlike` too, and rows of one table in order of id. A page's post is the exception. Whoever reports it, or comments, likes or reports
+ *   below it, waits for nothing of its writer: no pair, no account, no profile. A wait would tell who it is. Writing, changing and deleting it
+ *   take `lock_item('producer_page', …)` before the post's own and ask for the role again, so nobody acts for a team they just left.
  */

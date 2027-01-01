@@ -3,7 +3,7 @@ import type { PeopleResult } from "@/domains/pilot/people/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { callMember, type MemberRpc } from "@/lib/pilot/member-rpc";
 
-/** The commands that have a database function: migrations 0213 and 0214. `create_post` itself refuses a page and wines, which come later. */
+/** The commands that have a database function. `create_post` itself refuses with SAFETY_NOT_OPEN what its migration doesn't bring yet, such as a page. */
 const FUNCTIONS = {
   create_post: "create_post", delete_post: "delete_post", change_audience: "change_audience", add_comment: "add_comment", delete_comment: "delete_comment",
 } as const;
