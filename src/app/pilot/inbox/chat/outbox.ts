@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { inboxCommandSchema, isInboxRefusal, provesNothingDone, type InboxCommand } from "@/domains/pilot/inbox/port";
 import { pickedWineSchema } from "@/domains/pilot/wines/port";
+import { isPilotVisibilityCheck, SIGNED_OUT_EVENT } from "@/lib/pilot/navigation-events";
 
 import { INBOX_SLOT, readDraft, saveDraft } from "../../setup/setup-api";
 import type { ResultOf, Sent } from "../inbox-api";
@@ -52,18 +53,36 @@ function readAll(accountId: string): Record<string, Outbox> {
   }
 }
 
+/**
+ * Nobody is signed in here any more, by the last word of the server, and what was kept is gone. An answer to a message that was on its way
+ * comes after that, and a page that is still there must not write its draft back for whoever is here next.
+ */
+let isOver = false;
+if (typeof window !== "undefined") {
+  window.addEventListener(SIGNED_OUT_EVENT, () => { isOver = true; });
+  window.addEventListener("terroir:session-changed", (event) => { if (!isPilotVisibilityCheck(event)) isOver = true; });
+}
+/** The server has named the account of the page that is here. Answers whether nothing was kept until now. */
+export function keepAgain(): boolean {
+  const was = isOver;
+  isOver = false;
+  return was;
+}
+
 export const openOutbox = (accountId: string, place: Place): Outbox => readAll(accountId)[place] ?? EMPTY;
 
 export function keepOutbox(accountId: string, place: Place, box: Outbox): void {
+  if (isOver) return;
   const all = { ...readAll(accountId), [place]: { ...box, entries: box.entries.filter(({ sentAs }) => sentAs === null) } };
   if (!isUnsent(box)) delete all[place];
   saveDraft(accountId, INBOX_SLOT, Object.keys(all).length === 0 ? null : JSON.stringify(all));
 }
 
 export const doubt = (words = "We didn’t get an answer to this, so it may have arrived already."): Why => ({ code: "doubt", words });
+const UNTRIED: Why = { code: "untried", words: "This wasn’t sent." };
 /** Leaves everything that has no answer to the person, in place of sending it by itself. */
 export const asked = (box: Outbox): Outbox => ({
-  ...box, entries: box.entries.map((entry) => (entry.refused !== null || entry.sentAs !== null ? entry : { ...entry, refused: entry.tried ? doubt() : { code: "untried", words: "This wasn’t sent." } })),
+  ...box, entries: box.entries.map((entry) => (entry.refused !== null || entry.sentAs !== null ? entry : { ...entry, refused: entry.tried ? doubt() : UNTRIED })),
 });
 /** It is not at the other person's, and nothing is on its way there. */
 const isStillHere = ({ tried, sentAs }: Outgoing) => sentAs === null && !tried;
@@ -133,10 +152,8 @@ export function outcomeOf(sent: Sent<ResultOf<SendCommand>>, wasTried: boolean, 
   if (sent.ok) return { tried: true, refused: null, sentAs: sent.value.messageId };
   const { code, words } = sent;
   if (code === "unknown") return null;
-  // No other try changes that. It says nothing of a try before it.
-  if (code === "SETUP_ACTOR_DISABLED") {
-    return { tried: wasTried, sentAs: null, refused: { code, words: `This account is turned off, ${wasTried ? "and we got no answer before that, so this may have arrived already." : "so this wasn’t sent."}` } };
-  }
+  // The page says that the account is turned off. It says nothing of a try before this one, and once it is on again this can go with the same key.
+  if (code === "SETUP_ACTOR_DISABLED") return { tried: wasTried, sentAs: null, refused: wasTried ? doubt() : UNTRIED };
   const isWord = !isInboxRefusal(code) || (Object.hasOwn(KEYS_GONE, code) && (code !== "INBOX_NOT_FOUND" || to === "chat"));
   if (!isWord && !provesNothingDone(code)) return null;
   if (isWord && wasTried) return { tried: true, sentAs: null, refused: { ...doubt(KEYS_GONE[code]), ...(code === "INBOX_PROFILE_CHANGED" ? { code } : null) } };

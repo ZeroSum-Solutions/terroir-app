@@ -36,7 +36,7 @@ export function WithPerson({ memberId, accountId, check, onLed, onMade }: WithPe
     if (!sent) return setTries((count) => count + 1);
     onMade(sent.chatId);
     setChatId(sent.chatId);
-  });
+  }, problem?.code === "SETUP_ACTOR_DISABLED" ? "missing" : "there", check);
   const { moveTo } = outbox;
   const unsent = isUnsent(outbox);
   useKeptFromLoss(unsent && !stops(problem) && (found !== null || problem !== null));

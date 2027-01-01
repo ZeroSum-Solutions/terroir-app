@@ -2,9 +2,10 @@ import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { INBOX_REFUSALS } from "@/domains/pilot/inbox/port";
+import { requestPilotVisibilityCheck, SIGNED_OUT_EVENT } from "@/lib/pilot/navigation-events";
 import { cleanup, click } from "@/test/render";
 
-import { clearSetupStorage } from "../../setup/setup-api";
+import { clearInboxDrafts, clearSetupStorage } from "../../setup/setup-api";
 import { alertText, button, run, settle, write } from "../inbox-test-helpers";
 import { addPhoto, again, atAna, buttons, chatsOfAna, field, focused, follows, goesOut, keysSent, late, messages, online, onItsWay, open, openList, openWithClock, outgoing, page, press, refusal, route, send, server, talk, tap, type, use } from "./chat-test-helpers";
 
@@ -291,16 +292,52 @@ describe("a connection that drops", () => {
     await server.world.set(server.bo.accountId, { turnedOff: true });
     await wait(3_000);
     expect(keysSent()).toHaveLength(2);
-    expect([outgoing(), alertText()]).toEqual([["You: Hello Ana"], "This account is turned off, and we got no answer before that, so this may have arrived already."]);
+    expect([outgoing(), alertText()]).toEqual([["You: Hello Ana"], "We didn’t get an answer to this, so it may have arrived already."]);
+    expect(page()).toContain(INBOX_REFUSALS.SETUP_ACTOR_DISABLED.message);
     expect([page()?.includes("we keep trying"), field(), buttons()]).toEqual([false, null, ["Throw it away"]]);
     await wait(120_000);
     expect(keysSent()).toHaveLength(2);
-    // Once it is on again, the person may still not send this one a second time.
+    // Once it is on again, it still waits for the person, and the same key makes sure that it arrives only once.
     await server.world.set(server.bo.accountId, { turnedOff: false });
     await act(async () => window.dispatchEvent(new Event("online")));
+    await act(async () => requestPilotVisibilityCheck());
     await wait(60_000);
     expect(keysSent()).toHaveLength(2);
-    expect(buttons()).not.toContain("Send again");
+    await click(button("Send again"));
+    await wait(1_000);
+    expect([keysSent().length, new Set(keysSent()).size, buttons().includes("Send again")]).toEqual([3, 1, false]);
+    expect(page()).not.toContain("We didn’t get an answer");
+  });
+
+  it.each(["id", "with"])("shows what became of a message that was on its way when the account was turned off (%s)", async (by) => {
+    await open(by === "id" ? `id=${await talk()}` : `with=${server.ana.memberId}`);
+    const slow = late("lost");
+    server.next = [slow.promise];
+    await send("Hello Ana");
+    await server.world.set(server.bo.accountId, { turnedOff: true });
+    await again();
+    expect([outgoing(), alertText()]).toEqual([["You: Hello Ana"], "We didn’t get an answer to this, so it may have arrived already."]);
+    await slow.arrive();
+    expect([outgoing(), buttons()]).toEqual([["You: Hello Ana"], ["Throw it away"]]);
+  });
+
+  it("writes nothing back into the tab after the sign-in has ended, and keeps it again when the same person is there", async () => {
+    window.addEventListener(SIGNED_OUT_EVENT, clearInboxDrafts);
+    const kept = () => Object.values(sessionStorage).join("");
+    const chatId = await talk();
+    await open(`id=${chatId}`);
+    const slow = late();
+    server.next = [slow.promise];
+    await send("One");
+    await type("Half a message");
+    expect(kept()).toContain("Half a message");
+    window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
+    await slow.arrive();
+    await type("Half a message, and more");
+    expect(kept()).not.toContain("Half a message");
+    await again();
+    expect(kept()).toContain("Half a message, and more");
+    window.removeEventListener(SIGNED_OUT_EVENT, clearInboxDrafts);
   });
 
   it.each(["id", "with"])("says that something is kept while its page can't be loaded, and holds the way out (%s)", async (by) => {

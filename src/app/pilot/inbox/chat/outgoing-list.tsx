@@ -17,8 +17,8 @@ export type OutgoingListProps = Pick<UseOutbox, "draft" | "write" | "wine" | "ch
   /** A first message in doubt can be sent again though nothing new can: the server knows it by its key, and says if it arrived. */ canSettle?: boolean;
 };
 
-/** With the same wine or photos in it, or from a profile that is closed or an account that is turned off, it would be refused again. */
-const NOT_AGAIN = ["SETUP_ACTOR_DISABLED", "INBOX_PHOTOS_LATER", "MEDIA_NOT_FOUND", "INBOX_WINE_NOT_FOUND", "INBOX_PROFILE_CHANGED"];
+/** With the same wine or photos in it, or from a profile that is closed, it would be refused again. */
+const NOT_AGAIN = ["INBOX_PHOTOS_LATER", "MEDIA_NOT_FOUND", "INBOX_WINE_NOT_FOUND", "INBOX_PROFILE_CHANGED"];
 
 const hasPhotos = (entries: Outgoing[]) => entries.some(({ command }) => command.photos.length > 0);
 const inOne = (...sentences: (string | false)[]) => sentences.filter(Boolean).join(" ") || null;
@@ -109,7 +109,6 @@ export function OutgoingList({ draft, write, wine: chosen, choose, entries, isSt
 
 /** Why the reader can't use the chat now, with what became of the messages that were stopped by it. */
 export function StoppedChat({ refused, outbox }: { refused: Refused; outbox: UseOutbox }) {
-  const isHere = outbox.entries.some((entry) => entry.refused?.code === "SETUP_ACTOR_DISABLED");
-  if (refused.code !== "SETUP_ACTOR_DISABLED" || !isHere) return <Stopped refused={refused} />;
+  if (refused.code !== "SETUP_ACTOR_DISABLED" || outbox.entries.length === 0) return <Stopped refused={refused} />;
   return <div className={styles.chat}><Stopped refused={refused} /><OutgoingList {...outbox} canSend={false} canWrite={false} /></div>;
 }

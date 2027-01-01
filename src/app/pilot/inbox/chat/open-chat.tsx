@@ -108,7 +108,7 @@ function Open({ chatId, accountId, check, isLed }: OpenProps) {
   const { page, around, retry, goOn, goOnAfter } = useGoingOn();
   const { held, gone, task, problem, again, older, newest, removed } = useChat(chatId, accountId, check, () => page.current?.querySelector("dialog[open]") != null);
   const isMissing = gone || (held === null && problem?.code === "INBOX_NOT_FOUND");
-  const outbox = useOutbox(accountId, `id=${chatId}`, () => void newest(), isMissing ? "missing" : held ? "there" : "unread");
+  const outbox = useOutbox(accountId, `id=${chatId}`, () => void newest(), isMissing || problem?.code === "SETUP_ACTOR_DISABLED" ? "missing" : held ? "there" : "unread", check);
   const unsent = isUnsent(outbox);
   // While the page can say that something waits here.
   useKeptFromLoss(unsent && !stops(problem) && (held !== null || problem !== null));

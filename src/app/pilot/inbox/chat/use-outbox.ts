@@ -6,7 +6,7 @@ import { useLeaveGuard } from "../../setup/setup-api";
 import { sendInbox, type ResultOf } from "../inbox-api";
 import { useRecheckOnce } from "../use-inbox-list";
 import {
-  answered, asked, carryWords, doubt, EMPTY, emptyPlace, keepOutbox, moveOutbox, onUnsentChange, openOutbox, outcomeOf, setOff, settled, toChange, withOutcome, type ChosenWine, type Outbox,
+  answered, asked, carryWords, doubt, EMPTY, emptyPlace, keepAgain, keepOutbox, moveOutbox, onUnsentChange, openOutbox, outcomeOf, setOff, settled, toChange, withOutcome, type ChosenWine, type Outbox,
   type Outgoing, type Place, type SendCommand,
 } from "./outbox";
 
@@ -46,9 +46,9 @@ function reopen(accountId: string, place: Place): Outbox {
  * the same key, sooner when the connection is back, and one that was refused stops those behind it until the person decides.
  * Nothing goes out from a chat before this person has read it, and what waits in one that is `missing` is left to them: they may
  * have said no, or have a new profile since. `onSettled` hears of each message that arrived, and gets null for a refusal: things
- * are not as the page shows them then.
+ * are not as the page shows them then. `check` grows each time the server has named the account.
  */
-export function useOutbox(accountId: string, place: Place, onSettled: (sent: ResultOf<SendCommand> | null) => void, chat: "unread" | "there" | "missing" = "there"): UseOutbox {
+export function useOutbox(accountId: string, place: Place, onSettled: (sent: ResultOf<SendCommand> | null) => void, chat: "unread" | "there" | "missing", check: unknown): UseOutbox {
   const [box, setBox] = useState(() => reopen(accountId, place));
   /** The key of the last one that got no answer. */
   const [stuck, setStuck] = useState<string | null>(null);
@@ -70,6 +70,8 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
     keepOutbox(accountId, where.current, current.current);
     setBox(current.current);
   }, [accountId]);
+  // What was written while nobody was known to be here.
+  useEffect(() => { if (keepAgain()) change((now) => now); }, [check, change]);
   const mark = useCallback((operationKey: string, patch: Partial<Outgoing>) => change((now) => withOutcome(now, operationKey, patch)), [change]);
   const flush = useCallback(async () => {
     const waitsFirst = () => current.current.entries.find(({ sentAs }) => sentAs === null);
