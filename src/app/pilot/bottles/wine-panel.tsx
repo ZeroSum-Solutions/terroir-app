@@ -13,6 +13,7 @@ import { useFocusTrail } from "../people/use-focus-trail";
 import { CARD, useSessionRevision } from "../setup/setup-api";
 import { useRetryOnReconnect } from "../shell/connection-notice";
 import type { WinePanelProps } from "../shell/wine-panels";
+import { useLinkChanges } from "../wines/use-link-changes";
 import { placeWords, stateWords, vintageWords } from "./history-words";
 import { Failed } from "./signed-in-only";
 import { useBottlePages } from "./use-bottle-pages";
@@ -29,8 +30,9 @@ export function WinePanel({ wineId, editionId, accountId }: WinePanelProps) {
 
 /** The wine page hides this while it isn't known who is here, and takes it away when that is somebody else. */
 function YourBottles({ wineId, editionId, accountId }: WinePanelProps & { accountId: string }) {
-  const { checks } = useSessionRevision();
-  const { held, task, problem, read } = useBottlePages({ view: "wine", wineId, ...(editionId !== null && { editionId }) }, accountId, checks);
+  // Both only grow: a return to the tab, and a wine that was linked or unlinked on this page.
+  const check = useSessionRevision().checks + useLinkChanges();
+  const { held, task, problem, read } = useBottlePages({ view: "wine", wineId, ...(editionId !== null && { editionId }) }, accountId, check);
   const [isOpen, setOpen] = useState(false);
   /** They were told of a failure, so they hear what came of it, also that there are none. */
   const [isTold, setTold] = useState(false);
@@ -41,7 +43,12 @@ function YourBottles({ wineId, editionId, accountId }: WinePanelProps & { accoun
   // Silence would say that they have none, so a failure is told. A refusal isn't about this wine: the page itself says it.
   const isLost = problem?.refused.code === "BOTTLES_REQUEST_INVALID", failed = isLost || problem?.refused.code === "unknown" ? problem : null;
   if (failed !== null && !isTold) setTold(true);
-  useRetryOnReconnect(failed !== null, () => { if (failed) void read(failed.task); });
+  useRetryOnReconnect(failed !== null, () => {
+    if (failed === null) return;
+    // Whoever is on the button goes on at the first new row, as after a press.
+    if (failed.task === "more" && document.activeElement === retry.current) goOn();
+    void read(failed.task);
+  });
   // After the effects that move the focus themselves. "Try again" goes also when a return to the tab reads again.
   const trail = useFocusTrail();
   const rows = held ? newest(held.rows) : [], isReading = task !== null;
@@ -82,7 +89,7 @@ function YourBottles({ wineId, editionId, accountId }: WinePanelProps & { accoun
         ) : null}
         {failed === null ? null : (
           <Failed
-            retry={retry} words={isLost ? OVER : FAILED}
+            retry={retry} words={isLost && rows.length > 0 ? OVER : FAILED}
             onRetry={() => {
               // This button goes while the list is read.
               if (failed.task === "more") goOn(); else heading.current?.focus({ preventScroll: true });

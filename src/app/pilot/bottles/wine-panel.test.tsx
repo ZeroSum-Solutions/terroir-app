@@ -5,6 +5,7 @@ import { BOTTLES_PAGE_LIMIT } from "@/domains/pilot/bottles/port";
 import { mount } from "@/test/render";
 
 import type { WinePanelProps } from "../shell/wine-panels";
+import { announceLinkChange } from "../wines/use-link-changes";
 import { actorOf, alerts, ana, bo, button, CELLAR, comeBack, fails, isKept, later, leave, press, pretendBottles, RACK, settle, status, text, TINTO, uuid } from "./bottles-test-helpers";
 import { WinePanel } from "./wine-panel";
 
@@ -99,6 +100,19 @@ describe("the reader's own bottles on a wine page", () => {
     expect(server.reads).toHaveLength(4);
   });
 
+  it("is read again when a wine is linked on the same page, or the link taken back", async () => {
+    await open();
+    expect(text()).toBe("");
+    const [bottle] = server.bottles.add(actorOf(ana), OF_2016);
+    await act(async () => announceLinkChange());
+    await settle();
+    expect([seen(), server.reads.length]).toEqual([["2016. Sealed, 750 ml Home"], 2]);
+    server.bottles.retire(bottle);
+    await act(async () => announceLinkChange());
+    await settle();
+    expect([text(), server.reads.length]).toEqual(["", 3]);
+  });
+
   it("asks before a row leads away from something typed elsewhere on the page", async () => {
     server.bottles.add(actorOf(ana), OF_2016);
     await open();
@@ -145,6 +159,12 @@ describe("bottles that can't be loaded", () => {
     server.bottles.add(actorOf(ana), OF_2016);
     await press("Try again");
     expect([seen().length, status(), alerts()]).toEqual([1, "", []]);
+  });
+
+  it("are not called more bottles when none are here", async () => {
+    server.next = [fails("BOTTLES_REQUEST_INVALID", 400)];
+    await open();
+    expect(alerts()).toEqual([FAILED]);
   });
 
   it("are read again when the connection returns", async () => {
@@ -226,6 +246,20 @@ describe("many bottles", () => {
     expect([document.activeElement, button(MORE)?.getAttribute("aria-disabled")]).toEqual([button(MORE), null]);
   });
 
+  it("leave somebody alone who is elsewhere when the connection returns", async () => {
+    server.bottles.add(actorOf(ana), { ...OF_2016, count: BOTTLES_PAGE_LIMIT + 1 });
+    await mount(<><input aria-label="A note" /><WinePanel {...wine} /></>);
+    await settle();
+    await press(MORE);
+    server.next = ["lost"];
+    await press(MORE);
+    const note = document.querySelector("input")!;
+    note.focus();
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    await settle();
+    expect([seen().length, document.activeElement]).toEqual([BOTTLES_PAGE_LIMIT + 1, note]);
+  });
+
   it("can be read from the start when there is no going on", async () => {
     server.bottles.add(actorOf(ana), { ...OF_2016, count: BOTTLES_PAGE_LIMIT + 1 });
     await open();
@@ -244,7 +278,11 @@ describe("many bottles", () => {
     server.next = ["lost"];
     await press(MORE);
     expect([seen().length, button(MORE), document.activeElement]).toEqual([BOTTLES_PAGE_LIMIT, undefined, button("Try again")]);
+    server.next = ["lost"];
     await press("Try again");
+    expect(document.activeElement).toBe(button("Try again"));
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    await settle();
     expect([seen().length, document.activeElement]).toEqual([BOTTLES_PAGE_LIMIT + 1, rows()[BOTTLES_PAGE_LIMIT]]);
   });
 });
