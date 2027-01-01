@@ -1,4 +1,4 @@
-import type { EventCard, EventTime } from "@/domains/pilot/clubs/port";
+import type { EventCard, EventTime, Seat } from "@/domains/pilot/clubs/port";
 import type { NamedWine } from "@/domains/pilot/wines/port";
 
 /** Tastings in plain words, and where their page is. */
@@ -20,6 +20,12 @@ export function hoursWords({ startsLocal, endsLocal, timeZone }: EventTime): str
   return `${wall(startsLocal, CLOCK)} to ${wall(endsLocal, CLOCK)}${day}, ${zoneWords(timeZone)}`;
 }
 
+/** Where somebody stands. A seat can't be had any more once it has started. */
+export function seatWords(seat: Seat, { time }: Pick<EventCard, "time">, now: number): string {
+  if (seat === "none") return "You have no seat";
+  if (seat === "going") return isOver({ time }, now) ? "You had a seat" : "You have a seat";
+  return isStarted({ time }, now) ? "You didn’t get a seat" : "You’re waiting for a seat";
+}
 export function seatsWords({ seats, going, waiting }: Pick<EventCard, "seats" | "going" | "waiting">): string {
   const count = (n: number) => n.toLocaleString("en-US");
   const taken = seats === null ? (going === 1 ? "1 person is coming" : `${count(going)} people are coming`) : `${count(going)} of ${seats === 1 ? "1 seat" : `${count(seats)} seats`} taken`;
@@ -31,8 +37,9 @@ export const aboutEvent = ({ state, time: { startsLocal }, area }: Pick<EventCar
   [state === "cancelled" ? "Cancelled" : null, wall(startsLocal, { weekday: "short", year: "numeric", month: "short", day: "numeric" }), wall(startsLocal, CLOCK), area].filter(Boolean).join(" · ");
 
 export const isStarted = ({ time }: Pick<EventCard, "time">, now: number) => Date.parse(time.startsAt) <= now;
+export const isOver = ({ time }: Pick<EventCard, "time">, now: number) => Date.parse(time.endsAt) <= now;
 /** What the clock says of a tasting. Nobody can do less or more because of it: that is for the server to say. */
 export function stageWords({ state, time }: Pick<EventCard, "state" | "time">, now: number): string | null {
   if (state === "cancelled") return "This tasting is cancelled.";
-  return Date.parse(time.endsAt) <= now ? "This tasting is over." : isStarted({ time }, now) ? "This tasting has started." : null;
+  return isOver({ time }, now) ? "This tasting is over." : isStarted({ time }, now) ? "This tasting has started." : null;
 }
