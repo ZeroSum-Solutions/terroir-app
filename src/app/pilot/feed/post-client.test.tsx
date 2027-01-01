@@ -44,6 +44,14 @@ describe("reading a post", () => {
     expect([...page.querySelectorAll("[data-block]")].map((one) => one.getAttribute("data-block"))).toEqual([bo.memberId, bo.memberId]);
     expect(page.querySelector('[aria-label="Your post"]')).toBeNull();
   });
+  it("shows every wine of the post, in the writer's order", async () => {
+    const wines = ["Uno", "Dos", "Tres", "Cuatro"].map((name) => ({ wineId: uuid(), editionId: null, producer: "Clos Exemple", name, vintage: null, style: null }));
+    const ada = named(await member("ada", "Ada"), "Ada"), post = addPost(ada, null, { wines });
+    server.account = ada.account;
+    const page = await show(post.id);
+    expect([...page.querySelectorAll("article ol a")].map((one) => one.getAttribute("href"))).toEqual(wines.map(({ wineId }) => `/pilot/wines?id=${wineId}`));
+    expect(visible(page)).not.toContain("isn't here any more");
+  });
   it.each([["no id", undefined], ["a broken id", "post-1"], ["two ids", [uuid(), uuid()]]])("answers %s without asking the server", async (_what, id) => {
     const page = await show(id);
     expect(visible(page)).toContain("We can't find that post");

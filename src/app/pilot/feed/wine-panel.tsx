@@ -1,5 +1,16 @@
-import type { ComponentType } from "react";
-import type { WinePanelProps } from "../shell/wine-panels";
+"use client";
 
-/** Posts about this wine. Shows nothing until this lane builds it. */
-export const WinePanel: ComponentType<WinePanelProps> = () => null;
+import { useCallback } from "react";
+
+import type { WinePanelProps } from "../shell/wine-panels";
+import { readWinePosts } from "./feed-api";
+import { PostsPart } from "./posts-part";
+import type { ReadPosts } from "./use-rows";
+
+/** Posts that name this wine, or the chosen vintage. Another vintage starts them over. */
+export const WinePanel = (props: WinePanelProps) => <WinePosts key={props.editionId} {...props} />;
+
+function WinePosts({ wineId, editionId, accountId }: WinePanelProps) {
+  const read: ReadPosts = useCallback((after, signal) => readWinePosts({ wineId, editionId }, after, signal), [wineId, editionId]);
+  return <PostsPart read={read} accountId={accountId} empty={`There are no posts about this ${editionId === null ? "wine" : "vintage"}.`} />;
+}

@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   FEED_REFUSALS, feedReceiptSchema, feedViewAnswerSchema, matchesFeedReceipt, type FeedCommand, type FeedQuery, type FeedReceipt, type FeedRequest,
 } from "@/domains/pilot/feed/port";
+import type { PickedWine } from "@/domains/pilot/wines/port";
 import { gateRefusalSchema, NOT_ALLOWED } from "@/lib/pilot/account-contract";
 import { sendSetup, type Sent } from "../setup/setup-api";
 
@@ -27,6 +28,9 @@ async function read<V extends FeedQuery["view"]>(view: V, asked: Asked[V], signa
 const from = (after: string | null) => after === null ? {} : { after };
 /** One page of every post the reader may see, newest first. */
 export const readLatest = (after: string | null, signal?: AbortSignal) => read("latest", from(after), signal);
+/** The same for the posts that name one wine, or with an edition one vintage of it. */
+export const readWinePosts = ({ wineId, editionId }: PickedWine, after: string | null, signal?: AbortSignal) =>
+  read("wine", { id: wineId, ...(editionId === null ? {} : { editionId }), ...from(after) }, signal);
 export const readPost = (id: string, signal?: AbortSignal) => read("post", { id }, signal);
 /** One page of what the reader may see below a post, oldest first. */
 export const readComments = (id: string, after: string | null, signal?: AbortSignal) => read("comments", { id, ...from(after) }, signal);

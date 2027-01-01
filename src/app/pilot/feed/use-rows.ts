@@ -2,11 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { FEED_REFUSALS } from "@/domains/pilot/feed/port";
+import { FEED_REFUSALS, type Post } from "@/domains/pilot/feed/port";
 import { AGE_NEEDED } from "@/lib/pilot/age-contract";
 import type { Refused } from "../people/form-parts";
 import { focusIsFree } from "../people/use-focus-trail";
-import type { Joined } from "./feed-frame";
 import { useWhoAgain } from "../people/use-who-again";
 import type { Sent } from "../setup/setup-api";
 import { useRetryOnReconnect } from "../shell/connection-notice";
@@ -21,6 +20,8 @@ const CLOSING = new Set<string>([...VISITOR, "FEED_NOT_FOUND", "SETUP_AUTH_REQUI
 export const closes = ({ code }: Refused) => CLOSING.has(code);
 
 type Page<R> = { accountId: string | null; body: { rows: R[]; next: string | null } };
+type Read<R> = (after: string | null, signal: AbortSignal) => Promise<Sent<Page<R>>>;
+export type ReadPosts = Read<Post>;
 /** Shows an answer now, or once the sheet that is open over the page is closed. Not when its `signal` has ended by then. */
 export type Show = (name: string, signal: AbortSignal, apply: () => void) => void;
 const atOnce: Show = (_name, _signal, apply) => apply();
@@ -28,9 +29,9 @@ const atOnce: Show = (_name, _signal, apply) => apply();
 /**
  * One list, as far as the reader has opened it. Each read starts at the top and replaces all of it, so what they may no longer see
  * goes, and nothing shows twice. Only a further page is put behind what is there. `me` is new after each check of who is here:
- * then all is read again. `read` and `show` stay the same between two draws.
+ * then all is read again. `about` says which refusals are about who is here. All of them stay the same between two draws.
  */
-export function useRows<R>(read: (after: string | null, signal: AbortSignal) => Promise<Sent<Page<R>>>, me: Joined, show: Show = atOnce) {
+export function useRows<R>(read: Read<R>, me: { accountId: string | null }, { show = atOnce, about = aboutWho }: { show?: Show; about?: typeof aboutWho } = {}) {
   /** How many pages the reader has opened, and the one read that is under way: all of it from the top, or a further page. */
   const wanted = useRef(1), reading = useRef<{ controller: AbortController; isWhole: boolean } | null>(null);
   const [turn, setTurn] = useState(0);
@@ -49,7 +50,7 @@ export function useRows<R>(read: (after: string | null, signal: AbortSignal) => 
     return sent.data.accountId === me.accountId ? { page: sent.data.body } : { why: SOMEONE_ELSE };
   }, [read, me]);
   const refuse = useCallback((why: Refused, signal: AbortSignal) => {
-    const isAsked = askWho(aboutWho(why));
+    const isAsked = askWho(about(why));
     const apply = () => {
       reading.current = null;
       setGrowing(false);
@@ -58,7 +59,7 @@ export function useRows<R>(read: (after: string | null, signal: AbortSignal) => 
     };
     // What is closed goes at once, also with an open sheet over it.
     if (closes(why)) apply(); else show("rows", signal, apply);
-  }, [askWho, show]);
+  }, [askWho, show, about]);
 
   useEffect(() => {
     stop();
