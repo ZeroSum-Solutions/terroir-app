@@ -14,11 +14,11 @@ import { chatIdSchema, chatSchema, count, cursor, INBOX_PAGE, messageSchema, mom
 
 /**
  * Inbox port, lane L10: chats between two people, the rooms of clubs, and notices. It is also the request to lane S. `./rules`
- * holds the decisions as plain functions, and the table of notices. `./rooms` is the part about rooms.
+ * holds the decisions as plain functions, and the table of notices. `./rooms` is the part about rooms, and `./pages` the one about chats with a producer's page.
  *   First: the notices, in the migration that comes before the first lane that gives one.
  *   Then: `conversations`, for the chats between two people. Its table has a `kind`, with one value for now. Later migrations
- *   add club rooms, as `./rooms` says, and chats with a producer's page, each with its own columns, and replace the functions
- *   here that have to know. How a chat with a page works comes here before its migration.
+ *   add club rooms, as `./rooms` says, and chats with a producer's page, as `./pages` says, each with its own columns, and replace
+ *   the functions here that have to know.
  * What the database must hold and do beyond the types here:
  *
  * CHATS
