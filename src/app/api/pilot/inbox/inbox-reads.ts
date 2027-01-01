@@ -5,7 +5,7 @@ import { openAccountReader } from "@/lib/pilot/public-read";
 import { NO_STORE } from "@/lib/pilot/scope-context";
 import { refuse, words } from "./inbox-answers";
 
-/** The views that have a database function: migration 0216. */
+/** The views that have a database function: migration 0216, and `room` from the one that brings the clubs. Before that it is not ready. */
 type Connected = Exclude<InboxQuery, { view: "notices" }>;
 const isConnected = (query: InboxQuery): query is Connected => query.view !== "notices";
 
@@ -20,15 +20,17 @@ function callFor(query: Connected): [name: string, args: Record<string, unknown>
     case "requests": return ["read_my_requests", { p_after: query.after ?? null }];
     case "chat": return ["read_chat", { p_chat_id: query.id, p_before: query.before ?? null }];
     case "with": return ["read_chat_with", { p_member_id: query.id }];
+    case "room": return ["read_room", { p_club_id: query.clubId }];
     case "received": return ["read_received_messages", { p_after: query.after ?? null }];
     case "records": return ["read_my_messages", { p_after: query.after ?? null }];
   }
 }
 
-/** An answer for another account, another view, another chat or another person is no answer. */
+/** An answer for another account, another view, another chat, another club or another person is no answer. */
 function answerFor(query: Connected, accountId: string): z.ZodType {
   if (query.view === "chat") return INBOX_VIEWS.chat.refine((answer) => answer.accountId === accountId && answer.chat.chatId === query.id);
   if (query.view === "with") return INBOX_VIEWS.with.refine(({ accountId: owner, other }) => owner === accountId && other.state !== "former" && other.memberId === query.id);
+  if (query.view === "room") return INBOX_VIEWS.room.refine(({ accountId: owner, room }) => owner === accountId && room.other.clubId === query.clubId);
   const schema: z.ZodType<{ accountId: string }> = INBOX_VIEWS[query.view];
   return schema.refine((answer) => answer.accountId === accountId);
 }

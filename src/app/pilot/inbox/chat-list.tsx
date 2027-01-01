@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { isRoom } from "@/domains/pilot/inbox/port";
 
 import { focusIsFree } from "../safety/free-focus";
 import { useSettledPress } from "../safety/settled-press";
@@ -146,7 +147,7 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
         <ul ref={items} className={view === "requests" || view === "received" ? styles.requests : styles.chats}>
           {rows.map((row) => (
             <li key={rowId(row)} data-row={rowId(row)} data-at={row.at} tabIndex={-1} className="focus-ring">
-              {"noticeId" in row ? <NoticeLink row={row} isNew={row.isNew || fresh.has(row.noticeId)} /> : "messageId" in row ? <GoneMessage row={row} writer={writers(row)} accountId={accountId} /> : view === "chats" ? <ChatLink row={row} /> : <RequestCard row={row} accountId={accountId} onYes={() => whileHere(() => opened(row.chatId))}
+              {"noticeId" in row ? <NoticeLink row={row} isNew={row.isNew || fresh.has(row.noticeId)} /> : "messageId" in row ? <GoneMessage row={row} writer={writers(row)} accountId={accountId} /> : view === "chats" || isRoom(row) ? <ChatLink row={row} /> : <RequestCard row={row} accountId={accountId} onYes={() => whileHere(() => opened(row.chatId))}
                 onUnsure={(answer) => setUnsure({ chatId: row.chatId, at: row.at, answer })} onGone={(why) => answered(row.chatId, why)}
                 onBlocked={() => answered(row.chatId, "They are blocked, and their message is out of your inbox.")}
                 onMuted={() => answered(row.chatId, "They are muted, and their request is out of your list.")} onMaybeOut={() => maybeOut(row)} />}

@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
 import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
-import { chatIdSchema, type Chat } from "@/domains/pilot/inbox/port";
+import { chatIdSchema, isRoom, type Chat } from "@/domains/pilot/inbox/port";
 import { memberIdSchema } from "@/domains/pilot/people/port";
 
 import { SignedInOnly } from "../../safety/signed-in-only";
@@ -138,7 +138,8 @@ function Open({ chatId, accountId, check, isLed }: OpenProps) {
 
   // Whoever takes back their first message before an answer may write another one.
   const showsNone = held?.chat.state === "waiting" && held.next === null && held.messages.every((message) => !message.mine || message.state === "removed");
-  const askAgain = useAskAgain(showsNone && held.chat.other.state !== "former" ? held.chat.other.memberId : null, accountId, check);
+  const asksOf = held && showsNone && !isRoom(held.chat) && held.chat.other.state !== "former" ? held.chat.other.memberId : null;
+  const askAgain = useAskAgain(asksOf, accountId, check);
   const settledPress = useChatPress(`${held?.chat.state} ${held?.messages.at(-1)?.messageId} ${gone} ${askAgain} ${problem?.words}`, entries);
 
   if (problem && stops(problem)) return <StoppedChat refused={problem} outbox={outbox} page={{ ...around, onClickCapture: settledPress }} />;
@@ -175,10 +176,10 @@ function Open({ chatId, accountId, check, isLed }: OpenProps) {
   return (
     <div {...around} className={styles.chat} onClickCapture={settledPress}>
       {mode ? <button type="button" className="shell-skip focus-ring" onClick={() => page.current?.querySelector("textarea")?.focus()}>Go to the place to write</button> : null}
-      <AboutChat chat={chat} accountId={accountId} gone={gone} unsent={unsent} isTakenBack={showsNone} rest={outbox.rest} onLeft={() => answeredSo(LIST)} onBlocked={() => leaveTo(LIST)} />
+      {isRoom(chat) ? <h2 data-heading tabIndex={-1} className={`${styles.name} focus-ring`}>{name}</h2> : <AboutChat chat={chat} accountId={accountId} gone={gone} unsent={unsent} isTakenBack={showsNone} rest={outbox.rest} onLeft={() => answeredSo(LIST)} onBlocked={() => leaveTo(LIST)} />}
       <MessageList held={held} accountId={accountId} name={name} gone={gone} isReadingOlder={task === "older"} older={older} olderProblem={problem?.task === "older" ? problem.words : null}
         onDeleted={onDeleted} onEnd={onEnd} onTheirWay={entries.length}
-        foot={foot} dock={mode ? <Composer mode={mode} name={name} accountId={accountId} to={{ kind: "chat", chatId }} draft={outbox.draft} write={outbox.write} wine={outbox.wine ?? null} choose={outbox.choose} post={(command) => { setSaid(""); outbox.post(command); }} /> : null}>
+        foot={foot} dock={mode ? <Composer mode={mode} name={name} accountId={accountId} to={isRoom(chat) ? { kind: "room", chatId, from: held.me } : { kind: "chat", chatId }} draft={outbox.draft} write={outbox.write} wine={outbox.wine ?? null} choose={outbox.choose} post={(command) => { setSaid(""); outbox.post(command); }} /> : null}>
         <OutgoingList {...outgoing} canSend={canWrite || (chat.state === "request" && !gone)} canWrite={canWrite} takesPhotos={mode === "at_once"} canCarry={canCarry} canSettle={chat.state === "waiting" && !gone} />
       </MessageList>
     </div>

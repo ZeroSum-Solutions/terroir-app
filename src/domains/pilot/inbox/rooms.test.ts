@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { CLUB_REPORT_DAYS, type ClubFacts } from "@/domains/pilot/clubs/port";
-import { INBOX_COUNT_MAX, INBOX_PAGE, INBOX_VIEWS, inboxCommandSchema, messageSchema } from "./port";
-import { isKeptForReport, ROOM_ANSWERS, roomMessageSchema, roomQuerySchema, roomSchema, roomState, roomTargetSchema, showsInRoom, wasThere, type Room, type RoomMessage } from "./rooms";
+import { INBOX_COUNT_MAX, INBOX_PAGE, INBOX_VIEWS, inboxCommandSchema, inboxQuerySchema, messageSchema, type Chat } from "./port";
+import { isKeptForReport, isRoom, roomMessageSchema, roomState, showsInRoom, wasThere, type Room, type RoomMessage } from "./rooms";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const T = (n: number) => `2026-12-26T12:00:00.00000${n}Z`;
@@ -74,16 +74,18 @@ describe("what is kept for a report", () => {
 });
 
 describe("what goes over the line", () => {
-  it("names the profile that a message is from, and is no target of today's command", () => {
+  const answers = (view: keyof typeof INBOX_VIEWS, body: object) => INBOX_VIEWS[view].safeParse({ version: 1, accountId: id(1), view, ...body }).success;
+
+  it("names the profile that a message is from", () => {
     const to = { kind: "room", chatId: id(7), from: id(2) };
-    expect(roomTargetSchema.safeParse(to).success).toBe(true);
-    for (const wrong of [{ ...to, from: undefined }, { ...to, kind: "chat" }, { ...to, clubId: id(3) }]) expect(roomTargetSchema.safeParse(wrong).success).toBe(false);
-    expect(inboxCommandSchema.safeParse({ kind: "send", to, text: "Hello", wine: null, photos: [] }).success).toBe(false);
+    const sends = (target: object) => inboxCommandSchema.safeParse({ kind: "send", to: target, text: "Hello", wine: null, photos: [] }).success;
+    expect(sends(to)).toBe(true);
+    for (const wrong of [{ ...to, from: undefined }, { ...to, kind: "chat" }, { ...to, clubId: id(3) }]) expect(sends(wrong)).toBe(false);
   });
 
   it("asks for a room by its club", () => {
-    expect(roomQuerySchema.safeParse({ view: "room", clubId: id(3) }).success).toBe(true);
-    for (const wrong of [{ view: "room" }, { view: "room", id: id(3) }, { view: "room", clubId: "x" }]) expect(roomQuerySchema.safeParse(wrong).success).toBe(false);
+    expect(inboxQuerySchema.safeParse({ view: "room", clubId: id(3) }).success).toBe(true);
+    for (const wrong of [{ view: "room" }, { view: "room", id: id(3) }, { view: "room", clubId: "x" }]) expect(inboxQuerySchema.safeParse(wrong).success).toBe(false);
   });
 
   it("says who wrote each message, in a room and nowhere else", () => {
@@ -96,21 +98,30 @@ describe("what goes over the line", () => {
     expect(roomMessageSchema.safeParse({ ...removed, text: "Hello" }).success).toBe(false);
   });
 
-  it("can't take a room for a chat with a person, or the other way round", () => {
-    const row = { ...room, last: message }, pairs = INBOX_VIEWS.chats.shape.rows.element;
-    const pair = { ...room, other: ana, last: { messageId: id(8), mine: false, at: T(1), state: "removed" } };
-    expect([ROOM_ANSWERS.chats.safeParse(row).success, pairs.safeParse(row).success]).toEqual([true, false]);
-    expect([ROOM_ANSWERS.chats.safeParse(pair).success, pairs.safeParse(pair).success]).toEqual([false, true]);
+  const pair: Chat = { chatId: id(6), other: ana, state: "open", at: T(1), unread: 2 };
+  const plain = { messageId: id(8), mine: false, at: T(1), state: "removed" };
+
+  it("lists rooms between the chats with one person, and never half of each", () => {
+    const lists = (...rows: object[]) => answers("chats", { rows, next: null });
+    expect(lists({ ...room, last: message }, { ...pair, last: plain }, { ...pair, last: null })).toBe(true);
+    expect([isRoom(room), isRoom(pair)]).toEqual([true, false]);
     // An empty room has no row, and nothing in a room waits for a yes.
-    for (const wrong of [{ last: null }, { state: "waiting" }, { state: "request" }, { unread: INBOX_COUNT_MAX + 1 }]) expect(ROOM_ANSWERS.chats.safeParse({ ...row, ...wrong }).success).toBe(false);
+    for (const wrong of [{ last: plain }, { last: null }, { state: "waiting" }, { state: "request" }, { unread: INBOX_COUNT_MAX + 1 }]) expect(lists({ ...room, last: message, ...wrong })).toBe(false);
+    expect(lists({ ...pair, last: message })).toBe(false);
+    // Somebody is asked by a person, and never by a club.
+    expect([{ ...room, last: message }, { ...pair, last: plain }].map((row) => answers("requests", { rows: [row], next: null }))).toEqual([false, true]);
   });
 
   it("opens a room that is still empty, and never says who has read what", () => {
-    const empty = { chat: room, messages: [], seenByOther: null };
-    expect(ROOM_ANSWERS.chat.safeParse(empty).success).toBe(true);
-    expect(ROOM_ANSWERS.chat.safeParse({ ...empty, seenByOther: id(8) }).success).toBe(false);
-    expect(ROOM_ANSWERS.chat.safeParse({ ...empty, messages: Array(INBOX_PAGE + 1).fill(message) }).success).toBe(false);
-    expect(ROOM_ANSWERS.room.safeParse({ me: id(2), room }).success).toBe(true);
-    expect(roomSchema.safeParse({ ...room, members: 12 }).success).toBe(false);
+    const empty = { me: id(2), chat: room, messages: [], next: null, seenByOther: null };
+    expect([empty, { ...empty, messages: [message, removed] }].map((body) => answers("chat", body))).toEqual([true, true]);
+    for (const wrong of [{ seenByOther: id(8) }, { messages: [plain] }, { messages: Array(INBOX_PAGE + 1).fill(message) }, { chat: { ...room, members: 12 } }]) expect(answers("chat", { ...empty, ...wrong })).toBe(false);
+    // What holds for two people holds as it did.
+    const ofTwo = { ...empty, chat: pair, messages: [plain], seenByOther: id(8) };
+    expect([ofTwo, { ...ofTwo, messages: [message] }].map((body) => answers("chat", body))).toEqual([true, false]);
+  });
+
+  it("gives the room of a club, and no chat with a person in its place", () => {
+    expect([room, pair, null].map((given) => answers("room", { me: id(2), room: given }))).toEqual([true, false, false]);
   });
 });
