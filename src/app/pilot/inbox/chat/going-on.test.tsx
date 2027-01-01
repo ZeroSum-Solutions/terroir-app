@@ -2,7 +2,7 @@ import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { INBOX_PAGE, INBOX_REFUSALS } from "@/domains/pilot/inbox/port";
-import { click } from "@/test/render";
+import { cleanup, click } from "@/test/render";
 
 import { button, pressInSheet, run, settle, write } from "../inbox-test-helpers";
 import { again, atAna, buttons, field, focused, late, loseBusy, messages, online, onItsWay, open, openWithClock, outgoing, page, press, refusal, send, server, talk, type, use } from "./chat-test-helpers";
@@ -256,6 +256,25 @@ describe("where the keyboard goes when a button goes", () => {
     button("Try now").dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
     await online();
     expect([await atAna(chatId), focused()]).toEqual([["One"], "You: One"]);
+  });
+
+  it.each(["was turned off", "can't find the chat"])("stays where it was on a page that says why, when the tab is shown again and the account %s", async (why) => {
+    const chatId = await talk();
+    await open(`id=${chatId}`);
+    server.next = ["lost", "lost", "lost", "lost"];
+    await send("One");
+    await send("Two");
+    if (why === "was turned off") await server.world.set(server.bo.accountId, { turnedOff: true });
+    else server.nextRead = [refusal("INBOX_NOT_FOUND"), refusal("INBOX_NOT_FOUND")];
+    await cleanup();
+    await open(`id=${chatId}`);
+    button("Throw it away").focus();
+    const slow = late(refusal(why === "was turned off" ? "SETUP_ACTOR_DISABLED" : "INBOX_NOT_FOUND"));
+    server.nextRead = [slow.promise as Promise<Response>];
+    await again();
+    expect([outgoing(), document.activeElement?.textContent]).toEqual([["You: One", "You: Two"], "Throw it away"]);
+    await slow.arrive();
+    expect([outgoing(), document.activeElement?.textContent]).toEqual([["You: One", "You: Two"], "Throw it away"]);
   });
 
   it("goes on at the next message, and then at why, when the account is turned off and one is thrown away", async () => {

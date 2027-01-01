@@ -254,6 +254,22 @@ describe("a connection that drops", () => {
     expect([messages().at(-1), focused()]).toEqual(["You: Four", null]);
   });
 
+  it.each(["id", "with"])("shows what waits in an account that was turned off, and holds the way out until that is thrown away (%s)", async (by) => {
+    await open(by === "id" ? `id=${await talk()}` : `with=${server.ana.memberId}`);
+    server.next = ["lost", "lost"];
+    // The page of a first message has no second one.
+    const sent = by === "id" ? ["Hello Ana"] : [];
+    for (const words of sent) await send(words);
+    await type("Half a message");
+    await server.world.set(server.bo.accountId, { turnedOff: true });
+    await again();
+    expect([outgoing(), page()?.includes("You were writing this. It isn’t sent.Half a message"), goesOut()]).toEqual([sent.map((words) => `You: ${words}`), true, false]);
+    for (const _ of sent) await press("Throw it away");
+    expect([outgoing(), page()?.includes("Half a message"), goesOut()]).toEqual([[], true, false]);
+    await press("Throw it away");
+    expect([page()?.includes("Half a message"), goesOut()]).toEqual([false, true]);
+  });
+
   it("shows where to agree to the member terms when they are in the way", async () => {
     await open(`id=${await talk()}`);
     await server.world.set(server.bo.accountId, { consent: "outdated" });
@@ -263,7 +279,6 @@ describe("a connection that drops", () => {
   });
 
   it.each([
-    ["was turned off", () => server.world.set(server.bo.accountId, { turnedOff: true })],
     ["has no current age answer", () => server.world.set(server.bo.accountId, { ageConfirmed: false })],
     ["is no member any more", () => server.world.close(server.bo.accountId)],
   ])("lets somebody out of an account that %s, where the page can't show what waits", async (_what, change) => {

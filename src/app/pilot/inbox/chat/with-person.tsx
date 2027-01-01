@@ -15,7 +15,7 @@ import { useRecheckOnce } from "../use-inbox-list";
 import { Composer } from "./composer";
 import styles from "./chat.module.css";
 import { isUnsent } from "./outbox";
-import { KeptHere, OutgoingList, StoppedChat } from "./outgoing-list";
+import { KeptHere, OutgoingList, showsUnsent, StoppedChat } from "./outgoing-list";
 import { useChatPress } from "./use-chat-press";
 import { useGoingOn } from "./use-going-on";
 import { useKeptFromLoss, useOutbox } from "./use-outbox";
@@ -39,7 +39,7 @@ export function WithPerson({ memberId, accountId, check, onLed, onMade }: WithPe
   }, problem?.code === "SETUP_ACTOR_DISABLED" ? "missing" : "there", check);
   const { moveTo } = outbox;
   const unsent = isUnsent(outbox);
-  useKeptFromLoss(unsent && !stops(problem) && (found !== null || problem !== null));
+  useKeptFromLoss(unsent && showsUnsent(problem) && (found !== null || problem !== null));
   const { around, goOn } = useGoingOn();
   const outgoing = { ...outbox, change: (key: string) => { outbox.change(key); goOn("field"); } };
   const settledPress = useChatPress(`${found?.message} ${problem?.words}`, outbox.entries);

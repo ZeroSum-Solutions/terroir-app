@@ -13,6 +13,17 @@ beforeEach(() => window.addEventListener(SIGNED_OUT_EVENT, clearInboxDrafts));
 afterEach(() => window.removeEventListener(SIGNED_OUT_EVENT, clearInboxDrafts));
 const kept = () => Object.values(sessionStorage).join("");
 const endSignIn = () => act(async () => { window.dispatchEvent(new Event(SIGNED_OUT_EVENT)); });
+/** The answer about who is signed in comes when the test says so. */
+function accountIsSlow() {
+  const answers = vi.mocked(fetch).getMockImplementation()!;
+  let arrive = () => {};
+  const isHere = new Promise<void>((done) => { arrive = done; });
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    if (url === "/api/pilot/account") await isHere;
+    return answers(url, init);
+  });
+  return async () => { arrive(); await settle(); };
+}
 const SIGNED_OUT = () => Response.json({ code: "SETUP_AUTH_REQUIRED", message: "Sign in." }, { status: 401 });
 
 describe("what is typed here once the server said that nobody is signed in", () => {
@@ -23,12 +34,13 @@ describe("what is typed here once the server said that nobody is signed in", () 
     await send("One");
     await type("Half a message");
     expect(kept()).toContain("Half a message");
+    const hasAnswered = accountIsSlow();
     await endSignIn();
     await slow.arrive();
     await type("Half a message, and more");
     expect(kept()).not.toContain("Half a message");
-    await again();
-    expect(kept()).toContain("Half a message, and more");
+    await hasAnswered();
+    expect([field()?.value, kept().includes("Half a message, and more")]).toEqual(["Half a message, and more", true]);
   });
 
   it("is not kept by an answer to a question from before that", async () => {
@@ -38,22 +50,36 @@ describe("what is typed here once the server said that nobody is signed in", () 
     server.nextRead = [new Promise((done) => { arrive = () => done(null); })];
     await wait(4_500);
     expect(server.nextRead).toEqual([]);
+    accountIsSlow();
     await endSignIn();
     await act(async () => arrive());
     await wait(100);
     expect([field()?.value, kept()]).toEqual(["Half a message", ""]);
   });
 
-  it("is kept again by the next answer for the same person, when that word was wrong", async () => {
-    const chatId = await talk();
-    const wait = await openWithClock(`id=${chatId}`);
+  it.each(["id", "with"])("is kept again as soon as the server names the same person, when that word was wrong (%s)", async (by) => {
+    const query = by === "id" ? `id=${await talk()}` : `with=${server.ana.memberId}`;
+    await open(query);
     await endSignIn();
+    await settle();
     await type("A long message");
-    await wait(10_000);
-    vi.useRealTimers();
     await cleanup();
-    await open(`id=${chatId}`);
+    await open(query);
     expect(field()?.value).toBe("A long message");
+  });
+
+  it("asks who is there once and not for ever, when each answer brings the same word", async () => {
+    const asked = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/pilot/account").length;
+    const wait = await openWithClock(`with=${server.ana.memberId}`);
+    const before = asked();
+    for (let n = 0; n < 5; n += 1) { await endSignIn(); await wait(1_000); }
+    expect(asked()).toBe(before + 1);
+    // The sign-in has really ended.
+    server.signedIn = null;
+    await wait(60_000);
+    await endSignIn();
+    await wait(1_000);
+    expect([asked(), field()]).toEqual([before + 2, null]);
   });
 
   it("is kept again after the chat was refused twice and then read", async () => {

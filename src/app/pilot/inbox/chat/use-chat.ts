@@ -75,7 +75,8 @@ export function useChat(chatId: string, accountId: string, check: unknown, isHel
     reading.current = { stop, kind };
     if (kind === "all" || kind === "older") {
       setTask(kind);
-      setProblem(null);
+      // A refusal that stands in place of the page stays until the answer is there: what the person is at would go with it.
+      setProblem((said) => (shown.current === null && said !== null && said.code !== "unknown" ? said : null));
     }
     if (kind === "all") owes.current = true;
     // The newest answer says nothing of what lies before it.

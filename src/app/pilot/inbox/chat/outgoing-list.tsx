@@ -7,7 +7,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import inbox from "../inbox.module.css";
 import { besideWords } from "../inbox-words";
 import type { Refused } from "../inbox-api";
-import { Stopped, WayOn } from "../stopped";
+import { Stopped, stops, WayOn } from "../stopped";
 import styles from "./chat.module.css";
 import { behind, canCarry as goesAlong, canComeBack, isGoneHere, isWineGone, type Outgoing } from "./outbox";
 import type { UseOutbox } from "./use-outbox";
@@ -109,12 +109,14 @@ export function OutgoingList({ draft, write, wine: chosen, choose, entries, isSt
   );
 }
 
-/** Why the reader can't use the chat now, with what became of the messages that were stopped by it. */
+/** An account that is turned off may be on again later, so its page goes on showing what waits. The others show why it can't be used, and nothing else. */
+export const showsUnsent = (refused: Refused | null) => !stops(refused) || refused?.code === "SETUP_ACTOR_DISABLED";
+/** Why the reader can't use the chat now, with what waits in it. */
 export function StoppedChat({ refused, outbox, page }: { refused: Refused; outbox: UseOutbox; page: ComponentProps<"div"> }) {
   return (
     <div {...page} className={styles.chat}>
       <Stopped refused={refused} />
-      {refused.code === "SETUP_ACTOR_DISABLED" && outbox.entries.length > 0 ? <OutgoingList {...outbox} canSend={false} canWrite={false} /> : null}
+      {showsUnsent(refused) ? <OutgoingList {...outbox} canSend={false} canWrite={false} /> : null}
     </div>
   );
 }

@@ -2,6 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { SIGNED_OUT_EVENT } from "@/lib/pilot/navigation-events";
+import { recheckAccount } from "@/lib/pilot/page-account";
+
 import { useLeaveGuard } from "../../setup/setup-api";
 import { sendInbox, type ResultOf } from "../inbox-api";
 import { keepAgain, onKeptAgain } from "../signed-in";
@@ -13,6 +16,7 @@ import {
 
 /** How long to wait after the first, second and every later try without an answer. */
 const AGAIN_AFTER_MS = [2_000, 5_000, 15_000, 30_000];
+const ASK_WHO_MS = 60_000;
 
 export type UseOutbox = {
   draft: string; wine?: ChosenWine; entries: Outgoing[]; /** The last try of the first one had no answer. */ isStuck: boolean;
@@ -74,6 +78,17 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
   // What was written while nobody was known to be here.
   useEffect(() => onKeptAgain(() => change((now) => now)), [change]);
   useEffect(() => keepAgain(), [check]);
+  // That word may be wrong, and not every page reads again by itself. The server is asked once in a while only: its answer can bring the same word.
+  const askedAt = useRef(-Infinity);
+  useEffect(() => {
+    const ask = () => {
+      if (Date.now() - askedAt.current < ASK_WHO_MS) return;
+      askedAt.current = Date.now();
+      recheckAccount();
+    };
+    window.addEventListener(SIGNED_OUT_EVENT, ask);
+    return () => window.removeEventListener(SIGNED_OUT_EVENT, ask);
+  }, []);
   const mark = useCallback((operationKey: string, patch: Partial<Outgoing>) => change((now) => withOutcome(now, operationKey, patch)), [change]);
   const flush = useCallback(async () => {
     const waitsFirst = () => current.current.entries.find(({ sentAs }) => sentAs === null);

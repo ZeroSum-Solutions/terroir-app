@@ -22,7 +22,7 @@ import styles from "./chat.module.css";
 import { Composer } from "./composer";
 import { MessageList } from "./message-list";
 import { isUnsent } from "./outbox";
-import { KeptHere, OutgoingList, StoppedChat } from "./outgoing-list";
+import { KeptHere, OutgoingList, showsUnsent, StoppedChat } from "./outgoing-list";
 import { useChat } from "./use-chat";
 import { useChatPress } from "./use-chat-press";
 import { useGoingOn } from "./use-going-on";
@@ -111,7 +111,7 @@ function Open({ chatId, accountId, check, isLed }: OpenProps) {
   const outbox = useOutbox(accountId, `id=${chatId}`, () => void newest(), isMissing || problem?.code === "SETUP_ACTOR_DISABLED" ? "missing" : held ? "there" : "unread", check);
   const unsent = isUnsent(outbox);
   // While the page can say that something waits here.
-  useKeptFromLoss(unsent && !stops(problem) && (held !== null || problem !== null));
+  useKeptFromLoss(unsent && showsUnsent(problem) && (held !== null || problem !== null));
   const router = useRouter();
   const whileHere = useWhileHere();
   /** The reader wants no more of this chat or this person, and what they wrote here goes too. */
