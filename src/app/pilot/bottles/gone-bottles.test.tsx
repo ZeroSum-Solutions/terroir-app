@@ -13,7 +13,7 @@ beforeEach(() => { server = pretendBottles(); });
 afterEach(leave);
 
 const asked = { searchParams: Promise.resolve({}) };
-const open = async () => { const page = await mount(await BottlesPage(asked)); await settle(); return page; };
+const open = async () => { await mount(await BottlesPage(asked)); await settle(); };
 const rows = () => [...document.querySelectorAll<HTMLElement>("ul > li")];
 const seen = () => rows().map((row) => row.textContent);
 const ways = () => rows().map((row) => row.querySelector("a")?.getAttribute("href"));
@@ -24,6 +24,8 @@ function gone(count: number, accountId = ana) {
   ids.forEach(server.bottles.retire);
   return ids;
 }
+const INTRO = "These are no longer in your collection.";
+const title = () => document.querySelector("h1"), page = () => document.querySelector("section");
 const reconnect = async () => { await act(async () => { window.dispatchEvent(new Event("online")); }); await settle(); };
 
 it("shows the reader's own bottles that left, each with the way to its history", async () => {
@@ -34,28 +36,55 @@ it("shows the reader's own bottles that left, each with the way to its history",
   expect([(await generateMetadata(asked)).title, [...document.querySelectorAll("h1")].map((one) => one.textContent)]).toEqual(["Bottles that left", ["Bottles that left"]]);
   expect([seen(), ways()]).toEqual([["Casa Verde, Tinto, 2016 Sealed, 750 ml"], [wayTo(lost)]]);
   expect([text().includes(kept), text().includes(NONE), button(MORE), server.reads]).toEqual([false, false, undefined, ["/api/pilot/bottles?view=gone"]]);
+  expect(text()).toContain(`${INTRO} Open one to see where it has been.`);
+  expect([page()?.getAttribute("aria-labelledby"), page()?.tabIndex, title()?.tabIndex, rows()[0].tabIndex]).toEqual([title()?.id, -1, -1, -1]);
+});
+
+it("asks before a row leads away from something typed elsewhere on the page", async () => {
+  gone(1);
+  await open();
+  const guard = (event: Event) => event.preventDefault();
+  window.addEventListener("terroir:workspace-navigation", guard);
+  expect(await isKept(rows()[0].querySelector("a")!)).toBe(true);
+  window.removeEventListener("terroir:workspace-navigation", guard);
   expect(await isKept(rows()[0].querySelector("a")!)).toBe(false);
 });
 
 it("says of a finished one that it is finished, and tells two alike apart by the end of their ids", async () => {
-  const [bottle] = server.bottles.add(actorOf(ana), { ...TINTO, wine: { ...TINTO.wine, wineName: "Blanco", vintageKind: "non_vintage", vintageYear: null } });
+  const [bottle] = server.bottles.add(actorOf(ana), TINTO), [other] = server.bottles.add(actorOf(ana), { ...TINTO, wine: { ...TINTO.wine, wineName: "Blanco", vintageKind: "non_vintage", vintageYear: null } });
   await server.run(ana, { kind: "open", bottleId: bottle, expectedVersion: 0, preservation: "none" });
   await server.run(ana, { kind: "pour", bottleId: bottle, expectedVersion: 1, remainingMl: 750, amountMl: 750 });
   await server.run(ana, { kind: "close", bottleId: bottle, expectedVersion: 2 });
-  server.bottles.retire(bottle);
+  for (const one of [bottle, other]) server.bottles.retire(one);
   const twins = gone(2);
   await open();
-  expect(seen().sort()).toEqual(["Casa Verde, Blanco, NV Finished, 750 ml", ...twins.map((id) => `Casa Verde, Tinto, 2016 Sealed, 750 ml. Bottle ID …${id.slice(-8)}`)].sort());
+  expect(seen().sort()).toEqual(["Casa Verde, Tinto, 2016 Finished, 750 ml", "Casa Verde, Blanco, NV Sealed, 750 ml", ...twins.map((id) => `Casa Verde, Tinto, 2016 Sealed, 750 ml. Bottle ID …${id.slice(-8)}`)].sort());
 });
 
 it("says that there are none only once it knows", async () => {
   server.bottles.add(actorOf(ana), TINTO);
   const read = later();
   server.next = [read.wait];
-  const page = await open();
+  await open();
   expect([status(), text().includes(NONE)]).toEqual(["Loading…", false]);
   await read.go();
-  expect([status(), text().includes(NONE), rows(), page.querySelector("a")?.getAttribute("href")]).toEqual(["", true, [], "/pilot/collection"]);
+  expect([status(), text().includes(INTRO), rows(), page()?.querySelector("a")?.getAttribute("href")]).toEqual([NONE, false, [], "/pilot/collection"]);
+  // What was true before isn't known any more while it is read again, and after that failed.
+  server.next = ["lost"];
+  await comeBack();
+  expect([status(), alerts()]).toEqual(["", [FAILED]]);
+  const again = later();
+  server.next = [again.wait];
+  await press("Try again");
+  expect([status(), alerts()]).toEqual(["Loading…", []]);
+  await again.go();
+  expect([status(), document.activeElement]).toEqual([NONE, title()]);
+});
+
+it("doesn't say that there are none when an empty page has another one after it", async () => {
+  server.next = [Response.json({ version: 1, accountId: ana, view: "gone", body: { rows: [], next: "on" } })];
+  await open();
+  expect([text().includes(NONE), button(MORE)?.textContent]).toEqual([false, MORE]);
 });
 
 it("shows more at a time, and goes on at the first new one, also after a failure", async () => {
@@ -77,7 +106,67 @@ it("starts over when there is no going on from the last page, and keeps what is 
   await press(MORE);
   expect([rows().length, alerts()]).toEqual([BOTTLES_PAGE_LIMIT, ["We couldn’t load more of these bottles. Try again to load them from the start."]]);
   await press("Try again");
-  expect([server.reads.at(-1), document.activeElement, alerts(), rows().length]).toEqual(["/api/pilot/bottles?view=gone", document.querySelector("h1"), [], BOTTLES_PAGE_LIMIT]);
+  expect([server.reads.at(-1), document.activeElement, alerts(), rows().length]).toEqual(["/api/pilot/bottles?view=gone", title(), [], BOTTLES_PAGE_LIMIT]);
+});
+
+it("keeps the button and its focus while a return to the tab reads the list again", async () => {
+  gone(BOTTLES_PAGE_LIMIT + 1);
+  await open();
+  button(MORE)!.focus();
+  const read = later();
+  server.next = [read.wait];
+  await comeBack();
+  expect([document.activeElement, button(MORE)?.disabled, button(MORE)?.getAttribute("aria-disabled"), status()]).toEqual([button(MORE), false, "true", ""]);
+  await press(MORE);
+  expect(server.reads).toHaveLength(2);
+  await read.go();
+  expect([document.activeElement, button(MORE)?.getAttribute("aria-disabled")]).toEqual([button(MORE), null]);
+  const more = later();
+  server.next = [more.wait];
+  await press(MORE);
+  expect([button(MORE)?.getAttribute("aria-busy"), rows().length]).toEqual(["true", BOTTLES_PAGE_LIMIT]);
+  await more.go();
+  expect(rows()).toHaveLength(BOTTLES_PAGE_LIMIT + 1);
+});
+
+it("keeps the focus on the page when what had it goes away", async () => {
+  const [back] = server.bottles.add(actorOf(ana), TINTO);
+  const { operationKey } = await server.run(ana, { kind: "take_out", bottleId: back, expectedVersion: 0, reason: "lost", note: null });
+  gone(1);
+  await open();
+  const row = document.querySelector<HTMLElement>(`a[href="${wayTo(back)}"]`)!;
+  row.focus();
+  await server.run(ana, { kind: "put_back", bottleId: back, expectedVersion: 1, undoesKey: operationKey, sameBottleHere: true });
+  await comeBack();
+  expect([row.isConnected, rows().length, document.activeElement]).toEqual([false, 1, page()]);
+  server.next = ["lost"];
+  await comeBack();
+  button("Try again")!.focus();
+  await comeBack();
+  expect([button("Try again"), document.activeElement]).toEqual([undefined, page()]);
+});
+
+it("leaves somebody alone who is elsewhere when the connection returns, and goes on for who is on the button", async () => {
+  gone(BOTTLES_PAGE_LIMIT + 1);
+  await open();
+  server.next = ["lost"];
+  await press(MORE);
+  const link = rows()[3].querySelector("a")!;
+  link.focus();
+  await reconnect();
+  expect([rows().length, document.activeElement]).toEqual([BOTTLES_PAGE_LIMIT + 1, link]);
+  await comeBack();
+  server.next = ["lost"];
+  await comeBack();
+  button("Try again")!.focus();
+  await reconnect();
+  expect([alerts(), document.activeElement]).toEqual([[], title()]);
+});
+
+it("is not called more bottles when none are here", async () => {
+  server.next = [fails("BOTTLES_REQUEST_INVALID", 400)];
+  await open();
+  expect(alerts()).toEqual([FAILED]);
 });
 
 it("never says that there are none after a failure, and reads again when the connection returns", async () => {
@@ -86,7 +175,7 @@ it("never says that there are none after a failure, and reads again when the con
   await open();
   expect([alerts(), text().includes(NONE), status()]).toEqual([[FAILED], false, ""]);
   await press("Try again");
-  expect([alerts(), document.activeElement]).toEqual([[FAILED], document.querySelector("h1")]);
+  expect([alerts(), document.activeElement]).toEqual([[FAILED], title()]);
   await reconnect();
   expect([rows().length, alerts()]).toEqual([2, []]);
   await reconnect();
@@ -98,6 +187,17 @@ it.each([["not_ready", 503, "This part of Terroir is not ready yet."], ["SETUP_A
   server.next = [fails(code, state)];
   await open();
   expect([alerts(), text().includes(NONE), rows(), button("Try again")]).toEqual([[words], false, [], undefined]);
+  expect([text().includes(INTRO), page()?.querySelector("a")?.textContent]).toEqual([false, "Go to your collection"]);
+});
+
+it("gives another try when the server keeps asking who is here, and that finds out", async () => {
+  gone(1);
+  server.next = [0, 1].map(() => fails("SETUP_AUTH_REQUIRED", 401));
+  await open();
+  expect([alerts(), rows()]).toEqual([["Sign in again to continue."], []]);
+  server.signedIn = null;
+  await press("Try again");
+  expect(text()).toContain("You’re signed out");
 });
 
 it("is read again on a return to the tab, and never shows what was read for somebody else", async () => {
@@ -114,6 +214,6 @@ it("is read again on a return to the tab, and never shows what was read for some
 
 it("sends a visitor to sign in and back here, and asks the server nothing", async () => {
   server.signedIn = null;
-  const page = await open();
-  expect([page.querySelector("h1")?.textContent, page.querySelector("a")?.getAttribute("href"), server.reads]).toEqual(["Bottles that left", `/login?next=${encodeURIComponent("/pilot/bottles")}`, []]);
+  await open();
+  expect([title()?.textContent, document.querySelector("a")?.getAttribute("href"), server.reads]).toEqual(["Bottles that left", `/login?next=${encodeURIComponent("/pilot/bottles")}`, []]);
 });

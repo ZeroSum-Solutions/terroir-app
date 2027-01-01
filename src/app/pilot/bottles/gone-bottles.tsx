@@ -8,7 +8,9 @@ import type { OwnBottle } from "@/domains/pilot/bottles/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 
 import { choiceTails } from "../collection/choice-names";
+import { useFocusTrail } from "../people/use-focus-trail";
 import { useRetryOnReconnect } from "../shell/connection-notice";
+import type { Refused } from "./bottles-api";
 import { stateWords, vintageWords } from "./history-words";
 import { Failed, SignedInOnly } from "./signed-in-only";
 import { ToCollection } from "./to-collection";
@@ -23,13 +25,14 @@ export function GoneBottles() {
   return <SignedInOnly title={TITLE} back="/pilot/bottles">{(accountId, check) => <Gone key={accountId} accountId={accountId} check={check} />}</SignedInOnly>;
 }
 
+/** Refusals that another try can't change. After any other it can: it also asks again who is here. */
+const FINAL: ReadonlySet<string> = new Set<Refused["code"]>(["not_ready", "SETUP_ACTOR_DISABLED"]);
+
 function Gone({ accountId, check }: { accountId: string; check: number }) {
   const { held, task, problem, read } = useBottlePages({ view: "gone" }, accountId, check);
   const heading = useRef<HTMLHeadingElement>(null), list = useRef<HTMLUListElement>(null), retry = useRef<HTMLButtonElement>(null);
   const goOn = useGoOn(list, retry, task !== null);
-  const isLost = problem?.refused.code === "BOTTLES_REQUEST_INVALID";
-  /** Another try can help. After any other refusal it can't, and that says why. */
-  const failed = isLost || problem?.refused.code === "unknown" ? problem : null;
+  const isFinal = problem !== null && FINAL.has(problem.refused.code), failed = isFinal ? null : problem;
   function again(isOnButton: boolean) {
     if (failed === null) return;
     // The button goes while the list is read.
@@ -37,38 +40,47 @@ function Gone({ accountId, check }: { accountId: string; check: number }) {
     void read(failed.task);
   }
   useRetryOnReconnect(failed !== null, () => again(document.activeElement === retry.current));
+  // After the effects that move the focus themselves. A return to the tab reads again, and then "Try again" goes, or a row that was put back elsewhere.
+  const trail = useFocusTrail();
 
-  // One that was put back and taken out again while the pages were read can come twice.
-  const rows = held ? [...new Map(held.rows.map((bottle) => [bottle.bottleId, bottle])).values()] : [];
+  const rows = held?.rows ?? [], isMore = held !== null && held.last.next !== null;
   const tailOf = choiceTails(rows.map((bottle) => ({ id: bottle.bottleId, name: Object.values(rowWords(bottle)).join("\n") })));
   return (
-    <>
-      <h1 ref={heading} tabIndex={-1} className="font-serif focus-ring">{TITLE}</h1>
-      <p className="mt-sm text-control">These are no longer in your collection. Open one to see where it has been. A sealed bottle that you took out can be put back there.</p>
-      <p className="mt-xs text-control text-ink-soft">Only you can see this.</p>
+    <section aria-labelledby="gone" tabIndex={-1} className="focus-ring" {...trail}>
+      <h1 ref={heading} id="gone" tabIndex={-1} className="font-serif focus-ring">{TITLE}</h1>
       <div className="my-md grid justify-items-start gap-md">
-        {held === null && task !== null ? <p role="status" className="text-control text-ink-soft">Loading…</p> : null}
-        {held !== null && rows.length === 0 ? <p className="text-control">None of your bottles has left.</p> : null}
+        {rows.length === 0 && task !== null ? <p role="status" className="text-control text-ink-soft">Loading…</p> : null}
+        {/* Said only when it is known, and aloud, because whoever tried again waits for it. */}
+        {held !== null && rows.length === 0 && !isMore && task === null && problem === null ? <p role="status" className="text-control">None of your bottles has left.</p> : null}
         {rows.length > 0 ? (
-          <ul ref={list} className="w-full">
-            {rows.map((bottle) => (
-              <li key={bottle.bottleId} tabIndex={-1} className="border-t border-rule focus-ring"><Row bottleId={bottle.bottleId} {...rowWords(bottle)} tail={tailOf(bottle.bottleId)} /></li>
-            ))}
-          </ul>
+          <>
+            <p className="text-control">These are no longer in your collection. Open one to see where it has been. A sealed bottle that you took out can be put back there.</p>
+            <p className="text-control text-ink-soft">Only you can see this.</p>
+            <ul ref={list} className="w-full">
+              {rows.map((bottle) => (
+                <li key={bottle.bottleId} tabIndex={-1} className="border-t border-rule focus-ring"><Row bottleId={bottle.bottleId} {...rowWords(bottle)} tail={tailOf(bottle.bottleId)} /></li>
+              ))}
+            </ul>
+          </>
         ) : null}
-        {held !== null && held.last.next !== null && failed === null ? (
+        {isMore && problem === null ? (
           // While all of it is read again, on a return to the tab, a disabled button would lose the focus.
           <PressButton
             busy={task === "more"} aria-disabled={task === "all" || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:text-ink-disabled"
             onClick={() => { if (task === null) { goOn(); void read("more"); } }}
           >Show more bottles</PressButton>
         ) : null}
-        {failed !== null ? <Failed retry={retry} words={isLost && rows.length > 0 ? OVER : FAILED} onRetry={() => again(true)} />
-          : problem !== null ? <p role="alert" className="text-control">{problem.refused.words}</p> : null}
+        {failed !== null ? <Failed retry={retry} words={failedWords(failed.refused, rows.length > 0)} onRetry={() => again(true)} /> : null}
+        {isFinal ? <p role="alert" className="text-control">{problem.refused.words}</p> : null}
         <ToCollection words="Go to your collection" from={null} />
       </div>
-    </>
+    </section>
   );
+}
+
+function failedWords({ code, words }: Refused, hasRows: boolean): string {
+  if (code === "BOTTLES_REQUEST_INVALID" && hasRows) return OVER;
+  return code === "BOTTLES_REQUEST_INVALID" || code === "unknown" ? FAILED : words;
 }
 
 /** The page says already that they left. */

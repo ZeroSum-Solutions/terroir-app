@@ -70,7 +70,10 @@ describe("one bottle's history", () => {
     await cleanup();
     await mount(await BottlesPage({ searchParams: Promise.resolve({ id: [bottle, bottle] }) }));
     expect(text()).toContain("This address doesn’t name a bottle.");
-    expect((await generateMetadata({ searchParams: Promise.resolve({ id: bottle }) })).title).toBe("Bottle history");
+    for (const id of [bottle, "", [bottle, bottle]]) expect((await generateMetadata({ searchParams: Promise.resolve({ id }) })).title).toBe("Bottle history");
+    await cleanup();
+    await mount(await BottlesPage({ searchParams: Promise.resolve({ id: "" }) }));
+    expect(text()).toContain("This address doesn’t name a bottle.");
   });
 });
 
