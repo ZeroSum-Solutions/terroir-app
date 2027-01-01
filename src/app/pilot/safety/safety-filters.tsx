@@ -25,6 +25,11 @@ export type SafetyListFilterConfig<Row> = {
   categoryLabel?: string;
   allCategoryLabel?: string;
   categories?: readonly SafetyFilterChoice<Row>[];
+  secondaryCategoryLabel?: string;
+  allSecondaryCategoryLabel?: string;
+  secondaryCategories?: readonly SafetyFilterChoice<Row>[];
+  /** Noun phrase describing additional pages in empty-filter hints (default: "earlier ones"). */
+  moreWord?: string;
   singular: string;
   plural: string;
   /** Optional controlled search query owned by the parent section (e.g. for reconciling row prompts across refreshes). */
@@ -101,10 +106,17 @@ type BarProps = {
   categoryLabel?: string;
   allCategoryLabel?: string;
   categoryOptions: readonly { id: string; label: string; count: number }[];
-  totalMatchedCount: number;
+  totalCategoryMatchedCount: number;
   category: string;
   onCategory: (value: string) => void;
   showCategory: boolean;
+  secondaryCategoryLabel?: string;
+  allSecondaryCategoryLabel?: string;
+  secondaryCategoryOptions: readonly { id: string; label: string; count: number }[];
+  totalSecondaryMatchedCount: number;
+  secondaryCategory: string;
+  onSecondaryCategory: (value: string) => void;
+  showSecondaryCategory: boolean;
 };
 
 /** Progressive search + optional native select filter bar for a SafetyList section. */
@@ -119,18 +131,73 @@ export function SafetyFilterBar({
   categoryLabel,
   allCategoryLabel,
   categoryOptions,
-  totalMatchedCount,
+  totalCategoryMatchedCount,
   category,
   onCategory,
   showCategory,
+  secondaryCategoryLabel,
+  allSecondaryCategoryLabel,
+  secondaryCategoryOptions,
+  totalSecondaryMatchedCount,
+  secondaryCategory,
+  onSecondaryCategory,
+  showSecondaryCategory,
 }: BarProps) {
   const searchId = useId();
   const categoryId = useId();
+  const secondaryCategoryId = useId();
+  const hasPrimary = showCategory && Boolean(categoryLabel);
+  const hasSecondary = showSecondaryCategory && Boolean(secondaryCategoryLabel);
+  const hasBothSelects = hasPrimary && hasSecondary;
+  const hasSingleSelect = hasPrimary !== hasSecondary;
+
+  const primarySelect = hasPrimary && categoryLabel ? (
+    <div className="grid gap-xs">
+      <label htmlFor={categoryId} className="text-control font-medium">{categoryLabel}</label>
+      <SelectField
+        id={categoryId}
+        className={cn(INPUT, "mt-0")}
+        value={category}
+        onChange={(event) => onCategory(event.target.value)}
+      >
+        <option value="all">{allCategoryLabel ?? "All"} ({totalCategoryMatchedCount})</option>
+        {categoryOptions.map((option) => (
+          <option key={option.id} value={option.id}>{option.label} ({option.count})</option>
+        ))}
+      </SelectField>
+    </div>
+  ) : null;
+
+  const secondarySelect = hasSecondary && secondaryCategoryLabel ? (
+    <div className="grid gap-xs">
+      <label htmlFor={secondaryCategoryId} className="text-control font-medium">{secondaryCategoryLabel}</label>
+      <SelectField
+        id={secondaryCategoryId}
+        className={cn(INPUT, "mt-0")}
+        value={secondaryCategory}
+        onChange={(event) => onSecondaryCategory(event.target.value)}
+      >
+        <option value="all">{allSecondaryCategoryLabel ?? "All"} ({totalSecondaryMatchedCount})</option>
+        {secondaryCategoryOptions.map((option) => (
+          <option key={option.id} value={option.id}>{option.label} ({option.count})</option>
+        ))}
+      </SelectField>
+    </div>
+  ) : null;
 
   return (
     <div role="search" aria-label={searchLabel} className="mt-md grid w-full gap-sm">
-      <div className={cn("grid gap-sm", showCategory ? "sm:grid-cols-[minmax(0,1fr)_minmax(0,14rem)]" : undefined)}>
-        <div className="grid gap-xs">
+      <div
+        className={cn(
+          "grid gap-sm",
+          hasBothSelects
+            ? "sm:grid-cols-2"
+            : hasSingleSelect
+              ? "sm:grid-cols-[minmax(0,1fr)_minmax(0,14rem)]"
+              : undefined,
+        )}
+      >
+        <div className={cn("grid gap-xs", hasBothSelects ? "sm:col-span-2" : undefined)}>
           <label htmlFor={searchId} className="text-control font-medium">{searchLabel}</label>
           <div className="relative">
             <Search size={18} strokeWidth={2} aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-soft" />
@@ -159,22 +226,8 @@ export function SafetyFilterBar({
           </div>
         </div>
 
-        {showCategory && categoryLabel ? (
-          <div className="grid gap-xs">
-            <label htmlFor={categoryId} className="text-control font-medium">{categoryLabel}</label>
-            <SelectField
-              id={categoryId}
-              className={cn(INPUT, "mt-0")}
-              value={category}
-              onChange={(event) => onCategory(event.target.value)}
-            >
-              <option value="all">{allCategoryLabel ?? "All"} ({totalMatchedCount})</option>
-              {categoryOptions.map((option) => (
-                <option key={option.id} value={option.id}>{option.label} ({option.count})</option>
-              ))}
-            </SelectField>
-          </div>
-        ) : null}
+        {primarySelect}
+        {secondarySelect}
       </div>
     </div>
   );

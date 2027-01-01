@@ -14,6 +14,7 @@ import { Moved, usePressGuard, useSettledPress } from "../settled-press";
 import { NotRead, SignedInOnly } from "../signed-in-only";
 import { useSafetyPages } from "../use-safety-pages";
 import { CaseView } from "./case-view";
+import { DESK_FILTERS } from "./desk-filters";
 import { caseTitle, caseUrl, deskUrl, newsOf, reasonsWords, reportsWords, sameItem, STATE, type DeskState } from "./desk-words";
 import { CLOSES, useClosed, type Outcome } from "./use-decision";
 
@@ -122,7 +123,7 @@ function Cases({ state, accountId, check, onRead }: { state: DeskState; accountI
           ))}
         </nav>
         <div onClickCapture={settledPress}>
-          <SafetyList title={title} empty={empty} older={older} list={list}>
+          <SafetyList key={state} title={title} empty={empty} older={older} list={list} filter={DESK_FILTERS[state]}>
             {(row) => (
               <>
                 <Link href={caseUrl(row.item, state)} className="inline-flex min-h-11 min-w-11 items-center font-medium underline wrap-anywhere focus-ring">{caseTitle(row)}</Link>
