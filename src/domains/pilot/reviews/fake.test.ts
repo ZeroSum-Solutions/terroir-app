@@ -168,6 +168,97 @@ describe("prices", () => {
   });
 });
 
+describe("the copy of one's own data", () => {
+  it("holds every review with its earlier versions behind it and every price, newest first, and nobody else's", async () => {
+    const { fake, review, price, read, send } = world();
+    await review(2, 10, { text: "Not theirs." });
+    await price(2, "9900");
+    const first = await review(1, 8, { text: "Cherry.", audience: "only_me" });
+    const bought = await price(1, "4200", { editionId: h18 });
+    const second = await review(1, 4, { wineId: slope, editionId: s18 });
+    await review(1, 9, { text: null, audience: "members" });
+    await review(1, 10, { text: "Darker.", audience: "only_me" });
+    const seen = await price(1, "5000", { wineId: slope });
+    await send(1, { kind: "delete_price", priceId: await price(1, "10") });
+    fake.hidden.add(first);
+    fake.hidden.add(bought);
+    fake.addWine(slope, "Example Estate", "Slope").hidden = true;
+    const { rows, next } = await read(1, { view: "records" });
+    const moment = expect.stringMatching(/^2026-12-26T12:00:00\.\d{6}Z$/);
+    const hillWine = { wineId: hill, producer: "Example Estate", name: "Hill", style: null };
+    expect([rows, next]).toEqual([[
+      { kind: "price", priceId: seen, wineId: slope, editionId: null, wine: null, hidden: false, price: { amountMinor: "5000", currency: "EUR" }, shop: "Example Cellars", seenOn: "2026-12-20", addedAt: moment },
+      { kind: "review", reviewId: second, wineId: slope, editionId: s18, wine: null, hidden: false, halfStars: 4, text: null, audience: "everyone", writtenAt: moment, changedAt: null, current: true },
+      { kind: "price", priceId: bought, wineId: hill, editionId: h18, wine: { ...hillWine, editionId: h18, vintage: 2018 }, hidden: true, price: { amountMinor: "4200", currency: "EUR" }, shop: "Example Cellars", seenOn: "2026-12-20", addedAt: moment },
+      { kind: "review", reviewId: first, wineId: hill, editionId: null, wine: { ...hillWine, editionId: null, vintage: null }, hidden: true, halfStars: 10, text: "Darker.", audience: "only_me", writtenAt: moment, changedAt: moment, current: true },
+      { kind: "earlier_version", reviewId: first, halfStars: 9, text: null, at: moment },
+      { kind: "earlier_version", reviewId: first, halfStars: 8, text: "Cherry.", at: moment },
+    ], null]);
+    const [, , , now, middle, oldest] = rows as [unknown, unknown, unknown, { writtenAt: string; changedAt: string }, { at: string }, { at: string }];
+    expect(oldest.at).toBe(now.writtenAt);
+    expect(oldest.at < middle.at && middle.at < now.changedAt).toBe(true);
+  });
+
+  it("keeps the ids as they were written after a merge, and holds the review that the merge set aside", async () => {
+    const { fake, review, read, send } = world();
+    const older = await review(1, 4, { wineId: slope, editionId: s18 }), newer = await review(1, 10, { editionId: h18 });
+    fake.merge(slope, hill);
+    fake.merge(s18, h18);
+    const now = { wineId: hill, editionId: h18, name: "Hill" };
+    expect((await read(1, { view: "records" })).rows).toMatchObject([
+      { reviewId: newer, wineId: hill, editionId: h18, wine: now, current: true }, { reviewId: older, wineId: slope, editionId: s18, wine: now, current: false },
+    ]);
+    await send(1, { kind: "delete_review", reviewId: newer });
+    expect((await read(1, { view: "records" })).rows).toEqual([]);
+  });
+
+  it("says that the one changed last is current, whichever was written first", async () => {
+    const { fake, review, read } = world();
+    const first = await review(1, 4, { wineId: slope, editionId: s18 }), second = await review(1, 10, { editionId: h18 });
+    await review(1, 5, { wineId: slope, editionId: s18 });
+    fake.merge(slope, hill);
+    fake.merge(s18, h18);
+    expect((await read(1, { view: "records" })).rows).toMatchObject([
+      { reviewId: second, current: false }, { reviewId: first, current: true, halfStars: 5 }, { kind: "earlier_version", reviewId: first, halfStars: 4 },
+    ]);
+  });
+
+  it("comes in pages without a gap or a repeat, also when a review is changed in between", async () => {
+    const { fake, time, review, price, read } = world();
+    const changedOften = await review(1, 2, { text: "Version 1" });
+    for (let n = 2; n <= 45; n += 1) {
+      if (n % 20 === 0) time.now += 3_600_001;
+      await review(1, 2 + (n % 2), { text: `Version ${n}` });
+    }
+    const paid = await price(1, "4200"), lines: string[] = [];
+    for (let after: string | null | undefined; after !== null;) {
+      const { rows, next } = await read(1, { view: "records", ...(after ? { after } : {}) });
+      lines.push(...rows.map((row) => (row.kind === "price" ? row.priceId : String(row.text))));
+      if (after === undefined) await review(1, 10, { text: "Version 46" });
+      after = next;
+    }
+    expect(lines).toEqual([paid, ...Array.from({ length: 45 }, (_, n) => `Version ${45 - n}`)]);
+    expect((await read(1, { view: "records" })).rows[1]).toMatchObject({ kind: "review", reviewId: changedOften, text: "Version 46" });
+    for (const after of ["x", `2026-12-20 ${paid}`, `2026-12-26T12:00:00.000001Z ${changedOften}`]) await expect(read(1, { view: "records", after }), after).rejects.toThrow("REVIEWS_REQUEST_INVALID");
+    const { next } = await read(1, { view: "records" });
+    await expect(read(1, { view: "person", memberId: memberOf(1), after: next! })).rejects.toThrow("REVIEWS_REQUEST_INVALID");
+    fake.close(accountOf(1));
+    await expect(read(1, { view: "records" })).rejects.toThrow("PEOPLE_NOT_JOINED");
+  });
+
+  it("is refused to a visitor, and to no member for age, consent, a suspension or a switch", async () => {
+    const { fake, review, read } = world();
+    await review(1, 8);
+    Object.assign(fake.people[0], { ageConfirmed: false, consent: "withdrawn", suspended: true });
+    fake.switches.review = false;
+    expect((await read(1, { view: "records" })).rows).toHaveLength(1);
+    await expect(read(1, { view: "reviews", wineId: hill })).rejects.toThrow("PEOPLE_AGE_NEEDED");
+    await expect(read(null, { view: "records" })).rejects.toThrow("SETUP_AUTH_REQUIRED");
+    fake.people[0].disabled = true;
+    await expect(read(1, { view: "records" })).rejects.toThrow("SETUP_ACTOR_DISABLED");
+  });
+});
+
 it("asks a visitor to sign in, and names what stands in a member's way", async () => {
   const { fake, review, send, read } = world();
   const command = { kind: "delete_review", reviewId: uuid(1) } as const;

@@ -6,7 +6,7 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import {
   averageOf, countsInRating, isReviewsRefusal, PRICE_YEARS, rangesOf, REVIEWS_HOURLY_ALLOWANCES, REVIEWS_PAGE, reviewsQuerySchema, reviewsRequestSchema,
   type OwnReview, type PriceRow, type Rating, type ReviewRow, type ReviewsAnswer, type ReviewsCommand, type ReviewsPort, type ReviewsQuery, type ReviewsRead,
-  type ReviewsRefusalCode, type ReviewsResult, type ReviewsView,
+  type ReviewsRecord, type ReviewsRefusalCode, type ReviewsResult, type ReviewsView,
 } from "./port";
 
 /**
@@ -24,7 +24,7 @@ type Review = {
   reviewId: string; memberId: string; wineId: string; editionId: string | null; audience: Audience; halfStars: number; text: string | null;
   writtenAt: string; changedAt: string | null; earlier: Version[]; deleted: boolean;
 };
-type Price = Pick<PriceRow, "priceId" | "price" | "shop" | "seenOn"> & { memberId: string; wineId: string; editionId: string | null; deleted: boolean };
+type Price = Pick<PriceRow, "priceId" | "price" | "shop" | "seenOn"> & { memberId: string; wineId: string; editionId: string | null; addedAt: string; deleted: boolean };
 
 class Refused extends Error {
   constructor(readonly code: ReviewsRefusalCode) { super(code); }
@@ -44,13 +44,13 @@ const HOUR = 3_600_000;
 const pair = (from: string, to: string) => `${from} ${to}`;
 const moment = (micros: number) => `${new Date(Math.floor(micros / 1000)).toISOString().slice(0, -1)}${String(micros % 1000).padStart(3, "0")}Z`;
 const dayOf = (millis: number) => new Date(millis).toISOString().slice(0, 10);
-const CURSOR = /^[0-9TZ:.-]+ [0-9a-f-]{36}$/;
+const CURSOR = /^[0-9TZ:.-]+ [0-9a-f-]{36}$/, RECORDS_CURSOR = /^[0-9-]{10}T[0-9:.]+Z [0-9a-f-]{36} \d{9}$/;
 const newestFirst = (one: string, other: string) => (one < other ? 1 : one > other ? -1 : 0);
 const changed = (one: Review) => `${one.changedAt ?? one.writtenAt} ${one.reviewId}`;
 
 /** One page of rows in the order of their marks, newest first. */
-function pageOf<T>(rows: readonly T[], markOf: (row: T) => string, after: string | undefined): { rows: T[]; next: string | null } {
-  if (after !== undefined && !CURSOR.test(after)) return refuse("REVIEWS_REQUEST_INVALID");
+function pageOf<T>(rows: readonly T[], markOf: (row: T) => string, after: string | undefined, cursor = CURSOR): { rows: T[]; next: string | null } {
+  if (after !== undefined && !cursor.test(after)) return refuse("REVIEWS_REQUEST_INVALID");
   const rest = [...rows].sort((one, other) => newestFirst(markOf(one), markOf(other))).filter((row) => after === undefined || markOf(row) < after);
   return { rows: rest.slice(0, REVIEWS_PAGE), next: rest.length > REVIEWS_PAGE ? markOf(rest[REVIEWS_PAGE - 1]) : null };
 }
@@ -230,6 +230,7 @@ export class FakeReviews {
     const parsed = reviewsQuerySchema.safeParse(input);
     if (!parsed.success) return refuse("REVIEWS_REQUEST_INVALID");
     const query = parsed.data, me = accountId === null ? null : this.reader(accountId);
+    if (query.view === "records") return me ? this.recordsOf(me, query.after) : refuse("SETUP_AUTH_REQUIRED");
     if (me && !me.ageConfirmed) return refuse("PEOPLE_AGE_NEEDED");
     if (query.view === "totals") {
       return { rows: query.wineIds.flatMap((wineId) => {
@@ -266,8 +267,28 @@ export class FakeReviews {
     return { ...at, rating: this.ratingOf(at), mine: mine ? this.ownOf(me, mine) : null, rows: rows.map((review) => this.rowOf(me, review)), next };
   }
 
-  private named(review: Review): NamedWine | null {
-    const at = this.wineNow(review.wineId, review.editionId);
+  /** Each row with its mark: the moment and the id, then the version, which puts a review before its earlier versions. */
+  private recordsOf(me: FakePerson, after: string | undefined): ReviewsRead<"records"> {
+    const isMine = (one: Review | Price) => one.memberId === me.memberId && !one.deleted, current = new Set(this.current(isMine));
+    const about = (one: Review | Price, id: string) => ({ wineId: one.wineId, editionId: one.editionId, wine: this.named(one), hidden: this.hidden.has(id) });
+    const marked = (at: string, id: string, version: number, row: ReviewsRecord) => ({ mark: `${at} ${id} ${String(version).padStart(9, "0")}`, row });
+    const reviews = this.reviews.filter(isMine).flatMap((review) => {
+      const { reviewId, halfStars, text, audience, writtenAt, changedAt, earlier } = review;
+      return [
+        marked(writtenAt, reviewId, earlier.length + 1, { kind: "review", reviewId, ...about(review, reviewId), halfStars, text, audience, writtenAt, changedAt, current: current.has(review) }),
+        ...earlier.map((version, index) => marked(writtenAt, reviewId, earlier.length - index, { kind: "earlier_version", reviewId, ...version })),
+      ];
+    });
+    const prices = this.prices.filter(isMine).map((held) => {
+      const { priceId, price, shop, seenOn, addedAt } = held;
+      return marked(addedAt, priceId, 1, { kind: "price", priceId, ...about(held, priceId), price, shop, seenOn, addedAt });
+    });
+    const { rows, next } = pageOf([...reviews, ...prices], ({ mark }) => mark, after, RECORDS_CURSOR);
+    return { rows: rows.map(({ row }) => row), next };
+  }
+
+  private named(one: Pick<Review, "wineId" | "editionId">): NamedWine | null {
+    const at = this.wineNow(one.wineId, one.editionId);
     if (at === null) return null;
     const { producer, name } = this.wines.get(at.wineId)!;
     return { wineId: at.wineId, producer, name, style: null, ...this.vintageOf(at.editionId) };
@@ -297,7 +318,7 @@ export class FakeReviews {
     if (command.kind === "add_price") {
       this.assertCanAct(me, "price");
       const { price, shop, seenOn } = command, at = this.wineNow(command.wineId, command.editionId) ?? refuse("REVIEWS_WINE_NOT_FOUND"), priceId = this.newId();
-      this.prices.push({ priceId, memberId: me.memberId, ...at, price, shop, seenOn, deleted: false });
+      this.prices.push({ priceId, memberId: me.memberId, ...at, price, shop, seenOn, addedAt: this.stamp(), deleted: false });
       this.used(me, "price");
       return { kind: command.kind, priceId, outcome: "done" as const };
     }

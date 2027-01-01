@@ -202,6 +202,13 @@ describe("reading reviews and prices", () => {
   });
 
   const many = Array.from({ length: 21 }, (_, index) => `${wineId.slice(0, -2)}${10 + index}`).join(",");
+  it("says that the copy of one's data isn't open yet, and asks nothing of the database", async () => {
+    await signIn();
+    expect(await get("?view=records", saidYes())).toMatchObject({ status: 403, code: "SAFETY_NOT_OPEN" });
+    expect(await get(`?view=records&memberId=${third}`, saidYes())).toMatchObject({ status: 400, code: "REVIEWS_REQUEST_INVALID" });
+    expect(calls).toEqual([]);
+  });
+
   it.each(["", "?view=toString", "?view=reviews", "?view=reviews&wineId=1", `?view=reviews&wineId=${wineId}&wineId=${third}`, `?view=reviews&wineId=${wineId}&accountId=1`, `?view=prices&wineId=${wineId}&after=`, `?view=reviews&wineId=${wineId}&after=next%00`, `?view=person&memberId=${third}&after=%00`,
     "?view=totals", "?view=totals&wineIds=", `?view=totals&wineIds=${wineId},${wineId}`, `?view=totals&wineIds=${many}`, `?view=totals&wineIds=${wineId}&wineIds=${third}`])("is refused when no screen asks it: %s", async (query) => {
     await signIn();
