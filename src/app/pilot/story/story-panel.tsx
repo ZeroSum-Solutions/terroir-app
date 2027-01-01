@@ -7,7 +7,7 @@ import type { StoryCommand, StoryEntry, Watch } from "@/domains/pilot/story/port
 
 import { focusIsFree } from "../safety/free-focus";
 import type { WinePanelProps } from "../shell/wine-panels";
-import { sheetClosed } from "./open-sheet";
+import { sheetClosed, useShownVintage } from "./open-sheet";
 import { StoryEntryView } from "./story-entry";
 import { readAfter, sendStory } from "./story-api";
 import styles from "./story.module.css";
@@ -32,10 +32,11 @@ function isDone(command: StoryCommand, watch: Watch | null): boolean {
 }
 
 /** What has been said and done about this wine over time, from new to old. */
-export function StoryPanel({ wineId, editionId, accountId }: WinePanelProps) {
+export function StoryPanel({ wineId, editionId: chosen, accountId }: WinePanelProps) {
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLOListElement>(null);
+  const editionId = useShownVintage(chosen, list, heading);
   const button = useRef<HTMLButtonElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
   /** The last answer about older entries, with the first one it brought. */

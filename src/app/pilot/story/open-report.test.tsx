@@ -1,11 +1,14 @@
-import { act } from "react";
+import { act, useEffect, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { STORY_PAGE } from "@/domains/pilot/story/port";
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
-import { cleanup, click } from "@/test/render";
+import { cleanup, click, mount } from "@/test/render";
 
-import { button, heldBack, openPanel as open, otherField, press, pretendStory, settle, watched } from "./story.test-helper";
+import type { Held } from "../setup/held-screen";
+import { useSheetsAside } from "../setup/use-sheets-aside";
+import { ana, barolo, button, heldBack, openPanel as open, otherField, press, pretendStory, settle, watched, y2015, y2016 } from "./story.test-helper";
+import { WinePanel } from "./wine-panel";
 
 afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); otherField().remove(); });
 
@@ -135,6 +138,78 @@ describe("an open report", () => {
     expect([server.reads.length, note(), entries()]).toEqual([2, NOTE, 2]);
     await press("Not now");
     expect([note(), entries(), document.querySelector(`[data-entry$="${gone.id}"]`)]).toEqual([null, 2, null]);
+  });
+
+  it("stays when the browser goes back to another vintage behind it, and that vintage follows once it is closed", async () => {
+    const server = pretendStory();
+    const [older, other] = [server.review(), server.post()];
+    server.statement("1998");
+    closeAsABrowser();
+    const { choose } = await open();
+    await report(other);
+    await choose(y2016);
+    await settle();
+    expect([note(), entries(), server.reads.length]).toEqual([NOTE, 3, 1]);
+    // Back once more: the last one counts.
+    await choose(y2015);
+    await press("Not now");
+    expect([note(), entries(), opener(older) !== null, document.activeElement]).toEqual([null, 1, true, document.querySelector("h2")]);
+    expect(server.reads.map(({ editionId }) => editionId)).toEqual([undefined, y2015]);
+  });
+
+  it("is there still, and nothing is read again, when the browser comes back to its own vintage before it is closed", async () => {
+    const server = pretendStory();
+    const { id } = server.post();
+    closeAsABrowser();
+    const { choose } = await open();
+    await report({ id });
+    await choose(y2015);
+    await choose(null);
+    await press("Not now");
+    expect([entries(), server.reads.length, document.activeElement]).toEqual([1, 1, opener({ id })]);
+  });
+
+  /** The panel on a page that can't find out who is here: it hides itself and puts the sheet aside until it knows. */
+  async function openPage() {
+    let change = (_next: { held?: Held | null; editionId?: string | null }) => {};
+    function Page() {
+      const [{ held, editionId }, set] = useState<{ held: Held | null; editionId: string | null }>({ held: null, editionId: null });
+      useEffect(() => { change = (next) => set((before) => ({ ...before, ...next })); }, []);
+      return <div ref={useSheetsAside(held)} tabIndex={-1}><div hidden={held !== null}><WinePanel wineId={barolo} editionId={editionId} accountId={ana} /></div></div>;
+    }
+    await mount(<Page />);
+    await settle();
+    return async (next: Parameters<typeof change>[0]) => { await act(async () => { change(next); }); await settle(); };
+  }
+  const STUCK = { message: "An invented failure." };
+
+  it("comes back with the page that put it aside, whatever the browser chose or a new read took away meanwhile", async () => {
+    const server = await watched((s) => s.post(), (s) => s.post());
+    const [gone] = server.story.items;
+    const change = await openPage();
+    await report(gone);
+    await change({ held: STUCK });
+    expect(note()).toBe(null);
+    gone.hidden = true;
+    await act(async () => { requestPilotVisibilityCheck(); });
+    await change({ editionId: y2015 });
+    await change({ held: null });
+    expect([note(), entries()]).toEqual([NOTE, 2]);
+    await press("Not now");
+    expect([note(), server.reads.at(-1)!.editionId]).toEqual([null, y2015]);
+  });
+
+  it("doesn't keep another vintage waiting when it went while it was put aside", async () => {
+    const server = await watched((s) => s.post());
+    const change = await openPage();
+    await report(server.story.items[0]);
+    await change({ editionId: y2015 });
+    await change({ held: STUCK });
+    expect(server.reads.at(-1)!.editionId).toBe(undefined);
+    server.next = [Response.json({ code: "SETUP_AUTH_REQUIRED" }, { status: 401 })];
+    await act(async () => { requestPilotVisibilityCheck(); });
+    await change({ held: null });
+    expect([note(), server.reads.at(-1)!.editionId]).toEqual([null, y2015]);
   });
 
   it.each([["STORY_NOT_FOUND", 404, true], ["SETUP_ACTOR_DISABLED", 403, true], ["SETUP_AUTH_REQUIRED", 401, false], ["age_needed", 403, false]])("when the older entries are refused with %s", async (code, status, stays) => {

@@ -30,6 +30,12 @@ export type FakeItem = {
   writer: string | null;
   /** The name it stands under. Null: the writer's own. */
   source: Exclude<StorySource, Person> | null;
+  /**
+   * The only people its page or its club lets in, by member id, whatever the audience says. Null when it leaves that to the audience.
+   * A producer's page that a moderator hid: the team that runs it now, without who is suspended. What a team wrote that lost the page over a
+   * false claim: nobody. A tasting that isn't open to everyone: whoever `canSeeEvent` of Clubs lets in, which can be somebody who is invited.
+   */
+  letsIn: string[] | null;
   audience: Audience; hidden: boolean;
   /** Also a review that a merge set aside. */
   deleted: boolean;
@@ -123,7 +129,7 @@ export class FakeStory {
   }
 
   put(item: Pick<FakeItem, "id" | "date" | "wines" | "shows"> & Partial<FakeItem>): FakeItem {
-    const whole = { writer: null, source: null, audience: "everyone" as const, hidden: false, deleted: false, ...item };
+    const whole = { writer: null, source: null, letsIn: null, audience: "everyone" as const, hidden: false, deleted: false, ...item };
     this.items.push(whole);
     return whole;
   }
@@ -167,6 +173,7 @@ export class FakeStory {
   private entries(viewer: string | null, wineId: string, seenUntil: string | null): StoryEntry[] {
     const me = viewer === null ? null : this.reader(viewer);
     return this.items.flatMap((item) => {
+      if (item.letsIn !== null && (me === null || !item.letsIn.includes(me.memberId))) return [];
       const writer = this.people.find((person) => person.memberId === item.writer) ?? null;
       const isOwn = writer !== null && writer.accountId === viewer;
       // Under a page's name nothing about the writer counts, or the difference would tell who it is.
