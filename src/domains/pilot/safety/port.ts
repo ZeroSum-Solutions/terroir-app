@@ -201,6 +201,8 @@ const caseRowSchema = z.strictObject({
  * `desk` and `case` are for moderators. The desk leaves out every case `reviewRefusal` refuses this moderator, without saying so. Open cases
  * come longest-waiting first, decided ones latest decision first. A case does not say who reported it, and shows the reported
  * item only, never the chat or the list around it. `about` wrote it: null for a kind in `SHARED_KINDS`, or once that profile is closed.
+ * `writtenAs` is the producer's page that readers see on it in place of that person, by its name now, and null when there is none.
+ * Nothing else says so: anybody can write a page's name in their own words, so a copy holds only what was written.
  */
 export const SAFETY_VIEWS = {
   standing: z.strictObject({ moderator: z.boolean(), suspension: suspensionSchema.nullable() }),
@@ -211,7 +213,7 @@ export const SAFETY_VIEWS = {
   notices: pageOf(noticeSchema),
   desk: pageOf(caseRowSchema),
   case: z.strictObject({
-    ...caseRowSchema.shape, seen: seenSchema, suspensions: z.array(suspensionSchema), actions: z.array(decisionActionSchema),
+    ...caseRowSchema.shape, writtenAs: z.strictObject({ pageId: id, name: storedWords }).nullable().default(null), seen: seenSchema, suspensions: z.array(suspensionSchema), actions: z.array(decisionActionSchema),
     /** The newest 20 different versions of the item that were reported, each by its latest report, oldest first. `at` is that report's time. */
     copies: z.array(z.strictObject({ at, text: storedWords, photoIds: z.array(id) })).min(1).max(20),
     reports: pageOf(z.strictObject({ reportId: id, reason: reasonSchema, note: storedWords.nullable(), at, open: z.boolean() })),

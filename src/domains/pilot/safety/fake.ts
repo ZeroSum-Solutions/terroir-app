@@ -18,7 +18,7 @@ export type FakeProfile = {
 export type FakeItem = {
   kind: ItemKind; id: string; /** The member id of the person who wrote it, or last changed it. */ writer: string | null;
   audience: Audience; text: string; photoIds: string[]; madeAt: string; deleted: boolean;
-  /** Readers see only a page's name on it. */ asPage: boolean; /** The accounts behind its page or club. */ team: string[];
+  /** The producer's page that readers see on it in place of the writer. */ asPage: { pageId: string; name: string } | null; /** The accounts behind its page or club. */ team: string[];
   /** For a kind with a rule of its own, such as a message: the accounts it lets in, and unless the kind is shared its writer. */ insiders: string[] | null;
 };
 
@@ -98,7 +98,7 @@ export class FakeSafety {
   }
 
   put(item: Pick<FakeItem, "kind" | "id" | "writer" | "text"> & Partial<FakeItem>): FakeItem {
-    const whole = { audience: "members" as const, photoIds: [], madeAt: this.stamp(), deleted: false, asPage: false, team: [], insiders: null, ...item };
+    const whole = { audience: "members" as const, photoIds: [], madeAt: this.stamp(), deleted: false, asPage: null, team: [], insiders: null, ...item };
     this.items.push(whole);
     return whole;
   }
@@ -129,7 +129,7 @@ export class FakeSafety {
     const profile = this.profiles.get(id);
     return profile ? {
       kind, id, writer: id, audience: profile.audience, text: `@${profile.handle}\n${profile.displayName}`, photoIds: [],
-      madeAt: profile.joinedAt, deleted: profile.closed, asPage: false, team: [], insiders: null,
+      madeAt: profile.joinedAt, deleted: profile.closed, asPage: null, team: [], insiders: null,
     } : null;
   }
 
@@ -167,7 +167,7 @@ export class FakeSafety {
   private facts(viewer: string | null, item: FakeItem): SeeFacts {
     const reader = viewer === null ? null : this.openProfile(viewer);
     const writer = item.writer === null ? null : this.profiles.get(item.writer) ?? null;
-    const nobodys = isShared(item.kind) || item.asPage;
+    const nobodys = isShared(item.kind) || item.asPage !== null;
     return {
       viewer: viewer === null ? "signed_out" : reader?.ageConfirmed ? "member" : "not_joined",
       own: !isShared(item.kind) && writer !== null && writer.accountId === viewer,
@@ -378,7 +378,7 @@ export class FakeSafety {
           versions.set(version, { at, text, photoIds });
         }
         return {
-          ...this.caseRow(found), seen: found.seen, suspensions: found.running, actions: found.actions, copies: [...versions.values()].slice(-20),
+          ...this.caseRow(found), writtenAs: found.item.asPage, seen: found.seen, suspensions: found.running, actions: found.actions, copies: [...versions.values()].slice(-20),
           reports: pageOf(found.reports.map(({ number, reportId, reason, note, at, closedBy }) => ({
             key: String(number).padStart(10, "0"), row: { reportId, reason, note, at, open: closedBy === null },
           })), query.after, "oldest"),

@@ -36,7 +36,7 @@ const own = (view: string, body: object) => ({ version: 1, accountId: alice.id, 
 const page = (row: object) => ({ rows: [row], next: "next page" });
 const caseRow = { item, itemState: "visible", about: { memberId: other, handle: "bea", displayName: "Bea" }, openReports: 1, reasons: [{ reason: "spam", count: 1 }], firstAt: AT, lastAt: AT };
 const oneCase = {
-  ...caseRow, seen: { reports: 1, decisions: 0, suspensions: 0 }, suspensions: [], actions: ["dismiss", "hide"], copies: [{ at: AT, text: "Bea", photoIds: [] }],
+  ...caseRow, writtenAs: null, seen: { reports: 1, decisions: 0, suspensions: 0 }, suspensions: [], actions: ["dismiss", "hide"], copies: [{ at: AT, text: "Bea", photoIds: [] }],
   reports: { rows: [{ reportId, reason: "spam", note: null, at: AT, open: true }], next: null }, decisions: [],
 };
 const held = (view: string) => ({ version: 1, accountId: alice.id, view, body: { rows: [{ memberId: other, name: null, at: AT }], next: "next page" } });
