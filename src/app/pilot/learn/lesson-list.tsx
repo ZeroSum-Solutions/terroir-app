@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 
 import { progressOf, type LessonRow } from "@/domains/pilot/learn/port";
@@ -9,6 +9,7 @@ import { guarded } from "@/lib/pilot/guarded-link";
 
 import { CARD, useSessionRevision } from "../setup/setup-api";
 import { FinishedLessons } from "./finished-lessons";
+import { filterLessons, LessonFilterBar, statusCounts, type LessonFilterStatus } from "./lesson-filter";
 import { ByLine, LearnProblemCard, lessonHref, PROGRESS, ShowMore, SignIn, useGoOn } from "./learn-parts";
 import { dayOf } from "./learn-words";
 import styles from "./learn.module.css";
@@ -26,6 +27,9 @@ function Lists() {
   const list = useLearnRead({ view: "lessons" });
   const { body, accountId, confirmed, task, problem, ask } = list;
   const rows = useGoOn<HTMLDivElement>(list.goOn);
+  const filterInput = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState<LessonFilterStatus>("all");
   const visitor = body !== null && accountId === null;
   // `AGE_NEEDED` is for visitors alone. A member without an age answer gets another code.
   const signedOut = visitor || problem?.code === "SETUP_AUTH_REQUIRED" || problem?.code === AGE_NEEDED;
@@ -34,6 +38,18 @@ function Lists() {
   const isMember = accountId !== null || problem?.code === "PEOPLE_AGE_NEEDED" || (member && !signedOut);
   if (task === null && member !== isMember) setMember(isMember);
   const above = problem?.task === "all" ? problem.code : null;
+  const showStatus = confirmed && accountId !== null;
+  const effectiveStatus = showStatus ? status : "all";
+  const allRows = body?.rows ?? [];
+  const filtered = filterLessons(allRows, query, effectiveStatus);
+  const hasFilter = query.trim() !== "" || effectiveStatus !== "all";
+  const counts = statusCounts(allRows);
+
+  function clearFilter() {
+    setQuery("");
+    setStatus("all");
+    filterInput.current?.focus();
+  }
 
   return (
     <div className="grid gap-lg">
@@ -41,10 +57,36 @@ function Lists() {
       {member ? <WriteLessons here={confirmed ? accountId : null} plain={problem !== null} above={above} /> : null}
       {body === null && task !== null ? <p role="status" className="text-control text-ink-soft">Loading lessons…</p> : null}
       {problem?.task === "all" ? <LearnProblemCard problem={problem} onRetry={() => ask("all")} /> : null}
+      {body && body.rows.length > 0 ? (
+        <LessonFilterBar
+          inputRef={filterInput}
+          query={query}
+          onQuery={setQuery}
+          status={status}
+          onStatus={setStatus}
+          showStatus={showStatus}
+          counts={counts}
+          shown={filtered.length}
+          total={allRows.length}
+          hasMore={body.next !== null}
+        />
+      ) : null}
       {body ? (
         <div ref={rows}>
           {body.rows.length === 0 ? <p tabIndex={-1} className="text-control outline-none">There are no lessons yet.</p>
-            : <ul className="grid gap-md">{body.rows.map((lesson) => <LessonCard key={lesson.lessonId} lesson={lesson} confirmed={confirmed} />)}</ul>}
+            : filtered.length === 0 && hasFilter ? (
+              <div className="grid justify-items-start gap-sm">
+                <p className="text-control text-ink-soft">No {body.next !== null ? "loaded " : ""}lessons match this filter.</p>
+                <button
+                  type="button"
+                  onClick={clearFilter}
+                  className="min-h-11 rounded-pill border border-edge bg-surface px-md text-body-sm font-medium text-ink transition-colors hover:border-ink focus-ring"
+                >
+                  Clear filter
+                </button>
+              </div>
+            )
+              : <ul className="grid gap-md">{filtered.map((lesson) => <LessonCard key={lesson.lessonId} lesson={lesson} confirmed={confirmed} />)}</ul>}
         </div>
       ) : null}
       <ShowMore list={list} words="Show more lessons" />
