@@ -21,11 +21,11 @@ describe("the story on a wine page", () => {
     server.review();
     server.post(ana, { audience: "only_me" });
     server.lesson();
-    server.tasting("cancelled");
+    server.tasting();
     await open();
     const seen = entries().map((entry) => entry.textContent);
     const expected = [
-      ["2027", "Tasting", "Invented Club", "Six from one hill", "This tasting was cancelled."], ["2026", "Lesson", "Terroir", "Why it takes time"],
+      ["2027", "Rome time", "Tasting", "Invented Club", "Six from one hill"], ["2026", "Lesson", "Terroir", "Why it takes time"],
       ["2026", "Post", "Ana Invented", "Only you can see this"], ["2026", "Review, vintage 2015", "Bo Invented", "4.5 out of 5 stars", "Tar and roses."],
       ["1998", "Wine record, vintage 2016", "Invented Journal", "From its source, not checked", "Rated 4.1"], ["Date unknown", "Invented Journal"],
     ];
@@ -64,7 +64,7 @@ describe("the story on a wine page", () => {
     server.review({ shows: { kind: "wine_review", halfStars: 10, text: null, editedAt: "2026-12-26T12:00:00.000000Z", byProducer: true } });
     server.post(bo, { shows: { kind: "post", text: null, photo: { mediaId: uuid(70), description: "Full crates", width: 800, height: 600 } } });
     await open();
-    expect(entries()[1].textContent).toContain("by someone from this producer, edited");
+    expect(entries()[1].textContent).toContain("works or worked for the producer, edited");
     expect(entries()[0].querySelector("img")!.alt).toBe("Full crates");
   });
 

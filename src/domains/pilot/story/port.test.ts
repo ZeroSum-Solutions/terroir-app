@@ -17,7 +17,7 @@ const review = { ...common(2), kind: "wine_review", source: vera, halfStars: 9, 
 const post = { ...common(3), kind: "post", source: page, text: "Harvest is in.", cut: false, photo: null } as const;
 const tasting = {
   ...common(4, at("30")), kind: "club_event", source: { state: "club", clubId: uuid(61), name: "Invented Club" }, title: "Six vintages",
-  state: "planned", startsLocal: "2026-12-31T01:00", timeZone: "Pacific/Auckland",
+  time: { startsAt: at("30"), startsLocal: "2026-12-31T01:00", timeZone: "Pacific/Auckland", endsAt: "2026-12-30T14:30:00.000000Z", endsLocal: "2026-12-31T03:30" },
 } as const;
 const lesson = { ...common(5), kind: "lesson", source: { state: "terroir" }, title: "Tannin", summary: "Why a young wine can feel dry." } as const;
 const accepts = (entry: unknown) => storyEntrySchema.safeParse(entry).success;
@@ -41,8 +41,22 @@ describe("entries", () => {
     expect(accepts({ ...post, source: { ...page, writtenBy: uuid(50) } })).toBe(false);
     expect(accepts({ ...tasting, address: "1 Invented Street" })).toBe(false);
     expect(accepts({ ...tasting, guests: 12 })).toBe(false);
+    expect(accepts({ ...tasting, time: { ...tasting.time, address: "1 Invented Street" } })).toBe(false);
+    expect(accepts({ ...tasting, state: "cancelled" })).toBe(false);
     expect(accepts({ ...review, audience: "followers" })).toBe(false);
     for (const entry of [statement, tasting, lesson]) expect(accepts({ ...entry, own: "everyone" })).toBe(false);
+  });
+
+  it("puts a tasting at its own start, by the clock and the zone that Clubs gives", () => {
+    for (const date of [at("29"), "2026-12-30", null]) expect(accepts({ ...tasting, date })).toBe(false);
+    for (const change of [{ endsAt: undefined }, { endsLocal: undefined }, { startsLocal: "2026-12-31" }, { timeZone: "UTC+13" }]) expect(accepts({ ...tasting, time: { ...tasting.time, ...change } })).toBe(false);
+  });
+
+  it("names a vintage as Wines does", () => {
+    const names = (vintage: unknown, editionId: unknown = uuid(8)) => accepts({ ...post, vintages: [{ editionId, vintage }] });
+    for (const vintage of [1998, "non_vintage"]) expect(names(vintage)).toBe(true);
+    for (const vintage of [98, "1998", null]) expect(names(vintage)).toBe(false);
+    for (const editionId of ["1998", null]) expect(names(1998, editionId)).toBe(false);
   });
 
   it("links only to an https address", () => {
@@ -133,7 +147,7 @@ describe("reads", () => {
     for (const query of [{ view: "watched" }, { view: "story", wineId: uuid(9) }, { view: "story", wineId: uuid(9), editionId: uuid(8), only: "new", after: "x" }]) {
       expect(storyQuerySchema.safeParse(query).success).toBe(true);
     }
-    for (const query of [{ view: "story" }, { view: "story", wineId: "barolo" }, { view: "watched", accountId: uuid(1) }, { view: "story", wineId: uuid(9), only: "all" }]) {
+    for (const query of [{ view: "story" }, { view: "story", wineId: "barolo" }, { view: "story", wineId: uuid(9), editionId: "1998" }, { view: "watched", accountId: uuid(1) }, { view: "story", wineId: uuid(9), only: "all" }]) {
       expect(storyQuerySchema.safeParse(query).success).toBe(false);
     }
     for (const accountId of [null, uuid(1)]) expect(storyViewAnswerSchema("story").safeParse({ version: 1, accountId, view: "story", body: story }).success).toBe(true);
@@ -151,6 +165,9 @@ describe("commands and refusals", () => {
     }
     expect(storyRequestSchema.safeParse({ ...request(watch), memberId: uuid(3) }).success).toBe(false);
     expect(storyRequestSchema.safeParse({ ...request(watch), command: { kind: "mark_read", wineId: uuid(9) } }).success).toBe(false);
+    for (const command of [{ ...watch, wineId: "barolo" }, { kind: "unwatch", wineId: "barolo" }, { kind: "mark_read", wineId: "barolo", readTo: at("20") }]) {
+      expect(storyRequestSchema.safeParse({ ...request(watch), command }).success).toBe(false);
+    }
   });
 
   it("proves only the request it answers", () => {

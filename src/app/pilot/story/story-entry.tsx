@@ -48,16 +48,11 @@ function Source({ line: { words, href, note } }: { line: SourceLine }) {
 
 function Body({ entry }: { entry: StoryEntry }) {
   switch (entry.kind) {
-    case "club_event": return (
-      <>
-        <p dir="auto" className={styles.title}>{entry.title}</p>
-        {entry.state === "cancelled" ? <p className={styles.cancelled}>This tasting was cancelled.</p> : null}
-      </>
-    );
+    case "club_event": return <p dir="auto" className={styles.title}>{entry.title}</p>;
     case "lesson": return <><p dir="auto" className={styles.title}>{entry.title}</p><p dir="auto" className={styles.words}>{entry.summary}</p></>;
     case "wine_review": return (
       <>
-        <p>{starWords(entry.halfStars)}{entry.byProducer ? ", by someone from this producer" : ""}{entry.editedAt === null ? "" : ", edited"}</p>
+        <p>{starWords(entry.halfStars)}{entry.byProducer ? ", works or worked for the producer" : ""}{entry.editedAt === null ? "" : ", edited"}</p>
         <Words text={entry.text} cut={entry.cut} />
       </>
     );

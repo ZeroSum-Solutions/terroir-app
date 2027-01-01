@@ -1,7 +1,10 @@
 import { z } from "zod";
 
+import { eventTimeSchema } from "@/domains/pilot/clubs/port";
 import { shownPhotosSchema } from "@/domains/pilot/media/port";
 import { audienceSchema, PEOPLE_REFUSALS, personSchema } from "@/domains/pilot/people/port";
+import { halfStarsSchema } from "@/domains/pilot/reviews/port";
+import { editionIdSchema, vintageSchema as yearOrNone, wineIdSchema } from "@/domains/pilot/wines/port";
 import { SETUP_REFUSALS } from "@/domains/setup/onboarding-contract";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 
@@ -13,20 +16,32 @@ import { startOf, storyOrder } from "./rules";
  *
  * WHAT IS CONNECTED: migration 0218 joins what links to a wine page today. That is the page itself and its vintages, each as a
  *   `wine_statement` whose source is "Added by a member", dated when it was added, and the lessons by Terroir that name the wine.
- *   Reviews, statements from elsewhere and tastings have no tables yet, and a post names no wine. The rest of this file is what
- *   holds for them once they do.
+ * WHAT JOINS IT NEXT, as a request to lane S. Each source is read with the functions of its own lane, so its rules stand in one place.
+ *   Reviews (0222): the rows of `reviews_now(page, null)`, which gives a person one review for each vintage also after a merge. `editedAt` is
+ *     `changed_at`, `byProducer` is `works_for`, and `own` is the audience when `member_id` is the reader's.
+ *   Posts, once the migrations `post_wines` and `producer_posts` are there: those that `post_items` links to the page. `own` is the audience
+ *     when `post_part` answers `writer`. A page's post has the page as its source, and no mute is asked for it.
+ *   Tastings, with or after the migration `club_events`: exactly those that the read `wine_events` of Clubs gives this reader. So a
+ *     cancelled one and a covered wine are never here. One entry for each tasting, however many of its pours are this wine.
+ *   Lessons by a producer's page, with the migration that lets a page publish one: as the lessons of 0218, with the page as the source.
+ *   Nothing that was published elsewhere comes until there is a source with a licence.
+ *   Cost: a wine can have thousands of reviews and posts, and `watched` asks for up to `WATCHES_MAX` stories at once. So no read may ask
+ *   `can_see` about all of them. Leave out first, in plain SQL, what is out by its audience or muted, and ask about a writer or a team that is
+ *   shut to the reader once, as `feed_rows` and `first_shown` of Feed do. Then go by date and stop one entry after a full page. `readTo` and
+ *   `newCount` look only at what arrived after `seenUntil`, because nothing older changes them, and stop at the latest and at `NEW_COUNT_MAX`.
  *
  * `./rules` holds the decisions as plain functions. What the database must do beyond the types here:
  *
  * What is in a story. One entry per item, also when it names several vintages of the wine or two pages that were merged since.
- *   `inStory` decides, with what `can_see` answers now for this reader, and a review also needs `is_current_review`. First leave
+ *   `inStory` decides, with what `can_see` answers now for this reader. A review or a post goes when its writer closes the profile, and
+ *   is closed to others while their account is off, so no entry is by a "Former member", except under a page's name, which doesn't say. First leave
  *   out what the reader may not see, then cut the page and count: no count, mark or cursor may tell that something was left
  *   out. There is no other kind of entry. A bottle's history, a listing, a comment, a message and a tasting note never come here.
  * Dates and arrival. `date` places an entry. `arrivedAt` says when it reached this wine's story, and only that makes it new.
  *     wine_statement  date: when it was said, as exactly as its source says  arrived: when it was added to Terroir (for a page or a vintage: both)
  *     wine_review     date: when it was first written                        arrived: the same
  *     post            date: when it was posted                               arrived: when it named this wine
- *     club_event      date: when it starts                                   arrived: when this wine was shown (`shownAt`)
+ *     club_event      date: when it starts                                   arrived: when this wine was first shown there (`shownAt`)
  *     lesson          date: when it was first published                      arrived: when a published version first named this wine
  *   Only what the item shows now is named. A post or a tasting has the earliest of the times that stand beside this wine in it now, over
  *   all vintages and merged pages. So its arrival can be later after a vintage was given, changed or taken off, or the wine was dropped
@@ -48,6 +63,7 @@ import { startOf, storyOrder } from "./rules";
 export { inStory, isNewEntry, joinWatches, startOf, STORY_TEXT_MAX, storyOrder } from "./rules";
 export type { StoryFacts, WatchMarks } from "./rules";
 
+/** Of an entry, an account, a request, a club or a page of a producer. A wine and a vintage have the ids of Wines. */
 const id = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 /** Always UTC, always microseconds, as in `people/port.ts`: `YYYY-MM-DD"T"HH24:MI:SS.US"Z"`. */
 const moment = z.iso.datetime({ precision: 6 });
@@ -71,7 +87,7 @@ export const storyDateSchema = z.union([
 export type StoryDate = z.infer<typeof storyDateSchema>;
 
 /** `non_vintage` is a wine made without a year. When nobody gave or knows the vintage, there is none to name here, as in Wines. */
-const vintageSchema = z.strictObject({ editionId: id, vintage: z.union([z.number().int().min(1800).max(2200), z.literal("non_vintage")]) });
+const vintageSchema = z.strictObject({ editionId: editionIdSchema, vintage: yearOrNone });
 const words = z.string().min(1);
 /** The start of what was written, or null when there are no words. */
 const start = { text: words.nullable(), cut: z.boolean() };
@@ -86,8 +102,9 @@ const common = {
    */
   vintages: z.array(vintageSchema),
   /**
-   * For an item that the reader wrote, as `can_see` counts it: by account, so also under a page's name or from a profile they
-   * closed. It says who may see it. Null for anybody else's.
+   * Who may see it, for an item that is the reader's own. Null for anybody else's. What they wrote for a producer's page is their own
+   * only while they are on the team that wrote it, as in Feed. After that it can be new to them. Media still gives them their own photo, and
+   * Safety still knows them as its writer, so a report of it is refused.
    */
   own: audienceSchema.nullable(),
 };
@@ -98,7 +115,7 @@ const common = {
 const page = z.strictObject({ state: z.literal("page"), pageId: id, name: words });
 const club = z.strictObject({ state: z.literal("club"), clubId: id, name: words });
 const terroir = z.strictObject({ state: z.literal("terroir") });
-/** No person of Terroir and no page. For a wine page or a vintage it is the origin that Wines gives. For something published elsewhere, a key of the list in Reviews. */
+/** No person of Terroir and no page. For a wine page or a vintage it is the origin that Wines gives. `source` is a name to show. */
 const outside = z.strictObject({
   state: z.literal("outside"), source: words, link: z.url({ protocol: /^https$/ }).nullable(), confidence: z.enum(["high", "medium", "low"]),
 });
@@ -108,16 +125,14 @@ export const storyEntrySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("wine_statement"), ...common, own: z.null(), source: outside, ...start, /** On the source's own scale. */ rating: z.number().min(0).nullable() })
     .refine(isStart).refine(({ text, rating }) => text !== null || rating !== null),
   z.strictObject({
-    kind: z.literal("wine_review"), ...common, source: personSchema, halfStars: z.number().int().min(2).max(10), ...start,
-    editedAt: moment.nullable(), /** The reviewer belongs to the producer of this wine. */ byProducer: z.boolean(),
+    kind: z.literal("wine_review"), ...common, source: personSchema, halfStars: halfStarsSchema, ...start,
+    editedAt: moment.nullable(), /** The reviewer works or worked for the producer of this wine. */ byProducer: z.boolean(),
   }).refine(isStart),
   /** `photo` is the first that `item_photos` of Media answers for this reader, or null. */
   z.strictObject({ kind: z.literal("post"), ...common, source: z.union([personSchema, page]), ...start, photo: shownPhotosSchema.element.nullable() }).refine(isStart),
-  /** Never the address, the guests or how many there are. `startsLocal` is the wall clock at the event, so a screen shows the right day everywhere. */
-  z.strictObject({
-    kind: z.literal("club_event"), ...common, own: z.null(), date: moment, source: club, title: words, state: z.enum(["planned", "cancelled"]),
-    startsLocal: z.string().regex(/^\d{4}-\d\d-\d\dT\d\d:\d\d$/), timeZone: words,
-  }),
+  /** Never the address, the guests or how many there are. `time` has the clock on the wall at the tasting, so a screen shows the right day everywhere. */
+  z.strictObject({ kind: z.literal("club_event"), ...common, own: z.null(), date: moment, source: club, title: words, time: eventTimeSchema })
+    .refine(({ date, time }) => date === time.startsAt),
   z.strictObject({ kind: z.literal("lesson"), ...common, own: z.null(), source: z.union([terroir, page]), title: words, summary: words }),
 ]);
 export type StoryEntry = z.infer<typeof storyEntrySchema>;
@@ -132,7 +147,7 @@ export type StorySource = StoryEntry["source"];
  * `after` is the `next` of the page before. `watched` is for members only.
  */
 export const storyQuerySchema = z.discriminatedUnion("view", [
-  z.strictObject({ view: z.literal("story"), wineId: id, editionId: id.optional(), only: z.literal("new").optional(), after: z.string().min(1).max(200).optional() }),
+  z.strictObject({ view: z.literal("story"), wineId: wineIdSchema, editionId: editionIdSchema.optional(), only: z.literal("new").optional(), after: z.string().min(1).max(200).optional() }),
   z.strictObject({ view: z.literal("watched") }),
 ]);
 export type StoryQuery = z.infer<typeof storyQuerySchema>;
@@ -148,7 +163,7 @@ export const STORY_VIEWS = {
    * a watch. `next` is opaque and holds the place of the last row, so an entry that comes or goes in between makes a page
    * lose or repeat nothing. Only an entry whose own date or arrival was changed meanwhile can.
    */
-  story: z.strictObject({ wineId: id, editionId: id.nullable(), watch: watchSchema.nullable(), rows: z.array(storyEntrySchema).max(STORY_PAGE), next: z.string().min(1).max(200).nullable() })
+  story: z.strictObject({ wineId: wineIdSchema, editionId: editionIdSchema.nullable(), watch: watchSchema.nullable(), rows: z.array(storyEntrySchema).max(STORY_PAGE), next: z.string().min(1).max(200).nullable() })
     .refine(({ rows }) => rows.every((row, index) => index === 0 || storyOrder(rows[index - 1], row) < 0))
     .refine(({ watch, rows }) => rows.every((row) => !row.isNew || (watch !== null && row.own === null && row.arrivedAt > watch.seenUntil))),
   /**
@@ -156,7 +171,7 @@ export const STORY_VIEWS = {
    * as new: `newCount` is 0 and `readTo` is `seenUntil`. `wineId` may be any id of that page, and `unwatch` takes it off the list.
    */
   watched: z.strictObject({
-    rows: z.array(z.strictObject({ wineId: id, wine: z.strictObject({ producer: words, name: words }).nullable(), watch: watchSchema })).max(WATCHES_MAX),
+    rows: z.array(z.strictObject({ wineId: wineIdSchema, wine: z.strictObject({ producer: words, name: words }).nullable(), watch: watchSchema })).max(WATCHES_MAX),
   }),
 } as const;
 export type StoryView = keyof typeof STORY_VIEWS;
@@ -168,13 +183,13 @@ export const storyViewAnswerSchema = <V extends StoryView>(view: V) =>
 /* ---------------------------------------------------------------- Commands: the body of POST /api/pilot/story */
 
 export const storyCommandSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("watch"), wineId: id }),
-  z.strictObject({ kind: z.literal("unwatch"), wineId: id }),
+  z.strictObject({ kind: z.literal("watch"), wineId: wineIdSchema }),
+  z.strictObject({ kind: z.literal("unwatch"), wineId: wineIdSchema }),
   /**
    * The person has seen everything new up to `readTo`, which came from the first page that was read. A screen sends it only once each new
    * entry was on the screen, or when the person says so: a statement about 1998 that was added today stands far down.
    */
-  z.strictObject({ kind: z.literal("mark_read"), wineId: id, readTo: moment }),
+  z.strictObject({ kind: z.literal("mark_read"), wineId: wineIdSchema, readTo: moment }),
 ]);
 export type StoryCommand = z.infer<typeof storyCommandSchema>;
 
@@ -187,7 +202,7 @@ export const storyRequestSchema = z.strictObject({ version: z.literal(1), accoun
 export type StoryRequest = z.infer<typeof storyRequestSchema>;
 /** `wineId` is the one that was sent. `unchanged`: it was already so. For `mark_read` also when there is no watch. */
 export const storyResultSchema = z.strictObject({
-  version: z.literal(1), operationKey: id, replayed: z.boolean(), kind: z.enum(["watch", "unwatch", "mark_read"]), wineId: id, outcome: z.enum(["done", "unchanged"]),
+  version: z.literal(1), operationKey: id, replayed: z.boolean(), kind: z.enum(["watch", "unwatch", "mark_read"]), wineId: wineIdSchema, outcome: z.enum(["done", "unchanged"]),
 });
 export type StoryResult = z.infer<typeof storyResultSchema>;
 /** Whether an answer proves that this request was carried out. Any other answer leaves the outcome unknown. */

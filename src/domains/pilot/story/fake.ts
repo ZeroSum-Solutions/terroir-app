@@ -28,6 +28,8 @@ export type FakeItem = {
   shows: Lean<StoryEntry>;
   /** The member id of the person who wrote it. Null for what no one person owns. */
   writer: string | null;
+  /** Of a page's post: whether the writer is still on the team that wrote it. */
+  onTeam: boolean;
   /** The name it stands under. Null: the writer's own. */
   source: Exclude<StorySource, Person> | null;
   /**
@@ -37,7 +39,7 @@ export type FakeItem = {
    */
   letsIn: string[] | null;
   audience: Audience; hidden: boolean;
-  /** Also a review that a merge set aside. */
+  /** Also a review that a merge set aside, and a tasting that was cancelled. */
   deleted: boolean;
 };
 
@@ -129,7 +131,7 @@ export class FakeStory {
   }
 
   put(item: Pick<FakeItem, "id" | "date" | "wines" | "shows"> & Partial<FakeItem>): FakeItem {
-    const whole = { writer: null, source: null, letsIn: null, audience: "everyone" as const, hidden: false, deleted: false, ...item };
+    const whole = { writer: null, onTeam: true, source: null, letsIn: null, audience: "everyone" as const, hidden: false, deleted: false, ...item };
     this.items.push(whole);
     return whole;
   }
@@ -175,11 +177,11 @@ export class FakeStory {
     return this.items.flatMap((item) => {
       if (item.letsIn !== null && (me === null || !item.letsIn.includes(me.memberId))) return [];
       const writer = this.people.find((person) => person.memberId === item.writer) ?? null;
-      const isOwn = writer !== null && writer.accountId === viewer;
+      const isOwn = writer !== null && writer === me && (item.source === null || item.onTeam);
       // Under a page's name nothing about the writer counts, or the difference would tell who it is.
       const author = item.source === null ? writer : null;
       const sees = canSee({
-        viewer: me === null ? "signed_out" : "member", own: isOwn, audience: item.audience, hidden: item.hidden, deleted: item.deleted,
+        viewer: me === null ? "signed_out" : "member", own: isOwn, audience: item.audience, hidden: item.hidden, deleted: item.deleted || author?.closed === true || author?.disabled === true,
         blocked: me !== null && author !== null && (this.blocks.has(pair(me.accountId, author.accountId)) || this.blocks.has(pair(author.accountId, me.accountId))),
         withdrawn: author?.withdrawn === true,
         follows: me !== null && author !== null && this.follows.has(pair(me.memberId, author.memberId)),
@@ -193,8 +195,9 @@ export class FakeStory {
         vintages: [...editionIds].map((editionId) => ({ editionId, vintage: this.editions.get(editionId)!.vintage })).sort(byVintage),
       };
       const text = "text" in item.shows ? (item.shows.text === null ? { cut: false } : startOf(item.shows.text)) : {};
-      // A photo needs the consent of who uploaded it, also under a page's name.
-      const photo = "photo" in item.shows && writer?.withdrawn && !isOwn ? { photo: null } : {};
+      // A photo goes by the account of who uploaded it, also under a page's name: their own newest yes or no, under any profile, and never to hide it from them.
+      const latestProfile = this.people.filter(({ accountId }) => accountId === writer?.accountId).at(-1);
+      const photo = "photo" in item.shows && latestProfile?.withdrawn && latestProfile.accountId !== viewer ? { photo: null } : {};
       return [{ ...item.shows, ...text, ...photo, ...placed, source: item.source ?? nameOf(writer), isNew: isNewEntry(placed, seenUntil) } as StoryEntry];
     }).sort(storyOrder);
   }
@@ -265,7 +268,7 @@ export class FakeStory {
 
 /** How an answer names the person who wrote something. */
 function nameOf(writer: FakePerson | null): Person {
-  if (writer === null || writer.closed || writer.disabled) return { state: "former" };
+  if (writer === null) return { state: "former" };
   const { memberId, handle, displayName } = writer;
   return writer.withdrawn ? { state: "hidden", memberId } : { state: "member", memberId, handle, displayName };
 }
