@@ -30,8 +30,8 @@ export function usePostDraft(sender: FeedSender, isOver = false) {
   const [wines, setWines] = useState<readonly ChosenWine[]>([]);
   const [photos, setPhotos] = useState<AttachedPhotos | null>(NO_PHOTOS);
   const [audience, setAudience] = useState<Audience | null>(null);
-  /** How often it was emptied. */
-  const [round, setRound] = useState(0);
+  /** How often it was emptied. The ref knows it at once, before anything is drawn again. */
+  const [round, setRound] = useState(0), rounds = useRef(0);
   const writing = useWriting(sender, SLOT);
   const isDirty = text.trim() !== "" || wines.length > 0 || photos === null || photos.photos.length > 0;
   /** Why this page can't be left now, once somebody tried. */
@@ -41,8 +41,8 @@ export function usePostDraft(sender: FeedSender, isOver = false) {
         : writing.stuck ? "We don't know yet if your post is shared. Try again, or press “Change it” and empty the form, then leave."
           : "Your post isn't shared yet. Post it, or empty the form, then leave.");
   return {
-    text, setText, wines, setWines, photos, setPhotos, audience, setAudience, writing, isDirty, held, round,
-    clear: () => { setRound((value) => value + 1); writing.change(); setText(""); setWines([]); setPhotos(NO_PHOTOS); setAudience(null); },
+    text, setText, wines, setWines, photos, setPhotos, audience, setAudience, writing, isDirty, held, round, isStill: (one: number | null) => one === rounds.current,
+    clear: () => { rounds.current += 1; setRound(rounds.current); writing.change(); setText(""); setWines([]); setPhotos(NO_PHOTOS); setAudience(null); },
   };
 }
 export type PostDraft = ReturnType<typeof usePostDraft>;
@@ -64,8 +64,6 @@ export function PostForm({ draft, accountId, sender, asPage = null, head, page, 
   const [chosen, setChosen] = useState<Chosen | null>(null);
   /** The sheet for the wines goes with what was typed: a wine could still be on its way in it. */
   const [choosingIn, setChoosingIn] = useState<number | null>(null), isChoosing = choosingIn === draft.round, wineOpener = useRef<HTMLButtonElement>(null);
-  const winesNow = useRef(wines);
-  useEffect(() => { winesNow.current = wines; }, [wines]);
   const [problem, setProblem] = useState<Problem | null>(null);
   useEffect(() => { words.current?.focus(); }, []);
   const wrong = (field: Problem["field"]) => problem?.field === field ? problem.text : null;
@@ -102,7 +100,7 @@ export function PostForm({ draft, accountId, sender, asPage = null, head, page, 
   function choose(wine: ChosenWine) {
     setChoosingIn(null);
     // A wine that has to be added first comes after a wait, and what it was for may have been dropped meanwhile.
-    if (winesNow.current !== wines) return;
+    if (!draft.isStill(choosingIn)) return;
     const isNew = !wines.some((one) => isSameWine(one, wine));
     if (isNew) change([...wines, wine]);
     setChosen({ wine, isNew });
