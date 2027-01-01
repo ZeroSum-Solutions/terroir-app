@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
-import { CLUB_REPORT_DAYS, eventsQuerySchema } from "@/domains/pilot/clubs/port";
+import { CLUB_REPORT_DAYS, eventsQuerySchema, type Seat } from "@/domains/pilot/clubs/port";
 import { askForAge } from "@/lib/pilot/age-visit";
 import { guarded } from "@/lib/pilot/guarded-link";
 
@@ -19,10 +19,13 @@ import type { Read } from "../clubs-api";
 import { ClubsProblem, ClubsReader } from "../clubs-reader";
 import { clubHref, CLUBS_HOME } from "../clubs-words";
 import styles from "../clubs.module.css";
-import { dayWords, eventHref, hoursWords, seatsWords, stageWords } from "../events-words";
+import { dayWords, eventHref, hoursWords, isOver, seatsWords, stageWords } from "../events-words";
+import { useClubsCommand } from "../use-clubs-command";
 import { useClubsRead } from "../use-clubs-read";
+import { useLastDone } from "../use-last-done";
 import { MINUTE, useMinute } from "../use-minute";
 import { EventWines } from "./event-wines";
+import { YourSeat } from "./your-seat";
 
 /** One tasting, by the `id` in the address. */
 export function EventScreen() {
@@ -42,7 +45,7 @@ function Tasting({ eventId, accountId, check }: { eventId: string; accountId: st
   // The way on stays while that is asked again, and without an answer: a report may be open there, with words in it.
   const [wasGone, setWasGone] = useState(isGone), staysGone = isGone || (wasGone && (busy || code === "unknown"));
   if (staysGone !== wasGone) setWasGone(staysGone);
-  const now = useMinute(), stage = event && stageWords(event, now);
+  const now = useMinute(), stage = event && stageWords(event, now), isPast = event !== null && (event.state === "cancelled" || isOver(event, now));
   // What people can do changes at its start and at its end, so the page asks again then, and twice more: this device's clock may be ahead.
   const before = useRef(now);
   useEffect(() => {
@@ -50,10 +53,21 @@ function Tasting({ eventId, accountId, check }: { eventId: string; accountId: st
     if (before.current !== now && turns.some((time) => before.current < time + 2 * MINUTE && time <= now)) void read();
     before.current = now;
   }, [event, now, read]);
-  const settledPress = useSettledPress(JSON.stringify([event, stage, problem?.words]));
+  const reread = () => void read(), sender = useClubsCommand(accountId ?? "", { shows: isGone ? "gone" : event, reread, check });
+  const { last, isFresh, isOld, done, drop } = useLastDone<{ words: string; seat: Seat }>(check, event);
+  // The words stand as long as the tasting doesn't say otherwise.
+  const said = last && isFresh && (isOld || (event?.me?.seat ?? "none") === last.seat) ? last.words : "";
+  const settledPress = useSettledPress(JSON.stringify([event, stage, said, problem?.words, sender.problem?.words]));
+  // The button that was pressed goes, so the reader goes on at what it did.
+  useEffect(() => { if (last && focusIsFree(null, line.current)) line.current?.focus(); }, [last]);
   // What had the focus may go with the tasting.
   useEffect(() => { if (isGone && focusIsFree(null, line.current)) line.current?.focus(); }, [isGone]);
   const trail = useFocusTrail();
+  // Sending again finds it out and reads the tasting too, so one notice says that there was no answer.
+  // The part where it was pressed may be gone by now: the tasting is over, or they aren't in the club any more.
+  const isIn = event?.me?.place === "organiser" || event?.me?.place === "member";
+  const isLoose = event === null ? sender.problem?.code !== code : isPast || !isIn;
+  const isUnread = problem !== null && !isGone && !(code === "unknown" && sender.problem?.code === "unknown");
   return (
     // One tree whether there is a tasting or not, so the title and the line below it keep the focus.
     <div tabIndex={-1} className="grid gap-lg outline-none" onClickCapture={settledPress} {...trail}>
@@ -61,11 +75,18 @@ function Tasting({ eventId, accountId, check }: { eventId: string; accountId: st
         <h1 tabIndex={-1} className={`${event ? styles.name : ""} font-serif focus-ring`}>{event ? <bdi>{event.title}</bdi> : "Tasting"}</h1>
         {event ? <ClubOf event={event} /> : null}
       </header>
-      <p ref={line} role="status" tabIndex={-1} className="text-control font-medium empty:hidden focus-ring">{isGone ? problem!.words : event || problem ? "" : "Loading…"}</p>
-      {problem && !isGone ? <ClubsProblem problem={problem} onRetry={() => void read()} /> : null}
+      <p ref={line} role="status" tabIndex={-1} className="text-control font-medium empty:hidden focus-ring">{said || (isGone ? problem!.words : event || problem ? "" : "Loading…")}</p>
+      {isUnread ? <ClubsProblem problem={problem} onRetry={reread} /> : null}
+      {sender.problem && isLoose ? <ClubsProblem problem={sender.problem} /> : null}
       {event ? (
         <>
           <WhenAndWhere event={event} stage={stage} isOpen={event.state === "planned" && Date.parse(event.time.endsAt) > now} />
+          {isPast ? null : (
+            <YourSeat
+              event={event} accountId={accountId} clock={now} now={last && isOld ? last.seat : null} onAsk={() => { drop(); reread(); }}
+              sender={{ ...sender, send: (command) => { drop(); return sender.send(command); } }} onDone={(words, seat) => { done({ words, seat }); reread(); }}
+            />
+          )}
           {event.about ? <p className={`${styles.written} text-body`}>{event.about}</p> : null}
           <EventWines event={event} />
           <div><ReportButton item={{ kind: "club_event", id: eventId }} accountId={accountId} /></div>
