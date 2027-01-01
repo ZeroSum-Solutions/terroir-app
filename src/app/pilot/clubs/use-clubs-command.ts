@@ -69,6 +69,6 @@ export function useClubsCommand(accountId: string, { shows, reread, check }: Scr
 
   return {
     send, busy, problem: failed && (isUnknown || failed.check === check) ? failed.refused : null,
-    /** Drops a refusal that was read. What nobody knows yet stays. */ forget: () => { if (!isUnknown) setFailed(null); },
+    /** Drops a refusal that was read. What nobody knows yet stays, but for `all`. */ forget: (all?: "all") => { if (all || !isUnknown) setFailed(null); },
   };
 }

@@ -17,6 +17,7 @@ import { useMayGoOn } from "../last-press";
 import { useClubsCommand } from "../use-clubs-command";
 import { useClubsRead, type ReadProblem } from "../use-clubs-read";
 import { useActed, useLastDone } from "../use-last-done";
+import { FindPerson } from "./find-person";
 import { PersonRow, STOPPED, type PersonOnList } from "./person-row";
 
 type List = (typeof CLUB_LISTS)[number];
@@ -36,8 +37,8 @@ export function ClubPeople({ club, problem, accountId, check, onRead }: {
   const { clubId, me } = club, href = clubHref(clubId), isIn = me?.place === "member" || me?.place === "organiser", runsIt = me?.place === "organiser";
   const { last, isFresh, done, drop } = useLastDone<{ list: List; said: string }>(check, club), said = isFresh ? last : null;
   const [turn, setTurn] = useState(0);
-  // Where the last press was, and how many there were.
-  const [pressed, setPressed] = useState<{ on: List | null; count: number }>({ on: null, count: 0 });
+  // Where the last press was, how many there were, and how many of them on the lists.
+  const [pressed, setPressed] = useState<{ on: List | null; count: number; onLists: number }>({ on: null, count: 0, onLists: 0 });
   const [ranIt, setRanIt] = useState(runsIt);
   if (runsIt && !ranIt) setRanIt(true);
   const { moved, settledPress } = usePressGuard(), drawn = JSON.stringify([me, problem?.words]);
@@ -68,10 +69,16 @@ export function ClubPeople({ club, problem, accountId, check, onRead }: {
         {/* The other lists went, and what was said on them. */}
         {ranIt && isIn && !runsIt && said?.said !== STOPPED ? <p role="status" className="text-control font-medium">You don’t run this club any more, so you see only who is in it.</p> : null}
         {club.closed ? <p role="status" className="text-control font-medium">This club is closed, so nobody new can come in.</p> : null}
+        {me?.can.includes("invite") ? (
+          <FindPerson
+            clubId={clubId} accountId={accountId} myId={me.memberId} since={`${check} ${pressed.onLists}`}
+            onInvite={() => { drop(); setPressed(({ count, onLists }) => ({ on: null, count: count + 1, onLists })); }} onInvited={again}
+          />
+        ) : null}
         {isIn ? lists.map((list) => (
           <People
             key={list} list={list} clubId={clubId} accountId={accountId} myId={me.memberId} isClosed={club.closed} visit={check} turn={turn} said={said?.list === list ? said.said : ""}
-            others={pressed.on === list ? null : pressed.count} isOld={isOld} onDoubt={doubt} again={again} onPress={() => { drop(); setPressed(({ count }) => ({ on: list, count: count + 1 })); }}
+            others={pressed.on === list ? null : pressed.count} isOld={isOld} onDoubt={doubt} again={again} onPress={() => { drop(); setPressed(({ count, onLists }) => ({ on: list, count: count + 1, onLists: onLists + 1 })); }}
             onDone={(words) => { done({ list, said: words }); again(); }} onDrawn={redraw}
           />
         )) : <p className="text-control">Only members of this club can see who is in it.</p>}
