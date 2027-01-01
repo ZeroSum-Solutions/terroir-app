@@ -82,12 +82,12 @@ export function ForgotForm() {
   return (
     <>
       <h1 className={authHeadingClassName}>Set a new password</h1>
-      <p className="mt-md text-control text-ink-soft">Enter your work email. We&apos;ll send you a link to choose a new password.</p>
+      <p className="mt-md text-control text-ink-soft">Enter your email. We&apos;ll send you a link to choose a new password.</p>
       <form action="/login/forgot" method="post" onSubmit={send} aria-busy={pending} className="mt-lg flex flex-col gap-md">
         <div className="flex flex-col gap-xs">
-          <label htmlFor="forgot-email" className={labelClassName}>Work email</label>
+          <label htmlFor="forgot-email" className={labelClassName}>Email</label>
           <input ref={field} id="forgot-email" readOnly={pending} type="email" name="email" autoComplete="email" inputMode="email" required maxLength={320} autoCapitalize="none" spellCheck={false}
-            aria-describedby={error ? "forgot-error" : undefined} placeholder="you@restaurant.com" className={inputClassName} />
+            aria-describedby={error ? "forgot-error" : undefined} placeholder="you@example.com" className={inputClassName} />
         </div>
         {error && <FormError id="forgot-error">{error}</FormError>}
         <noscript><p className="text-body-sm text-ink-soft">This page needs JavaScript. Turn it on, or ask the owner of your venue&apos;s account.</p></noscript>

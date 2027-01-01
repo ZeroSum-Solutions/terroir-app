@@ -89,9 +89,9 @@ export function PasswordForm({ nextPath, initialError, footer, passwordReset = f
         {error && <FormError id="login-error">{error}</FormError>}
       </div>
       <div className="flex flex-col gap-xs">
-        <label htmlFor="login-email" className={labelClassName}>Work email</label>
+        <label htmlFor="login-email" className={labelClassName}>Email</label>
         <input id="login-email" type="email" name="email" autoComplete="email" inputMode="email" required autoCapitalize="none" spellCheck={false}
-          aria-describedby={error ? "login-error" : undefined} placeholder="you@restaurant.com" className={inputClassName} />
+          aria-describedby={error ? "login-error" : undefined} placeholder="you@example.com" className={inputClassName} />
       </div>
       <div className="flex flex-col gap-xs">
         <label htmlFor="login-password" className={labelClassName}>Password</label>

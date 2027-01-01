@@ -1,8 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
+import { prerender } from "react-dom/static";
+import { membersMayJoin } from "@/lib/pilot/members-open";
+import { JoinLink } from "./join-link";
 import LoginPage from "./page";
 import { classifyPilotRoute } from "@/lib/pilot/route-policy";
 
+vi.mock("@/lib/pilot/members-open", () => ({ membersMayJoin: vi.fn(() => new Promise(() => {})) }));
 // Vitest imports a photo as a plain path, so next/image has no size to read.
 vi.mock("next/image", () => ({ default: ({ src, alt }: { src: string; alt: string }) => (
   // eslint-disable-next-line @next/next/no-img-element
@@ -30,6 +34,28 @@ describe("candidate password sign-in", () => {
     for (const path of ["/login", "/auth/callback", "/auth/confirm", "/auth/reset-password", "/api/dev-login"]) {
       expect(classifyPilotRoute(path, "POST")).toBe("denied");
     }
+  });
+
+  it("offers to join only where the server lets people join, and shows the form before it knows", async () => {
+    // The question never gets an answer here, and the form is there all the same.
+    expect(await render()).toMatch(/name="password"(?![\s\S]*people\/join)/u);
+    const link = async () => { const shown = await JoinLink(); return shown && renderToStaticMarkup(shown); };
+    vi.mocked(membersMayJoin).mockResolvedValueOnce(true);
+    expect(await link()).toMatch(/New here\? <a [^>]*href="\/pilot\/people\/join">Join Terroir<\/a>/u);
+    expect(classifyPilotRoute("/pilot/people/join", "GET")).toBe("candidate-page");
+    vi.mocked(membersMayJoin).mockResolvedValueOnce(true);
+    const whole = await new Response((await prerender(await LoginPage({ searchParams: Promise.resolve({}) }))).prelude).text();
+    expect(whole).toMatch(/name="password"[\s\S]*href="\/pilot\/people\/join"/u);
+    vi.mocked(membersMayJoin).mockResolvedValueOnce(false);
+    expect(await link()).toBeNull();
+    vi.mocked(membersMayJoin).mockRejectedValueOnce(new Error("no database"));
+    expect(await link()).toBeNull();
+    vi.useFakeTimers();
+    try {
+      const slow = link();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(await slow).toBeNull();
+    } finally { vi.useRealTimers(); }
   });
 
   it("offers the sample tour and treats the bottles as decoration", async () => {
