@@ -5,6 +5,7 @@ import { BOTTLES_PAGE_LIMIT } from "@/domains/pilot/bottles/port";
 import { mount } from "@/test/render";
 
 import type { WinePanelProps } from "../shell/wine-panels";
+import { announceLinkChange } from "../wines/use-link-changes";
 import { actorOf, alerts, ana, bo, button, CELLAR, comeBack, fails, isKept, later, leave, press, pretendBottles, RACK, settle, status, text, TINTO, uuid } from "./bottles-test-helpers";
 import { WinePanel } from "./wine-panel";
 
@@ -97,6 +98,19 @@ describe("the reader's own bottles on a wine page", () => {
     expect(text()).toBe("");
     // The server is asked once more when it names somebody else, and not for ever.
     expect(server.reads).toHaveLength(4);
+  });
+
+  it("is read again when a wine is linked on the same page, or the link taken back", async () => {
+    await open();
+    expect(text()).toBe("");
+    const [bottle] = server.bottles.add(actorOf(ana), OF_2016);
+    await act(async () => announceLinkChange());
+    await settle();
+    expect([seen(), server.reads.length]).toEqual([["2016. Sealed, 750 ml Home"], 2]);
+    server.bottles.retire(bottle);
+    await act(async () => announceLinkChange());
+    await settle();
+    expect([text(), server.reads.length]).toEqual(["", 3]);
   });
 
   it("asks before a row leads away from something typed elsewhere on the page", async () => {

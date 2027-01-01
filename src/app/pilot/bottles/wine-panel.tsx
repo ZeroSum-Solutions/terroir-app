@@ -13,6 +13,7 @@ import { useFocusTrail } from "../people/use-focus-trail";
 import { CARD, useSessionRevision } from "../setup/setup-api";
 import { useRetryOnReconnect } from "../shell/connection-notice";
 import type { WinePanelProps } from "../shell/wine-panels";
+import { useLinkChanges } from "../wines/use-link-changes";
 import { placeWords, stateWords, vintageWords } from "./history-words";
 import { Failed } from "./signed-in-only";
 import { useBottlePages } from "./use-bottle-pages";
@@ -29,8 +30,9 @@ export function WinePanel({ wineId, editionId, accountId }: WinePanelProps) {
 
 /** The wine page hides this while it isn't known who is here, and takes it away when that is somebody else. */
 function YourBottles({ wineId, editionId, accountId }: WinePanelProps & { accountId: string }) {
-  const { checks } = useSessionRevision();
-  const { held, task, problem, read } = useBottlePages({ view: "wine", wineId, ...(editionId !== null && { editionId }) }, accountId, checks);
+  // Both only grow: a return to the tab, and a wine that was linked or unlinked on this page.
+  const check = useSessionRevision().checks + useLinkChanges();
+  const { held, task, problem, read } = useBottlePages({ view: "wine", wineId, ...(editionId !== null && { editionId }) }, accountId, check);
   const [isOpen, setOpen] = useState(false);
   /** They were told of a failure, so they hear what came of it, also that there are none. */
   const [isTold, setTold] = useState(false);
