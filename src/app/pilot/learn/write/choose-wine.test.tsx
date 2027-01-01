@@ -130,7 +130,7 @@ describe("a wine for a lesson", () => {
     if (typed === "something") await type(page, "Title", "Why cork matters");
     await choose(page);
     const lines = [...sheet()!.querySelectorAll("p")].map(({ textContent }) => textContent);
-    expect(lines.filter((line) => line.startsWith("You can add it yourself."))).toEqual(says ? [`You can add it yourself. ${says}`] : []);
+    expect(lines.filter((line) => line.startsWith("You can add it yourself."))).toEqual([`You can add it yourself. Then come back here and choose it.${says && ` ${says}`}`]);
     expect(lines.join(" ")).not.toContain("undefined");
   });
 
