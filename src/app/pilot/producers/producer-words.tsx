@@ -3,10 +3,15 @@ import type { ClaimState, ProducerCard, ProducerQuery, ProducerRead, ProducerRol
 import { readingTime } from "@/domains/setup/reading-time";
 
 let names: Intl.DisplayNames | null = null;
+/** "Spain" for "ES". Call it in the browser: a server may name a country differently. */
+export function countryName(country: string): string {
+  names ??= new Intl.DisplayNames(["en"], { type: "region" });
+  return names.of(country) ?? country;
+}
+
 /** "Priorat, Spain". Call it in the browser: a server may name a country differently. */
 export function placeWords({ region, country }: Pick<ProducerCard, "region" | "country">): string {
-  names ??= new Intl.DisplayNames(["en"], { type: "region" });
-  const land = names.of(country) ?? country;
+  const land = countryName(country);
   return region ? `${region}, ${land}` : land;
 }
 
