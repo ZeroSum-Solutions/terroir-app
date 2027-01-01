@@ -142,23 +142,23 @@ describe("TodayClient unified inbox", () => {
     const kindGroup = container.querySelector("[aria-label='Filter by proposal kind']")!;
     const statusGroup = container.querySelector("[aria-label='Filter by proposal status']")!;
 
-    await act(async () => findButton("Counts", kindGroup)!.click());
+    await act(async () => findButton("Counts (1)", kindGroup)!.click());
     expect(cardOrder()).toEqual([id(13)]);
 
-    await act(async () => findButton("Receiving", kindGroup)!.click());
+    await act(async () => findButton("Receiving (3)", kindGroup)!.click());
     expect(cardOrder()).toEqual([id(10), id(11), id(12)]);
 
-    await act(async () => findButton("All", kindGroup)!.click());
-    await act(async () => findButton("Confirmed", statusGroup)!.click());
+    await act(async () => findButton("All (4)", kindGroup)!.click());
+    await act(async () => findButton("Confirmed (1)", statusGroup)!.click());
     expect(cardOrder()).toEqual([id(11)]);
 
-    await act(async () => findButton("Undone", statusGroup)!.click());
+    await act(async () => findButton("Undone (1)", statusGroup)!.click());
     expect(cardOrder()).toEqual([id(13)]);
 
-    await act(async () => findButton("Rejected", statusGroup)!.click());
+    await act(async () => findButton("Rejected (1)", statusGroup)!.click());
     expect(cardOrder()).toEqual([id(12)]);
 
-    await act(async () => findButton("All", statusGroup)!.click());
+    await act(async () => findButton("All (4)", statusGroup)!.click());
     await typeSearch("Barolo");
     expect(cardOrder()).toEqual([id(10)]);
 
