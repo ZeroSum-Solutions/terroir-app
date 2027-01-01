@@ -102,9 +102,10 @@ import { chatIdSchema, chatSchema, count, cursor, INBOX_PAGE, messageSchema, mom
  *   no to it.
  * The list asks again on every read, and leaves out a notice while `can_see` says no to its `about`, or the profile of `by` is
  *   closed. Where `by` is named, also while either has blocked the other, the reader has muted `by`, or `by` can't be named
- *   (`personSchema` is not `member`). Not for the others: a mute would tell who it was. Nothing says that one is left out. So
- *   the lane that gives a notice sees to it that its reader passes `can_see` for as long as it matters: somebody with an open
- *   invitation to a private club, or both sides of a listing that is sold.
+ *   (`personSchema` is not `member`). Not for the others: a mute would tell who it was. Nothing says which one is left out, or
+ *   why. A read asks about a few hundred at most, so there its page can end early, or be empty, and the counts can miss new ones
+ *   that lie below. So the lane that gives a notice sees to it that its reader passes `can_see` for as long as it matters:
+ *   somebody with an open invitation to a private club, or both sides of a listing that is sold.
  * Order. `notify`, `forget_notice`, `mark_notices_seen` and the closing of a profile take one lock on the notices of that
  *   member id, as the last of their locks, and only then look at the profile and the time. A function that gives or forgets
  *   notices of several people goes in the order of their member ids, also a yes to a follow, which does one of each. So nothing
@@ -115,7 +116,7 @@ import { chatIdSchema, chatSchema, count, cursor, INBOX_PAGE, messageSchema, mom
  *   `follow_asked` is forgotten once the request is answered or ended in any way, and the other two when the follow ends, by a
  *   block too. When a profile closes nothing is forgotten one by one: notices to it are deleted, and those by it are left out
  *   as it is.
- * To `authenticated`: read_my_notices, mark_notices_seen.
+ * To `authenticated`: read_inbox_notices, mark_notices_seen.
  */
 export { chatState, nextMessage, NOTICE_KINDS } from "./rules";
 export type { ChatFacts, ChatState, NextMessage, Side } from "./rules";
@@ -250,8 +251,9 @@ export type Notice = z.infer<typeof noticeSchema>;
 
 /**
  * Every answer to a read, by its view. All but `records` need a joined member with a current age answer (PEOPLE_NOT_JOINED,
- * PEOPLE_AGE_NEEDED); consent and suspension are not asked. A page has `INBOX_PAGE` rows. A chat or a notice that gets a new
- * time while somebody pages goes to the top, so it can be missing from a later page, and is on the first one when asked again.
+ * PEOPLE_AGE_NEEDED); consent and suspension are not asked. A page has `INBOX_PAGE` rows at most, and only a `next` that is
+ * null ends the list: a page of notices can be short, or empty, and still lead on. A chat or a notice that gets a new time while
+ * somebody pages goes to the top, so it can be missing from a later page, and is on the first one when asked again.
  */
 export const INBOX_VIEWS = {
   /** Chats with something unread, requests that wait, and new notices. Cheap enough to ask often. `me`: the reader's own member id. */
@@ -295,7 +297,7 @@ export const INBOX_VIEWS = {
    * joined, also while the account is turned off. Not what was deleted or hidden, and not what was written after the reader left.
    */
   received: read("received", { rows: z.array(z.strictObject({ messageId: uuid, at: moment, memberId: memberIdSchema.nullable() })).max(INBOX_PAGE), next }),
-  /** Newest first. `isNew`: after the reader's mark. */
+  /** Newest first. `isNew`: after the reader's mark. A page without rows can still have a `next`. */
   notices: read("notices", { rows: z.array(noticeSchema).max(INBOX_PAGE), next }),
   /**
    * For a copy of one's own data: every message this person wrote and did not delete, under every profile, oldest first. Not who

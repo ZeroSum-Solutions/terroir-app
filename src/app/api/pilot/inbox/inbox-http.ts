@@ -1,4 +1,4 @@
-import { createInboxCommands, functionFor, isConnected } from "@/adapters/pilot/inbox/inbox-commands";
+import { createInboxCommands, functionFor } from "@/adapters/pilot/inbox/inbox-commands";
 import { inboxRequestSchema, type InboxRequest } from "@/domains/pilot/inbox/port";
 import { pinSession, type NoSession, type PinnedSession } from "@/lib/auth/pinned-session";
 import { isSameOrigin } from "@/lib/auth/session-http";
@@ -16,7 +16,7 @@ const NOTHING_DONE = "Terroir can't answer right now, and this try changed nothi
 /** It doesn't promise that a retry does nothing twice: closing the profile in between erases the keys. */
 const MAYBE_DONE = "We don't know if this went through. Try again in a moment.";
 
-/** The API found no such function, so nothing ran. The app may be ahead of migration 0216; a hint that names this very function means other arguments, a fault. */
+/** The API found no such function, so nothing ran. The app may be ahead of its migration; a hint that names this very function means other arguments, a fault. */
 function neverRan(error: unknown, name: string): Response | null {
   const cause = error instanceof MemberCallFailed ? error.cause as { code?: unknown; hint?: unknown } | undefined : undefined;
   if (cause?.code !== "PGRST202") return null;
@@ -28,7 +28,6 @@ export async function commandInbox(request: Request): Promise<Response> {
   if (!isSameOrigin(request)) return words("NOT_ALLOWED", "Request not allowed.", 403);
   const asked = await readRequest(request);
   if (asked instanceof Response) return asked;
-  if (!isConnected(asked)) return refuse("SAFETY_NOT_OPEN");
   let session: PinnedSession | NoSession;
   try {
     session = await pinSession();
