@@ -11,18 +11,18 @@ import { Moved } from "../safety/settled-press";
 import { CARD } from "../setup/setup-api";
 import { ClubList, type Paged } from "./club-list";
 import { ClubsProblem } from "./clubs-reader";
-import { aboutEvent, eventHref, planHref, seatsWords, seatWords } from "./events-words";
+import { aboutEvent, eventHref, isOver, planHref, seatsWords, seatWords } from "./events-words";
 import { useClubsRead } from "./use-clubs-read";
 import { useMinute } from "./use-minute";
 
 /** One tasting as a link to its page. */
 export function EventLink({ event, note }: { event: EventCard; note?: string }) {
-  const href = eventHref(event.eventId);
+  const href = eventHref(event.eventId), now = useMinute();
   return (
     <Link href={href} onClick={guarded(href)} className="grid min-h-14 content-center rounded-md py-xs focus-ring">
       <span className="block text-body-lg font-semibold wrap-anywhere"><bdi>{event.title}</bdi></span>
       <span className="block text-ink-soft wrap-anywhere">{aboutEvent(event)}</span>
-      {event.state === "cancelled" ? null : <span className="block text-ink-soft">{seatsWords(event)}</span>}
+      {event.state === "cancelled" ? null : <span className="block text-ink-soft">{seatsWords(event, isOver(event, now))}</span>}
       {note ? <span className="block font-medium">{note}</span> : null}
     </Link>
   );
@@ -58,7 +58,7 @@ function PastTastings({ clubId, accountId, check }: Who) {
 const PAST = { title: "Past tastings", of: "past tastings", none: "There are no past tastings yet.", more: "Show more past tastings" };
 
 /** A list that a press opened. The button that was pressed goes, so the reader goes on at its title. */
-function Opened<Row>({ title, of, none, more, list, keyOf, children }: {
+export function Opened<Row>({ title, of, none, more, list, keyOf, children }: {
   title: string; /** Names it after "Try again". */ of: string; /** What it says without a row. */ none: string; more: string; list: Paged<Row>; keyOf: (row: Row) => string; children: (row: Row) => ReactNode;
 }) {
   const { value, problem, busy, read } = list, moved = useContext(Moved), top = useRef<HTMLHeadingElement>(null);

@@ -55,6 +55,15 @@ describe("the tastings on a club's page", () => {
     expect(section("Tastings")).toBeUndefined();
   });
 
+  it("says of one that is over who had a seat", async () => {
+    const { clubId, eventId } = await here.tasting({}, bo);
+    await here.server.plan(bo, { kind: "answer_event", eventId, coming: true });
+    here.server.time.now += 48 * HOUR;
+    await open(clubId);
+    await press("Show past tastings");
+    expect(rows()).toEqual(["Six reds from the DouroSun, Dec 27, 2026 · 7:00 PM · Ribeira1 person had a seat"]);
+  });
+
   it("comes with a place in the club", async () => {
     const { clubId } = await here.tasting({ audience: "club" });
     await open(clubId);
