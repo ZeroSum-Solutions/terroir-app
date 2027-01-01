@@ -2,6 +2,7 @@ import { act } from "react";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
 import { BOTTLES_PAGE_LIMIT } from "@/domains/pilot/bottles/port";
+import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { mount } from "@/test/render";
 
 import { actorOf, alerts, ana, bo, button, comeBack, fails, isKept, later, leave, press, pretendBottles, settle, status, text, TINTO } from "./bottles-test-helpers";
@@ -37,7 +38,9 @@ it("shows the reader's own bottles that left, each with the way to its history",
   expect([seen(), ways()]).toEqual([["Casa Verde, Tinto, 2016 Sealed, 750 ml"], [wayTo(lost)]]);
   expect([text().includes(kept), text().includes(NONE), button(MORE), server.reads]).toEqual([false, false, undefined, ["/api/pilot/bottles?view=gone"]]);
   expect(text()).toContain(`${INTRO} Open one to see where it has been.`);
-  expect([page()?.getAttribute("aria-labelledby"), page()?.tabIndex, title()?.tabIndex, rows()[0].tabIndex]).toEqual([title()?.id, -1, -1, -1]);
+  expect(page()?.getAttribute("aria-labelledby")).toBe(title()?.id);
+  // Without it a browser gives them no focus.
+  expect([page(), title(), rows()[0]].map((place) => place?.getAttribute("tabindex"))).toEqual(["-1", "-1", "-1"]);
 });
 
 it("asks before a row leads away from something typed elsewhere on the page", async () => {
@@ -190,11 +193,11 @@ it.each([["not_ready", 503, "This part of Terroir is not ready yet."], ["SETUP_A
   expect([text().includes(INTRO), page()?.querySelector("a")?.textContent]).toEqual([false, "Go to your collection"]);
 });
 
-it("gives another try when the server keeps asking who is here, and that finds out", async () => {
+it.each([["SETUP_AUTH_REQUIRED", 401, "Sign in again to continue."], [ACCOUNT_CHANGED, 409, "Someone else is signed in on this device now."]])("gives another try after %s twice, and that finds out who is here", async (code, state, words) => {
   gone(1);
-  server.next = [0, 1].map(() => fails("SETUP_AUTH_REQUIRED", 401));
+  server.next = [0, 1].map(() => fails(code, state));
   await open();
-  expect([alerts(), rows()]).toEqual([["Sign in again to continue."], []]);
+  expect([alerts(), rows()]).toEqual([[words], []]);
   server.signedIn = null;
   await press("Try again");
   expect(text()).toContain("You’re signed out");
