@@ -59,7 +59,7 @@ const EXPECTED_SECURITY_CONFIG = new Map([
   ["auth.enabled", "true"], ["auth.site_url", '"http://127.0.0.1:3140"'],
   ["auth.additional_redirect_urls", '["https://127.0.0.1:3140", "http://127.0.0.1:3140", "http://localhost:3140", "http://127.0.0.1:3140/**", "http://localhost:3140/**"]'],
   ["auth.enable_refresh_token_rotation", "true"],
-  ["auth.enable_signup", "true"], ["auth.enable_anonymous_sign_ins", "false"],
+  ["auth.enable_signup", "false"], ["auth.enable_anonymous_sign_ins", "false"],
   ["auth.enable_manual_linking", "false"],
   ["auth.email.enable_signup", "true"], ["auth.email.enable_confirmations", "false"],
   ["auth.sms.enable_signup", "false"], ["auth.sms.enable_confirmations", "false"],
@@ -87,7 +87,7 @@ const DESTINATION_FIELDS = new Set([
 
 // SHA-256 of the ordered active section/assignment projection. Comments and blank
 // lines are excluded; every active key and value is pinned for review.
-const EXPECTED_ACTIVE_CONFIG_SHA256 = "b8014efca975d692ad10ca504f4c6cd6584d00b523eab1c81cf4b1ab8941b79f";
+const EXPECTED_ACTIVE_CONFIG_SHA256 = "0e1b1e44d0b67e64f0b01f49da448314f0fe50d8fe554dac125f3609d60f4aaa";
 
 function isSecurityRelevantConfigField(field) {
   return field === "enabled" || field === "port" || field.endsWith("_port") ||
