@@ -164,6 +164,8 @@ function Claims({ accountId, check, onDone, onStale }: ListProps) {
   const { send, busy, problem } = useProducerCommand(accountId);
   /** The claim that was taken back last. A page can stand here with several. */
   const [pressed, setPressed] = useState<string | null>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const keepFocus = useFocusHome(() => title.current);
   async function takeBack(claimId: string, pageId: string) {
     setPressed(claimId);
     if (await send({ kind: "withdraw_claim", pageId, claimId })) onDone("You took your claim back.");
@@ -171,8 +173,8 @@ function Claims({ accountId, check, onDone, onStale }: ListProps) {
     else onStale();
   }
   return (
-    <section aria-labelledby="own-claims" className={CARD}>
-      <h2 id="own-claims" className="font-serif text-subheading">Your claims</h2>
+    <section aria-labelledby="own-claims" onFocusCapture={keepFocus} className={CARD}>
+      <h2 id="own-claims" ref={title} tabIndex={-1} className="font-serif text-subheading outline-none">Your claims</h2>
       <p className="mt-xs mb-md text-control text-ink-soft">The pages you said you work for, and what a moderator answered.</p>
       <ProducerList rows={rows} list={list} rowKey={(claim) => claim.claimId} empty={<p className="text-control">You haven’t claimed a page.</p>}>
         {({ claimId, page, state, statement, at, decidedAt }) => (

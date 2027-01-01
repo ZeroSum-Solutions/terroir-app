@@ -155,6 +155,53 @@ describe("your producers", () => {
     expect([status(), document.activeElement]).toEqual([["You took your claim back."], link]);
   });
 
+  it("goes on at the teams at once when the invitations are asked for again, because their part goes until they are here", async () => {
+    // First the person's teams are read, then the invitations, then the claims.
+    server.nextRead = [undefined, lost(), undefined, new Promise<Response>(() => undefined)];
+    await open(<YourProducers />);
+    button("Try again")!.focus();
+    await press("Try again");
+    expect([document.getElementById("own-invites"), document.activeElement?.textContent]).toEqual([null, "Your teams"]);
+  });
+
+  it("goes on at the teams when a team went with its button, also while the claims are asked for again", async () => {
+    const pageId = await team();
+    await invite(pageId);
+    const { rows: [waits] } = (await server.world.as(bo.accountId).read({ view: "my_invites" }) as { value: { rows: { inviteId: string }[] } }).value;
+    await run(server.world, bo.accountId, { kind: "answer_invite", pageId, inviteId: waits.inviteId, accept: true });
+    const never = () => new Promise<Response>(() => undefined);
+    server.nextRead = [undefined, undefined, lost(), never(), undefined, undefined, never()];
+    await open(<YourProducers />);
+    button("Try again")!.focus();
+    await press("Try again");
+    button("Leave the team")!.focus();
+    await press("Leave the team");
+    await run(server.world, ana.accountId, { kind: "remove_member", pageId, memberId: bo.memberId });
+    await click(dialog()!.querySelector('[data-tone="danger"]')!);
+    await settle();
+    await press("Not now");
+    expect([dialog(), button("Leave the team"), document.activeElement?.textContent]).toEqual([null, undefined, "Your teams"]);
+  });
+
+  it.each([["the first claim", true], ["the name of the list", false]])("goes on at %s when the invitations that were asked for before have come already", async (_, claims) => {
+    await invite(await team());
+    if (claims) await run(server.world, bo.accountId, { kind: "claim", pageId: await add("One"), statement: "Mine." });
+    const [invites, answer] = [Promise.withResolvers<undefined>(), Promise.withResolvers<undefined>()];
+    server.nextRead = [undefined, lost(), lost(), invites.promise, answer.promise];
+    await open(<YourProducers />);
+    for (const part of ["own-invites", "own-claims"]) {
+      const again = [...document.querySelectorAll<HTMLElement>(`section[aria-labelledby="${part}"] button`)].find((one) => one.textContent === "Try again")!;
+      again.focus();
+      await click(again);
+    }
+    await act(async () => invites.resolve(undefined));
+    await settle();
+    expect([labelled("Answer the invitation: Bodega Ejemplo") === null, document.activeElement]).toEqual([false, document.body]);
+    await act(async () => answer.resolve(undefined));
+    await settle();
+    expect(document.activeElement).toBe(document.querySelector(claims ? 'section[aria-labelledby="own-claims"] li' : "#own-claims"));
+  });
+
   it("lists the person's claims with what became of each, and takes back only one that waits", async () => {
     const [won, waiting] = [await add("One"), await add("Two")];
     await run(server.world, bo.accountId, { kind: "claim", pageId: won, statement: "Mine." }, { kind: "claim", pageId: waiting, statement: "Mine too." });
