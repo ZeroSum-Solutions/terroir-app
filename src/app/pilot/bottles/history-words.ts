@@ -36,7 +36,7 @@ const knownWords = ({ source, confidence }: Said) => `How you know: ${CLAIM_SOUR
 
 const correctedWords = ({ vintageKind, vintageYear }: BottleVintage) => (vintageKind === "unknown" ? "not known" : vintageKind === "non_vintage" ? "no vintage" : String(vintageYear));
 /** The words for a reason, or the ones that the ledger holds when they are none of ours. */
-const reasonWords = (reasons: Readonly<Record<string, string>>, reason: string) => (Object.hasOwn(reasons, reason) ? reasons[reason] : reason.trim());
+export const reasonWords = (reasons: Readonly<Record<string, string>>, reason: string) => (Object.hasOwn(reasons, reason) ? reasons[reason] : reason.trim());
 
 export const SOURCE_WORDS: Record<(typeof ENTRY_SOURCES)[HistoryEntry["kind"]], string> = {
   receipt: "Recorded when it was added", ledger: "Recorded by Terroir", storage: "From your storage map", owner: "What you said",
@@ -46,7 +46,7 @@ const KEPT: Record<Extract<HistoryEntry, { kind: "open" }>["preservation"], stri
   none: null, vacuum: "Kept with a vacuum stopper.", argon: "Kept with argon.", coravin: "Kept with Coravin.",
 };
 /** Why a bottle left its slot, in Storage's words and in ours. */
-const LEFT: Record<Extract<HistoryEntry, { kind: "left" }>["reason"], string> = {
+export const LEFT: Record<Extract<HistoryEntry, { kind: "left" }>["reason"], string> = {
   owner: "You moved it or took it out.", unit_changed: "The slots there were changed.", unit_deleted: "That storage was removed from the map.",
   moved: "The bottle was moved.", opened: "The bottle was opened.", finished: "The bottle was finished.", retired: "The bottle left your collection.",
 };

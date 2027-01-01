@@ -9,6 +9,7 @@ import { PILOT_UUID } from "@/lib/pilot/scope-context";
 
 import { useLeaveGuard, useLeaveGuardWithWords, useOnClear } from "../setup/setup-api";
 import { leaveWords, RISK } from "./form-parts";
+import { HistoryDownload } from "./history-download";
 import { HistoryLine } from "./history-line";
 import { newestLines, placeWords, stateWords, vintageWords } from "./history-words";
 import { undoOf, undoQuestion, type LineQuestion } from "./line-question";
@@ -226,6 +227,7 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
           {failed}
           {held.last.next !== null && problem?.task !== "more" && refusal !== "BOTTLES_REQUEST_INVALID"
             ? <PressButton busy={task === "more"} disabled={task !== null} onClick={() => { goOn(); void read("more"); }}>Show later lines</PressButton> : null}
+          <HistoryDownload accountId={accountId} bottleId={bottleId} />
           <ToCollection words="Back to your collection" from={from} />
         </div>
       </section>
