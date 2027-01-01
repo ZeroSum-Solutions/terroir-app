@@ -120,7 +120,7 @@ describe("posts on a wine's page", () => {
     button(page, "Try again").focus();
     await click(button(page, "Try again"));
     expect(said(page)).toEqual([]);
-    expect(visible(page)).toBe("PostsThere are no posts about this wine.");
+    expect(visible(page)).toBe("PostsThere is nothing to read about this wine yet.");
     expect(document.activeElement).toBe(page.querySelector("section"));
   });
 
@@ -155,7 +155,7 @@ describe("posts on a wine's page", () => {
     await act(async () => page.querySelector("a")!.focus());
     post.deleted = true;
     await backToTab();
-    expect(visible(page)).toBe("PostsThere are no posts about this wine.");
+    expect(visible(page)).toBe("PostsThere is nothing to read about this wine yet.");
     expect(document.activeElement).toBe(page.querySelector("section"));
   });
 

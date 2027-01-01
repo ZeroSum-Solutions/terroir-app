@@ -19,7 +19,7 @@ const asItIs = (why: Refused | null) => why;
 
 /**
  * Posts below something they are about, such as a wine, for a visitor too. It takes no room while there are none. Once somebody is
- * in it or was told of a failure, it stays, and then `empty` says that there are none. `read` stays the same between two draws.
+ * in it or was told of a failure, it stays, and then `empty` says that there is nothing to read. `read` stays the same between two draws.
  */
 export function PostsPart({ read, accountId, empty }: { read: ReadPosts; accountId: string | null; empty: string }) {
   const id = useId(), { checks } = useSessionRevision();
