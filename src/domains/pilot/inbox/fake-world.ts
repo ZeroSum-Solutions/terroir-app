@@ -26,7 +26,13 @@ export interface InboxWorld {
   addPhoto(accountId: string): Promise<string>;
   /** The photo is gone from Media, as when a moderator removes it. */
   removePhoto(mediaId: string): Promise<void>;
-  /** `can_see` says no to this message, wine page or thing a notice is about, or yes again: as when a moderator hides it. */
+  /** A club that this person runs, with its room. Answers its id. */
+  startClub(organiser: Joined, name?: string): Promise<string>;
+  enterClub(clubId: string, person: Joined): Promise<void>;
+  /** `others`: an organiser put this person out. */
+  leaveClub(clubId: string, person: Joined, by?: "self" | "others"): Promise<void>;
+  closeClub(clubId: string): Promise<void>;
+  /** `can_see` says no to this message, wine page, club or thing a notice is about, or yes again: as when a moderator hides it. */
   hide(id: string, yes?: boolean): Promise<void>;
   /** Makes something that everybody can see, for a notice to be about. Null while this world has no table for it. */
   addThing(kind: ItemKind): Promise<string | null>;
