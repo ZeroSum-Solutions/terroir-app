@@ -34,7 +34,8 @@ beforeEach(() => {
   vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function (this: HTMLDialogElement) { close.call(this); had.get(this)?.focus(); });
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     const query = new URL(url, "http://test").searchParams, view = query.get("view");
-    const body = view === "find" ? { wines: ROWS.filter(({ name }) => name.includes(query.get("text")!)), next: null, catalogs: ["xwines"] }
+    const body = view === "entry" ? { entry: { catalog: "xwines", entryId: "7" }, wineId: null, producer: "Clos Exemple", name: "Les Pierres", origin, facts: [], vintages: [], catalog: { abv: null, body: null, acidity: null, dishes: [], rating: null } }
+      : view === "find" ? { wines: ROWS.filter(({ name }) => name.includes(query.get("text")!)), next: null, catalogs: ["xwines"] }
       : { wineId, editionId: null, producer: "Clos Exemple", name: "Les Terrasses", origin, checked: false, factsVersion: "a".repeat(64), facts: [], vintages: [{ editionId, vintage: 2019, origin }] };
     return Response.json({ version: 1, accountId, view, body });
   }));
@@ -83,7 +84,8 @@ describe("the sheet that finds a wine, on any page", () => {
   it("says what that page tells it to, and nothing of messages or photos", async () => {
     await look("Les");
     expect(sheet()?.querySelector(`ul[aria-label="${LIST.list}"]`)?.textContent).toContain("Les Terrasses");
-    expect(sheet()?.textContent).toContain("Open one and add it. Then you can put it on your list.");
+    expect(sheet()?.textContent).toContain("These come from a catalog. Choose one to add it.");
+    await press("Les Pierres");
     expect(sheet()?.textContent).not.toMatch(/message|photo|stays here/i);
   });
 
@@ -98,16 +100,19 @@ describe("the sheet that finds a wine, on any page", () => {
   it("says what a link would lose, also when nothing was found", async () => {
     const leaving = "Save your list first.";
     await look("Pierres", { ...LIST, leaving });
-    expect(sheet()?.textContent).toContain(`Then you can put it on your list. ${leaving}`);
+    expect(sheet()?.textContent).not.toContain(leaving);
+    await press("Les Pierres");
+    expect(sheet()?.textContent).toContain(`Its catalog page says more about it. ${leaving}`);
     await cleanup();
     await look("Nothing like it", { ...LIST, leaving });
-    expect(sheet()?.textContent).toContain(`You can add it yourself. ${leaving}`);
+    expect(sheet()?.textContent).toContain(`You can add it yourself. ${LIST.then} ${leaving}`);
   });
 
-  it.each([["Les", "Les Pierres", entryAddress({ catalog: "xwines", entryId: "7" }, null)], ["Nothing like it", "Add a wine", ADD_ADDRESS]])("closes before the page is asked if it may be left (%s)", async (text, link, address) => {
+  it.each([["Les Pierres", "Open its catalog page", entryAddress({ catalog: "xwines", entryId: "7" }, null)], ["Nothing like it", "Add a wine", ADD_ADDRESS]])("closes before the page is asked if it may be left (%s)", async (text, link, address) => {
     let seen: unknown;
     asked.mockImplementation((event) => { seen = [sheet(), focused()]; event.preventDefault(); });
     await look(text);
+    if (text === "Les Pierres") await press(text);
     expect(await follow(link)).toBe(false);
     expect(seen).toEqual([null, "Put a wine on the list"]);
     expect(destinations()).toEqual([address]);
@@ -115,7 +120,8 @@ describe("the sheet that finds a wine, on any page", () => {
 
   it.each([{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }])("stays, and asks nobody, when the link opens another tab (%o)", async (keys) => {
     await look("Les");
-    expect(await follow("Les Pierres", keys)).toBe(true);
+    await press("Les Pierres");
+    expect(await follow("Open its catalog page", keys)).toBe(true);
     expect(sheet()).not.toBeNull();
     expect(asked).not.toHaveBeenCalled();
   });

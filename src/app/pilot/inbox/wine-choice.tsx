@@ -1,38 +1,39 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type FormEvent, type Ref, type RefObject } from "react";
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { CATALOGS, FIND_TEXT_MAX, FITS, findTextSchema, vintageWords, WINE_STYLES, wineWords, type FoundWine, type Vintage, type WinesRead } from "@/domains/pilot/wines/port";
+import { FIND_TEXT_MAX, findTextSchema, vintageWords, wineWords, type FoundWine, type Vintage, type WinesRead } from "@/domains/pilot/wines/port";
 
 import { SafetySheet } from "../safety/safety-sheet";
 import { useSettledPress } from "../safety/settled-press";
-import { mayPass } from "../setup/held-screen";
 import { INPUT, type Refused } from "../setup/setup-api";
 import { ADD_ADDRESS } from "../wines/find-address";
 import { keyOf, useFound } from "../wines/use-found";
-import { entryAddress, readWine } from "../wines/wines-api";
+import { readWine } from "../wines/wines-api";
 import type { ChosenWine } from "./chat/outbox";
 import { guardedFromSheet } from "./from-sheet";
 import inbox from "./inbox.module.css";
 import { useSecondTapHeld } from "./second-tap-held";
+import { About, Failed, SOFT, TEXT_LINK, type EntryWine, type PageWine } from "./wine-choice-parts";
+import { EntryPanel } from "./wine-entry";
 import styles from "./wine-choice.module.css";
 
 export type { ChosenWine };
 
-const SOFT = "text-control text-ink-soft";
-const TEXT_LINK = "inline-flex min-h-11 items-center justify-self-start text-control font-medium underline underline-offset-2 focus-ring";
-type PageWine = Extract<FoundWine, { from: "page" }>;
 type Choose = (wine: ChosenWine) => void;
 /** What the sheet says of the place that the wine goes to. */
 export type WineChoiceWords = {
   /** The name of the list of wines that can go there. */ list: string;
-  /** What comes after adding a wine that has no page yet, as a sentence. */ then: string;
+  /** What comes after adding a wine that no list has, on a page of its own, as a sentence. */ then: string;
   /** What the page below loses when a link in the sheet leaves it, in sentences. Left out when it loses nothing. */ leaving?: string;
 };
 
-/** Finds a wine, and then its vintage. Only a wine that has a page can be chosen: whoever reads of it opens it there. */
+/**
+ * Finds a wine, and then its vintage. Only a wine that has a page can be chosen, because whoever reads of it opens it there. One
+ * that only a catalog lists gets its page here first. A page that shows this takes it away when somebody else signs in.
+ */
 export function WineChoice({ words, opener, onChoose, onClose }: {
   words: WineChoiceWords; /** The button that it came from, which gets the focus back. */ opener: RefObject<HTMLButtonElement | null>;
   /** The page takes the sheet away at once after either, in the same call: another choice can come from one that stays. */ onChoose: Choose; onClose: () => void;
@@ -41,15 +42,20 @@ export function WineChoice({ words, opener, onChoose, onClose }: {
   /** Each search starts a new list, also one for the same words. */
   const [search, setSearch] = useState<{ text: string; typed: string; round: number } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [picked, setPicked] = useState<PageWine | null>(null);
+  const [picked, setPicked] = useState<PageWine | EntryWine | null>(null);
+  /** The vintage that a catalog's wine was to have, when a page is chosen in its place. */
+  const [wanted, setWanted] = useState<Vintage | null>(null);
+  const pick = (wine: PageWine | EntryWine | null, vintage: Vintage | null = null) => { setPicked(wine); setWanted(vintage); };
+  /** A page is being added. */
+  const [isBusy, setIsBusy] = useState(false);
   const field = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLFormElement>(null);
-  /** Each time that the list goes, for a search or to try again. The sheet is lower then, and a second tap would hit what is beside it. */
+  /** Each time that what was found goes, for a search or to look again, or that what is under the finger moves. A second tap would hit something else, or what is beside the sheet. */
   const [turns, setTurns] = useState(0);
   const turn = () => setTurns((count) => count + 1);
   /** The person went to the field after the last search began. */
   const cameBack = useRef(false);
-  /** The wine whose vintages were shown. */
+  /** The row of the wine that was picked. */
   const from = useRef<string | null>(null);
   const id = useId();
   useSecondTapHeld();
@@ -68,7 +74,7 @@ export function WineChoice({ words, opener, onChoose, onClose }: {
   /** Somebody who types on while the wines are on their way, or has come back to the field for that, stays in it. */
   const isTyping = () => document.activeElement === field.current && (cameBack.current || typed !== search?.typed);
   return (
-    <SafetySheet title={picked === null ? "Choose a wine" : `Which vintage of ${wineWords({ ...picked, vintage: null })}?`} opener={opener} notice={String(turns)} onClose={onClose}>
+    <SafetySheet title={picked === null ? "Choose a wine" : `${picked.from === "page" ? "Which vintage of" : "Add"} ${wineWords({ ...picked, vintage: null })}?`} opener={opener} notice={String(turns)} busy={isBusy} onClose={onClose}>
       <form ref={panel} role="search" noValidate aria-label="Wines" hidden={picked !== null} className="grid gap-sm" onSubmit={find}>
         <div>
           <label htmlFor={`${id}-text`} className="text-control">Producer, wine or year</label>
@@ -77,27 +83,15 @@ export function WineChoice({ words, opener, onChoose, onClose }: {
           {problem !== null ? <p id={`${id}-problem`} role="alert" className={`${inbox.problem} mt-xs text-control`}>{problem}</p> : null}
         </div>
         <div className={styles.actions}><PressButton type="submit">Find wines</PressButton><PressButton onClick={onClose}>Close</PressButton></div>
-        {search ? <Found key={search.round} text={search.text} words={words} onLeave={onClose} isTyping={isTyping} onRetry={turn} onPick={(wine) => { from.current = wine.wineId; setPicked(wine); }} /> : null}
+        {search ? <Found key={search.round} text={search.text} words={words} onLeave={onClose} isTyping={isTyping} onRetry={turn} onPick={(wine) => { from.current = keyOf(wine); pick(wine); }} /> : null}
       </form>
-      {picked ? <Vintages key={picked.wineId} wine={picked} onChoose={onChoose} onBack={() => setPicked(null)} /> : null}
+      {picked?.from === "page" ? <Vintages key={picked.wineId} wine={picked} wanted={wanted} onChoose={onChoose} onRetry={turn} onBack={() => pick(null)} /> : null}
+      {picked?.from === "catalog" ? <EntryPanel wine={picked} leaving={words.leaving} onMoved={turn} onPick={pick} onChoose={onChoose} isBusy={isBusy} onBusy={setIsBusy} onBack={() => pick(null)} onLeave={onClose} /> : null}
     </SafetySheet>
   );
 }
 
-function About({ wine }: { wine: FoundWine }) {
-  const { producer, name, style, region, country, years, fit } = wine;
-  const about = [style && WINE_STYLES[style], region, country, years && (years.first === years.last ? years.first : `${years.first} to ${years.last}`)].filter(Boolean).join(", ");
-  return (
-    <>
-      <span className="text-control font-medium">{name}</span>
-      <span className="text-control">{producer}</span>
-      {about ? <span className="text-body-sm text-ink-soft">{about}</span> : null}
-      <span className="text-body-sm text-ink-soft">{fit && fit !== "exact" ? `${FITS[fit]}. ` : ""}{wine.from === "page" ? wine.origin.name : `From ${CATALOGS[wine.entry.catalog].name}`}</span>
-    </>
-  );
-}
-
-function Found({ text, words, isTyping, onLeave, onRetry, onPick }: { text: string; words: WineChoiceWords; isTyping: () => boolean; onLeave: () => void; onRetry: () => void; onPick: (wine: PageWine) => void }) {
+function Found({ text, words, isTyping, onLeave, onRetry, onPick }: { text: string; words: WineChoiceWords; isTyping: () => boolean; onLeave: () => void; onRetry: () => void; onPick: (wine: FoundWine) => void }) {
   const { list, refused, retry, isGoingOn, more } = useFound({ text });
   const pages = list?.wines.filter((wine) => wine.from === "page") ?? [];
   const entries = list?.wines.filter((wine) => wine.from === "catalog") ?? [];
@@ -129,21 +123,21 @@ function Found({ text, words, isTyping, onLeave, onRetry, onPick }: { text: stri
         <div ref={rows} className={styles.found}>
           {pages.length > 0 ? (
             <ul aria-label={words.list}>
-              {pages.map((wine) => <li key={keyOf(wine)}><button type="button" data-row data-wine={wine.wineId} className={`${styles.pick} focus-ring-inset`} onClick={() => onPick(wine)}><About wine={wine} /></button></li>)}
+              {pages.map((wine) => <li key={keyOf(wine)}><button type="button" data-row data-wine={keyOf(wine)} className={`${styles.pick} focus-ring-inset`} onClick={() => onPick(wine)}><About wine={wine} /></button></li>)}
             </ul>
           ) : null}
           {entries.length > 0 ? (
             <>
-              <p className={SOFT}>{pages.length > 0 ? "These have no page here yet." : "No page here fits. These are in a catalog."} Open one and add it. {words.then}{words.leaving ? ` ${words.leaving}` : ""}</p>
-              <ul aria-label="Wines without a page">
-                {entries.map((wine) => <li key={keyOf(wine)}><Link href={entryAddress(wine.entry, null)} onClick={guardedFromSheet(entryAddress(wine.entry, null), onLeave)} prefetch={false} data-row className={`${styles.pick} focus-ring-inset`}><About wine={wine} /></Link></li>)}
+              <p className={SOFT}>{pages.length > 0 ? "" : "No page here fits. "}These come from a catalog. Choose one to add it.</p>
+              <ul aria-label="Wines from a catalog">
+                {entries.map((wine) => <li key={keyOf(wine)}><button type="button" data-row data-wine={keyOf(wine)} className={`${styles.pick} focus-ring-inset`} onClick={() => onPick(wine)}><About wine={wine} /></button></li>)}
               </ul>
             </>
           ) : null}
           {list?.next && !refused ? <PressButton size="sm" className="my-sm" busy={isGoingOn} onClick={() => { awaited.current = count; more(); }}>Show more</PressButton> : null}
         </div>
       ) : null}
-      {list && count === 0 && words.leaving ? <p className={SOFT}>You can add it yourself. {words.leaving}</p> : null}
+      {list && count === 0 ? <p className={SOFT}>You can add it yourself. {words.then}{words.leaving ? ` ${words.leaving}` : ""}</p> : null}
       {list && count === 0 ? <Link href={ADD_ADDRESS} onClick={guardedFromSheet(ADD_ADDRESS, onLeave)} className={TEXT_LINK}>Add a wine</Link> : null}
       {/* The button goes while it tries, so the focus waits at the line that says how it stands. */}
       {refused ? <Failed refused={refused} again={again} retry={() => { if (list) awaited.current = count; said.current?.focus({ preventScroll: true }); onRetry(); retry(); }} /> : null}
@@ -151,17 +145,8 @@ function Found({ text, words, isTyping, onLeave, onRetry, onPick }: { text: stri
   );
 }
 
-function Failed({ refused, again, retry }: { refused: Refused; again?: Ref<HTMLButtonElement>; retry: () => void }) {
-  return (
-    <div className="grid justify-items-start gap-sm">
-      <p role="alert" className={`${inbox.problem} text-control`}>{refused.message}</p>
-      {mayPass(refused) ? <PressButton ref={again} size="sm" onClick={retry}>Try again</PressButton> : null}
-    </div>
-  );
-}
-
-/** The vintages of one page, newest first. The wine can go without one at any time, also while they are on their way. */
-function Vintages({ wine, onChoose, onBack }: { wine: PageWine; onChoose: Choose; onBack: () => void }) {
+/** The vintages of one page, newest first. The wine can go without one at any time, also while they are on their way. One that was `wanted` goes along, or is said to be missing. */
+function Vintages({ wine, wanted, onChoose, onRetry, onBack }: { wine: PageWine; wanted: Vintage | null; onChoose: Choose; onRetry: () => void; onBack: () => void }) {
   const [tries, setTries] = useState(0);
   const [read, setRead] = useState<{ page: WinesRead<"wine"> | null; refused: Refused | null }>({ page: null, refused: null });
   const said = useRef<HTMLParagraphElement>(null);
@@ -172,8 +157,9 @@ function Vintages({ wine, onChoose, onBack }: { wine: PageWine; onChoose: Choose
   const { wineId, producer, name } = page ?? wine;
   const choose = (vintage: Vintage | null, editionId: string | null) => onChoose({ wineId, editionId, words: wineWords({ producer, name, vintage }) });
   const arrived = useEffectEvent((next: WinesRead<"wine">) => {
-    // There is nothing to choose, so the press on the wine was the choice.
-    if (next.vintages.length === 0) onChoose({ wineId: next.wineId, editionId: null, words: wineWords({ ...next, vintage: null }) });
+    const found = next.vintages.find(({ vintage }) => vintage === wanted);
+    // There is nothing to choose, or it was chosen before, so the press on the wine was the choice.
+    if (found || (wanted === null && next.vintages.length === 0)) onChoose({ wineId: next.wineId, editionId: found?.editionId ?? null, words: wineWords({ ...next, vintage: wanted }) });
     else setRead({ page: next, refused: null });
   });
   useEffect(() => {
@@ -188,11 +174,13 @@ function Vintages({ wine, onChoose, onBack }: { wine: PageWine; onChoose: Choose
   // They come from old to new, and then non-vintage.
   const years = [...page?.vintages ?? []].reverse();
   const isGone = refused?.code === "WINES_NOT_FOUND";
+  const missing = wanted === null ? "" : `Its page doesn’t list ${wanted === "non_vintage" ? "it as non-vintage" : wanted}. `;
+  const status = page === null ? "Looking for its vintages…" : `${missing}${years.length === 0 ? "It has no vintages yet." : years.length === 1 ? "1 vintage." : `${years.length} vintages.`}`;
   return (
     <div className="grid justify-items-start gap-sm" onClickCapture={settledPress}>
       {isGone ? null : <PressButton onClick={() => choose(null, null)}>Without a vintage</PressButton>}
-      <p ref={said} role="status" tabIndex={-1} className={`${SOFT} focus-ring`}>{refused ? "" : page === null ? "Looking for its vintages…" : years.length === 1 ? "1 vintage." : `${years.length} vintages.`}</p>
-      {refused ? <Failed refused={refused} retry={() => { said.current?.focus({ preventScroll: true }); setRead({ page: null, refused: null }); setTries(tries + 1); }} /> : null}
+      <p ref={said} role="status" tabIndex={-1} className={`${SOFT} focus-ring`}>{refused ? "" : status}</p>
+      {refused ? <Failed refused={refused} retry={() => { said.current?.focus({ preventScroll: true }); setRead({ page: null, refused: null }); setTries(tries + 1); onRetry(); }} /> : null}
       {years.length > 0 ? (
         <ul aria-label="Vintages" className={styles.years}>
           {years.map(({ editionId, vintage }) => <li key={editionId}><PressButton onClick={() => choose(vintage, editionId)}>{vintageWords(vintage)}</PressButton></li>)}

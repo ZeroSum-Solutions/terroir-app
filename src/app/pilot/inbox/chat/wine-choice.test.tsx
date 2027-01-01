@@ -2,17 +2,18 @@ import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { INBOX_REFUSALS } from "@/domains/pilot/inbox/port";
-import { CATALOGS, MEMBER_ORIGIN, winesQuerySchema, type FoundWine, type WinesQuery, type WinesRead } from "@/domains/pilot/wines/port";
+import { CATALOGS, MEMBER_ORIGIN, winesQuerySchema, type FoundWine, type WinesQuery, type WinesRead, type WinesRequest } from "@/domains/pilot/wines/port";
 import { cleanup, click } from "@/test/render";
 
 import { alertText, button, run, settle } from "../inbox-test-helpers";
 import { addPhoto, again, buttons, field, follows, late, messages, open, outgoing, page, press, refusal, send, server, talk, tap, type, use } from "./chat-test-helpers";
 
 type PageWine = Extract<FoundWine, { from: "page" }>;
+type EntryWine = Extract<FoundWine, { from: "catalog" }>;
 type Edition = WinesRead<"wine">["vintages"][number];
 const origin = { ...MEMBER_ORIGIN, confidence: "low" as const };
 /** What the Wines route holds here. `next` answers one read another way. */
-const wines = { rows: [] as FoundWine[], vintages: {} as Record<string, Edition[]>, /** Where a page went that is now part of another. */ merged: {} as Record<string, string>, limit: 20, reads: [] as WinesQuery[], next: [] as (Response | Promise<unknown>)[] };
+const wines = { rows: [] as FoundWine[], vintages: {} as Record<string, Edition[]>, /** Where a page went that is now part of another. */ merged: {} as Record<string, string>, limit: 20, reads: [] as WinesQuery[], next: [] as (Response | Promise<unknown>)[], added: [] as WinesRequest["command"][] };
 
 function answer(query: WinesQuery): Response {
   const say = (body: unknown) => Response.json({ version: 1, accountId: server.signedIn, view: query.view, body });
@@ -22,19 +23,30 @@ function answer(query: WinesQuery): Response {
     const from = Number(query.cursor ?? 0), to = from + wines.limit;
     return say({ wines: all.slice(from, to), next: to < all.length ? String(to) : null, catalogs: ["xwines"] });
   }
+  if (query.view === "entry") {
+    const row = wines.rows.find((one): one is EntryWine => one.from === "catalog" && one.entry.entryId === query.entryId);
+    if (!row) return notThere;
+    return say({ entry: row.entry, wineId: null, producer: row.producer, name: row.name, origin, facts: [], vintages: [{ vintage: 2015, rating: null }, { vintage: 2016, rating: null }], catalog: { abv: null, body: null, acidity: null, dishes: [], rating: null } });
+  }
   if (query.view !== "wine") throw new Error(`Not asked here: ${query.view}`);
   const wineId = wines.merged[query.id] ?? query.id, row = wines.rows.find((one): one is PageWine => one.from === "page" && one.wineId === wineId);
   if (!row) return notThere;
   return say({ wineId, editionId: null, producer: row.producer, name: row.name, origin, checked: false, factsVersion: "a".repeat(64), facts: [], vintages: wines.vintages[wineId] ?? [] });
 }
 beforeEach(() => {
-  Object.assign(wines, { rows: [], vintages: {}, merged: {}, limit: 20, reads: [], next: [] });
+  Object.assign(wines, { rows: [], vintages: {}, merged: {}, limit: 20, reads: [], next: [], added: [] });
   // A browser gives the focus back to what had it when the sheet opened. The pretend one of the tests doesn't.
   const { showModal, close } = HTMLDialogElement.prototype, had = new WeakMap<HTMLDialogElement, HTMLElement>();
   vi.spyOn(HTMLDialogElement.prototype, "showModal").mockImplementation(function (this: HTMLDialogElement) { had.set(this, document.activeElement as HTMLElement); showModal.call(this); });
   vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function (this: HTMLDialogElement) { close.call(this); had.get(this)?.focus(); });
   const others = vi.mocked(fetch).getMockImplementation()!;
   vi.mocked(fetch).mockImplementation(async (url, init) => {
+    if (url === "/api/pilot/wines") {
+      const { operationKey, command } = JSON.parse(init!.body as string) as WinesRequest & { command: { kind: "add_wine" } };
+      wines.added = [...wines.added, command];
+      const { producer, name } = wines.rows.find((one) => one.from === "catalog")!, { wineId, editionId } = await server.world.addWine({ producer, name, vintage: command.vintage });
+      return Response.json({ version: 1, operationKey, replayed: false, kind: "add_wine", result: { outcome: "added", wine: { wineId, editionId, producer, name, vintage: command.vintage, style: "red" } } });
+    }
     if (!String(url).startsWith("/api/pilot/wines?")) return others(url, init);
     const query = winesQuerySchema.parse(Object.fromEntries(new URL(String(url), "http://test").searchParams));
     wines.reads = [...wines.reads, query];
@@ -169,21 +181,40 @@ describe("a wine for a message", () => {
 });
 
 describe("the list of wines", () => {
-  const entry = (n: number): FoundWine => ({ from: "catalog", entry: { catalog: "xwines", entryId: String(n) }, producer: "Bodega Ejemplo", name: `Reserva ${n}`, style: "red", country: "Spain", region: "Rioja", years: { first: 2015, last: 2016 }, fit: "close" });
+  const entry = (n: number): EntryWine => ({ from: "catalog", entry: { catalog: "xwines", entryId: String(n) }, producer: "Bodega Ejemplo", name: `Reserva ${n}`, style: "red", country: "Spain", region: "Rioja", years: { first: 2015, last: 2016 }, fit: "close" });
 
-  it("leads to the page of a catalog's wine, which can't go into a message yet", async () => {
+  it("keeps the wines of a catalog apart, which have no page yet", async () => {
     await addPage("Reserva", 2019);
     wines.rows = [...wines.rows, entry(77)];
     await open(`id=${await talk()}`);
     await press("Wine");
     await look("reserva");
-    const link = document.querySelector('form[role="search"] a');
-    expect(link?.getAttribute("href")).toBe("/pilot/wines?entry=77");
-    expect(link?.textContent).toContain(`Close spelling. From ${CATALOGS.xwines.name}`);
-    expect(buttons().filter((words) => words?.includes("Reserva"))).toHaveLength(1);
-    expect(page()).toContain("These have no page here yet. Open one and add it. Then you can choose it in your message.");
-    expect(document.querySelector('form[role="search"] ul[aria-label="Wines that can go into a message"]')?.textContent).toContain("Reserva");
-    expect(page()).not.toContain("Your photos don’t");
+    const list = (name: string) => document.querySelector(`form[role="search"] ul[aria-label="${name}"]`)?.textContent;
+    expect(list("Wines that can go into a message")).not.toContain("Reserva 77");
+    expect(list("Wines from a catalog")).toContain(`Close spelling. From ${CATALOGS.xwines.name}`);
+    expect(page()).toContain("These come from a catalog. Choose one to add it.");
+  });
+
+  it("adds a catalog's wine with its vintage, and the message with its words and its photo is still there", async () => {
+    wines.rows = [entry(77)];
+    await open(`id=${await talk()}`);
+    await type("Like this one?");
+    await addPhoto();
+    await press("Wine");
+    await look("reserva");
+    await press("Reserva 77");
+    const vintage = document.querySelector<HTMLSelectElement>("dialog[open] select")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(vintage, "2016");
+      vintage.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await press("Add this wine");
+    expect(wines.added).toEqual([{ kind: "add_wine", wine: { catalog: "xwines", entryId: "77" }, vintage: 2016, notThese: [] }]);
+    expect([sheet(), field()?.value]).toEqual([null, "Like this one?"]);
+    expect(document.querySelector("form")?.textContent).toContain("Bodega Ejemplo, Reserva 77, 2016");
+    await press("Send");
+    expect(server.sent.at(-1)?.command).toMatchObject({ kind: "send", text: "Like this one?", wine: { wineId: expect.any(String), editionId: expect.any(String) }, photos: [expect.anything()] });
+    expect(messages()).toEqual(["You: Like this one?Bodega Ejemplo, Reserva 77, 2016"]);
   });
 
   it.each(["reserva", "nothing like it"])("says that photos don't stay before it leads to another page (%s)", async (words) => {
@@ -192,6 +223,7 @@ describe("the list of wines", () => {
     await addPhoto();
     await press("Wine");
     await look(words);
+    if (words === "reserva") await press("Reserva 77");
     expect(page()).toContain("What you wrote stays here. Your photos don’t, so add them again when you come back.");
     await press("Take out the photos");
     expect(page()).not.toContain("Your photos don’t");
