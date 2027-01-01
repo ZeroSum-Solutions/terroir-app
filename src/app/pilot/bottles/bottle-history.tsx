@@ -9,6 +9,7 @@ import { PILOT_UUID } from "@/lib/pilot/scope-context";
 
 import { useLeaveGuard, useLeaveGuardWithWords, useOnClear } from "../setup/setup-api";
 import { BottleLinks } from "./bottle-links";
+import { bottlesAddress } from "./bottles-address";
 import { leaveWords, RISK } from "./form-parts";
 import { HistoryDownload } from "./history-download";
 import {
@@ -27,7 +28,7 @@ import { undoOf, undoQuestion, type LineQuestion } from "./line-question";
 import type { Refused } from "./bottles-api";
 import { Failed, SignedInOnly } from "./signed-in-only";
 import { StockPanel, type StockAsked } from "./stock-panel";
-import { ToCollection } from "./to-collection";
+import { ToCollection, ToGone } from "./to-collection";
 import { useBottleCommand, type BottleAfter } from "./use-bottle-command";
 import { useBottlePages } from "./use-bottle-pages";
 import { focusIsFree, useGoOn } from "./use-go-on";
@@ -43,7 +44,7 @@ export function BottleHistory({ bottleId, tenantId = null }: { bottleId: string 
   const [cleared, setCleared] = useState(0);
   if (bottleId === null || !bottleIdSchema.safeParse(bottleId).success) return <Elsewhere words="This address doesn’t name a bottle." />;
   return (
-    <SignedInOnly title="Bottle history" back={`/pilot/bottles?id=${bottleId}${from === null ? "" : `&tenantId=${from}`}`} onClear={isOpen ? () => setCleared((value) => value + 1) : undefined}>
+    <SignedInOnly title="Bottle history" back={bottlesAddress(from, bottleId)} onClear={isOpen ? () => setCleared((value) => value + 1) : undefined}>
       {(accountId, check, isHeld) => <History key={`${accountId}:${bottleId}`} accountId={accountId} bottleId={bottleId} check={check} isHeld={isHeld} cleared={cleared} onOpen={setOpen} from={from} />}
     </SignedInOnly>
   );
@@ -327,6 +328,7 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
           {hasMoreButton
             ? <PressButton busy={task === "more"} disabled={task !== null} onClick={() => { goOn(); void read("more"); }}>Show later lines</PressButton> : null}
           <HistoryDownload accountId={accountId} bottleId={bottleId} />
+          {bottle.gone ? <ToGone from={from} /> : null}
           <ToCollection words="Back to your collection" from={from} />
         </div>
       </section>

@@ -41,12 +41,12 @@ function rowsAs(accessToken: string): OwnRow {
   return (table, columns, id) => client.from(table).select(columns).eq("id", id).setHeader("Authorization", `Bearer ${accessToken}`).maybeSingle();
 }
 
-/** GET /api/pilot/bottles: one bottle with its history, or one's own bottles of a wine. The other views have no function yet. The database reads from their token who asks. */
+/** GET /api/pilot/bottles: one bottle with its history, one's own bottles of a wine, or those that left. The records have no function yet. The database reads from their token who asks. */
 export async function readBottles(request: Request): Promise<Response> {
   const asked = new URL(request.url).searchParams;
   const { data } = bottlesQuerySchema.safeParse(Object.fromEntries(asked));
   if (!data || asked.size !== Object.keys(data).length) return refuseRead("BOTTLES_REQUEST_INVALID");
-  if (data.view !== "bottle" && data.view !== "wine") return notReady();
+  if (data.view === "records") return notReady();
   const account = await openAccountReader();
   // The screen looks at the sign-in again only when the refusal has this name, which the shared reader doesn't give.
   if (account instanceof Response) return account.status === 401 ? refuseRead("SETUP_AUTH_REQUIRED") : account;
@@ -54,6 +54,7 @@ export async function readBottles(request: Request): Promise<Response> {
   // A wine or a vintage that was merged answers for the one that it went into, so the ids of this answer can be others.
   const read = data.view === "wine"
     ? await account.read("read_my_bottles_of_wine", { p_wine_id: data.wineId, ...(data.editionId === undefined ? {} : { p_edition_id: data.editionId }), ...from }, BOTTLES_VIEWS.wine, READ_REFUSALS)
+    : data.view === "gone" ? await account.read("read_my_gone_bottles", from, BOTTLES_VIEWS.gone.refine(({ rows }) => rows.every(({ gone }) => gone)), READ_REFUSALS)
     : await account.read("read_personal_bottle_history", { p_bottle_id: data.id, ...from }, BOTTLES_VIEWS.bottle.refine(({ bottle }) => bottle.bottleId === data.id), READ_REFUSALS);
   return read instanceof Response ? read
     : Response.json({ version: 1, accountId: account.accountId, view: data.view, body: read.value }, { headers: NO_STORE });

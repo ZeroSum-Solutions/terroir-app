@@ -85,7 +85,7 @@ const NOTES: Record<StockAction, string> = {
   open: "It is recorded with the time now. This can’t be undone.",
   draw: "It is recorded with the time now. You can undo it until the bottle is finished, or counted again.",
   finish: "It is recorded with the time now. This can’t be undone, and no earlier pour can be undone after it.",
-  out: "It is recorded with the time now, and its history stays. Your lists no longer show it. You can put it back from this page, so keep the address of this page if you aren’t sure.",
+  out: "It is recorded with the time now, and its history stays. You find it under “Bottles that left” on your collection page, and can put it back from there.",
 };
 
 function StockForm({ action, bottle, command: { send, busy, problem, last }, onDone, onRefused, onClose }: StockAsked & Ends & { command: Command }) {

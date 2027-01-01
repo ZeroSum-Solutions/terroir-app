@@ -12,11 +12,11 @@ export async function generateMetadata({ searchParams }: Asked): Promise<Metadat
 
 /** One bottle's history, or without an id the bottles that left: the others are on the collection page. */
 export default async function BottlesPage({ searchParams }: Asked) {
-  const { id, tenantId } = await searchParams;
+  const { id, tenantId } = await searchParams, from = typeof tenantId === "string" ? tenantId : null;
   return (
     <main className={styles.flow}>
       <div className={`${styles.content} ${styles.prose}`}>
-        {id === undefined ? <GoneBottles /> : <BottleHistory bottleId={typeof id === "string" ? id : null} tenantId={typeof tenantId === "string" ? tenantId : null} />}
+        {id === undefined ? <GoneBottles tenantId={from} /> : <BottleHistory bottleId={typeof id === "string" ? id : null} tenantId={from} />}
       </div>
     </main>
   );
