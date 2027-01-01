@@ -86,9 +86,9 @@ export async function escapeForSure() {
   await settle();
 }
 /** Types into a field, as a person does. */
-export async function typeInto(field: HTMLTextAreaElement | null, words: string) {
+export async function typeInto(field: HTMLTextAreaElement | HTMLInputElement | null, words: string) {
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, words);
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, words);
     field!.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
