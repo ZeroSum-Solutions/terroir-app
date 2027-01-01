@@ -26,7 +26,6 @@ export function LessonList() {
 function Lists() {
   const list = useLearnRead({ view: "lessons" });
   const { body, accountId, confirmed, task, problem, ask } = list;
-  const rows = useGoOn<HTMLDivElement>(list.goOn);
   const filterInput = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<LessonFilterStatus>("all");
@@ -44,6 +43,15 @@ function Lists() {
   const filtered = filterLessons(allRows, query, effectiveStatus);
   const hasFilter = query.trim() !== "" || effectiveStatus !== "all";
   const counts = statusCounts(allRows);
+
+  // Translates pagination's unfiltered row index into the currently visible filtered list.
+  const [lastGoOn, setLastGoOn] = useState(list.goOn);
+  const [visibleGoOn, setVisibleGoOn] = useState<{ row: number } | null>(null);
+  if (lastGoOn !== list.goOn) {
+    setLastGoOn(list.goOn);
+    setVisibleGoOn(list.goOn === null ? null : { row: filterLessons(allRows.slice(0, list.goOn.row), query, effectiveStatus).length });
+  }
+  const rows = useGoOn<HTMLDivElement>(visibleGoOn);
 
   function clearFilter() {
     setQuery("");
@@ -64,7 +72,9 @@ function Lists() {
           onQuery={setQuery}
           status={status}
           onStatus={setStatus}
+          isMember={member}
           showStatus={showStatus}
+          statusFailed={signedOut || (problem !== null && problem.task === "all")}
           counts={counts}
           shown={filtered.length}
           total={allRows.length}

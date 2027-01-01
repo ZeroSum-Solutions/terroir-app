@@ -7,6 +7,7 @@ import { progressOf, type LessonRow } from "@/domains/pilot/learn/port";
 import { cn } from "@/lib/utils";
 
 import { INPUT } from "../setup/setup-api";
+import { Own } from "./learn-parts";
 
 export type LessonFilterStatus = "all" | "unread" | "finished";
 
@@ -48,7 +49,9 @@ type Props = {
   onQuery: (value: string) => void;
   status: LessonFilterStatus;
   onStatus: (value: LessonFilterStatus) => void;
+  isMember: boolean;
   showStatus: boolean;
+  statusFailed: boolean;
   counts: Record<LessonFilterStatus, number>;
   shown: number;
   total: number;
@@ -63,10 +66,11 @@ const STATUS_OPTIONS: readonly { key: LessonFilterStatus; label: string }[] = [
 
 /** Search input and reading-status filter chips for the lessons list. */
 export function LessonFilterBar({
-  inputRef, query, onQuery, status, onStatus, showStatus, counts, shown, total, hasMore,
+  inputRef, query, onQuery, status, onStatus, isMember, showStatus, statusFailed, counts, shown, total, hasMore,
 }: Props) {
   const effectiveStatus = showStatus ? status : "all";
   const hasFilter = query.trim() !== "" || effectiveStatus !== "all";
+  const statusText = hasFilter ? `Showing ${shown} of ${total} ${hasMore ? "loaded " : ""}${total === 1 ? "lesson" : "lessons"}.` : "";
 
   return (
     <div role="search" aria-label="Filter lessons" className="grid gap-sm">
@@ -95,34 +99,34 @@ export function LessonFilterBar({
           </button>
         ) : null}
       </div>
-      {showStatus ? (
-        <div role="group" aria-label="Reading status" className="flex flex-wrap gap-xs">
-          {STATUS_OPTIONS.map(({ key, label }) => {
-            const active = effectiveStatus === key;
-            return (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={active}
-                onClick={() => onStatus(key)}
-                className={cn(
-                  "inline-flex min-h-11 items-center rounded-pill border px-md text-body-sm font-medium transition-colors focus-ring",
-                  active
-                    ? "border-ink bg-ink text-on-inverse"
-                    : "border-edge bg-surface text-ink hover:border-ink",
-                )}
-              >
-                {label} ({counts[key]})
-              </button>
-            );
-          })}
-        </div>
+      {isMember ? (
+        <Own shown={showStatus} failed={statusFailed}>
+          <div role="group" aria-label="Reading status" className="flex flex-wrap gap-xs">
+            {STATUS_OPTIONS.map(({ key, label }) => {
+              const active = effectiveStatus === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onStatus(key)}
+                  className={cn(
+                    "inline-flex min-h-11 items-center rounded-pill border px-md text-body-sm font-medium transition-colors focus-ring",
+                    active
+                      ? "border-ink bg-ink text-on-inverse"
+                      : "border-edge bg-surface text-ink hover:border-ink",
+                  )}
+                >
+                  {label} ({counts[key]})
+                </button>
+              );
+            })}
+          </div>
+        </Own>
       ) : null}
-      {hasFilter ? (
-        <p role="status" aria-live="polite" className="text-body-sm text-ink-soft">
-          Showing {shown} of {total} {hasMore ? "loaded " : ""}{total === 1 ? "lesson" : "lessons"}.
-        </p>
-      ) : null}
+      <p role="status" aria-live="polite" className="text-body-sm text-ink-soft empty:hidden">
+        {statusText}
+      </p>
     </div>
   );
 }

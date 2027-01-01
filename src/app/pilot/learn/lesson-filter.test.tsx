@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { cleanup, click, mount } from "@/test/render";
 
-import { ana, content, estate, mo, pretendLearn, publish, run, settle } from "./learn.test-helper";
+import { ana, comeBack, content, estate, gate, mo, press, pretendLearn, publish, publishMany, run, settle } from "./learn.test-helper";
 import { LessonList } from "./lesson-list";
 
 const router = vi.hoisted(() => ({ replace: vi.fn() }));
@@ -33,16 +33,19 @@ function typeIn(input: HTMLInputElement, value: string) {
 }
 
 describe("filtering the list of lessons", () => {
-  it("filters lessons by title, summary, or author and clears inline with focus preserved", async () => {
+  it("mounts the live region before filtering and clears inline with focus preserved", async () => {
     await publish(server.learn, { title: "Barolo aging", summary: "Tannin and time." });
     await publish(server.learn, { title: "Our slope", summary: "Chalk soils." }, { kind: "producer", pageId: estate });
     const page = await open();
     expect(page.querySelector('[role="group"][aria-label="Reading status"]')).toBeNull();
+    const status = page.querySelector('[role="search"] [role="status"]')!;
+    expect(status).not.toBeNull();
+    expect(status.textContent).toBe("");
 
     const input = page.querySelector<HTMLInputElement>('input[aria-label="Filter lessons"]')!;
     await typeIn(input, "chalk");
     expect(titles(page)).toEqual(["Our slope"]);
-    expect(page.querySelector('[role="status"]')?.textContent).toBe("Showing 1 of 2 lessons.");
+    expect(status.textContent).toBe("Showing 1 of 2 lessons.");
 
     await typeIn(input, "example estate");
     expect(titles(page)).toEqual(["Our slope"]);
@@ -65,7 +68,7 @@ describe("filtering the list of lessons", () => {
     expect(titles(page)).toEqual(["Our slope", "Barolo aging"]);
   });
 
-  it("filters by reading status for a signed-in member and treats updated lessons as To read", async () => {
+  it("filters by reading status for a signed-in member and restores button focus after a same-account recheck", async () => {
     const first = await publish(server.learn, { title: "First lesson" });
     const second = await publish(server.learn, { title: "Second lesson" });
     await publish(server.learn, { title: "Third lesson" });
@@ -87,13 +90,37 @@ describe("filtering the list of lessons", () => {
     expect(group.textContent).toContain("Finished (1)");
 
     const byText = (label: string) => [...group.querySelectorAll("button")].find((b) => b.textContent?.startsWith(label))!;
-    await click(byText("Finished"));
+    const finishedButton = byText("Finished");
+    await click(finishedButton);
     expect(titles(page)).toEqual(["First lesson"]);
+
+    finishedButton.focus();
+    const hold = gate();
+    server.nextRead = [hold.shut.then(() => null)];
+    await comeBack();
+    expect(group.closest("[inert]")).not.toBeNull();
+    await hold.open();
+    expect(group.closest("[inert]")).toBeNull();
+    expect(document.activeElement).toBe(finishedButton);
 
     await click(byText("To read"));
     expect(titles(page)).toEqual(["Third lesson", "Second lesson"]);
 
     await click(byText("All"));
     expect(titles(page)).toEqual(["Third lesson", "Second lesson", "First lesson"]);
+  });
+
+  it("focuses the first new matching lesson when loading more while filtered", async () => {
+    await publish(server.learn, { title: "Target Alpha" });
+    await publish(server.learn, { title: "Target Beta" });
+    await publishMany(server.learn, 50);
+    const page = await open();
+    const input = page.querySelector<HTMLInputElement>('input[aria-label="Filter lessons"]')!;
+    await typeIn(input, "target");
+    expect(titles(page)).toEqual([]);
+
+    await press(page, "Show more lessons");
+    expect(titles(page)).toEqual(["Target Beta", "Target Alpha"]);
+    expect(document.activeElement?.textContent).toBe("Target Beta");
   });
 });
