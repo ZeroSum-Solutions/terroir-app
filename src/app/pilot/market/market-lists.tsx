@@ -24,7 +24,7 @@ import {
 } from "./listing-filters";
 import { ListingSteps } from "./listing-steps";
 import { NotRead } from "./market-answers";
-import { AppLink, listingPage, personWords, WineHead } from "./market-parts";
+import { AppLink, listingPage, personWords, SoldBottle, WineHead } from "./market-parts";
 import { dayWords, ownStateWords, priceWords } from "./market-words";
 import { SignedInOnly } from "./signed-in-only";
 import { useMarketPages, type MarketPages, type PagedQuery, type RowOf } from "./use-market-pages";
@@ -276,13 +276,14 @@ function Waiting({ own: { enquiries, waitingOffers } }: { own: RowOf<{ view: "mi
 
 /** One that a moderator hid opens for nobody, so its last steps are here. */
 function Hidden({ accountId, listing, onDone }: { accountId: string; listing: RowOf<{ view: "mine" }>; onDone: () => Promise<void> }) {
-  const box = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null), about = listing.wine?.name ?? "a bottle without a wine page";
   return (
     <div ref={box} className="grid justify-items-start gap-sm">
       <WineHead wine={listing.wine} sizeMl={listing.sizeMl} />
       <p className="text-control">A moderator hid this listing, so nobody can open it. {listing.state === "ended" || listing.state === "agreed" ? ownStateWords(listing, listing.own.outcome) : ""}</p>
-      <ListingSteps isHidden accountId={accountId} listing={listing} accepted={listing.own.acceptedOfferId} about={listing.wine?.name ?? "a bottle without a wine page"} steps={sellerSteps(listing).filter((step) => step === "finish" || step === "take_down")} onDone={onDone} onTaken={() => box.current?.closest("li")?.focus()}>
+      <ListingSteps isHidden accountId={accountId} listing={listing} accepted={listing.own.acceptedOfferId} about={about} steps={sellerSteps(listing).filter((step) => step === "finish" || step === "take_down")} onDone={onDone} onTaken={() => box.current?.closest("li")?.focus()}>
         <AppLink href="/pilot/safety">See the decision</AppLink>
+        <SoldBottle own={listing.own} bottleGone={listing.bottleGone} about={about} />
       </ListingSteps>
     </div>
   );

@@ -26,6 +26,7 @@ describe("the steps of a seller at their own listing", () => {
     expect(document.activeElement?.textContent).toBe("Your listing");
     expect(ownSteps(page)).toEqual([]);
     expect(named(page, "List the bottle again").getAttribute("href")).toBe(`/pilot/market?bottle=${bottleId}`);
+    expect(named(page, "See the bottle’s page")).toBeUndefined();
   });
 
   it("promises nothing about a bottle that is gone, or about days that are over", async () => {
@@ -193,12 +194,14 @@ describe("the steps of a seller at their own listing", () => {
     expect(ownSteps(page)).toEqual(["Change it", "Take it down"]);
   });
 
-  it("offers no other listing of a bottle that was sold", async () => {
-    const { page } = await openListing({ prepare: agree });
+  it("offers no other listing of a bottle that was sold, and leads to the page where the bottle is taken out", async () => {
+    const { page, bottleId } = await openListing({ prepare: agree });
+    expect(named(page, "See the bottle’s page")).toBeUndefined();
     await press(page, "The sale is done");
     await press(dialog(), "The sale is done");
     expect(ownWords(page)).toBe("You said that the sale is done.");
     expect(named(page, "List the bottle again")).toBeUndefined();
+    expect(named(page, "See the bottle’s page").getAttribute("href")).toBe(`/pilot/bottles?id=${bottleId}`);
   });
 
   it("ends it as done, and can't show it again once the bottle is opened", async () => {
@@ -209,6 +212,7 @@ describe("the steps of a seller at their own listing", () => {
     expect((await saved())?.own?.outcome).toBe("finished");
     expect(page.textContent).toContain("You said that the sale is done.");
     expect(named(page, "List the bottle again")).toBeUndefined();
+    expect(named(page, "See the bottle’s page")).toBeUndefined();
   });
 
   it("takes the doubt away once the page shows what became of it, and starts the same step anew later", async () => {

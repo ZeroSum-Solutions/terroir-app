@@ -33,7 +33,8 @@ export function WhatNow({ side, listing: { bottleGone, state }, wineChanged }: {
     isOver ? null : "Settle payment and handover between the two of you, in your chat. Terroir takes no part in either.",
     isBuyer ? "When you have the bottle, add it to your collection yourself. Nothing moves it there." : null,
     isBuyer || isOver ? null : `When it’s done, say so at “Your listing”. If it falls through, ${bottleGone ? "take the listing down" : "show the listing again"} there.`,
-    isBuyer || bottleGone ? null : "The bottle stays in your collection. Nothing takes it out after a sale.",
+    isBuyer || bottleGone ? null : // An ended listing no longer follows its bottle, so these words are true before and after it is taken out.
+      isOver ? "Ending the listing took nothing out of your collection. If the bottle is still there and sealed, you can take it out on its page." : "The bottle stays in your collection until you take it out. Do that after you’ve said that the sale is done.",
   ].filter((words) => words !== null);
   if (next.length === 0) return null;
   return (
