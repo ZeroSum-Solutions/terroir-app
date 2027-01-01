@@ -20,6 +20,10 @@ describe("the block button", () => {
     await click(button("Block or mute"));
     expect(server.sent).toEqual([]);
     expect(document.activeElement?.textContent).toBe("Block this person?");
+    // In a club's room both can go on writing, so it doesn't say that neither can write where the other is.
+    expect(dialog()!.textContent).toContain("or what the other writes in a club’s room. Neither can send the other a message, and any follow");
+    // What the Clubs port asks this sheet to say.
+    expect(dialog()!.textContent).toContain("If one of you runs a club that the other is in, one of you loses that place, and undoing the block doesn’t bring it back.");
     await click([...dialog()!.querySelectorAll("button")].find((one) => one.textContent === "Block")!);
     expect(dialog()!.textContent).toContain("Blocked");
     expect(server.safety.sees(bo, post)).toBe(false);
@@ -34,9 +38,10 @@ describe("the block button", () => {
     const onBlocked = vi.fn(), onMuted = vi.fn();
     await mount(<BlockButton memberId={member(ana)} accountId={bo} onBlocked={onBlocked} onMuted={onMuted} />);
     await click(button("Block or mute"));
+    expect(dialog()!.textContent).toContain("A chat you are both in stays, but in a club’s room you don’t see what they write. They can’t tell.");
     await click(button("Mute instead"));
     expect(server.sent).toMatchObject([{ command: { kind: "mute", memberId: member(ana) } }]);
-    expect(dialog()!.textContent).toContain("MutedThey are out of your lists now, with any message request from them. A chat you are both in stays.");
+    expect(dialog()!.textContent).toContain("MutedThey are out of your lists now, with any message request from them. A chat you are both in stays, but in a club’s room you don’t see what they write.");
     expect(onMuted).not.toHaveBeenCalled();
     await click(button("Close"));
     expect([server.safety.sees(bo, post), onBlocked.mock.calls.length, onMuted.mock.calls.length]).toEqual([true, 0, 1]);
