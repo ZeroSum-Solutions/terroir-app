@@ -5,7 +5,10 @@ import {
   asPageTargetSchema, closedRefusal, isKeptFromPage, PAGE_ANSWERS, PAGE_REFUSALS, pageChatsQuerySchema, pageTargetSchema, personsPageChat, teamMessageSchema, teamsPageChat, withPageQuerySchema,
   type PageChat, type PageChatFacts, type TeamChat, type TeamMessage, type TeamReader,
 } from "./pages";
-import { INBOX_COUNT_MAX, INBOX_PAGE, isInboxRefusal, messageSchema, type Message } from "./port";
+import {
+  INBOX_COUNT_MAX, INBOX_PAGE, INBOX_REFUSALS, INBOX_VIEWS, isInboxRefusal, isPageChat, isRoom, isTeamChat, messageSchema, provesNothingDone,
+  type Chat, type InboxRefusalCode, type Message, type Room,
+} from "./port";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const T = (n: number) => `2026-12-26T12:00:00.00000${n}Z`;
@@ -171,5 +174,57 @@ describe("what goes over the line", () => {
     const start = { from: id(2), other: bodega, chatId: null, message: "as_request" };
     expect([start, { ...start, chatId: id(7) }, { ...start, chatId: id(7), message: "at_once" }].map((one) => fits(PAGE_ANSWERS.with_page, one))).toEqual([true, true, true]);
     for (const wrong of [{ message: "at_once" }, { message: "wait" }, { other: { state: "hidden_page", pageId: id(3) } }, { other: ana }]) expect(fits(PAGE_ANSWERS.with_page, { ...start, ...wrong })).toBe(false);
+  });
+});
+
+describe("in the answers of the Inbox", () => {
+  const answers = (view: keyof typeof INBOX_VIEWS, body: object) => INBOX_VIEWS[view].safeParse({ version: 1, accountId: id(1), view, ...body }).success;
+  const shown: Message = { messageId: id(8), mine: false, at: T(1), state: "shown", text: "Hello", wine: null, photos: [] };
+  const answer: TeamMessage = { ...shown, mine: true, by: ben };
+  const ofTwo: Chat = { chatId: id(6), other: ana, state: "open", at: T(1), unread: 0 };
+  const room: Room = { chatId: id(5), other: { state: "club", clubId: id(3), name: "Tuesday Tasters" }, state: "open", at: T(1), unread: 0 };
+  const toPage: PageChat = { chatId: id(7), other: bodega, state: "waiting", at: T(1), unread: 0 };
+  const ofTeam: TeamChat = { chatId: id(7), other: ana, as: own, state: "open", at: T(1), unread: 1 };
+
+  it("tells the four kinds of chat apart", () => {
+    const hidden: PageChat = { ...toPage, other: { state: "hidden_page", pageId: id(3) } };
+    expect([ofTwo, room, toPage, hidden, ofTeam].map((chat) => [isRoom(chat), isPageChat(chat), isTeamChat(chat)])).toEqual([
+      [false, false, false], [true, false, false], [false, true, false], [false, true, false], [false, false, true],
+    ]);
+  });
+
+  it("lists the person's chats with a page between their others, never as a request, and never one of a team", () => {
+    const lists = (view: "chats" | "requests", ...rows: object[]) => answers(view, { rows, next: null });
+    expect(lists("chats", { ...ofTwo, last: null }, { ...toPage, last: shown }, { ...room, last: { ...shown, by: ben } })).toBe(true);
+    expect([{ ...toPage, last: null }, { ...toPage, state: "request", last: shown }, { ...ofTeam, last: answer }, { ...ofTeam, last: shown }].map((row) => lists("chats", row))).toEqual([false, false, false, false]);
+    expect(lists("requests", { ...toPage, last: shown })).toBe(false);
+  });
+
+  it("opens one for the person and for the team, each in its own shape and never half of each", () => {
+    const body = { me: id(2), next: null, seenByOther: null };
+    expect([{ chat: toPage, messages: [shown] }, { chat: ofTeam, messages: [answer], seenByOther: id(8) }, { chat: ofTwo, messages: [shown] }].map((more) => answers("chat", { ...body, ...more }))).toEqual([true, true, true]);
+    for (const wrong of [{ chat: toPage, messages: [answer] }, { chat: toPage, messages: [shown], seenByOther: id(8) }, { chat: ofTeam, messages: [shown] }, { chat: ofTwo, messages: [answer] }]) expect(answers("chat", { ...body, ...wrong })).toBe(false);
+  });
+
+  it("counts for no page while the database knows none", () => {
+    const counts = { version: 1, accountId: id(1), view: "counts", me: id(2), chats: 1, requests: 0, notices: 0 };
+    expect(INBOX_VIEWS.counts.parse(counts)).toEqual(counts);
+    expect(INBOX_VIEWS.counts.parse({ ...counts, pages: [{ ...own, chats: 2 }] }).pages).toEqual([{ ...own, chats: 2 }]);
+    expect(answers("counts", { me: id(2), chats: 1, requests: 0, notices: 0, pages: null })).toBe(false);
+  });
+
+  it("keeps the limits of a first message, and lists both kinds that were taken away", () => {
+    const start = { from: id(2), other: bodega, chatId: null, message: "as_request" };
+    expect([start, { ...start, message: "at_once" }, { ...start, more: 1 }].map((body) => answers("with_page", body))).toEqual([true, false, false]);
+    const gone = { messageId: id(8), at: T(1), memberId: id(4) };
+    expect(answers("received", { rows: [gone, { ...gone, memberId: null }, { ...gone, memberId: null, page: bodega }], next: null })).toBe(true);
+    expect(answers("received", { rows: [{ ...gone, page: bodega }], next: null })).toBe(false);
+    const { as, ...row } = ofTeam;
+    expect([{ me: id(4), as, rows: [{ ...row, last: answer }], next: null }, { me: id(4), as, rows: [{ ...row, last: shown }], next: null }].map((body) => answers("page_chats", body))).toEqual([true, false]);
+  });
+
+  it("knows the refusals of a page, and that each proves that nothing was sent", () => {
+    const codes = Object.keys(PAGE_REFUSALS) as (keyof typeof PAGE_REFUSALS)[];
+    for (const code of codes) expect([INBOX_REFUSALS[code], isInboxRefusal(code), provesNothingDone(code satisfies InboxRefusalCode)]).toEqual([PAGE_REFUSALS[code], true, true]);
   });
 });

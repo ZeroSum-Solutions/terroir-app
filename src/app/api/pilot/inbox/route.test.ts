@@ -38,9 +38,10 @@ const other = { state: "member", memberId, handle: "ana_example", displayName: "
 const message = { messageId, mine: false, at, state: "shown", text: "Hello.", wine: null, photos: [] };
 const chat = { chatId, other, state: "open", at, unread: 1 };
 const room = { chatId: messageId, other: { state: "club", clubId: third, name: "Tuesday Tasters" }, state: "open", at, unread: 0 };
+const page = { state: "page", pageId: third, name: "Bodega Uno" }, as = { pageId: third, name: "Bodega Uno", hidden: false };
 const whole = (view: string, body: object, more: object = {}) => ({ version: 1, accountId: alice.id, view, ...body, ...more });
 const READS: [query: string, name: string, args: object, body: object][] = [
-  ["?view=counts", "read_inbox_counts", {}, { me: third, chats: 1, requests: 0, notices: 0 }],
+  ["?view=counts", "read_inbox_counts", {}, { me: third, chats: 1, requests: 0, notices: 0, pages: [{ ...as, chats: 2 }] }],
   ["?view=chats", "read_my_chats", { p_after: null }, { rows: [{ ...chat, last: message }], next: "next page" }],
   ["?view=chats&after=rooms", "read_my_chats", { p_after: "rooms" }, { rows: [{ ...room, last: { ...message, by: other } }], next: null }],
   ["?view=chats&after=next%20page", "read_my_chats", { p_after: "next page" }, { rows: [], next: null }],
@@ -53,6 +54,9 @@ const READS: [query: string, name: string, args: object, body: object][] = [
   ["?view=notices", "read_inbox_notices", { p_after: null }, { rows: [{ noticeId: messageId, kind: "followed", by: other, aboutId: null, opensId: null, at, isNew: true }], next: "older" }],
   // A page can be empty and still lead on.
   ["?view=notices&after=older", "read_inbox_notices", { p_after: "older" }, { rows: [], next: "oldest" }],
+  [`?view=with_page&pageId=${third}`, "read_chat_with_page", { p_page_id: third }, { from: memberId, other: page, chatId: null, message: "as_request" }],
+  [`?view=page_chats&pageId=${third}`, "read_page_chats", { p_page_id: third, p_after: null }, { me: memberId, as, rows: [{ ...chat, last: { ...message, by: null } }], next: "older" }],
+  [`?view=page_chats&pageId=${third}&after=older`, "read_page_chats", { p_page_id: third, p_after: "older" }, { me: memberId, as, rows: [], next: null }],
   ["?view=received", "read_received_messages", { p_after: null }, { rows: [{ messageId, at, memberId: null }], next: null }],
   ["?view=records", "read_my_messages", { p_after: null }, { messages: [{ messageId, chatId, at, text: "Mine.", wine: null, photoIds: [mediaId] }], next: null }],
 ];
@@ -70,6 +74,8 @@ describe("what a person does in a chat", () => {
     [send, "send_message", arrived, { ...arrived, kind: "accept" }],
     [{ ...send, to: { kind: "chat", chatId } }, "send_message", { ...arrived, state: "open" }, { ...arrived, chatId: third }],
     [{ ...send, to: { kind: "room", chatId, from: third } }, "send_message", { ...arrived, state: "open" }, { ...arrived, chatId: third }],
+    [{ ...send, to: { kind: "page", pageId: third, from: third } }, "send_message", arrived, { ...arrived, kind: "delete" }],
+    [{ ...send, to: { kind: "as_page", chatId, from: third } }, "send_message", { ...arrived, state: "open" }, { ...arrived, chatId: third }],
     [{ kind: "accept", chatId }, "accept_chat", done("accept"), done("accept", { chatId: third })],
     [{ kind: "leave", chatId, onlyRequest: false }, "leave_chat", done("leave"), done("accept")],
     [{ kind: "delete", messageId }, "delete_message", done("delete", { messageId }), done("delete", { messageId: third })],
@@ -94,7 +100,7 @@ describe("what a person does in a chat", () => {
 
   it("keeps the words of a refusal", async () => {
     await signIn();
-    for (const code of ["INBOX_NOT_FOUND", "INBOX_REQUEST_WAITS", "INBOX_ANSWERED", "INBOX_PROFILE_CHANGED", "INBOX_CLOSED", "INBOX_SELF", "INBOX_KEY_CONFLICT", "INBOX_PHOTOS_LATER", "MEDIA_NOT_FOUND", "SAFETY_SUSPENDED", "SAFETY_NOT_OPEN", "SAFETY_SLOW_DOWN", "PEOPLE_AGE_NEEDED", "SETUP_ACTOR_DISABLED"] as const) {
+    for (const code of ["INBOX_NOT_FOUND", "INBOX_REQUEST_WAITS", "INBOX_ANSWERED", "INBOX_PROFILE_CHANGED", "INBOX_CLOSED", "INBOX_SELF", "INBOX_KEY_CONFLICT", "INBOX_PHOTOS_LATER", "PRODUCER_NOT_FOUND", "PRODUCER_NO_TEAM", "PRODUCER_HIDDEN", "MEDIA_NOT_FOUND", "SAFETY_SUSPENDED", "SAFETY_NOT_OPEN", "SAFETY_SLOW_DOWN", "PEOPLE_AGE_NEEDED", "SETUP_ACTOR_DISABLED"] as const) {
       replies.set(SEND, raise(code));
       expect(await post(send)).toEqual({ status: INBOX_REFUSALS[code].status, code, message: INBOX_REFUSALS[code].message });
     }
@@ -163,7 +169,15 @@ describe("reading the inbox", () => {
     expect(await get(query)).toMatchObject({ status: 503, code: "not_ready" });
   });
 
-  it("doesn't take one chat, one person or one club for another", async () => {
+  it("says of no page that it has chats until the database does", async () => {
+    await signIn();
+    replies.set(rpc("read_inbox_counts"), says(whole("counts", { me: third, chats: 1, requests: 0, notices: 0 })));
+    const answer = await get("?view=counts");
+    expect(answer).toMatchObject({ status: 200, chats: 1 });
+    expect(answer).not.toHaveProperty("pages");
+  });
+
+  it("doesn't take one chat, one person, one club or one page for another", async () => {
     await signIn();
     replies.set(rpc("read_chat"), says(whole("chat", { me: third, chat: { ...chat, chatId: third }, messages: [message], next: null, seenByOther: null })));
     expect(await get(`?view=chat&id=${chatId}`)).toMatchObject({ status: 503 });
@@ -173,6 +187,10 @@ describe("reading the inbox", () => {
     }
     replies.set(rpc("read_room"), says(whole("room", { me: memberId, room })));
     expect(await get(`?view=room&clubId=${chatId}`)).toMatchObject({ status: 503 });
+    replies.set(rpc("read_chat_with_page"), says(whole("with_page", { from: memberId, other: page, chatId: null, message: "as_request" })));
+    expect(await get(`?view=with_page&pageId=${chatId}`)).toMatchObject({ status: 503 });
+    replies.set(rpc("read_page_chats"), says(whole("page_chats", { me: memberId, as, rows: [], next: null })));
+    expect(await get(`?view=page_chats&pageId=${chatId}`)).toMatchObject({ status: 503 });
   });
 
   it("gives one answer for whatever a person can't see, and says who can't read at all", async () => {
@@ -180,6 +198,14 @@ describe("reading the inbox", () => {
     for (const [code, status] of [["INBOX_NOT_FOUND", 404], ["PEOPLE_NOT_JOINED", 403], ["PEOPLE_AGE_NEEDED", 403], ["SETUP_ACTOR_DISABLED", 403]] as const) {
       replies.set(rpc("read_chat"), raise(code));
       expect(await get(`?view=chat&id=${chatId}`)).toMatchObject({ status, code });
+    }
+    for (const [code, status, words] of [
+      ["PRODUCER_NOT_FOUND", 404, "find that producer"], ["INBOX_SELF", 400, "to a page that you run"], ["PRODUCER_NO_TEAM", 409, "Nobody runs this page now"], ["PRODUCER_NOT_ON_TEAM", 403, "aren't on this producer's team"],
+    ] as const) {
+      replies.set(rpc("read_chat_with_page"), raise(code));
+      const answer = await get(`?view=with_page&pageId=${third}`);
+      expect(answer).toMatchObject({ status, code, message: expect.stringContaining(words) as string });
+      expect(answer).not.toMatchObject({ message: expect.stringMatching(/sent|saved|changed/) as string });
     }
     // A cursor that nobody gave out. Nothing could have changed, so the words don't speak of it.
     replies.set(rpc("read_my_chats"), raise("INBOX_REQUEST_INVALID", "22023", 400));
@@ -191,7 +217,7 @@ describe("reading the inbox", () => {
     expect(calls).toEqual([]);
   });
 
-  it.each(["", "?view=toString", "?view=chat", "?view=chat&id=1", `?view=chat&id=${chatId}&id=${third}`, `?view=chat&id=${chatId}&accountId=1`, "?view=chats&after=", "?view=chats&after=next%00", "?view=notices&after=%00", `?view=chat&id=${chatId}&before=next%00`, "?view=counts&after=x", "?view=room", `?view=room&id=${third}`])("is refused when no screen asks it: %s", async (query) => {
+  it.each(["", "?view=toString", "?view=chat", "?view=chat&id=1", `?view=chat&id=${chatId}&id=${third}`, `?view=chat&id=${chatId}&accountId=1`, "?view=chats&after=", "?view=chats&after=next%00", "?view=notices&after=%00", `?view=chat&id=${chatId}&before=next%00`, "?view=counts&after=x", "?view=room", `?view=room&id=${third}`, "?view=with_page", `?view=with_page&id=${third}`, `?view=page_chats&pageId=${third}&after=`, `?view=page_chats&pageId=${third}&after=next%00`])("is refused when no screen asks it: %s", async (query) => {
     await signIn();
     expect(await get(query)).toMatchObject({ status: 400, code: "INBOX_REQUEST_INVALID" });
     expect(calls).toEqual([]);

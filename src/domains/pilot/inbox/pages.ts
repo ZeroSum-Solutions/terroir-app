@@ -3,7 +3,8 @@ import { z } from "zod";
 import { memberIdSchema, personSchema } from "@/domains/pilot/people/port";
 import { mayAct, pageNameSchema, PRODUCER_REFUSALS, producerPageIdSchema, type ProducerRole } from "@/domains/pilot/producers/port";
 
-import { chatIdSchema, count, cursor, INBOX_PAGE, messageSchema, moment, uuid } from "./shapes";
+import type { Room } from "./rooms";
+import { chatIdSchema, count, cursor, INBOX_PAGE, messageSchema, moment, uuid, type Chat } from "./shapes";
 
 /**
  * Inbox port, third part: what people write to a producer's page, and what its team answers. It is also the request to lane S, for
@@ -163,9 +164,15 @@ export type PageChat = z.infer<typeof pageChatSchema>;
 
 /** The page that a team writes as. They read its name also while a moderator hides it. */
 export const ownPageSchema = z.strictObject({ pageId: producerPageIdSchema, /** As it is stored. */ name: z.string().min(1), hidden: z.boolean() });
+export type OwnPage = z.infer<typeof ownPageSchema>;
 /** To its team: the person who wrote. `as` tells it from every other chat. */
 export const teamChatSchema = z.strictObject({ ...chat, other: personSchema, as: ownPageSchema });
 export type TeamChat = z.infer<typeof teamChatSchema>;
+
+/** Where an answer has more than one kind of chat. To the person, a chat with a page: */
+export const isPageChat = (chat: Chat | Room | PageChat | TeamChat): chat is PageChat => chat.other.state === "page" || chat.other.state === "hidden_page";
+/** And to its team. Ask this before taking one for a chat of two: it has all that those have. */
+export const isTeamChat = (chat: Chat | Room | PageChat | TeamChat): chat is TeamChat => "as" in chat;
 
 const [shown, removed] = messageSchema.options;
 /**

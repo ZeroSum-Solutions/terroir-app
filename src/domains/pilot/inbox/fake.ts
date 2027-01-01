@@ -129,6 +129,8 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
     assertStanding(me);
     if (!people.isOn()) refuse("SAFETY_NOT_OPEN");
     if (to.kind === "room") return sendToRoom(me, to.chatId, command);
+    if (to.kind === "page") return refuse("PRODUCER_NOT_FOUND");
+    if (to.kind === "as_page") return refuse("INBOX_NOT_FOUND");
     const reached = to.kind === "member" ? reach(me, to.memberId) : within(me, to.chatId);
     const { them, found, next } = reached;
     if (next === "wait") refuse("INBOX_REQUEST_WAITS");
@@ -230,7 +232,7 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
       case "counts": {
         const [unread, requests, fresh] = [open().filter(({ row }) => row.unread > 0), chatRows(me, "requests"), noticeRows(me).filter(({ row }) => row.isNew)]
           .map((rows) => Math.min(rows.length, INBOX_COUNT_MAX));
-        return { ...answered, view: "counts", me: me.memberId, chats: unread, requests, notices: fresh };
+        return { ...answered, view: "counts", me: me.memberId, chats: unread, requests, notices: fresh, pages: [] };
       }
       case "chats": return { ...answered, view: "chats", ...pageOf(open(), query.after, "newest") };
       case "requests": return { ...answered, view: "requests", ...pageOf(chatRows(me, "requests"), query.after, "newest") };
@@ -243,6 +245,7 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
         const chatId = found && ["open", "waiting", "request"].includes(found.state ?? "") ? found.chat.chatId : null;
         return { ...answered, view: "with", from: me.memberId, other: nameFor(them, found?.other.joined === true), chatId, message: next === "wait" ? "wait" : next.endsWith("request") ? "as_request" : "at_once" };
       }
+      case "with_page": case "page_chats": return refuse("PRODUCER_NOT_FOUND");
       case "room": return { ...answered, view: "room", me: me.memberId, room: rooms.byClub(me, query.clubId) };
       case "chat": {
         if (rooms.has(query.id)) {

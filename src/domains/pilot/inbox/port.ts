@@ -8,6 +8,7 @@ import { pickedWineSchema } from "@/domains/pilot/wines/port";
 import { SETUP_REFUSALS } from "@/domains/setup/onboarding-contract";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 
+import { asPageTargetSchema, PAGE_ANSWERS, PAGE_REFUSALS, pageChatsQuerySchema, pageTargetSchema, withPageQuerySchema } from "./pages";
 import { ROOM_ANSWERS, roomQuerySchema, roomTargetSchema } from "./rooms";
 import { NOTICE_KINDS } from "./rules";
 import { chatIdSchema, chatSchema, count, cursor, INBOX_PAGE, messageSchema, moment, uuid } from "./shapes";
@@ -120,6 +121,8 @@ import { chatIdSchema, chatSchema, count, cursor, INBOX_PAGE, messageSchema, mom
  */
 export { chatState, nextMessage, NOTICE_KINDS } from "./rules";
 export type { ChatFacts, ChatState, NextMessage, Side } from "./rules";
+export { isPageChat, isTeamChat } from "./pages";
+export type { OwnPage, PageChat, TeamChat, TeamMessage } from "./pages";
 export { isRoom } from "./rooms";
 export type { Room, RoomMessage } from "./rooms";
 export { chatIdSchema, INBOX_COUNT_MAX, INBOX_PAGE, messageSchema } from "./shapes";
@@ -142,12 +145,12 @@ export const messageTextSchema = z.string().trim().min(1).max(MESSAGE_MAX)
 /**
  * `member` starts a chat or finds the one there is. `from` is the writer's own member id, as `with` gave it, and stays with the
  * message for good. Any other id than their profile's now is INBOX_PROFILE_CHANGED. `chat` writes in one that the writer has open,
- * and `room` in the room of a club that they are in.
+ * and `room` in the room of a club that they are in. `page` writes to a producer's page, and `as_page` answers as one.
  */
 const targetSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("member"), memberId: memberIdSchema, from: memberIdSchema }),
   z.strictObject({ kind: z.literal("chat"), chatId: chatIdSchema }),
-  roomTargetSchema,
+  roomTargetSchema, pageTargetSchema, asPageTargetSchema,
 ]);
 
 export const inboxCommandSchema = z.discriminatedUnion("kind", [
@@ -213,7 +216,7 @@ export type InboxResult = z.infer<typeof inboxResultSchema>;
 /** Whether an answer proves that this request was carried out. After an answer that proves nothing, or none: keep the request and send the same one again. */
 export function matchesInboxResult({ operationKey, command }: InboxRequest, result: InboxResult): boolean {
   if (result.operationKey !== operationKey || result.kind !== command.kind) return false;
-  if (command.kind === "send") return command.to.kind === "member" || ("chatId" in result && result.chatId === command.to.chatId);
+  if (command.kind === "send") return !("chatId" in command.to) || ("chatId" in result && result.chatId === command.to.chatId);
   if (command.kind === "delete") return "messageId" in result && result.messageId === command.messageId;
   return command.kind === "notices_seen" || ("chatId" in result && result.chatId === command.chatId);
 }
@@ -227,7 +230,7 @@ export const inboxQuerySchema = z.discriminatedUnion("view", [
   z.strictObject({ view: z.literal("requests"), after: cursor.optional() }),
   z.strictObject({ view: z.literal("chat"), id: chatIdSchema, before: cursor.optional() }),
   z.strictObject({ view: z.literal("with"), id: memberIdSchema }),
-  roomQuerySchema,
+  roomQuerySchema, withPageQuerySchema, pageChatsQuerySchema,
   z.strictObject({ view: z.literal("received"), after: cursor.optional() }),
   z.strictObject({ view: z.literal("notices"), after: cursor.optional() }),
   z.strictObject({ view: z.literal("records"), after: cursor.optional() }),
@@ -257,9 +260,9 @@ export type Notice = z.infer<typeof noticeSchema>;
  */
 export const INBOX_VIEWS = {
   /** Chats with something unread, requests that wait, and new notices. Cheap enough to ask often. `me`: the reader's own member id. */
-  counts: read("counts", { me: memberIdSchema, chats: count, requests: count, notices: count }),
-  /** The reader's `open`, `waiting` and `closed` chats and their rooms, newest first. */
-  chats: read("chats", { rows: z.array(z.union([chatRow, ROOM_ANSWERS.chats])).max(INBOX_PAGE), next }),
+  counts: read("counts", { me: memberIdSchema, chats: count, requests: count, notices: count, /** Left out until there are such chats, also by the route: a page that is open since before would refuse it. */ pages: PAGE_ANSWERS.counts.shape.pages.optional() }),
+  /** The reader's `open`, `waiting` and `closed` chats, those with a page among them, and their rooms, newest first. */
+  chats: read("chats", { rows: z.array(z.union([chatRow, ROOM_ANSWERS.chats, PAGE_ANSWERS.chats])).max(INBOX_PAGE), next }),
   /** The reader's `request` chats, newest first, while the first message can be seen. */
   requests: read("requests", { rows: z.array(chatRow).max(INBOX_PAGE), next }),
   /**
@@ -281,6 +284,8 @@ export const INBOX_VIEWS = {
       seenByOther: uuid.nullable(),
     }),
     read("chat", { me: memberIdSchema, next, ...ROOM_ANSWERS.chat.shape }),
+    read("chat", { me: memberIdSchema, next, ...PAGE_ANSWERS.chat.options[0].shape }),
+    read("chat", { me: memberIdSchema, next, ...PAGE_ANSWERS.chat.options[1].shape }),
   ]),
   /**
    * Before writing to a person, by member id. INBOX_NOT_FOUND where a message to them would be, and for one's own id, also one of
@@ -290,13 +295,17 @@ export const INBOX_VIEWS = {
   with: read("with", { from: memberIdSchema, other: personSchema, chatId: chatIdSchema.nullable(), message: z.enum(["at_once", "as_request", "wait"]) }),
   /** The room of a club, by the club. INBOX_NOT_FOUND for whoever is not in it. */
   room: read("room", ROOM_ANSWERS.room.shape),
+  /** Before writing to a producer's page, and the chats of one with its team. `./pages` says both. */
+  with_page: PAGE_ANSWERS.with_page.safeExtend({ ...page, view: z.literal("with_page") }),
+  page_chats: read("page_chats", PAGE_ANSWERS.page_chats.shape),
   /**
    * For a report or a block after the fact, newest first: messages of the last INBOX_RECEIVED_DAYS days that somebody else wrote to
    * the reader and that no other view shows them now, because somebody left, blocked the other or withdrew consent, or because
    * the writer's profile closed before an answer. Without words, name or reason. `memberId` is null when that id is not
    * joined, also while the account is turned off. Not what was deleted or hidden, and not what was written after the reader left.
+   * An answer of a producer's page has that page, and no `memberId`, as `./pages` says.
    */
-  received: read("received", { rows: z.array(z.strictObject({ messageId: uuid, at: moment, memberId: memberIdSchema.nullable() })).max(INBOX_PAGE), next }),
+  received: read("received", { rows: z.array(z.union([z.strictObject({ messageId: uuid, at: moment, memberId: memberIdSchema.nullable() }), PAGE_ANSWERS.received])).max(INBOX_PAGE), next }),
   /** Newest first. `isNew`: after the reader's mark. A page without rows can still have a `next`. */
   notices: read("notices", { rows: z.array(noticeSchema).max(INBOX_PAGE), next }),
   /**
@@ -332,13 +341,14 @@ export const INBOX_REFUSALS = {
   INBOX_KEY_CONFLICT: { status: 409, message: "This was already sent with other words. Nothing new was sent." },
   /** One answer for a chat, message or person that is missing, left, private or blocked. */
   INBOX_NOT_FOUND: { status: 404, message: "We can't find that. It may have been removed." },
-  INBOX_SELF: { status: 400, message: "That's you. You can't write to yourself." },
+  INBOX_SELF: { status: 400, message: "You can't write to yourself, or to a page that you run." },
   INBOX_REQUEST_WAITS: { status: 409, message: "Your first message has no answer yet. You can write again once they answer." },
   INBOX_ANSWERED: { status: 409, message: "You answered this already, so nothing was changed. It is with your chats." },
   INBOX_PROFILE_CHANGED: { status: 409, message: "You have a new profile since you wrote this. Write it again to send it from there." },
   INBOX_CLOSED: { status: 409, message: "You can't write in this chat now. Nothing was sent." },
   INBOX_PHOTOS_LATER: { status: 409, message: "You can send photos once they have answered. Nothing was sent." },
   INBOX_WINE_NOT_FOUND: { status: 404, message: "We can't find that wine. Nothing was sent." },
+  ...PAGE_REFUSALS,
 } as const satisfies Record<string, { status: number; message: string }>;
 export type InboxRefusalCode = keyof typeof INBOX_REFUSALS;
 export function isInboxRefusal(code: string): code is InboxRefusalCode {
