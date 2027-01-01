@@ -251,7 +251,7 @@ export class FakeLearn {
   private remove(me: FakeReader, { lessonId }: Command<"remove">) {
     const lesson = this.lessons.get(lessonId);
     if (!lesson || !this.mayChange(me, lesson)) return refuse("LEARN_NOT_AUTHOR");
-    if (me.suspended && lesson.author.kind === "terroir") return refuse("SAFETY_SUSPENDED");
+    if (me.suspended && (lesson.author.kind === "terroir" || lesson.writer !== me.memberId)) return refuse("SAFETY_SUSPENDED");
     if (lesson.removed) return { lessonId, outcome: "unchanged" as const };
     lesson.removed = true;
     for (const version of lesson.versions) Object.assign(version, { note: null, content: { title: "", summary: "", sections: [], sources: [], wines: [] } });

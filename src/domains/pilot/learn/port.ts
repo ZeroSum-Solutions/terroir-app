@@ -44,9 +44,9 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   because it shares nothing: consent, suspension, a switch and an allowance are not asked. A visitor's progress is kept
  *   nowhere: the page offers to sign in.
  * Writing. `publish` and `revise` ask `assert_can_act(actor, 'write_lesson', 'lesson')`. `remove` asks no switch, age, consent or
- *   allowance. A suspension refuses it for a lesson of Terroir's, because a suspended moderator may not moderate, and not for a
- *   page's, where the producers lane has the same rule for posts. It wipes the content and the note of every version, for good.
- *   The rest of the rows stays.
+ *   allowance. A suspension refuses it for a lesson of Terroir's, because a suspended moderator may not moderate, and for a page's
+ *   lesson whose version 1 a colleague published. The member who published version 1 can still take it back. The producers lane
+ *   has the same rule for posts. It wipes the content and the note of every version, for good. The rest of the rows stays.
  * Order of checks. The account, a joined profile, the operation key. Then `revise` and `remove` lock the lesson as a report and a
  *   decision do (`lock_item`). Then LEARN_NOT_AUTHOR, for any id, real or not. For a page's lesson `revise` asks `page_role` and
  *   `mayChange` for it, before `assert_page_act`, so that the page's switch tells nobody else whose lesson an id is, and once more
