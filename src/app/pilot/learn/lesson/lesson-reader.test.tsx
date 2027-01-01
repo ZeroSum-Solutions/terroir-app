@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LearnRead } from "@/domains/pilot/learn/port";
 import { cleanup, mount } from "@/test/render";
 
-import { dayOf, wineLine } from "../learn-words";
+import { dayOf } from "../learn-words";
 import { ana, comeBack, content, estate, links, mo, press, pretendLearn, publish, run, settle, uuid, v2019, wine } from "../learn.test-helper";
 import { LessonReader } from "./lesson-reader";
 import LessonPage from "./page";
@@ -122,8 +122,6 @@ describe("no lesson", () => {
   });
 });
 
-it("writes a wine and a day in one line", () => {
-  expect(wineLine({ producer: "Example Estate", name: "Slope", vintage: null })).toBe("Example Estate, Slope");
-  expect(wineLine({ producer: "Example Estate", name: "Slope", vintage: "non_vintage" })).toBe("Example Estate, Slope, non-vintage");
+it("writes a day in one line", () => {
   expect(dayOf("2026-12-26T23:30:00.000000Z", "en-GB", "Asia/Tokyo")).toBe("27 Dec 2026");
 });

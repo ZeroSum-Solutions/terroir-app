@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { lessonContentSchema, LESSON_LIMITS } from "@/domains/pilot/learn/port";
 
 import { uuid } from "../learn.test-helper";
-import { contentOf, draftOf, EMPTY_DRAFT, keptOf, nextKey, noteOf, problemsOf, type Base, type Draft, type Kept } from "./lesson-draft";
+import { contentOf, draftOf, EMPTY_DRAFT, keptOf, nextKey, noteOf, problemsOf, winesOn, withWine, type Base, type Draft, type Kept } from "./lesson-draft";
 
 const lesson: Base = {
   lessonId: uuid(1), version: 2, title: "Why cork matters", summary: "What a cork does.", sections: [{ heading: "Air", text: "A little air gets in.\nNot much." }],
@@ -19,6 +19,14 @@ describe("a lesson as it is typed", () => {
     expect(content).toEqual({ title, summary, sections, sources, wines: lesson.wines.map(({ wineId, editionId }) => ({ wineId, editionId })) });
     expect(lessonContentSchema.safeParse(content).success).toBe(true);
     expect(contentOf({ ...draft, wines: draft.wines.map((wine, index) => ({ ...wine, off: index === 0 })) }).wines).toEqual([{ wineId: uuid(60), editionId: null }]);
+  });
+
+  it("takes in a wine that was chosen at the end, and one it had where that was", () => {
+    const [first, second] = draft.wines, hill = { wineId: uuid(61), editionId: null, words: "Example Estate, Hill" };
+    const more = withWine([{ ...first, off: true }, second], hill);
+    expect([more, winesOn(more)]).toEqual([[{ ...first, off: true }, second, { ...hill, off: false, added: true }], 2]);
+    expect(withWine(more, { wineId: first.wineId, editionId: first.editionId, words: "Example Estate, The Slope, 2019" })).toEqual([{ ...first, words: "Example Estate, The Slope, 2019" }, second, more[2]]);
+    expect(contentOf({ ...draft, wines: more }).wines).toEqual([{ wineId: uuid(60), editionId: null }, { wineId: uuid(61), editionId: null }]);
   });
 
   it("goes out without spaces round it, and with a space for every tab", () => {
@@ -80,6 +88,11 @@ describe("words that this tab kept", () => {
 
   it("come back as they were", () => {
     expect(keptOf(JSON.stringify(kept))).toEqual(kept);
+  });
+
+  it("come back from an earlier form too, which kept its wines in another way", () => {
+    const before = { ...kept, draft: { ...draft, title: "An hour of typing", wines: lesson.wines.map((wine) => ({ ...wine, off: false })) } };
+    expect(keptOf(JSON.stringify(before))).toMatchObject({ draft: { title: "An hour of typing", wines: draft.wines } });
   });
 
   it.each([null, "{", "7", "{}", JSON.stringify({ ...kept, base: undefined }), JSON.stringify({ ...kept, unsure: undefined }), JSON.stringify({ ...kept, draft: { ...draft, wines: undefined } }), JSON.stringify({ ...kept, draft: { ...draft, title: 7 } })])("are none when they can't be read: %s", (text) => {

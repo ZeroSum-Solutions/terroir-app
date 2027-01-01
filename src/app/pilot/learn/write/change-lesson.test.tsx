@@ -207,7 +207,7 @@ describe("words for a lesson that the writer can't change any more", () => {
     await press(page, SEE);
     expect(page.querySelector("h1")?.textContent).toBe("Lesson");
     expect(seen(page)[0]).toBe("Mine");
-    expect(page.querySelector("form li")?.textContent).toBe("Example Estate, Slope, 2019Take off");
+    expect(page.querySelector("form li")?.textContent).toBe("Example Estate, Slope, 2019 (opens in a new tab)Take off");
     await press(page, "Close and keep my words");
     expect(document.activeElement?.textContent).toBe("What you typed is kept in this tab until you close it or sign out.");
     await press(page, SEE);
@@ -336,7 +336,7 @@ describe("words for a lesson that the writer can't change any more", () => {
     await type(page, "What you changed", "The title.");
     server.learn.wines.get(wine)!.hidden = true;
     await press(page, "Publish this version");
-    expect(alerts()).toEqual([expect.stringContaining("Take it off, then publish again.")]);
+    expect(alerts()).toEqual([expect.stringContaining("Then publish again.")]);
     server.learn.members.get(mo)!.moderator = false;
     await comeBack();
     expect(alerts()).toEqual(["You can’t change this lesson any more. Copy what you want to keep."]);
