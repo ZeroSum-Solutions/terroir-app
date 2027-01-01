@@ -5,6 +5,7 @@ import { useId, type RefObject } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import type { ReviewRow } from "@/domains/pilot/reviews/port";
+import { foldSearchText } from "@/lib/pilot/fold-search-text";
 import { cn } from "@/lib/utils";
 import { nameOf } from "../people/person-name";
 import { INPUT } from "../setup/setup-api";
@@ -23,14 +24,7 @@ const SORT_OPTIONS: readonly [ReviewSortOrder, string][] = [
 ];
 const isSortOrder = (value: string): value is ReviewSortOrder => SORT_OPTIONS.some(([order]) => order === value);
 
-/** Normalizes to NFC, strips Latin combining marks, and folds Greek final sigma so partial queries match consistently without collapsing distinct non-Latin scripts. */
-export function foldReviewText(value: string): string {
-  return value
-    .normalize("NFC")
-    .replace(/\p{Script=Latin}\p{Mn}*/gu, (segment) => segment.normalize("NFD").replace(/\p{Mn}+/gu, ""))
-    .toLowerCase()
-    .replace(/ς/gu, "σ");
-}
+export const foldReviewText = foldSearchText;
 
 function searchTerms(query: string): string[] {
   return foldReviewText(query.trim()).split(/\s+/).filter(Boolean);
