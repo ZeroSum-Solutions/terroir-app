@@ -41,6 +41,7 @@ function Report({ item, accountId }: { item: ReportedItem; accountId: string }) 
   const [tries, setTries] = useState(0);
   const [sent, setSent] = useState<keyof typeof SENT | null>(null);
   const { send, busy, problem, reset } = useSafetyCommand(accountId);
+  const opener = useRef<HTMLButtonElement>(null);
   const firstReason = useRef<HTMLInputElement>(null);
   const noteField = useRef<HTMLTextAreaElement>(null);
   const id = useId();
@@ -72,11 +73,11 @@ function Report({ item, accountId }: { item: ReportedItem; accountId: string }) 
 
   return (
     <>
-      <button type="button" className={`${styles.trigger} focus-ring`} aria-label={`Report this ${what}`} onClick={() => setOpen(true)}>
+      <button ref={opener} type="button" className={`${styles.trigger} focus-ring`} aria-label={`Report this ${what}`} onClick={() => setOpen(true)}>
         <Flag size={18} aria-hidden="true" />Report
       </button>
       {open ? (
-        <SafetySheet title={sent === null ? `Report this ${what}` : SENT[sent].title} notice={missing ? `${missing} ${tries}` : problem} busy={busy} onClose={close}>
+        <SafetySheet title={sent === null ? `Report this ${what}` : SENT[sent].title} opener={opener} notice={missing ? `${missing} ${tries}` : problem} busy={busy} onClose={close}>
           {sent !== null ? (
             <>
               <p className={styles.text}>{SENT[sent].text}</p>

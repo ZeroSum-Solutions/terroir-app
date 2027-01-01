@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 
 import { focusIsFree } from "./free-focus";
 import styles from "./safety.module.css";
@@ -9,11 +9,12 @@ import { useSettledPress } from "./settled-press";
 /**
  * A native modal dialog, open for as long as it is mounted. Escape and a press on the backdrop close it, but not while
  * something is being sent: the answer has to be seen. Focus starts on the title, so a held Enter confirms nothing, and moves
- * there again when the title changes. The browser gives it back to the opener at the end. `notice` is anything else that
- * moves what is on the sheet, such as a problem: right after that, and after it opens, a press does nothing.
+ * there again when the title changes. At the end the browser gives it back to what had it when the sheet opened. Some browsers
+ * leave it nowhere after a press on a button, so pass that button as `opener`. `notice` is anything else that moves what is on
+ * the sheet, such as a problem: right after that, and after it opens, a press does nothing.
  */
-export function SafetySheet({ title, notice = null, busy = false, onClose, children }: {
-  title: string; notice?: string | null; busy?: boolean; onClose: () => void; children: ReactNode;
+export function SafetySheet({ title, opener, notice = null, busy = false, onClose, children }: {
+  title: string; opener?: RefObject<HTMLElement | null>; notice?: string | null; busy?: boolean; onClose: () => void; children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -25,12 +26,13 @@ export function SafetySheet({ title, notice = null, busy = false, onClose, child
   useLayoutEffect(() => {
     const dialog = ref.current;
     leaving.current = false;
+    if (opener?.current && focusIsFree(null, opener.current)) opener.current.focus({ preventScroll: true });
     dialog?.showModal();
     return () => {
       leaving.current = true;
       dialog?.close();
     };
-  }, []);
+  }, [opener]);
   useEffect(() => { heading.current?.focus(); }, [title]);
 
   const close = () => { if (!busy) onClose(); };

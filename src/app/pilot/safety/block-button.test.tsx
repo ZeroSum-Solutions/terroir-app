@@ -36,7 +36,7 @@ describe("the block button", () => {
     await click(button("Block or mute"));
     await click(button("Mute instead"));
     expect(server.sent).toMatchObject([{ command: { kind: "mute", memberId: member(ana) } }]);
-    expect(dialog()!.textContent).toContain("Muted");
+    expect(dialog()!.textContent).toContain("MutedThey are out of your lists now. A chat you already have with them stays.");
     expect(onMuted).not.toHaveBeenCalled();
     await click(button("Close"));
     expect([server.safety.sees(bo, post), onBlocked.mock.calls.length, onMuted.mock.calls.length]).toEqual([true, 0, 1]);
