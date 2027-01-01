@@ -23,7 +23,8 @@ words or fewer, large rows split by rules, phone first.
 - `pnpm db:types` runs one pinned generator image. Its digest covers arm64 and x86-64, and the
   refusal prints the pull command. Change that pin on purpose, in its own commit.
 - A fresh machine has no accounts and no wine. `pnpm demo:restaurant provision` adds a made-up
-  restaurant.
+  restaurant. `pnpm demo:consumer` adds four made-up members with wines, a cellar, posts, a sale and a
+  chat, once the local app runs.
 
 ## Two tracks
 
