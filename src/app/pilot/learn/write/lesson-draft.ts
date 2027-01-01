@@ -1,6 +1,7 @@
 import type { z } from "zod";
 
-import { lessonContentSchema, lessonNoteSchema, lessonSourceSchema, LESSON_LIMITS, type LearnRead, type LessonContent, type NamedWine } from "@/domains/pilot/learn/port";
+import { lessonContentSchema, lessonNoteSchema, lessonSourceSchema, LESSON_LIMITS, type LearnRead, type LessonContent, type LessonWine } from "@/domains/pilot/learn/port";
+import { wineWords } from "@/domains/pilot/wines/port";
 
 import { readDraft, saveDraft } from "../../setup/setup-api";
 import type { Unsure } from "../use-learn-command";
@@ -8,8 +9,11 @@ import type { Unsure } from "../use-learn-command";
 /** A lesson as it is typed. `key` is only for this page: it keeps a part's fields together while others come and go. */
 export type Section = { key: number; heading: string; text: string };
 export type Source = { key: number; title: string; by: string; url: string };
-/** `off` is one the writer took off, which stays in the form until it is published, to put back. */
-export type Wine = NamedWine & { off: boolean };
+/**
+ * `words` are its name in one line. `off` is one the writer took off, which stays in the form until it is published, to put back.
+ * `added`: they chose it in this form, so the lesson doesn't show it yet.
+ */
+export type Wine = LessonWine & { words: string; off: boolean; added: boolean };
 export type Draft = { title: string; summary: string; sections: Section[]; sources: Source[]; wines: Wine[]; note: string };
 /** `base` is the version the text started from, 0 for a new lesson. `writeFor` is a producer page, null for Terroir. `unsure`: see `useLearnCommand`. */
 export type Kept = { base: number; writeFor: string | null; draft: Draft; unsure: Unsure[] };
@@ -50,7 +54,7 @@ export const nextKey = (parts: readonly { key: number }[]) => Math.max(0, ...par
 
 export function draftOf({ title, summary, sections, sources, wines }: Base): Draft {
   return {
-    title, summary, wines: wines.map((wine) => ({ ...wine, off: false })), note: "", sections: sections.map((section, index) => ({ key: index + 1, ...section })),
+    title, summary, note: "", wines: wines.map((wine) => ({ wineId: wine.wineId, editionId: wine.editionId, words: wineWords(wine), off: false, added: false })), sections: sections.map((section, index) => ({ key: index + 1, ...section })),
     sources: sources.map(({ url, ...source }, index) => ({ key: index + 1, ...source, url: url ?? "" })),
   };
 }
@@ -61,10 +65,18 @@ export function keptOf(text: string | null): Kept | null {
     const kept = JSON.parse(text ?? "null") as Kept | null;
     if (kept === null || typeof kept.base !== "number") return null;
     const parts = [kept.unsure, kept.draft.sections, kept.draft.sources, kept.draft.wines];
-    return typeof kept.draft.title === "string" && parts.every(Array.isArray) ? kept : null;
+    return typeof kept.draft.title === "string" && parts.every(Array.isArray) && kept.draft.wines.every(({ words }) => typeof words === "string") ? kept : null;
   } catch {
     return null;
   }
+}
+
+/** How many of these wines the lesson will name. */
+export const winesOn = (wines: readonly Wine[]) => wines.filter(({ off }) => !off).length;
+/** The wines with one that was chosen just now. One that is there already keeps its place, and is put back if it was taken off. */
+export function withWine(wines: readonly Wine[], { wineId, editionId, words }: LessonWine & { words: string }): Wine[] {
+  const isIt = (wine: Wine) => wine.wineId === wineId && wine.editionId === editionId;
+  return wines.some(isIt) ? wines.map((wine) => (isIt(wine) ? { ...wine, words, off: false } : wine)) : [...wines, { wineId, editionId, words, off: false, added: true }];
 }
 
 /** A tab that came along with pasted text would be refused, and nobody can see it. */

@@ -6,14 +6,16 @@ import { ArrowLeft } from "lucide-react";
 
 import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import { LEARN_REFUSALS, type LearnRead } from "@/domains/pilot/learn/port";
+import { wineWords } from "@/domains/pilot/wines/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { confirmedAccountId } from "@/lib/pilot/page-account";
 
 import { ReportButton } from "../../safety/report-button";
 import { CARD, readDraft, useSessionRevision } from "../../setup/setup-api";
+import { wineAddress } from "../../wines/wines-api";
 import type { LearnProblem } from "../learn-api";
 import { ByLine, goOnHere, LearnProblemCard, LESSONS, Own, useGoOn } from "../learn-parts";
-import { AUTHOR_NOTE, dayOf, siteOf, wineLine } from "../learn-words";
+import { AUTHOR_NOTE, dayOf, siteOf } from "../learn-words";
 import styles from "../learn.module.css";
 import { useLearnRead } from "../use-learn-read";
 import { ChangeLesson, WordsOnly } from "../write/change-lesson";
@@ -186,8 +188,8 @@ function Words({ lesson, top }: { lesson: LearnRead<"lesson">; top: Ref<HTMLElem
         <Titled title="Wines in this lesson">
           <ul className="mt-sm">
             {lesson.wines.map((wine) => {
-              const href = `/pilot/wines?id=${wine.wineId}${wine.editionId === null ? "" : `&edition=${wine.editionId}`}`;
-              return <li key={`${wine.wineId} ${wine.editionId}`}><Link href={href} onClick={guarded(href)} className={`${styles.source} text-control`}>{wineLine(wine)}</Link></li>;
+              const href = wineAddress(wine);
+              return <li key={`${wine.wineId} ${wine.editionId}`}><Link href={href} onClick={guarded(href)} className={`${styles.source} text-control`}>{wineWords(wine)}</Link></li>;
             })}
           </ul>
         </Titled>
