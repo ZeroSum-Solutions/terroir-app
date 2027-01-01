@@ -16,7 +16,7 @@ async function look(id: string): Promise<BottlesRead<"bottle">> {
 }
 /** Reads the file the way a spreadsheet does, and leaves out the cells that say nothing. */
 function table(csv: string): Record<string, string>[] {
-  const [head, ...lines] = [...csv.matchAll(/((?:"(?:[^"]|"")*",?)+)\r\n/g)].map(([, line]) => [...line.matchAll(/"((?:[^"]|"")*)"/g)].map(([, cell]) => cell.replaceAll('""', '"')));
+  const [head, ...lines] = csv.split(/(?<=")\r\n/).filter(Boolean).map((line) => [...line.matchAll(/"((?:[^"]|"")*)"(?:,|$)/g)].map(([, cell]) => cell.replaceAll('""', '"')));
   return lines.map((cells) => Object.fromEntries(cells.map((cell, index) => [head[index], cell]).filter(([, cell]) => cell !== "")));
 }
 const run = (command: Parameters<typeof server.run>[1]) => server.run(ana, command);
