@@ -10,7 +10,7 @@ function asksOf({ listingId, state, bottleGone, seller }: Listed, acceptedOfferI
   const stays = bottleGone ? "" : " The bottle stays in your collection.";
   return {
     finish: {
-      button: "The sale is done", title: "Is the sale done?", description: `The listing ends for good.${isHidden || seller.state !== "member" ? "" : " You and the buyer can still read all of it. Others who asked about it still see the listing, without your note."}${stays}`, primary: !isHidden,
+      button: "The sale is done", title: "Is the sale done?", description: `The listing ends for good.${isHidden || seller.state !== "member" ? "" : " You and the buyer can still read all of it. Others who asked about it still see the listing, without your note."}${bottleGone ? "" : " The bottle stays in your collection until you take it out."}`, primary: !isHidden,
       command: { kind: "end_listing", listingId, outcome: "finished", acceptedOfferId },
     },
     ...(acceptedOfferId === null ? {} : { reopen: {

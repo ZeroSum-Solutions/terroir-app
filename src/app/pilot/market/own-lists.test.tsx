@@ -78,7 +78,7 @@ describe("one's own listings", () => {
       ["The sale is done", "Take it down", "The sale is done", "Take it down"].map((words) => [words, "secondary"]),
     );
     await press(rows(page)[1], "The sale is done");
-    expect(dialog().textContent).toContain("The listing ends for good. The bottle stays in your collection.");
+    expect(dialog().textContent).toContain("The listing ends for good. The bottle stays in your collection until you take it out.");
     await press(dialog(), "The sale is done");
     expect(server.sent[0].command).toEqual({ kind: "end_listing", listingId: ids[0], outcome: "finished", acceptedOfferId: expect.any(String) });
     expect(rows(page)[1].textContent).toContain("You said that the sale is done.");

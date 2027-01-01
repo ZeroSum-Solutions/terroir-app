@@ -74,6 +74,7 @@ export function OwnListing({ accountId, listing, own, onDone }: { accountId: str
             </PressButton>
           ) : null}
           {own.outcome === "taken_down" && !listing.bottleGone ? <AppLink href={`${MARKET}?bottle=${own.bottleId}`}>List the bottle again</AppLink> : null}
+          {own.outcome === "finished" && !listing.bottleGone ? <AppLink href={bottlePage(own.bottleId)}>See the bottle’s page</AppLink> : null}
         </ListingSteps>
       )}
     </section>
