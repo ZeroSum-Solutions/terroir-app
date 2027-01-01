@@ -1,7 +1,7 @@
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import { INBOX_REFUSALS } from "@/domains/pilot/inbox/port";
+import { INBOX_PAGE, INBOX_REFUSALS } from "@/domains/pilot/inbox/port";
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, click } from "@/test/render";
 
@@ -268,6 +268,19 @@ describe("a connection that drops", () => {
     expect([outgoing(), page()?.includes("Half a message"), goesOut()]).toEqual([[], true, false]);
     await press("Throw it away");
     expect([page()?.includes("Half a message"), goesOut()]).toEqual([false, true]);
+  });
+
+  it("comes back once the account is on again, also when it was earlier messages that were refused", async () => {
+    const chatId = await talk();
+    for (let n = 0; n < INBOX_PAGE + 3; n += 1) await run(server.world, server.ana, { kind: "send", to: { kind: "chat", chatId }, text: `Number ${n}`, wine: null, photos: [] });
+    const wait = await openWithClock(`id=${chatId}`);
+    await server.world.set(server.bo.accountId, { turnedOff: true });
+    await click(button("Show earlier messages"));
+    await wait(100);
+    expect(page()).toContain("This account is turned off.");
+    await server.world.set(server.bo.accountId, { turnedOff: false });
+    await wait(10_000);
+    expect(messages()).toHaveLength(INBOX_PAGE);
   });
 
   it("shows where to agree to the member terms when they are in the way", async () => {
