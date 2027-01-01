@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
@@ -11,12 +11,13 @@ import { guarded } from "@/lib/pilot/guarded-link";
 
 import { TextField } from "../people/form-parts";
 import { useFocusTrail } from "../people/use-focus-trail";
-import { usePressGuard } from "../safety/settled-press";
+import { Moved, usePressGuard } from "../safety/settled-press";
 import { CARD } from "../setup/setup-api";
 import { ClubActions } from "./club-actions";
 import { ClubLink, ClubList } from "./club-list";
 import { ClubsProblem, ClubsReader } from "./clubs-reader";
 import { CLUB_PAGE, CLUBS_HOME, mineNote, PLACE_WORDS } from "./clubs-words";
+import { MyPast, NextTastings } from "./event-list";
 import { useMayGoOn } from "./last-press";
 import { useClubsCommand, type ClubsSender } from "./use-clubs-command";
 import { useClubsRead } from "./use-clubs-read";
@@ -94,7 +95,7 @@ function Home({ accountId, check, onShown }: { accountId: string | null; check: 
   );
   return (
     <div className="grid gap-lg" onClickCapture={settledPress}>
-      {accountId === null ? page : <WithMyClubs accountId={accountId} check={check} moved={moved} isShut={isShut}>{page}</WithMyClubs>}
+      {accountId === null ? page : <Moved value={moved}><WithMine accountId={accountId} check={check} isShut={isShut}>{page}</WithMine></Moved>}
     </div>
   );
 }
@@ -109,18 +110,19 @@ function foundWords(value: ClubsRead<"clubs"> | null, text: string | undefined):
 }
 
 /**
- * The person's own clubs above the rest of the page. The rest waits for them, or they would shove it down under a finger. There
- * is no such list for somebody who is in no club: the search is their way in.
+ * The person's own clubs and next tastings above the rest of the page. The rest waits for them, or they would shove it down under a
+ * finger. There is no such list for somebody who is in no club: the search is their way in.
  */
-function WithMyClubs({ accountId, check, moved, isShut, children }: {
-  accountId: string; check: number; moved: () => void; /** This person can't open a club's page now, but may still leave a club. */ isShut: boolean; children: ReactNode;
+function WithMine({ accountId, check, isShut, children }: {
+  accountId: string; check: number; /** This person can't open a club's page now, but may still leave a club. */ isShut: boolean; children: ReactNode;
 }) {
   const mine = useClubsRead({ view: "mine" }, accountId, check), { value, mark, problem, busy, read } = mine, rows = value?.rows ?? [];
+  const next = useClubsRead({ view: "my_events", when: "coming" }, accountId, check), moved = useContext(Moved);
   const reread = () => void read(), sender = useClubsCommand(accountId, { shows: mark, reread, check });
   const { last, isFresh, done, drop } = useLastDone<{ words: string }>(check, mark), { isActed, act } = useActed(mark);
   const [pressed, setPressed] = useState<string | null>(null), line = useRef<HTMLParagraphElement>(null), mayGoOn = useMayGoOn();
   const [isOpen, setIsOpen] = useState(false), [wasShown, setWasShown] = useState(false);
-  if (!isOpen && (value || problem)) setIsOpen(true);
+  if (!isOpen && (value || problem) && (next.value || next.problem)) setIsOpen(true);
   // Nobody hears that they have no clubs because they haven't joined. An account that is turned off has clubs that it can't show.
   const unread = problem?.code === "unknown" || problem?.code === "SETUP_ACTOR_DISABLED" ? problem : null;
   // About a club that has left the list.
@@ -141,7 +143,7 @@ function WithMyClubs({ accountId, check, moved, isShut, children }: {
           <h2 tabIndex={-1} className="font-serif text-subheading focus-ring">Your clubs</h2>
           <p ref={line} role="status" tabIndex={-1} className="mt-sm text-control font-medium empty:hidden focus-ring">{said || (isAgain ? "Loading…" : "")}</p>
           {gone ? <div className="mt-sm"><ClubsProblem problem={gone} /></div> : null}
-          {unread && !unread.ofMore ? <div className="mt-sm"><ClubsProblem problem={unread} of="your clubs" onRetry={reread} /></div> : null}
+          {unread && !unread.ofMore ? <div className="mt-sm"><ClubsProblem problem={unread} of="your clubs" onRetry={() => { reread(); if (next.problem) void next.read(); }} /></div> : null}
           <ClubList list={mine} keyOf={(row) => row.clubId} more="Show more of your clubs">
             {(row) => (row.club && !isShut ? <ClubLink club={row.club} note={mineNote(row)} /> : (
               <WayOut
@@ -152,7 +154,10 @@ function WithMyClubs({ accountId, check, moved, isShut, children }: {
           </ClubList>
         </section>
       ) : null}
+      {/* Without a connection one notice is enough. */}
+      <NextTastings list={unread ? { ...next, problem: null } : next} />
       {children}
+      {next.value ? <MyPast accountId={accountId} check={check} /> : null}
     </div>
   );
 }

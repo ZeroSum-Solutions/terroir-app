@@ -3,8 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 
 import { mount } from "@/test/render";
 
-import { ana, bo, button, comeBack, focused, goTo, isRead, holdBack, link, noAnswer, press, section, settle, stopClock } from "./clubs-test-helpers";
+import { ana, bo, button, comeBack, cy, focused, goTo, holdBack, isRead, link, noAnswer, press, section, settle, signIn, stopClock } from "./clubs-test-helpers";
 import { ClubScreen } from "./club/club-screen";
+import { ClubsHome } from "./clubs-home";
 import { details, eachTastingTest, HOUR } from "./event/event-test-helpers";
 
 vi.mock("next/navigation", async () => (await import("./clubs-test-helpers")).navigation);
@@ -92,5 +93,63 @@ describe("the tastings on a club's page", () => {
     expect(document.querySelector("dialog[open]")).toBeNull();
     await tapAfter(500, button("Report"));
     expect(document.querySelector("dialog")).not.toBeNull();
+  });
+});
+
+describe("a person's own tastings on the clubs page", () => {
+  const home = async () => { goTo("/pilot/clubs"); await mount(<ClubsHome />); await settle(); };
+  const next = () => section("Your next tastings")?.textContent;
+  const come = (who: string, eventId: string) => here.server.plan(who, { kind: "answer_event", eventId, coming: true });
+
+  it("says where they have a seat and where they wait, and what is over behind a press", async () => {
+    const { clubId, eventId } = await here.tasting({ seats: 1 }, bo, cy);
+    await come(cy, eventId);
+    await come(bo, eventId);
+    const other = await here.server.plan(ana, { kind: "plan_event", clubId, ...details, title: "Whites", startsLocal: "2026-12-27T12:00" });
+    await come(bo, other.eventId);
+    await home();
+    expect(next()).toBe("Your next tastingsWhitesSun, Dec 27, 2026 · 12:00 PM · Ribeira1 of 2 seats takenYou have a seatSix reds from the DouroSun, Dec 27, 2026 · 7:00 PM · Ribeira1 of 1 seat taken, 1 waitingYou’re waiting for a seat");
+    here.server.time.now += 32 * HOUR;
+    await comeBack();
+    expect(next()).toMatch(/You didn’t get a seat$/);
+    here.server.time.now += 16 * HOUR;
+    await comeBack();
+    expect(next()).toBeUndefined();
+    await press("Show past tastings");
+    expect([focused(), section("Your past tastings")?.querySelectorAll("li").length]).toEqual(["Past tastings", 2]);
+    const past = section("Your past tastings")?.textContent;
+    expect([past?.includes("You had a seat"), past?.includes("You didn’t get a seat"), past?.includes("You have a seat")]).toEqual([true, true, false]);
+  });
+
+  it("says of a cancelled one only that it is cancelled", async () => {
+    const { eventId } = await here.tasting({}, bo);
+    await come(bo, eventId);
+    await here.server.plan(ana, { kind: "cancel_event", eventId });
+    await home();
+    expect(next()).toBe("Your next tastingsSix reds from the DouroCancelled · Sun, Dec 27, 2026 · 7:00 PM · Ribeira");
+  });
+
+  it("isn't there for a visitor, for somebody without a tasting, or before tastings are ready", async () => {
+    await here.tasting();
+    await home();
+    expect([next(), button("Show past tastings") === undefined]).toEqual([undefined, false]);
+    await signIn(here.server, null);
+    expect([next(), button("Show past tastings")]).toEqual([undefined, undefined]);
+    here.server.hasTastings = false;
+    await signIn(here.server, bo);
+    expect([next(), button("Show past tastings"), section("Find a club") === undefined]).toEqual([undefined, undefined, false]);
+  });
+
+  it("says once that there is no connection, and one press reads both lists again", async () => {
+    const { eventId } = await here.tasting({}, bo);
+    await come(bo, eventId);
+    await home();
+    const real = fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => (/view=(mine|my_events)/.test(url) ? noAnswer() : real(url, init)));
+    await comeBack();
+    expect([document.querySelectorAll('[role="alert"]').length, next()?.includes("Six reds")]).toEqual([1, true]);
+    vi.stubGlobal("fetch", real);
+    await press("Try again");
+    expect([document.querySelectorAll('[role="alert"]').length, next()?.includes("Six reds")]).toEqual([0, true]);
   });
 });

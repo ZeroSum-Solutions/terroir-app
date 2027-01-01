@@ -14,7 +14,8 @@ import { aboutCard, clubHref } from "./clubs-words";
 import { useMayGoOn } from "./last-press";
 import type { ReadProblem } from "./use-clubs-read";
 
-type Paged<Row> = { value: { rows: readonly Row[]; next: string | null } | null; problem: ReadProblem | null; busy: boolean; read: (more: "more") => Promise<void> };
+/** What `useClubsRead` answers for a list. */
+export type Paged<Row> = { value: { rows: readonly Row[]; next: string | null } | null; problem: ReadProblem | null; busy: boolean; read: (more?: "more") => Promise<void> };
 
 /** The rows of a list and the way to more of them. A keyboard or a screen reader goes on at the first row that a press brought. */
 export function ClubList<Row>({ list: { value, problem, busy, read }, keyOf, more, children }: {

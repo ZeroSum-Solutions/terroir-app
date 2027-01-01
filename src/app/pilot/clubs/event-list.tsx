@@ -1,18 +1,19 @@
 "use client";
 
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
-import type { EventCard } from "@/domains/pilot/clubs/port";
+import type { EventCard, EventsRead } from "@/domains/pilot/clubs/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 
 import { Moved } from "../safety/settled-press";
 import { CARD } from "../setup/setup-api";
-import { ClubList } from "./club-list";
+import { ClubList, type Paged } from "./club-list";
 import { ClubsProblem } from "./clubs-reader";
-import { aboutEvent, eventHref, seatsWords } from "./events-words";
+import { aboutEvent, eventHref, seatsWords, seatWords } from "./events-words";
 import { useClubsRead } from "./use-clubs-read";
+import { useMinute } from "./use-minute";
 
 /** One tasting as a link to its page. */
 export function EventLink({ event, note }: { event: EventCard; note?: string }) {
@@ -50,19 +51,62 @@ export function ClubTastings(who: Who) {
 }
 
 function PastTastings({ clubId, accountId, check }: Who) {
-  const past = useClubsRead({ view: "club_events", clubId, when: "past" }, accountId, check), { value, problem, busy, read } = past, moved = useContext(Moved);
-  const said = value === null ? (busy ? "Loading…" : "") : value.rows.length === 0 ? "There are no past tastings yet." : "";
-  const drawn = JSON.stringify([value, said, problem?.words]);
+  const past = useClubsRead({ view: "club_events", clubId, when: "past" }, accountId, check);
+  return <Opened {...PAST} list={past} keyOf={(event) => event.eventId}>{(event) => <EventLink event={event} />}</Opened>;
+}
+const PAST = { title: "Past tastings", of: "past tastings", none: "There are no past tastings yet.", more: "Show more past tastings" };
+
+/** A list that a press opened. The button that was pressed goes, so the reader goes on at its title. */
+function Opened<Row>({ title, of, none, more, list, keyOf, children }: {
+  title: string; /** Names it after "Try again". */ of: string; /** What it says without a row. */ none: string; more: string; list: Paged<Row>; keyOf: (row: Row) => string; children: (row: Row) => ReactNode;
+}) {
+  const { value, problem, busy, read } = list, moved = useContext(Moved), top = useRef<HTMLHeadingElement>(null);
+  const said = value === null ? (busy ? "Loading…" : "") : value.rows.length === 0 ? none : "", drawn = JSON.stringify([value, said, problem?.words]);
   useLayoutEffect(() => { moved(); }, [moved, drawn]);
-  // The button that was pressed goes, so the reader goes on here.
-  const title = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { title.current?.focus({ preventScroll: true }); }, []);
+  useEffect(() => { top.current?.focus({ preventScroll: true }); }, []);
   return (
     <div className="mt-lg">
-      <h3 ref={title} tabIndex={-1} className="text-body-lg font-semibold focus-ring">Past tastings</h3>
+      <h3 ref={top} tabIndex={-1} className="text-body-lg font-semibold focus-ring">{title}</h3>
       <p role="status" className="mt-sm text-control text-ink-soft empty:hidden">{said}</p>
-      {problem && !problem.ofMore ? <div className="mt-sm"><ClubsProblem problem={problem} of="past tastings" onRetry={() => void read()} /></div> : null}
-      <ClubList list={past} keyOf={(event) => event.eventId} more="Show more past tastings">{(event) => <EventLink event={event} />}</ClubList>
+      {problem && !problem.ofMore ? <div className="mt-sm"><ClubsProblem problem={problem} of={of} onRetry={() => void read()} /></div> : null}
+      <ClubList list={list} keyOf={keyOf} more={more}>{children}</ClubList>
     </div>
   );
+}
+
+type Mine = EventsRead<"my_events">["rows"][number];
+const keyOfMine = ({ event }: Mine) => event.eventId;
+function MyTasting({ row: { event, seat } }: { row: Mine }) {
+  const now = useMinute();
+  return <EventLink event={event} note={seat === "none" || event.state === "cancelled" ? undefined : seatWords(seat, event, now)} />;
+}
+
+/** The tastings where this person has a seat or waits for one. Nothing for somebody who has none. */
+export function NextTastings({ list }: { list: Paged<Mine> }) {
+  const { value, problem, read } = list, moved = useContext(Moved), unread = problem?.code === "unknown" ? problem : null, drawn = JSON.stringify([value, unread?.words]);
+  useLayoutEffect(() => { moved(); }, [moved, drawn]);
+  if (!unread && !value?.rows.length) return null;
+  return (
+    <section className={CARD}>
+      <h2 tabIndex={-1} className="font-serif text-subheading focus-ring">Your next tastings</h2>
+      {unread && !unread.ofMore ? <div className="mt-sm"><ClubsProblem problem={unread} of="your tastings" onRetry={() => void read()} /></div> : null}
+      <ClubList list={list} keyOf={keyOfMine} more="Show more of your tastings">{(row) => <MyTasting row={row} />}</ClubList>
+    </section>
+  );
+}
+
+/** What is over, behind a press: few people look for it each time. */
+export function MyPast(who: Omit<Who, "clubId">) {
+  const [isOpen, setIsOpen] = useState(false);
+  return (
+    <section className={CARD}>
+      <h2 tabIndex={-1} className="font-serif text-subheading focus-ring">Your past tastings</h2>
+      {isOpen ? <MyPastTastings {...who} /> : <div className="mt-md"><PressButton onClick={() => setIsOpen(true)}>Show past tastings</PressButton></div>}
+    </section>
+  );
+}
+
+function MyPastTastings({ accountId, check }: Omit<Who, "clubId">) {
+  const past = useClubsRead({ view: "my_events", when: "past" }, accountId, check);
+  return <Opened {...PAST} list={past} keyOf={keyOfMine}>{(row) => <MyTasting row={row} />}</Opened>;
 }
