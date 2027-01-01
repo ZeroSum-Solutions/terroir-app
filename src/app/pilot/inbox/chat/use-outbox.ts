@@ -6,16 +6,16 @@ import { useLeaveGuard } from "../../setup/setup-api";
 import { sendInbox, type ResultOf } from "../inbox-api";
 import { useRecheckOnce } from "../use-inbox-list";
 import {
-  answered, asked, carryWords, doubt, EMPTY, emptyPlace, keepOutbox, moveOutbox, onUnsentChange, openOutbox, outcomeOf, setOff, settled, toChange, withOutcome, type Outbox, type Outgoing,
-  type Place, type SendCommand,
+  answered, asked, carryWords, doubt, EMPTY, emptyPlace, keepOutbox, moveOutbox, onUnsentChange, openOutbox, outcomeOf, setOff, settled, toChange, withOutcome, type ChosenWine, type Outbox,
+  type Outgoing, type Place, type SendCommand,
 } from "./outbox";
 
 /** How long to wait after the first, second and every later try without an answer. */
 const AGAIN_AFTER_MS = [2_000, 5_000, 15_000, 30_000];
 
 export type UseOutbox = {
-  draft: string; entries: Outgoing[]; /** The last try of the first one had no answer. */ isStuck: boolean;
-  write: (draft: string) => void;
+  draft: string; wine?: ChosenWine; entries: Outgoing[]; /** The last try of the first one had no answer. */ isStuck: boolean;
+  write: (draft: string) => void; /** Takes this wine for the draft, or none. */ choose: (wine: ChosenWine | null) => void;
   /** Sends what the person wrote, after whatever is still waiting. */ post: (command: SendCommand) => void;
   /** Tries the first one again now. */ tryNow: () => void; /** Leaves the first one to the person. */ stop: () => void;
   /** Leaves them all to the person, and waits for the answer to any that is on its way. */ rest: () => Promise<void>;
@@ -25,7 +25,7 @@ export type UseOutbox = {
   /** Throws everything away. */ clear: () => void;
   /** Lets go of those that the page shows now. */ shown: (messageIds: readonly string[]) => void;
   /** Takes everything along to the page of another place. */ moveTo: (place: Place) => void;
-  /** Takes along only the words that can't go out from here. */ carryTo: (place: Place) => void;
+  /** Takes along only the words, and a wine, that can't go out from here. */ carryTo: (place: Place) => void;
 };
 
 const staysInTheTab = () => false;
@@ -139,9 +139,10 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
 
   return {
     ...box, isStuck: stuck !== null && stuck === box.entries.find(({ sentAs }) => sentAs === null)?.operationKey,
-    write: (draft) => change(({ entries }) => ({ draft, entries })),
+    write: (draft) => change((now) => ({ ...now, draft })),
+    choose: (wine) => change((now) => ({ ...now, wine: wine ?? undefined })),
     post: (command) => {
-      change(({ entries }) => ({ draft: "", entries: [...entries, { operationKey: crypto.randomUUID(), command, tried: false, refused: null, sentAs: null }] }));
+      change(({ wine, entries }) => ({ draft: "", entries: [...entries, { operationKey: crypto.randomUUID(), command, wineWords: command.wine ? wine?.words : undefined, tried: false, refused: null, sentAs: null }] }));
       void flush();
     },
     tryNow: () => void flush(),
@@ -158,7 +159,7 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
       void flush();
     },
     takeOut: (operationKey) => {
-      change(({ draft, entries }) => ({ draft, entries: entries.filter((one) => one.operationKey !== operationKey) }));
+      change((now) => ({ ...now, entries: now.entries.filter((one) => one.operationKey !== operationKey) }));
       void flush();
     },
     change: (operationKey) => {
@@ -172,7 +173,7 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
     },
     shown: useCallback((messageIds) => {
       const isShown = ({ sentAs }: Outgoing) => sentAs !== null && messageIds.includes(sentAs);
-      if (current.current.entries.some(isShown)) change(({ draft, entries }) => ({ draft, entries: entries.filter((one) => !isShown(one)) }));
+      if (current.current.entries.some(isShown)) change((now) => ({ ...now, entries: now.entries.filter((one) => !isShown(one)) }));
     }, [change]),
     moveTo: useCallback((to) => {
       if (where.current === to) return;

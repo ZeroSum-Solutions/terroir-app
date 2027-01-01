@@ -6,12 +6,13 @@ import { memo, useEffect, useId, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { Message } from "@/domains/pilot/inbox/port";
+import { wineWords } from "@/domains/pilot/wines/port";
 
 import { Photo } from "../../media/photo";
 import { focusIsFree } from "../../safety/free-focus";
 import { ReportButton } from "../../safety/report-button";
 import { SheetProblem } from "../../safety/safety-sheet";
-import { GONE_WORDS, wineHref, wineLine } from "../inbox-words";
+import { GONE_WORDS, wineHref } from "../inbox-words";
 import { useInboxCommand } from "../use-inbox-command";
 import styles from "./chat.module.css";
 
@@ -42,7 +43,7 @@ export const MessageItem = memo(function MessageItem({ message, time, accountId,
         <span className="sr-only">{by}: </span>
         {photos.length > 0 ? <div className={styles.photos}>{photos.map((photo) => <Photo key={photo.mediaId} photo={photo} />)}</div> : null}
         {text !== null ? <p dir="auto" className={styles.words}>{text}</p> : null}
-        {wine ? <Link href={wineHref(wine)} prefetch={false} className={`${styles.wine} focus-ring`}>{wineLine(wine)}</Link> : null}
+        {wine ? <Link href={wineHref(wine)} prefetch={false} className={`${styles.wine} focus-ring`}>{wineWords(wine)}</Link> : null}
         {text === null && wine === null && photos.length === 0 ? <p>{GONE_WORDS}</p> : null}
       </div>
       <div className={styles.meta}>

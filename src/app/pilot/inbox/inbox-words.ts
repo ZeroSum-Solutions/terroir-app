@@ -1,5 +1,6 @@
 import type { InboxRead, NamedWine } from "@/domains/pilot/inbox/port";
 import { FORMER_MEMBER, NAME_HIDDEN, type Person } from "@/domains/pilot/people/port";
+import { wineWords } from "@/domains/pilot/wines/port";
 import { readingTime } from "@/domains/setup/reading-time";
 
 /** The inbox in plain words. */
@@ -32,19 +33,10 @@ export function dayAndTime(at: string): DayAndTime {
   return words;
 }
 
-/** STAND-IN for the line that lane Wines makes of a wine, until its port is on main. */
-export function wineLine({ producer, name, vintage }: NamedWine): string {
-  return [producer, name, vintage === "non_vintage" ? "non-vintage" : vintage].filter((part) => part !== null).join(" ");
-}
 export const wineHref = ({ wineId, editionId }: NamedWine) => `/pilot/wines?${new URLSearchParams({ id: wineId, ...(editionId ? { edition: editionId } : {}) })}`;
 
 /** What a message holds beside its words, or what is left of it. */
-function besideWords({ wine, photos }: Pick<Extract<NonNullable<ChatRow["last"]>, { state: "shown" }>, "wine" | "photos">): string | null {
-  return joined(wine ? wineLine(wine) : null, photos.length);
-}
-/** The same for a message on its way, which knows its wine by id only. */
-export const besidesWords = (hasWine: boolean, photos: number) => joined(hasWine ? "A wine" : null, photos);
-const joined = (wine: string | null, photos: number): string | null =>
+export const besideWords = (wine: string | null, photos: number): string | null =>
   [wine, photos > 0 ? `${photos} ${photos === 1 ? "photo" : "photos"}` : null].filter((part) => part !== null).join(" and ") || null;
 
 /** For a message whose wine or photos have gone since, and that had nothing else. */
@@ -54,7 +46,7 @@ export const GONE_WORDS = "This can’t be shown any more";
 export function lastLine({ last, state }: Pick<ChatRow, "last" | "state">): string {
   if (last === null) return state === "closed" ? "Nothing to show" : "No messages yet";
   if (last.state === "removed") return "This message was removed";
-  return last.text ?? besideWords(last) ?? GONE_WORDS;
+  return last.text ?? besideWords(last.wine && wineWords(last.wine), last.photos.length) ?? GONE_WORDS;
 }
 
 /** How a chat stands, where the person has to know. A closed one can open again when the other person was only away. */

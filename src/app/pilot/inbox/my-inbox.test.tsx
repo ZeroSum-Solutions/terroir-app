@@ -150,8 +150,8 @@ describe("chats", () => {
   });
 
   it.each([
-    ["a wine", async () => ({ wine: await server.world.addWine({ producer: "Clos Exemple", name: "Les Terrasses", vintage: 2019 }) }), "Clos Exemple Les Terrasses 2019"],
-    ["a wine without a year", async () => ({ wine: await server.world.addWine({ producer: "Clos Exemple", name: "Brut", vintage: "non_vintage" as const }) }), "Clos Exemple Brut non-vintage"],
+    ["a wine", async () => ({ wine: await server.world.addWine({ producer: "Clos Exemple", name: "Les Terrasses", vintage: 2019 }) }), "Clos Exemple, Les Terrasses, 2019"],
+    ["a wine without a year", async () => ({ wine: await server.world.addWine({ producer: "Clos Exemple", name: "Brut", vintage: "non_vintage" as const }) }), "Clos Exemple, Brut, non-vintage"],
     ["a photo", async () => ({ photos: [{ mediaId: await server.world.addPhoto(server.ana.accountId), description: null }] }), "1 photo"],
   ])("says what a message without words holds: %s", async (_what, more, words) => {
     await friends();
@@ -426,7 +426,7 @@ describe("requests", () => {
     const wine = await server.world.addWine();
     await write(server.world, cai, server.bo, "This one", { wine });
     const page = await open("requests");
-    expect(rows()[0]).toMatch(/^Cai @cai_test.*This one.*Les Terrasses 2019/);
+    expect(rows()[0]).toMatch(/^Cai @cai_test.*This one.*Les Terrasses, 2019/);
     expect(rows()[1]).toContain("May I ask you\nsomething?");
     expect([...page.querySelectorAll("li:first-child a")].map((link) => link.getAttribute("href")))
       .toEqual([`/pilot/people?id=${cai.memberId}`, `/pilot/wines?id=${wine.wineId}&edition=${wine.editionId}`]);
