@@ -4,11 +4,11 @@ import { describe, expect, it, vi } from "vitest";
 import type { EventsRead } from "@/domains/pilot/clubs/port";
 import { cleanup, mount } from "@/test/render";
 
-import { beforeWords, field, follow, leave, openFields, type, went } from "../club/form-test-helpers";
+import { beforeWords, field, follow, leave, openFields, organiserToo, type, went } from "../club/form-test-helpers";
 import { ClubScreen } from "../club/club-screen";
-import { alertText, ana, bo, comeBack, focused, goTo, link, press, said, section, settle, signIn } from "../clubs-test-helpers";
+import { alertText, ana, bo, button, comeBack, cy, focused, goTo, holdBack, isCommand, link, press, refusal, said, section, settle, signIn, uuid } from "../clubs-test-helpers";
 import { EventScreen } from "./event-screen";
-import { eachTastingTest } from "./event-test-helpers";
+import { details, eachTastingTest, HOUR } from "./event-test-helpers";
 
 vi.mock("next/navigation", async () => (await import("../clubs-test-helpers")).navigation);
 const here = eachTastingTest();
@@ -19,7 +19,7 @@ async function open(query: string) {
   await settle();
   return page;
 }
-const plan = (clubId: string) => open(`club=${clubId}`);
+const plan = (clubId: string) => open(`club=${clubId}`), edit = (eventId: string) => open(`id=${eventId}&show=edit`);
 const title = () => document.querySelector("h1")?.textContent;
 const tick = (name: string, value: string, checked = true) => act(async () => { const box = document.querySelector<HTMLInputElement>(`[name="${name}"][value="${value}"]`)!; box.checked = checked; box.dispatchEvent(new Event("input", { bubbles: true })); });
 const wrong = () => [...document.querySelectorAll('form [aria-invalid="true"]')].map((one) => one.getAttribute("name"));
@@ -80,7 +80,7 @@ describe("planning a tasting", () => {
     expect(document.querySelector("main")?.textContent).not.toContain("You add the wines");
     fill();
     await press("Plan the tasting");
-    expect([title(), said(), focused()]).toEqual(["Six reds", "The tasting is planned.", "The tasting is planned."]);
+    expect([title(), said(), focused(), link("Change the tasting") === null]).toEqual(["Six reds", "The tasting is planned.", "The tasting is planned.", false]);
     await comeBack();
     expect(said()).toBe("");
   });
@@ -145,4 +145,141 @@ describe("planning a tasting", () => {
     await signIn(here.server, ana);
     expect(document.querySelector("main")?.textContent).toContain("This club is closed, so nobody can plan a tasting any more.");
   });
+});
+
+describe("changing a tasting", () => {
+  it("shows what is stored, saves the change and says so on its page", async () => {
+    here.server.signedIn = ana;
+    follow();
+    const { eventId } = await here.tasting({ minutes: 100, audience: "club" });
+    await edit(eventId);
+    expect(["title", "about", "startsLocal", "timeZone", "minutes", "seats", "area", "address"].map((name) => field(name).value))
+      .toEqual([details.title, details.about, details.startsLocal, details.timeZone, "100", "2", details.area, details.address]);
+    expect([document.querySelector<HTMLInputElement>('[name="audience"]:checked')?.value, document.querySelector<HTMLInputElement>('[name="blind"]')?.checked]).toEqual(["club", false]);
+    type("title", "Seven reds");
+    type("seats", "");
+    await press("Save");
+    expect([title(), said(), focused()]).toEqual(["Seven reds", "Your changes are saved.", "Your changes are saved."]);
+    expect(link("Change the tasting")).not.toBeNull();
+    expect(await stored(eventId)).toMatchObject({ title: "Seven reds", seats: null, blind: false, audience: "club", time: { endsLocal: "2026-12-27T20:40" } });
+  });
+
+  it("goes back without sending anything when nothing changed", async () => {
+    here.server.signedIn = ana;
+    const { eventId } = await here.tasting();
+    await edit(eventId);
+    await press("Save");
+    expect([went(), here.server.sent]).toEqual([[`replace /pilot/clubs/event?id=${eventId}`], []]);
+  });
+
+  it("doesn't write over what another organiser saved", async () => {
+    here.server.signedIn = ana;
+    const { clubId, eventId } = await here.tasting();
+    await organiserToo(here.server, clubId);
+    await edit(eventId);
+    type("title", "Mine");
+    await here.server.plan(bo, { kind: "save_event", eventId, expectedVersion: 1, ...details, title: "Theirs" });
+    await press("Save");
+    expect([alertText(), button("Save").disabled, field("title").value]).toEqual(["This tasting changed after you opened it, so this can’t be saved. Copy what you want to keep, then open the newest version.", true, "Mine"]);
+    await press("Open the newest version");
+    expect([field("title").value, said()]).toEqual(["Theirs", "This is the newest version."]);
+  });
+
+  it("stops once it has started or is cancelled, and for somebody who doesn't run it", async () => {
+    here.server.signedIn = ana;
+    const { eventId } = await here.tasting({}, bo);
+    await edit(eventId);
+    await here.server.plan(ana, { kind: "cancel_event", eventId });
+    await comeBack();
+    expect(alertText()).toBe("This tasting is cancelled now, so this can’t be saved. Copy what you want to keep.");
+    await signIn(here.server, bo);
+    expect(document.querySelector("main")?.textContent).toBe("Change the tastingYou can’t change this tasting now.Back to the tasting");
+  });
+
+  it("says what is left of it when the sign-in ended", async () => {
+    here.server.signedIn = ana;
+    const { eventId } = await here.tasting();
+    await here.pour(eventId);
+    await edit(eventId);
+    here.server.signedIn = null;
+    await comeBack();
+    expect(alertText()).toBe("You were signed out. Sign in again, and the words you typed are here.");
+  });
+
+  it("says that more people are coming than there would be seats", async () => {
+    here.server.signedIn = ana;
+    const { eventId } = await here.tasting({}, bo, cy);
+    for (const who of [bo, cy]) await here.server.plan(who, { kind: "answer_event", eventId, coming: true });
+    await edit(eventId);
+    type("seats", "1");
+    await press("Save");
+    expect([alertText(), field("seats").value]).toEqual(["More people are coming than that. Nothing was saved.", "1"]);
+  });
+});
+
+describe("running a tasting", () => {
+  const box = () => document.querySelector('section[aria-label="Run this tasting"]')?.textContent ?? null;
+
+  it("offers a change until it starts, and a cancel until it ends, to organisers alone", async () => {
+    const { eventId } = await here.tasting({}, bo);
+    await open(`id=${eventId}`);
+    expect(box()).toBeNull();
+    await signIn(here.server, ana);
+    expect([box(), link("Change the tasting")?.getAttribute("href")]).toEqual(["You run this tastingChange the tastingCancel the tasting", `/pilot/clubs/event?id=${eventId}&show=edit`]);
+    here.server.time.now += 32 * HOUR;
+    await comeBack();
+    expect(box()).toBe("You run this tastingCancel the tasting");
+    here.server.time.now += 2 * HOUR;
+    await comeBack();
+    expect(box()).toBeNull();
+  });
+
+  it("asks before it cancels, and says so", async () => {
+    here.server.signedIn = ana;
+    const { eventId } = await here.tasting();
+    await open(`id=${eventId}`);
+    await press("Cancel the tasting");
+    expect(focused()).toBe("Cancel this tasting? It can’t be undone. Everyone who is coming or waits gets a notice.");
+    await press("Keep it");
+    expect([focused(), (await stored(eventId)).state]).toEqual(["Cancel the tasting", "planned"]);
+    await press("Cancel the tasting");
+    const answer = holdBack(isCommand);
+    await press("Cancel it");
+    expect(button("Cancelling…")).toBeDefined();
+    await answer();
+    expect([said(), focused(), box(), (await stored(eventId)).state]).toEqual(["The tasting is cancelled.", "The tasting is cancelled.", null, "cancelled"]);
+  });
+
+  it("says that a cancel shows the covered wines, once it has started", async () => {
+    here.server.signedIn = ana;
+    const { eventId } = await here.tasting({ blind: true }), QUESTION = "Cancel this tasting? It can’t be undone. Everyone who is coming or waits gets a notice.";
+    await here.pour(eventId);
+    await open(`id=${eventId}`);
+    await press("Cancel the tasting");
+    expect(focused()).toBe(QUESTION);
+    here.server.time.now += 32 * HOUR;
+    await comeBack();
+    await press("Keep it");
+    await press("Cancel the tasting");
+    expect(focused()).toBe(`${QUESTION} Its covered wines are shown then to everyone who can see the tasting.`);
+    await press("Cancel it");
+    const wines = section("The wines")?.textContent;
+    expect([wines?.includes("Covered"), wines?.includes("blind")]).toEqual([false, false]);
+  });
+
+  it("says beside the button why it didn't work", async () => {
+    here.server.signedIn = ana;
+    await open(`id=${(await here.tasting()).eventId}`);
+    here.server.next = [refusal("SAFETY_SUSPENDED")];
+    await press("Cancel the tasting");
+    await press("Cancel it");
+    expect(box()).toContain(alertText());
+  });
+});
+
+it("leads nowhere without a tasting or a club", async () => {
+  const page = await open("club=nowhere"), NOWHERE = "TastingThis link doesn’t lead to a tasting.All clubs";
+  expect(page.textContent).toBe(NOWHERE);
+  await act(async () => goTo(`/pilot/clubs/event?id=${uuid(5)}x`));
+  expect(page.textContent).toBe(NOWHERE);
 });
