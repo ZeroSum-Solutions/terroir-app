@@ -1,3 +1,7 @@
+import type { ComponentProps } from "react";
+
+import { SelectField } from "@/components/terroir-ui/select-field";
+
 import { RISK_NOTICE, type Problems } from "../people/form-parts";
 import { INPUT } from "../setup/setup-api";
 
@@ -37,5 +41,18 @@ export function ChoiceField<T extends string>({ name, legend, options, chosen, d
         );
       })}
     </fieldset>
+  );
+}
+
+/** One of many, as `TextField` is for what is typed. */
+export function ChoiceList({ id, name, label, hint, problems, children, ...select }: { id: string; name: string; label: string; hint?: string; problems: Problems } & ComponentProps<"select">) {
+  const own = `${id}-${name}`, problem = problems[name], tied = [hint ? `${own}-hint` : null, problem ? `${own}-problem` : null].filter(Boolean).join(" ");
+  return (
+    <div className="min-w-0">
+      <label className="text-control" htmlFor={own}>{label}</label>
+      {hint ? <p id={`${own}-hint`} className="text-control text-ink-soft">{hint}</p> : null}
+      <SelectField {...select} id={own} name={name} className={INPUT} aria-invalid={problem ? true : undefined} aria-describedby={tied || undefined}>{children}</SelectField>
+      {problem ? <p id={`${own}-problem`} className={`mt-xs ${RISK_NOTICE}`}>{problem}</p> : null}
+    </div>
   );
 }

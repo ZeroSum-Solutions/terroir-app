@@ -18,14 +18,17 @@ import type { Refused } from "./clubs-api";
 import { LastPress, useMayGoOn } from "./last-press";
 
 const WHO = "We can’t show which account is signed in right now.";
+/** For a form without photos. */
+export const WORDS_KEPT = "Sign in again, and the words you typed are here.";
 
 /**
  * Shows its content for whoever reads the page: the account that the server names, or null for a visitor. `check` grows each
  * time the server has answered, so that what stands below is read again too. While that is asked again, or has no answer, a
  * visitor's page stays as it is, because nothing on it is anybody's. A signed-in person's page is out of sight, and keeps what
- * was typed and what was sent. `isForm`: something can be typed on it.
+ * was typed and what was sent. `isForm`: something can be typed on it. `after`: what to do once they were signed out, and what is
+ * still there then.
  */
-export function ClubsReader({ isForm = false, children }: { isForm?: boolean; children: (accountId: string | null, check: number) => ReactNode }) {
+export function ClubsReader({ isForm = false, after = isForm ? `${WORDS_KEPT} Photos may have to be added again.` : "Sign in again to go on.", children }: { isForm?: boolean; after?: string; children: (accountId: string | null, check: number) => ReactNode }) {
   const { state, session, reload } = useSignedInAccount();
   const [seen, setSeen] = useState<{ state: typeof state; count: number; session: number; who?: string | null; hasEnded: boolean }>({ state, count: 0, session, hasEnded: false });
   if (seen.state !== state && (state.kind === "ready" || state.kind === "signed-out")) {
@@ -48,7 +51,7 @@ export function ClubsReader({ isForm = false, children }: { isForm?: boolean; ch
     return <div ref={around} tabIndex={-1} className="outline-none"><HeldScreen held={held} onRetry={reload}><LastPress>{children(who, seen.count)}</LastPress></HeldScreen></div>;
   }
   const problem = isLost ? <ClubsProblem problem={{ code: "unknown", words: WHO }} onRetry={() => { again.current = !isKnown; reload(); }} />
-    : seen.hasEnded && who === null ? <ClubsProblem problem={{ code: "SETUP_AUTH_REQUIRED", words: `You were signed out. ${isForm ? "Sign in again, and the words you typed are here. Photos may have to be added again." : "Sign in again to go on."}` }} /> : null;
+    : seen.hasEnded && who === null ? <ClubsProblem problem={{ code: "SETUP_AUTH_REQUIRED", words: `You were signed out. ${after}` }} /> : null;
   if (who === undefined) return problem ?? <p role="status" className="text-control text-ink-soft">Checking who is signed in…</p>;
   return <>{problem ? <div className="mb-lg">{problem}</div> : null}<LastPress>{children(null, seen.count)}</LastPress></>;
 }

@@ -125,7 +125,7 @@ function ClubPage({ clubId, accountId, check, reading: { value: club, mark, prob
           {club.photos.length > 0 ? <div className="grid gap-sm">{club.photos.map((photo) => <Photo key={photo.mediaId} photo={photo} />)}</div> : null}
           {club.about ? <p className={`${styles.written} text-body`}>{club.about}</p> : null}
           {club.organisers && club.organisers.length > 0 ? <Organisers people={club.organisers} /> : null}
-          <Moved value={moved}><ClubTastings clubId={clubId} accountId={accountId} check={mark} /></Moved>
+          <Moved value={moved}><ClubTastings clubId={clubId} accountId={accountId} check={mark} mayPlan={club.me?.can.includes("edit") ?? false} /></Moved>
           <div><ReportButton item={{ kind: "club", id: clubId }} accountId={accountId} /></div>
         </>
       ) : null}
