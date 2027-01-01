@@ -244,7 +244,11 @@ describe("many bottles", () => {
     server.next = ["lost"];
     await press(MORE);
     expect([seen().length, button(MORE), document.activeElement]).toEqual([BOTTLES_PAGE_LIMIT, undefined, button("Try again")]);
+    server.next = ["lost"];
     await press("Try again");
+    expect(document.activeElement).toBe(button("Try again"));
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    await settle();
     expect([seen().length, document.activeElement]).toEqual([BOTTLES_PAGE_LIMIT + 1, rows()[BOTTLES_PAGE_LIMIT]]);
   });
 });

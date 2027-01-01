@@ -41,7 +41,12 @@ function YourBottles({ wineId, editionId, accountId }: WinePanelProps & { accoun
   // Silence would say that they have none, so a failure is told. A refusal isn't about this wine: the page itself says it.
   const isLost = problem?.refused.code === "BOTTLES_REQUEST_INVALID", failed = isLost || problem?.refused.code === "unknown" ? problem : null;
   if (failed !== null && !isTold) setTold(true);
-  useRetryOnReconnect(failed !== null, () => { if (failed) void read(failed.task); });
+  useRetryOnReconnect(failed !== null, () => {
+    if (failed === null) return;
+    // Whoever is on the button goes on at the first new row, as after a press.
+    if (failed.task === "more" && document.activeElement === retry.current) goOn();
+    void read(failed.task);
+  });
   // After the effects that move the focus themselves. "Try again" goes also when a return to the tab reads again.
   const trail = useFocusTrail();
   const rows = held ? newest(held.rows) : [], isReading = task !== null;
@@ -82,7 +87,7 @@ function YourBottles({ wineId, editionId, accountId }: WinePanelProps & { accoun
         ) : null}
         {failed === null ? null : (
           <Failed
-            retry={retry} words={isLost ? OVER : FAILED}
+            retry={retry} words={isLost && held !== null ? OVER : FAILED}
             onRetry={() => {
               // This button goes while the list is read.
               if (failed.task === "more") goOn(); else heading.current?.focus({ preventScroll: true });
