@@ -4867,6 +4867,49 @@ export type Database = {
           },
         ]
       }
+      post_items: {
+        Row: {
+          edition_id: string | null
+          named_at: string
+          position: number
+          post_id: string
+          wine_id: string
+        }
+        Insert: {
+          edition_id?: string | null
+          named_at: string
+          position: number
+          post_id: string
+          wine_id: string
+        }
+        Update: {
+          edition_id?: string | null
+          named_at?: string
+          position?: number
+          post_id?: string
+          wine_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "post_items_edition_id_fkey"
+            columns: ["edition_id"]
+            referencedRelation: "wine_page_editions"
+            referencedColumns: ["edition_id"]
+          },
+          {
+            foreignKeyName: "post_items_post_id_fkey"
+            columns: ["post_id"]
+            referencedRelation: "posts"
+            referencedColumns: ["post_id"]
+          },
+          {
+            foreignKeyName: "post_items_wine_id_fkey"
+            columns: ["wine_id"]
+            referencedRelation: "wine_pages"
+            referencedColumns: ["wine_id"]
+          },
+        ]
+      }
       posts: {
         Row: {
           audience: string
@@ -9024,9 +9067,15 @@ export type Database = {
         }
         Returns: Json
       }
+      public_comments: {
+        Args: { p_after: string; p_post_id: string }
+        Returns: Json
+      }
+      public_feed: { Args: { p_query: Json }; Returns: Json }
       public_find_wines: { Args: { p_query: Json }; Returns: Json }
       public_lessons: { Args: { p_query: Json }; Returns: Json }
       public_member_profile: { Args: { p_member_id: string }; Returns: Json }
+      public_post: { Args: { p_post_id: string }; Returns: Json }
       public_producers: { Args: { p_query: Json }; Returns: Json }
       public_read_media: { Args: { p_media_id: string }; Returns: boolean }
       public_wine_choices: { Args: { p_country: string }; Returns: Json }

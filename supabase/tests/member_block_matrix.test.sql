@@ -36,6 +36,7 @@ insert into public.wine_pages(wine_id,added_by,producer,name) select id,pg_temp.
 create function pg_temp.wine() returns uuid language sql as $$ select id from pg_temp.one('wine_page') $$;
 select pg_temp.item('post',gen_random_uuid()),pg_temp.item('comment',gen_random_uuid(),gen_random_uuid());
 insert into public.posts(post_id,author_member_id,audience,text) select id,pg_temp.mia(),'everyone',mark from pg_temp.one('post') union all select more,m.id,'everyone','By tom' from pg_temp.one('comment'),s_member m where m.i=5;
+insert into public.post_items(post_id,position,wine_id,named_at) select id,1,pg_temp.wine(),now() from pg_temp.one('post');
 insert into public.comments(comment_id,post_id,author_member_id,text) select id,more,pg_temp.mia(),mark from pg_temp.one('comment');
 -- A chat with each.
 insert into s_item select 'message',i,gen_random_uuid(),gen_random_uuid(),'message mark' from generate_series(2,4) i;
@@ -89,7 +90,7 @@ create temporary table s_read(kind text,q text);
 insert into s_read values
  ('member_profile','select public.read_member_profile(%1$L)'),('member_profile','select public.find_members(''mia_matrix'')'),
  ('wine_page','select public.public_wine_page(%1$L,null)'),
- ('post','select public.read_post(%1$L)'),('post','select public.read_feed(''{"view":"latest"}'')'),
+ ('post','select public.read_post(%1$L)'),('post','select public.read_feed(''{"view":"latest"}'')'),('post','select public.read_feed(jsonb_build_object(''view'',''wine'',''id'',pg_temp.wine()))'),
  ('comment','select public.read_comments(%2$L,null)'),
  ('message','select public.read_chat(%2$L,null)'),('message','select public.read_my_chats(null)'),('message','select replace(public.read_chat_with(pg_temp.mia())::text,%2$L,''message mark'')'),
  ('lesson','select public.read_lessons(jsonb_build_object(''view'',''lesson'',''id'',%1$L))'),('lesson','select public.read_lessons(''{"view":"lessons"}'')'),
