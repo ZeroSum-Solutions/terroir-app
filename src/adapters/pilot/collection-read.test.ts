@@ -52,7 +52,7 @@ describe("authenticated collection keyset reader", () => {
     const { client, calls } = db([{ ...bottle(100), identity_snapshot: corrected }], false, { identities: [{ owner_tenant_id: id(3), package_id: id(8), identity_snapshot: corrected }] });
     const data = await readCollection(client, resolution);
     expect([data.identities, data.bottles[0].identity]).toEqual([[corrected], corrected]);
-    expect(calls.filter(call => call.table === "collection_wines")[0]?.filters).toEqual([["owner_tenant_id", id(3)]]);
+    expect(calls.filter(call => call.table === "collection_wines").map(call => call.filters)).toEqual([[["owner_tenant_id", id(3)]], [["owner_tenant_id", id(3)]]]);
     expect(calls.some(call => call.table === "collection_identity_assertions")).toBe(false);
   });
   it("filters inactive places in the authenticated database query before applying the row cap", async () => {
@@ -92,5 +92,7 @@ describe("authenticated collection keyset reader", () => {
     for (const row of [{ ...bottle(100), owner_tenant_id: id(99) }, { ...bottle(100), wine_id: id(99) }]) {
       const { client } = db([row]); await expect(readCollection(client, resolution)).rejects.toThrow("collection_scope_mismatch");
     }
+    const { client } = db([], false, { identities: [{ owner_tenant_id: id(99), package_id: id(8), identity_snapshot: identity }] });
+    await expect(readCollection(client, resolution)).rejects.toThrow("collection_scope_mismatch");
   });
 });
