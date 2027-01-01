@@ -178,6 +178,21 @@ const opening = (down: Statement[]) => {
   const at = down.findIndex((statement) => !lockOf(statement));
   return { locks: down.slice(0, at).map((statement) => lockOf(statement)!), rest: down.slice(at) };
 };
+/**
+ * The role that owns the access checks of 0152. A migration may borrow it as 0164 did, for the functions in between and nothing else. It
+ * first stops when the account lent it to itself before, because giving it back would take that away too.
+ */
+const BORROW = "do $$begin\n execute format('grant scope_authorizer to %I with set false,inherit true,admin false granted by %I',current_user,current_user);\nend $$";
+const GIVE_BACK = "do $$begin\n execute format('revoke scope_authorizer from %I granted by %I restrict',current_user,current_user);\nend $$";
+const LENT = "do $$begin\n if exists(select 1 from pg_auth_members m where m.roleid='scope_authorizer'::regrole and m.member=current_user::regrole and m.grantor=current_user::regrole) then\n  raise exception ";
+/** The whole block, so that nothing in it can keep the look from counting. */
+const looksForLoan = ({ raw }: Statement) => raw.startsWith(LENT) && /^using errcode='55000',message='\w+_ROLE_ALREADY_BORROWED';end if;\nend \$\$$/.test(raw.slice(LENT.length));
+/** The two blocks of each loan that only replaces functions of that role and is given back at once. */
+const loans = (list: Statement[]) => list.flatMap((statement, at) => {
+  if (!list.slice(0, at).some(looksForLoan)) return [];
+  const end = list.findIndex((next, i) => i > at && !next.head.startsWith("create or replace function scope_internal."));
+  return statement.raw === BORROW && end > at + 1 && list[end]!.raw === GIVE_BACK ? [statement, list[end]!] : [];
+});
 const find = (head: string, pattern: string) => new RegExp(`^${pattern.replaceAll("NAME", NAME)}`).exec(head)?.slice(1) as string[] | undefined;
 const each = (list: Statement[], pattern: string) => list.flatMap(({ head }) => find(head, pattern)?.[0] ?? []);
 
@@ -247,8 +262,8 @@ function unseen(down: Statement[], text: string): string[] {
 
 const CHECKS = {
   "uses only the forms that these checks can read": ({ up, down }: Migration) => [
-    ...up.filter((statement) => !UP.test(statement.head) && !onlyLooks(statement)),
-    ...opening(down).rest.filter((statement) => !DOWN.test(statement.head) && !onlyLooks(statement, BUCKET) && !isGuard(statement)),
+    ...up.filter((statement) => !UP.test(statement.head) && !onlyLooks(statement) && !loans(up).includes(statement)),
+    ...opening(down).rest.filter((statement) => !DOWN.test(statement.head) && !onlyLooks(statement, BUCKET) && !isGuard(statement) && !loans(down).includes(statement)),
   ].map(({ head }) => `${head}: these checks can't read this form`),
 
   "fills only its own tables from the rows that are there": ({ up, made }: Migration) =>
@@ -640,6 +655,34 @@ create function shop.fold(p text) returns text language sql immutable set search
     const block = `do $$begin ${step};end $$`;
     expect(sample(more(UP, block), DOWN)).toEqual([cannot("do $body$")]);
     expect(sample(UP, more(DOWN, block))).toEqual([cannot("do $body$")]);
+  });
+
+  describe("a borrowed role", () => {
+    const old = `create or replace function ${[...earlier.get("scope_internal.current_actor_id")!.values()][0]!}`, NOTE = "notify pgrst,'reload schema'", LOOK = `${LENT}using errcode='55000',message='X_ROLE_ALREADY_BORROWED';end if;\nend $$`;
+    const fresh = "create or replace function scope_internal.current_actor_id() returns uuid language plpgsql stable security definer set search_path='' as $$ begin return null;end $$";
+    const run = (up: string[], down = [LOOK, BORROW, old, GIVE_BACK]) => sample([...up, NOTE].join(";\n"), [...down, NOTE].join(";\n")), block = cannot("do $body$");
+
+    it("is given back right after the functions of that role", () => expect(run([LOOK, BORROW, fresh, GIVE_BACK])).toEqual([]));
+
+    it.each<[string, string[]]>([
+      ["kept", [BORROW, fresh]], ["given back twice", [BORROW, fresh, GIVE_BACK, GIVE_BACK]], ["for nothing", [BORROW, GIVE_BACK, fresh]],
+      ["for another change too", [BORROW, fresh, "alter table public.actors add constraint actors_ck2 check (true)", GIVE_BACK]],
+      ["with more than it needs", [BORROW.replace("set false", "set true"), fresh, GIVE_BACK]], ["another one", [BORROW, fresh, GIVE_BACK].map((one) => one.replace("scope_authorizer", "service_role"))],
+      ["for somebody else", [BORROW.replace("current_user,current_user", "'authenticated',current_user"), fresh, GIVE_BACK]],
+    ])("is refused when it is %s", (_, up) => expect(run([LOOK, ...up])).toContain(block));
+
+    const look = LOOK.slice(LOOK.indexOf("\n"), LOOK.lastIndexOf("\n"));
+    it.each([
+      [[BORROW, fresh, GIVE_BACK]], [["-- " + LOOK.replaceAll("\n", " ") + "\nselect 1", BORROW, fresh, GIVE_BACK]], [[BORROW, fresh, LOOK, GIVE_BACK]],
+      ...[`/*${look} */ null;`, `return;${look}`, `if 1=2 then${look} end if;`, `${look}\nexception when others then null;`, `perform $x$${look}$x$;`]
+        .map((body) => [[`do $$begin ${body}\nend $$`, BORROW, fresh, GIVE_BACK]]),
+    ])(
+      "is refused when nobody looked first whether the account has it already", (up) => expect(run(up)).toContain(block));
+
+    it("is refused in a down file that keeps it, or didn't look", () => {
+      expect(run([LOOK, BORROW, fresh, GIVE_BACK], [LOOK, BORROW, old])).toEqual([block]);
+      expect(run([LOOK, BORROW, fresh, GIVE_BACK], [BORROW, old, GIVE_BACK])).toEqual([block, block]);
+    });
   });
 
   it("splits SQL where the database does", () => {
