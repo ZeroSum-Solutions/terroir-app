@@ -19,7 +19,7 @@ const WORDS = {
     warning: "This ends your block. A follow that ended with it does not come back.",
   },
   mutes: {
-    title: "Muted people", about: "They are out of your lists. They can’t tell.", empty: "You haven’t muted anyone.", older: "Show earlier mutes",
+    title: "Muted people", about: "They are out of your lists, with any message request from them. A chat you are both in stays. They can’t tell.", empty: "You haven’t muted anyone.", older: "Show earlier mutes",
     since: "Muted", undo: "Unmute", undoing: "Unmuting…", undone: "Your mute has ended.", noun: "mute", command: "unmute", state: "muted", warning: null,
   },
 } as const;

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { REASONS, SAFETY_REFUSALS, type ReportedItem } from "@/domains/pilot/safety/port";
 import { cleanup, click, mount } from "@/test/render";
 
+import { BlockButton } from "./block-button";
 import { ReportButton } from "./report-button";
 import { alertText, ana, bo, button, dialog, member, post, pretendSafety, tap, type } from "./safety-test-helpers";
 
@@ -209,5 +210,31 @@ describe("the report button", () => {
     await click(button("Report this profile"));
     expect(note().value).toBe("");
     await act(async () => root.unmount());
+  });
+
+  it.each([
+    ["nothing", null, true], ["the part of the page around it", "section", true], ["something else", "input", false],
+  ] as const)("is what the browser gives the focus back to, when %s has it after the press", async (_, where, isOpener) => {
+    pretendSafety();
+    // What has the focus when a dialog opens gets it back when the dialog closes.
+    let had: Element | null = null;
+    vi.spyOn(HTMLDialogElement.prototype, "showModal").mockImplementation(function (this: HTMLDialogElement) {
+      had = document.activeElement;
+      this.open = true;
+    });
+    const page = await mount(
+      <section tabIndex={-1}>
+        <input />
+        <ReportButton item={post} accountId={bo} />
+        <BlockButton memberId={member(ana)} accountId={bo} />
+      </section>,
+    );
+    const place = where && page.querySelector<HTMLElement>(where);
+    for (const name of ["Report this", "Block or mute"]) {
+      if (place) place.focus(); else (document.activeElement as HTMLElement | null)?.blur();
+      await click(button(name));
+      expect(had).toBe(isOpener ? button(name) : place);
+      await click(button("Not now"));
+    }
   });
 });
