@@ -96,6 +96,7 @@ export function Directory() {
           onCountry={setCountry}
           claimedOnly={claimedOnly}
           onClaimedOnly={setClaimedOnly}
+          fallbackFocus={searchInput}
         />
       ) : null}
       <ProducerList

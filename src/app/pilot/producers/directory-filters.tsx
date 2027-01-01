@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect, useRef, type RefObject } from "react";
+
 import type { ProducerCard } from "@/domains/pilot/producers/port";
 import { cn } from "@/lib/utils";
 import { countryName } from "./producer-words";
@@ -36,6 +38,7 @@ type Props = {
   onCountry: (code: string) => void;
   claimedOnly: boolean;
   onClaimedOnly: (next: boolean) => void;
+  fallbackFocus: RefObject<HTMLElement | null>;
 };
 
 const chip = (active: boolean) => cn(
@@ -46,12 +49,36 @@ const chip = (active: boolean) => cn(
 );
 
 /** Country and team-status quick filters for loaded producer directory rows. */
-export function DirectoryFilters({ rows, country, onCountry, claimedOnly, onClaimedOnly }: Props) {
-  const countries = countryChoices(rows, country);
-  const claimedCount = rows.filter((card) => card.claimed).length;
+export function DirectoryFilters({ rows, country, onCountry, claimedOnly, onClaimedOnly, fallbackFocus }: Props) {
+  // Count each facet within the other active filter so chips advertise exact result counts.
+  const rowsForTeam = country ? rows.filter((card) => card.country === country) : rows;
+  const rowsForCountries = claimedOnly ? rows.filter((card) => card.claimed) : rows;
+  const claimedCount = rowsForTeam.filter((card) => card.claimed).length;
+  const countries = countryChoices(rowsForCountries, country);
   const showCountries = countries.length > 1 || country !== "";
   const showTeam = claimedCount > 0 || claimedOnly;
+
+  const restoreFocus = useRef(false);
+  useEffect(() => {
+    if (!restoreFocus.current) return;
+    restoreFocus.current = false;
+    if (document.activeElement === null || document.activeElement === document.body) {
+      fallbackFocus.current?.focus();
+    }
+  }, [showCountries, showTeam, country, claimedOnly, fallbackFocus]);
+
   if (!showCountries && !showTeam) return null;
+
+  function toggleTeam() {
+    const next = !claimedOnly;
+    if (!next && claimedCount === 0) restoreFocus.current = true;
+    onClaimedOnly(next);
+  }
+
+  function pickCountry(next: string) {
+    if (next === "" && countryChoices(rowsForCountries, "").length <= 1) restoreFocus.current = true;
+    onCountry(next);
+  }
 
   return (
     <div role="group" aria-label="Filter producers" className="flex flex-wrap gap-xs">
@@ -59,7 +86,7 @@ export function DirectoryFilters({ rows, country, onCountry, claimedOnly, onClai
         <button
           type="button"
           aria-pressed={claimedOnly}
-          onClick={() => onClaimedOnly(!claimedOnly)}
+          onClick={toggleTeam}
           className={chip(claimedOnly)}
         >
           With team ({claimedCount})
@@ -70,7 +97,7 @@ export function DirectoryFilters({ rows, country, onCountry, claimedOnly, onClai
           <button
             type="button"
             aria-pressed={country === ""}
-            onClick={() => onCountry("")}
+            onClick={() => pickCountry("")}
             className={chip(country === "")}
           >
             All countries
@@ -80,7 +107,7 @@ export function DirectoryFilters({ rows, country, onCountry, claimedOnly, onClai
               key={item.code}
               type="button"
               aria-pressed={country === item.code}
-              onClick={() => onCountry(country === item.code ? "" : item.code)}
+              onClick={() => pickCountry(country === item.code ? "" : item.code)}
               className={chip(country === item.code)}
             >
               {item.label} ({item.count})
