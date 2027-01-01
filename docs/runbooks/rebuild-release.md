@@ -825,6 +825,8 @@ joins or sets up a restaurant waits too, and so does a change to an account. App
 - **What a person typed first is kept.** The year that stands is on the wine's release and in the newest correction. An app that reads
   `collection_identity_assertions` for the year shows the old one: it has to read `collection_wines`. That view shows the corrected year
   to the owner alone, so a job without a signed-in person reads the release.
+- **Never change the release of a wine in a personal collection by hand.** Its owner could then no longer correct the year: each try fails
+  with `COLLECTION_YEAR_BINDING` until the release has its year back.
 - **A listing keeps the year that it was saved with.** Market's own trigger comes in a later migration. Don't offer the command in the app before that.
 - **It can't be taken back once it was used.** The down file stops with `PERSONAL_WINE_YEAR_DOWN_REQUIRES_NO_ROWS` when anybody
   corrected a year, because the older schema can't hold those entries and the log is never deleted. Go forward with a new migration.

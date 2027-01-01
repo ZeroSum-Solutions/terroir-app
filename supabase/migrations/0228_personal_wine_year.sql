@@ -7,14 +7,16 @@
 -- release gets the new year, and collection_year_corrections one row that says what stood before and after. So a correction
 -- counts for every bottle under that wine: finished ones, retired ones, and those added later. It is a stock operation of the kind
 -- collection_year that moves nothing: no movement, no event, no new version of a bottle. What was typed stays as it was, in
--- collection_identity_assertions and receipt_lines. An "add" keeps copying that first record, which 0159 demands of it. So nothing that
--- names a wine to its owner may read the year from those two. src/adapters/pilot/collection-read.ts still does, for the saved wines: it has
+-- collection_identity_assertions, receipt_lines and the stored answer to the command that added the wine. An "add" keeps copying that first record, which 0159 demands of it. So nothing that
+-- names a wine to its owner may read the year from those three. src/adapters/pilot/collection-read.ts still does, for the saved wines: it has
 -- to read collection_wines, which has the same three columns. The year that stands now is in pilot_releases and in the newest correction.
 -- collection_wines and the views below show it to the owner alone: a function that works for somebody else, or without a signed-in person,
--- gets the typed year from them and has to read pilot_releases. check_wine_year compares them at each correction. Nothing watches a release that is changed by hand.
+-- gets the typed year from them and has to read pilot_releases. check_wine_year compares them at each correction. Nothing watches a release that is
+-- changed by hand, and after such a change every correction of that wine fails at that check, until the release has its year back.
 --
 -- corrected_at is later than the receipts of all bottles of the wine and than the correction before it, also when the clock went back. So a
--- bottle's history has it after the receipt, and a bottle that was added later doesn't have it.
+-- bottle's history has it after the receipt, and a bottle that was added later doesn't have it. Known limit: after a correction that had to
+-- lie ahead of the clock for this, a bottle that is added before the clock gets there has that correction in its history too. Its year is right.
 --
 -- Listings (0219) don't follow a corrected year yet: that comes with Market's own trigger on collection_year_corrections. For it the
 -- release already has the new year, and a year that stays the same is refused, so it gives no row. No bottle is locked here.

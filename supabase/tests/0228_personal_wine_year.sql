@@ -251,6 +251,22 @@ select is(concat_ws(' ',pg_temp.years_after('select 1'),pg_temp.years_after(form
 select is(pg_temp.after(format('update public.physical_bottles set retired=true where id=%L',pg_temp.bottle(12)),1,100,12,'2018','2019'),'4 again','but the first answer comes back when the bottle is retired');
 select is((select count(*)::integer from public.collection_year_corrections c join s_wine w on w.package=c.package_id where w.n=1),1,'none of it wrote a second row');
 
+-- A wine that its owner linked to a page: the page's vintage and the owner's bottles there follow the year. All of it is undone.
+create function pg_temp.on_page() returns text language sql as $$ select concat_ws(' ',h#>>'{counts,sealed}',h#>>'{counts,open}',h#>>'{counts,closed}',
+ (select string_agg(distinct concat_ws('/',x#>>'{wine,vintageYear}',coalesce((select e.year::text from public.wine_page_editions e where e.edition_id=(x#>>'{page,editionId}')::uuid),'none')),'+') from jsonb_array_elements(h->'rows') x))
+ from (select public.read_my_bottles_of_wine(pg_temp.key(9501)) h from pg_temp.as_user(1)) r $$;
+create function pg_temp.linked() returns text language plpgsql as $$
+declare r text;
+begin
+ insert into public.wine_pages(wine_id,added_by,producer,name) select pg_temp.key(9501),p.member_id,'Zz Suite Estate','Hill' from public.member_profiles p where p.actor_id=pg_temp.actor(1);
+ insert into public.wine_page_editions(edition_id,wine_id,year) values(pg_temp.key(9502),pg_temp.key(9501),2018),(pg_temp.key(9503),pg_temp.key(9501),2017);
+ perform pg_temp.as_user(1);
+ r:=public.link_own_wine(pg_temp.key(9504),jsonb_build_object('kind','link','owner',jsonb_build_object('tenantId',pg_temp.joined_cellar(1),'venueId',null),'packageId',(select w.package from s_wine w where w.n=1),'wineId',pg_temp.key(9501)))->>'outcome';
+ r:=concat_ws(', ',r,pg_temp.on_page(),pg_temp.fix(1,9505,11,'2017','2018'),pg_temp.on_page(),pg_temp.fix(1,9506,11,'2016','2017'),pg_temp.on_page());
+ raise exception using errcode='ZZ228',message=r;
+exception when sqlstate 'ZZ228' then return sqlerrm;end $$;
+select is(pg_temp.linked(),'linked, 1 1 1 2018/2018, 4 corrected, 1 1 1 2017/2017, 4 corrected, 1 1 1 2016/none','the bottles on a wine page move to the vintage of the year that stands, or to none when the page lacks it');
+
 -- Bottles added later copy what was typed, as the ledger demands. The views still say the year that stands.
 set local role authenticated;
 select pg_temp.add_bottles(1,2010,15,16);
