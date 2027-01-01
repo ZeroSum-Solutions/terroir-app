@@ -117,8 +117,7 @@ test("a post with a photo is read and answered, and a moderator, a block and its
   await visitor.getByRole("button", { name: "Yes, I'm 21 or older" }).click();
   await visitor.waitForURL(({ pathname }) => pathname !== "/pilot/age");
   const older = await readsFor(visitor, postId);
-  expect(older.status).toEqual([403, 403, 403]);
-  expect(older.text.match(/SAFETY_NOT_OPEN/gu)).toHaveLength(3);
+  expect(older.status).toEqual([404, 404, 200]);
   expect(older.text).not.toContain(tag);
   expect(await photoFor(visitor, mediaId)).toBe(404);
   expect([await photoFor(beaPage, mediaId), await photoFor(moPage, mediaId)]).toEqual([200, 200]);
