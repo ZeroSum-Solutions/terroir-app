@@ -876,12 +876,28 @@ feed, and the one that copies an item for a report. No stored row changes, and n
 - **The undo stops once a post names a wine**, with `POST_WINES_DOWN_REQUIRES_NO_ROWS`, because the older feed can't show it. A post that is deleted
   takes its wines along.
 
+### Migration 0232 on a database in use
+
+0232 lets the team of a producer's page write posts as the page. It adds two columns to `posts` and one to `producer_history`, all empty, and replaces
+functions of the feed, of reports and of the producer pages. No stored row changes. It locks `posts`, `producer_pages`, `producer_claims` and
+`producer_history` for the moment in which the columns go in, and reads `posts` and `producer_history` once for their new checks.
+
+- **Readers never learn who wrote for a page**, and the team learns it from its history alone. `posts.author_member_id` holds it, so never give out
+  that column, a count by it, or a list that goes by it. A moderator who opens a report sees the name, and can warn or suspend that person.
+- **Somebody whom the writer blocked sees the page's posts**, comments below them and can report them. That is meant: a gap would tell them who wrote it.
+- **Hiding a page hides its posts** from everybody but its team. Ending a team over a false claim hides what that team wrote for good, also once another
+  team runs the page. A team that just ends leaves its posts, and nobody can delete them then: a moderator hides one that has to go.
+- **Somebody who closes their profile leaves the page's posts.** They belong to the page.
+- **Switch `producer_page` and `post` off in a statement each.** Writing for a page holds both, so one statement for the two can end in a deadlock
+  while people write, and then it turned nothing off.
+- **The undo stops once there is such a post**, also a deleted one, or a row about one in a team's history, with `PRODUCER_POSTS_DOWN_REQUIRES_NO_ROWS`.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230` and `0231`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231` and `0232`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] Public sign-up is off in Auth: `GET /auth/v1/settings` answers `"disable_signup": true`, also after the last change to Auth's settings.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
