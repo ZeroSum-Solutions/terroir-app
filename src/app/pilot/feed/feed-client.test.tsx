@@ -10,6 +10,8 @@ import { addComment, addPost, feed, installFeedServer, named, submit, type, uuid
 import FeedPage from "./page";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
+const away = vi.hoisted(() => ({ replace: vi.fn() }));
+vi.mock("next/navigation", async (original) => ({ ...await original<object>(), useRouter: () => away }));
 /** The sheet that finds a wine has tests of its own. Here a test chooses for it. */
 const choice = vi.hoisted(() => ({ props: null as { onChoose: (wine: ChosenWine) => void; words: WineChoiceWords; opener: { current: HTMLButtonElement | null } } | null }));
 vi.mock("../inbox/wine-choice", () => ({ WineChoice: (props: NonNullable<typeof choice.props>) => { Object.assign(choice, { props }); return createElement("dialog", { open: true }); } }));
@@ -17,7 +19,7 @@ const picker = vi.hoisted(() => ({ props: null as PhotoPickerProps | null }));
 vi.mock("../media/photo-picker", () => ({ PhotoPicker: (props: PhotoPickerProps) => { Object.assign(picker, { props }); return null; } }));
 
 installFeedServer();
-afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); Object.assign(picker, { props: null }); });
+afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); away.replace.mockClear(); Object.assign(picker, { props: null }); });
 
 async function open(prepare?: (ada: ReturnType<typeof named>) => void | Promise<void>) {
   const ada = named(await member("ada", "Ada"), "Ada");
@@ -39,16 +41,44 @@ const pick = (photos: Parameters<PhotoPickerProps["onChange"]>[0]) => act(async 
 const keys = () => feed.sent.map((one) => one.operationKey);
 
 describe("who gets the feed", () => {
-  it("asks a visitor to sign in, and reads nothing", async () => {
-    const page = await mount(FeedPage());
-    expect(visible(page)).toContain("Sign in to read what people share");
-    expect(feed.reads).toEqual([]);
+  const visit = async () => {
+    const bo = named(await member("bo_example", "Bo"), "Bo");
+    addPost(bo, "For members"); addPost(bo, "For everyone", { audience: "everyone" });
+    return mount(FeedPage());
+  };
+  it("gives a visitor what is for everyone, with the way in and nothing to write with", async () => {
+    const page = await visit();
+    expect(cards(page)).toHaveLength(1);
+    expect(cards(page)[0]).toContain("For everyone");
+    expect(visible(page)).toContain("Sign in to read what is shared with members");
+    expect(page.querySelectorAll("button, form")).toHaveLength(0);
   });
-  it("asks somebody who hasn't joined to join, and reads nothing", async () => {
+  it("gives the same to somebody who hasn't joined, and asks them to join", async () => {
     server.account = await server.world.addAccount({ email: "new@example.test" });
-    const page = await mount(FeedPage());
-    expect(visible(page)).toContain("Join with this account");
-    expect(feed.reads).toEqual([]);
+    const page = await visit();
+    expect(cards(page)).toHaveLength(1);
+    expect(visible(page)).toContain("Join with this account to read what is shared with members");
+    expect(page.querySelectorAll("button, form")).toHaveLength(0);
+  });
+  it("shows a visitor the way in alone while posts aren't open to them", async () => {
+    feed.visitors = "closed";
+    const page = await visit();
+    expect(page.querySelectorAll("h2")).toHaveLength(1);
+    expect(visible(page)).toContain("You're signed out");
+  });
+  it("opens the age page for a visitor who didn't answer yet, and comes back here", async () => {
+    feed.visitors = "age";
+    history.replaceState(null, "", "/pilot/feed");
+    const page = await visit();
+    expect(away.replace.mock.calls).toEqual([["/pilot/age?next=%2Fpilot%2Ffeed"]]);
+    expect(said(page)).toEqual(["Loading…"]);
+  });
+  it("lets a visitor try again when it couldn't be read", async () => {
+    feed.nextRead = ["offline"];
+    const page = await visit();
+    expect(said(page)).toHaveLength(1);
+    await click(button(page, "Try again"));
+    expect(cards(page)).toHaveLength(1);
   });
 });
 

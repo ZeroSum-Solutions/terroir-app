@@ -9,13 +9,15 @@ import { addComment, addPost, feed, installFeedServer, named, submit, type, uuid
 import PostPage from "./post/page";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
+const away = vi.hoisted(() => ({ replace: vi.fn() }));
+vi.mock("next/navigation", async (original) => ({ ...await original<object>(), useRouter: () => away }));
 /** What the two buttons of Safety were last given for each item or person. */
 const given = vi.hoisted(() => ({ reports: [] as string[], blocks: new Map<string, unknown>() }));
 vi.mock("../safety/block-button", () => ({ BlockButton: (props: BlockButtonProps) => { given.blocks.set(props.memberId, props); return createElement("button", { "data-block": props.memberId }); } }));
 vi.mock("../safety/report-button", () => ({ ReportButton: ({ item }: ReportButtonProps) => createElement("button", { "data-report": `${item.kind} ${item.id}` }) }));
 
 installFeedServer();
-afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); given.blocks.clear(); });
+afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); away.replace.mockClear(); given.blocks.clear(); });
 
 const show = async (id?: string | string[]) => mount(await PostPage({ searchParams: Promise.resolve({ id }) }));
 /** Ada looks at a post by Bo with a comment by each of them, or at her own post when `mine`. */
@@ -43,6 +45,49 @@ describe("reading a post", () => {
     expect([...page.querySelectorAll("[data-report]")].map((one) => one.getAttribute("data-report"))).toEqual([`post ${post.id}`, `comment ${first.id}`]);
     expect([...page.querySelectorAll("[data-block]")].map((one) => one.getAttribute("data-block"))).toEqual([bo.memberId, bo.memberId]);
     expect(page.querySelector('[aria-label="Your post"]')).toBeNull();
+  });
+  it("gives a visitor a post that is for everyone, with its comments, and nothing to do there but sign in", async () => {
+    const bo = named(await member("bo_example", "Bo"), "Bo"), post = addPost(bo, "A cold morning", { audience: "everyone" });
+    addComment(post, bo, "First", { replyTo: addComment(post, bo, "Gone", { state: "gone" }).id });
+    const page = await show(post.id);
+    expect(page.querySelector("article")!.textContent).toContain("A cold morning");
+    expect(talk(page)).toEqual(["-", "First"]);
+    expect(rows(page)[1].textContent).toContain("Replying to a comment that isn't shown");
+    expect(page.querySelectorAll("button, form, [data-report], [data-block]")).toHaveLength(0);
+    expect([...page.querySelectorAll("a")].at(-1)?.getAttribute("href")).toBe(`/login?next=${encodeURIComponent(`/pilot/feed/post?id=${post.id}`)}`);
+  });
+  it.each([["SAFETY_NOT_OPEN", []], ["offline", ["Comments", "Try again"]]] as const)("shows a visitor the post when its comments answer %s", async (fate, shown) => {
+    const post = addPost(named(await member("bo_example", "Bo"), "Bo"), "A cold morning", { audience: "everyone" });
+    feed.nextRead = [undefined, fate];
+    const page = await show(post.id);
+    expect(visible(page)).toContain("A cold morning");
+    expect([...page.querySelectorAll("h2#feed-comments, button")].map((one) => one.textContent)).toEqual(shown);
+  });
+  it("says to a visitor that it can't find a post for members, beside the way in, and asks for no comments", async () => {
+    const post = addPost(named(await member("bo_example", "Bo"), "Bo"), "For members");
+    const page = await show(post.id);
+    expect(visible(page)).toContain("We can't find that post");
+    expect(visible(page)).toContain("You're signed out");
+    expect(visible(page)).not.toContain("For members");
+    expect(feed.reads).toEqual(["post"]);
+  });
+  it.each([["closed", 0], ["age", 1]] as const)("shows a visitor no post and no comments while the answer is %s", async (visitors, leaves) => {
+    feed.visitors = visitors;
+    const post = addPost(named(await member("bo_example", "Bo"), "Bo"), "A cold morning", { audience: "everyone" });
+    history.replaceState(null, "", `/pilot/feed/post?id=${post.id}`);
+    const page = await show(post.id);
+    expect(away.replace).toHaveBeenCalledTimes(leaves);
+    expect(visible(page)).not.toContain("A cold morning");
+    expect(visible(page)).toContain("You're signed out");
+    expect(feed.reads).toEqual(["post"]);
+  });
+  it("takes a visitor's post away when it is open to everyone no more", async () => {
+    const post = addPost(named(await member("bo_example", "Bo"), "Bo"), "A cold morning", { audience: "everyone" });
+    const page = await show(post.id);
+    post.audience = "members";
+    await backToTab();
+    expect(visible(page)).not.toContain("A cold morning");
+    expect(visible(page)).toContain("We can't find that post");
   });
   it("shows every wine of the post, in the writer's order", async () => {
     const wines = ["Uno", "Dos", "Tres", "Cuatro"].map((name) => ({ wineId: uuid(), editionId: null, producer: "Clos Exemple", name, vintage: null, style: null }));
@@ -281,7 +326,7 @@ describe("what a writer takes back", () => {
     expect(visible(page)).toContain("This post was deleted.");
     server.account = null;
     await sessionChanged();
-    expect(visible(page)).toContain("Sign in to read what people share");
+    expect(visible(page)).toContain("Sign in to comment, and to read what is shared with members.");
     expect(visible(page)).not.toContain("before we knew");
   });
   it("takes what was deleted off the screen when nothing can be read then", async () => {

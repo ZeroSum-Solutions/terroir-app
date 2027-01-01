@@ -24,14 +24,16 @@ type Read<R> = (after: string | null, signal: AbortSignal) => Promise<Sent<Page<
 export type ReadPosts = Read<Post>;
 /** Shows an answer now, or once the sheet that is open over the page is closed. Not when its `signal` has ended by then. */
 export type Show = (name: string, signal: AbortSignal, apply: () => void) => void;
-const atOnce: Show = (_name, _signal, apply) => apply();
+export const atOnce: Show = (_name, _signal, apply) => apply();
+/** `about` says which refusals are about who is here. */
+export type Options = { show?: Show; about?: typeof aboutWho };
 
 /**
  * One list, as far as the reader has opened it. Each read starts at the top and replaces all of it, so what they may no longer see
  * goes, and nothing shows twice. Only a further page is put behind what is there. `me` is new after each check of who is here:
- * then all is read again. `about` says which refusals are about who is here. All of them stay the same between two draws.
+ * then all is read again. `read` and the options stay the same between two draws.
  */
-export function useRows<R>(read: Read<R>, me: { accountId: string | null }, { show = atOnce, about = aboutWho }: { show?: Show; about?: typeof aboutWho } = {}) {
+export function useRows<R>(read: Read<R>, me: { accountId: string | null }, { show = atOnce, about = aboutWho }: Options = {}) {
   /** How many pages the reader has opened, and the one read that is under way: all of it from the top, or a further page. */
   const wanted = useRef(1), reading = useRef<{ controller: AbortController; isWhole: boolean } | null>(null);
   const [turn, setTurn] = useState(0);
