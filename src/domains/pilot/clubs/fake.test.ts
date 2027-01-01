@@ -580,7 +580,7 @@ describe("who is asking, and lists", () => {
       if ("disabled" in change || "closed" in change) for (const query of [{ view: "club", clubId }, { view: "clubs" }] as const) expect(await read(cy, query)).toEqual(await read(null, query));
       Object.assign(profile(cy), before);
     }
-    clubs.switchedOn = false;
+    clubs.switches.club = false;
     expect(await send(cy, join(other))).toBe("SAFETY_NOT_OPEN");
     Object.assign(profile(bo), { ageConfirmed: false, consent: "withdrawn", suspended: true });
     for (const query of [{ view: "club", clubId }, { view: "clubs" }, { view: "people", clubId, list: "members" }] as const) expect(await refusalOf(bo, query)).toBe("PEOPLE_AGE_NEEDED");
