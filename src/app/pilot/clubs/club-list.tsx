@@ -46,9 +46,11 @@ export function ClubList<Row>({ list: { value, problem, busy, read }, keyOf, mor
   const mayGoOn = useMayGoOn();
   const moved = useContext(Moved);
 
-  const [query, setQuery] = useState("");
+  const [internalQuery, setInternalQuery] = useState("");
   const [internalCategory, setInternalCategory] = useState("all");
   const [suppressMoreFocus, setSuppressMoreFocus] = useState(false);
+  const query = filter?.query ?? internalQuery;
+  const setQuery = filter?.onQuery ?? setInternalQuery;
   const category = filter?.category ?? internalCategory;
   const setCategory = filter?.onCategory ?? setInternalCategory;
 
@@ -80,6 +82,13 @@ export function ClubList<Row>({ list: { value, problem, busy, read }, keyOf, mor
     [filter, visibleEntries, loadedRows],
   );
 
+  const visibleKeys = useMemo(
+    () => new Set(visibleEntries.map((entry) => entry.key)),
+    [visibleEntries],
+  );
+  const preserveHidden = Boolean(filter?.preserveHiddenRows);
+  const renderedRows = preserveHidden ? loadedRows : visibleRows;
+  const firstVisibleKey = visibleRows.length > 0 ? keyOf(visibleRows[0]) : null;
   const hasQuery = query.trim().length > 0;
   const minRows = filter?.minRows ?? CLUB_LIST_FILTER_MIN_ROWS;
   const hasActiveFilter = Boolean(filter) && ((hasSearch && query !== "") || category !== "all");
@@ -106,7 +115,8 @@ export function ClubList<Row>({ list: { value, problem, busy, read }, keyOf, mor
     const prev = wasVisible.current;
     wasVisible.current = next;
     const anyCollapsed = (prev.controls && !next.controls) || (prev.search && !next.search) || (prev.category && !next.category);
-    const sectionHeading = wrap.current?.closest("section")?.querySelector<HTMLElement>("h2, h3") ?? null;
+    const localHeading = wrap.current?.parentElement?.querySelector<HTMLElement>(":scope > h3, :scope > h2") ?? null;
+    const sectionHeading = localHeading ?? wrap.current?.closest("section")?.querySelector<HTMLElement>("h2, h3") ?? null;
     if (restoreFocus.current) {
       restoreFocus.current = false;
       filterHadFocus.current = false;
@@ -127,15 +137,21 @@ export function ClubList<Row>({ list: { value, problem, busy, read }, keyOf, mor
       const prev = beforeMore.current;
       beforeMore.current = null;
       if (problem?.ofMore) return;
-      const firstNewIndex = visibleEntries.findIndex((entry) => !prev.has(entry.key));
-      const target = firstNewIndex >= 0
-        ? (list.current?.children[firstNewIndex] as HTMLElement | undefined) ?? null
+      const firstNewEntry = visibleEntries.find((entry) => !prev.has(entry.key));
+      const lastVisibleEntry = visibleEntries.at(-1);
+      const itemByKey = (key: string | undefined) => {
+        if (key === undefined) return null;
+        const idx = renderedRows.findIndex((row) => keyOf(row) === key);
+        return idx >= 0 ? (list.current?.children[idx] as HTMLElement | undefined) ?? null : null;
+      };
+      const target = firstNewEntry
+        ? itemByKey(firstNewEntry.key)
         : value?.next
           ? button.current
-          : visibleEntries.length > 0
-            ? (list.current?.children[visibleEntries.length - 1] as HTMLElement | undefined) ?? null
-            : (searchRef.current ?? selectRef.current ?? wrap.current?.closest("section")?.querySelector<HTMLElement>("h2, h3") ?? null);
-      if (target && mayGoOn(target, button.current)) target.focus({ preventScroll: firstNewIndex >= 0 || Boolean(value?.next) });
+          : lastVisibleEntry
+            ? itemByKey(lastVisibleEntry.key)
+            : (searchRef.current ?? selectRef.current ?? wrap.current?.parentElement?.querySelector<HTMLElement>(":scope > h3, :scope > h2") ?? wrap.current?.closest("section")?.querySelector<HTMLElement>("h2, h3") ?? null);
+      if (target && mayGoOn(target, button.current)) target.focus({ preventScroll: Boolean(firstNewEntry) || Boolean(value?.next) });
       return;
     }
     if (had.current === null) return;
@@ -144,7 +160,7 @@ export function ClubList<Row>({ list: { value, problem, busy, read }, keyOf, mor
     had.current = null;
     // Somebody may have gone on elsewhere while it was read.
     if (mayGoOn(first, button.current)) first?.focus({ preventScroll: true });
-  }, [busy, count, visibleEntries, value?.next, problem?.ofMore, mayGoOn]);
+  }, [busy, count, visibleEntries, renderedRows, keyOf, value?.next, problem?.ofMore, mayGoOn]);
 
   if (value === null || (count === 0 && !hasActiveFilter)) return null;
 
@@ -215,11 +231,25 @@ export function ClubList<Row>({ list: { value, problem, busy, read }, keyOf, mor
       {liveFilterStatus && visibleRows.length > 0 ? (
         <p aria-hidden="true" className="text-body-sm text-ink-soft">{liveFilterStatus}</p>
       ) : null}
-      {visibleRows.length > 0 ? (
-        <ul ref={list} className="w-full">
-          {visibleRows.map((row) => <li key={keyOf(row)} tabIndex={-1} className="border-t border-rule py-xs text-control first:border-t-0 focus-ring">{children(row)}</li>)}
+      {visibleRows.length > 0 || (preserveHidden && loadedRows.length > 0) ? (
+        <ul ref={list} hidden={visibleRows.length === 0} className="w-full">
+          {renderedRows.map((row) => {
+            const key = keyOf(row);
+            const isVisible = !filter || visibleKeys.has(key);
+            return (
+              <li
+                key={key}
+                hidden={!isVisible}
+                tabIndex={-1}
+                className={key === firstVisibleKey ? "py-xs text-control focus-ring" : "border-t border-rule py-xs text-control focus-ring"}
+              >
+                {children(row)}
+              </li>
+            );
+          })}
         </ul>
-      ) : hasActiveFilter ? (
+      ) : null}
+      {visibleRows.length === 0 && hasActiveFilter ? (
         <div className="flex w-full flex-wrap items-center justify-between gap-sm rounded-card border border-rule bg-surface-raised p-md">
           <p className="text-control text-ink-soft">{emptyFiltered}</p>
           <PressButton size="sm" onClick={clearAll}>{clearLabel}</PressButton>

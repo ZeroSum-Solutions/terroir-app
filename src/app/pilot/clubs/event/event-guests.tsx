@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useEffect, useLayoutEffect, useRef } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { EventsRead, GUEST_LISTS } from "@/domains/pilot/clubs/port";
 
@@ -16,6 +16,7 @@ import { useMayGoOn } from "../last-press";
 import type { ClubsSender } from "../use-clubs-command";
 import { useClubsRead, type Mark } from "../use-clubs-read";
 import { useActed } from "../use-last-done";
+import { guestFilterConfig } from "./event-list-filters";
 
 type List = (typeof GUEST_LISTS)[number];
 type Guest = EventsRead<"guests">["rows"][number];
@@ -51,6 +52,8 @@ const WORDS: Record<List, { title?: string; /** Once it is over. */ past?: strin
 function Guests({ event: { eventId }, mark, accountId, sender, list, isPast, onDone }: Props & { list: List }) {
   const guests = useClubsRead({ view: "guests", eventId, list }, accountId, mark), { value, problem, busy, read } = guests, moved = useContext(Moved);
   const { isActed, act } = useActed(guests.mark), { title, past = title, about, of, more } = WORDS[list], isEmpty = value?.rows.length === 0;
+  const [query, setQuery] = useState("");
+  const filter = useMemo(() => guestFilterConfig(list, isPast, query, setQuery), [list, isPast, query]);
   const isLoading = value === null && busy && list === "going", drawn = JSON.stringify([value, isLoading, problem?.words]);
   useLayoutEffect(() => { moved(); }, [moved, drawn]);
   if (list !== "going" && (value === null || isEmpty) && problem === null) return null;
@@ -59,9 +62,9 @@ function Guests({ event: { eventId }, mark, accountId, sender, list, isPast, onD
       {title ? <h3 tabIndex={-1} className="text-body-lg font-semibold focus-ring">{isPast ? past : title}</h3> : null}
       {about && value ? <p className="mt-xs text-control text-ink-soft">{about}</p> : null}
       <p role="status" className="mt-sm text-control text-ink-soft empty:hidden">{isLoading ? "Loading…" : ""}</p>
-      {isEmpty && list === "going" ? <p className="mt-sm text-control text-ink-soft">{isPast ? "Nobody." : "Nobody yet."}</p> : null}
+      {isEmpty && list === "going" && query === "" ? <p className="mt-sm text-control text-ink-soft">{isPast ? "Nobody." : "Nobody yet."}</p> : null}
       {problem && !problem.ofMore ? <div className="mt-sm"><ClubsProblem problem={problem} of={of} onRetry={() => void read()} /></div> : null}
-      <ClubList list={guests} keyOf={(row) => idOf(row) ?? row.since} more={more}>
+      <ClubList list={guests} keyOf={(row) => idOf(row) ?? row.since} more={more} filter={filter}>
         {(row) => {
           const id = idOf(row);
           return (
