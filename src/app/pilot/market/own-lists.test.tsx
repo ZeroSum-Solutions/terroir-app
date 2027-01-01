@@ -82,6 +82,9 @@ describe("one's own listings", () => {
     await press(dialog(), "The sale is done");
     expect(server.sent[0].command).toEqual({ kind: "end_listing", listingId: ids[0], outcome: "finished", acceptedOfferId: expect.any(String) });
     expect(rows(page)[1].textContent).toContain("You said that the sale is done.");
+    // The listing doesn't open, so the way to the bottle is here. The other one isn't sold yet.
+    expect(rows(page).map((row) => named(row, "See the bottle’s page")?.getAttribute("href"))).toEqual([undefined, expect.stringMatching(/^\/pilot\/bottles\?id=[0-9a-f-]{36}$/)]);
+    expect(named(page, "See the bottle’s page").getAttribute("aria-label")).toBe("See the bottle’s page, Les Terrasses");
   });
 
   it("never says that one waits for offers when it takes none", async () => {

@@ -28,7 +28,7 @@ describe("what happens after a yes", () => {
     const { page } = await openAsked({ reader: sam, offer: eur("15000"), prepare: agreed });
     expect(theirs(page).textContent).toContain(TOLD);
     expect(theirs(page).textContent).toContain("say so at “Your listing”");
-    expect(theirs(page).textContent).toContain("The bottle stays in your collection until you take it out. Do that once the sale is done.");
+    expect(theirs(page).textContent).toContain("The bottle stays in your collection until you take it out. Do that after you’ve said that the sale is done.");
     expect(section(page, "Your listing")).toBeDefined();
   });
 
@@ -78,7 +78,7 @@ describe("what happens after a yes", () => {
     } });
     for (const isOut of [false, true]) {
       if (isOut) { await server.world.useBottle(bottleId); await back(); }
-      expect(theirs(page).textContent).toContain("If the bottle is still there, take it out on its page.");
+      expect(theirs(page).textContent).toContain("If the bottle is still there and sealed, you can take it out on its page.");
       expect(page.textContent).not.toContain("The bottle stays in your collection");
     }
   });

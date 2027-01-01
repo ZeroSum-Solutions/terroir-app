@@ -11,7 +11,7 @@ import { checkListing, isSame, says, stillWrong, typedWords, type ListingProblem
 import { ListingFields } from "./listing-fields";
 import { ListingSteps } from "./listing-steps";
 import { Problem } from "./market-answers";
-import { AppLink, bottlePage, MARKET } from "./market-parts";
+import { AppLink, bottlePage, MARKET, SoldBottle } from "./market-parts";
 import { amountText, ownStateWords } from "./market-words";
 import type { Listing } from "./one-listing";
 import { useMarketCommand } from "./use-market-command";
@@ -74,7 +74,7 @@ export function OwnListing({ accountId, listing, own, onDone }: { accountId: str
             </PressButton>
           ) : null}
           {own.outcome === "taken_down" && !listing.bottleGone ? <AppLink href={`${MARKET}?bottle=${own.bottleId}`}>List the bottle again</AppLink> : null}
-          {own.outcome === "finished" && !listing.bottleGone ? <AppLink href={bottlePage(own.bottleId)}>See the bottle’s page</AppLink> : null}
+          <SoldBottle own={own} bottleGone={listing.bottleGone} />
         </ListingSteps>
       )}
     </section>
