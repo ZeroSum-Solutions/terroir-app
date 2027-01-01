@@ -66,29 +66,25 @@ test("a visitor reads what is public once they have said their age, and writes n
   const open = [
     `wines?view=wine&id=${wineId}`, `wines?view=find&text=${tag}`, `reviews?view=reviews&wineId=${wineId}`, `story?view=story&wineId=${wineId}`,
     `producers?view=page&id=${pageId}`, `producers?view=of_wine&id=${wineId}`, `learn?view=lesson&id=${lessonId}`, `learn?view=lessons&wineId=${wineId}`,
+    `feed?view=post&id=${postId}`, `feed?view=comments&id=${postId}`,
   ];
-  const posts = [`feed?view=post&id=${postId}`, `feed?view=comments&id=${postId}`];
   const ofMembers = ["market?view=browse", "inbox?view=chats", "story?view=watched", `wines?view=mine&id=${wineId}`, "producers?view=mine", "learn?view=finished", `bottles?view=bottle&id=${wineId}`];
-  const pages = [[`wines?id=${wineId}`, wine], [`producers?id=${pageId}`, producer], [`learn/lesson?id=${lessonId}`, lesson]];
+  const pages = [[`wines?id=${wineId}`, wine], [`producers?id=${pageId}`, producer], [`learn/lesson?id=${lessonId}`, lesson], [`feed/post?id=${postId}`, "Post"]];
   /** Every one of these has the tag of this run in it. So where it is missing, the reader got nothing. */
   const readBy = async (page: Page, addresses: string[]) => Object.fromEntries(await Promise.all(addresses.map(async (address) => {
     const { answer, words } = await read(page, address);
     return [address, `${answer}${words.includes(tag) ? ", with its words" : ""}`];
   })));
   const all = (addresses: string[], answer: string) => Object.fromEntries(addresses.map((address) => [address, answer]));
-  expect(await readBy(writer, [...open, ...posts])).toEqual(all([...open, ...posts], "200, with its words"));
+  expect(await readBy(writer, open)).toEqual(all(open, "200, with its words"));
 
   // Without the answer about age: nothing, and each page asks for it.
-  expect(await readBy(visitor, [...open, ...posts])).toEqual(all([...open, ...posts], "403 age_needed"));
+  expect(await readBy(visitor, open)).toEqual(all(open, "403 age_needed"));
   for (const [address] of pages) {
     await visitor.goto(`/pilot/${address}`);
     await expect(titled(visitor, "Are you 21 or older?")).toBeVisible();
     await expect(visitor.getByText(tag)).toHaveCount(0);
   }
-  // TODAY: the page of a post doesn't ask for it. It says to sign in, because nobody reads posts without.
-  await visitor.goto(`/pilot/feed/post?id=${postId}`);
-  await expect(visitor.getByText("You're signed out")).toBeVisible();
-  await expect(visitor.getByText(tag)).toHaveCount(0);
 
   // With it: what is for everyone, and no more.
   await sayAge(visitor, pages[0][0]);
@@ -97,9 +93,10 @@ test("a visitor reads what is public once they have said their age, and writes n
     await visitor.goto(`/pilot/${address}`);
     await expect(titled(visitor, title)).toBeVisible();
   }
+  // The last of them is the post, and its heading is there without its words.
+  await expect(visitor.getByText(`Opened one tonight. ${tag}`)).toBeVisible();
   for (const address of ofMembers) expect((await read(visitor, address)).answer, address).toMatch(/^401/);
-  // TODAY: a visitor can't read posts, and without clubs there are no events.
-  expect(await readBy(visitor, posts)).toEqual(all(posts, "403 SAFETY_NOT_OPEN"));
+  // TODAY: without clubs there are no events.
   expect(await readBy(visitor, ["clubs?view=clubs"])).toEqual({ "clubs?view=clubs": "503 not_ready" });
 
   // One command to each lane, in the name of the member, aimed at the other one where it needs somebody. Nothing changes.
@@ -122,7 +119,7 @@ test("a visitor reads what is public once they have said their age, and writes n
     return answers;
   };
   const kept = [
-    ...open, ...posts, "story?view=watched", "learn?view=finished", `producers?view=directory&name=${encodeURIComponent(producer)}`, "inbox?view=chats",
+    ...open, "story?view=watched", "learn?view=finished", `producers?view=directory&name=${encodeURIComponent(producer)}`, "inbox?view=chats",
     `storage?view=units&tenantId=${me.tenantId}`, `bottles?view=bottle&id=${bottleId}`, "people?view=following", "safety?view=blocks",
   ];
   const asItIs = async () => {
@@ -185,8 +182,9 @@ test("one wine's page gives its owner, who also works at a restaurant, another m
   const { body: { wine: named } } = JSON.parse((await read(owner, `market?view=bottle&id=${bottleId}`)).words) as { body: { wine: { wineId: string; editionId: string } } };
   expect(named.wineId).toBe(wineId);
   const { listingId } = await done<{ listingId: string }>(owner, "market", me, { kind: "create_listing", bottleId, wine: { wineId, editionId: named.editionId }, price: { amountMinor: "4000", currency: "EUR" }, note: null, historyIds: [] });
-  // TODAY: no post can name a wine, so nobody has the fourth, which all three should see here.
-  expect((await tell(owner, "feed", me, { kind: "create_post", asPage: null, audience: "everyone", text: `About this one. ${tag}`, wines: [{ wineId, editionId: null }], photos: null })).answer).toBe("403 SAFETY_NOT_OPEN");
+  // And a post, which all three see.
+  const about = `About this one. ${tag}`;
+  await done(owner, "feed", me, { kind: "create_post", asPage: null, audience: "everyone", text: about, wines: [{ wineId, editionId: null }], photos: null });
 
   await owner.reload();
   await expect(titled(owner, wine)).toBeVisible();
@@ -195,6 +193,7 @@ test("one wine's page gives its owner, who also works at a restaurant, another m
   await expect(theirs).toHaveAccessibleName(/, Q Fresh Venue A1 .+, 750 ml$/);
   await expect(owner.getByRole("region", { name: "Your bottles" }).getByText(PLACE)).toBeVisible();
   await expect(owner.getByRole("region", { name: "Offered by members" }).getByText("EUR 40.00")).toBeVisible();
+  await expect(owner.getByRole("region", { name: "Posts" }).getByText(about)).toBeVisible();
 
   const venue = (await theirs.getAttribute("aria-label") ?? "").split(", ").at(-2)!, secrets = [venue, atHome, PLACE, bottleId, packageId];
   await member.goto(`/pilot/${address}`);
@@ -203,13 +202,13 @@ test("one wine's page gives its owner, who also works at a restaurant, another m
   const parts = [`wines?view=wine&id=${wineId}`, `wines?view=mine&id=${wineId}`, `bottles?view=wine&wineId=${wineId}`, `market?view=browse&wineId=${wineId}`, `feed?view=wine&id=${wineId}`, `story?view=story&wineId=${wineId}`];
   const answers = async (page: Page) => Promise.all(parts.map((part) => read(page, part)));
   for (const [page, expected, hidden] of [
-    // TODAY the fifth of each, the posts, is refused.
-    [member, ["200", "200", "200", "200", "403 SAFETY_NOT_OPEN", "200"], secrets],
-    [visitor, ["200", "401 SETUP_AUTH_REQUIRED", "401 SETUP_AUTH_REQUIRED", "401 SETUP_AUTH_REQUIRED", "403 SAFETY_NOT_OPEN", "200"], [...secrets, listingId]],
+    [member, ["200", "200", "200", "200", "200", "200"], secrets],
+    [visitor, ["200", "401 SETUP_AUTH_REQUIRED", "401 SETUP_AUTH_REQUIRED", "401 SETUP_AUTH_REQUIRED", "200", "200"], [...secrets, listingId]],
   ] as const) {
     await expect(titled(page, wine)).toBeVisible();
     const got = await answers(page);
     expect(got.map(({ answer }) => answer)).toEqual(expected);
+    await expect(page.getByRole("region", { name: "Posts" }).getByText(about)).toBeVisible();
     for (const secret of hidden) {
       await expect(page.getByText(secret)).toHaveCount(0);
       expect(got.filter(({ words }) => words.includes(secret)), secret).toEqual([]);
