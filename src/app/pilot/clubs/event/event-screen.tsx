@@ -27,6 +27,8 @@ import { MINUTE, useMinute } from "../use-minute";
 import { hasKeptEvent } from "./event-form";
 import { EventGuests } from "./event-guests";
 import { EventWines } from "./event-wines";
+import { LostNotes } from "./lost-notes";
+import { useNoteDrafts } from "./note-drafts";
 import { PourNotes } from "./pour-notes";
 import { RunTasting } from "./run-tasting";
 import { EditEvent, PlanEvent } from "./write-event";
@@ -44,11 +46,12 @@ export function EventScreen() {
     return <div className="grid gap-md"><h1 className="font-serif">Tasting</h1><p className="text-control">This link doesn’t lead to a tasting.</p><AllClubs /></div>;
   }
   return (
-    <ClubsReader isForm={show === "edit"} after={show === "edit" ? WORDS_KEPT : undefined}>
+    <ClubsReader isForm after={show === "edit" ? WORDS_KEPT : NOTE_KEPT}>
       {(accountId, check) => <Tasting key={`${accountId} ${eventId}`} eventId={eventId} accountId={accountId} check={check} show={show} isNew={planned === eventId} onTold={() => setPlanned(null)} />}
     </ClubsReader>
   );
 }
+const NOTE_KEPT = "Sign in again to go on. If you were writing a note, your words are still here.";
 
 type Event = Read<"event">;
 /** The parts of the page where something can be done. Each says itself what came of it. */
@@ -129,18 +132,22 @@ function TastingPage({ eventId, accountId, check, reading: { value: event, mark,
   useEffect(() => { if (last && last.part !== "guests" && focusIsFree(null, line.current)) line.current?.focus(); }, [last]);
   // What had the focus may go with the tasting.
   useEffect(() => { if (isGone && focusIsFree(null, line.current)) line.current?.focus(); }, [isGone]);
+  // What the reader pressed may go with a draft, which only this page knows of. After the effects above, which know better.
+  const trail = useFocusTrail();
   // Sending again finds it out and reads the tasting too, so one notice says that there was no answer.
+  const mayWrite = event?.me?.can.includes("note") ?? false;
   // After a cancel nobody writes one, and those who took part can still read them.
-  const mayRead = event?.me?.can.includes("note") || (event?.state === "cancelled" && hasStarted && (event.me?.place === "organiser" || (event.me?.place === "member" && event.me.seat === "going")));
+  const mayRead = event?.state === "cancelled" && hasStarted && (event.me?.place === "organiser" || (event.me?.place === "member" && event.me.seat === "going"));
   // What the old read offers there may be gone. What was saved by a form was read again before that.
   const isOldPart = (part: Part) => isOld && last?.part === part && last.saved === undefined;
+  const { drafts, keep } = useNoteDrafts(accountId, eventId), canWrite = (pourId: string) => mayWrite && (event?.wines.some((pour) => pour.pourId === pourId) ?? false);
   // The part where it was pressed may be gone by now: the tasting is over, or they aren't in the club any more.
   const isIn = event?.me?.place === "organiser" || event?.me?.place === "member";
   const isLoose = event === null ? sender.problem?.code !== code : pressed === "seat" ? isPast || !isIn : pressed === "guests" && event.me?.place !== "organiser" && !(isIn && event.me?.seat === "going");
   const isUnread = problem !== null && !isGone && !(code === "unknown" && sender.problem?.code === "unknown");
   return (
     // One tree whether there is a tasting or not, so the title and the line below it keep the focus.
-    <div tabIndex={-1} className="grid gap-lg outline-none" onClickCapture={settledPress}>
+    <div tabIndex={-1} className="grid gap-lg outline-none" onClickCapture={settledPress} {...trail}>
       <header className={styles.head}>
         <h1 tabIndex={-1} className={`${event ? styles.name : ""} font-serif focus-ring`}>{event ? <bdi>{event.title}</bdi> : "Tasting"}</h1>
         {event ? <ClubOf event={event} /> : null}
@@ -148,6 +155,7 @@ function TastingPage({ eventId, accountId, check, reading: { value: event, mark,
       <p ref={line} role="status" tabIndex={-1} className="text-control font-medium empty:hidden focus-ring">{said || (isGone ? problem!.words : event || problem ? "" : "Loading…")}</p>
       {isUnread ? <ClubsProblem problem={problem} onRetry={reread} /> : null}
       {sender.problem && isLoose ? <ClubsProblem problem={sender.problem} /> : null}
+      {event || isGone ? <LostNotes drafts={drafts} canWrite={canWrite} onDrop={(pourId) => keep(pourId, null)} /> : null}
       {event ? (
         <>
           <WhenAndWhere event={event} stage={stage} isPast={isPast} />
@@ -161,7 +169,7 @@ function TastingPage({ eventId, accountId, check, reading: { value: event, mark,
           {event.about ? <p className={`${styles.written} text-body`}>{event.about}</p> : null}
           <Moved value={moved}>
             <EventWines event={event}>
-              {(pour, number) => (accountId !== null && mayRead ? <PourNotes eventId={eventId} pour={pour} number={number} accountId={accountId} check={mark} /> : null)}
+              {(pour, number) => (accountId !== null && (mayWrite || mayRead) ? <PourNotes eventId={eventId} pour={pour} number={number} accountId={accountId} check={mark} mayWrite={mayWrite} draft={drafts[pour.pourId] ?? null} onDraft={(draft) => keep(pour.pourId, draft)} /> : null)}
             </EventWines>
             {mark && accountId !== null ? (
               <EventGuests
