@@ -1,11 +1,21 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { revokeResultSchema, setAccessResultSchema, type AccessRole, type TeamList } from "@/domains/setup/onboarding-contract";
 import { CARD, INPUT, sendSetup, useAnswerGuard, useHeldReason, useLeaveGuardWithWords } from "../setup/setup-api";
 import { AccessFields } from "./access-fields";
 import { MemberRow, type MemberAction } from "./member-row";
+import {
+  buildTeamVenueOptions,
+  countTeamRoles,
+  indexTeamMembers,
+  matchesVenueFilter,
+  matchTeamSearch,
+  TEAM_FILTER_MIN_MEMBERS,
+  TeamFilters,
+  type TeamRoleFilter,
+} from "./team-filters";
 
 const OUTCOME_TEXT = { granted: "Access given.", changed: "Access changed.", unchanged: "That person already had this access." } as const;
 type Outcome = { ok: true; text: string } | { ok: false; text: string };
@@ -19,11 +29,16 @@ export function TeamPanel({ businessName, team, version, cleared, venueId: linke
   const [waitingFor, setWaitingFor] = useState<number | null>(null);
   const [notice, setNotice] = useState<{ tone: "ok" | "risk"; text: string } | null>(null);
   const [email, setEmail] = useState("");
+  const [query, setQuery] = useState("");
+  const [roleFilter, setRoleFilter] = useState<TeamRoleFilter>("all");
+  const [venueFilter, setVenueFilter] = useState("");
   const [clearedAt, setClearedAt] = useState(cleared);
-  if (clearedAt !== cleared) { setClearedAt(cleared); setEmail(""); }
+  if (clearedAt !== cleared) { setClearedAt(cleared); setEmail(""); setQuery(""); setRoleFilter("all"); setVenueFilter(""); }
   const [role, setRole] = useState<AccessRole>("server");
   const [venueId, setVenueId] = useState(linked !== null ? linked : team.venues[0]?.venueId ?? "");
   const listHeading = useRef<HTMLHeadingElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const restoreFilterFocus = useRef(false);
   const acted = useRef(false);
   const latestVersion = useRef(version);
   useLayoutEffect(() => { latestVersion.current = version; }, [version]);
@@ -39,6 +54,51 @@ export function TeamPanel({ businessName, team, version, cleared, venueId: linke
   useLayoutEffect(() => { onBusy(busy); return () => onBusy(false); }, [busy, onBusy]);
   // A chosen venue that has closed has to be chosen again, never swapped for another one.
   const chosenVenue = team.venues.some((venue) => venue.venueId === venueId) ? venueId : "";
+
+  const indexedMembers = useMemo(() => indexTeamMembers(team.members), [team.members]);
+  const searchMatched = useMemo(() => matchTeamSearch(indexedMembers, query), [indexedMembers, query]);
+  const venueOptions = useMemo(
+    () => buildTeamVenueOptions(team.venues, team.members, searchMatched, roleFilter),
+    [team.venues, team.members, searchMatched, roleFilter],
+  );
+  const activeVenueFilter = venueOptions.some((option) => option.value === venueFilter) ? venueFilter : "";
+  const roleCounts = useMemo(() => countTeamRoles(searchMatched, activeVenueFilter), [searchMatched, activeVenueFilter]);
+  const visibleMembers = useMemo(
+    () => searchMatched
+      .filter(({ member }) => (roleFilter === "all" || member.role === roleFilter) && matchesVenueFilter(member, activeVenueFilter))
+      .map(({ member }) => member),
+    [searchMatched, roleFilter, activeVenueFilter],
+  );
+  const hasFilters = query !== "" || roleFilter !== "all" || activeVenueFilter !== "";
+  const showFilters = team.members.length >= TEAM_FILTER_MIN_MEMBERS || hasFilters;
+  const showCustomRole = roleFilter === "custom" || team.members.some((member) => member.role === "custom");
+  const filterStatusText = !hasFilters ? ""
+    : visibleMembers.length === 0 ? "No access entry matches these filters."
+    : `Showing ${visibleMembers.length} of ${team.members.length} ${team.members.length === 1 ? "access entry" : "access entries"}`;
+  const wasShowingFilters = useRef(showFilters);
+
+  useEffect(() => {
+    const collapsed = wasShowingFilters.current && !showFilters;
+    wasShowingFilters.current = showFilters;
+    if (restoreFilterFocus.current) {
+      restoreFilterFocus.current = false;
+      (searchInput.current ?? listHeading.current)?.focus();
+    } else if (collapsed && (!document.activeElement || document.activeElement === document.body)) {
+      listHeading.current?.focus();
+    }
+  }, [showFilters, hasFilters, query]);
+
+  function clearSearch() {
+    restoreFilterFocus.current = true;
+    setQuery("");
+  }
+
+  function clearFilters() {
+    restoreFilterFocus.current = true;
+    setQuery("");
+    setRoleFilter("all");
+    setVenueFilter("");
+  }
 
   // Removing someone, or moving them between one venue and all of them, takes their row and the focus in it off the
   // page: move on to the list's heading.
@@ -104,9 +164,38 @@ export function TeamPanel({ businessName, team, version, cleared, venueId: linke
       {notice ? <p ref={noticeLine} role={notice.tone === "risk" ? "alert" : "status"} className={`text-control ${notice.tone === "risk" ? "text-risk-ink" : "text-ready-ink"}`}>{notice.text}</p> : null}
       <section aria-labelledby="team-list">
         <h2 id="team-list" ref={listHeading} tabIndex={-1} className="focus-ring font-serif text-subheading break-words">Who has access to {businessName}</h2>
-        <ul className="mt-sm border-t border-rule">
-          {team.members.map((member) => <MemberRow key={member.grantId} member={member} venues={team.venues} busy={busy} onAction={onAction} />)}
-        </ul>
+        {showFilters ? (
+          <TeamFilters
+            searchRef={searchInput}
+            query={query}
+            onQuery={setQuery}
+            onClearQuery={clearSearch}
+            roleFilter={roleFilter}
+            onRoleFilter={setRoleFilter}
+            roleCounts={roleCounts}
+            showCustomRole={showCustomRole}
+            venueFilter={activeVenueFilter}
+            onVenueFilter={setVenueFilter}
+            venueOptions={venueOptions}
+            hasFilters={hasFilters}
+            onClearFilters={clearFilters}
+            hasMatches={visibleMembers.length > 0}
+          />
+        ) : null}
+        {/* Kept mounted outside conditional filters so screen readers announce the first filter and zero-result transitions. */}
+        <p aria-live="polite" aria-atomic="true" className={filterStatusText && visibleMembers.length > 0 ? "mt-sm text-body-sm text-ink-soft" : "sr-only"}>
+          {filterStatusText}
+        </p>
+        {visibleMembers.length === 0 && hasFilters ? (
+          <div className="mt-sm flex flex-wrap items-center justify-between gap-sm rounded-card border border-rule bg-surface p-md">
+            <p className="text-control text-ink-soft">No access entry matches these filters.</p>
+            <PressButton size="sm" onClick={clearFilters}>Clear filters</PressButton>
+          </div>
+        ) : (
+          <ul className="mt-sm border-t border-rule">
+            {visibleMembers.map((member) => <MemberRow key={member.grantId} member={member} venues={team.venues} busy={busy} onAction={onAction} />)}
+          </ul>
+        )}
       </section>
     </div>
   );
