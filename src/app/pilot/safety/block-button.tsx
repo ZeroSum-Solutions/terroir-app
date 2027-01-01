@@ -25,7 +25,7 @@ export type BlockButtonProps = {
 type Kind = "block" | "mute";
 const DONE = {
   block: { title: "Blocked", text: "You don’t see each other while you’re signed in. You can undo this on your Safety page, but a follow does not come back." },
-  mute: { title: "Muted", text: "They are out of your lists now. A chat you already have with them stays. You can undo this on your Safety page." },
+  mute: { title: "Muted", text: "They are out of your lists now, with any message request from them. A chat you are both in stays. You can undo this on your Safety page." },
 } as const satisfies Record<Kind, { title: string; text: string }>;
 
 /** Blocks a person, or mutes them instead. Shows nothing to a visitor. */
@@ -83,7 +83,7 @@ function Block({ memberId, accountId, onBlocked, onMuted, onUnsure }: { memberId
                 don’t tell them, but they may notice.
               </p>
               <p className={styles.text}>What you share with everyone can still be read by anyone who is signed out.</p>
-              <p className={styles.text}>Muting only takes them out of your lists. A chat you already have with them stays. They can’t tell.</p>
+              <p className={styles.text}>Muting only takes them out of your lists, with any message request from them. A chat you are both in stays. They can’t tell.</p>
               {problem ? <SheetProblem>{problem}</SheetProblem> : null}
               <div className={styles.actions}>
                 <PressButton tone="danger" busy={busy && asked === "block"} disabled={busy} onClick={() => choose("block")}>
