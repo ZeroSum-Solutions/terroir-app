@@ -15,11 +15,10 @@ import { ADD_ADDRESS } from "../../wines/find-address";
 import { keyOf, useFound } from "../../wines/use-found";
 import { entryAddress, readWine } from "../../wines/wines-api";
 import inbox from "../inbox.module.css";
+import { useSecondTapHeld } from "../second-tap-held";
 import styles from "./chat.module.css";
 import type { ChosenWine } from "./outbox";
 
-/** The second half of a double tap comes within this. */
-const DOUBLE_TAP_MS = 400;
 const SOFT = "text-control text-ink-soft";
 const TEXT_LINK = "inline-flex min-h-11 items-center justify-self-start text-control font-medium underline underline-offset-2 focus-ring";
 const PHOTOS_GO = "What you wrote stays here. Your photos don’t, so add them again when you come back.";
@@ -76,23 +75,6 @@ export function WineChoice({ hasPhotos, opener, onChoose, onClose }: {
       {picked ? <Vintages key={picked.wineId} wine={picked} onChoose={onChoose} onBack={() => setPicked(null)} /> : null}
     </SafetySheet>
   );
-}
-
-/** The second half of a double tap that closes the sheet would hit what it stood over: a message, or the button that sends one. */
-function useSecondTapHeld() {
-  useEffect(() => () => {
-    const until = performance.now() + DOUBLE_TAP_MS;
-    // The focus moves with the first of these two.
-    const parts = ["mousedown", "click"] as const;
-    const held = (event: MouseEvent) => {
-      if (performance.now() > until) return parts.forEach((part) => window.removeEventListener(part, held, true));
-      // `detail` is 0 for a press that came from the keyboard or a screen reader.
-      if (event.detail === 0) return;
-      event.preventDefault();
-      event.stopPropagation();
-    };
-    for (const part of parts) window.addEventListener(part, held, true);
-  }, []);
 }
 
 function About({ wine }: { wine: FoundWine }) {
