@@ -56,23 +56,54 @@ describe("searching", () => {
     expect(lines(shown)).toEqual([
       "6 bottles found.", "Château Test, Red 2015", "Test rack: Row 1, column 1", "Test rack: Row 1, column 3", "Test rack: Row 2, column 2 (2 bottles)", "2 bottles in Test kitchen without a slot",
     ]);
+    // The picture beside them shows where these are in the rack, all at once.
+    expect([...shown.querySelectorAll<HTMLElement>("[aria-hidden] [data-lit]")].map(({ dataset }) => dataset.lit)).toEqual(["1/1", "1/3", "2/2"]);
     const link = new URL(shown.querySelector("a")!.href, "http://test");
     expect([link.pathname, Object.fromEntries(link.searchParams)]).toEqual(["/pilot/storage/unit", { tenantId: server.cellar.tenantId, id: rack, bottle: red[1] }]);
+    // Each slot leads to its own bottle, and a pile to one of those in it.
+    const led = [...shown.querySelectorAll("a")].map(({ href }) => new URL(href, "http://test").searchParams.get("bottle"));
+    expect([led.slice(0, 2), led.length, [red[2], red[3]].includes(led[2]!)]).toEqual([[red[1], red[0]], 3, true]);
   });
 
-  it("tells the front of an opening from its back", async () => {
+  it("shows each rack with its own lights", async () => {
+    const other = await command(server, { kind: "create_unit", name: "Wide rack", look: "rack", placeId: kitchen, photo: null, rows: [{ ...plainRow, columns: 6 }, plainRow, plainRow] });
+    await put(rack, [red[0], at(1, 3)]);
+    await put(other, [red[1], at(3, 1)], [red[2], at(1, 6)]);
+    units = await allUnits();
+    const shown = await search("red");
+    const racks = [...shown.querySelectorAll("li > div")].map((one) => [one.querySelector("a")!.textContent, one.querySelectorAll("[style*='--columns']").length, [...one.querySelectorAll<HTMLElement>("[data-lit]")].map(({ dataset }) => dataset.lit)]);
+    expect(racks).toEqual([["Test rack: Row 1, column 3", 2, ["1/3"]], ["Wide rack: Row 1, column 6", 3, ["1/6", "3/1"]]]);
+  });
+
+  it("lights only the slots of the wine beside it, in the right one of two racks with one name", async () => {
+    const attic = await server.world.addPlace(server.cellar, "Test attic");
+    const twin = await command(server, { kind: "create_unit", name: "Test rack", look: "rack", placeId: attic, photo: null, rows: [plainRow, plainRow, plainRow] });
+    const [blue] = await server.world.addBottles(server.cellar, kitchen, wine("Blue"), 1);
+    const [green] = await server.world.addBottles(server.cellar, attic, wine("Green"), 1);
+    await put(rack, [red[0], at(1, 3)], [blue, at(1, 1)]);
+    await put(twin, [green, at(3, 4)]);
+    units = await allUnits();
+    const shown = await search("test");
+    const racks = [...shown.querySelectorAll("li > div")].map((one) => [one.querySelectorAll("[style*='--columns']").length, [...one.querySelectorAll<HTMLElement>("[data-lit]")].map(({ dataset }) => dataset.lit)]);
+    expect(racks).toEqual([[2, ["1/1"]], [3, ["3/4"]], [2, ["1/3"]]]);
+  });
+
+  it("tells the front of an opening from its back, and lights it once", async () => {
     const deep = await command(server, { kind: "create_unit", name: "Deep rack", look: "rack", placeId: kitchen, photo: null, rows: [{ ...plainRow, holds: 2 }] });
     units = await allUnits();
     const [low, high] = [red[0], red[1]].sort();
     await put(deep, [low, at(1, 4, 2)], [high, at(1, 4, 1)]);
     const shown = await search("red");
     expect([...shown.querySelectorAll("a")].map(({ textContent }) => textContent)).toEqual(["Deep rack: Row 1, column 4, front", "Deep rack: Row 1, column 4, back"]);
+    expect(shown.querySelectorAll("[data-lit]").length).toBe(1);
   });
 
   it("names a slot of a rack that was added after the list was read", async () => {
     await put(rack, [red[0], at(1, 3)]);
     units = [];
-    expect(lines(await search("red"))).toContain("Test rack: Row 1, column 3");
+    const shown = await search("red");
+    expect(lines(shown)).toContain("Test rack: Row 1, column 3");
+    expect(shown.querySelector("[data-lit]")).toBeNull();
   });
 
   it("asks nothing before something is typed, and once after the last letter", async () => {
@@ -100,6 +131,8 @@ describe("searching", () => {
     await click(button("Try again"));
     await wait();
     expect(alerts()).toEqual([]);
+    // The button is gone after the last page, and the first new wine has the focus.
+    expect([document.activeElement?.tagName, document.activeElement?.querySelector("p")?.textContent]).toEqual(["LI", "Château Test, Red 2015"]);
     expect(lines(shown)).toEqual(["66 bottles found.", "Château Test, Amber 2015", "60 bottles in Test kitchen without a slot", "Château Test, Red 2015", "6 bottles in Test kitchen without a slot"]);
   });
 });

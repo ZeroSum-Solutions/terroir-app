@@ -7,6 +7,7 @@ import type { StorageRead, StorageUnit } from "@/domains/pilot/storage/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { CARD } from "../setup/setup-api";
 import { MoreBottles } from "./more-bottles";
+import { RackModel } from "./rack-model";
 import { SearchField } from "./search-field";
 import { byWine, goesOn } from "./slots";
 import { count, foundHref, placeWords } from "./unit-words";
@@ -69,22 +70,31 @@ function Results({ cellar, search, typing, units }: { cellar: Cellar; search: st
         <ul ref={list} className="grid gap-md">
           {wines.map((wine) => {
             const many = (bottles: number) => (next !== null && goesOn(wine.rows, all) ? `${bottles.toLocaleString("en")} or more bottles` : count(bottles, "bottle", "bottles"));
+            const without = loose(wine.rows);
             return (
               <li key={wine.packageId} tabIndex={-1} className="focus-ring grid gap-2xs text-control">
                 <p className="font-medium wrap-anywhere">{wine.words}</p>
-                <ul>
-                  {inSlots(wine.rows).map(({ spot, place, bottles: [first, ...others] }) => {
-                    const href = foundHref(cellar.tenantId, spot.unitId, first);
-                    return (
-                      <li key={first}>
-                        <Link href={href} onClick={guarded(href)} className="inline-flex min-h-11 items-center py-xs underline wrap-anywhere focus-ring">
-                          {spot.unitName}{twice.has(spot.unitName) ? ` in ${place}` : ""}: {spot.slotName}{others.length > 0 ? ` (${many(others.length + 1)})` : ""}
-                        </Link>
-                      </li>
-                    );
-                  })}
-                  {loose(wine.rows).map(([place, bottles]) => <li key={place} className="flex min-h-11 items-center text-ink-soft wrap-anywhere">{many(bottles)} in {place} without a slot</li>)}
-                </ul>
+                {inUnits(wine.rows).map(([unitId, slots]) => {
+                  const rack = units.find((unit) => unit.unitId === unitId);
+                  return (
+                    <div key={unitId} className="flex items-start gap-md">
+                      {rack ? <span className="block w-16 shrink-0 py-xs"><RackModel rows={rack.rows} lit={slots.map(({ spot }) => spot)} /></span> : null}
+                      <ul className="min-w-0">
+                        {slots.map(({ spot, place, bottles: [first, ...others] }) => {
+                          const href = foundHref(cellar.tenantId, unitId, first);
+                          return (
+                            <li key={first}>
+                              <Link href={href} onClick={guarded(href)} className="inline-flex min-h-11 items-center py-xs underline wrap-anywhere focus-ring">
+                                {spot.unitName}{twice.has(spot.unitName) ? ` in ${place}` : ""}: {spot.slotName}{others.length > 0 ? ` (${many(others.length + 1)})` : ""}
+                              </Link>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  );
+                })}
+                {without.length > 0 ? <ul>{without.map(([place, bottles]) => <li key={place} className="flex min-h-11 items-center text-ink-soft wrap-anywhere">{many(bottles)} in {place} without a slot</li>)}</ul> : null}
               </li>
             );
           })}
@@ -106,15 +116,18 @@ function sameNames(units: readonly StorageUnit[], rows: readonly Found[]): Set<s
   for (const { spot } of rows) if (spot) add(spot.unitName, spot.unitId);
   return new Set([...named].filter(([, ids]) => ids.size > 1).map(([name]) => name));
 }
-/** Bottles in one pile are one line. The lines go by unit, and in a unit from the first slot to the last. */
-function inSlots(rows: readonly Found[]) {
+/** The slots of each unit, from the first to the last. Bottles in one pile are one line. */
+function inUnits(rows: readonly Found[]) {
   const slots = new Map<string, { spot: NonNullable<Found["spot"]>; place: string; bottles: string[] }>();
   for (const { spot, place, bottle } of rows) {
     if (!spot) continue;
     const key = `${spot.unitId}/${spot.row}/${spot.column}/${spot.place}`;
     slots.set(key, { spot, place: placeWords(place.path), bottles: [...(slots.get(key)?.bottles ?? []), bottle.bottleId] });
   }
-  return [...slots.values()].sort(({ spot: a }, { spot: b }) => a.unitName.localeCompare(b.unitName, "en") || a.unitId.localeCompare(b.unitId) || a.row - b.row || a.column - b.column || (a.place ?? 0) - (b.place ?? 0));
+  const lines = [...slots.values()].sort(({ spot: a }, { spot: b }) => a.unitName.localeCompare(b.unitName, "en") || a.unitId.localeCompare(b.unitId) || a.row - b.row || a.column - b.column || (a.place ?? 0) - (b.place ?? 0));
+  const units = new Map<string, typeof lines>();
+  for (const line of lines) units.set(line.spot.unitId, [...(units.get(line.spot.unitId) ?? []), line]);
+  return [...units];
 }
 function loose(rows: readonly Found[]): [string, number][] {
   const places = new Map<string, number>();
