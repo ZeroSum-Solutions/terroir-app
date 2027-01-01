@@ -42,7 +42,8 @@ import { PRODUCER_ROLES } from "./rules";
  *   - An invitation names the manager who sent it.
  *   - A review of the producer's own wine says that its writer works or worked there, also after they left, while the page is
  *     hidden, and when they joined after they wrote it. The screens of a review, a claim and an invitation say so first.
- *   - Moderators see who made a claim and that person's role on the team now. Safety's desk names no author of a reported page.
+ *   - Moderators see who made a claim and that person's role on the team now. Safety's desk names no author of a reported page. Of
+ *     a reported post that was written as one it names the writer, whom a moderator can warn or suspend, and the page.
  *   Three things would give a person away without a name:
  *   - A photo on a page, or on anything written as it, has no other use, on no item of any kind: when either item is one of
  *     these, `attach_media` answers MEDIA_NOT_FOUND for a photo that is new to it and used elsewhere. A picker uploads anew.
@@ -53,11 +54,13 @@ import { PRODUCER_ROLES } from "./rules";
  *   for the signed-in person alone, with the action named beside it below and the kind `producer_page`. What another person
  *   needs, such as a claimant, is looked up: `use_allowance` locks the signed-in account, whoever it is asked about. These never
  *   ask it: leaving, taking back a claim or an invitation, saying no to one, and deleting a post or a lesson. So age, consent,
- *   suspension, the switch, an allowance and a hidden page refuse none of them. Where a role is needed they ask `page_role` and
- *   not `assert_page_act`, and who has none gets the same answer from both. Moderators' commands ask only what MODERATORS says.
- *   Somebody who is SUSPENDED does nothing for a team and reads nothing of it: `team`, `history` and `withdraw_invite` are
- *   SAFETY_SUSPENDED, and a hidden page is PRODUCER_NOT_FOUND. They can still read `mine`, `my_claims` and `my_invites`, and
- *   leave, take back a claim or say no, or they could never go.
+ *   suspension, the switch, an allowance and a hidden page refuse none of them, except that somebody who is suspended can't take
+ *   back an invitation or delete a colleague's post. Where a role is needed they ask `page_role` and not `assert_page_act`, and
+ *   who has none gets the same answer from both. Moderators' commands ask only what MODERATORS says.
+ *   Somebody who is SUSPENDED does nothing for a team and reads nothing of it: `team`, `history`, `withdraw_invite` and deleting a
+ *   post that a colleague wrote are SAFETY_SUSPENDED, and a hidden page is PRODUCER_NOT_FOUND. They can still read `mine`,
+ *   `my_claims` and `my_invites`, delete a post of their own, and leave, take back a claim or say no, or they could never go.
+ *   For a page's lesson the rules of Learn's port count.
  * WHAT A SCREEN SHOWED. An old tab must not do to a new thing what its reader decided about an earlier one. So a command names
  *   the claim, the invitation or the place on the team by its own id, which is checked under the page's lock. Every new claim,
  *   invitation and place has another id, also for the same person in the same role. An invitation or a claim that is another by
@@ -366,6 +369,8 @@ export interface ProducersPort {
  *     transaction ends, so a post and the removal of its writer never pass each other. To write a message, `lock_pair` with the
  *     person who wrote to the page comes before that, and a look for a block between the two after it.
  *   - It holds the page id and the team id, and shows only while the page does and that team's claim was not taken away.
+ *   - To change or delete a post asks `mayChange` before any wait, so that whoever may not waits for nobody. Then it takes the
+ *     page's lock, then the post's, and asks again. A manager who is removed at that moment deletes nothing any more.
  *   - The label of a review goes by the member id that wrote it, and not by the person. By the person, it would tell who wrote
  *     the review of a "Former member". A team counts while its page is hidden, but not when its claim was taken away.
  *   - `producer_invite` goes to the invited person. `producer_claim` goes to the claimant, to everybody whose claim a yes closed,

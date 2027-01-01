@@ -1,7 +1,7 @@
 import type { Person } from "@/domains/pilot/people/port";
 import { actRefusal, type Reason } from "@/domains/pilot/safety/port";
 import {
-  pageActRefusal, producerNameKey,
+  mayChange, pageActRefusal, producerNameKey,
   type ClaimState, type HistoryAct, type PageAct, type ProducerAnswer, type ProducerRefusalCode, type ProducerResult, type ProducerRole,
   type ProducersPort,
 } from "./port";
@@ -50,8 +50,9 @@ export interface ProducersWorld {
   mergeWines(goes: string, stays: string): Promise<void>;
   addPhoto(accountId: string, used?: boolean): Promise<string>;
   follow(accountId: string, pageId: string): Promise<void>;
-  /** What Feed does with `assert_page_act` and `page_shows`: writes a post as the page, and says whether readers get it. */
+  /** What Feed does with `assert_page_act`, `mayChange` and `page_shows`: writes a post as the page, deletes one, and says whether readers get it. */
   writePost(accountId: string, pageId: string): Promise<ProducerAnswer<string>>;
+  deletePost(accountId: string, postId: string): Promise<ProducerAnswer<void>>;
   postShows(postId: string): Promise<boolean>;
   onWineTeam(memberId: string, wineId: string, since: string): Promise<boolean>;
   /** The words of a claim as they are stored, to see that they were wiped. */
@@ -88,7 +89,7 @@ export abstract class HeldWorld implements ProducersWorld {
   protected readonly photos = new Map<string, { owner: string; usedOn: string | null }>();
   protected readonly follows = new Set<string>();
   private readonly blocks = new Set<string>();
-  private readonly posts = new Map<string, { pageId: string; teamId: string }>();
+  private readonly posts = new Map<string, { pageId: string; teamId: string; memberId: string }>();
   private switchedOn = true;
   private last = 0;
 
@@ -150,14 +151,26 @@ export abstract class HeldWorld implements ProducersWorld {
       const { team } = this.acting(account, pageId, "announce");
       this.standing(account, true);
       const itemId = crypto.randomUUID();
-      this.posts.set(itemId, { pageId, teamId: team.claimId });
+      this.posts.set(itemId, { pageId, teamId: team.claimId, memberId });
       this.note(team.claimId, "post_written", memberId, { itemId });
       return itemId;
     });
   }
+  async deletePost(accountId: string, postId: string) {
+    return settle(() => {
+      const { account, memberId } = this.joined(accountId);
+      const { pageId, teamId, memberId: writer } = this.posts.get(postId) ?? refuse("PRODUCER_NOT_FOUND");
+      const role = this.placeOf(accountId, pageId)?.role ?? null, wroteIt = writer === memberId;
+      if (!mayChange({ item: "post", act: "delete", role, wroteIt, sameTeam: this.teamOf(pageId)?.claimId === teamId })) return refuse("PRODUCER_NOT_FOUND");
+      // Nothing else is asked of whoever wrote it, or they could never take it back.
+      if (!wroteIt && account.suspended) return refuse("SAFETY_SUSPENDED");
+      this.posts.delete(postId);
+      this.note(teamId, "post_deleted", memberId, { itemId: postId });
+    });
+  }
   async postShows(postId: string) {
-    const { pageId, teamId } = this.posts.get(postId)!;
-    return this.pages.get(pageId)!.hiddenFor === null && this.claimBy(teamId).state !== "taken_away";
+    const post = this.posts.get(postId);
+    return post !== undefined && this.pages.get(post.pageId)!.hiddenFor === null && this.claimBy(post.teamId).state !== "taken_away";
   }
   async onWineTeam(memberId: string, wineId: string, since: string) {
     const standing = this.standingWine(wineId);

@@ -174,6 +174,23 @@ function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld
       ]);
     });
 
+    it("is known for a post that is deleted too: by its writer also while they are suspended, by another manager only while they aren't", async () => {
+      const { mia, will, pageId } = await withTeam();
+      const gone = { ok: false, refusal: "PRODUCER_NOT_FOUND" }, done = { ok: true };
+      const [first, second, managers] = [await post(will, pageId), await post(will, pageId), await post(mia, pageId)];
+      const drop = (who: Hands, postId: string) => world().deletePost(who.accountId, postId);
+      expect([await drop(await member("stranger"), first), await drop(will, managers)]).toEqual([gone, gone]);
+      for (const { accountId } of [mia, will]) await world().setStanding(accountId, { suspended: true });
+      expect(await drop(mia, first)).toEqual({ ok: false, refusal: "SAFETY_SUSPENDED" });
+      expect([await world().postShows(first), await drop(will, first), await drop(mia, managers)]).toMatchObject([true, done, done]);
+      for (const { accountId } of [mia, will]) await world().setStanding(accountId, { suspended: false });
+      expect([await drop(mia, second), await drop(mia, second), await world().postShows(second)]).toMatchObject([done, gone, false]);
+      const by = ({ memberId }: Hands) => ({ state: "member", memberId });
+      expect((await mia.read({ view: "history", id: pageId })).rows.slice(0, 3)).toMatchObject([
+        { act: "post_deleted", by: by(mia), about: null, itemId: second }, { act: "post_deleted", by: by(mia), itemId: managers }, { act: "post_deleted", by: by(will), itemId: first },
+      ]);
+    });
+
     it("is never told to anybody else, and not to the next team", async () => {
       const { mia, will, pageId, claimId } = await withTeam();
       await save(mia, pageId, { about: "Words." });
