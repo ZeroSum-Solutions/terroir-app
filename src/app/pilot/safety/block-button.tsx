@@ -68,6 +68,7 @@ function Block({ memberId, accountId, onBlocked, onMuted, onUnsure }: { memberId
     setSaved(null);
     setMaybeBlocked(false);
     setMaybeMuted(false);
+    setIsSuspended(false);
     reset();
     if (saved === "block") { onBlocked?.(); return; }
     if (saved === "mute") onMuted?.();

@@ -62,6 +62,12 @@ describe("the block button", () => {
     clock.mockReturnValue(performance.now() + 500);
     await tap(mute);
     expect(server.sent).toMatchObject([{ command: { kind: "mute" } }]);
+    // The suspension may be over by the next time, so it is asked again, and no answer says nothing.
+    await click(button("Close"));
+    server.nextRead = [new Response(null, { status: 502 })];
+    await click(button("Block or mute"));
+    await settle();
+    expect(own()).toBe(false);
   });
 
   it("mutes instead, which closes nothing and does not count as a block", async () => {
