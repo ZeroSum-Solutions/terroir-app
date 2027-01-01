@@ -114,6 +114,23 @@ describe("who sees what", () => {
     expect(JSON.stringify(rows)).not.toContain(member(bo));
   });
 
+  it("goes by whom a page or a club lets in, before the audience, and no count or mark tells", async () => {
+    for (const reader of [ana, bo, cy]) await watch(reader);
+    const before = await open(ana);
+    const [hidden, lost] = [post(bo, { source: producer, letsIn: [member(bo), member(cy)] }), post(bo, { source: producer, letsIn: [] })];
+    const inClub = tasting({ letsIn: [member(cy)] });
+    expect(await open(ana)).toEqual(before);
+    expect((await watched(ana))[0].watch).toEqual(before.watch);
+    expect(await idsOf(null)).toEqual([]);
+    // The team still reads what it wrote while the page is hidden. After a false claim nobody does, the writer neither.
+    expect([await idsOf(bo), await idsOf(cy)]).toEqual([[hidden.id], [inClub.id, hidden.id]]);
+    [hidden, lost, inClub].forEach((item) => { item.letsIn = null; });
+    expect(await idsOf(ana)).toEqual([inClub.id, lost.id, hidden.id]);
+    hidden.audience = "members";
+    hidden.letsIn = [member(cy)];
+    expect([await idsOf(null), await idsOf(cy)]).toEqual([[inClub.id, lost.id], [inClub.id, lost.id, hidden.id]]);
+  });
+
   it("goes by the reader's own mutes and follows, not by those of the writer", async () => {
     const { id } = post(bo);
     post(bo, { audience: "followers" });
