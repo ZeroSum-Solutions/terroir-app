@@ -86,7 +86,7 @@ describe("reading a chat", () => {
     await run(server.world, server.ana, { kind: "send", to: { kind: "chat", chatId }, text: "Taste this", wine, photos });
     const mine = await say(chatId, "bo", "I will");
     const page = await open(chatId);
-    expect(messages()).toEqual(["Ana: Taste thisClos Exemple Les Terrasses 2019", "You: I will"]);
+    expect(messages()).toEqual(["Ana: Taste thisClos Exemple, Les Terrasses, 2019", "You: I will"]);
     expect(page.querySelector("img")?.getAttribute("alt")).toBe("The label");
     expect(page.querySelector(`a[href="/pilot/wines?id=${wine.wineId}&edition=${wine.editionId}"]`)).not.toBeNull();
     expect(page.querySelector("h2 a")?.getAttribute("href")).toBe(`/pilot/people?id=${server.ana.memberId}`);

@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { answered, asked, behind, carryWords, doubt, keepOutbox, moveOutbox, openOutbox, outcomeOf, setOff, toChange, unsentPlaces, withOutcome, type Answered, type Outgoing } from "./outbox";
+import {
+  answered, asked, behind, canComeBack, carryWords, doubt, isUnsent, keepOutbox, moveOutbox, openOutbox, outcomeOf, setOff, toChange, unsentPlaces, withOutcome, type Answered,
+  type Outgoing,
+} from "./outbox";
 
 const me = crypto.randomUUID();
 const chatId = crypto.randomUUID();
@@ -49,6 +52,52 @@ describe("what waits in the tab", () => {
     expect(texts(behind(entries, one))).toEqual(["Two"]);
     const changed = toChange({ draft: "more", entries }, one);
     expect([changed.draft, texts(changed.entries)]).toEqual(["One\nTwo\nmore", ["Before", "Three"]]);
+  });
+
+  it("takes the wine along with the words, and keeps the others by their words where there are more", () => {
+    const [red, white, own] = ["Red", "White", "Own"].map((words) => ({ wineId: crypto.randomUUID(), editionId: null, words }));
+    const withWine = ({ words, ...wine }: typeof red, text: string | null, more: Partial<Outgoing> = {}): Outgoing => {
+      const one = message(text, more);
+      return { ...one, command: { ...one.command, wine }, wineWords: words };
+    };
+    const [first, second] = [withWine(red, null, { refused: REFUSED }), withWine(white, "Two")];
+    const box = { draft: "more", wine: own, entries: [first, second] };
+    expect(toChange(box, first)).toEqual({ draft: "Two\nWhite\nmore\nOwn", wine: red, entries: [] });
+    // The same wine is one wine.
+    expect(toChange({ ...box, wine: red }, first)).toEqual({ draft: "Two\nWhite\nmore", wine: red, entries: [] });
+    // One that is gone would be refused again, whichever message or draft it is in.
+    const gone = withWine(red, "One", { refused: { code: "INBOX_WINE_NOT_FOUND", words: "Gone." } });
+    expect(toChange({ draft: "more", wine: red, entries: [gone, withWine(red, "Two")] }, gone)).toEqual({ draft: "One\nTwo\nmore", entries: [] });
+    expect(toChange({ draft: "more", wine: { ...red, editionId: crypto.randomUUID() }, entries: [gone] }, gone).wine?.words).toBe("Red");
+    expect([canComeBack(gone), canComeBack(withWine(red, null, { refused: gone.refused })), canComeBack(first)]).toEqual([true, false, true]);
+
+    expect(carryWords(me, box, person)).toEqual({ draft: "", entries: [] });
+    expect(openOutbox(me, person)).toEqual({ draft: "Two\nWhite\nmore\nOwn", wine: red, entries: [] });
+    // The words that come there are about their own wine, and not about one that waited there.
+    keepOutbox(me, person, { draft: "before", wine: red, entries: [] });
+    carryWords(me, { draft: "again", wine: white, entries: [] }, person);
+    expect(openOutbox(me, person)).toEqual({ draft: "before\nRed\nagain", wine: white, entries: [] });
+    carryWords(me, { draft: "and again", entries: [withWine(own, "Gone", { refused: gone.refused })] }, person);
+    expect(openOutbox(me, person)).toEqual({ draft: "before\nRed\nagain\nGone\nand again", wine: white, entries: [] });
+    keepOutbox(me, chat, { draft: "", wine: own, entries: [] });
+    const all = { draft: "before\nRed\nagain\nGone\nand again\nOwn", wine: white, entries: [] };
+    expect([moveOutbox(me, person, chat, openOutbox(me, person)), openOutbox(me, chat), openOutbox(me, person)]).toEqual([all, all, { draft: "", entries: [] }]);
+  });
+
+  it("keeps a wine alone in the tab, and names a message that has nothing else by it", () => {
+    const wine = { wineId: crypto.randomUUID(), editionId: crypto.randomUUID() };
+    const box = { draft: "", wine: { ...wine, words: "Clos Exemple, Cuvée, 2019" }, entries: [] };
+    expect(isUnsent(box)).toBe(true);
+    keepOutbox(me, chat, box);
+    expect([openOutbox(me, chat), unsentPlaces(me)]).toEqual([box, []]);
+    const one = message(null);
+    keepOutbox(me, chat, { draft: "", entries: [{ ...one, command: { ...one.command, wine }, wineWords: box.wine.words }] });
+    expect(unsentPlaces(me)).toEqual([{ place: chat, how: "untried", words: box.wine.words }]);
+    // The answer to it leaves a newer wine alone.
+    const sent = message("Sent before");
+    keepOutbox(me, chat, { ...box, entries: [sent] });
+    answered(ok(sent));
+    expect(openOutbox(me, chat)).toEqual(box);
   });
 
   it("asks about one that may have arrived in other words than about one that was never sent", () => {

@@ -96,7 +96,7 @@ export function WithPerson({ memberId, accountId, check, onLed, onMade }: WithPe
       <OutgoingList key="outgoing" {...outgoing} canSend={message !== "wait"} canWrite={message !== "wait"} takesPhotos={message === "at_once"} />
       {/* The chat begins with one message, and the page goes there as soon as it has arrived. */}
       {outbox.entries.length > 0 ? null : message === "wait" ? <p className="text-control">They haven’t answered your first message yet.</p>
-        : <Composer mode={message} name={name} accountId={accountId} to={{ kind: "member", memberId, from }} draft={outbox.draft} write={outbox.write} post={outbox.post} />}
+        : <Composer mode={message} name={name} accountId={accountId} to={{ kind: "member", memberId, from }} draft={outbox.draft} write={outbox.write} wine={outbox.wine ?? null} choose={outbox.choose} post={outbox.post} />}
     </div>
   );
 }

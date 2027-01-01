@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 
+import { wineWords } from "@/domains/pilot/wines/port";
+
 import { BlockButton } from "../safety/block-button";
 import { ReportButton } from "../safety/report-button";
 import { emptyPlace, isUnsent, openOutbox, restPlace } from "./chat/outbox";
 import styles from "./inbox.module.css";
-import { GONE_WORDS, nameOf, when, wineHref, wineLine, type ChatRow } from "./inbox-words";
+import { GONE_WORDS, nameOf, when, wineHref, type ChatRow } from "./inbox-words";
 import { RequestAnswer } from "./request-answer";
 
 export type RequestCardProps = {
@@ -32,7 +34,7 @@ export function RequestCard({ row, accountId, onYes, onUnsure, onGone, onBlocked
         <span className={styles.time}>{when(at)}</span>
       </div>
       {last?.state === "shown" && last.text !== null ? <p className={styles.words} dir="auto">{last.text}</p> : null}
-      {last?.state === "shown" && last.wine ? <Link href={wineHref(last.wine)} prefetch={false} className={`${styles.wine} focus-ring`}>{wineLine(last.wine)}</Link> : null}
+      {last?.state === "shown" && last.wine ? <Link href={wineHref(last.wine)} prefetch={false} className={`${styles.wine} focus-ring`}>{wineWords(last.wine)}</Link> : null}
       {last?.state === "shown" && last.text === null && last.wine === null ? <p className="text-ink-soft">{GONE_WORDS}</p> : null}
       <RequestAnswer chatId={chatId} accountId={accountId} name={name} unsent={isUnsent(openOutbox(accountId, place))} rest={() => restPlace(accountId, place)}
         onYes={onYes} onUnsure={onUnsure} onNo={(words) => { emptyPlace(accountId, place); onGone(words); }} onMissing={onGone} />
