@@ -12,6 +12,8 @@ import { endingsNow, keepAgain } from "./signed-in";
 const INBOX_API = "/api/pilot/inbox";
 /** After this long without an answer the outcome is unknown, never a failure. */
 const SEND_LIMIT_MS = 20_000;
+/** When to ask again after no answer, where no list is read over and over. */
+export const ASK_AGAIN_MS = 5_000;
 
 /** `unknown`: it may have been done. The same request, with its key, can be sent again without doing it twice. */
 export type Refused = { ok: false; code: InboxRefusalCode | "not_ready" | "refused" | "unknown"; words: string };
@@ -22,6 +24,8 @@ const UNKNOWN: Refused = {
   ok: false, code: "unknown", words: "We didn’t get a clear answer, so we don’t know if this was saved. Check the connection and try again. Nothing is done twice.",
 };
 const NOT_READ: Refused = { ok: false, code: "unknown", words: "We couldn’t load this. Check the connection, then try again." };
+/** A refusal that stands in place of the page stays when the next read gets no answer: that says nothing against it. */
+export const stillRefused = (said: Refused | null, next: Refused | null): boolean => said !== null && said.code !== "unknown" && next?.code === "unknown";
 const refusalSchema = z.object({ code: z.string() });
 
 function refusedWith(status: number, body: unknown): Refused {

@@ -2,6 +2,7 @@ import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { INBOX_PAGE, INBOX_REFUSALS } from "@/domains/pilot/inbox/port";
+import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, click } from "@/test/render";
 
 import { button, pressInSheet, run, settle, write } from "../inbox-test-helpers";
@@ -258,7 +259,7 @@ describe("where the keyboard goes when a button goes", () => {
     expect([await atAna(chatId), focused()]).toEqual([["One"], "You: One"]);
   });
 
-  it.each(["was turned off", "can't find the chat"])("stays where it was on a page that says why, when the tab is shown again and the account %s", async (why) => {
+  it.each([["was turned off", "the same"], ["was turned off", "none"], ["can't find the chat", "the same"], ["can't find the chat", "none"]])("stays where it was on a page that says why, when the tab is shown again, the account %s and the answer is %s", async (why, what) => {
     const chatId = await talk();
     await open(`id=${chatId}`);
     server.next = ["lost", "lost", "lost", "lost"];
@@ -269,12 +270,31 @@ describe("where the keyboard goes when a button goes", () => {
     await cleanup();
     await open(`id=${chatId}`);
     button("Throw it away").focus();
-    const slow = late(refusal(why === "was turned off" ? "SETUP_ACTOR_DISABLED" : "INBOX_NOT_FOUND"));
+    const slow = late(what === "none" ? failure() : refusal(why === "was turned off" ? "SETUP_ACTOR_DISABLED" : "INBOX_NOT_FOUND"));
     server.nextRead = [slow.promise as Promise<Response>];
     await again();
     expect([outgoing(), document.activeElement?.textContent]).toEqual([["You: One", "You: Two"], "Throw it away"]);
     await slow.arrive();
     expect([outgoing(), document.activeElement?.textContent]).toEqual([["You: One", "You: Two"], "Throw it away"]);
+  });
+
+  it("stays there on the page of a first message too, which comes back by itself once the account is on again", async () => {
+    const wait = await openWithClock(`with=${server.ana.memberId}`);
+    server.next = ["lost", "lost", "lost", "lost"];
+    await type("One");
+    await click(button("Send"));
+    await server.world.set(server.bo.accountId, { turnedOff: true });
+    await act(async () => requestPilotVisibilityCheck());
+    await wait(100);
+    button("Throw it away").focus();
+    await server.world.set(server.bo.accountId, { turnedOff: false });
+    server.nextRead = [failure()];
+    await act(async () => requestPilotVisibilityCheck());
+    await wait(100);
+    expect([outgoing(), document.activeElement?.textContent]).toEqual([["You: One"], "Throw it away"]);
+    await wait(6_000);
+    expect(page()).not.toContain("turned off");
+    expect(buttons()).toContain("Send again");
   });
 
   it("goes on at the next message, and then at why, when the account is turned off and one is thrown away", async () => {

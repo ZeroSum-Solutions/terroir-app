@@ -7,6 +7,7 @@ import { useEffect, useRef } from "react";
 import { focusIsFree } from "../safety/free-focus";
 import { usePressGuard } from "../safety/settled-press";
 import { SignedInOnly } from "../safety/signed-in-only";
+import { showsUnsent } from "./chat/outgoing-list";
 import { ChatList } from "./chat-list";
 import { GONE_HREF } from "./gone-message";
 import styles from "./inbox.module.css";
@@ -47,7 +48,14 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
     if (before.current !== open && open === "received" && focusIsFree(null)) page.current?.querySelector<HTMLElement>("h2")?.focus();
     before.current = open;
   }, [open]);
-  if (refused && stops(refused)) return <Stopped refused={refused} />;
+  if (refused && stops(refused)) {
+    return (
+      <div className="grid gap-md">
+        <Stopped refused={refused} />
+        {showsUnsent(refused) ? <Unsent accountId={accountId} isOff onMoved={moved} /> : null}
+      </div>
+    );
+  }
   return (
     <>
       <nav aria-label="Inbox" className={styles.views}>

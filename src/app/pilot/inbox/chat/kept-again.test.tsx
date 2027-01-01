@@ -68,6 +68,16 @@ describe("what is typed here once the server said that nobody is signed in", () 
     expect(field()?.value).toBe("A long message");
   });
 
+  it("is kept again a little later, when the same word comes twice and nothing else is read", async () => {
+    const query = `with=${server.ana.memberId}`;
+    const wait = await openWithClock(query);
+    for (let n = 0; n < 2; n += 1) { await endSignIn(); await wait(1_000); }
+    await type("A long message");
+    expect(kept()).toBe("");
+    await wait(60_000);
+    expect([field()?.value, kept().includes("A long message")]).toEqual(["A long message", true]);
+  });
+
   it("asks who is there once and not for ever, when each answer brings the same word", async () => {
     const asked = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/pilot/account").length;
     const wait = await openWithClock(`with=${server.ana.memberId}`);

@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import type { InboxRead } from "@/domains/pilot/inbox/port";
 
-import { readInbox, type Refused } from "../inbox-api";
+import { ASK_AGAIN_MS, readInbox, stillRefused, type Refused } from "../inbox-api";
 import inbox from "../inbox.module.css";
 import { chatHref, nameOf } from "../inbox-words";
 import { stops } from "../stopped";
@@ -53,15 +53,20 @@ export function WithPerson({ memberId, accountId, check, onLed, onMade }: WithPe
 
   useEffect(() => {
     const stop = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     void readInbox({ view: "with", id: memberId }, accountId, stop.signal).then((sent) => {
       if (stop.signal.aborted) return;
       recheck(sent.ok ? null : sent.code);
       if (sent.ok && sent.value.chatId !== null) return setChatId(sent.value.chatId);
-      setProblem(sent.ok ? null : sent);
+      setProblem((said) => (sent.ok ? null : stillRefused(said, sent) ? said : sent));
       if (sent.ok) setFound(sent.value);
       else if (sent.code !== "unknown") setFound(null);
+      else timer = setTimeout(() => setTries((count) => count + 1), ASK_AGAIN_MS);
     }, () => undefined);
-    return () => stop.abort();
+    return () => {
+      stop.abort();
+      clearTimeout(timer);
+    };
   }, [memberId, accountId, check, tries, recheck]);
 
   if (problem && stops(problem)) return <StoppedChat refused={problem} outbox={outbox} page={{ ...around, onClickCapture: settledPress }} />;

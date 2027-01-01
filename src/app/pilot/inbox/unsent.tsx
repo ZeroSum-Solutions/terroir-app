@@ -15,7 +15,7 @@ function shortened(words: string): string {
 }
 
 /** The way back to messages that are not settled. They go out only while their chat is open, and some wait for the person's word. */
-export function Unsent({ accountId, onMoved }: { accountId: string; /** What stands below has just moved. */ onMoved: () => void }) {
+export function Unsent({ accountId, isOff = false, onMoved }: { accountId: string; /** The account is turned off, so nothing goes out now. */ isOff?: boolean; /** What stands below has just moved. */ onMoved: () => void }) {
   const [places, setPlaces] = useState(() => unsentPlaces(accountId));
   // The answer to one that was just sent can come after its page was left.
   useEffect(() => onUnsentChange(() => setPlaces(unsentPlaces(accountId))), [accountId]);
@@ -26,7 +26,7 @@ export function Unsent({ accountId, onMoved }: { accountId: string; /** What sta
   if (places.length === 0) return null;
   const isOne = places.length === 1;
   const all = new Set(places.map(({ how }) => how));
-  const words = all.has("asks") || all.size > 1
+  const words = isOff || all.has("asks") || all.size > 1
     ? isOne ? "A message of yours waits for you. Open its chat to see why." : `Messages in ${places.length} chats are not settled. Open each to see why.`
     : all.has("untried") ? isOne ? "A message of yours isn’t sent yet. It goes out while its chat is open." : `Messages in ${places.length} chats aren’t sent yet. They go out while their chat is open.`
       : isOne ? "We can’t tell yet if a message of yours arrived. We keep trying while its chat is open."

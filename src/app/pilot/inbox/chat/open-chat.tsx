@@ -10,7 +10,7 @@ import { memberIdSchema } from "@/domains/pilot/people/port";
 
 import { SignedInOnly } from "../../safety/signed-in-only";
 import { GONE_HREF } from "../gone-message";
-import { readInbox } from "../inbox-api";
+import { ASK_AGAIN_MS, readInbox } from "../inbox-api";
 import inbox from "../inbox.module.css";
 import { nameOf, writeHref } from "../inbox-words";
 import { onceClosed } from "../once-closed";
@@ -75,7 +75,6 @@ function NoChat() {
 }
 
 type AskAgain = "yes" | "no" | "unreachable";
-const ASK_AGAIN_MS = 5_000;
 /**
  * Whether the reader may write another first message to this person, once their chat shows none any more. Only the server knows if
  * they took it back or a moderator hid it, and if that person can be written to at all. No until it has answered, so it is asked

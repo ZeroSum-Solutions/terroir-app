@@ -7,7 +7,7 @@ import { recheckAccount } from "@/lib/pilot/page-account";
 
 import { useLeaveGuard } from "../../setup/setup-api";
 import { sendInbox, type ResultOf } from "../inbox-api";
-import { keepAgain, onKeptAgain } from "../signed-in";
+import { isOver, keepAgain, onKeptAgain } from "../signed-in";
 import { useRecheckOnce } from "../use-inbox-list";
 import {
   answered, asked, carryWords, doubt, EMPTY, emptyPlace, keepOutbox, moveOutbox, onUnsentChange, openOutbox, outcomeOf, setOff, settled, toChange, withOutcome, type ChosenWine, type Outbox,
@@ -78,16 +78,23 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
   // What was written while nobody was known to be here.
   useEffect(() => onKeptAgain(() => change((now) => now)), [change]);
   useEffect(() => keepAgain(), [check]);
-  // That word may be wrong, and not every page reads again by itself. The server is asked once in a while only: its answer can bring the same word.
+  // That word may be wrong, and not every page reads again by itself. The server is asked once in a while only, because its answer can bring
+  // the same word. One that comes too soon after is asked about later, if nothing has settled it by then.
   const askedAt = useRef(-Infinity);
   useEffect(() => {
+    let later: ReturnType<typeof setTimeout> | undefined;
     const ask = () => {
-      if (Date.now() - askedAt.current < ASK_WHO_MS) return;
+      clearTimeout(later);
+      const rest = askedAt.current + ASK_WHO_MS - Date.now();
+      if (rest > 0) return void (later = setTimeout(() => { if (isOver()) ask(); }, rest));
       askedAt.current = Date.now();
       recheckAccount();
     };
     window.addEventListener(SIGNED_OUT_EVENT, ask);
-    return () => window.removeEventListener(SIGNED_OUT_EVENT, ask);
+    return () => {
+      clearTimeout(later);
+      window.removeEventListener(SIGNED_OUT_EVENT, ask);
+    };
   }, []);
   const mark = useCallback((operationKey: string, patch: Partial<Outgoing>) => change((now) => withOutcome(now, operationKey, patch)), [change]);
   const flush = useCallback(async () => {

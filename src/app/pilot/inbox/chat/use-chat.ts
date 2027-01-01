@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { INBOX_PAGE } from "@/domains/pilot/inbox/port";
 
-import { readInbox, type Refused, type Sent } from "../inbox-api";
+import { readInbox, stillRefused, type Refused, type Sent } from "../inbox-api";
 import { useRecheckOnce } from "../use-inbox-list";
 import { usePoll, type Pace } from "../use-poll";
 import { withNewest, withOlder, type ChatAnswer, type HeldChat } from "./held-chat";
@@ -106,7 +106,7 @@ export function useChat(chatId: string, accountId: string, check: unknown, isHel
           // What the person asked for and didn't get stays said while nothing else is known.
           const isQuiet = (kind === "quiet" || kind === "newest") && sent.code === "unknown";
           const failed = { ...sent, task: kind };
-          setProblem((said) => (isGone ? null : isQuiet && said?.task === "older" ? said : failed));
+          setProblem((said) => (isGone ? null : (isQuiet && said?.task === "older") || (shown.current === null && stillRefused(said, sent)) ? said : failed));
           setTask(null);
           return null;
         }
@@ -118,7 +118,7 @@ export function useChat(chatId: string, accountId: string, check: unknown, isHel
     }
     reading.current = null;
     setTask(null);
-    setProblem((said) => (kind !== "all" && said?.task === "older" ? said : null));
+    setProblem((said) => (kind !== "all" && said?.task === "older" && said.code === "unknown" ? said : null));
     // The next read has all of this.
     if (kind !== "older" && holds.current()) return null;
     if (isWhole) {
