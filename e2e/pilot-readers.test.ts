@@ -1,0 +1,222 @@
+import type { Page } from "@playwright/test";
+import { newcomer, signIn, signUp } from "./newcomer";
+// This `test` keeps no recordings: the journeys type passwords.
+import { test } from "./readers";
+import { expect } from "./two-people";
+
+/**
+ * Who gets what, across the lanes: a visitor, a member, and a member who also works at a restaurant (items 4 and 5 of the
+ * definition of done). `pnpm verify:phase e2e/pilot-readers.test.ts` runs it.
+ * A line marked TODAY says what isn't there yet. It fails once that is there, and whoever brings it writes here what each reader gets.
+ */
+const originOf = (page: Page) => ({ origin: new URL(page.url()).origin });
+type Me = { accountId: string; tenantId: string; profile: { memberId: string } };
+const meOn = async (page: Page) => await (await page.request.get("/api/pilot/people?view=me")).json() as Me;
+/** One command to one lane, past the screens: the status, the code of a refusal, and all of the answer. */
+async function tell(page: Page, lane: string, me: Me, command: object): Promise<{ answer: string; sent: unknown }> {
+  const got = await page.request.post(`/api/pilot/${lane}`, { headers: originOf(page), data: {
+    version: 1, accountId: me.accountId, operationKey: crypto.randomUUID(), ...(lane === "storage" && { tenantId: me.tenantId }), ...(lane === "people" ? command : { command }),
+  } });
+  const sent = await got.json() as { code?: string };
+  return { answer: got.ok() ? "200" : `${got.status()} ${sent.code}`, sent };
+}
+async function done<T>(page: Page, lane: string, me: Me, command: object): Promise<T> {
+  const { answer, sent } = await tell(page, lane, me, command);
+  expect(answer, `${lane}: ${JSON.stringify(sent)}`).toBe("200");
+  return sent as T;
+}
+/** The same for a read. Its words are looked at too, because a page could leave out what it should never have been sent. */
+async function read(page: Page, address: string): Promise<{ answer: string; words: string }> {
+  const got = await page.request.get(`/api/pilot/${address}`), words = await got.text();
+  return { answer: got.ok() ? "200" : `${got.status()} ${(JSON.parse(words) as { code?: string }).code ?? ""}`.trim(), words };
+}
+async function addWine(page: Page, me: Me, producer: string, name: string): Promise<string> {
+  const wine = { producer, name, style: "red", country: "France", region: null, grapes: ["Gamay"] };
+  return (await done<{ result: { wine: { wineId: string } } }>(page, "wines", me, { kind: "add_wine", wine, vintage: 2019, notThese: [] })).result.wine.wineId;
+}
+/** Opens a page that needs the answer about age, gives it, and is taken on to that page. */
+async function sayAge(page: Page, address: string): Promise<void> {
+  await page.goto(`/pilot/${address}`);
+  await expect(page.getByRole("heading", { level: 1, name: "Are you 21 or older?", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Yes, I'm 21 or older" }).click();
+  await page.waitForURL(({ pathname, search }) => pathname + search === `/pilot/${address}`);
+}
+const titled = (page: Page, name: string) => page.getByRole("heading", { level: 1, name, exact: true });
+
+/** Each run leaves two invented members. One has a wine, a review, a post and its comment, a producer, a lesson, a bottle and a storage unit. */
+test("a visitor reads what is public once they have said their age, and writes nothing", async ({ openSession, moderators }) => {
+  test.setTimeout(300_000);
+  const ada = newcomer("Ada Example"), bea = newcomer("Bea Example"), tag = ada.handle.slice(-8), writer = await openSession(), visitor = await openSession();
+  await signUp(await openSession(), bea);
+  await signUp(writer, ada);
+  await signIn(writer, ada);
+  const me = await meOn(writer), producer = `Domaine Exemple ${tag}`, wine = `Cuvée Publique ${tag}`, lesson = `How to look at a glass ${tag}`;
+  const wineId = await addWine(writer, me, producer, wine);
+  await done(writer, "reviews", me, { kind: "write_review", wineId, editionId: null, halfStars: 8, text: `Cherries. ${tag}`, audience: "everyone" });
+  const { postId } = await done<{ postId: string }>(writer, "feed", me, { kind: "create_post", asPage: null, audience: "everyone", text: `Opened one tonight. ${tag}`, wines: [], photos: null });
+  await done(writer, "feed", me, { kind: "add_comment", postId, replyTo: null, text: `And a second. ${tag}` });
+  const { pageId } = await done<{ pageId: string }>(writer, "producers", me, { kind: "add_page", name: producer, country: "FR" });
+  moderators.appoint(ada.handle); // Only a moderator publishes a lesson by Terroir.
+  const { lessonId } = await done<{ lessonId: string }>(writer, "learn", me, { kind: "publish", author: { kind: "terroir" }, content: {
+    title: lesson, summary: "Hold it against something white.", sections: [{ heading: "Look", text: "Tip the glass and look at the edge." }],
+    sources: [{ title: "Invented notes", by: "Terroir", url: null }], wines: [{ wineId, editionId: null }],
+  } });
+  moderators.dismiss(ada.handle);
+
+  const open = [
+    `wines?view=wine&id=${wineId}`, `wines?view=find&text=${tag}`, `reviews?view=reviews&wineId=${wineId}`, `story?view=story&wineId=${wineId}`,
+    `producers?view=page&id=${pageId}`, `producers?view=of_wine&id=${wineId}`, `learn?view=lesson&id=${lessonId}`, `learn?view=lessons&wineId=${wineId}`,
+  ];
+  const posts = [`feed?view=post&id=${postId}`, `feed?view=comments&id=${postId}`];
+  const ofMembers = ["market?view=browse", "inbox?view=chats", "story?view=watched", `wines?view=mine&id=${wineId}`, "producers?view=mine", "learn?view=finished", `bottles?view=bottle&id=${wineId}`];
+  const pages = [[`wines?id=${wineId}`, wine], [`producers?id=${pageId}`, producer], [`learn/lesson?id=${lessonId}`, lesson]];
+  /** Every one of these has the tag of this run in it. So where it is missing, the reader got nothing. */
+  const readBy = async (page: Page, addresses: string[]) => Object.fromEntries(await Promise.all(addresses.map(async (address) => {
+    const { answer, words } = await read(page, address);
+    return [address, `${answer}${words.includes(tag) ? ", with its words" : ""}`];
+  })));
+  const all = (addresses: string[], answer: string) => Object.fromEntries(addresses.map((address) => [address, answer]));
+  expect(await readBy(writer, [...open, ...posts])).toEqual(all([...open, ...posts], "200, with its words"));
+
+  // Without the answer about age: nothing, and each page asks for it.
+  expect(await readBy(visitor, [...open, ...posts])).toEqual(all([...open, ...posts], "403 age_needed"));
+  for (const [address] of pages) {
+    await visitor.goto(`/pilot/${address}`);
+    await expect(titled(visitor, "Are you 21 or older?")).toBeVisible();
+    await expect(visitor.getByText(tag)).toHaveCount(0);
+  }
+  // TODAY: the page of a post doesn't ask for it. It says to sign in, because nobody reads posts without.
+  await visitor.goto(`/pilot/feed/post?id=${postId}`);
+  await expect(visitor.getByText("You're signed out")).toBeVisible();
+  await expect(visitor.getByText(tag)).toHaveCount(0);
+
+  // With it: what is for everyone, and no more.
+  await sayAge(visitor, pages[0][0]);
+  expect(await readBy(visitor, open)).toEqual(all(open, "200, with its words"));
+  for (const [address, title] of pages) {
+    await visitor.goto(`/pilot/${address}`);
+    await expect(titled(visitor, title)).toBeVisible();
+  }
+  for (const address of ofMembers) expect((await read(visitor, address)).answer, address).toMatch(/^401/);
+  // TODAY: a visitor can't read posts, and without clubs there are no events.
+  expect(await readBy(visitor, posts)).toEqual(all(posts, "403 SAFETY_NOT_OPEN"));
+  expect(await readBy(visitor, ["clubs?view=clubs"])).toEqual({ "clubs?view=clubs": "503 not_ready" });
+
+  // One command to each lane, in the name of the member, aimed at the other one where it needs somebody. Nothing changes.
+  const { people: [{ memberId }] } = await (await writer.request.get(`/api/pilot/people?view=find&handle=${bea.handle}`)).json() as { people: { memberId: string }[] };
+  const { bottleId, locationId: placeId } = await putAway(writer, producer, wine);
+  const id = crypto.randomUUID(), text = "Not theirs.";
+  const commands: Record<string, object> = {
+    wines: { kind: "add_vintage", wineId, vintage: 2001 }, reviews: { kind: "write_review", wineId, editionId: null, halfStars: 2, text, audience: "everyone" },
+    story: { kind: "watch", wineId }, feed: { kind: "add_comment", postId, replyTo: null, text }, producers: { kind: "add_page", name: `${producer} et Filles`, country: "FR" },
+    learn: { kind: "finish", lessonId, version: 1 }, inbox: { kind: "send", to: { kind: "member", memberId, from: me.profile.memberId }, text, wine: null, photos: [] },
+    storage: { kind: "create_unit", name: "Rack by the door", look: "rack", placeId, photo: null, rows: [{ columns: 6, holds: 1, pile: false, missing: [], height: 10 }] },
+    people: { kind: "follow", memberId }, safety: { kind: "block", memberId },
+    bottles: { kind: "open", bottleId, expectedVersion: 0, preservation: "none" },
+    // These two name something that isn't there.
+    market: { kind: "enquire", listingId: id, words: text }, media: { kind: "delete", mediaId: id },
+  };
+  const lanes = Object.keys(commands), sendAll = async (page: Page) => {
+    const answers: Record<string, string> = {};
+    for (const lane of lanes) answers[lane] = (await tell(page, lane, me, commands[lane])).answer;
+    return answers;
+  };
+  const kept = [
+    ...open, ...posts, "story?view=watched", "learn?view=finished", `producers?view=directory&name=${encodeURIComponent(producer)}`, "inbox?view=chats",
+    `storage?view=units&tenantId=${me.tenantId}`, `bottles?view=bottle&id=${bottleId}`, "people?view=following", "safety?view=blocks",
+  ];
+  const asItIs = async () => {
+    const got = await Promise.all(kept.map((address) => read(writer, address)));
+    expect(got.map(({ answer }) => answer)).toEqual(kept.map(() => "200"));
+    return got.map(({ words }) => words);
+  };
+  const before = await asItIs();
+  expect(await sendAll(visitor)).toEqual(all(lanes, "401 SETUP_AUTH_REQUIRED"));
+  expect((await tell(visitor, "clubs", me, { kind: "join", clubId: id })).answer).toBe("503 not_ready"); // TODAY
+  expect(await asItIs()).toEqual(before);
+  // The member's own are taken, so only the missing session refused them, and it is asked for before anything they name.
+  expect(await sendAll(writer)).toEqual({ ...all(lanes, "200"), market: "404 MARKET_NOT_FOUND", media: "404 MEDIA_NOT_FOUND" });
+});
+
+const PLACE = "Under the stairs", SAID = { sourceRef: "Read off the label at home", consent: true, consentVersion: "collection-v1" };
+async function collect<T>(page: Page, command: object): Promise<T> {
+  const { actorUserId, scope } = await (await page.request.get("/api/pilot/collection?view=recovery-access")).json() as { actorUserId: string; scope: object };
+  const sent = await page.request.post("/api/pilot/collection", { headers: originOf(page), data: { version: 1, actorUserId, scope, operationKey: crypto.randomUUID(), command: { version: 1, ...command } } });
+  expect(sent.status(), await sent.text()).toBe(200);
+  return (await sent.json() as { receipt: T }).receipt;
+}
+/** One bottle in a place of their own, under the name they give it. */
+async function putAway(page: Page, producerName: string, wineName: string): Promise<{ packageId: string; locationId: string; bottleId: string }> {
+  const { packageId } = await collect<{ packageId: string }>(page, { kind: "identity", producerName, wineName, vintageKind: "year", vintageYear: 2019, volumeMl: 750, rights: "owner-created", ...SAID });
+  const { locationId } = await collect<{ locationId: string }>(page, { kind: "location", name: PLACE, parentLocationId: null, locationKind: "personal_cellar" });
+  const { bottleIds: [bottleId] } = await collect<{ bottleIds: string[] }>(page, { kind: "add", packageId, packageCount: 1, locationId, ...SAID });
+  return { packageId, locationId, bottleId };
+}
+/** Nothing on a page takes a press for a moment after what is around it changed. */
+async function press(page: Page, name: string | RegExp): Promise<void> {
+  const button = page.getByRole("button", { name, exact: true });
+  await expect(button).toBeEnabled();
+  await page.waitForTimeout(500);
+  await button.click();
+}
+
+/** Each run leaves two invented members, one wine, one bottle and one listing. */
+test("one wine's page gives its owner, who also works at a restaurant, another member and a visitor each their part", async ({ openSession, employ }) => {
+  test.setTimeout(300_000);
+  const ada = newcomer("Ada Example"), bea = newcomer("Bea Example"), tag = ada.handle.slice(-8);
+  const owner = await openSession(), member = await openSession(), visitor = await openSession();
+  for (const [page, person] of [[owner, ada], [member, bea]] as const) {
+    await signUp(page, person);
+    await signIn(page, person);
+  }
+  const me = await meOn(owner), producer = `Domaine Exemple ${tag}`, wine = `Cuvée Partagée ${tag}`, atHome = `My own words ${tag}`;
+  const wineId = await addWine(owner, me, producer, wine), address = `wines?id=${wineId}`;
+
+  // The same wine four times. First the owner's bottle, under the name they gave it.
+  const { packageId, bottleId } = await putAway(owner, producer, atHome);
+  await done(owner, "wines", me, { kind: "link", owner: { tenantId: me.tenantId, venueId: null }, packageId, wineId });
+  // Then the wine of the restaurant where they work, which has another name there.
+  employ(me.accountId);
+  await owner.goto(`/pilot/${address}`);
+  await press(owner, "Link another wine");
+  await press(owner, /^This one: Foucault, Clos Rougeard, 2019, /);
+  await expect(owner.getByText("Linked. Only people who can already see that wine see the link.")).toBeVisible();
+  // Then a listing of the bottle.
+  const { body: { wine: named } } = JSON.parse((await read(owner, `market?view=bottle&id=${bottleId}`)).words) as { body: { wine: { wineId: string; editionId: string } } };
+  expect(named.wineId).toBe(wineId);
+  const { listingId } = await done<{ listingId: string }>(owner, "market", me, { kind: "create_listing", bottleId, wine: { wineId, editionId: named.editionId }, price: { amountMinor: "4000", currency: "EUR" }, note: null, historyIds: [] });
+  // TODAY: no post can name a wine, so nobody has the fourth, which all three should see here.
+  expect((await tell(owner, "feed", me, { kind: "create_post", asPage: null, audience: "everyone", text: `About this one. ${tag}`, wines: [{ wineId, editionId: null }], photos: null })).answer).toBe("403 SAFETY_NOT_OPEN");
+
+  await owner.reload();
+  await expect(titled(owner, wine)).toBeVisible();
+  const theirs = owner.getByRole("button", { name: /^Remove link: Foucault, Clos Rougeard, 2019, / });
+  await expect(owner.getByRole("button", { name: `Remove link: ${producer}, ${atHome}, 2019, Your own cellar, 750 ml`, exact: true })).toBeVisible();
+  await expect(theirs).toHaveAccessibleName(/, Q Fresh Venue A1 .+, 750 ml$/);
+  await expect(owner.getByRole("region", { name: "Your bottles" }).getByText(PLACE)).toBeVisible();
+  await expect(owner.getByRole("region", { name: "Offered by members" }).getByText("EUR 40.00")).toBeVisible();
+
+  const venue = (await theirs.getAttribute("aria-label") ?? "").split(", ").at(-2)!, secrets = [venue, atHome, PLACE, bottleId, packageId];
+  await member.goto(`/pilot/${address}`);
+  await expect(member.getByRole("region", { name: "Offered by members" }).getByText("EUR 40.00")).toBeVisible();
+  await sayAge(visitor, address);
+  const parts = [`wines?view=wine&id=${wineId}`, `wines?view=mine&id=${wineId}`, `bottles?view=wine&wineId=${wineId}`, `market?view=browse&wineId=${wineId}`, `feed?view=wine&id=${wineId}`, `story?view=story&wineId=${wineId}`];
+  const answers = async (page: Page) => Promise.all(parts.map((part) => read(page, part)));
+  for (const [page, expected, hidden] of [
+    // TODAY the fifth of each, the posts, is refused.
+    [member, ["200", "200", "200", "200", "403 SAFETY_NOT_OPEN", "200"], secrets],
+    [visitor, ["200", "401 SETUP_AUTH_REQUIRED", "401 SETUP_AUTH_REQUIRED", "401 SETUP_AUTH_REQUIRED", "403 SAFETY_NOT_OPEN", "200"], [...secrets, listingId]],
+  ] as const) {
+    await expect(titled(page, wine)).toBeVisible();
+    const got = await answers(page);
+    expect(got.map(({ answer }) => answer)).toEqual(expected);
+    for (const secret of hidden) {
+      await expect(page.getByText(secret)).toHaveCount(0);
+      expect(got.filter(({ words }) => words.includes(secret)), secret).toEqual([]);
+    }
+    await expect(page.getByRole("region", { name: "Your bottles" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Remove link: / })).toHaveCount(0);
+  }
+  await expect(visitor.getByRole("region", { name: "Offered by members" })).toHaveCount(0);
+  await expect(visitor.getByText("EUR 40.00")).toHaveCount(0);
+});
