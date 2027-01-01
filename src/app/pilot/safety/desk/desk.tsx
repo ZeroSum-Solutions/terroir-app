@@ -7,6 +7,7 @@ import { useSearchParams } from "next/navigation";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { reportedItemSchema, type ReportedItem } from "@/domains/pilot/safety/port";
 
+import { claimsHref } from "../../producers/producer-words";
 import { SafetyList } from "../safety-list";
 import { mayPass } from "../safety-api";
 import styles from "../safety.module.css";
@@ -105,23 +106,26 @@ function Cases({ state, accountId, check, onRead }: { state: DeskState; accountI
   const { moved, settledPress } = usePressGuard();
   // The page that comes back after a check of the account counts too.
   useLayoutEffect(() => { moved(); }, [moved, check]);
-  // The two links stand above the list, so nothing that happens in it moves them.
+  // These links stand above the list, so nothing that happens in it moves them. Who works for a producer is decided on a page of its own.
   const settledChoice = useSettledPress(check);
   // Someone who may not open the desk reads why, and no list.
   if (list.rows === null && list.problem && !mayPass(list.problem.code)) return <NotRead problem={list.problem} onRetry={() => void list.read("all")} />;
   return (
     <Moved value={moved}>
       <div className="grid gap-md">
-        <nav aria-label="Cases" className="flex gap-xs" onClickCapture={settledChoice}>
-          {(["open", "decided"] as const).map((key) => (
-            <Link
-              key={key} href={deskUrl(key)} aria-current={key === state ? "page" : undefined}
-              className={`${styles.choice} inline-flex min-h-11 items-center rounded-pill border border-rule-strong px-md text-control font-semibold focus-ring aria-[current]:bg-surface-inverse aria-[current]:text-on-inverse`}
-            >
-              {VIEWS[key].label}
-            </Link>
-          ))}
-        </nav>
+        <div className="flex flex-wrap items-center gap-x-md gap-y-xs" onClickCapture={settledChoice}>
+          <nav aria-label="Cases" className="flex gap-xs">
+            {(["open", "decided"] as const).map((key) => (
+              <Link
+                key={key} href={deskUrl(key)} aria-current={key === state ? "page" : undefined}
+                className={`${styles.choice} inline-flex min-h-11 items-center rounded-pill border border-rule-strong px-md text-control font-semibold focus-ring aria-[current]:bg-surface-inverse aria-[current]:text-on-inverse`}
+              >
+                {VIEWS[key].label}
+              </Link>
+            ))}
+          </nav>
+          <Link href={claimsHref("waiting", null)} className="inline-flex min-h-11 items-center text-control font-semibold underline focus-ring">Producer claims</Link>
+        </div>
         <div onClickCapture={settledPress}>
           <SafetyList key={state} title={title} empty={empty} older={older} list={list} filter={DESK_FILTERS[state]}>
             {(row) => (

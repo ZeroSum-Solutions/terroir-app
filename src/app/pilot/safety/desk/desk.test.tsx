@@ -106,6 +106,19 @@ describe("the list of cases", () => {
     expect(page.textContent).toContain("There are no decided cases here.");
   });
 
+  it("leads to the producer claims that wait, from both lists, and not for somebody who may not open the desk", async () => {
+    const claims = () => [...document.querySelectorAll("a")].filter((link) => link.textContent === "Producer claims").map((link) => link.getAttribute("href"));
+    for (const where of ["", "state=decided"]) {
+      await open(where);
+      expect(claims()).toEqual(["/pilot/producers/manage?claims=waiting"]);
+      // It is no list of cases, so it stands outside them.
+      expect([...document.querySelectorAll("nav a")].map((link) => link.textContent)).toEqual(["Open", "Decided"]);
+    }
+    server.safety.moderators.delete(mod);
+    await open();
+    expect([document.querySelector("h2, nav"), claims()]).toEqual([null, []]);
+  });
+
   /** Sixty posts are reported, one every ten minutes, as nobody may report more in an hour. */
   async function manyCases() {
     for (let n = 0; n < 60; n += 1) {
@@ -320,7 +333,7 @@ describe("a case", () => {
       await settle();
       expect(await goes()).toBe(!changes);
       // The choice of the list stands above it, and has not moved.
-      expect(await reaches(page.querySelector("nav a")!)).toBe(true);
+      for (const link of page.querySelectorAll("nav a, nav + a")) expect(await reaches(link)).toBe(true);
     }
     clock.mockRestore();
   });
