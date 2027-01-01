@@ -5,6 +5,8 @@ import type { NamedWine } from "@/domains/pilot/wines/port";
 
 export const EVENT_PAGE = "/pilot/clubs/event";
 export const eventHref = (eventId: string) => `${EVENT_PAGE}?id=${eventId}`;
+/** The form for a new one. */
+export const planHref = (clubId: string) => `${EVENT_PAGE}?club=${clubId}`;
 export const wineHref = ({ wineId, editionId }: Pick<NamedWine, "wineId" | "editionId">) => `/pilot/wines?${new URLSearchParams({ id: wineId, ...(editionId ? { edition: editionId } : {}) })}`;
 
 /** The clock on the wall at the tasting, as it stands: nobody has to convert it, wherever they read it. */
@@ -18,6 +20,12 @@ export const zoneWords = (timeZone: string) => (timeZone.includes("/") ? `${time
 export function hoursWords({ startsLocal, endsLocal, timeZone }: EventTime): string {
   const isOneDay = startsLocal.slice(0, 10) === endsLocal.slice(0, 10), day = isOneDay ? "" : ` on ${wall(endsLocal, { weekday: "long", month: "long", day: "numeric" })}`;
   return `${wall(startsLocal, CLOCK)} to ${wall(endsLocal, CLOCK)}${day}, ${zoneWords(timeZone)}`;
+}
+
+/** "1 hour 30 minutes". */
+export function lengthWords(minutes: number): string {
+  const count = (n: number, one: string) => (n === 0 ? null : `${n} ${one}${n === 1 ? "" : "s"}`);
+  return [count(Math.floor(minutes / 60), "hour"), count(minutes % 60, "minute")].filter(Boolean).join(" ");
 }
 
 /** Where somebody stands. A seat can't be had any more once it has started. */
