@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "generatorVersion": 1,
   "sourceRoot": "src/app/api",
-  "routeFileCount": 167,
-  "discoveredOperationCount": 213,
+  "routeFileCount": 168,
+  "discoveredOperationCount": 215,
   "discoveredOperations": [
     {
       "operationId": "api:GET:/api/assistant",
@@ -748,6 +748,28 @@
       "path": "/api/pilot/clubs",
       "source": {
         "file": "src/app/api/pilot/clubs/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/clubs/events",
+      "method": "GET",
+      "path": "/api/pilot/clubs/events",
+      "source": {
+        "file": "src/app/api/pilot/clubs/events/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/clubs/events",
+      "method": "POST",
+      "path": "/api/pilot/clubs/events",
+      "source": {
+        "file": "src/app/api/pilot/clubs/events/route.ts",
         "exportKind": "function-declaration",
         "localName": "POST",
         "moduleSpecifier": null

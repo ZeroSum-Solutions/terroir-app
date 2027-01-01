@@ -9,7 +9,7 @@
     "concreteRequirementCount": 32,
     "exactDiscoveredCount": 17,
     "plannedPromiseCount": 15,
-    "extensionDiscoveredCount": 196,
+    "extensionDiscoveredCount": 198,
     "crossCuttingRequirementCount": 6,
     "ter020LeafCount": 8
   },
@@ -728,6 +728,18 @@
     },
     {
       "operationId": "api:POST:/api/pilot/clubs",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:GET:/api/pilot/clubs/events",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/clubs/events",
       "classification": "extension",
       "concreteRequirementId": null,
       "semanticAliasContext": []
