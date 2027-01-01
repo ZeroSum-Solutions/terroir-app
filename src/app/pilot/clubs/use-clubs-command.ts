@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { z } from "zod";
 
+import { clubsCommandSchema, eventsCommandSchema } from "@/domains/pilot/clubs/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { recheckAccount } from "@/lib/pilot/page-account";
 
@@ -20,6 +22,9 @@ export type ClubChange = Extract<Command, { kind: "start_club" | "save_club" }>;
 export const isClubChange = (command: Command): command is ClubChange => command.kind === "start_club" || command.kind === "save_club";
 export type EventChange = Extract<Command, { kind: "plan_event" | "save_event" | "save_wines" }>;
 export const isEventChange = (command: Command): command is EventChange => command.kind === "plan_event" || command.kind === "save_event" || command.kind === "save_wines";
+/** Whatever a form sends. */
+export type FormChange = ClubChange | EventChange;
+export const formChangeSchema = z.union([clubsCommandSchema.refine(isClubChange), eventsCommandSchema.refine(isEventChange)]);
 /** Where its key is kept in this tab. Each club and each tasting has its own place, or changing one would lose the key of another. Null for what isn't sent by a form. */
 function slotOf(command: Command): string | null {
   if (isClubChange(command)) return command.kind === "start_club" ? "club:new" : `club:${command.clubId}`;
@@ -27,10 +32,10 @@ function slotOf(command: Command): string | null {
   return command.kind === "plan_event" ? `event:new:${command.clubId}` : `event:${command.eventId}${command.kind === "save_wines" ? ":wines" : ""}`;
 }
 /** The answer to one that was sent by a form that has gone since. Null once it has come. */
-export const answerOnItsWay = <C extends ClubChange | EventChange>(accountId: string, command: C) => answerTo<C>(requestKeyFor(accountId, slotOf(command)!, command));
+export const answerOnItsWay = <C extends FormChange>(accountId: string, command: C) => answerTo<C>(requestKeyFor(accountId, slotOf(command)!, command));
 
 /**
- * Sends one command at a time. Starting and changing a club keep their key after an answer that never came, also when the page
+ * Sends one command at a time. What a form sends (see `slotOf`) keeps its key after an answer that never came, also when the page
  * goes meanwhile, so sending the same again does it once. Every other command gets a new key for each press: the port answers
  * `unchanged` when it is already so, and an old key would bring back an old answer after something changed on another device.
  *

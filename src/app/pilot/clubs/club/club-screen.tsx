@@ -23,8 +23,8 @@ import { ClubTastings } from "../event-list";
 import { useClubsCommand } from "../use-clubs-command";
 import { useClubsRead, type ClubsReading } from "../use-clubs-read";
 import { useLastDone } from "../use-last-done";
+import { hasKeptClub } from "./club-form";
 import { ClubPeople } from "./club-people";
-import { keptWords } from "./kept-words";
 import { PersonName } from "./person-name";
 import { EditClub, StartClub } from "./write-club";
 import { YourPlace } from "./your-place";
@@ -59,7 +59,7 @@ function Club({ clubId, accountId, check, show }: { clubId: string; accountId: s
   // It opens from the newest read, or a change that was just saved would seem lost.
   const [opened, setOpened] = useState<Club | null>(null), isRead = club !== null && !problem && !reading.busy;
   // Words from before show also to somebody who can't change the club any more, to copy them or to hear if they were saved.
-  const opens = isEditing && opened === null && isRead && (club.me?.can.includes("edit") || keptWords(accountId, clubId) !== null);
+  const opens = isEditing && opened === null && isRead && (club.me?.can.includes("edit") || hasKeptClub(accountId, clubId));
   if (isEditing ? opens : opened !== null) setOpened(isEditing ? club : null);
   // Each part has its own title, and the one that says "Loading…" may have the focus when another part takes its place.
   const trail = useFocusTrail();
@@ -69,10 +69,10 @@ function Club({ clubId, accountId, check, show }: { clubId: string; accountId: s
       {isEditing && (opened || club) ? (
         <EditClub
           clubId={clubId} reading={reading} opened={opened} accountId={accountId} onNewest={() => setOpened(club)}
-          onSaved={async ({ clubVersion }, isHere) => {
+          onSaved={async (saved, isHere) => {
             // First the change itself, or the words about it would stand beside what the club was before.
             await read();
-            done({ words: "Your changes are saved.", place: "organiser", saved: clubVersion });
+            done({ words: "Your changes are saved.", place: "organiser", saved: "clubVersion" in saved ? saved.clubVersion : undefined });
             if (isHere()) router.replace(clubHref(clubId));
           }}
         />
