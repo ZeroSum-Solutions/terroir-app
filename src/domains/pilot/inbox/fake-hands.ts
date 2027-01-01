@@ -33,12 +33,16 @@ export function hands(world: InboxWorld, who: Joined) {
     write: (to: Joined, text: string | null, extras: Extras = {}, key?: string) =>
       run({ kind: "send", to: { kind: "member", memberId: to.memberId, from: who.memberId }, text, wine: null, photos: [], ...extras }, key),
     reply: (chatId: string, text: string | null, extras: Extras = {}, key?: string) => run({ kind: "send", to: { kind: "chat", chatId }, text, wine: null, photos: [], ...extras }, key),
+    /** Writes in a room. */
+    tell: (chatId: string, text: string | null, extras: Extras = {}, key?: string) =>
+      run({ kind: "send", to: { kind: "room", chatId, from: who.memberId }, text, wine: null, photos: [], ...extras }, key),
     accept: (chatId: string) => run({ kind: "accept", chatId }),
     leave: (chatId: string) => run({ kind: "leave", chatId, onlyRequest: false }),
     sayNo: (chatId: string, key?: string) => run({ kind: "leave", chatId, onlyRequest: true }, key),
     drop: (messageId: string) => run({ kind: "delete", messageId }),
     see: (chatId: string, messageId: string) => run({ kind: "seen", chatId, messageId }),
     chat: (id: string, before?: string) => read({ view: "chat", id, before }),
+    room: async (clubId: string) => (await read({ view: "room", clubId })).room,
     with: ({ memberId }: Joined) => read({ view: "with", id: memberId }),
     received: async () => (await read({ view: "received" })).rows.map(({ messageId }) => messageId),
     counts: async () => { const { chats, requests, notices } = await read({ view: "counts" }); return [chats, requests, notices]; },
