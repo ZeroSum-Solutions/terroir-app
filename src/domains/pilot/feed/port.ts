@@ -36,7 +36,7 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   manager too. `own` means the first here, so it ends when the writer leaves. `records` still lists it for them, and Safety
  *   still knows them as its author: they can't report it. `create_post` and `change_post` ask `assert_page_act(actor, page, 'announce')`,
  *   then `assert_can_act`. `change_audience` and deleting ask only `page_role` and `mayChange`, and deleting
- *   a colleague's post also whether the person is suspended: SAFETY_SUSPENDED.
+ *   a colleague's post also whether the person is suspended: SAFETY_SUSPENDED, or FEED_NOT_FOUND where they can't read the post.
  *   What these refuse with a code that isn't below is FEED_NOT_FOUND. The post never becomes `only_me`: FEED_REQUEST_INVALID. A
  *   page that a moderator hid takes its posts along for everybody but its team, and a team that lost the page over a false claim
  *   takes them along for everybody.
@@ -368,8 +368,8 @@ export interface FeedPort {
  *   `is_party` take `post` and then `comment`, by `./rules`. `item_facts` gives a post's words, then a line for each wine as an
  *   answer names it, because a report can be about a false wine; and `item_photos_for_report`. Of a comment, its words. `review_refusal` asks for a report by somebody else also when the block stands
  *   between the moderator and the post's author: their own report of a comment below that post doesn't open its case to them. Not
- *   below a page's post: no block closes that, and a refusal would tell who wrote for the page. What it gives of a page's post
- *   begins with the line "Written as <the page's name>, <its country>", also while the page is hidden. Somebody who reported one
+ *   below a page's post: no block closes that, and a refusal would tell who wrote for the page. The case of a page's post
+ *   names the page in `writtenAs`, also while the page is hidden, and the copy of its words doesn't: anybody can type such a line. Somebody who reported one
  *   never hears that a suspension was lifted (`report_outcome`): two reports that turn at one moment would name its writer.
  * NOTICES. `posts` also makes the table `notices` with `notify` and `forget_notice`, as `inbox/port.ts` asks: that port is on main
  *   first. What `comments_reactions` holds is the first to call them. A comment gives `post_commented` to the post's author and
@@ -387,6 +387,7 @@ export interface FeedPort {
  *   it read the state, so none lands on a post that is deleted or narrowed at that moment. A profile that closes takes no
  *   item lock, because `lock_pair` holds its row. It deletes in whole statements. Whatever changes both takes likes before notices,
  *   `unlike` too, and rows of one table in order of id. A page's post is the exception. Whoever reports it, or comments, likes or reports
- *   below it, waits for nothing of its writer: no pair, no account, no profile. A wait would tell who it is. Writing, changing and deleting it
- *   take `lock_item('producer_page', …)` before the post's own and ask for the role again, so nobody acts for a team they just left.
+ *   below it, waits for nothing of its writer: no pair, no account, no profile. A wait would tell who it is. One is left: a report waits while
+ *   that account is being removed for good. Writing, changing and deleting it
+ *   take `lock_item('producer_page', …)` after the post's own, if there is one, and ask for the role again, so nobody acts for a team they just left.
  */
