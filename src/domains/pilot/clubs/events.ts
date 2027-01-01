@@ -119,6 +119,10 @@ const details = {
   area: line(80).nullable(), address: paragraphs(EVENT_ADDRESS_MAX).nullable(), seats: z.number().int().min(1).max(EVENT_SEATS_MAX).nullable(),
 };
 const event = { eventId: id };
+/**
+ * The version that the organiser opened, otherwise EVENTS_STALE. Saving the tasting or its list, showing a wine and cancelling make a new one, and so
+ * does closing the club when that cancels it. Answers, seats, people who are kept out and notes don't.
+ */
 const versioned = { ...event, expectedVersion: rowVersion };
 const once = <T>(values: T[]) => new Set(values).size === values.length;
 
