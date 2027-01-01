@@ -1,11 +1,11 @@
 "use client";
-import { useCallback,useEffect,useLayoutEffect,useRef,useState } from "react";
+import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState } from "react";
 import { useRouter } from "next/navigation";
 import { PressButton,SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { adviceResultSchema,type AdviceWorkspace,type AdviceCandidate,type AdviceRequest,assertionRequestSchema,sameAdviceScope,adviceQuery,type AdviceScope } from "@/domains/pilot/advice/contract";
 import { readAdviceDraftSnapshot,saveAdviceDraft,beginAdviceJournal,settleAdviceJournal,clearAdviceJournal,adviceStorageKey,adviceStorage,retryHeldAdviceDraft,openAdviceDraft,sameAdviceJournalIdentity,draftFacts,emptyAssertion,type AdviceDraft } from "@/domains/pilot/advice/recovery";
-import { availableCandidates, searchStock, selectedCandidates, shortlistContext, consentBinding, SHORTLIST_LIMIT, hasTooManyFacts, type EvidenceFilter } from "./shortlist";
+import { availableCandidates, searchPreparedStock, selectedCandidates, selectedFromStock, shortlistContext, consentBinding, SHORTLIST_LIMIT, hasTooManyFacts, type EvidenceFilter } from "./shortlist";
 import { settleAdviceConflict, replaceUnreadable, discardUnreadable, unreadableSaved, type ConflictChoice } from "@/domains/pilot/advice/conflict";
 import { localTimeProblem } from "@/lib/pilot/local-datetime";
 import { heldQuestion, emptyDraft, OwnHeldWork, OtherHeldWork, type HeldQuestion } from "./held-work";
@@ -22,6 +22,8 @@ const OUT_OF_DATE="Something changed in Ask Terroir or Today, but stock couldn't
 const UNRETAINED="Changes in this tab couldn't be saved in this browser. Check again once it can save. If another tab has newer saved work, it is not replaced until you choose which version to keep. Keep this tab open until then.";
 const unchecked=(held:boolean)=>`Saved work couldn't be checked. Nothing saved was changed${held?", and unsaved edits stay in this tab":""}. Make sure you're signed in to the same account and this browser can save, then try again.`;
 const NOT_REPLACED="Nothing was replaced. The saved version changed, or this browser couldn't save. Check what is saved now, then choose again.";
+const EMPTY_CANDIDATES: AdviceCandidate[] = [];
+const EMPTY_IDS: string[] = [];
 /** The menu stays shut while this tab holds work, so nobody is sent there. */
 const MENU_BLOCKED="Stock can't load without a place, and the menu can't open one while this tab has unsaved work. Discard that work here, or go back to the Discover page where it was typed.";
 function hasDraftWork(d:AdviceDraft){return Boolean(d.journal||d.query||d.selectedPackageIds?.length||d.assertion.packageId||d.assertion.sourceRef||d.assertion.observedAt||d.assertion.grapes||d.assertion.style||d.assertion.sweetness||d.assertion.body);}
@@ -154,10 +156,22 @@ async function check(c:AdviceCandidate){if(!workspace||busyRef.current||blocked)
  useStockRefresh({scope:loaded?.workspace.scope,shown:workspace?key:null,busy,isBusy:()=>busyRef.current,read:signal=>loadDiscovery(selectionQuery,signal),onFresh:applyFresh,reload:()=>{if(!failed?.refused)setRevision(v=>v+1);},
    onFailed:e=>{if(e instanceof DiscoveryRefusedError)fail(e);else setError(OUT_OF_DATE);}});
  useRetryOnReconnect(failed!==null&&!failed.refused&&!heldFor.length,()=>setRevision(v=>v+1));
+ const rawCandidates = workspace?.candidates ?? EMPTY_CANDIDATES;
+ const stock = useMemo(() => availableCandidates(rawCandidates), [rawCandidates]);
+ const stockById = useMemo(() => new Map(stock.map((c) => [c.packageId, c])), [stock]);
+ const selectionIds = draft?.selectedPackageIds ?? EMPTY_IDS;
+ const shortlist = useMemo(() => selectedFromStock(stockById, selectionIds), [stockById, selectionIds]);
+ const canFilter = Boolean(workspace && (workspace.providerStatus === "configured" || workspace.canAssertFacts));
+ const activeFilter: EvidenceFilter = canFilter ? evidenceFilter : "all";
+ const activeTask: AdviceRequest["task"] = draft?.task ?? "pairing";
+ const { visible, nearest, hidden, search } = useMemo(
+   () => searchPreparedStock(stock, stockQuery, activeFilter, activeTask),
+   [stock, stockQuery, activeFilter, activeTask],
+ );
  const wayBack=confirmed&&otherHeld.map(d=>d.scope).find(s=>s.actorUserId===confirmed.actorUserId&&s.actorId===confirmed.actorId&&adviceQuery(s)!==adviceQuery(confirmed));
  const heldWork=<>{(heldFor.length>0&&!confirmed||ownHeld||blocked)&&<PressButton className="mt-sm" disabled={busy} onClick={()=>void checkSaved()}>Check saved work again</PressButton>}
 {otherHeld.length?<OtherHeldWork held={otherHeld} confirmed={confirmed!==null} busy={busy} onReturn={wayBack?()=>router.push(`/pilot/discovery${adviceQuery(wayBack)}`):null} onDiscard={()=>discard(otherHeld)}/>:null}
-{shown?.words&&<p role="status" className="mt-sm">{shown.words}</p>}{shown?.question&&<OwnHeldWork question={shown.question} stock={workspace?availableCandidates(workspace.candidates):null} busy={busy} onChoose={chooseVersion} onKeep={keepOwn} onDiscard={()=>{if(ownHeld)discard([ownHeld]);if(workspace)setRevision(v=>v+1);}} onDiscardSaved={discardSaved}/>}</>;
+{shown?.words&&<p role="status" className="mt-sm">{shown.words}</p>}{shown?.question&&<OwnHeldWork question={shown.question} stock={workspace?stock:null} busy={busy} onChoose={chooseVersion} onKeep={keepOwn} onDiscard={()=>{if(ownHeld)discard([ownHeld]);if(workspace)setRevision(v=>v+1);}} onDiscardSaved={discardSaved}/>}</>;
  const pending=draft?.journal?.status==="uncertain";const factsShown=Boolean(workspace?.canAssertFacts&&draft&&!pending);
  // The form opens by itself only from a wine. Once it has left the screen (a save, a refresh), it comes back closed.
  if(factsOpened&&!factsShown)setFactsOpened(0);
@@ -168,8 +182,8 @@ async function check(c:AdviceCandidate){if(!workspace||busyRef.current||blocked)
   // Signing in here would take the held work with it, so it opens beside this tab.
   ?<a className={SECONDARY_LINK} href="/pilot" target="_blank" rel="noopener">Sign in in another tab</a>
   :<PressButton onClick={()=>{if(requestWorkspaceNavigation("/pilot"))router.push("/pilot");}}>Go to sign-in</PressButton>}</div>}</section>;
- const selectionIds=draft?.selectedPackageIds??[];const selectionNotice=choiceNotice?.ids===JSON.stringify(selectionIds)?choiceNotice.words:"";const shortlist=selectedCandidates(workspace.candidates,selectionIds);const stock=availableCandidates(workspace.candidates);const canFilter=workspace.providerStatus==="configured"||workspace.canAssertFacts;const {visible,nearest,hidden,search}=searchStock(workspace.candidates,stockQuery,canFilter?evidenceFilter:"all",draft?.task??"pairing");
- const selected=stock.find(c=>c.packageId===draft?.assertion.packageId);const recommended=result?.packageId?shortlist?.find(c=>c.packageId===result.packageId):null;
+ const selectionNotice=choiceNotice?.ids===JSON.stringify(selectionIds)?choiceNotice.words:"";
+ const selected=draft?.assertion.packageId?stockById.get(draft.assertion.packageId):undefined;const recommended=result?.packageId?shortlist?.find(c=>c.packageId===result.packageId):null;
  const currentBinding=draft&&shortlist?.length?consentBinding(workspace.scope,draft.task,draft.query,shortlist):null;const hasConsent=consent&&currentBinding!==null&&consentedBinding===currentBinding;
  const adviceOn=workspace.providerStatus==="configured";
  // Facts, source and date belong to the wine they were typed for. Another wine starts empty.

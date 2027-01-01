@@ -56,12 +56,36 @@ type Ranked = { wine: AdviceCandidate; match: WineMatch; tier: number; nameQuali
 type Indexed = { wine: AdviceCandidate; index: NameIndex };
 const LEFT_OUT_ORDER: readonly LeftOutWine["reason"][] = ["facts_not_recorded", "vintage_unknown", "grapes_unclear", "refused_on_label", "sources_disagree", "recorded_otherwise", "does_not_suit", "not_the_name"];
 
+function preparedInStock(candidates: readonly AdviceCandidate[]): readonly AdviceCandidate[] {
+  let prev: AdviceCandidate | null = null;
+  for (let i = 0; i < candidates.length; i++) {
+    const curr = candidates[i];
+    if (!inStock(curr) || (prev !== null && byName(prev, curr) > 0)) {
+      return candidates.filter(inStock).sort(byName);
+    }
+    prev = curr;
+  }
+  return candidates;
+}
+
+function bestNameQuality(stock: readonly Indexed[], target: NameTerm["target"]): number {
+  let best = NO_MATCH;
+  for (let i = 0; i < stock.length; i++) {
+    const q = matchName(stock[i].index, target);
+    if (q > best) {
+      best = q;
+      if (best === EXACT) break;
+    }
+  }
+  return best;
+}
+
 /**
  * Finds wines in stock by name, by recorded style, sweetness, body and grape, and by dish.
  * Works only on the wines it is given: it reads nothing, asks no provider and invents no fact.
  */
 export function findWines(candidates: readonly AdviceCandidate[], query: string, options: { similarity?: Similarity; /** The request is a whole question someone typed, not words for a search box. */ question?: boolean } = {}): WineSearch {
-  const stock: Indexed[] = candidates.filter(inStock).sort(byName).map(wine => ({ wine, index: nameIndex(wine) }));
+  const stock: Indexed[] = preparedInStock(candidates).map(wine => ({ wine, index: nameIndex(wine) }));
   let plain: ReadonlySet<string> = options.question ? plainWords(query, false) : new Set();
   let parsed = readRequest(stock, query, plain);
   if (options.question && parsed.terms.some(t => t.kind === "dish")) parsed = readRequest(stock, query, plain = plainWords(query, true));
@@ -69,7 +93,7 @@ export function findWines(candidates: readonly AdviceCandidate[], query: string,
 
   const wantedNames = parsed.terms.filter((t): t is NameTerm => t.kind === "name" && !t.ruledOut);
   const firm = wantedNames.filter(t => firmKind(t.target) !== null);
-  const quality = new Map(wantedNames.map(t => [t, Math.max(NO_MATCH, ...stock.map(s => matchName(s.index, t.target)))] as const));
+  const quality = new Map(wantedNames.map(t => [t, bestNameQuality(stock, t.target)] as const));
   const missing = wantedNames.filter(t => !firm.includes(t) && quality.get(t) === NO_MATCH);
   // "Without oak" is no answer when no label says oak: nothing recorded can confirm it.
   const unanswered = parsed.terms.filter((t): t is NameTerm => t.kind === "name" && t.ruledOut && !stock.some(s => refusesName(s.index, t)));
