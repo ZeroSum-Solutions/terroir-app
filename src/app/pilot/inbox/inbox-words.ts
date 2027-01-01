@@ -10,6 +10,7 @@ export type RequestRow = InboxRead<"requests">["rows"][number];
 export const chatHref = (chatId: string) => `/pilot/inbox/chat?id=${chatId}`;
 /** Where a first message to this person is written. It leads on to the chat when there is one. */
 export const writeHref = (memberId: string) => `/pilot/inbox/chat?with=${memberId}`;
+export const clubHref = (clubId: string) => `/pilot/clubs/club?id=${clubId}`;
 /** A person, or the club whose room it is. */
 export const nameOf = (person: Person | Room["other"]) => (person.state === "club" ? person.name : person.state === "member" ? person.displayName : person.state === "hidden" ? NAME_HIDDEN : FORMER_MEMBER);
 

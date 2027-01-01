@@ -75,9 +75,9 @@ function placeOf({ list: { current: list }, dock, isOlder, messages }: Props, ro
 
 /**
  * Keeps the reader's place while messages come in above what they read, or leave from around it: all that somebody wrote goes when
- * they withdraw consent, and comes back with it. What is on the screen stays where it is, which not every browser sees to by itself.
- * When the message that has the focus goes, the next one gets it. A class, because only that can look at the page just before it
- * changes.
+ * they withdraw consent, and comes back with it, and in a room also after a block. What is on the screen stays where it is, which not
+ * every browser sees to by itself. When the message that has the focus goes, the next one gets it. A class, because only that can
+ * look at the page just before it changes.
  */
 export class KeptPlace extends Component<Props> {
   getSnapshotBeforeUpdate(before: Props): { held: Held | null; next: HTMLElement | null } | null {

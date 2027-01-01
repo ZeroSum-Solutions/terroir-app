@@ -102,6 +102,20 @@ describe("sending a wine from its page", () => {
     expect(kept(chatId).wine).toEqual({ wineId, editionId: old, words: "Clos Exemple, Les Terrasses, 2018" });
   });
 
+  it("goes to the room of a club too, once somebody wrote in it", async () => {
+    const { world, ana, bo } = server, clubId = await world.startClub(ana, "Tuesday Tasters");
+    await world.enterClub(clubId, bo);
+    const answer = await world.reader(ana.accountId).read({ view: "room", clubId });
+    if (!answer.ok) throw new Error(answer.refusal);
+    const { chatId } = answer.value.room;
+    await run(world, ana, { kind: "send", to: { kind: "room", chatId, from: ana.memberId }, text: "Welcome", wine: null, photos: [] });
+    await open();
+    expect(chats()).toEqual(["Tuesday TastersClub"]);
+    await press("Tuesday Tasters");
+    expect(went.push.mock.calls).toEqual([[chatHref(chatId)]]);
+    expect(kept(chatId).wine).toMatchObject({ wineId, editionId: young });
+  });
+
   it("offers only chats that one can write in, and says how to write to somebody new", async () => {
     await write(server.world, server.bo, server.ana, "Hello");
     await open();
