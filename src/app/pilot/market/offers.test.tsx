@@ -381,6 +381,143 @@ describe("making an offer", () => {
     expect(named(page, "Make an offer") ?? named(page, "Make another offer")).toBeDefined();
   });
 
+  it("shows what stands once it can be read, and not for ever what an earlier try answered", async () => {
+    const { page, server, enquiryId } = await openAsked();
+    await write(page, "150");
+    const { answer, come } = later<"lost">();
+    server.next = [answer];
+    await press(page, "Send offer");
+    const { operationKey, command } = server.sent[0];
+    await server.world.reader(bea).run({ version: 1, accountId: bea, operationKey, command });
+    // From another device, in the place of the first.
+    await run(server.world, bea, { kind: "make_offer", enquiryId, seenVersion: 1, price: eur("17000"), terms });
+    await back();
+    server.nextRead = ["lost", "lost", "lost", "lost"];
+    await come("lost");
+    expect(mine(page).textContent).toContain("You offered EUR 170.00");
+    expect(mine(page).textContent).toContain("We don’t know if your offer of EUR 150.00 was saved.");
+    await press(page, "Send again");
+    expect(mine(page).textContent).toContain("You offered EUR 150.00.");
+    await back();
+    expect(mine(page).textContent).toContain("You offered EUR 170.00");
+    await press(page, "Take it back");
+    await press(dialog(), "Take it back");
+    expect(mine(page).textContent).toContain("You took back your offer of EUR 170.00.");
+  });
+
+  it("keeps what a read showed when the answer to an earlier try comes after it", async () => {
+    const { page, server } = await openAsked();
+    await write(page, "150");
+    const { answer, come } = later<Response>();
+    server.next = ["saved but lost", answer];
+    server.nextRead = ["lost", "lost"];
+    await press(page, "Send offer");
+    await press(page, "Send again");
+    const { operationKey, command } = server.sent[1];
+    const again = await server.world.reader(bea).run({ version: 1, accountId: bea, operationKey, command });
+    await run(server.world, sam, { kind: "decline_offer", offerId: await latestOffer(server) });
+    await back();
+    server.nextRead = ["lost", "lost"];
+    await come(Response.json(again.ok && again.value));
+    expect(page.querySelector("form")).toBeNull();
+    expect(mine(page).textContent).toContain("The seller declined your offer of EUR 150.00.");
+    expect(named(page, "Take it back")).toBeUndefined();
+  });
+
+  it("says nothing of a doubt when a read showed the offer before its answer got lost, and its form was gone", async () => {
+    const { page, server, listingId } = await openAsked();
+    await write(page, "150");
+    const { answer, come } = later<"lost">();
+    server.next = [answer];
+    await press(page, "Send offer");
+    const { operationKey, command } = server.sent[0];
+    await server.world.reader(bea).run({ version: 1, accountId: bea, operationKey, command });
+    await server.world.expire(listingId);
+    await back();
+    server.nextRead = ["lost", "lost"];
+    await come("lost");
+    expect(mine(page).textContent).toContain("You offered EUR 150.00");
+    expect(mine(page).textContent).not.toMatch(/don’t know|What you typed/);
+  });
+
+  it("holds no amount once the page shows that it was saved, when the seller closed its form", async () => {
+    const { page, server, listingId } = await openAsked();
+    await write(page, "150");
+    server.next = ["saved but lost"];
+    server.nextRead = ["lost", "lost"];
+    await press(page, "Send offer");
+    await server.world.expire(listingId);
+    await back();
+    expect(page.querySelector("form")).toBeNull();
+    expect(mine(page).textContent).toContain("You offered EUR 150.00");
+    expect(mine(page).textContent).not.toMatch(/What you typed|don’t know/);
+    expect(requestWorkspaceNavigation("/pilot/market")).toBe(true);
+    // Nor does the next form begin with it.
+    await change(server, listingId, eur("18000"));
+    await back();
+    await press(page, "Make another offer");
+    expect(amountOf(page)).toBe("");
+  });
+
+  it("closes the form of an offer that was saved also when the seller asks in another currency since", async () => {
+    const { page, server, listingId } = await openAsked();
+    await write(page, "150");
+    server.next = ["saved but lost"];
+    server.nextRead = ["lost", "lost"];
+    await press(page, "Send offer");
+    await change(server, listingId, { amountMinor: "30000", currency: "JPY" });
+    await back();
+    expect(page.querySelector("form")).toBeNull();
+    expect(mine(page).textContent).toContain("Your offer of EUR 150.00 is closed");
+    await press(page, "Make another offer");
+    expect(amountOf(page)).toBe("");
+    expect(mine(page).textContent).not.toContain("another currency");
+  });
+
+  it("still holds another amount that was typed after the one that was saved, when the seller closed its form", async () => {
+    const { page, server, listingId } = await openAsked();
+    await write(page, "150");
+    server.next = ["saved but lost"];
+    server.nextRead = ["lost", "lost"];
+    await press(page, "Send offer");
+    await type(page, "amount", "155");
+    await server.world.expire(listingId);
+    await back();
+    expect(mine(page).textContent).toContain("You offered EUR 150.00");
+    expect(mine(page).textContent).toContain("What you typed wasn’t saved:Your offer of 155 EUR");
+  });
+
+  it("gives an amount back when the seller asks in its currency again", async () => {
+    const { page, server, listingId, latest } = await openAsked();
+    await write(page, "150");
+    await change(server, listingId, { amountMinor: "30000", currency: "JPY" });
+    await back();
+    expect(amountOf(page)).toBe("");
+    await change(server, listingId, eur("20000"), 2);
+    await back();
+    expect(amountOf(page)).toBe("150");
+    expect(mine(page).textContent).not.toContain("another currency");
+    await press(page, "I’ve looked at it again");
+    await press(page, "Send offer");
+    expect((await latest())?.price).toEqual(eur("15000"));
+  });
+
+  it("reads an amount without a currency in the first one that the seller asks in, and never in another", async () => {
+    const { page, server, listingId } = await openAsked({ price: null });
+    await write(page, "150");
+    await change(server, listingId, eur("18000"));
+    await back();
+    expect(mine(page).textContent).toContain("You offer EUR 150.00.");
+    await change(server, listingId, null, 2);
+    await back();
+    expect(page.querySelector<HTMLSelectElement>("[name=currency]")?.value).toBe("EUR");
+    await change(server, listingId, { amountMinor: "30000", currency: "JPY" }, 3);
+    await back();
+    expect(amountOf(page)).toBe("");
+    expect(mine(page).textContent).toContain("The seller asks in another currency now, so write your amount again.");
+    expect(mine(page).textContent).not.toContain("You offer JPY");
+  });
+
   it.each(["cancels", "is stopped by the seller"])("doesn't know whether there is an offer after a lost answer, also when the buyer %s", async (how) => {
     const { page, server, listingId, latest } = await openAsked();
     await write(page, "150");
