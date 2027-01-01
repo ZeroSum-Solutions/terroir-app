@@ -109,7 +109,7 @@ describe("what the page shows", () => {
     expect(wines()).toEqual(["1Quinta de Exemplo, Wine 1", "2Covered"]);
     expect(link("Quinta")?.getAttribute("href")).toBe(`/pilot/wines?id=${red.wineId}`);
     await signIn(here.server, ana);
-    expect(wines()).toEqual(["1Quinta de Exemplo, Wine 1", "2Quinta de Exemplo, Wine 2Covered for everyone but organisers"]);
+    expect(wines()).toEqual(["1Quinta de Exemplo, Wine 1", "2Quinta de Exemplo, Wine 2Covered for everyone but organisersShow this wine"]);
   });
 
   it("promises to show nothing after a cancel", async () => {
