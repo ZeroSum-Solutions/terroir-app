@@ -8,6 +8,7 @@ import { bottleIdSchema, type BottlesRefusalCode, type BottleState, type History
 import { PILOT_UUID } from "@/lib/pilot/scope-context";
 
 import { useLeaveGuard, useLeaveGuardWithWords, useOnClear } from "../setup/setup-api";
+import { BottleLinks } from "./bottle-links";
 import { leaveWords, RISK } from "./form-parts";
 import { HistoryDownload } from "./history-download";
 import { HistoryLine } from "./history-line";
@@ -179,7 +180,7 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
   const head = (
     <header className={held ? undefined : "mb-md"}>
       <h1 ref={heading} tabIndex={-1} className="wrap-anywhere font-serif focus-ring">{bottle?.wine.wineName ?? "Bottle history"}</h1>
-      {bottle ? <Facts bottle={bottle} bottleId={bottleId} /> : null}
+      {bottle ? <Facts bottle={bottle} from={from} /> : null}
     </header>
   );
   if (refusal === "BOTTLES_NOT_FOUND" || refusal === "not_ready" || refusal === "SETUP_ACTOR_DISABLED") {
@@ -247,13 +248,14 @@ const newestOf = (read: OwnBottle, states: readonly (BottleState | null)[]) => s
 
 const lineOf = (list: HTMLElement | null, entryId: string) => list?.querySelector<HTMLElement>(`[data-entry="${entryId}"]`) ?? null;
 
-function Facts({ bottle, bottleId }: { bottle: OwnBottle; bottleId: string }) {
-  const { wine, place, slot, gone } = bottle;
+function Facts({ bottle, from }: { bottle: OwnBottle; from: string | null }) {
+  const { bottleId, wine, place, slot, gone } = bottle;
   return (
     <>
       <p className="mt-sm text-body-lg">{wine.producerName}, {vintageWords(wine)}</p>
       <p className="mt-md text-control font-semibold">{stateWords(bottle)}</p>
       {gone ? null : <p className="text-control">{slot ? `${placeWords(place)}: ${slot.unitName}, ${slot.slotName}` : placeWords(place)}</p>}
+      <BottleLinks bottle={bottle} from={from} />
       <p className="text-control text-ink-soft">Only you can see this.</p>
       {/* The collection has the end of it beside two bottles of one wine. */}
       <p className="text-control wrap-anywhere text-ink-soft">Bottle ID {bottleId}</p>
