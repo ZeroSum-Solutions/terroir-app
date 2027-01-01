@@ -10,13 +10,29 @@ export function focusIsFree(place: Element | null, atPress: Element | null): boo
 }
 
 /** The button that brings more lines goes, so the reader goes on at the first line that wasn't there before, or at `retry` when none came. */
-export function useGoOn(list: RefObject<HTMLElement | null>, retry: RefObject<HTMLElement | null>, isReading: boolean): () => void {
+export function useGoOn(
+  list: RefObject<HTMLElement | null>,
+  retry: RefObject<HTMLElement | null>,
+  isReading: boolean,
+  options?: { fallback?: RefObject<HTMLElement | null>; scrollToNew?: boolean },
+): () => void {
   const [before, setBefore] = useState<{ lines: ReadonlySet<Element>; focus: Element | null } | null>(null);
+  const fallback = options?.fallback;
+  const scrollToNew = options?.scrollToNew ?? false;
   useEffect(() => {
     if (before === null || isReading) return;
     const lines = [...(list.current?.children ?? [])] as HTMLElement[];
-    if (focusIsFree(list.current, before.focus)) (lines.find((line) => !before.lines.has(line)) ?? retry.current ?? lines.at(-1))?.focus({ preventScroll: true });
+    const boundary = list.current ?? retry.current ?? fallback?.current ?? null;
+    if (focusIsFree(boundary, before.focus)) {
+      const firstNew = lines.find((line) => !before.lines.has(line));
+      if (firstNew) {
+        firstNew.focus({ preventScroll: !scrollToNew });
+        if (scrollToNew) firstNew.scrollIntoView?.({ block: "nearest" });
+      } else {
+        (retry.current ?? lines.at(-1) ?? fallback?.current)?.focus({ preventScroll: true });
+      }
+    }
     queueMicrotask(() => setBefore(null));
-  }, [list, retry, before, isReading]);
+  }, [list, retry, fallback, scrollToNew, before, isReading]);
   return () => setBefore({ lines: new Set(list.current?.children), focus: document.activeElement });
 }
