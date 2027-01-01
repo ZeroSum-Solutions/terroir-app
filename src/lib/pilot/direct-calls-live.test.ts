@@ -123,4 +123,11 @@ insert into public.wine_list_items(id, section_id, wine_id, restaurant_id, glass
       expect((await bucket.list(restaurant)).data, name).toEqual([]);
     }
   }, 60_000);
+
+  test("nobody makes an account with it", async () => {
+    // The app's server makes each one. The password is too short on purpose, so that none is left if this ever fails. It does on
+    // a stack that was built before its Auth settings changed: build that one again.
+    const { data, error } = await anybody.auth.signUp({ email: `direct-${id()}@example.test`, password: "x" });
+    expect([data.user, error?.code]).toEqual([null, "signup_disabled"]);
+  });
 });
