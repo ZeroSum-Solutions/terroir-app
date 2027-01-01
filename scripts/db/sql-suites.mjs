@@ -53,13 +53,14 @@ const MEMBER_MIGRATIONS = [
   "0225_scope_check_plans",
   "0226_personal_bottles_of_wine",
   "0227_personal_bottle_out",
+  "0228_personal_wine_year",
 ];
 /** Down files of member migrations that build on the stock functions of 0197, the last one first. */
-const STOCK_AFTER_0197 = ["supabase/migrations/down/0227_personal_bottle_out.down.sql"];
-const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports,public.moderation_actions,public.moderator_grants,public.member_media,public.wine_pages,public.wine_page_links,public.storage_units,public.slot_placements,public.slot_events,public.posts,public.comments,public.wine_watches,public.wine_reviews,public.wine_review_versions,public.wine_prices,public.conversations,public.conversation_members,public.messages,public.lessons,public.lesson_versions,public.lesson_progress,public.listings,public.listing_enquiries,public.listing_offers,public.producer_pages,public.producer_claims,public.producer_decisions,public.producer_places,public.producer_invites,public.producer_history,public.producer_saves,member_internal.allowance_uses,member_internal.requests cascade;"
+const STOCK_AFTER_0197 = ["supabase/migrations/down/0228_personal_wine_year.down.sql", "supabase/migrations/down/0227_personal_bottle_out.down.sql"];
+const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports,public.moderation_actions,public.moderator_grants,public.member_media,public.wine_pages,public.wine_page_links,public.storage_units,public.slot_placements,public.slot_events,public.posts,public.comments,public.wine_watches,public.wine_reviews,public.wine_review_versions,public.wine_prices,public.conversations,public.conversation_members,public.messages,public.lessons,public.lesson_versions,public.lesson_progress,public.listings,public.listing_enquiries,public.listing_offers,public.producer_pages,public.producer_claims,public.producer_decisions,public.producer_places,public.producer_invites,public.producer_history,public.producer_saves,public.collection_year_corrections,member_internal.allowance_uses,member_internal.requests cascade;"
   + "set local storage.allow_delete_query='true';delete from storage.objects where bucket_id='member-media';set local storage.allow_delete_query='false';"
   // The ledger lets nobody delete a row, so its guards are off for the operations that the older schema can't hold, and what they wrote.
-  + "set local session_replication_role='replica';create temporary table gone_ops on commit drop as select id from public.stock_operations where kind='collection_take_out';"
+  + "set local session_replication_role='replica';create temporary table gone_ops on commit drop as select id from public.stock_operations where kind in ('collection_take_out','collection_year');"
   + "delete from public.stock_postings where movement_id in (select m.id from public.stock_movements m join gone_ops g on g.id=m.operation_id);"
   + "delete from public.physical_stock_events where operation_id in (select id from gone_ops);delete from public.stock_movements where operation_id in (select id from gone_ops);"
   + "delete from public.stock_operations where id in (select id from gone_ops);drop table gone_ops;set local session_replication_role='origin';";

@@ -813,12 +813,32 @@ the database reads those tables once while it does so. Nobody can record stock i
 - **Take 0227 back before 0197, 0193, 0178, 0176 or 0175.** It relies on all five, and the database does not stop them being taken
   back first.
 
+### Migration 0228 on a database in use
+
+0228 lets a person correct the year of a wine in their own collection. It adds one table, one view, two functions for signed-in people and
+one kind of stock operation. No stored row changes. It makes the list of operation kinds again, and the database reads
+`stock_operations` once while it does so. It also replaces the views `pilot_stock_bottles`, `stock_cellar` and `pilot_receipt_history`
+with the same columns, and it points a new key at `actors`. In that moment nobody can record or read stock. Somebody who
+joins or sets up a restaurant waits too, and so does a change to an account. Apply it at a quiet time.
+
+- **A restaurant sees no difference.** For a row with a venue the views ask nothing new.
+- **What a person typed first is kept.** The year that stands is on the wine's release and in the newest correction. An app that reads
+  `collection_identity_assertions` for the year shows the old one: it has to read `collection_wines`. That view shows the corrected year
+  to the owner alone, so a job without a signed-in person reads the release.
+- **A listing keeps the year that it was saved with.** Market's own trigger comes in a later migration. Don't offer the command in the app before that.
+- **It can't be taken back once it was used.** The down file stops with `PERSONAL_WINE_YEAR_DOWN_REQUIRES_NO_ROWS` when anybody
+  corrected a year, because the older schema can't hold those entries and the log is never deleted. Go forward with a new migration.
+- **Its down file may stop with `55P03`.** It waits for `stock_operations` only. When somebody is at work in another table it needs, it
+  stops there and has changed nothing: run it again.
+- **Take 0228 back before 0227, and before 0197, 0193, 0178, 0176 or 0175.** It relies on all of them, and the database does not
+  stop them being taken back first.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226` and `0227`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227` and `0228`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] Public sign-up is off in Auth: `GET /auth/v1/settings` answers `"disable_signup": true`, also after the last change to Auth's settings.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
