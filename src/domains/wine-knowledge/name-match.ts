@@ -14,13 +14,20 @@ export const plainText = (text: string) => normalize(text.replace(/[ßẞ]/g, "s
 /** The text as typed, for comparing letters outside the Latin alphabet. */
 export const asTyped = (text: string) => text.normalize("NFC").trim().toLowerCase();
 
+const nameIndexCache = new WeakMap<AdviceCandidate, { key: string; index: NameIndex }>();
+
 export function nameIndex(wine: AdviceCandidate): NameIndex {
+  const key = `${wine.producerName}\0${wine.wineName}\0${wine.vintageYear ?? ""}\0${wine.volumeMl}\0${wine.vintageKind}`;
+  const cached = nameIndexCache.get(wine);
+  if (cached && cached.key === key) return cached.index;
   const label = `${wine.producerName} ${wine.wineName}`;
   // "d'Orsay" is found as "dorsay" and as "orsay": people type both.
   const words = `${plainText(label)} ${plainText(label.replace(/['’]/g, " "))}`.split(" ").filter(Boolean);
   if (wine.vintageYear !== null) words.push(String(wine.vintageYear));
   words.push(String(wine.volumeMl));
-  return { words: new Set(words), label: asTyped(label), volumeMl: wine.volumeMl, nonVintage: wine.vintageKind === "non_vintage", vintageUnknown: wine.vintageKind === "unknown" };
+  const index: NameIndex = { words: new Set(words), label: asTyped(label), volumeMl: wine.volumeMl, nonVintage: wine.vintageKind === "non_vintage", vintageUnknown: wine.vintageKind === "unknown" };
+  nameIndexCache.set(wine, { key, index });
+  return index;
 }
 
 export function hasPhrase(words: readonly string[], phrase: string): boolean {
