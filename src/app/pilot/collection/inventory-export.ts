@@ -76,17 +76,70 @@ export function inventoryCsv(value: unknown): string {
 }
 
 export type InventorySort = "wine" | "location" | "vintage" | "status";
-export function filterInventory(data: CollectionWorkspace, query: string, locationId: string, status: string, sort: InventorySort) {
-  const normalized = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-  const q = normalized(query.trim());
+type CollectionBottle = CollectionWorkspace["bottles"][number];
+
+export type IndexedCollectionBottle = {
+  bottle: CollectionBottle;
+  locationIds: readonly string[];
+  searchText: string;
+  wineKey: string;
+  locationKey: string;
+};
+
+export function normalizeCollectionText(text: string): string {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+/** Precomputes normalized search text, place ancestry, and sort keys once per workspace load. */
+export function indexCollectionBottles(data: CollectionWorkspace): IndexedCollectionBottle[] {
   const place = resolveCollectionPlaces(data);
-  const location = (id: string) => place(id).label;
-  return data.bottles.filter(b => (!locationId || b.locationId === locationId || place(b.locationId).ids.includes(locationId)) && (!status || b.status === status)
-    && normalized(`${b.identity.producer_name} ${b.identity.wine_name} ${b.identity.vintage_year ?? b.identity.vintage_kind} ${location(b.locationId)} ${b.id}`).includes(q))
-    .sort((a, b) => {
-      const key = (b: CollectionWorkspace["bottles"][number]) => sort === "location" ? normalized(location(b.locationId))
-        : sort === "status" ? b.status : normalized(`${b.identity.wine_name} ${b.identity.producer_name}`);
-      const primary = sort === "vintage" ? (b.identity.vintage_year ?? -1) - (a.identity.vintage_year ?? -1) : compare(key(a), key(b));
-      return primary || compare(a.id, b.id);
-    });
+  return data.bottles.map((bottle) => {
+    const resolved = place(bottle.locationId);
+    return {
+      bottle,
+      locationIds: resolved.ids,
+      searchText: normalizeCollectionText(
+        `${bottle.identity.producer_name} ${bottle.identity.wine_name} ${bottle.identity.vintage_year ?? bottle.identity.vintage_kind} ${resolved.label} ${bottle.id}`,
+      ),
+      wineKey: normalizeCollectionText(`${bottle.identity.wine_name} ${bottle.identity.producer_name}`),
+      locationKey: normalizeCollectionText(resolved.label),
+    };
+  });
+}
+
+/** Filters pre-indexed bottles by search query and place without re-normalizing bottle text. */
+export function matchIndexedBottles(
+  index: readonly IndexedCollectionBottle[],
+  query: string,
+  locationId: string,
+): IndexedCollectionBottle[] {
+  const q = normalizeCollectionText(query.trim());
+  if (!q && !locationId) return [...index];
+  return index.filter(
+    (entry) => (!locationId || entry.bottle.locationId === locationId || entry.locationIds.includes(locationId))
+      && (!q || entry.searchText.includes(q)),
+  );
+}
+
+/** Applies bottle status filter and deterministic sort using precomputed sort keys. */
+export function sortIndexedBottles(
+  entries: readonly IndexedCollectionBottle[],
+  status: string,
+  sort: InventorySort,
+): CollectionBottle[] {
+  const filtered = status ? entries.filter((entry) => entry.bottle.status === status) : [...entries];
+  if (sort === "vintage") {
+    filtered.sort((a, b) => (b.bottle.identity.vintage_year ?? -1) - (a.bottle.identity.vintage_year ?? -1) || compare(a.bottle.id, b.bottle.id));
+  } else if (sort === "location") {
+    filtered.sort((a, b) => compare(a.locationKey, b.locationKey) || compare(a.bottle.id, b.bottle.id));
+  } else if (sort === "status") {
+    filtered.sort((a, b) => compare(a.bottle.status, b.bottle.status) || compare(a.bottle.id, b.bottle.id));
+  } else {
+    filtered.sort((a, b) => compare(a.wineKey, b.wineKey) || compare(a.bottle.id, b.bottle.id));
+  }
+  return filtered.map((entry) => entry.bottle);
+}
+
+export function filterInventory(data: CollectionWorkspace, query: string, locationId: string, status: string, sort: InventorySort) {
+  return sortIndexedBottles(matchIndexedBottles(indexCollectionBottles(data), query, locationId), status, sort);
 }
