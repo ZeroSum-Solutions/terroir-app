@@ -17,6 +17,10 @@ const GIVE_UP_MS = 30_000;
 const MAYBE_SAVED = "We didn't get an answer, so we don't know if this was saved. Check the connection and send it again. Nothing is saved twice.";
 const MAYBE_MADE = "We didn't get an answer, so we don't know if your account was made. Check the connection and send the form again. Sending it twice does no harm.";
 
+export const MAYBE_DELETED = "We didn't get an answer, so we don't know if anything was deleted. Check the connection and send it again. Doing it twice does no harm.";
+/** What a send without an answer says, where it is no ordinary save. */
+const UNKNOWN: Partial<Record<PeopleCommand["kind"], string>> = { create_account: MAYBE_MADE, delete_account: MAYBE_DELETED };
+
 /** Comes back to `page` after signing in. Use a plain link: /login is a document-only entrance. */
 export const signInTo = (page: string) => `/login?next=${encodeURIComponent(page)}`;
 
@@ -48,7 +52,7 @@ type AnswerTo<C extends PeopleCommand> =
  */
 export async function sendPeople<C extends PeopleCommand>(command: C): Promise<Sent<AnswerTo<C>>> {
   const unknown = (status: 0 | 502): Sent<AnswerTo<C>> =>
-    ({ ok: false, status, code: "NO_ANSWER", message: command.kind === "create_account" ? MAYBE_MADE : MAYBE_SAVED });
+    ({ ok: false, status, code: "NO_ANSWER", message: UNKNOWN[command.kind] ?? MAYBE_SAVED });
   try {
     // A redirect is refused, because it would send a password on to another address.
     const response = await fetch(API, {

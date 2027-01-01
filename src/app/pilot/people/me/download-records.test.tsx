@@ -76,7 +76,7 @@ describe("a copy of one's own data", () => {
     await download(page);
     expect(files[0].name).not.toMatch(/ada/iu);
     expect(visible(page)).toContain("One file with your profile, your followers, who you follow and who asked to follow you, your age answers");
-    expect(visible(page)).toContain("It doesn't hold your email address, your bottles, or requests you sent that still wait.");
+    expect(visible(page)).toContain("It doesn't hold your email address, your bottles, requests you sent that still wait, or anything you posted, wrote or listed.");
     const { workspaceId } = await contents();
     expect([...page.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toContain(`/pilot/collection?tenantId=${workspaceId}`);
   });
