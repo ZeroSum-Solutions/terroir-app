@@ -182,7 +182,7 @@ it("stays with the photo for a key that goes to no slot", async () => {
   await pressPhoto(1, 1, 4);
   await pressNamed(`Move ${RED}`);
   const over = () => shown.querySelector("#slots-title ~ div")!.className.includes("over");
-  for (const [name, how] of [["Control", { ctrlKey: true }], ["Alt", { altKey: true }], ["Shift", { shiftKey: true }], ["Tab", { altKey: true }], ["ArrowRight", { metaKey: true }], ["+", { ctrlKey: true }], ["PrintScreen", {}]] as const) await key(name, document.activeElement!, how);
+  for (const [name, how] of [["Control", { ctrlKey: true }], ["Alt", { altKey: true }], ["Shift", { shiftKey: true }], ["Tab", { altKey: true }], ["Home", { ctrlKey: true }], ["ArrowRight", { metaKey: true }], ["+", { ctrlKey: true }], ["PrintScreen", {}]] as const) await key(name, document.activeElement!, how);
   expect(over()).toBe(true);
   await key("Tab", document.activeElement!, { shiftKey: true });
   expect(over()).toBe(false);

@@ -38,8 +38,57 @@ async function press(page: Page, name: string | RegExp): Promise<void> {
   await page.waitForTimeout(500);
   await button.click();
 }
-const onlyLit = async (page: Page, opening: string) => { await expect(page.locator("[data-lit]")).toHaveCount(1); await expect(page.locator("[data-lit]")).toHaveAttribute("data-opening", opening); };
+/** One slot is lit, in the grid and on the photo. */
+async function onlyLit(page: Page, opening: string): Promise<void> {
+  await expect(page.locator("[data-lit]")).toHaveCount(2);
+  await expect(page.locator("[data-opening][data-lit]")).toHaveAttribute("data-opening", opening);
+  await expect(page.locator("[data-spot][data-lit]")).toHaveAttribute("data-spot", opening);
+}
 const fits = async (page: Page, width: number) => expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+
+/** Where the corners of the invented rack are on its photo, as shares of the width and the height: it was taken from one side. */
+const CORNERS = [["Top left", 0.2, 0.22], ["Top right", 0.78, 0.12], ["Bottom right", 0.84, 0.88], ["Bottom left", 0.14, 0.74]] as const;
+/** An invented photo of a rack, drawn by the browser. */
+async function rackPhoto(page: Page): Promise<Buffer> {
+  const drawn = await page.evaluate((corners) => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 600, height: 800 });
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#cfc6b8";
+    context.fillRect(0, 0, 600, 800);
+    context.fillStyle = "#5b3a24";
+    context.beginPath();
+    for (const [, x, y] of corners) context.lineTo(x * 600, y * 800);
+    context.fill();
+    return canvas.toDataURL("image/jpeg").split(",")[1];
+  }, CORNERS);
+  return Buffer.from(drawn, "base64");
+}
+/** The photo of the rack in the middle of the screen, clear of the menu at the bottom. */
+async function photoBox(page: Page) {
+  const photo = page.getByRole("img", { name: "The rack in the kitchen" });
+  await photo.evaluate((image) => image.scrollIntoView({ block: "center" }));
+  return (await photo.boundingBox())!;
+}
+/** Drags each corner to where the rack ends in the photo. */
+async function fitToPhoto(page: Page): Promise<void> {
+  await press(page, "Fit the slots to the photo");
+  for (const [name, x, y] of CORNERS) {
+    const photo = await photoBox(page);
+    const corner = (await page.getByRole("button", { name: `${name} corner`, exact: true }).boundingBox())!;
+    await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(photo.x + photo.width * x, photo.y + photo.height * y, { steps: 5 });
+    await page.mouse.up();
+    await expect(page.getByText(new RegExp(`^${name} corner: [\\d.]+% across and [\\d.]+% down\\.$`))).toBeVisible();
+  }
+}
+/** The ring of a slot lies on the rack in the photo, at these shares of its width and height. They are worked out from `CORNERS`, for three rows of four. */
+async function liesAt(page: Page, slot: string, x: number, y: number): Promise<void> {
+  const photo = (await page.getByRole("img", { name: "The rack in the kitchen" }).boundingBox())!;
+  const ring = (await page.locator(`[data-spot="${slot}"]`).boundingBox())!;
+  const off = [(ring.x + ring.width / 2 - photo.x) / photo.width - x, (ring.y + ring.height / 2 - photo.y) / photo.height - y];
+  expect(Math.max(...off.map(Math.abs)), `The ring of ${slot} is off by ${off}`).toBeLessThan(0.01);
+}
 
 test("a visitor is asked to sign in", async ({ page }) => {
   await expectSoundPage(page, "/pilot/storage", "Storage");
@@ -101,7 +150,7 @@ test("a collector opens a bottle, pours from it, and finds that in its history a
 });
 
 /** Each run leaves one invented member with twelve bottles in a rack. */
-test("a collector gives twelve bottles a slot, and finds one again after a reload", async ({ openSession }) => {
+test("a collector maps a rack from a photo, gives twelve bottles a slot, and finds one again after a reload", async ({ openSession }) => {
   test.setTimeout(300_000);
   const page = await openSession(), ada = newcomer("Ada Example");
   await page.setViewportSize({ width: 390, height: 844 });
@@ -116,17 +165,48 @@ test("a collector gives twelve bottles a slot, and finds one again after a reloa
   await page.getByLabel("Rows", { exact: true }).fill("3");
   await page.getByLabel("Openings in a row", { exact: true }).fill("4");
   await expect(page.getByText("That makes 12 slots.")).toBeVisible();
+  await page.getByRole("radio", { name: "I took it myself" }).check();
+  await page.locator('input[type="file"]').setInputFiles({ name: "rack.jpg", mimeType: "image/jpeg", buffer: await rackPhoto(page) });
+  await expect(page.getByText("1 new photo is ready.")).toBeVisible();
+  await page.getByLabel("What photo 1 shows").fill("The rack in the kitchen");
   await press(page, "Add it");
   await expect(page.getByRole("heading", { level: 1, name: "Kitchen rack", exact: true })).toBeVisible();
+  await fitToPhoto(page);
+  await assertNoSeriousA11yViolations(page, "fitting the slots to a photo");
+  await press(page, "Save");
+  await expect(page.getByText("Your changes are saved.")).toBeVisible();
+  await expect(page.locator("[data-spot]")).toHaveCount(12);
+  await liesAt(page, "1/1", 0.246, 0.289);
 
-  // Eleven of one wine go in at once, and the last slot is for the other.
+  // Eleven of one wine go in at once, and the last slot is for the other. Both are pressed on the photo.
   const opening = (row: number, column: number) => press(page, new RegExp(`^Row ${row}, column ${column}: `));
-  await opening(1, 1);
+  async function onPhoto(row: number, column: number, centred = true): Promise<void> {
+    if (centred) await photoBox(page);
+    await page.waitForTimeout(500);
+    const spot = (await page.locator(`[data-spot="${row}/${column}"]`).boundingBox())!;
+    await page.mouse.click(spot.x + spot.width / 2, spot.y + spot.height / 2);
+  }
+  await onPhoto(1, 1);
   await sheetSays(page, "Row 1, column 1");
   await page.getByLabel("How many", { exact: true }).fill("11");
   await press(page, /^Put 11 here: .*Colline/);
   await expect(page.getByText(/^11 bottles of .* have a slot now, from Row 1, column 1 to Row 3, column 3\.$/)).toBeVisible();
-  await opening(3, 4);
+  await expect(page.locator("[data-spot][data-look=full]")).toHaveCount(11);
+  // At the end of the page the photo stays under the finger while a move begins and ends, although a button below it goes and comes back.
+  await expect(page.getByRole("button", { name: "Suggest places", exact: true })).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const photoTop = async () => Math.round((await page.getByRole("img", { name: "The rack in the kitchen" }).boundingBox())!.y);
+  const stood = await photoTop();
+  await onPhoto(3, 3, false);
+  await sheetSays(page, "Row 3, column 3");
+  await press(page, /^Move .*Colline/);
+  await expect(page.getByText(/^Moving .*Colline 2018\. Press where it goes\.$/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Suggest places", exact: true })).toBeHidden();
+  expect(await photoTop()).toBe(stood);
+  await press(page, "Don’t move it");
+  await expect(page.getByRole("button", { name: "Suggest places", exact: true })).toBeVisible();
+  expect(await photoTop()).toBe(stood);
+  await onPhoto(3, 4);
   await sheetSays(page, "Row 3, column 4");
   await press(page, /^Put 1 here: .*Vallée/);
   await expect(page.getByText(/ is now in Row 3, column 4\.$/)).toBeVisible();
@@ -147,12 +227,14 @@ test("a collector gives twelve bottles a slot, and finds one again after a reloa
   await page.reload();
   await page.getByRole("searchbox", { name: "Find a bottle" }).fill("vallee 2020");
   await expect(page.getByText("1 bottle found.")).toBeVisible();
+  await expect(page.getByRole("search", { name: "Your bottles" }).locator("[data-lit]")).toHaveAttribute("data-lit", "2/2");
   await page.getByRole("link", { name: "Kitchen rack: Row 2, column 2", exact: true }).click();
   await expect(page.getByText(/ is in Row 2, column 2\. That slot is lit\./)).toBeVisible();
   await onlyLit(page, "2/2");
   await page.reload();
   await expect(page.getByText(/ is in Row 2, column 2\. That slot is lit\./)).toBeVisible();
   await onlyLit(page, "2/2");
+  await liesAt(page, "2/2", 0.358, 0.459);
   const address = new URL(page.url());
   const saved = `${address.pathname}${address.search}`;
   await expectSoundPage(page, saved, "Kitchen rack");
