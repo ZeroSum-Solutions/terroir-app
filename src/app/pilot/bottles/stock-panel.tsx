@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode, typ
 import { flushSync } from "react-dom";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { BOTTLES_REFUSALS, WASTE_REASONS, type OwnBottle, type StockCommand } from "@/domains/pilot/bottles/port";
+import { BOTTLES_REFUSALS, OUT_REASONS, WASTE_REASONS, type OwnBottle, type StockCommand } from "@/domains/pilot/bottles/port";
 
 import { CARD, INPUT, useLeaveGuardWithWords } from "../setup/setup-api";
 import { Choice, Labelled, leaveWords, RISK } from "./form-parts";
@@ -13,8 +13,8 @@ import { savedWords, type useBottleCommand } from "./use-bottle-command";
 
 /** What the person is recording, and the bottle as they saw it when they began. */
 export type StockAsked = { action: StockAction; bottle: OwnBottle };
-const NAMES: Record<StockAction, string> = { open: "Open it", draw: "Pour or throw away", finish: "Finish it" };
-const DONE: Record<StockAction, string> = { open: "Opened.", draw: "The amount was recorded.", finish: "Finished." };
+const NAMES: Record<StockAction, string> = { open: "Open it", draw: "Pour or throw away", finish: "Finish it", out: "Take it out" };
+const DONE: Record<StockAction, string> = { open: "Opened.", draw: "The amount was recorded.", finish: "Finished.", out: "Taken out of your collection." };
 const FATES = [["pour", "It was poured"], ["waste", "It was thrown away"]] as const;
 const KEPT_WITH = [["none", "Nothing"], ["vacuum", "A vacuum stopper"], ["argon", "Argon"], ["coravin", "Coravin"]] as const;
 
@@ -72,7 +72,7 @@ export function StockPanel({ bottle, asked, isPart, isTold, isBehind, isRead, ha
         )
         : isBehind || actions.length === 0 ? null : (
           <div ref={row} className="flex flex-wrap gap-sm">
-            {actions.map((action, index) => <PressButton key={action} data-action={action} ref={index === 0 ? first : undefined} tone={index === 0 ? "primary" : "secondary"} onClick={() => onAsk({ action, bottle })}>{NAMES[action]}</PressButton>)}
+            {actions.map((action, index) => <PressButton key={action} data-action={action} ref={index === 0 ? first : undefined} tone={index === 0 && action !== "out" ? "primary" : "secondary"} onClick={() => onAsk({ action, bottle })}>{NAMES[action]}</PressButton>)}
           </div>
         )}
       {bottle.canService || bottle.gone || bottle.state.status === "closed" || words?.endsWith(SERVICE_OFF) || isTold ? null : <p className="text-control text-ink-soft">{SERVICE_OFF}</p>}
@@ -80,11 +80,12 @@ export function StockPanel({ bottle, asked, isPart, isTold, isBehind, isRead, ha
   );
 }
 
-const TITLES: Record<StockAction, string> = { open: "Open this bottle", draw: "Pour or throw away", finish: "Finish this bottle" };
+const TITLES: Record<StockAction, string> = { open: "Open this bottle", draw: "Pour or throw away", finish: "Finish this bottle", out: "Take it out of your collection" };
 const NOTES: Record<StockAction, string> = {
   open: "It is recorded with the time now. This can’t be undone.",
   draw: "It is recorded with the time now. You can undo it until the bottle is finished, or counted again.",
   finish: "It is recorded with the time now. This can’t be undone, and no earlier pour can be undone after it.",
+  out: "It is recorded with the time now, and its history stays. If it was a mistake, you can put it back from this page.",
 };
 
 function StockForm({ action, bottle, command: { send, busy, problem, last }, onDone, onRefused, onClose }: StockAsked & Ends & { command: Command }) {
@@ -143,26 +144,31 @@ function StockForm({ action, bottle, command: { send, busy, problem, last }, onD
     name, "data-field": name, disabled: waits || unsure, className: INPUT, "aria-invalid": problems[name] ? true : undefined, "aria-describedby": problems[name] ? `${id}-${name}` : undefined,
   });
   // The reason goes with its problem when the wine was poured after all.
-  const isStopped = STOCK_FIELDS.some((name) => problems[name] && (name !== "reason" || fate === "waste"));
+  const isStopped = STOCK_FIELDS.some((name) => problems[name] && (name !== "reason" || action === "out" || fate === "waste"));
   const wrong = (name: StockField) => (problems[name] ? <p id={`${id}-${name}`} className={`mt-xs ${RISK}`}>{problems[name]}</p> : null);
   return (
     <form ref={form} noValidate aria-labelledby={`${id}-title`} onSubmit={submit} onChange={() => setTyped(true)} className={`${CARD} grid w-full gap-md`}>
       <h2 id={`${id}-title`} ref={title} tabIndex={-1} className="font-serif text-subheading font-bold focus-ring">{TITLES[action]}</h2>
       {action === "open" ? <Labelled label="Kept fresh with"><Choice name="preservation" disabled={waits || unsure} className={INPUT} choices={KEPT_WITH} chosen="none" none={null} /></Labelled> : null}
-      {action !== "open" && remainingMl > 0 ? (
+      {action === "out" ? (
+        <>
+          <Labelled label="Why it leaves" problem={wrong("reason")}><Choice {...field("reason")} choices={Object.entries(OUT_REASONS)} /></Labelled>
+          <Labelled label="Your note, if you like. Needed for “Another reason”." problem={wrong("note")}><textarea {...field("note")} rows={3} /></Labelled>
+        </>
+      ) : action !== "open" && remainingMl > 0 ? (
         <>
           <Labelled label={action === "draw" ? "What happened to the wine" : `What happened to the last ${remainingMl} ml`} problem={wrong("fate")}><Choice {...field("fate")} choices={FATES} onChange={(event) => setFate(event.target.value)} /></Labelled>
           {fate === "waste" ? <Labelled label="Why" problem={wrong("reason")}><Choice {...field("reason")} choices={Object.entries(WASTE_REASONS)} /></Labelled> : null}
           {action === "draw" ? <Labelled label={`How much, in ml. ${remainingMl} ml ${remainingMl === 1 ? "was" : "were"} left when you began.`} problem={wrong("amount")}><input {...field("amount")} inputMode="numeric" autoComplete="off" /></Labelled> : null}
         </>
       ) : null}
-      <p id={`${id}-note`} className="text-control text-ink-soft">{action === "finish" && bottle.state.status === "sealed" ? "It is recorded as opened, emptied and finished. " : null}{NOTES[action]}</p>
+      <p id={`${id}-says`} className="text-control text-ink-soft">{action === "finish" && bottle.state.status === "sealed" ? "It is recorded as opened, emptied and finished. " : null}{NOTES[action]}{action === "out" && bottle.slot ? ` It leaves its slot (${bottle.slot.unitName}, ${bottle.slot.slotName}), which isn’t kept for it.` : null}</p>
       {/* Without `left` the form was drawn anew after the page couldn't be read. It has the bottle as it was, so the ledger takes no second pour from it. */}
       {unsure || isNotSaved ? <p role="alert" className={RISK}>{problem?.words}</p> : problem?.code === "unknown" && left === null ? <p role="alert" className={RISK}>{DOUBT}</p> : null}
       {isStopped ? <p role="alert" className={RISK}>Nothing was sent. Check the fields marked above.</p> : null}
       {held}
       <div className="flex flex-wrap gap-sm">
-        <PressButton ref={save} type="submit" tone="primary" aria-describedby={`${id}-note`} busy={waits}>{unsure ? "Send again" : action === "draw" ? "Save" : NAMES[action]}</PressButton>
+        <PressButton ref={save} type="submit" tone="primary" aria-describedby={`${id}-says`} busy={waits}>{unsure ? "Send again" : action === "draw" ? "Save" : NAMES[action]}</PressButton>
         <PressButton disabled={waits} onClick={onClose}>{unsure ? "Close" : "Cancel"}</PressButton>
       </div>
     </form>

@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 
-import type { BottleCommand, BottleReceipt, BottlesRefusalCode, BottleState } from "@/domains/pilot/bottles/port";
+import type { BottleCommand, BottleReceipt, BottlesRefusalCode, OwnBottle } from "@/domains/pilot/bottles/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { recheckAccount } from "@/lib/pilot/page-account";
 
@@ -13,6 +13,8 @@ import { sendBottle, UNKNOWN, type Refused } from "./bottles-api";
  * saved either. It looks whose bottle it is, and at the grant, before its keys.
  */
 const KEY_IS_NEW: ReadonlySet<string> = new Set<BottlesRefusalCode>(["BOTTLES_KEY_CONFLICT", "BOTTLES_CHANGED", "BOTTLES_UNDO_UNAVAILABLE"]);
+/** The bottle when a stock command was done. */
+export type BottleAfter = Pick<OwnBottle, "state" | "gone">;
 /** How a command ended, for the page to say. */
 export const savedWords = ({ replayed }: BottleReceipt, words: string) => (replayed ? "This was already saved, so it wasn’t written again." : words);
 
@@ -25,7 +27,7 @@ export function useBottleCommand(accountId: string) {
   /** Nobody knows if it was saved, and its form is gone without the person closing it. The same thing under a new key could be written twice, so they look first. */
   const [isUnseen, setUnseen] = useState(false);
   /** The bottle as the last receipt of a stock command had it. */
-  const [state, setState] = useState<BottleState | null>(null);
+  const [after, setAfter] = useState<BottleAfter | null>(null);
   const kept = useRef<{ command: string; operationKey: string } | null>(null);
   const sending = useRef(false);
   /** Whether the form of what is on its way is gone. */
@@ -56,7 +58,7 @@ export function useBottleCommand(accountId: string) {
     heard.current = answer.ok ? null : answer;
     if (sent.ok) {
       kept.current = null;
-      if (sent.value.state) setState(sent.value.state);
+      if (sent.value.state) setAfter({ state: sent.value.state, gone: command.kind === "take_out" });
       return sent.value;
     }
     if (isLeft.current && sent.code !== "unknown") setMissed(sent); else setProblem(sent);
@@ -79,5 +81,5 @@ export function useBottleCommand(accountId: string) {
     setProblem(null);
     if (!isRead) setMissed(problem);
   }
-  return { send, busy, problem, missed, isUnseen, seen, state, reset, leave, last: () => last.current, heard: () => heard.current };
+  return { send, busy, problem, missed, isUnseen, seen, after, reset, leave, last: () => last.current, heard: () => heard.current };
 }

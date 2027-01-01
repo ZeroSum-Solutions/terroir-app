@@ -11,7 +11,7 @@ export function HistoryLine({ entry, onUndo }: { entry: HistoryEntry; onUndo: ((
   // Each time in these words takes the device about ten formatters, and a history can have hundreds of lines. So they are made once for each read.
   const { title, date, details } = useMemo(() => entryWords(entry), [entry]);
   const before = useMemo(() => (entry.kind === "claim" ? entry.earlier.map((one) => ({ entryId: one.entryId, words: earlierWords(one) })) : []), [entry]);
-  const said = entry.kind === "claim";
+  const said = entry.kind === "claim", undo = entry.kind === "take_out" ? "Put it back" : "Undo";
   const over = (said && entry.takenBackAt !== null) || ("undone" in entry && entry.undone);
   return (
     <li tabIndex={-1} data-entry={entry.entryId} data-over={over || undefined} className={`${styles.line} ${ENTRY_SOURCES[entry.kind] === "owner" ? styles.said : ""} focus-ring`}>
@@ -24,7 +24,7 @@ export function HistoryLine({ entry, onUndo }: { entry: HistoryEntry; onUndo: ((
           <ul className="grid gap-xs">{before.map(({ entryId, words }) => <li key={entryId} className="whitespace-pre-line text-control text-ink-soft">{words}</li>)}</ul>
         </details>
       ) : null}
-      {onUndo ? <PressButton size="sm" className="mt-xs justify-self-start" aria-label={`Undo: ${title}, ${date}`} onClick={onUndo}>Undo</PressButton> : null}
+      {onUndo ? <PressButton size="sm" className="mt-xs justify-self-start" aria-label={`${undo}: ${title}, ${date}`} onClick={onUndo}>{undo}</PressButton> : null}
     </li>
   );
 }

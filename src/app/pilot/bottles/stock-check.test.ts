@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { OwnBottle } from "@/domains/pilot/bottles/port";
+import { OUT_REASONS, type OwnBottle } from "@/domains/pilot/bottles/port";
 
 import { uuid } from "./bottles-test-helpers";
 import { checkStock, stockActions, type StockAction } from "./stock-check";
@@ -16,8 +16,10 @@ const OPEN = is("open", 450);
 
 describe("what can be recorded of a bottle", () => {
   it("fits its state, the likely thing first", () => {
-    expect([is("sealed", 750), OPEN, is("open", 0), is("closed", 0)].map(stockActions)).toEqual([["open", "finish"], ["draw", "finish"], ["finish"], []]);
+    expect([is("sealed", 750), OPEN, is("open", 0), is("closed", 0)].map(stockActions)).toEqual([["open", "finish", "out"], ["draw", "finish"], ["finish"], []]);
     expect([{ ...OPEN, gone: true }, { ...OPEN, canService: false }].map(stockActions)).toEqual([[], []]);
+    // Taking a sealed bottle out doesn't need the right to open and pour.
+    expect([{ ...is("sealed", 750), canService: false }, { ...is("sealed", 750), gone: true }].map(stockActions)).toEqual([["out"], []]);
   });
 });
 
@@ -52,5 +54,15 @@ describe("the commands of the form", () => {
   it("asks nothing of the amount when all of it goes", () => {
     expect(check("finish", OPEN, {})).toEqual({ problems: { fate: "Choose what happened to the wine." } });
     expect(check("draw", is("open", 1), { fate: "pour", amount: "2" })).toEqual({ problems: { amount: "Write at most 1 ml." } });
+  });
+
+  it("takes a bottle out for every reason, with a note only if there is one", () => {
+    const sends = (reason: string, note: string | null) => ({ commands: [{ kind: "take_out", ...seen, reason, note }] });
+    for (const reason of Object.keys(OUT_REASONS)) expect(check("out", is("sealed", 750), { reason, note: " To a\tcousin\n" }), reason).toEqual(sends(reason, "To a cousin"));
+    for (const note of ["", " \n", "\u0000"]) expect(check("out", is("sealed", 750), { reason: "sold", note })).toEqual(sends("sold", null));
+    expect(check("out", is("sealed", 750), { reason: "lost", note: "a".repeat(500) })).toEqual(sends("lost", "a".repeat(500)));
+    for (const reason of ["", "corked", "toString"]) expect(check("out", is("sealed", 750), { reason })).toEqual({ problems: { reason: "Choose why it leaves." } });
+    expect(check("out", is("sealed", 750), { reason: "other", note: " " })).toEqual({ problems: { note: "Say why." } });
+    expect(check("out", is("sealed", 750), { note: "a".repeat(501) })).toEqual({ problems: { reason: "Choose why it leaves.", note: "Use at most 500 characters." } });
   });
 });
