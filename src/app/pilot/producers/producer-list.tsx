@@ -53,10 +53,13 @@ export function ProducerList<Row>({ rows, list, rowKey, empty = null, count, chi
     before.current = null;
     box.current?.removeAttribute("data-waits");
   }
-  // Whoever goes elsewhere meanwhile waits for these rows no longer. A press on plain text gives the focus to something around the
-  // list, which nobody chooses (`focusIsFree`), and while the page is held nobody can stay on it.
+  // Whoever goes elsewhere meanwhile waits for these rows no longer. An old row is not elsewhere: it may go with the answer. Nor is
+  // something around the list, which a press on plain text gives the focus to (`focusIsFree`). And on a page that is held nobody can stay.
   useEffect(() => {
-    const goes = ({ target }: FocusEvent) => { if (!(target as Element).contains(box.current) && !box.current?.closest("[hidden]")) rest(); };
+    const goes = ({ target }: FocusEvent) => {
+      const list = box.current, now = target as Element;
+      if (!list?.contains(now) && !now.contains(list) && !list?.closest("[hidden]")) rest();
+    };
     document.addEventListener("focusin", goes);
     return () => document.removeEventListener("focusin", goes);
   }, []);

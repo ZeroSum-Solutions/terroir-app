@@ -128,6 +128,21 @@ describe("the directory", () => {
     expect([status(), document.activeElement]).toEqual([["The first 50 producers"], document.body]);
   });
 
+  it("goes on at the first answer when the old row that the reader went to went with it", async () => {
+    for (const name of ["House 1", "Other 1"]) await add(name);
+    const answer = Promise.withResolvers<undefined>();
+    await open(<Directory />);
+    server.nextRead = [lost(), answer.promise];
+    await type(search(), "other");
+    await settle(300);
+    button("Try again")!.focus();
+    await press("Try again");
+    document.querySelector<HTMLElement>("li a")!.focus();
+    await act(async () => answer.resolve(undefined));
+    await settle();
+    expect([rows(), document.activeElement]).toEqual([["Other 1Spain"], document.querySelector("li")]);
+  });
+
   it("leaves the focus alone when something else is asked while the first rows are asked for again", async () => {
     await add("House 1");
     const answer = Promise.withResolvers<undefined>();

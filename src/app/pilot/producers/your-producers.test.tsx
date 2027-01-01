@@ -183,6 +183,25 @@ describe("your producers", () => {
     expect([dialog(), button("Leave the team"), document.activeElement?.textContent]).toEqual([null, undefined, "Your teams"]);
   });
 
+  it.each([["the first claim", true], ["the name of the list", false]])("goes on at %s when the invitations that were asked for before have come already", async (_, claims) => {
+    await invite(await team());
+    if (claims) await run(server.world, bo.accountId, { kind: "claim", pageId: await add("One"), statement: "Mine." });
+    const [invites, answer] = [Promise.withResolvers<undefined>(), Promise.withResolvers<undefined>()];
+    server.nextRead = [undefined, lost(), lost(), invites.promise, answer.promise];
+    await open(<YourProducers />);
+    for (const part of ["own-invites", "own-claims"]) {
+      const again = [...document.querySelectorAll<HTMLElement>(`section[aria-labelledby="${part}"] button`)].find((one) => one.textContent === "Try again")!;
+      again.focus();
+      await click(again);
+    }
+    await act(async () => invites.resolve(undefined));
+    await settle();
+    expect([labelled("Answer the invitation: Bodega Ejemplo") === null, document.activeElement]).toEqual([false, document.body]);
+    await act(async () => answer.resolve(undefined));
+    await settle();
+    expect(document.activeElement).toBe(document.querySelector(claims ? 'section[aria-labelledby="own-claims"] li' : "#own-claims"));
+  });
+
   it("lists the person's claims with what became of each, and takes back only one that waits", async () => {
     const [won, waiting] = [await add("One"), await add("Two")];
     await run(server.world, bo.accountId, { kind: "claim", pageId: won, statement: "Mine." }, { kind: "claim", pageId: waiting, statement: "Mine too." });
