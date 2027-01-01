@@ -2,8 +2,9 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { requestPilotVisibilityCheck, SIGNED_OUT_EVENT } from "@/lib/pilot/navigation-events";
 
+import { endingsNow, keepAgain, onKeptAgain } from "../signed-in";
 import {
-  answered, asked, behind, canComeBack, carryWords, doubt, isUnsent, keepAgain, keepOutbox, moveOutbox, openOutbox, outcomeOf, setOff, toChange, unsentPlaces, withOutcome, type Answered,
+  answered, asked, behind, canComeBack, carryWords, doubt, isUnsent, keepOutbox, moveOutbox, openOutbox, outcomeOf, setOff, toChange, unsentPlaces, withOutcome, type Answered,
   type Outgoing,
 } from "./outbox";
 
@@ -158,15 +159,24 @@ describe("what waits in the tab", () => {
   });
 
   it("keeps nothing once nobody is signed in, until the server names somebody", () => {
+    const told: string[] = [];
+    const stop = onKeptAgain(() => { told.push("kept again"); });
     for (const end of [new Event(SIGNED_OUT_EVENT), new Event("terroir:session-changed")]) {
+      const before = endingsNow();
       window.dispatchEvent(end);
+      // The answer to a question from before that.
+      keepAgain(before);
       keepOutbox(me, chat, { draft: "private", entries: [] });
       expect(openOutbox(me, chat)).toEqual({ draft: "", entries: [] });
-      expect([keepAgain(), keepAgain()]).toEqual([true, false]);
+      expect(told.splice(0)).toEqual([]);
+      keepAgain();
+      keepAgain();
+      expect(told.splice(0)).toEqual(["kept again"]);
       keepOutbox(me, chat, { draft: "private", entries: [] });
       expect(openOutbox(me, chat).draft).toBe("private");
       sessionStorage.clear();
     }
+    stop();
     // A return to the tab is no end.
     requestPilotVisibilityCheck();
     keepOutbox(me, chat, { draft: "private", entries: [] });

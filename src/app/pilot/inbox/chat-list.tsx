@@ -8,7 +8,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 
 import { focusIsFree } from "../safety/free-focus";
 import { useSettledPress } from "../safety/settled-press";
-import { GoneMessage, writersOf } from "./gone-message";
+import { GoneMessage, useWriters } from "./gone-message";
 import styles from "./inbox.module.css";
 import { chatHref, countWords, lastLine, nameOf, STATE_WORDS, when, type ChatRow } from "./inbox-words";
 import { noticeWords, type NoticeRow } from "./notice-words";
@@ -33,6 +33,7 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
   const items = useRef<HTMLUListElement>(null);
   const isHeld = () => items.current?.querySelector("dialog[open]") != null;
   const { rows, more, task, problem, read, drop } = useInboxList(view, accountId, check, isHeld);
+  const writers = useWriters(rows);
   const fresh = useNoticesSeen(rows, accountId, onAnswered);
   const router = useRouter();
   // Here and not in the card, which a read may take away while its answer is on the way.
@@ -126,7 +127,6 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
   // The counts say the same in place of the whole page, as soon as they are answered.
   if (problem && stops(problem)) return <Stopped refused={problem} />;
   const words = WORDS[view];
-  const writers = writersOf(rows?.filter((row) => "messageId" in row) ?? []);
   // Where the button for them was, which may be far below.
   const isAtFoot = more && problem?.task === "older";
   const failed = problem ? (
@@ -138,7 +138,7 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
   return (
     <section {...around} aria-label={words.title} onClickCapture={settledPress}>
       {view === "requests" && rows?.length ? <p className="mb-sm text-control text-ink-soft">These people wrote to you and wait for your yes. They can’t see if you have read it.</p> : null}
-      {view === "received" ? <h2 className="mb-xs text-control font-semibold">{words.title}</h2> : null}
+      {view === "received" ? <h2 tabIndex={-1} className="mb-xs text-control font-semibold focus-ring">{words.title}</h2> : null}
       {view === "received" && rows?.length ? <p className="mb-sm text-control text-ink-soft">Somebody wrote these to you, and no chat shows them now. Perhaps one of you left it or blocked the other, or they have no profile any more. We can’t show the words here. A moderator who gets your report can read them.</p> : null}
       <p ref={status} role="status" tabIndex={-1} className="mb-sm text-control focus-ring empty:mb-0">{said || (rows === null && task !== null ? "Loading…" : "")}</p>
       {isAtFoot ? null : failed}

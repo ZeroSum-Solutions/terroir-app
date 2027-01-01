@@ -2,10 +2,10 @@ import { z } from "zod";
 
 import { inboxCommandSchema, isInboxRefusal, provesNothingDone, type InboxCommand } from "@/domains/pilot/inbox/port";
 import { pickedWineSchema } from "@/domains/pilot/wines/port";
-import { isPilotVisibilityCheck, SIGNED_OUT_EVENT } from "@/lib/pilot/navigation-events";
 
 import { INBOX_SLOT, readDraft, saveDraft } from "../../setup/setup-api";
 import type { ResultOf, Sent } from "../inbox-api";
+import { isOver } from "../signed-in";
 
 export type SendCommand = Extract<InboxCommand, { kind: "send" }>;
 /** Why a message waits for the person: a refusal of the port, `doubt` when it may have arrived all the same, or `untried`. */
@@ -53,26 +53,10 @@ function readAll(accountId: string): Record<string, Outbox> {
   }
 }
 
-/**
- * Nobody is signed in here any more, by the last word of the server, and what was kept is gone. An answer to a message that was on its way
- * comes after that, and a page that is still there must not write its draft back for whoever is here next.
- */
-let isOver = false;
-if (typeof window !== "undefined") {
-  window.addEventListener(SIGNED_OUT_EVENT, () => { isOver = true; });
-  window.addEventListener("terroir:session-changed", (event) => { if (!isPilotVisibilityCheck(event)) isOver = true; });
-}
-/** The server has named the account of the page that is here. Answers whether nothing was kept until now. */
-export function keepAgain(): boolean {
-  const was = isOver;
-  isOver = false;
-  return was;
-}
-
 export const openOutbox = (accountId: string, place: Place): Outbox => readAll(accountId)[place] ?? EMPTY;
 
 export function keepOutbox(accountId: string, place: Place, box: Outbox): void {
-  if (isOver) return;
+  if (isOver()) return;
   const all = { ...readAll(accountId), [place]: { ...box, entries: box.entries.filter(({ sentAs }) => sentAs === null) } };
   if (!isUnsent(box)) delete all[place];
   saveDraft(accountId, INBOX_SLOT, Object.keys(all).length === 0 ? null : JSON.stringify(all));

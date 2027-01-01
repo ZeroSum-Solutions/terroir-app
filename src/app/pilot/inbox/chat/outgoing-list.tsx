@@ -1,5 +1,7 @@
 "use client";
 
+import type { ComponentProps } from "react";
+
 import { PressButton } from "@/components/terroir-ui/press-button";
 
 import inbox from "../inbox.module.css";
@@ -108,7 +110,11 @@ export function OutgoingList({ draft, write, wine: chosen, choose, entries, isSt
 }
 
 /** Why the reader can't use the chat now, with what became of the messages that were stopped by it. */
-export function StoppedChat({ refused, outbox }: { refused: Refused; outbox: UseOutbox }) {
-  if (refused.code !== "SETUP_ACTOR_DISABLED" || outbox.entries.length === 0) return <Stopped refused={refused} />;
-  return <div className={styles.chat}><Stopped refused={refused} /><OutgoingList {...outbox} canSend={false} canWrite={false} /></div>;
+export function StoppedChat({ refused, outbox, page }: { refused: Refused; outbox: UseOutbox; page: ComponentProps<"div"> }) {
+  return (
+    <div {...page} className={styles.chat}>
+      <Stopped refused={refused} />
+      {refused.code === "SETUP_ACTOR_DISABLED" && outbox.entries.length > 0 ? <OutgoingList {...outbox} canSend={false} canWrite={false} /> : null}
+    </div>
+  );
 }

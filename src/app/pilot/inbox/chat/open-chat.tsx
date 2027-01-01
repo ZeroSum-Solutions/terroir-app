@@ -142,7 +142,7 @@ function Open({ chatId, accountId, check, isLed }: OpenProps) {
   const askAgain = useAskAgain(showsNone && held.chat.other.state !== "former" ? held.chat.other.memberId : null, accountId, check);
   const settledPress = useChatPress(`${held?.chat.state} ${held?.messages.at(-1)?.messageId} ${gone} ${askAgain} ${problem?.words}`, entries);
 
-  if (problem && stops(problem)) return <StoppedChat refused={problem} outbox={outbox} />;
+  if (problem && stops(problem)) return <StoppedChat refused={problem} outbox={outbox} page={{ ...around, onClickCapture: settledPress }} />;
   if (isMissing && held === null) return <div {...around} className={styles.chat} onClickCapture={settledPress}><OutgoingList {...outgoing} canSend={false} canWrite={false} /><NoChat /></div>;
   const failed = problem && (held === null || problem.task !== "older") ? (
     <div className="grid justify-items-start gap-sm">

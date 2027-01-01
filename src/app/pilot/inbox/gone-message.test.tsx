@@ -1,9 +1,10 @@
+import { act, useEffect, useState } from "react";
 import { describe, expect, it } from "vitest";
 
 import { INBOX_PAGE } from "@/domains/pilot/inbox/port";
 import { cleanup, mount } from "@/test/render";
 
-import { page, press, route, server } from "./chat/chat-test-helpers";
+import { again, page, press, route, server } from "./chat/chat-test-helpers";
 import { ChatScreen } from "./chat/open-chat";
 import { GONE_HREF } from "./gone-message";
 import { button, pressInSheet, run, settle, write } from "./inbox-test-helpers";
@@ -13,6 +14,23 @@ async function open(query = "view=received") {
   route.query = query;
   await mount(<MyInbox />);
   await settle();
+}
+/** The same, with another address once it is there. */
+async function openWithTurns(query: string) {
+  let draw = () => {};
+  function Page() {
+    const [, setCount] = useState(0);
+    useEffect(() => { draw = () => setCount((count) => count + 1); }, []);
+    return <MyInbox />;
+  }
+  route.query = query;
+  await mount(<Page />);
+  await settle();
+  return async (next: string) => {
+    route.query = next;
+    await act(async () => draw());
+    await settle();
+  };
 }
 const rows = () => [...document.querySelectorAll("li[data-row]")];
 const links = () => [...document.querySelectorAll("a")].map((one) => one.getAttribute("href"));
@@ -53,6 +71,35 @@ describe("messages that are gone", () => {
     await press("Block or mute");
     await pressInSheet("Block");
     expect(server.safety).toEqual([{ kind: "block", memberId: server.ana.memberId }]);
+  });
+
+  it("goes on at its heading when a list leads there by the keyboard", async () => {
+    const turnTo = await openWithTurns("view=requests");
+    document.querySelector<HTMLElement>(`[href="${GONE_HREF}"]`)!.focus();
+    await turnTo("view=received");
+    expect(document.activeElement?.textContent).toBe("Messages that are gone");
+    // Whoever comes straight here, or goes on to a tab that stays, is not moved.
+    await cleanup();
+    await open();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("gives each writer the same number for as long as the page is open", async () => {
+    const [cai, dee] = [await server.world.join({ displayName: "Cai" }), await server.world.join({ displayName: "Dee" })];
+    const hears = async (from: typeof cai) => {
+      const chatId = await server.world.openChat(from, server.bo);
+      await run(server.world, from, { kind: "send", to: { kind: "chat", chatId }, text: "Hello", wine: null, photos: [] });
+      return chatId;
+    };
+    for (const one of [cai, dee]) await run(server.world, server.bo, { kind: "leave", chatId: await hears(one), onlyRequest: false });
+    await hears(cai);
+    await open();
+    const numbers = () => rows().map((row) => row.querySelector("article span + span")?.textContent);
+    expect(numbers()).toEqual(["Person 1", "Person 2"]);
+    // The newest is from the other one once this takes their new chat away.
+    await server.world.block(server.bo, cai);
+    await again();
+    expect(numbers()).toEqual(["Person 2", "Person 1", "Person 2"]);
   });
 
   it("is led to from both lists and from a chat that isn't there, and says when there is nothing", async () => {

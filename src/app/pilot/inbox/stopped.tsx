@@ -24,7 +24,7 @@ export function Stopped({ refused }: { refused: Refused }) {
   const way = STOPS[refused.code];
   return (
     <section className={CARD}>
-      <p className="text-control">{refused.words}</p>
+      <p data-heading tabIndex={-1} className="text-control focus-ring">{refused.words}</p>
       {way ? <Link href={way.href} className={`mt-md ${PRIMARY_LINK}`}>{way.label}</Link> : null}
     </section>
   );

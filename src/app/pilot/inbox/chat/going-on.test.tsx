@@ -1,11 +1,11 @@
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import { INBOX_PAGE } from "@/domains/pilot/inbox/port";
+import { INBOX_PAGE, INBOX_REFUSALS } from "@/domains/pilot/inbox/port";
 import { click } from "@/test/render";
 
 import { button, pressInSheet, run, settle, write } from "../inbox-test-helpers";
-import { again, atAna, buttons, field, focused, late, loseBusy, messages, online, onItsWay, open, openWithClock, page, press, refusal, send, server, talk, type, use } from "./chat-test-helpers";
+import { again, atAna, buttons, field, focused, late, loseBusy, messages, online, onItsWay, open, openWithClock, outgoing, page, press, refusal, send, server, talk, type, use } from "./chat-test-helpers";
 
 const failure = () => new Response("<html>", { status: 502 });
 
@@ -256,5 +256,18 @@ describe("where the keyboard goes when a button goes", () => {
     button("Try now").dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
     await online();
     expect([await atAna(chatId), focused()]).toEqual([["One"], "You: One"]);
+  });
+
+  it("goes on at the next message, and then at why, when the account is turned off and one is thrown away", async () => {
+    await open(`id=${await talk()}`);
+    server.next = ["lost", "lost", "lost", "lost"];
+    await send("One");
+    await send("Two");
+    await server.world.set(server.bo.accountId, { turnedOff: true });
+    await again();
+    await use("Throw it away");
+    expect([outgoing(), focused()]).toEqual([["You: Two"], onItsWay()]);
+    await use("Throw it away");
+    expect([outgoing(), focused()]).toEqual([[], INBOX_REFUSALS.SETUP_ACTOR_DISABLED.message.replace(" Nothing was saved.", "")]);
   });
 });

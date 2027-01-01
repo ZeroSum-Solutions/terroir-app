@@ -4,9 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useLeaveGuard } from "../../setup/setup-api";
 import { sendInbox, type ResultOf } from "../inbox-api";
+import { keepAgain, onKeptAgain } from "../signed-in";
 import { useRecheckOnce } from "../use-inbox-list";
 import {
-  answered, asked, carryWords, doubt, EMPTY, emptyPlace, keepAgain, keepOutbox, moveOutbox, onUnsentChange, openOutbox, outcomeOf, setOff, settled, toChange, withOutcome, type ChosenWine, type Outbox,
+  answered, asked, carryWords, doubt, EMPTY, emptyPlace, keepOutbox, moveOutbox, onUnsentChange, openOutbox, outcomeOf, setOff, settled, toChange, withOutcome, type ChosenWine, type Outbox,
   type Outgoing, type Place, type SendCommand,
 } from "./outbox";
 
@@ -71,7 +72,8 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
     setBox(current.current);
   }, [accountId]);
   // What was written while nobody was known to be here.
-  useEffect(() => { if (keepAgain()) change((now) => now); }, [check, change]);
+  useEffect(() => onKeptAgain(() => change((now) => now)), [change]);
+  useEffect(() => keepAgain(), [check]);
   const mark = useCallback((operationKey: string, patch: Partial<Outgoing>) => change((now) => withOutcome(now, operationKey, patch)), [change]);
   const flush = useCallback(async () => {
     const waitsFirst = () => current.current.entries.find(({ sentAs }) => sentAs === null);

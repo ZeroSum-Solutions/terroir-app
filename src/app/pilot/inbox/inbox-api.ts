@@ -7,6 +7,8 @@ import {
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { readFetch } from "@/lib/pilot/read-fetch";
 
+import { endingsNow, keepAgain } from "./signed-in";
+
 const INBOX_API = "/api/pilot/inbox";
 /** After this long without an answer the outcome is unknown, never a failure. */
 const SEND_LIMIT_MS = 20_000;
@@ -50,6 +52,7 @@ export async function sendInbox<C extends InboxCommand>(request: InboxRequest & 
 export async function readInbox<Q extends InboxQuery>(query: Q, accountId: string, signal: AbortSignal): Promise<Sent<InboxRead<Q["view"]>>> {
   try {
     const given = Object.entries(query).filter((entry): entry is [string, string] => entry[1] !== undefined);
+    const after = endingsNow();
     const response = await readFetch(`${INBOX_API}?${new URLSearchParams(given)}`, { cache: "no-store", signal });
     if (!response.ok) {
       const refused = refusedWith(response.status, await response.json().catch(() => null));
@@ -57,8 +60,9 @@ export async function readInbox<Q extends InboxQuery>(query: Q, accountId: strin
       return refused.code === "unknown" || refused.code === "refused" ? NOT_READ : { ...refused, words: refused.words.replace(/ Nothing was \w+\./, "") };
     }
     const answer = INBOX_VIEWS[query.view].parse(await response.json()) as InboxRead<Q["view"]>;
-    return answer.accountId === accountId ? { ok: true, value: answer }
-      : { ok: false, code: ACCOUNT_CHANGED, words: "Someone else is signed in on this device now." };
+    if (answer.accountId !== accountId) return { ok: false, code: ACCOUNT_CHANGED, words: "Someone else is signed in on this device now." };
+    keepAgain(after);
+    return { ok: true, value: answer };
   } catch {
     signal.throwIfAborted();
     return NOT_READ;

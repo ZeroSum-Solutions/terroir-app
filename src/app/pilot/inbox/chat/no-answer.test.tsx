@@ -2,10 +2,10 @@ import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { INBOX_REFUSALS } from "@/domains/pilot/inbox/port";
-import { requestPilotVisibilityCheck, SIGNED_OUT_EVENT } from "@/lib/pilot/navigation-events";
+import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, click } from "@/test/render";
 
-import { clearInboxDrafts, clearSetupStorage } from "../../setup/setup-api";
+import { clearSetupStorage } from "../../setup/setup-api";
 import { alertText, button, run, settle, write } from "../inbox-test-helpers";
 import { addPhoto, again, atAna, buttons, chatsOfAna, field, focused, follows, goesOut, keysSent, late, messages, online, onItsWay, open, openList, openWithClock, outgoing, page, press, refusal, route, send, server, talk, tap, type, use } from "./chat-test-helpers";
 
@@ -319,25 +319,6 @@ describe("a connection that drops", () => {
     expect([outgoing(), alertText()]).toEqual([["You: Hello Ana"], "We didn’t get an answer to this, so it may have arrived already."]);
     await slow.arrive();
     expect([outgoing(), buttons()]).toEqual([["You: Hello Ana"], ["Throw it away"]]);
-  });
-
-  it("writes nothing back into the tab after the sign-in has ended, and keeps it again when the same person is there", async () => {
-    window.addEventListener(SIGNED_OUT_EVENT, clearInboxDrafts);
-    const kept = () => Object.values(sessionStorage).join("");
-    const chatId = await talk();
-    await open(`id=${chatId}`);
-    const slow = late();
-    server.next = [slow.promise];
-    await send("One");
-    await type("Half a message");
-    expect(kept()).toContain("Half a message");
-    window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
-    await slow.arrive();
-    await type("Half a message, and more");
-    expect(kept()).not.toContain("Half a message");
-    await again();
-    expect(kept()).toContain("Half a message, and more");
-    window.removeEventListener(SIGNED_OUT_EVENT, clearInboxDrafts);
   });
 
   it.each(["id", "with"])("says that something is kept while its page can't be loaded, and holds the way out (%s)", async (by) => {

@@ -64,7 +64,7 @@ export function WithPerson({ memberId, accountId, check, onLed, onMade }: WithPe
     return () => stop.abort();
   }, [memberId, accountId, check, tries, recheck]);
 
-  if (problem && stops(problem)) return <StoppedChat refused={problem} outbox={outbox} />;
+  if (problem && stops(problem)) return <StoppedChat refused={problem} outbox={outbox} page={{ ...around, onClickCapture: settledPress }} />;
   if (problem?.code === "INBOX_NOT_FOUND") {
     return (
       <div {...around} className={styles.chat} onClickCapture={settledPress}>
