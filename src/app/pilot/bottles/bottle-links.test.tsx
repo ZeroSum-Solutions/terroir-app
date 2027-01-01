@@ -58,6 +58,16 @@ describe("from a bottle to the pages that know it", () => {
     expect(ways()).toHaveLength(1);
   });
 
+  it("keeps the focus on the link when the bottle is in another rack by then", async () => {
+    const [bottle] = server.bottles.add(actorOf(ana), TINTO);
+    server.bottles.put(bottle, RACK);
+    await open(bottle);
+    document.querySelector<HTMLElement>("header a")!.focus();
+    server.bottles.put(bottle, { ...RACK, unitId: uuid(23), unitName: "Fridge" });
+    await comeBack();
+    expect([document.activeElement?.textContent, document.activeElement?.getAttribute("href")?.includes(`id=${uuid(23)}`)]).toEqual(["Show its slot", true]);
+  });
+
   it("keeps the person on the page while a form is open with something in it", async () => {
     const [bottle] = server.bottles.add(actorOf(ana), { ...TINTO, page: { wineId: WINE, editionId: null } });
     await server.run(ana, { kind: "open", bottleId: bottle, expectedVersion: 0, preservation: "none" });

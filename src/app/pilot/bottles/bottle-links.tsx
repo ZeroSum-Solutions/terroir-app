@@ -21,7 +21,7 @@ export function BottleLinks({ bottle: { bottleId, page, slot }, from }: { bottle
   return (
     <p className="flex flex-wrap gap-x-md">
       {ways.map(([words, href]) => (
-        <Link key={href} href={href} prefetch={false} onClick={guarded(href)} className="inline-flex min-h-11 items-center text-control font-semibold underline underline-offset-4 focus-ring">{words}</Link>
+        <Link key={words} href={href} prefetch={false} onClick={guarded(href)} className="inline-flex min-h-11 items-center text-control font-semibold underline underline-offset-4 focus-ring">{words}</Link>
       ))}
     </p>
   );
