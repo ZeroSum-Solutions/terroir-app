@@ -9,6 +9,7 @@ import { chatIdSchema, type Chat } from "@/domains/pilot/inbox/port";
 import { memberIdSchema } from "@/domains/pilot/people/port";
 
 import { SignedInOnly } from "../../safety/signed-in-only";
+import { GONE_HREF } from "../gone-message";
 import { readInbox } from "../inbox-api";
 import inbox from "../inbox.module.css";
 import { nameOf, writeHref } from "../inbox-words";
@@ -68,6 +69,7 @@ function NoChat() {
     <div className="grid justify-items-start gap-md">
       <p data-heading tabIndex={-1} className="text-control focus-ring">We can’t find that chat. You may have left it, or it isn’t there any more.</p>
       <Link href={LIST} className={SECONDARY_LINK}>Open your inbox</Link>
+      <Link href={GONE_HREF} prefetch={false} className={`${inbox.gone} focus-ring`}>Report a message that is gone</Link>
     </div>
   );
 }

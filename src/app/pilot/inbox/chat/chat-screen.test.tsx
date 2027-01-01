@@ -488,12 +488,12 @@ describe("reading a chat", () => {
     expect(alertText()).toBeNull();
   });
 
-  it.each(["", "id=7", `id=${crypto.randomUUID()}`])("has one way on when there is no such chat (%s)", async (query) => {
+  it.each(["", "id=7", `id=${crypto.randomUUID()}`])("has a way on when there is no such chat, and one to a report (%s)", async (query) => {
     route.query = query;
     const page = await mount(<ChatScreen />);
     await settle();
     expect(page.textContent).toContain("We can’t find that chat");
-    expect([...page.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual(["/pilot/inbox"]);
+    expect([...page.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual(["/pilot/inbox", "/pilot/inbox?view=received"]);
   });
 });
 

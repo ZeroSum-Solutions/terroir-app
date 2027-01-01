@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { usePressGuard } from "../safety/settled-press";
 import { SignedInOnly } from "../safety/signed-in-only";
 import { ChatList } from "./chat-list";
+import { GONE_HREF } from "./gone-message";
 import styles from "./inbox.module.css";
 import { countWords } from "./inbox-words";
 import { stops, Stopped } from "./stopped";
@@ -31,7 +32,7 @@ export function MyInbox() {
 function Mine({ accountId, check }: { accountId: string; check: number }) {
   // In the address, so that the way back from a chat leads to the list it was opened from.
   const asked = useSearchParams().get("view");
-  const open: ListView = VIEWS.find(({ view }) => view === asked)?.view ?? "chats";
+  const open: ListView = asked === "received" ? asked : VIEWS.find(({ view }) => view === asked)?.view ?? "chats";
   const { counts, refused, refresh } = useCounts(accountId, check);
   const { moved, settledPress } = usePressGuard();
   if (refused && stops(refused)) return <Stopped refused={refused} />;
@@ -49,6 +50,7 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
       <div onClickCapture={settledPress}>
         <Unsent accountId={accountId} onMoved={moved} />
         <ChatList key={open} view={open} accountId={accountId} check={check} onAnswered={() => void refresh()} />
+        {open !== "received" ? <Link href={GONE_HREF} prefetch={false} scroll={false} className={`${styles.gone} focus-ring`}>Report a message that is gone</Link> : null}
       </div>
     </>
   );

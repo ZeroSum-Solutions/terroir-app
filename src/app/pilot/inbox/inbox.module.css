@@ -30,6 +30,8 @@
 .notice { min-width: 0; overflow-wrap: anywhere; }
 .last[data-unread], .notice[data-unread] { color: var(--t-ink); font-weight: 600; }
 
+.gone { display: inline-flex; align-items: center; min-height: 44px; margin-top: 16px; color: var(--t-ink-soft); text-decoration: underline; text-underline-offset: 2px; }
+
 .requests { display: grid; gap: 16px; margin: 0; }
 .request { display: grid; gap: 12px; padding: 16px; border-radius: 24px; background: var(--t-surface); }
 .person { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-height: 44px; padding-block: 10px; color: var(--t-ink); }

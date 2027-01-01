@@ -8,6 +8,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 
 import { focusIsFree } from "../safety/free-focus";
 import { useSettledPress } from "../safety/settled-press";
+import { GoneMessage, writersOf } from "./gone-message";
 import styles from "./inbox.module.css";
 import { chatHref, countWords, lastLine, nameOf, STATE_WORDS, when, type ChatRow } from "./inbox-words";
 import { noticeWords, type NoticeRow } from "./notice-words";
@@ -23,9 +24,10 @@ const WORDS = {
   chats: { title: "Chats", empty: "No chats yet. When you write to somebody, or say yes to a request, the chat is here.", older: "Show earlier chats" },
   requests: { title: "Requests", empty: "No requests. When somebody you don’t follow writes to you, their first message waits here.", older: "Show earlier requests" },
   notices: { title: "Notices", empty: "No notices. When somebody follows you, answers you or invites you, it says so here.", older: "Show earlier notices" },
+  received: { title: "Messages that are gone", empty: "No messages. When a chat is gone, what the other person wrote to you in the last 30 days is listed here.", older: "Show earlier messages" },
 } as const satisfies Record<ListView, { title: string; empty: string; older: string }>;
 
-/** The reader's chats, their requests with the answer beside each, or their notices. */
+/** The reader's chats, their requests with the answer beside each, their notices, or what they can still report. */
 export function ChatList({ view, accountId, check, onAnswered }: { view: ListView; accountId: string; check: unknown; /** Something here waits no more. */ onAnswered: () => void }) {
   const page = useRef<HTMLElement>(null);
   const items = useRef<HTMLUListElement>(null);
@@ -124,6 +126,7 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
   // The counts say the same in place of the whole page, as soon as they are answered.
   if (problem && stops(problem)) return <Stopped refused={problem} />;
   const words = WORDS[view];
+  const writers = writersOf(rows?.filter((row) => "messageId" in row) ?? []);
   // Where the button for them was, which may be far below.
   const isAtFoot = more && problem?.task === "older";
   const failed = problem ? (
@@ -135,13 +138,15 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
   return (
     <section {...around} aria-label={words.title} onClickCapture={settledPress}>
       {view === "requests" && rows?.length ? <p className="mb-sm text-control text-ink-soft">These people wrote to you and wait for your yes. They can’t see if you have read it.</p> : null}
+      {view === "received" ? <h2 className="mb-xs text-control font-semibold">{words.title}</h2> : null}
+      {view === "received" && rows?.length ? <p className="mb-sm text-control text-ink-soft">Somebody wrote these to you, and no chat shows them now. Perhaps one of you left it or blocked the other, or they have no profile any more. We can’t show the words here. A moderator who gets your report can read them.</p> : null}
       <p ref={status} role="status" tabIndex={-1} className="mb-sm text-control focus-ring empty:mb-0">{said || (rows === null && task !== null ? "Loading…" : "")}</p>
       {isAtFoot ? null : failed}
       {rows?.length ? (
-        <ul ref={items} className={view === "requests" ? styles.requests : styles.chats}>
+        <ul ref={items} className={view === "requests" || view === "received" ? styles.requests : styles.chats}>
           {rows.map((row) => (
             <li key={rowId(row)} data-row={rowId(row)} data-at={row.at} tabIndex={-1} className="focus-ring">
-              {"noticeId" in row ? <NoticeLink row={row} isNew={row.isNew || fresh.has(row.noticeId)} /> : view === "chats" ? <ChatLink row={row} /> : <RequestCard row={row} accountId={accountId} onYes={() => whileHere(() => opened(row.chatId))}
+              {"noticeId" in row ? <NoticeLink row={row} isNew={row.isNew || fresh.has(row.noticeId)} /> : "messageId" in row ? <GoneMessage row={row} writer={writers(row)} accountId={accountId} /> : view === "chats" ? <ChatLink row={row} /> : <RequestCard row={row} accountId={accountId} onYes={() => whileHere(() => opened(row.chatId))}
                 onUnsure={(answer) => setUnsure({ chatId: row.chatId, at: row.at, answer })} onGone={(why) => answered(row.chatId, why)}
                 onBlocked={() => answered(row.chatId, "They are blocked, and their message is out of your inbox.")}
                 onMuted={() => answered(row.chatId, "They are muted, and their request is out of your list.")} onMaybeOut={() => maybeOut(row)} />}
