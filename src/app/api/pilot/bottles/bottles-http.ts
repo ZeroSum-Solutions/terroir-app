@@ -1,4 +1,4 @@
-import { createBottleCommands, isServiceRequest, type OwnRow, type ServiceRequest } from "@/adapters/pilot/bottles/bottle-commands";
+import { createBottleCommands, isStockRequest, type OwnRow, type StockRequest } from "@/adapters/pilot/bottles/bottle-commands";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { BOTTLES_REFUSALS, BOTTLES_VIEWS, bottleRequestSchema, bottlesQuerySchema, type BottlesRefusalCode } from "@/domains/pilot/bottles/port";
 import { pinSession, type NoSession, type PinnedSession } from "@/lib/auth/pinned-session";
@@ -28,12 +28,12 @@ function nothingSaved(cause: unknown): Response {
 }
 /**
  * The database API found no such function, so nothing ran. It names the function in its hint when that is there and takes other
- * arguments: a fault. Without the hint the app reached a server before the migration that brings the history (0212).
+ * arguments: a fault. Without the hint the app reached a server before the migration that brings the history (0212) or the taking out (0227).
  */
 function notRun(error: unknown): "missing" | "mismatch" | null {
   const cause = error instanceof MemberCallFailed ? error.cause as { code?: unknown; hint?: unknown } | undefined : undefined;
   if (cause?.code !== "PGRST202") return null;
-  return /public\.(read_personal_bottle_history|pilot_commit_physical_service)\(/u.test(String(cause.hint)) ? "mismatch" : "missing";
+  return /public\.(read_personal_bottle_history|pilot_commit_physical_service|take_out_personal_bottle)\(/u.test(String(cause.hint)) ? "mismatch" : "missing";
 }
 /** Reads one row as the owner of this token: row security decides whether they see it. */
 function rowsAs(accessToken: string): OwnRow {
@@ -83,11 +83,11 @@ export async function commandBottles(request: Request): Promise<Response> {
   }
 }
 
-async function readRequest(request: Request): Promise<ServiceRequest | Response> {
+async function readRequest(request: Request): Promise<StockRequest | Response> {
   try {
     const { data } = bottleRequestSchema.safeParse(await readPilotJson(request));
     if (!data) return refuse("BOTTLES_REQUEST_INVALID");
-    return isServiceRequest(data) ? data : notReady();
+    return isStockRequest(data) ? data : notReady();
   } catch (error) {
     if (!(error instanceof PilotBodyError)) return nothingSaved(error);
     return error.reason === "timeout" ? words("REQUEST_TIMEOUT", "The request didn't finish sending, and this try saved nothing. Try again.", 408) : refuse("BOTTLES_REQUEST_INVALID");

@@ -7,7 +7,7 @@ import { GET, POST } from "./route";
 
 vi.mock("next/headers", () => ({ cookies: async () => jar }));
 
-const ORIGIN = "http://127.0.0.1:3100", READ = "POST /rest/v1/rpc/read_personal_bottle_history", RUN = "POST /rest/v1/rpc/pilot_commit_physical_service", OF_WINE = "POST /rest/v1/rpc/read_my_bottles_of_wine";
+const ORIGIN = "http://127.0.0.1:3100", READ = "POST /rest/v1/rpc/read_personal_bottle_history", RUN = "POST /rest/v1/rpc/pilot_commit_physical_service", OF_WINE = "POST /rest/v1/rpc/read_my_bottles_of_wine", OUT = "POST /rest/v1/rpc/take_out_personal_bottle";
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [bottleId, operationKey, tenantId, lotId, wineId, actorId, eventId, undoesKey, other, placeId] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(id);
 const BOTTLE = `GET /rest/v1/physical_bottles?select=owner_tenant_id%2Clot_id%2Cwine_id%2Ccaptured_capacity_ml&id=eq.${bottleId}`;
@@ -41,6 +41,7 @@ const row = { owner_tenant_id: tenantId, lot_id: lotId, wine_id: wineId, capture
 const seen = { bottleId, expectedVersion: 4 };
 const open = { kind: "open", ...seen, preservation: "argon" };
 const pour = { kind: "pour", ...seen, remainingMl: 600, amountMl: 150 };
+const takeOut = { kind: "take_out", ...seen, reason: "other", note: "Swapped it\nfor another" };
 const same = { version: 1, operationKey, actorId, tenantId, venueId: null, bottleId, lotId, wineId, capturedCapacityMl: 750, expectedVersion: 4 };
 /** The ledger repeats the command in its own order of the fields (`service_canonical`, 0155). */
 const ORDER = ["version", "operationKey", "actorId", "tenantId", "venueId", "bottleId", "lotId", "wineId", "capturedCapacityMl", "expectedVersion", "expectedRemainingMl",
@@ -131,6 +132,36 @@ describe("what a person does with a bottle", () => {
     }
   });
 
+  it.each([takeOut, { kind: "put_back", ...seen, undoesKey, sameBottleHere: true }])("is one call of its own for a bottle that leaves or comes back: $kind", async (command) => {
+    const token = await signIn();
+    const state = { status: "sealed", remainingMl: 750, version: 5 };
+    // A jsonb gives its fields back in another order.
+    const receipt = { state, command: Object.fromEntries(Object.entries(command).reverse()), entryId: eventId, version: 1, replayed: false, operationKey };
+    replies.set(OUT, says(receipt));
+    expect(await post(command)).toEqual({ ...receipt, status: 200 });
+    expect(calls).toMatchObject([{ what: "GET user" }, { what: OUT, token, body: { p_operation_key: operationKey, p_command: command } }]);
+    replies.set(OUT, says({ ...receipt, replayed: true }));
+    expect(await post(command)).toMatchObject({ status: 200, replayed: true });
+    for (const wrong of [
+      { ...receipt, operationKey: other }, { ...receipt, command: { ...command, bottleId: other } }, { ...receipt, command: pour }, { ...receipt, state: { ...state, version: 6 } },
+      { ...receipt, state: { ...state, status: "open" } }, { ...receipt, state: null }, { ...receipt, more: 1 }, null,
+    ]) {
+      replies.set(OUT, says(wrong));
+      expect(await post(command)).toEqual({ status: 503, code: "BOTTLES_UNCONFIRMED", message: BOTTLES_REFUSALS.BOTTLES_UNCONFIRMED.message });
+    }
+    for (const [code, state] of [["BOTTLES_CHANGED", "PT409"], ["BOTTLES_UNDO_UNAVAILABLE", "PT409"], ["BOTTLES_KEY_CONFLICT", "23505"], ["BOTTLES_NOT_FOUND", "42501"], ["SETUP_ACTOR_DISABLED", "42501"]] as const) {
+      replies.set(OUT, raise(code, state, 409));
+      expect(await post(command)).toEqual({ code, ...BOTTLES_REFUSALS[code] });
+    }
+    for (const unsure of [raise("canceling statement", "57014", 500), raise("PEOPLE_NOT_JOINED"), raise("PHYSICAL_PERMISSION_DENIED", "42501", 403)]) {
+      replies.set(OUT, unsure);
+      expect(await post(command)).toMatchObject({ status: 503, code: "BOTTLES_UNCONFIRMED" });
+    }
+    calls.length = 0;
+    expect(await post(command, { accountId: other })).toMatchObject({ status: 409, code: "ACCOUNT_CHANGED" });
+    expect(calls.map(({ what }) => what)).toEqual(["GET user"]);
+  });
+
   it("takes every id that the port takes", async () => {
     await signIn();
     const key = "11111111-1111-1111-1111-111111111111";
@@ -165,7 +196,7 @@ describe("what a person does with a bottle", () => {
   it("is not ready where the database or this build can't do it yet", async () => {
     await signIn();
     for (const command of [
-      { kind: "take_out", ...seen, reason: "sold", note: null }, { kind: "put_back", ...seen, undoesKey, sameBottleHere: true }, { kind: "take_back_claim", bottleId, entryId: other },
+      { kind: "take_back_claim", bottleId, entryId: other },
       { kind: "correct_year", bottleId, vintageKind: "year", vintageYear: 2018, seen: { vintageKind: "year", vintageYear: 2019 } },
     ]) expect(await post(command)).toMatchObject({ status: 503, code: "not_ready" });
     for (const query of ["?view=gone", "?view=records"]) expect(await get(query)).toMatchObject({ status: 503, code: "not_ready" });
@@ -175,6 +206,10 @@ describe("what a person does with a bottle", () => {
     expect(await get(`?view=bottle&id=${bottleId}`)).toMatchObject({ status: 503, code: "not_ready" });
     replies.set(OF_WINE, raise("Could not find the function", "PGRST202", 404));
     expect(await get(`?view=wine&wineId=${wineId}`)).toMatchObject({ status: 503, code: "not_ready" });
+    replies.set(OUT, raise("Could not find the function", "PGRST202", 404));
+    expect(await post(takeOut)).toMatchObject({ status: 503, code: "not_ready" });
+    replies.set(OUT, raise("Could not find the function", "PGRST202", 404, "Perhaps you meant to call the function public.take_out_personal_bottle(p_command)"));
+    expect(await post(takeOut)).toMatchObject({ status: 503, code: "BOTTLES_UNAVAILABLE" });
     // It is there and takes something else: a fault, and still nothing ran.
     for (const [what, name] of [[READ, "read_personal_bottle_history"], [RUN, "pilot_commit_physical_service"]] as const) {
       replies.set(READ, says(history));
