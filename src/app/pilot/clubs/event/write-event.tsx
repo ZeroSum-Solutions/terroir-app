@@ -17,6 +17,7 @@ import type { FormFrame, Stop } from "../sent-form";
 import type { EventChange } from "../use-clubs-command";
 import { useClubsRead, type ClubsReading } from "../use-clubs-read";
 import { EventForm } from "./event-form";
+import { WineList } from "./wine-list";
 
 const Loading = () => <p role="status" className="text-control text-ink-soft">Loading…</p>;
 const WayBack = ({ words, href, children }: { words: string; href: string; children: ReactNode }) => (
@@ -62,33 +63,33 @@ function Planner({ clubId, accountId, check, onPlanned }: { clubId: string; acco
 }
 
 type Props = {
-  eventId: string; accountId: string; reading: ClubsReading<"event">; /** As the form was opened. Null until it is read, and for somebody who can't change it. */ opened: Read<"event"> | null;
+  form: "edit" | "wines"; eventId: string; accountId: string; reading: ClubsReading<"event">; /** As the form was opened. Null until it is read, and for somebody who can't change it. */ opened: Read<"event"> | null;
   /** Opens the newest version. */ onNewest: () => void; onSaved: FormFrame<EventChange>["onSaved"];
 };
 
-/** Changes the tasting that is open. */
-export function EditEvent({ eventId, reading: { value: event, problem, busy, read }, opened, accountId, onNewest, onSaved }: Props) {
-  const href = eventHref(eventId), title = useRef<HTMLHeadingElement>(null);
-  const [isNewest, setIsNewest] = useState(false), stop = opened && stopFor(event, opened, problem?.code), again = () => void read();
+/** Changes the tasting that is open, or its list of wines. */
+export function EditEvent({ form, eventId, reading: { value: event, problem, busy, read }, opened, accountId, onNewest, onSaved }: Props) {
+  const href = eventHref(eventId), isList = form === "wines", Form = isList ? WineList : EventForm, title = useRef<HTMLHeadingElement>(null);
+  const [isNewest, setIsNewest] = useState(false), stop = opened && stopFor(event, opened, problem?.code, form), again = () => void read();
   return (
     <div className="grid gap-lg">
       <header>
-        <h1 ref={title} tabIndex={-1} className="font-serif focus-ring">Change the tasting</h1>
-        <p role="status" className="mt-sm text-control text-ink-soft empty:hidden">{isNewest && !stop ? "This is the newest version." : ""}</p>
+        <h1 ref={title} tabIndex={-1} className="font-serif focus-ring">{isList ? "Change the wines" : "Change the tasting"}</h1>
+        <p role="status" className="mt-sm text-control text-ink-soft empty:hidden">{isNewest && !stop ? `This is the newest ${isList ? "list" : "version"}.` : ""}</p>
       </header>
       {opened ? (
-        <EventForm key={opened.eventVersion} accountId={accountId} of={opened} stop={stop} onRead={again} onNewest={() => { onNewest(); setIsNewest(true); title.current?.focus(); }} onSaved={onSaved} backTo={href} />
+        <Form key={opened.eventVersion} accountId={accountId} of={opened} stop={stop} onRead={again} onNewest={() => { onNewest(); setIsNewest(true); title.current?.focus(); }} onSaved={onSaved} backTo={href} />
       ) : problem ? <ClubsProblem problem={problem} onRetry={again} /> : busy ? <Loading /> : <WayBack words="You can’t change this tasting now." href={href}>Back to the tasting</WayBack>}
     </div>
   );
 }
 
 /** Why the form can't be saved any more, by what the tasting is now, or by why it can't be read. */
-function stopFor(event: Read<"event"> | null, opened: Read<"event">, code: string | undefined): Stop | null {
-  const copy = "so this can’t be saved. Copy what you want to keep";
+function stopFor(event: Read<"event"> | null, opened: Read<"event">, code: string | undefined, form: Props["form"]): Stop | null {
+  const isList = form === "wines", copy = isList ? "so the list can’t be saved" : "so this can’t be saved. Copy what you want to keep";
   // Something about their account, perhaps. The answer to a save says that better, and it can be put right.
   if (!event && code !== "EVENTS_NOT_FOUND") return null;
   if (event?.state === "cancelled") return { words: `This tasting is cancelled now, ${copy}.`, hasNewer: false };
-  if (!event?.me?.can.includes("edit")) return { words: `You can’t change this tasting any more, ${copy}.`, hasNewer: false };
-  return event.eventVersion === opened.eventVersion ? null : { words: `This tasting changed after you opened it, ${copy}, then open the newest version.`, hasNewer: true };
+  if (!event?.me?.can.includes(form)) return { words: `You can’t change this tasting any more, ${copy}.`, hasNewer: false };
+  return event.eventVersion === opened.eventVersion ? null : { words: `This tasting changed after you opened it, ${copy}${isList ? "" : ", then open the newest version"}.`, hasNewer: true };
 }

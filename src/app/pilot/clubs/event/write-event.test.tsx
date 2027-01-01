@@ -196,14 +196,17 @@ describe("changing a tasting", () => {
     expect(document.querySelector("main")?.textContent).toBe("Change the tastingYou can’t change this tasting now.Back to the tasting");
   });
 
-  it("says what is left of it when the sign-in ended", async () => {
+  it.each([
+    ["edit", "You were signed out. Sign in again, and the words you typed are here."],
+    ["wines", "You were signed out. Sign in again, then check the list. What you changed may not be saved."],
+  ])("says what is left of it when the sign-in ended: %s", async (show, words) => {
     here.server.signedIn = ana;
     const { eventId } = await here.tasting();
     await here.pour(eventId);
-    await edit(eventId);
+    await open(`id=${eventId}&show=${show}`);
     here.server.signedIn = null;
     await comeBack();
-    expect(alertText()).toBe("You were signed out. Sign in again, and the words you typed are here.");
+    expect(alertText()).toBe(words);
   });
 
   it("says that more people are coming than there would be seats", async () => {
