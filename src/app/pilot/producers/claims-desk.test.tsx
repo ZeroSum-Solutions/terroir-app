@@ -7,7 +7,7 @@ import { cleanup, click } from "@/test/render";
 
 import { ClaimsDesk } from "./claims-desk";
 import ManageProducersPage from "./manage/page";
-import { alertText, button, comeBack, dialog, endTest, holdAnswers, labelled, pressLabelled, pretendProducers, run, settle, show, status, title, type, type Who } from "./producers-test-helpers";
+import { alertText, button, comeBack, dialog, endTest, holdAnswers, labelled, lost, pressLabelled, pretendProducers, run, settle, show, status, title, type, type Who } from "./producers-test-helpers";
 
 let server: ReturnType<typeof pretendProducers>;
 let ana: Who, bo: Who, mod: Who, pageId: string;
@@ -39,6 +39,69 @@ describe("the moderators' list of claims", () => {
     await open("waiting", { who: bo });
     expect(alertText()).toBe(PRODUCER_REFUSALS.SAFETY_NOT_MODERATOR.message);
     expect(document.body.textContent).not.toContain("I make the wine here.");
+  });
+
+  describe("after Try again", () => {
+    const first = () => document.querySelector("ul.divide-y > li");
+    const again = async () => { button("Try again")!.focus(); await click(button("Try again")!); await settle(); };
+    beforeEach(async () => { await claims(ana); });
+
+    it("goes on at the first claim, or at the button while there is none", async () => {
+      server.nextRead = [lost(), lost()];
+      await open("waiting");
+      await again();
+      expect(document.activeElement).toBe(button("Try again"));
+      await again();
+      expect(document.activeElement).toBe(first());
+    });
+
+    it("goes on at the name of the list when nothing is on it", async () => {
+      server.nextRead = [lost()];
+      await open("past");
+      await again();
+      expect([button("Try again"), document.activeElement?.textContent]).toEqual([undefined, "Past"]);
+    });
+
+    it("goes on at the first claim when a return to the tab took the place of the answer", async () => {
+      server.nextRead = [lost(), new Promise<Response>(() => undefined)];
+      await open("waiting");
+      await again();
+      expect(first()).toBeNull();
+      await comeBack();
+      expect([first() === null, document.activeElement]).toEqual([false, first()]);
+    });
+
+    it.each([["waiting", () => first()], ["past", () => document.querySelector("nav [aria-current]")]] as const)("waits for the page when the answer comes while nobody can say who is here (%s)", async (state, place) => {
+      const answer = Promise.withResolvers<undefined>();
+      server.nextRead = [lost(), answer.promise];
+      await open(state);
+      await again();
+      server.accountDown = true;
+      await comeBack();
+      await act(async () => answer.resolve(undefined));
+      await settle();
+      expect([place()!.closest("[hidden]") === null, document.activeElement]).toEqual([false, document.body]);
+      server.accountDown = false;
+      await comeBack();
+      expect([place()!.closest("[hidden]"), document.activeElement]).toEqual([null, place()]);
+    });
+  });
+
+  it("goes on at the name of the list when the claim went while nobody could say who is here, and not before", async () => {
+    const claimId = await claims(ana), answer = Promise.withResolvers<undefined>();
+    await open("waiting");
+    (labelled("Decide: Bodega Ejemplo, @ana_test") as HTMLElement).focus();
+    server.nextRead = [answer.promise];
+    await comeBack();
+    server.accountDown = true;
+    await comeBack();
+    await run(server.world, ana.accountId, { kind: "withdraw_claim", pageId, claimId });
+    await act(async () => answer.resolve(undefined));
+    await settle();
+    expect([rows(), document.activeElement]).toEqual([[], document.body]);
+    server.accountDown = false;
+    await comeBack();
+    expect(document.activeElement?.textContent).toBe("Waiting");
   });
 
   it("asks for a reason before a yes, and says what a yes does", async () => {

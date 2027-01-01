@@ -109,6 +109,25 @@ describe("the directory", () => {
     expect([rows().length, button("Show more")]).toEqual([50, expect.anything()]);
   });
 
+  it("leaves the focus alone when something else is asked before the further rows are here", async () => {
+    for (let i = 10; i < 62; i += 1) {
+      if (i % 10 === 0) ana = await server.world.join(`p${i}`);
+      await add(`House ${i}`);
+    }
+    await open(<Directory />);
+    const answer = Promise.withResolvers<undefined>();
+    server.nextRead = [new Promise<Response>(() => undefined), answer.promise];
+    button("Show more")!.focus();
+    await press("Show more");
+    search().focus();
+    await type(search(), "house");
+    await settle(300);
+    search().blur();
+    await act(async () => answer.resolve(undefined));
+    await settle();
+    expect([status(), document.activeElement]).toEqual([["The first 50 producers"], document.body]);
+  });
+
   it("says above the old rows that a search failed, and goes on at the first answer", async () => {
     for (let i = 10; i < 20; i += 1) await add(`House ${i}`).catch(async () => { ana = await server.world.join(`p${i}`); });
     await open(<Directory />);

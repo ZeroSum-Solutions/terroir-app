@@ -155,6 +155,15 @@ describe("your producers", () => {
     expect([status(), document.activeElement]).toEqual([["You took your claim back."], link]);
   });
 
+  it("goes on at the teams at once when the invitations are asked for again, because their part goes until they are here", async () => {
+    // First the person's teams are read, then the invitations, then the claims.
+    server.nextRead = [undefined, lost(), undefined, new Promise<Response>(() => undefined)];
+    await open(<YourProducers />);
+    button("Try again")!.focus();
+    await press("Try again");
+    expect([document.getElementById("own-invites"), document.activeElement?.textContent]).toEqual([null, "Your teams"]);
+  });
+
   it("lists the person's claims with what became of each, and takes back only one that waits", async () => {
     const [won, waiting] = [await add("One"), await add("Two")];
     await run(server.world, bo.accountId, { kind: "claim", pageId: won, statement: "Mine." }, { kind: "claim", pageId: waiting, statement: "Mine too." });
