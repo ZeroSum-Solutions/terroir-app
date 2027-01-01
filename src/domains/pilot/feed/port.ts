@@ -33,9 +33,10 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   account or closed profile. `followers` are those of the page and, for `can_see`, whoever is on the team that runs it now.
  *   The post belongs to the page and stays when its writer leaves; its photos go by Media's rules for their owner. `mayChange` in
  *   `producers/port.ts` says who may change it, which is its writer while they are on that team, and who may delete it, which is a
- *   manager too, but not for somebody else's post while suspended. `own` means the first here, so it ends when the writer leaves. `records` still lists it for them, and Safety
+ *   manager too. `own` means the first here, so it ends when the writer leaves. `records` still lists it for them, and Safety
  *   still knows them as its author: they can't report it. `create_post` and `change_post` ask `assert_page_act(actor, page, 'announce')`,
- *   then `assert_can_act`. `change_audience` and deleting ask only `page_role` and `mayChange`.
+ *   then `assert_can_act`. `change_audience` and deleting ask only `page_role` and `mayChange`, and deleting
+ *   a colleague's post also whether the person is suspended: SAFETY_SUSPENDED.
  *   What these refuse with a code that isn't below is FEED_NOT_FOUND. The post never becomes `only_me`: FEED_REQUEST_INVALID. A
  *   page that a moderator hid takes its posts along, and so does a team that lost the page over a false claim.
  * WHOSE IT IS. Posts, comments, likes and follows hold the member id. When a profile closes, by any path, everything here that
@@ -92,7 +93,8 @@ const content = { text: words(POST_TEXT_MAX).nullable(), wines: postWinesSchema 
 
 /**
  * Each write that adds or changes something asks `assert_can_act(actor, action, kind)`, with the action and the kind named
- * here. Taking something back never does: no rate, age, consent or suspension refuses it.
+ * here. Taking something back never does: no rate, age, consent or suspension refuses it. The one exception is
+ * a suspended manager who deletes a colleague's post on a page.
  */
 export const feedCommandSchema = z.discriminatedUnion("kind", [
   /**
@@ -191,7 +193,7 @@ export const postSchema = z.strictObject({
    * can choose fewer readers. They get no report button.
    */
   canChange: z.boolean(),
-  /** The same, and for a page's post also its managers. */
+  /** The same, and for a page's post also its managers while they aren't suspended. */
   canDelete: z.boolean(),
   /** For `expectedVersion`. Null for everyone else: it would tell them that the audience was changed. */
   postVersion: postVersion.nullable(),
