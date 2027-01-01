@@ -1,11 +1,13 @@
 import { act, useMemo, useSyncExternalStore } from "react";
 import { afterEach, beforeEach, vi } from "vitest";
 
-import { FakeClubs } from "@/domains/pilot/clubs/fake";
 import type { FakeMember } from "@/domains/pilot/clubs/fake-base";
-import { CLUBS_REFUSALS, type ClubAccess, type ClubsCommand, type ClubsQuery, type ClubsRequest } from "@/domains/pilot/clubs/port";
+import { FakeTastings } from "@/domains/pilot/clubs/fake-events";
+import { CLUBS_REFUSALS, EVENTS_REFUSALS, type ClubAccess, type ClubsCommand, type ClubsQuery, type ClubsRequest, type EventsCommand, type EventsQuery, type EventsRequest, type EventsResult } from "@/domains/pilot/clubs/port";
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup } from "@/test/render";
+
+import type { View } from "./clubs-api";
 
 export const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 /** Accounts, and the public member id of each. */
@@ -13,6 +15,8 @@ export const [ana, bo, cy] = [uuid(1), uuid(2), uuid(3)];
 export const member = (accountId: string) => uuid(100 + Number(accountId.slice(-3)));
 
 type Next = Response | "lost" | "saved but lost";
+const REFUSALS = { ...EVENTS_REFUSALS, ...CLUBS_REFUSALS };
+type Code = keyof typeof REFUSALS;
 
 /**
  * The account and Clubs routes and the search for people, answered by the in-memory port for the person who is signed in; null is a visitor. `next`
@@ -21,9 +25,9 @@ type Next = Response | "lost" | "saved but lost";
 export function pretendClubs(signedIn: string | null = bo) {
   let ids = 9000;
   const time = { now: Date.parse("2026-12-26T12:00:00Z") };
-  const clubs = new FakeClubs(() => time.now, () => uuid(++ids));
+  const clubs = new FakeTastings(() => time.now, () => uuid(++ids));
   for (const [accountId, name] of [[ana, "Ana"], [bo, "Bo"], [cy, "Cy"]]) clubs.join({ accountId, memberId: member(accountId), handle: `${name.toLowerCase()}_test`, displayName: name });
-  const server = { clubs, time, signedIn, sent: [] as ClubsRequest[], next: [] as Next[], reads: [] as string[], searches: [] as string[], nextRead: [] as Response[] };
+  const server = { clubs, time, signedIn, /** Their tables come after those of clubs. */ hasTastings: false, sent: [] as (ClubsRequest | EventsRequest)[], next: [] as Next[], reads: [] as string[], searches: [] as string[], nextRead: [] as Response[] };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
     if (url === "/api/pilot/account") return server.signedIn === null ? new Response(null, { status: 401 }) : Response.json({ accountId: server.signedIn, email: null });
     if (url.startsWith("/api/pilot/people?")) {
@@ -34,19 +38,21 @@ export function pretendClubs(signedIn: string | null = bo) {
       const people = [...clubs.members.values()].filter(isFound).slice(0, 20).map(({ memberId, handle, displayName }) => ({ state: "member", memberId, handle, displayName }));
       return server.nextRead.shift() ?? Response.json({ version: 1, view: "find", people });
     }
-    const answered = <T>(answer: { ok: true; value: T } | { ok: false; refusal: keyof typeof CLUBS_REFUSALS }, body: (value: T) => unknown) =>
-      (answer.ok ? Response.json(body(answer.value)) : Response.json({ code: answer.refusal, message: "From the server." }, { status: CLUBS_REFUSALS[answer.refusal].status }));
+    const answered = (answer: { ok: true; value: unknown } | { ok: false; refusal: Code }, body: (value: unknown) => unknown) =>
+      (answer.ok ? Response.json(body(answer.value)) : Response.json({ code: answer.refusal, message: "From the server." }, { status: REFUSALS[answer.refusal].status }));
+    const isTasting = url.startsWith("/api/pilot/clubs/events");
+    if (isTasting && !server.hasTastings) return Response.json({ code: "not_ready", message: "x" }, { status: 503 });
     if (init.method === undefined) {
-      const query = Object.fromEntries(new URL(url, "http://test").searchParams) as unknown as ClubsQuery;
+      const query = Object.fromEntries(new URL(url, "http://test").searchParams) as unknown as ClubsQuery | EventsQuery;
       server.reads = [...server.reads, query.view];
-      return server.nextRead.shift() ?? answered(await clubs.as(server.signedIn).read(query), (body) => ({ version: 1, accountId: server.signedIn, view: query.view, body }));
+      return server.nextRead.shift() ?? answered(await (isTasting ? clubs.tastingsAs(server.signedIn).read(query as EventsQuery) : clubs.as(server.signedIn).read(query as ClubsQuery)), (body) => ({ version: 1, accountId: server.signedIn, view: query.view, body }));
     }
-    const request = JSON.parse(init.body as string) as ClubsRequest;
+    const request = JSON.parse(init.body as string) as ClubsRequest | EventsRequest;
     server.sent = [...server.sent, request];
     const other = server.next.shift();
     if (other === "lost") throw new TypeError("Failed to fetch");
     if (other instanceof Response) return other;
-    const answer = await clubs.as(server.signedIn).run(request);
+    const answer = await (isTasting ? clubs.tastingsAs(server.signedIn).run(request as EventsRequest) : clubs.as(server.signedIn).run(request as ClubsRequest));
     if (other === "saved but lost") throw new TypeError("Failed to fetch");
     return answered(answer, (value) => value);
   }));
@@ -60,8 +66,18 @@ export function pretendClubs(signedIn: string | null = bo) {
     }
     return clubId;
   };
+  /** The same for tastings, and answers with the last answer. */
+  const plan = async (accountId: string, ...commands: EventsCommand[]) => {
+    let last: EventsResult | null = null;
+    for (const command of commands) {
+      const answer = await clubs.tastingsAs(accountId).run({ version: 1, accountId, operationKey: crypto.randomUUID(), command });
+      if (!answer.ok) throw new Error(answer.refusal);
+      last = answer.value;
+    }
+    return last as EventsResult & { eventId: string };
+  };
   const start = (access: ClubAccess, name = "Tuesday Tasters", area: string | null = "Porto") => run(ana, { kind: "start_club", name, about: "One region a month.\n\nBring a glass.", area, access });
-  return Object.assign(server, { run, start });
+  return Object.assign(server, { run, plan, start });
 }
 
 /** A pretend server for every test of a file, and nothing of one test left for the next. */
@@ -113,7 +129,7 @@ export function holdBack(isOne: (url: string, init: RequestInit) => boolean, tim
   return async () => { await act(async () => release()); await settle(); };
 }
 export const isCommand = (_url: string, init: RequestInit) => init.method === "POST";
-export const isRead = (view: ClubsQuery["view"]) => (url: string) => url.includes(`view=${view}`);
+export const isRead = (view: View) => (url: string) => url.includes(`view=${view}`);
 /** The account route has no answer until the function that this returns is called. */
 export function loseAccount() {
   const real = fetch;
@@ -122,7 +138,7 @@ export function loseAccount() {
 }
 /** What a server that is down says. */
 export const noAnswer = () => new Response("<html>", { status: 502 });
-export const refusal = (code: keyof typeof CLUBS_REFUSALS) => Response.json({ code, message: "From the server." }, { status: CLUBS_REFUSALS[code].status });
+export const refusal = (code: Code) => Response.json({ code, message: "From the server." }, { status: REFUSALS[code].status });
 
 /** A clock that stands still, so that a tap can come as soon after the last change as a test wants. */
 export function stopClock() {
