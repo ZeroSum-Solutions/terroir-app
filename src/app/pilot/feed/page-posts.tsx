@@ -50,10 +50,13 @@ function PostsNow({ onChanged, ...writing }: Props) {
 /** The form stands in a sheet: the page around keeps newer answers back while one is open. What was typed stays here when it is closed, also for somebody who can't write for the page any more. */
 function WriteAs({ pageId, name, mayWrite, accountId, cleared, onChanged, onEmpty }: Props & { accountId: string; /** They can't, and nothing of theirs is left here. */ onEmpty: () => void }) {
   const { send, ...rest } = useFeedCommand(accountId, TOLD);
+  /** A post may be there without a clear answer, so closing the form looks for it. */
+  const mayBeThere = useRef(false);
   const sender: FeedSender = {
     ...rest,
     send: async (slot, command) => {
       const outcome = await send(slot, command);
+      if (outcome && !outcome.ok && outcome.maybe) mayBeThere.current = true;
       if (!outcome || outcome.ok || outcome.code !== "FEED_NOT_FOUND") return outcome;
       onChanged();
       return { ...outcome, message: outcome.message.replace(FEED_REFUSALS.FEED_NOT_FOUND.message, NOT_NOW) };
@@ -66,8 +69,7 @@ function WriteAs({ pageId, name, mayWrite, accountId, cleared, onChanged, onEmpt
   if (isOpen && !mayWrite) setIsOpen(false);
   function close() {
     setIsOpen(false);
-    // Without a clear answer it may be there after all.
-    if (draft.writing.refused) onChanged();
+    if (mayBeThere.current) { mayBeThere.current = draft.writing.stuck !== null; onChanged(); }
     if (!draft.writing.stuck && !draft.isDirty) draft.clear();
   }
   if (!mayWrite) return draft.text.trim() === "" ? null : <WordsToCopy why={OVER} text={draft.text} held={draft.held} onDone={() => { draft.clear(); onEmpty(); }} />;

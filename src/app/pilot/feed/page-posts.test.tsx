@@ -2,15 +2,20 @@ import { act, createElement, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { cleanup, click, mount } from "@/test/render";
+import type { ChosenWine } from "../inbox/wine-choice";
 import { backToTab, button, later, member, said, server, sessionChanged, visible } from "../people/people.test-helper";
-import { addPost, feed, installFeedServer, named, submit, type } from "./feed.test-helper";
+import { addPost, feed, installFeedServer, named, submit, type, uuid } from "./feed.test-helper";
 import { PagePosts } from "./page-posts";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
-/** The sheet for the wines, with nothing in it. */
+/** The sheet for the wines, with nothing in it. A test chooses for it, also later than somebody pressed. */
+const wines = vi.hoisted(() => ({ choose: null as ((wine: ChosenWine) => void) | null }));
 vi.mock("../inbox/wine-choice", async () => {
   const { SafetySheet } = await import("../safety/safety-sheet");
-  return { WineChoice: ({ onClose }: { onClose: () => void }) => <SafetySheet title="Choose a wine" onClose={onClose}>{null}</SafetySheet> };
+  return { WineChoice: ({ onClose, onChoose }: { onClose: () => void; onChoose: (wine: ChosenWine) => void }) => {
+    Object.assign(wines, { choose: onChoose });
+    return <SafetySheet title="Choose a wine" onClose={onClose}>{null}</SafetySheet>;
+  } };
 });
 vi.mock("../media/photo-picker", () => ({ PhotoPicker: () => createElement("button", {}, "Add photos") }));
 
@@ -190,7 +195,7 @@ describe("writing as the page", () => {
     await submit(part.querySelector("form")!);
     await turn({ ...now, cleared: 1 });
     await wait.release();
-    expect(said(part)).toHaveLength(1);
+    expect(said(part)).toEqual(["We didn't get an answer to what you sent before, so it may have been saved. Look for it before you write it again."]);
     expect(button(part, "Try again")).toBeUndefined();
     expect([part.querySelector("textarea")!.value, part.querySelector("textarea")!.readOnly]).toEqual(["", false]);
     // It may have arrived after all, so closing looks for it. What is written next is a new post.
@@ -204,6 +209,45 @@ describe("writing as the page", () => {
     await submit(part.querySelector("form")!);
     expect(cards(part)).toHaveLength(2);
     expect(new Set(feed.sent.map((one) => one.operationKey)).size).toBe(2);
+  });
+  it("looks for a dropped post also when something new is typed already", async () => {
+    const writer = await ana(), now = { accountId: writer.account, mayWrite: true }, { part, turn } = await around(now), wait = later();
+    await click(button(part, WRITE));
+    await type(part.querySelector("textarea")!, "Dropped words");
+    await click(part.querySelector('input[value="everyone"]')!);
+    feed.next = [wait.wait.then(() => { throw new TypeError("offline"); })];
+    await submit(part.querySelector("form")!);
+    await turn({ ...now, cleared: 1 });
+    await wait.release();
+    addPost(writer, "Dropped words", { audience: "everyone", page });
+    await type(part.querySelector("textarea")!, "Other words");
+    expect(cards(part)).toHaveLength(0);
+    await click(button(part, "Close, and keep what you wrote here"));
+    expect(cards(part)).toHaveLength(1);
+    expect(changed).toHaveBeenCalledTimes(1);
+    // Once is enough.
+    await click(button(part, "Go on with your post"));
+    await click(button(part, "Close, and keep what you wrote here"));
+    expect(changed).toHaveBeenCalledTimes(1);
+  });
+  it("brings no dropped wine back when another one was still being added", async () => {
+    const writer = await ana(), now = { accountId: writer.account, mayWrite: true }, { part, turn } = await around(now);
+    const wine = (name: string): ChosenWine => ({ wineId: uuid(), editionId: null, words: name }), chosen = () => [...part.querySelectorAll("form li")].map((one) => one.textContent ?? "");
+    const add = (name: string) => act(async () => wines.choose!(wine(name)));
+    await click(button(part, WRITE));
+    await click(button(part, "Add a wine"));
+    await add("First");
+    await click(button(part, "Add another wine"));
+    const before = wines.choose!;
+    await turn({ ...now, cleared: 1 });
+    expect(part.querySelectorAll("dialog")).toHaveLength(1);
+    await act(async () => before(wine("Second")));
+    expect(chosen()).toEqual([]);
+    expect(await leave()).toBe(true);
+    await click(button(part, "Add a wine"));
+    await add("Third");
+    expect(chosen()).toHaveLength(1);
+    expect(chosen()[0]).toContain("Third");
   });
   it("closes only the sheet for the wines with Escape", async () => {
     const part = await write();

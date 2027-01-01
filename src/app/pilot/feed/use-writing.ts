@@ -7,6 +7,9 @@ import type { Refused } from "../people/form-parts";
 import { focusIsFree } from "../people/use-focus-trail";
 import type { FeedSender } from "./use-feed-command";
 
+/** For a form that is empty again, so there is nothing in it to try again with. */
+const DROPPED = "We didn't get an answer to what you sent before, so it may have been saved. Look for it before you write it again.";
+
 /**
  * One form that sends words. After a lost answer it keeps what was sent as it was, so "Try again" sends exactly that and it is
  * never there twice. Someone who wants to change it first gives that up, and is told that the first try may be there.
@@ -22,8 +25,9 @@ export function useWriting(sender: FeedSender, slot: string) {
     setRefused(null);
     const before = drops.current, outcome = await sender.send(slot, command);
     if (!outcome) return null;
-    setStuck(!outcome.ok && outcome.maybe && drops.current === before ? command : null);
-    setRefused(outcome.ok ? null : outcome);
+    const isLost = !outcome.ok && outcome.maybe, isDropped = drops.current !== before;
+    setStuck(isLost && !isDropped ? command : null);
+    setRefused(outcome.ok ? null : isLost && isDropped && outcome.code === "NO_ANSWER" ? { ...outcome, message: DROPPED } : outcome);
     return outcome.ok ? "ok" : outcome.code;
   }
   return {

@@ -30,6 +30,8 @@ export function usePostDraft(sender: FeedSender, isOver = false) {
   const [wines, setWines] = useState<readonly ChosenWine[]>([]);
   const [photos, setPhotos] = useState<AttachedPhotos | null>(NO_PHOTOS);
   const [audience, setAudience] = useState<Audience | null>(null);
+  /** How often it was emptied. */
+  const [round, setRound] = useState(0);
   const writing = useWriting(sender, SLOT);
   const isDirty = text.trim() !== "" || wines.length > 0 || photos === null || photos.photos.length > 0;
   /** Why this page can't be left now, once somebody tried. */
@@ -39,8 +41,8 @@ export function usePostDraft(sender: FeedSender, isOver = false) {
         : writing.stuck ? "We don't know yet if your post is shared. Try again, or press “Change it” and empty the form, then leave."
           : "Your post isn't shared yet. Post it, or empty the form, then leave.");
   return {
-    text, setText, wines, setWines, photos, setPhotos, audience, setAudience, writing, isDirty, held,
-    clear: () => { writing.change(); setText(""); setWines([]); setPhotos(NO_PHOTOS); setAudience(null); },
+    text, setText, wines, setWines, photos, setPhotos, audience, setAudience, writing, isDirty, held, round,
+    clear: () => { setRound((value) => value + 1); writing.change(); setText(""); setWines([]); setPhotos(NO_PHOTOS); setAudience(null); },
   };
 }
 export type PostDraft = ReturnType<typeof usePostDraft>;
@@ -60,7 +62,10 @@ export function PostForm({ draft, accountId, sender, asPage = null, head, page, 
   const id = useId(), words = useRef<HTMLTextAreaElement>(null), firstLevel = useRef<HTMLInputElement>(null);
   const { text, setText, wines, setWines, photos, setPhotos, audience, setAudience, writing, isDirty, held } = draft;
   const [chosen, setChosen] = useState<Chosen | null>(null);
-  const [isChoosing, setIsChoosing] = useState(false), wineOpener = useRef<HTMLButtonElement>(null);
+  /** The sheet for the wines goes with what was typed: a wine could still be on its way in it. */
+  const [choosingIn, setChoosingIn] = useState<number | null>(null), isChoosing = choosingIn === draft.round, wineOpener = useRef<HTMLButtonElement>(null);
+  const winesNow = useRef(wines);
+  useEffect(() => { winesNow.current = wines; }, [wines]);
   const [problem, setProblem] = useState<Problem | null>(null);
   useEffect(() => { words.current?.focus(); }, []);
   const wrong = (field: Problem["field"]) => problem?.field === field ? problem.text : null;
@@ -95,8 +100,10 @@ export function PostForm({ draft, accountId, sender, asPage = null, head, page, 
     writing.forget();
   }
   function choose(wine: ChosenWine) {
+    setChoosingIn(null);
+    // A wine that has to be added first comes after a wait, and what it was for may have been dropped meanwhile.
+    if (winesNow.current !== wines) return;
     const isNew = !wines.some((one) => isSameWine(one, wine));
-    setIsChoosing(false);
     if (isNew) change([...wines, wine]);
     setChosen({ wine, isNew });
   }
@@ -105,7 +112,7 @@ export function PostForm({ draft, accountId, sender, asPage = null, head, page, 
       {head}
       <WritingField id={`${id}-words`} label="Your words" value={text} most={POST_TEXT_MAX} rows={4} problem={wrong("words")} readOnly={writing.isFixed} fieldRef={words}
         onChange={(value) => { setText(value); setProblem(null); writing.forget(); }} />
-      <ChosenWines wines={wines} disabled={writing.isFixed} chosen={chosen} opener={wineOpener} onAdd={() => { setChosen(null); setIsChoosing(true); }} onChange={change} />
+      <ChosenWines wines={wines} disabled={writing.isFixed} chosen={chosen} opener={wineOpener} onAdd={() => { setChosen(null); setChoosingIn(draft.round); }} onChange={change} />
       {asPage !== null ? null : <PhotoPicker accountId={accountId} opened={[]} disabled={writing.isFixed} onChange={(value) => { if (JSON.stringify(value) !== JSON.stringify(photos)) writing.forget(); setPhotos(value); setProblem((last) => last?.field === "photos" || (last && value?.photos.length) ? null : last); }} />}
       {wrong("photos") ? <p role="alert" className="text-control text-risk-ink">{wrong("photos")}</p> : null}
       <AudienceField id={`${id}-audience`} legend="Who can read it" levels={asPage === null ? AUDIENCES : PAGE_AUDIENCES} value={audience} disabled={writing.isFixed} problem={wrong("audience")} firstRef={firstLevel}
@@ -119,7 +126,7 @@ export function PostForm({ draft, accountId, sender, asPage = null, head, page, 
   return (
     <>
       {form}
-      {isChoosing ? <div className="contents" {...ONE_SHEET}><WineChoice words={isDirty ? { ...WINE_WORDS, leaving: LEAVING } : WINE_WORDS} opener={wineOpener} onClose={() => setIsChoosing(false)} onChoose={choose} /></div> : null}
+      {isChoosing ? <div className="contents" {...ONE_SHEET}><WineChoice words={isDirty ? { ...WINE_WORDS, leaving: LEAVING } : WINE_WORDS} opener={wineOpener} onClose={() => setChoosingIn(null)} onChoose={choose} /></div> : null}
     </>
   );
 }
