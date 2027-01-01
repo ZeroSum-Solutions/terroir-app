@@ -10,12 +10,14 @@ import { PhotoPicker } from "../../media/photo-picker";
 import { tidyNote } from "../../safety/safety-api";
 import { useSettledPress } from "../../safety/settled-press";
 import inbox from "../inbox.module.css";
+import { WineChoice } from "../wine-choice";
 import styles from "./chat.module.css";
 import type { ChosenWine, SendCommand } from "./outbox";
-import { WineChoice } from "./wine-choice";
 
 /** The second half of a double tap comes within this. */
 const DOUBLE_TAP_MS = 400;
+const WINE_WORDS = { list: "Wines that can go into a message", then: "Then you can choose it in your message." };
+const PHOTOS_GO = "What you wrote stays here. Your photos don’t, so add them again when you come back.";
 
 export type ComposerProps = {
   /** A first message to somebody who has to say yes goes without photos. */ mode: "at_once" | "as_request";
@@ -114,7 +116,7 @@ export function Composer({ mode, name, accountId, to, draft, write, wine, choose
           <PressButton type="submit" tone="primary">Send</PressButton>
         </div>
       </form>
-      {isChoosing ? <WineChoice hasPhotos={withPhotos && photos?.length !== 0} opener={opener} onClose={() => setIsChoosing(false)} onChoose={(next) => { choose(next); setIsChoosing(false); }} /> : null}
+      {isChoosing ? <WineChoice words={withPhotos && photos?.length !== 0 ? { ...WINE_WORDS, leaving: PHOTOS_GO } : WINE_WORDS} opener={opener} onClose={() => setIsChoosing(false)} onChoose={(next) => { choose(next); setIsChoosing(false); }} /> : null}
     </div>
   );
 }
