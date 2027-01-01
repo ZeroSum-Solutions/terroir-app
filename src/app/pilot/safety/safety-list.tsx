@@ -40,6 +40,7 @@ export function SafetyList<Row extends Parameters<typeof rowKey>[0]>({ title, ab
   const beforeOlder = useRef<ReadonlySet<string> | null>(null);
   const [internalQuery, setInternalQuery] = useState("");
   const [category, setCategory] = useState("all");
+  const [secondaryCategory, setSecondaryCategory] = useState("all");
   const query = filter?.query ?? internalQuery;
   const setQuery = filter?.onQuery ?? setInternalQuery;
   /** Older rows were asked for and the answer is here, with the first row it brought. */
@@ -60,13 +61,29 @@ export function SafetyList<Row extends Parameters<typeof rowKey>[0]>({ title, ab
     () => (filter?.categories ? countSafetyCategories(indexed, filter.categories) : {}),
     [filter, indexed],
   );
-  const matchedCategoryCounts = useMemo(
-    () => (filter?.categories ? countSafetyCategories(searchMatched, filter.categories) : {}),
-    [filter, searchMatched],
+  const totalSecondaryCounts = useMemo(
+    () => (filter?.secondaryCategories ? countSafetyCategories(indexed, filter.secondaryCategories) : {}),
+    [filter, indexed],
   );
-  const visibleEntries = useMemo(
+  const categoryMatched = useMemo(
     () => (filter ? filterSafetyByCategory(searchMatched, category, filter.categories) : []),
     [filter, searchMatched, category],
+  );
+  const secondaryMatched = useMemo(
+    () => (filter ? filterSafetyByCategory(searchMatched, secondaryCategory, filter.secondaryCategories) : []),
+    [filter, searchMatched, secondaryCategory],
+  );
+  const matchedCategoryCounts = useMemo(
+    () => (filter?.categories ? countSafetyCategories(secondaryMatched, filter.categories) : {}),
+    [filter, secondaryMatched],
+  );
+  const matchedSecondaryCounts = useMemo(
+    () => (filter?.secondaryCategories ? countSafetyCategories(categoryMatched, filter.secondaryCategories) : {}),
+    [filter, categoryMatched],
+  );
+  const visibleEntries = useMemo(
+    () => (filter ? filterSafetyByCategory(categoryMatched, secondaryCategory, filter.secondaryCategories) : []),
+    [filter, categoryMatched, secondaryCategory],
   );
   const visibleRows = useMemo(
     () => (filter ? visibleEntries.map((entry) => entry.row) : loadedRows),
@@ -74,29 +91,38 @@ export function SafetyList<Row extends Parameters<typeof rowKey>[0]>({ title, ab
   );
 
   const hasQuery = query.trim().length > 0;
-  const hasActiveFilter = Boolean(filter) && (query !== "" || category !== "all");
+  const hasActiveFilter = Boolean(filter) && (query !== "" || category !== "all" || secondaryCategory !== "all");
   const showControls = Boolean(filter) && rows !== null && (loadedRows.length >= SAFETY_FILTER_MIN_ROWS || hasActiveFilter);
   const presentCategories = useMemo(
     () => (filter?.categories ?? []).filter((choice) => (totalCategoryCounts[choice.id] ?? 0) > 0 || category === choice.id),
     [filter, totalCategoryCounts, category],
   );
+  const presentSecondaryCategories = useMemo(
+    () => (filter?.secondaryCategories ?? []).filter((choice) => (totalSecondaryCounts[choice.id] ?? 0) > 0 || secondaryCategory === choice.id),
+    [filter, totalSecondaryCounts, secondaryCategory],
+  );
   const showCategory = showControls && Boolean(filter?.categories?.length) && (presentCategories.length >= 2 || category !== "all");
+  const showSecondaryCategory = showControls && Boolean(filter?.secondaryCategories?.length) && (presentSecondaryCategories.length >= 2 || secondaryCategory !== "all");
   const categoryOptions = useMemo(
     () => presentCategories.map((choice) => ({ id: choice.id, label: choice.label, count: matchedCategoryCounts[choice.id] ?? 0 })),
     [presentCategories, matchedCategoryCounts],
+  );
+  const secondaryCategoryOptions = useMemo(
+    () => presentSecondaryCategories.map((choice) => ({ id: choice.id, label: choice.label, count: matchedSecondaryCounts[choice.id] ?? 0 })),
+    [presentSecondaryCategories, matchedSecondaryCounts],
   );
 
   // What comes and goes here brings another button under the finger, in the lists below it too. A list that was read again
   // and is the same moves nothing.
   const drawn = JSON.stringify(rows);
-  useLayoutEffect(() => { moved(); }, [moved, drawn, more, problem, status, change, query, category]);
+  useLayoutEffect(() => { moved(); }, [moved, drawn, more, problem, status, change, query, category, secondaryCategory]);
 
-  const wasVisible = useRef({ controls: showControls, category: showCategory });
+  const wasVisible = useRef({ controls: showControls, category: showCategory, secondary: showSecondaryCategory });
   useEffect(() => {
-    const next = { controls: showControls, category: showCategory };
+    const next = { controls: showControls, category: showCategory, secondary: showSecondaryCategory };
     const prev = wasVisible.current;
     wasVisible.current = next;
-    const anyCollapsed = (prev.controls && !next.controls) || (prev.category && !next.category);
+    const anyCollapsed = (prev.controls && !next.controls) || (prev.category && !next.category) || (prev.secondary && !next.secondary);
     if (restoreFocus.current) {
       restoreFocus.current = false;
       filterHadFocus.current = false;
@@ -109,7 +135,7 @@ export function SafetyList<Row extends Parameters<typeof rowKey>[0]>({ title, ab
         ((next.controls ? searchRef.current : null) ?? section.current?.querySelector<HTMLElement>("h2"))?.focus();
       }
     }
-  }, [showControls, showCategory, query, category]);
+  }, [showControls, showCategory, showSecondaryCategory, query, category, secondaryCategory]);
 
   // The button that was pressed may be gone, so the reader goes on at the first row it brought, which is where the button was.
   // Without one they go on at what can be pressed now, or at the last row.
@@ -144,6 +170,10 @@ export function SafetyList<Row extends Parameters<typeof rowKey>[0]>({ title, ab
     setCategory(nextCategory);
   }
 
+  function handleSecondaryCategory(nextSecondary: string) {
+    setSecondaryCategory(nextSecondary);
+  }
+
   function clearQuery() {
     restoreFocus.current = true;
     setQuery("");
@@ -153,6 +183,7 @@ export function SafetyList<Row extends Parameters<typeof rowKey>[0]>({ title, ab
     restoreFocus.current = true;
     setQuery("");
     setCategory("all");
+    setSecondaryCategory("all");
   }
 
   async function readOlder() {
@@ -162,23 +193,26 @@ export function SafetyList<Row extends Parameters<typeof rowKey>[0]>({ title, ab
   }
 
   const offscreenProblem = problemFor && !visibleRows.some((row) => rowKey(row) === problemFor.key) ? problemFor.words : null;
-  const filterPhrase = category === "all" ? "this search" : hasQuery ? "these filters" : "this filter";
+  const hasCategorySelection = category !== "all" || secondaryCategory !== "all";
+  const activeFilterCount = (hasQuery ? 1 : 0) + (category !== "all" ? 1 : 0) + (secondaryCategory !== "all" ? 1 : 0);
+  const filterPhrase = !hasCategorySelection ? "this search" : activeFilterCount > 1 ? "these filters" : "this filter";
+  const moreWord = filter?.moreWord ?? "earlier ones";
   const canRetry = problem !== null && mayPass(problem.code);
   const emptyFiltered = !filter ? ""
     : loadedRows.length === 0 ? empty
     : problem !== null
       ? canRetry
         ? problem.task === "older"
-          ? `No loaded ${filter.singular} matches ${filterPhrase}. Try again below to load earlier ones, or clear filters.`
+          ? `No loaded ${filter.singular} matches ${filterPhrase}. Try again below to load ${moreWord}, or clear filters.`
           : `No loaded ${filter.singular} matches ${filterPhrase}. Try again below to refresh, or clear filters.`
         : `No loaded ${filter.singular} matches ${filterPhrase}.`
       : more
-        ? `No loaded ${filter.singular} matches ${filterPhrase}. Use “${older}” below to check earlier ones, or clear filters.`
+        ? `No loaded ${filter.singular} matches ${filterPhrase}. Use “${older}” below to check ${moreWord}, or clear filters.`
         : `No loaded ${filter.singular} matches ${filterPhrase}.`;
   const liveFilterStatus = !hasActiveFilter || !filter || rows === null ? ""
     : visibleRows.length === 0 ? emptyFiltered
     : `Showing ${visibleRows.length} of ${loadedRows.length} loaded ${loadedRows.length === 1 ? filter.singular : filter.plural}`;
-  const clearButtonLabel = category === "all" ? "Clear search" : "Clear filters";
+  const clearButtonLabel = !hasCategorySelection ? "Clear search" : "Clear filters";
 
   return (
     <section ref={section} aria-labelledby={id} className={CARD}>
@@ -205,10 +239,17 @@ export function SafetyList<Row extends Parameters<typeof rowKey>[0]>({ title, ab
             categoryLabel={filter.categoryLabel}
             allCategoryLabel={filter.allCategoryLabel}
             categoryOptions={categoryOptions}
-            totalMatchedCount={searchMatched.length}
+            totalCategoryMatchedCount={secondaryMatched.length}
             category={category}
             onCategory={handleCategory}
             showCategory={showCategory}
+            secondaryCategoryLabel={filter.secondaryCategoryLabel}
+            allSecondaryCategoryLabel={filter.allSecondaryCategoryLabel}
+            secondaryCategoryOptions={secondaryCategoryOptions}
+            totalSecondaryMatchedCount={categoryMatched.length}
+            secondaryCategory={secondaryCategory}
+            onSecondaryCategory={handleSecondaryCategory}
+            showSecondaryCategory={showSecondaryCategory}
           />
         </div>
       ) : null}
