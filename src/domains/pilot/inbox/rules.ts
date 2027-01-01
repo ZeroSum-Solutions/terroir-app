@@ -63,8 +63,8 @@ export function nextMessage(newest: { mine: Side; other: Side; takenBack: boolea
 
 type NoticeRule = { by: "named" | "unnamed" | "nobody"; again: "never" | "hourly" | "always"; about: ItemKind | null; opens: ItemKind | null };
 /**
- * What a notice is about, and the page that a tap opens. For a follow both are null: a tap opens the person. The lane that
- * calls `notify` says when.
+ * What a notice is about, and the page that a tap opens. For a follow both are null: a tap opens the person, and for
+ * `follow_asked` the reader's requests, where the yes and the no are. The lane that calls `notify` says when.
  *   by     named    the reader is told which person did it
  *          unnamed  a person did it and `notify` is told who, for blocks, mutes and `again`. The answer leaves it out
  *          nobody   something happened to the thing itself, or a page did it, whose people are never told. `p_by` is null

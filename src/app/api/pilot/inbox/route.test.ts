@@ -50,6 +50,9 @@ const READS: [query: string, name: string, args: object, body: object][] = [
   [`?view=with&id=${memberId}`, "read_chat_with", { p_member_id: memberId }, { from: third, other, chatId: null, message: "as_request" }],
   [`?view=chat&id=${messageId}`, "read_chat", { p_chat_id: messageId, p_before: null }, { me: memberId, chat: room, messages: [{ ...message, mine: true, by: other }], next: null, seenByOther: null }],
   [`?view=room&clubId=${third}`, "read_room", { p_club_id: third }, { me: memberId, room }],
+  ["?view=notices", "read_inbox_notices", { p_after: null }, { rows: [{ noticeId: messageId, kind: "followed", by: other, aboutId: null, opensId: null, at, isNew: true }], next: "older" }],
+  // A page can be empty and still lead on.
+  ["?view=notices&after=older", "read_inbox_notices", { p_after: "older" }, { rows: [], next: "oldest" }],
   ["?view=received", "read_received_messages", { p_after: null }, { rows: [{ messageId, at, memberId: null }], next: null }],
   ["?view=records", "read_my_messages", { p_after: null }, { messages: [{ messageId, chatId, at, text: "Mine.", wine: null, photoIds: [mediaId] }], next: null }],
 ];
@@ -71,6 +74,7 @@ describe("what a person does in a chat", () => {
     [{ kind: "leave", chatId, onlyRequest: false }, "leave_chat", done("leave"), done("accept")],
     [{ kind: "delete", messageId }, "delete_message", done("delete", { messageId }), done("delete", { messageId: third })],
     [{ kind: "seen", chatId, messageId }, "mark_chat_seen", done("seen"), done("seen", { chatId: third })],
+    [{ kind: "notices_seen", until: at }, "mark_notices_seen", done("notices_seen", {}), done("seen")],
   ])("goes whole to its own function, with their token and their key: %j", async (command, name, answer, another) => {
     const token = await signIn();
     replies.set(rpc(name), says(answer));
@@ -86,13 +90,6 @@ describe("what a person does in a chat", () => {
     calls.length = 0;
     expect(await post(command, { accountId: third })).toMatchObject({ status: 409, code: "ACCOUNT_CHANGED" });
     expect(calls.map(({ what }) => what)).toEqual(["GET user"]);
-  });
-
-  it("says of notices that they aren't open, and asks nothing", async () => {
-    await signIn();
-    expect(await post({ kind: "notices_seen", until: at })).toMatchObject({ status: 403, code: "SAFETY_NOT_OPEN" });
-    expect(await get("?view=notices")).toMatchObject({ status: 403, code: "SAFETY_NOT_OPEN" });
-    expect(calls).toEqual([]);
   });
 
   it("keeps the words of a refusal", async () => {

@@ -1,7 +1,7 @@
 import { commandInbox } from "./inbox-http";
 import { readInbox } from "./inbox-reads";
 
-/** Inbox: chats between two people, requests, and the rooms of clubs. Notices are not open yet. */
+/** Inbox: chats between two people, requests, the rooms of clubs, and notices. */
 export async function GET(request: Request): Promise<Response> {
   return readInbox(request);
 }
