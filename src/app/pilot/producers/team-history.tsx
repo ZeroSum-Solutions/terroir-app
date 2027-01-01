@@ -1,12 +1,15 @@
 "use client";
 
-import type { ReactNode } from "react";
+import Link from "next/link";
+import { useRef, type ReactNode } from "react";
 
 import type { ProducerRead } from "@/domains/pilot/producers/port";
 import { readingTime } from "@/domains/setup/reading-time";
+import { guarded } from "@/lib/pilot/guarded-link";
 import { CARD } from "../setup/setup-api";
 import { ProducerList } from "./producer-list";
 import { PersonName, ROLE_WORDS } from "./producer-words";
+import { useFocusHome } from "./use-focus-home";
 import { useProducerList } from "./use-producer-list";
 
 type Row = ProducerRead<"history">["rows"][number];
@@ -33,20 +36,33 @@ function deed({ act, about, role }: Row): ReactNode {
   }
 }
 
-/** Who did what for the page since this team started, newest first. */
+/** The post that a row is about, unless a row above says that it is gone. One that went since the list was read is missed on its own page. */
+function postOf({ act, itemId }: Row, rows: Row[]): string | null {
+  if (itemId === null || (act !== "post_written" && act !== "post_changed")) return null;
+  return rows.some((other) => other.act === "post_deleted" && other.itemId === itemId) ? null : `/pilot/feed/post?id=${itemId}`;
+}
+
+/** Who did what for the page since this team started, newest first. A row about a post opens it. */
 export function TeamHistory({ pageId, accountId, check }: { pageId: string; accountId: string; check: string }) {
   const { rows, ...list } = useProducerList<"history">({ view: "history", id: pageId }, { accountId, check });
+  const title = useRef<HTMLHeadingElement>(null);
+  // A row loses its link when somebody deletes the post.
+  const keepFocus = useFocusHome(() => title.current);
   return (
-    <section aria-labelledby="team-history" className={CARD}>
-      <h2 id="team-history" className="font-serif text-subheading">What was done</h2>
+    <section aria-labelledby="team-history" onFocusCapture={keepFocus} className={CARD}>
+      <h2 id="team-history" ref={title} tabIndex={-1} className="font-serif text-subheading outline-none">What was done</h2>
       <p className="mt-xs mb-md text-control text-ink-soft">What this team did for the page, and who did it. Readers don’t see this list.</p>
       <ProducerList rows={rows} list={list} rowKey={(row) => row.id} empty={<p className="text-control">Nothing yet.</p>}>
-        {(row) => (
-          <div className="px-md py-sm">
-            <p className="text-control wrap-anywhere">{row.by.state === "moderator" ? "A moderator" : <PersonName person={row.by} />} {deed(row)}</p>
-            <p className="text-control text-ink-soft">{readingTime(row.at)}</p>
-          </div>
-        )}
+        {(row) => {
+          const href = postOf(row, rows!), words = (
+            <>
+              <span className="block text-control wrap-anywhere">{row.by.state === "moderator" ? "A moderator" : <PersonName person={row.by} />} {deed(row)}</span>
+              <span className="block text-control text-ink-soft">{readingTime(row.at)}</span>
+            </>
+          );
+          return href === null ? <div className="px-md py-sm">{words}</div>
+            : <Link href={href} onClick={guarded(href)} className="block px-md py-sm focus-ring rounded-card hover:bg-surface-raised">{words}</Link>;
+        }}
       </ProducerList>
     </section>
   );
