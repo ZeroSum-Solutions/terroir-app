@@ -34,8 +34,10 @@ export function seatWords(seat: Seat, { time }: Pick<EventCard, "time">, now: nu
   if (seat === "going") return isOver({ time }, now) ? "You had a seat" : "You have a seat";
   return isStarted({ time }, now) ? "You didn’t get a seat" : "You’re waiting for a seat";
 }
-export function seatsWords({ seats, going, waiting }: Pick<EventCard, "seats" | "going" | "waiting">): string {
+/** Once it is over nobody waits, and who came isn't known: only who had a seat. */
+export function seatsWords({ seats, going, waiting }: Pick<EventCard, "seats" | "going" | "waiting">, isOver = false): string {
   const count = (n: number) => n.toLocaleString("en-US");
+  if (isOver) return going === 1 ? "1 person had a seat" : `${count(going)} people had a seat`;
   const taken = seats === null ? (going === 1 ? "1 person is coming" : `${count(going)} people are coming`) : `${count(going)} of ${seats === 1 ? "1 seat" : `${count(seats)} seats`} taken`;
   return waiting === 0 ? taken : `${taken}, ${count(waiting)} waiting`;
 }

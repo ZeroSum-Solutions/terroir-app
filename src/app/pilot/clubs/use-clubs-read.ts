@@ -11,8 +11,8 @@ type Paged = { rows: unknown[]; next: string | null };
 const isPaged = (value: object): value is Paged => "rows" in value;
 /** Names a row for good. People who can't be named have no id, and never come twice. */
 const keyOf = (row: unknown) => {
-  const { noteId, eventId, event, clubId, person } = row as { noteId?: string; eventId?: string; event?: { eventId: string }; clubId?: string; person?: { memberId?: string } };
-  return noteId ?? eventId ?? event?.eventId ?? clubId ?? person?.memberId ?? null;
+  const { noteId, pourId, eventId, event, clubId, person } = row as { noteId?: string; pourId?: string; eventId?: string; event?: { eventId: string }; clubId?: string; person?: { memberId?: string } };
+  return noteId ?? pourId ?? eventId ?? event?.eventId ?? clubId ?? person?.memberId ?? null;
 };
 /** One page after another. A row that moved down in between comes once, where it stands now. */
 function joined<T extends object>(before: T | null, page: T): T {

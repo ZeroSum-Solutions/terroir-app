@@ -194,7 +194,7 @@ function WhenAndWhere({ event, stage, isPast }: { event: Event; stage: string | 
         {area ? <p className="wrap-anywhere"><bdi>{area}</bdi></p> : null}
         {address ? <p className={styles.written}>{address}</p> : isPast ? null
           : <p className="text-ink-soft">{me?.place === "organiser" || me?.seat === "going" ? "There is no address yet." : "If there is an address, it shows here to people who have a seat."}</p>}
-        <p>{seatsWords(event)}</p>
+        {event.state === "cancelled" ? null : <p>{seatsWords(event, isPast)}</p>}
       </div>
     </section>
   );

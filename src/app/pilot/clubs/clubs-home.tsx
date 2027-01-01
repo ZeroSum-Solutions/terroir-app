@@ -19,6 +19,7 @@ import { ClubsProblem, ClubsReader } from "./clubs-reader";
 import { CLUB_PAGE, CLUBS_HOME, mineNote, PLACE_WORDS } from "./clubs-words";
 import { MyPast, NextTastings } from "./event-list";
 import { useMayGoOn } from "./last-press";
+import { MyNotes } from "./my-notes";
 import { useClubsCommand, type ClubsSender } from "./use-clubs-command";
 import { useClubsRead } from "./use-clubs-read";
 import { useActed, useLastDone } from "./use-last-done";
@@ -158,6 +159,8 @@ function WithMine({ accountId, check, isShut, children }: {
       <NextTastings list={unread ? { ...next, problem: null } : next} />
       {children}
       {next.value ? <MyPast accountId={accountId} check={check} /> : null}
+      {/* Their own words are theirs to delete, also before they confirm their age. */}
+      {next.value || next.problem?.code === "PEOPLE_AGE_NEEDED" ? <MyNotes accountId={accountId} check={check} /> : null}
     </div>
   );
 }
