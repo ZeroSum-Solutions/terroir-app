@@ -52,9 +52,17 @@ const MEMBER_MIGRATIONS = [
   "0224_xwines_entry",
   "0225_scope_check_plans",
   "0226_personal_bottles_of_wine",
+  "0227_personal_bottle_out",
 ];
+/** Down files of member migrations that build on the stock functions of 0197, the last one first. */
+const STOCK_AFTER_0197 = ["supabase/migrations/down/0227_personal_bottle_out.down.sql"];
 const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports,public.moderation_actions,public.moderator_grants,public.member_media,public.wine_pages,public.wine_page_links,public.storage_units,public.slot_placements,public.slot_events,public.posts,public.comments,public.wine_watches,public.wine_reviews,public.wine_review_versions,public.wine_prices,public.conversations,public.conversation_members,public.messages,public.lessons,public.lesson_versions,public.lesson_progress,public.listings,public.listing_enquiries,public.listing_offers,public.producer_pages,public.producer_claims,public.producer_decisions,public.producer_places,public.producer_invites,public.producer_history,public.producer_saves,member_internal.allowance_uses,member_internal.requests cascade;"
-  + "set local storage.allow_delete_query='true';delete from storage.objects where bucket_id='member-media';set local storage.allow_delete_query='false';";
+  + "set local storage.allow_delete_query='true';delete from storage.objects where bucket_id='member-media';set local storage.allow_delete_query='false';"
+  // The ledger lets nobody delete a row, so its guards are off for the operations that the older schema can't hold, and what they wrote.
+  + "set local session_replication_role='replica';create temporary table gone_ops on commit drop as select id from public.stock_operations where kind='collection_take_out';"
+  + "delete from public.stock_postings where movement_id in (select m.id from public.stock_movements m join gone_ops g on g.id=m.operation_id);"
+  + "delete from public.physical_stock_events where operation_id in (select id from gone_ops);delete from public.stock_movements where operation_id in (select id from gone_ops);"
+  + "delete from public.stock_operations where id in (select id from gone_ops);drop table gone_ops;set local session_replication_role='origin';";
 
 /**
  * What a down file must refuse over, one row at a time, by the name of its migration. The runner sends the real down file with that
@@ -193,18 +201,18 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 }, {
   name: "0175_restaurant_onboarding", up: "supabase/migrations/0175_restaurant_onboarding.sql",
   down: "supabase/migrations/down/0175_restaurant_onboarding.down.sql",
-  unwind: ["supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
+  unwind: [...STOCK_AFTER_0197, "supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
 }, {
   name: "0176_service_write_offs", up: "supabase/migrations/0176_service_write_offs.sql",
   down: "supabase/migrations/down/0176_service_write_offs.down.sql",
-  unwind: ["supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
+  unwind: [...STOCK_AFTER_0197, "supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
 }, {
   name: "0177_write_off_guards", up: "supabase/migrations/0177_write_off_guards.sql",
   down: "supabase/migrations/down/0177_write_off_guards.down.sql",
 }, {
   name: "0178_batch_setup_and_move", up: "supabase/migrations/0178_batch_setup_and_move.sql",
   down: "supabase/migrations/down/0178_batch_setup_and_move.down.sql",
-  unwind: ["supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
+  unwind: [...STOCK_AFTER_0197, "supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
 }, {
   name: "0179_venue_settings", up: "supabase/migrations/0179_venue_settings.sql",
   down: "supabase/migrations/down/0179_venue_settings.down.sql",
@@ -235,7 +243,7 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 }, {
   name: "0193_correct_before_count", up: "supabase/migrations/0193_correct_before_count.sql",
   down: "supabase/migrations/down/0193_correct_before_count.down.sql",
-  unwind: ["supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
+  unwind: [...STOCK_AFTER_0197, "supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
 }, {
   name: "0194_count_reversed_delivery", up: "supabase/migrations/0194_count_reversed_delivery.sql",
   down: "supabase/migrations/down/0194_count_reversed_delivery.down.sql",
@@ -249,6 +257,7 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 }, {
   name: "0197_correct_counted_delivery", up: "supabase/migrations/0197_correct_counted_delivery.sql",
   down: "supabase/migrations/down/0197_correct_counted_delivery.down.sql",
+  unwind: STOCK_AFTER_0197,
 }, ...MEMBER_MIGRATIONS.map((name, index) => ({
   name, up: `supabase/migrations/${name}.sql`, down: `supabase/migrations/down/${name}.down.sql`, clear: NO_MEMBERS,
   ...(REFUSALS[name] && { refuses: REFUSALS[name] }),

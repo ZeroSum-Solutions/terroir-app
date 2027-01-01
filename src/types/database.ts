@@ -9152,6 +9152,10 @@ export type Database = {
         Args: { p_command: Json; p_operation_key: string }
         Returns: Json
       }
+      take_out_personal_bottle: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
+      }
       unaccent: { Args: { "": string }; Returns: string }
       undo_last_pour: {
         Args: { p_wine_id: string }

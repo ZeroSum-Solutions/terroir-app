@@ -795,12 +795,27 @@ row, so it can go in while people work.
 0226 adds one function that reads one's own bottles of a wine, `read_my_bottles_of_wine`, and changes no table and no row. It locks
 nothing, and its undo never stops. Code that asks for it goes live after the database.
 
+### Migration 0227 on a database in use
+
+0227 lets a person take a sealed bottle out of their own collection, and put it back. It adds one function for signed-in people and
+one kind of stock operation. No stored row changes. Four check constraints on the stock tables are made again with the new words, and
+the database reads those tables once while it does so. Nobody can record stock in that moment, so apply it at a quiet time.
+
+- **A bottle that is out is retired, as after a count.** It leaves every list and number of the collection, its slot is emptied, and its
+  listing says that the bottle is gone. Its history stays, and shows the leaving with its reason.
+- **Putting it back can be refused for good.** A later count of the same delivery in that place settles the number, and so does one
+  elsewhere that found more of it than recorded. Then the person records the bottle again as a new one.
+- **It can't be taken back once it was used.** The down file stops with `PERSONAL_BOTTLE_OUT_DOWN_REQUIRES_NO_ROWS` when anybody took
+  a bottle out, because the older schema can't hold those entries and the log is never deleted. Go forward with a new migration.
+- **Take 0227 back before 0197, 0193, 0178, 0176 or 0175.** It relies on all five, and the database does not stop them being taken
+  back first.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225` and `0226`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226` and `0227`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
