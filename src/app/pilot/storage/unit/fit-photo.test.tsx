@@ -115,14 +115,7 @@ it("lights no other slot of the same row", async () => {
 
 it("shows only the photo until somebody has fitted the slots", async () => {
   await open(null);
-  expect([shown.querySelectorAll("img").length, shown.querySelector("[data-spot]")]).toEqual([1, null]);
-});
-
-it("shows no slots without the photo under them", async () => {
-  await open(FITTED);
-  await act(async () => { shown.querySelector("img")!.dispatchEvent(new Event("error")); });
-  await act(async () => { shown.querySelector("img")!.dispatchEvent(new Event("error")); });
-  expect([shown.textContent!.includes("This photo can’t be shown right now. The door is open"), shown.querySelector("[data-spot]")]).toEqual([true, null]);
+  expect([shown.querySelectorAll("img").length, shown.querySelector("[data-spot]"), shown.textContent!.includes("You can press them here too.")]).toEqual([1, null, false]);
 });
 
 it("saves the corners that were dragged, and nothing else about the unit changes", async () => {

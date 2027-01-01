@@ -1,12 +1,13 @@
 "use client";
 
 import Image from "next/image";
-import { memo, useMemo, useState, type ComponentProps, type ReactNode, type Ref } from "react";
+import { memo, useEffect, useEffectEvent, useMemo, useRef, useState, type ComponentProps, type MouseEvent, type ReactNode, type Ref } from "react";
 
+import { PressButton } from "@/components/terroir-ui/press-button";
 import type { Corners, StorageRead, StorageUnit } from "@/domains/pilot/storage/port";
 import { cn } from "@/lib/utils";
 import { Photo, photoSource } from "../../media/photo";
-import { placed, PHOTO_ONLY, spotsOn, WHOLE, type View } from "../photo-fit";
+import { openingAt, placed, PHOTO_ONLY, spotsOn, WHOLE, type View } from "../photo-fit";
 import type { Opening } from "../slot-grid";
 import styles from "../storage.module.css";
 
@@ -60,13 +61,41 @@ export const Spots = memo(function Spots({ opened: { unit, bottles }, photo, cor
   );
 });
 
-/** The photo on the page of a unit, with the slots on it once somebody has fitted them. `lit` is where the bottle is that was looked for. */
-export function PhotoWithSlots({ opened, photo, lit }: { opened: Opened; photo: UnitPhoto; lit: Opening | null }) {
-  const [lost, setLost] = useState<string | null>(null);
-  if (photo.corners === null || lost === photo.mediaId) return <Photo photo={photo} />;
+/**
+ * The photo on the page of a unit, with the slots on it once somebody has fitted them. `lit` is where the bottle is that was looked for,
+ * or that is being moved. A press on a slot is one on the same slot of the grid, which is the way there for the keyboard. `onGone` comes
+ * when the person has scrolled the photo off the screen.
+ */
+export function PhotoWithSlots({ opened, photo, lit, onPress, onGone }: { opened: Opened; photo: UnitPhoto; lit: Opening | null; onPress: (at: Opening) => void; onGone: () => void }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  const around = useRef<HTMLDivElement>(null);
+  const { corners, description } = photo;
+  const [fitted, lost] = [corners !== null, failed === photo.mediaId];
+  const gone = useEffectEvent(onGone);
+  useEffect(() => {
+    if (!around.current || typeof IntersectionObserver === "undefined") return;
+    // A page that is hidden for an account check has no height, and comes back as it was.
+    const watch = new IntersectionObserver((seen) => { if (seen.every(({ isIntersecting, boundingClientRect }) => !isIntersecting && boundingClientRect.height > 0)) gone(); });
+    watch.observe(around.current);
+    return () => watch.disconnect();
+  }, [fitted]);
+  if (corners === null) return <Photo photo={photo} />;
+  function press({ currentTarget, clientX, clientY, detail }: MouseEvent<HTMLDivElement>) {
+    // One without a pointer, as a screen reader can send it, has no place on the photo.
+    if (detail === 0) return;
+    const { left, top, width, height } = currentTarget.getBoundingClientRect();
+    const at = openingAt(opened.unit.rows, corners!, { x: ((clientX - left) / width) * WHOLE, y: ((clientY - top) / height) * WHOLE });
+    if (at) onPress(at);
+  }
+  // "Try again" goes away with the press, so the focus goes to what is around it, and a screen reader hears what became of the photo.
   return (
-    <PhotoStage photo={photo} view={PHOTO_ONLY} onLost={() => setLost(photo.mediaId)} className="overflow-hidden rounded-card">
-      <Spots opened={opened} photo={photo} corners={photo.corners} lit={lit} />
-    </PhotoStage>
+    <div ref={around} tabIndex={-1} className={cn("grid gap-sm outline-none", lost && "justify-items-start rounded-card bg-surface-sunken p-md")}>
+      <p aria-live="polite" className="wrap-anywhere text-control text-ink-soft">{lost ? `This photo can’t be shown right now.${description ? ` ${description}` : ""}` : "These are the same slots. You can press them here too."}</p>
+      {lost ? <PressButton size="sm" onClick={() => { around.current?.focus({ preventScroll: true }); setFailed(null); }}>Try again</PressButton> : (
+        <PhotoStage photo={photo} view={PHOTO_ONLY} onLost={() => setFailed(photo.mediaId)} className="cursor-pointer overflow-hidden rounded-card" onClick={press}>
+          <Spots opened={opened} photo={photo} corners={corners} lit={lit} />
+        </PhotoStage>
+      )}
+    </div>
   );
 }
