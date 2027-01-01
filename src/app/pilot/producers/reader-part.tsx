@@ -10,7 +10,7 @@ import { RISK_NOTICE } from "../people/form-parts";
 import { SaidLine } from "../people/use-me";
 import { focusIsFree } from "../safety/free-focus";
 import { SafetySheet, SheetProblem } from "../safety/safety-sheet";
-import { CARD, INPUT } from "../setup/setup-api";
+import { CARD, INPUT, useOnClear } from "../setup/setup-api";
 import { MANAGE, manageHref, ROLE_WORDS } from "./producer-words";
 import { tidyWords, type Refused } from "./producers-api";
 import { useProducerCommand } from "./use-producer-command";
@@ -19,11 +19,12 @@ import { WayOn } from "./way-on";
 
 type Props = {
   page: ProducerRead<"page">["page"]; me: NonNullable<ProducerRead<"page">["me"]>; accountId: string;
+  /** Grows each time that the person asks to drop what they typed on the page. */ cleared: number;
   /** Something between this person and the page has changed. */ onChanged: () => void;
 };
 
 /** What this person can do for the page: run it, answer an invitation, wait for a moderator, or claim it. */
-export function ReaderPart({ page, me, accountId, onChanged }: Props) {
+export function ReaderPart({ page, me, accountId, cleared, onChanged }: Props) {
   const { send, busy, problem, reset, forget } = useProducerCommand(accountId);
   const { said, say, unsay } = useSaid();
   // The next claim that waits is another one, wherever it was sent from.
@@ -45,7 +46,7 @@ export function ReaderPart({ page, me, accountId, onChanged }: Props) {
       ) : null}
       {me.role !== null ? <Part title="Your team" words={`You are ${ROLE_WORDS[me.role].a} of this page.`} href={manageHref(page.pageId)} link="Open the team page" />
         : me.invitedAs !== null ? <Part title="You’re invited" words={`This page’s team asks you to join as ${ROLE_WORDS[me.invitedAs].a}.`} href={MANAGE} link="Answer the invitation" />
-          : <Claim page={page} waits={claimId !== null} accountId={accountId} said={said} taking={busy !== null} onTakeBack={takeBack} onOpen={() => { unsay(); reset(); }} onChanged={onChanged} />}
+          : <Claim page={page} waits={claimId !== null} accountId={accountId} cleared={cleared} said={said} taking={busy !== null} onTakeBack={takeBack} onOpen={() => { unsay(); reset(); }} onChanged={onChanged} />}
     </>
   );
 }
@@ -62,13 +63,14 @@ function Part({ title, words, href, link }: { title: string; words: string; href
   );
 }
 
-function Claim({ page, waits, accountId, said, taking, onTakeBack, onOpen, onChanged }: Pick<Props, "page" | "accountId" | "onChanged"> & {
+function Claim({ page, waits, accountId, cleared, said, taking, onTakeBack, onOpen, onChanged }: Omit<Props, "me"> & {
   waits: boolean; said: ReturnType<typeof useSaid>["said"]; /** The claim is being taken back. */ taking: boolean; onTakeBack: () => void; onOpen: () => void;
 }) {
   const { send, busy, problem, reset } = useProducerCommand(accountId);
   const [open, setOpen] = useState(false);
   const [sent, setSent] = useState<Outcome | null>(null);
   const [statement, setStatement] = useState("");
+  useOnClear(cleared, () => setStatement(""));
   // The button that opened the sheet goes once the claim waits, so the person goes on at the title above it.
   const heading = useRef<HTMLHeadingElement>(null), waited = useRef(waits);
   useEffect(() => {
