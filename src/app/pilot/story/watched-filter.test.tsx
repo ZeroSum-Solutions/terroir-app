@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { cleanup, click, mount } from "@/test/render";
 
-import { ana, barolo, otherField, pretendStory, settle, uuid } from "./story.test-helper";
+import { ana, barolo, heldBack, otherField, pretendStory, settle, uuid } from "./story.test-helper";
 import { WatchedWines } from "./watched-wines";
 
 afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); otherField().remove(); });
@@ -33,17 +33,19 @@ async function setupThree(withPostOnBarolo = true) {
 }
 
 describe("filtering watched wines", () => {
-  it("filters watched wines by producer or name, mounts the live region early, and clears inline with focus preserved", async () => {
+  it("filters watched wines, keeps the live region in the a11y tree via sr-only, and clears inline with focus preserved", async () => {
     await setupThree(false);
     expect(document.querySelector('[role="group"][aria-label="Watched wine updates"]')).toBeNull();
     const liveStatus = document.querySelector('[role="search"] [aria-live="polite"]')!;
     expect(liveStatus).not.toBeNull();
     expect(liveStatus.textContent).toBe("");
+    expect(liveStatus.className).toContain("sr-only");
 
     const input = document.querySelector<HTMLInputElement>('input[aria-label="Filter watched wines"]')!;
     await typeIn(input, "alba");
     expect(wineNames()).toEqual(["Tenuta Alba Gavi"]);
     expect(liveStatus.textContent).toBe("Showing 1 of 3 watched wines.");
+    expect(liveStatus.className).not.toContain("sr-only");
 
     await typeIn(input, "missing wine");
     expect(rows()).toHaveLength(0);
@@ -83,6 +85,39 @@ describe("filtering watched wines", () => {
     expect(wineNames()).toEqual(["Tenuta Alba Gavi"]);
     expect(document.querySelector('[role="group"][aria-label="Watched wine updates"]')).toBeNull();
     expect(document.activeElement).toBe(input);
+  });
+
+  it("moves focus to the list heading when clearing With new hides the entire filter bar", async () => {
+    const server = pretendStory(ana);
+    server.story.addWine(gavi, "Tenuta Alba", "Gavi");
+    await server.story.as(ana).run({ version: 1, accountId: ana, operationKey: uuid(6200), command: { kind: "watch", wineId: barolo } });
+    await server.story.as(ana).run({ version: 1, accountId: ana, operationKey: uuid(6201), command: { kind: "watch", wineId: gavi } });
+    server.post();
+    await mount(<WatchedWines />);
+    await settle();
+
+    const byPrefix = (prefix: string) => [...document.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Watched wine updates"] button')].find((b) => b.textContent?.startsWith(prefix))!;
+    await click(byPrefix("With new"));
+    await click(document.querySelector<HTMLButtonElement>('button[aria-label="Stop watching Invented Estate Barolo"]')!);
+    await settle();
+
+    const allBtn = byPrefix("All");
+    allBtn.focus();
+    await click(allBtn);
+    expect(document.querySelector('[role="search"][aria-label="Filter watched wines"]')).toBeNull();
+    expect(document.activeElement).toBe(document.querySelector("h2"));
+  });
+
+  it("keeps an unwatch failure alert visible even when filters hide that row", async () => {
+    const server = await setupThree(false);
+    const late = heldBack();
+    server.nextSent = ["lost"];
+    server.next = [late.held];
+    await click(document.querySelector<HTMLButtonElement>('button[aria-label="Stop watching Tenuta Alba Gavi"]')!);
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="Filter watched wines"]')!;
+    await typeIn(input, "barolo");
+    await late.go();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("we don’t know if this was saved");
   });
 
   it("hides the filter bar when only one wine is watched", async () => {

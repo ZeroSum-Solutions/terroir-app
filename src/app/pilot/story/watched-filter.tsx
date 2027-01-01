@@ -35,6 +35,7 @@ const chip = (active: boolean) => cn(
 type Props = {
   rows: readonly WatchedRow[];
   inputRef: RefObject<HTMLInputElement | null>;
+  fallbackFocus: RefObject<HTMLElement | null>;
   query: string;
   onQuery: (value: string) => void;
   onlyNew: boolean;
@@ -43,11 +44,12 @@ type Props = {
 };
 
 /** Search input and "With new" quick filter for a member's watched wines. */
-export function WatchedFilterBar({ rows, inputRef, query, onQuery, onlyNew, onOnlyNew, shown }: Props) {
+export function WatchedFilterBar({ rows, inputRef, fallbackFocus, query, onQuery, onlyNew, onOnlyNew, shown }: Props) {
   const needle = query.trim().toLowerCase();
   const matchingQuery = rows.filter((row) => matchesQuery(row, needle));
   const freshCount = matchingQuery.filter((row) => row.watch.newCount > 0).length;
   const hasFilter = needle !== "" || onlyNew;
+  const showBar = rows.length > 1 || hasFilter;
   const showToggle = (freshCount > 0 && freshCount < matchingQuery.length) || onlyNew;
 
   const restoreFocus = useRef(false);
@@ -55,17 +57,23 @@ export function WatchedFilterBar({ rows, inputRef, query, onQuery, onlyNew, onOn
     if (!restoreFocus.current) return;
     restoreFocus.current = false;
     if (document.activeElement === null || document.activeElement === document.body) {
-      inputRef.current?.focus();
+      (inputRef.current ?? fallbackFocus.current)?.focus({ preventScroll: true });
     }
-  }, [showToggle, onlyNew, inputRef]);
+  }, [showBar, showToggle, onlyNew, query, inputRef, fallbackFocus]);
 
-  if (rows.length <= 1 && !hasFilter) return null;
+  if (!showBar) return null;
 
   function setScope(nextOnlyNew: boolean) {
-    if (!nextOnlyNew && (freshCount === 0 || freshCount === matchingQuery.length)) {
-      restoreFocus.current = true;
-    }
+    const barWillHide = rows.length <= 1 && needle === "" && !nextOnlyNew;
+    const toggleWillHide = !nextOnlyNew && (freshCount === 0 || freshCount === matchingQuery.length);
+    if (barWillHide || toggleWillHide) restoreFocus.current = true;
     onOnlyNew(nextOnlyNew);
+  }
+
+  function clearSearch() {
+    if (rows.length <= 1 && !onlyNew) restoreFocus.current = true;
+    onQuery("");
+    (rows.length > 1 || onlyNew ? inputRef.current : fallbackFocus.current)?.focus({ preventScroll: true });
   }
 
   const statusText = hasFilter
@@ -92,7 +100,7 @@ export function WatchedFilterBar({ rows, inputRef, query, onQuery, onlyNew, onOn
           <button
             type="button"
             aria-label="Clear watched wine search"
-            onClick={() => { onQuery(""); inputRef.current?.focus(); }}
+            onClick={clearSearch}
             className="absolute right-1 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-pill text-ink-soft hover:text-ink focus-ring"
           >
             <X size={20} strokeWidth={2} aria-hidden="true" />
@@ -109,7 +117,8 @@ export function WatchedFilterBar({ rows, inputRef, query, onQuery, onlyNew, onOn
           </button>
         </div>
       ) : null}
-      <p aria-live="polite" aria-atomic="true" className="text-body-sm text-ink-soft empty:hidden">
+      {/* Kept in the accessibility tree before the first filter interaction via sr-only instead of display:none. */}
+      <p aria-live="polite" aria-atomic="true" className={statusText ? "text-body-sm text-ink-soft" : "sr-only"}>
         {statusText}
       </p>
     </div>

@@ -70,8 +70,14 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
   const reading = useRef<AbortController | null>(null);
   const rechecked = useRef(false);
   const { send, problem } = useWatch(accountId);
+  // What is new comes first. In each part the order stays: the last one watched on top.
+  const fresh = rows ? rows.filter((row) => row.watch.newCount > 0) : [];
+  const rest = rows ? rows.filter((row) => row.watch.newCount === 0) : [];
+  const ordered = [...fresh, ...rest];
+  const hasFilter = query.trim() !== "" || onlyNew;
+  const visible = hasFilter ? filterWatched(ordered, query, onlyNew) : ordered;
   // The next row moves up to where the finger is. A list that was read again without a change moves nothing, so its rows stay ready.
-  const settledPress = useSettledPress(`${rows?.map(({ wineId, watch }) => `${wineId} ${watch.newCount > 0}`)} ${refused?.words} ${problem?.words}`);
+  const settledPress = useSettledPress(`${visible.map(({ wineId, watch }) => `${wineId} ${watch.newCount > 0}`)} ${onlyNew} ${refused?.words} ${problem?.words}`);
 
   const read = useCallback(async () => {
     reading.current?.abort();
@@ -137,11 +143,11 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
   if (refused?.code === "not_ready") return <p className="text-control text-ink-soft">{refused.words}</p>;
   const failed = refused ? <Failed words={refused.words} button={retry} onRetry={() => void readAgain()} /> : null;
   if (rows === null) return failed ?? <p role="status" className="text-control text-ink-soft">Loading your wines…</p>;
-  // What is new comes first. In each part the order stays: the last one watched on top.
-  const [fresh, rest] = [rows.filter((row) => row.watch.newCount > 0), rows.filter((row) => row.watch.newCount === 0)];
-  const ordered = [...fresh, ...rest];
-  const hasFilter = query.trim() !== "" || onlyNew;
-  const visible = hasFilter ? filterWatched(ordered, query, onlyNew) : ordered;
+  const problemHidden = Boolean(
+    problem && !isStopping && asked
+    && ordered.some((row) => row.wineId === asked)
+    && !visible.some((row) => row.wineId === asked),
+  );
 
   function clearFilter() {
     setQuery("");
@@ -158,12 +164,14 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
         <WatchedFilterBar
           rows={ordered}
           inputRef={filterInput}
+          fallbackFocus={heading}
           query={query}
           onQuery={setQuery}
           onlyNew={onlyNew}
           onOnlyNew={setOnlyNew}
           shown={visible.length}
         />
+        {problemHidden && problem ? <p role="alert" className={styles.alert}>{problem.words}</p> : null}
         {rows.length === 0 ? <><p className={styles.quiet}>Open a wine and choose “Watch this wine”. When something is added to its story, you’ll see it here.</p><Link href="/pilot/wines" className={PRIMARY_LINK}>Find a wine</Link></> : visible.length === 0 && hasFilter ? (
           <div className="grid justify-items-start gap-sm">
             <p className={styles.quiet}>No watched wine matches this filter.</p>
