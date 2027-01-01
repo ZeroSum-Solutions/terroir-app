@@ -132,7 +132,7 @@ test("a visitor reads what is public once they have said their age, and writes n
   };
   const before = await asItIs();
   expect(await sendAll(visitor)).toEqual(all(lanes, "401 SETUP_AUTH_REQUIRED"));
-  expect((await tell(visitor, "clubs", me, { kind: "join", clubId: id })).answer).toBe("503 not_ready"); // TODAY
+  expect((await tell(visitor, "clubs", me, { kind: "join_club", clubId: id })).answer).toBe("503 not_ready"); // TODAY
   expect(await asItIs()).toEqual(before);
   // The member's own are taken, so only the missing session refused them, and it is asked for before anything they name.
   expect(await sendAll(writer)).toEqual({ ...all(lanes, "200"), market: "404 MARKET_NOT_FOUND", media: "404 MEDIA_NOT_FOUND" });

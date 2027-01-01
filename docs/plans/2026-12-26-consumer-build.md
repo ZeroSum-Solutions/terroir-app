@@ -277,7 +277,7 @@ No lane owns `src/domains/custody/`, `src/domains/wine-knowledge/` or the restau
 
 - **What a person can do:** start or join a club, plan a tasting, RSVP, list the wines, and compare notes.
 - **Data and access rules:** clubs are public, request-to-join or private. Organisers manage members. The exact address shows only to accepted guests. Notes can stay hidden until the organiser reveals the wines.
-- **Screens and routes:** `/pilot/clubs`, `/pilot/clubs/club?id=`, `/pilot/clubs/event?id=`; `/api/pilot/clubs`.
+- **Screens and routes:** `/pilot/clubs`, `/pilot/clubs/club?id=`, `/pilot/clubs/event?id=`; `/api/pilot/clubs`, and `/api/pilot/clubs/events` for tastings.
 - **Edge cases:** the last seat taken twice; time zones; a cancelled event; a blocked person in the club; the organiser leaves.
 - **Acceptance checks:** capacity holds under parallel RSVPs; a blind tasting leaks no wine name through the API; a removed or blocked guest can't read the address or guest list on the next request.
 - **PR slices:** 1. Port, fake. 2. Club page. 3. Members and invites. 4. Club adapter. 5. Event page. 6. RSVP and waitlist. 7. Tasting notes and reveal. 8. Event adapter.
