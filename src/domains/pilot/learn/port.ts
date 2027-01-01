@@ -47,13 +47,15 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   allowance. A suspension refuses it for a lesson of Terroir's, because a suspended moderator may not moderate, and for a page's
  *   lesson whose version 1 a colleague published. The member who published version 1 can still take it back. The producers lane
  *   has the same rule for posts. It wipes the content and the note of every version, for good. The rest of the rows stays.
- * Order of checks. The account, a joined profile, the operation key. Then `revise` and `remove` lock the lesson as a report and a
- *   decision do (`lock_item`). Then LEARN_NOT_AUTHOR, for any id, real or not. For a page's lesson `revise` asks `page_role` and
- *   `mayChange` for it, before `assert_page_act`, so that the page's switch tells nobody else whose lesson an id is, and once more
- *   after it, because it can wait and the role may have changed. Then `assert_can_act`, once and after all that waits, so that a
- *   suspension which came meanwhile counts too. For `finish` and `remove` the lines above take its place. Then LEARN_NOT_FOUND, but never for `remove`, which is `done` for a hidden lesson and `unchanged` for a removed one;
- *   LEARN_REQUEST_INVALID, for a `finish` of a version that was never published; LEARN_LESSON_CHANGED; LEARN_SOURCE_NEEDED;
- *   LEARN_WINE_NOT_FOUND.
+ * Order of checks. The account, a joined profile, the operation key. Then LEARN_NOT_AUTHOR, for any id, real or not, and before any
+ *   wait, so that whoever may not write waits for nothing and can't tell from a wait that a lesson exists. For a page's lesson
+ *   `revise` and `remove` ask `page_role` and `mayChange` here. Then the locks: the page, when it is for one, and the lesson as a
+ *   report and a decision lock it (`lock_item`). Then the same once more, because the role may have changed meanwhile, and only then
+ *   `assert_page_act` for `publish` and `revise`, so that the page's switch tells nobody else whose lesson an id is. Then
+ *   `assert_can_act`, once and after all that waits, so that a suspension which came meanwhile counts too. For `finish` and `remove`
+ *   the lines above take its place. Then LEARN_NOT_FOUND, but never for `remove`, which is `done` for a hidden lesson and
+ *   `unchanged` for a removed one; LEARN_REQUEST_INVALID, for a `finish` of a version that was never published;
+ *   LEARN_LESSON_CHANGED; LEARN_SOURCE_NEEDED; LEARN_WINE_NOT_FOUND.
  * Safety. The migration adds the switch `lesson`, off, the allowance below, and the kind to these helpers. `item_facts` is
  *   shared, by whoever published the newest version, and deleted once it was removed. Its words are all that a reader gets: the
  *   author, title, summary, sections, sources, the wines by name and every note that `changes` shows. It has no photos.
