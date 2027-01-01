@@ -8,11 +8,12 @@ import { DEFAULT_WINDOW_DAYS, type WindowDays } from "@/domains/analytics/market
 import { guarded } from "@/lib/pilot/guarded-link";
 import { loadPurchasing, purchasingHref, READ_LIMIT_MS, type PurchasingLoad, type VenueSelection } from "./purchasing-api";
 import { PurchasingList, type ListView } from "./purchasing-list";
+import { reconcilePurchasingView } from "./purchasing-order";
 import { timeInSentence } from "./purchasing-words";
 
 const CARD = "rounded-card border border-rule bg-surface p-lg shadow-card";
 const PERIODS: readonly WindowDays[] = [7, 28, 90];
-const EMPTY_VIEW: ListView = { query: "", open: null };
+const EMPTY_VIEW: ListView = { query: "", filter: "all", open: null };
 
 function PeriodChoice({ days, onChange }: { days: WindowDays; onChange: (days: WindowDays) => void }) {
   return (
@@ -90,6 +91,15 @@ export function PurchasingClient({ initialScope }: { initialScope?: VenueSelecti
       settled = true;
       clearTimeout(timer);
       setAnswer({ asked, load });
+      if (load.kind === "loaded") {
+        const { data } = load;
+        const owner = `${data.actorUserId}:${data.scope.tenantId}:${data.scope.venueId}`;
+        setKept((prev) => {
+          if (!prev || prev.owner !== owner) return prev;
+          const nextView = reconcilePurchasingView(prev.view, data.rows);
+          return nextView === prev.view ? prev : { owner, view: nextView };
+        });
+      }
     };
     const timer = setTimeout(() => { settle({ kind: "unavailable" }); controller.abort(); }, READ_LIMIT_MS);
     // An empty id is a broken link, not "no venue chosen": it goes to the server, which refuses it.
