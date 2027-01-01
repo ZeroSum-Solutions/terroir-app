@@ -61,8 +61,8 @@ async function press(page: Page, name: string): Promise<void> {
 const fits = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 
 /**
- * From a bottle in one collection to a sale that two people finish themselves. Then the other two ways a sale stops: the bottle
- * is opened, and somebody blocks. Each run leaves two invented members, one wine page, two bottles, two listings and a chat.
+ * From a bottle in one collection to a sale that two people finish themselves, and the bottle out of that collection. Then a listing
+ * whose bottle is opened, and a block. Each run leaves two invented members, one wine page, two bottles, two listings and a chat.
  */
 test("a member lists a bottle, another asks and offers, and the yes leaves the rest to the two of them", async ({ openSession }) => {
   test.setTimeout(300_000);
@@ -148,8 +148,24 @@ test("a member lists a bottle, another asks and offers, and the yes leaves the r
   await buyer.getByRole("link", { name: "Open the chat", exact: true }).click();
   await buyer.waitForURL(({ pathname }) => pathname === "/pilot/inbox/chat");
   await expect(buyer.getByText(ada.name).first()).toBeVisible();
-  // All of this left the stock as it was.
+  // All of this left the stock as it was, and so does the end of the sale. The seller takes the bottle out on its own page.
+  await press(seller, "The sale is done");
+  await sheetSays(seller, "Is the sale done?");
+  await seller.getByRole("dialog").getByRole("button", { name: "The sale is done", exact: true }).click();
+  await expect(seller.getByText("You said that the sale is done.", { exact: true })).toBeVisible();
+  await expect(seller.getByText("Ending the listing took nothing out of your collection.", { exact: false })).toBeVisible();
+  await assertNoSeriousA11yViolations(seller, "a listing after its sale");
+  await fits(seller);
   expect(await stockOf(seller)).toBe(untouched);
+  await seller.getByRole("link", { name: "See the bottle’s page", exact: true }).click();
+  await seller.waitForURL(({ pathname }) => pathname === "/pilot/bottles");
+  expect(idIn(seller)).toBe(listed);
+  await press(seller, "Take it out");
+  await seller.getByRole("combobox", { name: /^Why it leaves/ }).selectOption({ label: "Sold" });
+  await press(seller, "Take it out");
+  await expect(seller.getByText("Taken out of your collection.", { exact: true })).toBeVisible();
+  const left = JSON.parse(await stockOf(seller)) as { id: string }[];
+  expect(left.map(({ id }) => id)).toEqual([kept]);
 
   // The other bottle, listed and then opened: the listing says so and takes no more offers.
   // The wine as the form names it: the one that both bottles are linked to.
@@ -171,7 +187,7 @@ test("a member lists a bottle, another asks and offers, and the yes leaves the r
   await expect(buyer.getByText("The bottle was opened or taken out of the seller’s collection, so this is off show.", { exact: true })).toBeVisible();
   await expect(buyer.getByRole("button", { name: /offer$/ })).toHaveCount(0);
 
-  // A block works at once, also after the yes.
+  // A block works at once, also after a sale.
   const { memberId } = await (await buyer.request.get("/api/pilot/people?view=me")).json().then((me: { profile: { memberId: string } }) => me.profile);
   const block = await seller.request.post("/api/pilot/safety", { headers: originOf(seller), data: { version: 1, accountId: await accountOf(seller), operationKey: crypto.randomUUID(), command: { kind: "block", memberId } } });
   expect(block.status(), await block.text()).toBe(200);
