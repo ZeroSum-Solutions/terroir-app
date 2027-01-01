@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import Link from "next/link";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { guarded } from "@/lib/pilot/guarded-link";
 
 import { heldAccount, useSignedInAccount } from "../account/use-signed-in-account";
 import { HeldScreen } from "../setup/held-screen";
@@ -48,7 +49,7 @@ export function NotRead({ problem: { code, words }, onRetry }: { problem: Pick<R
   return (
     <div className="grid justify-items-start gap-md">
       <p role="alert" className={`${styles.problem} text-control`}>{words}</p>
-      {code === "PEOPLE_NOT_JOINED" ? <Link href="/pilot/people/join" className={PRIMARY_LINK}>Join</Link> : null}
+      {code === "PEOPLE_NOT_JOINED" ? <Link href="/pilot/people/join" onClick={guarded("/pilot/people/join")} className={PRIMARY_LINK}>Join</Link> : null}
     </div>
   );
 }
