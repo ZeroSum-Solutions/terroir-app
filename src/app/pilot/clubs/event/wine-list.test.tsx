@@ -159,6 +159,7 @@ describe("changing the list", () => {
     expect([names(), document.querySelector("main")?.textContent?.includes("A wine that you added before is on this list. It isn’t saved yet.")]).toEqual([[one, `${two}Covered`, `${one}Covered`], true]);
     await press("Save the list");
     expect(await stored(eventId)).toEqual(["Wine 1", "Wine 2", "Wine 1"]);
+    expect(Object.keys(sessionStorage).filter((name) => name.includes("wines:"))).toEqual([]);
     await act(async () => goTo(`/pilot/clubs/event?id=${eventId}&show=wines`));
     await settle();
     expect(names()).toHaveLength(3);
@@ -179,6 +180,43 @@ describe("changing the list", () => {
     await cleanup();
     await open(eventId, "&show=wines");
     expect(names()).toEqual([]);
+  });
+
+  it("keeps what was added when the same person signs in again over the open search, and not for somebody else", async () => {
+    const { eventId } = await here.tasting();
+    findWines();
+    await open(eventId, "&show=wines");
+    await find("Wine 1");
+    await press("Without a vintage");
+    await find("Wine 2");
+    await signIn(here.server, ana);
+    expect([names(), document.querySelector("main")?.textContent?.includes("added before"), document.querySelector("dialog[open]")]).toEqual([[one], true, null]);
+    await find("Wine 2");
+    await signIn(here.server, bo);
+    expect(Object.keys(sessionStorage).filter((name) => name.includes(ana))).toEqual([]);
+    await signIn(here.server, ana);
+    expect(names()).toEqual([]);
+  });
+
+  it("keeps what is added after a Cancel that didn't leave the page, and while an earlier visit still waits for its answer", async () => {
+    const { eventId } = await here.tasting(), kept = () => Object.keys(sessionStorage).filter((name) => name.includes("wines:")).length;
+    findWines();
+    await open(eventId, "&show=wines");
+    router.replace.mockImplementation(() => {});
+    await pressOn(link("Cancel"));
+    await find("Wine 1");
+    await press("Without a vintage");
+    await cleanup();
+    await open(eventId, "&show=wines");
+    expect(names()).toEqual([one]);
+    const answer = holdBack(isCommand);
+    await press("Save the list");
+    await cleanup();
+    await open(eventId, "&show=wines");
+    await find("Wine 2");
+    await press("Without a vintage");
+    await answer();
+    expect([names(), kept()]).toEqual([[one, two], 1]);
   });
 
   it("doesn't add twice what was saved without an answer", async () => {

@@ -55,14 +55,20 @@ export function WineList({ of, accountId, stop = null, onRead, onNewest, onSaved
   const { eventId, eventVersion, blind, wines } = of, slot = `wines:${eventId}`, [stored] = useState(() => wines.map(rowOf)), [before] = useState(() => addedBefore(accountId, slot, of)), [rows, setRows] = useState(() => [...stored, ...before]), [isChoosing, setIsChoosing] = useState(false), [step, setStep] = useState<Step | null>(null), [isSaved, setIsSaved] = useState(false);
   const { send, busy: sending, problem: refused, forget } = useClubsCommand(accountId, { reread: onRead }), busy = sending !== null || isSaved, unsure = refused?.unclear === true, locked = busy || unsure, stopped = locked ? null : stop;
   const problem: Refused | null = refused && unsure ? { ...NOT_KNOWN, code: needsAccount(refused) ? refused.code : NOT_KNOWN.code } : refused;
-  const router = useRouter(), answerGuard = useAnswerGuard(), list = useRef<HTMLOListElement>(null), line = useRef<HTMLParagraphElement>(null), opener = useRef<HTMLButtonElement>(null), notice = useRef<HTMLDivElement>(null);
+  const router = useRouter(), answerGuard = useAnswerGuard(), list = useRef<HTMLOListElement>(null), line = useRef<HTMLParagraphElement>(null), opener = useRef<HTMLButtonElement>(null), notice = useRef<HTMLDivElement>(null), isDropped = useRef(false);
   const kept = before.filter((row) => rows.includes(row)).length, isTooLong = rows.length > EVENT_WINES_MAX, isChanged = rows.length !== stored.length || rows.some(({ key }, n) => key !== stored[n].key);
   const held = useLeaveGuardWithWords(!isSaved && (isChanged || busy), sending ? "The list is still being saved. Wait for the answer, then leave."
     : unsure ? "We don’t know if the list was saved. Send it again to find out, or press Cancel, then leave." : "The list isn’t saved yet. Save it, or press Cancel, then leave.", sending ? null : backTo);
   const settledPress = useSettledPress(JSON.stringify([rows.map(({ key }) => key), busy, problem?.words, stopped]));
   const added = isSaved ? [] : rows.flatMap(({ name, put }) => ("wine" in put ? [{ name, wine: put.wine }] : []));
   const draft = added.length > 0 ? JSON.stringify({ to: stored.map(({ key }) => key), wines: added }) : null;
-  useEffect(() => { saveDraft(accountId, slot, draft); }, [accountId, slot, draft]);
+  // The search clears what this tab keeps when somebody signs in, so the wines are written once more as the list goes. If that is somebody else,
+  // the account check removes them after it.
+  useEffect(() => {
+    const keep = () => { if (!isDropped.current) saveDraft(accountId, slot, draft); };
+    keep();
+    return keep;
+  }, [accountId, slot, draft]);
   // The search gives the focus back to the button that opened it, which is off once the list can't be saved any more.
   useEffect(() => { if (!isChoosing && focusIsFree(null, notice.current)) notice.current?.focus(); }, [isChoosing]);
   // A row that moves loses the focus, and one that goes takes it along.
@@ -71,7 +77,7 @@ export function WineList({ of, accountId, stop = null, onRead, onNewest, onSaved
     (step.to === "words" ? line.current : list.current?.querySelector<HTMLElement>(`[data-wine="${step.to.key}"] select`))?.focus();
   }, [step]);
 
-  const change = (next: Row[], done: Step) => { setRows(next); setStep(done); forget(); };
+  const change = (next: Row[], done: Step) => { isDropped.current = false; setRows(next); setStep(done); forget(); };
   function move(row: Row, to: number) {
     const others = rows.filter((one) => one !== row);
     change([...others.slice(0, to - 1), row, ...others.slice(to - 1)], { words: `\u2068${row.name}\u2069 is number ${to} now.`, to: { key: row.key } });
@@ -81,11 +87,16 @@ export function WineList({ of, accountId, stop = null, onRead, onNewest, onSaved
     setIsChoosing(false);
     change([...rows, { key: crypto.randomUUID(), name, isCovered: blind, put: { wine: { wineId, editionId } } }], { words: `\u2068${name}\u2069 is number ${rows.length + 1}, once you save the list.`, to: rows.length + 1 < EVENT_WINES_MAX ? null : "words" });
   }
+  function drop() {
+    isDropped.current = true;
+    saveDraft(accountId, slot, null);
+  }
   async function save() {
     if (!isChanged && !unsure) { if (requestWorkspaceNavigation(backTo)) router.replace(backTo); return; }
     const isHere = answerGuard(), command: Extract<EventsCommand, { kind: "save_wines" }> = { kind: "save_wines", eventId, expectedVersion: eventVersion, wines: rows.map(({ put }) => put) };
     const sent = await send(command, { isAgain: unsure });
     if (!sent?.ok) return;
+    if (isHere()) drop();
     setIsSaved(true);
     onSaved(sent.value, isHere);
   }
@@ -132,7 +143,7 @@ export function WineList({ of, accountId, stop = null, onRead, onNewest, onSaved
       ) : problem ? <ClubsProblem problem={problem.code === "EVENTS_WINE_NOT_FOUND" ? { ...problem, words: `${problem.words} Take off the wines you added last, then choose them again.` } : problem} /> : null}
       <div className="flex flex-wrap gap-xs">
         <PressButton tone="primary" busy={busy} disabled={busy || stopped !== null || isTooLong} onClick={() => void save()}>{busy ? "Saving…" : unsure ? "Send it again" : "Save the list"}</PressButton>
-        <Link href={backTo} replace onClick={guarded(backTo, { onAllowed: () => saveDraft(accountId, slot, null) })} className={SECONDARY_LINK}>Cancel</Link>
+        <Link href={backTo} replace onClick={(event) => guarded(backTo, { onAllowed: drop })(event)} className={SECONDARY_LINK}>Cancel</Link>
       </div>
     </div>
   );
