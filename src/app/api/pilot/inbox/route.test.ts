@@ -37,15 +37,19 @@ const UNSURE = "We don't know if this went through. Try again in a moment.";
 const other = { state: "member", memberId, handle: "ana_example", displayName: "Ana Example" };
 const message = { messageId, mine: false, at, state: "shown", text: "Hello.", wine: null, photos: [] };
 const chat = { chatId, other, state: "open", at, unread: 1 };
+const room = { chatId: messageId, other: { state: "club", clubId: third, name: "Tuesday Tasters" }, state: "open", at, unread: 0 };
 const whole = (view: string, body: object, more: object = {}) => ({ version: 1, accountId: alice.id, view, ...body, ...more });
 const READS: [query: string, name: string, args: object, body: object][] = [
   ["?view=counts", "read_inbox_counts", {}, { me: third, chats: 1, requests: 0, notices: 0 }],
   ["?view=chats", "read_my_chats", { p_after: null }, { rows: [{ ...chat, last: message }], next: "next page" }],
+  ["?view=chats&after=rooms", "read_my_chats", { p_after: "rooms" }, { rows: [{ ...room, last: { ...message, by: other } }], next: null }],
   ["?view=chats&after=next%20page", "read_my_chats", { p_after: "next page" }, { rows: [], next: null }],
   ["?view=requests&after=next", "read_my_requests", { p_after: "next" }, { rows: [{ ...chat, state: "request", unread: 0, last: message }], next: null }],
   [`?view=chat&id=${chatId}`, "read_chat", { p_chat_id: chatId, p_before: null }, { me: third, chat, messages: [message], next: null, seenByOther: null }],
   [`?view=chat&id=${chatId}&before=older`, "read_chat", { p_chat_id: chatId, p_before: "older" }, { me: third, chat, messages: [{ messageId, mine: true, at, state: "removed" }], next: null, seenByOther: messageId }],
   [`?view=with&id=${memberId}`, "read_chat_with", { p_member_id: memberId }, { from: third, other, chatId: null, message: "as_request" }],
+  [`?view=chat&id=${messageId}`, "read_chat", { p_chat_id: messageId, p_before: null }, { me: memberId, chat: room, messages: [{ ...message, mine: true, by: other }], next: null, seenByOther: null }],
+  [`?view=room&clubId=${third}`, "read_room", { p_club_id: third }, { me: memberId, room }],
   ["?view=received", "read_received_messages", { p_after: null }, { rows: [{ messageId, at, memberId: null }], next: null }],
   ["?view=records", "read_my_messages", { p_after: null }, { messages: [{ messageId, chatId, at, text: "Mine.", wine: null, photoIds: [mediaId] }], next: null }],
 ];
@@ -62,6 +66,7 @@ describe("what a person does in a chat", () => {
   it.each<[{ kind: string; [field: string]: unknown }, string, object, object]>([
     [send, "send_message", arrived, { ...arrived, kind: "accept" }],
     [{ ...send, to: { kind: "chat", chatId } }, "send_message", { ...arrived, state: "open" }, { ...arrived, chatId: third }],
+    [{ ...send, to: { kind: "room", chatId, from: third } }, "send_message", { ...arrived, state: "open" }, { ...arrived, chatId: third }],
     [{ kind: "accept", chatId }, "accept_chat", done("accept"), done("accept", { chatId: third })],
     [{ kind: "leave", chatId, onlyRequest: false }, "leave_chat", done("leave"), done("accept")],
     [{ kind: "delete", messageId }, "delete_message", done("delete", { messageId }), done("delete", { messageId: third })],
@@ -161,7 +166,7 @@ describe("reading the inbox", () => {
     expect(await get(query)).toMatchObject({ status: 503, code: "not_ready" });
   });
 
-  it("doesn't take one chat or one person for another", async () => {
+  it("doesn't take one chat, one person or one club for another", async () => {
     await signIn();
     replies.set(rpc("read_chat"), says(whole("chat", { me: third, chat: { ...chat, chatId: third }, messages: [message], next: null, seenByOther: null })));
     expect(await get(`?view=chat&id=${chatId}`)).toMatchObject({ status: 503 });
@@ -169,6 +174,8 @@ describe("reading the inbox", () => {
       replies.set(rpc("read_chat_with"), says(whole("with", { other: wrong, chatId: null, message: "at_once" })));
       expect(await get(`?view=with&id=${memberId}`)).toMatchObject({ status: 503 });
     }
+    replies.set(rpc("read_room"), says(whole("room", { me: memberId, room })));
+    expect(await get(`?view=room&clubId=${chatId}`)).toMatchObject({ status: 503 });
   });
 
   it("gives one answer for whatever a person can't see, and says who can't read at all", async () => {
@@ -187,7 +194,7 @@ describe("reading the inbox", () => {
     expect(calls).toEqual([]);
   });
 
-  it.each(["", "?view=toString", "?view=chat", "?view=chat&id=1", `?view=chat&id=${chatId}&id=${third}`, `?view=chat&id=${chatId}&accountId=1`, "?view=chats&after=", "?view=counts&after=x"])("is refused when no screen asks it: %s", async (query) => {
+  it.each(["", "?view=toString", "?view=chat", "?view=chat&id=1", `?view=chat&id=${chatId}&id=${third}`, `?view=chat&id=${chatId}&accountId=1`, "?view=chats&after=", "?view=counts&after=x", "?view=room", `?view=room&id=${third}`])("is refused when no screen asks it: %s", async (query) => {
     await signIn();
     expect(await get(query)).toMatchObject({ status: 400, code: "INBOX_REQUEST_INVALID" });
     expect(calls).toEqual([]);

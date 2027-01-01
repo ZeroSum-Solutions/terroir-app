@@ -1,8 +1,8 @@
-import type { InboxRead } from "@/domains/pilot/inbox/port";
+import type { Chat, InboxRead, Message, Room, RoomMessage } from "@/domains/pilot/inbox/port";
 
 export type ChatAnswer = InboxRead<"chat">;
 /** What an open page holds of a chat: an unbroken stretch of messages up to the newest one, oldest first. */
-export type HeldChat = Pick<ChatAnswer, "me" | "chat" | "messages" | "next" | "seenByOther">;
+export type HeldChat = { me: string; chat: Chat | Room; messages: (Message | RoomMessage)[]; next: string | null; seenByOther: string | null };
 
 /**
  * The stretch after the newest messages were read again. The answer replaces everything from its oldest message on, so what

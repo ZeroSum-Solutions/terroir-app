@@ -1,5 +1,6 @@
 import type { Audience } from "@/domains/pilot/people/port";
 import { actRefusal } from "@/domains/pilot/safety/port";
+import type { NamedWine } from "@/domains/pilot/wines/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 
 import { createNotices } from "./fake-notices";
@@ -8,7 +9,7 @@ import type { InboxWorld, Standing } from "./fake-world";
 import {
   chatState, INBOX_COUNT_MAX, INBOX_HOURLY_ALLOWANCES, INBOX_RECEIVED_DAYS, inboxQuerySchema, inboxRequestSchema, isInboxRefusal, nextMessage,
   type Chat, type ChatState, type InboxCommand, type InboxQuery, type InboxRead,
-  type InboxResult, type InboxView, type Message, type NamedWine, type NextMessage, type Side,
+  type InboxResult, type InboxView, type Message, type NextMessage, type Side,
 } from "./port";
 
 export type { InboxWorld, Joined } from "./fake-world";
@@ -180,10 +181,10 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
   }
 
   function send(me: Profile, { to, text, wine, photos: attached }: Command<"send">) {
-    if (to.kind === "member" && to.from !== me.memberId) refuse("INBOX_PROFILE_CHANGED");
+    if (to.kind !== "chat" && to.from !== me.memberId) refuse("INBOX_PROFILE_CHANGED");
     assertStanding(me);
     if (!switchedOn) refuse("SAFETY_NOT_OPEN");
-    const reached = to.kind === "member" ? reach(me, to.memberId) : within(me, to.chatId);
+    const reached = to.kind === "member" ? reach(me, to.memberId) : to.kind === "chat" ? within(me, to.chatId) : refuse("INBOX_NOT_FOUND");
     const { them, found, next } = reached;
     if (next === "wait") refuse("INBOX_REQUEST_WAITS");
     const asks = next === "new_request" || next === "same_request";
@@ -301,6 +302,7 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
         const chatId = found && ["open", "waiting", "request"].includes(found.state ?? "") ? found.chat.chatId : null;
         return { ...answered, view: "with", from: me.memberId, other: nameFor(them, found?.other.joined === true), chatId, message: next === "wait" ? "wait" : next.endsWith("request") ? "as_request" : "at_once" };
       }
+      case "room": return refuse("INBOX_NOT_FOUND");
       case "chat": {
         const found = chatFor(me, query.id);
         const { chat, mine, other, them } = found;
