@@ -144,6 +144,7 @@ export const FORWARD_SQL_SUITES = [
   "supabase/tests/agent_stock_summary.test.sql",
   "supabase/tests/descriptor_families.test.sql",
   "supabase/tests/identity_merge.test.sql",
+  "supabase/tests/member_block_matrix.test.sql",
   "supabase/tests/restaurant_onboarding.test.sql",
   "supabase/tests/shared_runtime_behaviors.sql",
   "supabase/tests/wine_profile_cellar_context.test.sql",
