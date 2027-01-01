@@ -15,7 +15,7 @@
 .end { position: absolute; inset-block-end: 0; }
 .older { display: grid; justify-self: center; justify-items: center; gap: 8px; }
 /* The page keeps the place itself when earlier messages come, so that every browser does. */
-.messages { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; overflow-anchor: none; }
+.messages { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; overflow-anchor: none; scroll-padding-bottom: var(--under); }
 .day { margin-block: 12px 4px; color: var(--t-ink-soft); font-size: 14px; text-align: center; }
 .message { display: grid; justify-items: start; gap: 2px; }
 .messages > li[data-mine] .message { justify-items: end; }
