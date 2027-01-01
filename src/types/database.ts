@@ -1991,6 +1991,7 @@ export type Database = {
           seller_terms: string | null
           settled_at: string | null
           state: string
+          wine_changed: boolean
         }
         Insert: {
           amount_minor: number
@@ -2003,6 +2004,7 @@ export type Database = {
           seller_terms?: string | null
           settled_at?: string | null
           state?: string
+          wine_changed?: boolean
         }
         Update: {
           amount_minor?: number
@@ -2015,6 +2017,7 @@ export type Database = {
           seller_terms?: string | null
           settled_at?: string | null
           state?: string
+          wine_changed?: boolean
         }
         Relationships: [
           {
