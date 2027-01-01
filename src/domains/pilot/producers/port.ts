@@ -130,7 +130,8 @@ const country = z.string().regex(/^[A-Z]{2}$/);
 
 /**
  * How any lane's answer names a page. `state` tells it from a person, so it can stand in one union with `personSchema`.
- * `hidden_page` is for something of the reader's own that still shows, such as a chat. What the page wrote is hidden with it.
+ * `hidden_page` is for something of the reader's own that still shows, such as a chat. What the page wrote is hidden with it,
+ * as "FOR LATER" below says.
  */
 export const pageNameSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("page"), pageId: id, name: z.string().min(1) }),
@@ -368,7 +369,8 @@ export interface ProducersPort {
  *   - What is written as a page asks `pageActRefusal` in the database and holds the person's place on the team until the
  *     transaction ends, so a post and the removal of its writer never pass each other. To write a message, `lock_pair` with the
  *     person who wrote to the page comes before that, and a look for a block between the two after it.
- *   - It holds the page id and the team id, and shows only while the page does and that team's claim was not taken away.
+ *   - It holds the page id and the team id, and shows to nobody once that team's claim was taken away. While a moderator hides
+ *     the page, its team alone still sees the posts (`can_see` of the page), and nobody the lessons (Learn's port).
  *   - To change or delete a post asks `mayChange` before any wait, so that whoever may not waits for nobody. Then it takes the
  *     page's lock, then the post's, and asks again. A manager who is removed at that moment deletes nothing any more.
  *   - The label of a review goes by the member id that wrote it, and not by the person. By the person, it would tell who wrote
