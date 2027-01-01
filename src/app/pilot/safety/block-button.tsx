@@ -1,10 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Ban } from "lucide-react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 
+import { readSafety } from "./safety-api";
 import { SafetySheet, SheetProblem } from "./safety-sheet";
 import styles from "./safety.module.css";
 import { useSafetyCommand } from "./use-safety-command";
@@ -44,6 +45,16 @@ function Block({ memberId, accountId, onBlocked, onMuted, onUnsure }: { memberId
   const [maybeMuted, setMaybeMuted] = useState(false);
   const { send, busy, problem, code, reset } = useSafetyCommand(accountId);
   const opener = useRef<HTMLButtonElement>(null);
+  /** A suspended person loses their own place where anybody else would end the other's. Nothing stands here while that isn't known. */
+  const [isSuspended, setIsSuspended] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const stop = new AbortController();
+    void readSafety({ view: "standing" }, accountId, stop.signal).then((sent) => {
+      if (!stop.signal.aborted && sent.ok) setIsSuspended(sent.value.suspension !== null);
+    }, () => undefined);
+    return () => stop.abort();
+  }, [open, accountId]);
 
   async function choose(kind: Kind) {
     if (asked === "block" && code === "unknown") setMaybeBlocked(true);
@@ -69,7 +80,7 @@ function Block({ memberId, accountId, onBlocked, onMuted, onUnsure }: { memberId
         <Ban size={18} aria-hidden="true" />Block or mute
       </button>
       {open ? (
-        <SafetySheet title={saved ? DONE[saved].title : "Block this person?"} opener={opener} notice={problem} busy={busy} onClose={close}>
+        <SafetySheet title={saved ? DONE[saved].title : "Block this person?"} opener={opener} notice={isSuspended ? `suspended ${problem}` : problem} busy={busy} onClose={close}>
           {saved ? (
             <>
               <p className={styles.text}>{DONE[saved].text}</p>
@@ -83,6 +94,7 @@ function Block({ memberId, accountId, onBlocked, onMuted, onUnsure }: { memberId
                 message, and any follow between you ends. We don’t tell them, but they may notice.
               </p>
               <p className={styles.text}>If one of you runs a club that the other is in, one of you loses that place, and undoing the block doesn’t bring it back.</p>
+              <p role="status" className={`${styles.text} empty:hidden`}>{isSuspended ? "While you’re suspended, blocking somebody who is in a club you run takes you out of it, if someone else can run it." : ""}</p>
               <p className={styles.text}>What you share with everyone can still be read by anyone who is signed out.</p>
               <p className={styles.text}>Muting only takes them out of your lists, with any message request from them. A chat you are both in stays, but in a club’s room you don’t see what they write. They can’t tell.</p>
               {problem ? <SheetProblem>{problem}</SheetProblem> : null}

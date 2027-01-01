@@ -1,10 +1,11 @@
+import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SAFETY_REFUSALS } from "@/domains/pilot/safety/port";
 import { cleanup, click, mount } from "@/test/render";
 
 import { BlockButton } from "./block-button";
-import { alertText, ana, bo, button, dialog, member, post, pretendSafety, tap, uuid } from "./safety-test-helpers";
+import { alertText, ana, bo, button, dialog, member, post, pretendSafety, run, settle, tap, uuid } from "./safety-test-helpers";
 
 afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -31,6 +32,36 @@ describe("the block button", () => {
     await click(button("Close"));
     expect(onBlocked).toHaveBeenCalledOnce();
     expect(dialog()).toBeNull();
+  });
+
+  it("tells only somebody who is suspended that a block can cost them their own club", async () => {
+    const server = pretendSafety(), mod = uuid(3), late = Promise.withResolvers<undefined>();
+    const own = () => dialog()!.textContent?.includes("While you’re suspended, blocking somebody who is in a club you run takes you out of it, if someone else can run it.");
+    await mount(<BlockButton memberId={member(ana)} accountId={bo} />);
+    await click(button("Block or mute"));
+    await settle();
+    expect([server.reads, own()]).toEqual([["standing"], false]);
+    await click(button("Not now"));
+    server.safety.join({ accountId: mod, memberId: member(mod), handle: "mod_test", displayName: "Mod Test" });
+    server.safety.moderators.add(mod);
+    const theirs = { kind: "post" as const, id: uuid(750) };
+    server.safety.put({ ...theirs, writer: member(bo), text: "Theirs" });
+    await run(server.safety, ana, { kind: "report", item: theirs, reason: "hate", note: null });
+    await run(server.safety, mod, { kind: "decide", item: theirs, decision: { action: "suspend", rule: "hate", days: 1 }, note: "Mean.", seen: { reports: 1, decisions: 0, suspensions: 0 } });
+    server.nextRead = [late.promise];
+    const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now());
+    await click(button("Block or mute"));
+    clock.mockReturnValue(performance.now() + 500);
+    await act(async () => late.resolve(undefined));
+    await settle();
+    expect(own()).toBe(true);
+    // The buttons have moved down, so a press that was meant for what stood there does nothing.
+    const mute = button("Mute instead");
+    await tap(mute);
+    expect(server.sent).toEqual([]);
+    clock.mockReturnValue(performance.now() + 500);
+    await tap(mute);
+    expect(server.sent).toMatchObject([{ command: { kind: "mute" } }]);
   });
 
   it("mutes instead, which closes nothing and does not count as a block", async () => {
