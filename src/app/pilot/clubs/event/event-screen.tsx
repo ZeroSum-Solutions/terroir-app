@@ -27,6 +27,7 @@ import { MINUTE, useMinute } from "../use-minute";
 import { hasKeptEvent } from "./event-form";
 import { EventGuests } from "./event-guests";
 import { EventWines } from "./event-wines";
+import { PourNotes } from "./pour-notes";
 import { RunTasting } from "./run-tasting";
 import { EditEvent, PlanEvent } from "./write-event";
 import { YourSeat } from "./your-seat";
@@ -129,6 +130,8 @@ function TastingPage({ eventId, accountId, check, reading: { value: event, mark,
   // What had the focus may go with the tasting.
   useEffect(() => { if (isGone && focusIsFree(null, line.current)) line.current?.focus(); }, [isGone]);
   // Sending again finds it out and reads the tasting too, so one notice says that there was no answer.
+  // After a cancel nobody writes one, and those who took part can still read them.
+  const mayRead = event?.me?.can.includes("note") || (event?.state === "cancelled" && hasStarted && (event.me?.place === "organiser" || (event.me?.place === "member" && event.me.seat === "going")));
   // What the old read offers there may be gone. What was saved by a form was read again before that.
   const isOldPart = (part: Part) => isOld && last?.part === part && last.saved === undefined;
   // The part where it was pressed may be gone by now: the tasting is over, or they aren't in the club any more.
@@ -156,8 +159,10 @@ function TastingPage({ eventId, accountId, check, reading: { value: event, mark,
           )}
           {isOldPart("run") ? null : <RunTasting event={event} isStarted={hasStarted} sender={senderOf("run")} onAsk={() => { drop(); reread(); }} onDone={(words) => { done({ part: "run", words }); reread(); }} />}
           {event.about ? <p className={`${styles.written} text-body`}>{event.about}</p> : null}
-          <EventWines event={event} />
           <Moved value={moved}>
+            <EventWines event={event}>
+              {(pour, number) => (accountId !== null && mayRead ? <PourNotes eventId={eventId} pour={pour} number={number} accountId={accountId} check={mark} /> : null)}
+            </EventWines>
             {mark && accountId !== null ? (
               <EventGuests
                 event={event} mark={mark} accountId={accountId} sender={senderOf("guests")} isPast={isPast}
