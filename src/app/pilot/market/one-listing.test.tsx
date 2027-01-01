@@ -20,7 +20,7 @@ describe("somebody else's listing", () => {
       expect(page.textContent).toContain(words);
     }
     expect(page.querySelector('a[href^="/pilot/people?id="]')?.textContent).toMatch(/^Sam Sample@/);
-    expect(named(page, "See the wine’s page").getAttribute("href")).toBe(`/pilot/wines?id=${terrasses.wineId}&vintage=${terrasses.editionId}`);
+    expect(named(page, "See the wine’s page").getAttribute("href")).toBe(`/pilot/wines?id=${terrasses.wineId}&edition=${terrasses.editionId}`);
     expect(buttons(page)).toEqual(["Send", "Report"]);
     expect(page.textContent).not.toContain(listingId);
   });
