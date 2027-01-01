@@ -19,19 +19,21 @@ import type { Command, Read } from "../clubs-api";
 import { ClubsProblem, ClubsReader, WORDS_KEPT } from "../clubs-reader";
 import { clubHref, CLUBS_HOME } from "../clubs-words";
 import styles from "../clubs.module.css";
-import { dayWords, eventHref, hoursWords, isOver, seatsWords, stageWords } from "../events-words";
+import { dayWords, eventHref, hoursWords, isOver, isStarted, seatsWords, stageWords } from "../events-words";
 import { useClubsCommand } from "../use-clubs-command";
 import { useClubsRead, type ClubsReading } from "../use-clubs-read";
 import { useLastDone } from "../use-last-done";
 import { MINUTE, useMinute } from "../use-minute";
+import { hasKeptEvent } from "./event-form";
 import { EventGuests } from "./event-guests";
 import { EventWines } from "./event-wines";
-import { PlanEvent } from "./write-event";
+import { RunTasting } from "./run-tasting";
+import { EditEvent, PlanEvent } from "./write-event";
 import { YourSeat } from "./your-seat";
 
-/** One tasting, by the `id` in the address. With only a `club`: a form for a new one of that club. */
+/** One tasting, by the `id` in the address, and with `show=edit` its form. With only a `club`: a form for a new one of that club. */
 export function EventScreen() {
-  const params = useSearchParams(), eventId = params?.get("id") ?? "", clubId = params?.get("club") ?? "";
+  const params = useSearchParams(), eventId = params?.get("id") ?? "", clubId = params?.get("club") ?? "", show = params?.get("show");
   // The next page says that it was planned.
   const [planned, setPlanned] = useState<string | null>(null);
   if (!eventId && clubsQuerySchema.safeParse({ view: "club", clubId }).success) {
@@ -41,8 +43,8 @@ export function EventScreen() {
     return <div className="grid gap-md"><h1 className="font-serif">Tasting</h1><p className="text-control">This link doesn’t lead to a tasting.</p><AllClubs /></div>;
   }
   return (
-    <ClubsReader>
-      {(accountId, check) => <Tasting key={`${accountId} ${eventId}`} eventId={eventId} accountId={accountId} check={check} isNew={planned === eventId} onTold={() => setPlanned(null)} />}
+    <ClubsReader isForm={show === "edit"} after={show === "edit" ? WORDS_KEPT : undefined}>
+      {(accountId, check) => <Tasting key={`${accountId} ${eventId}`} eventId={eventId} accountId={accountId} check={check} show={show} isNew={planned === eventId} onTold={() => setPlanned(null)} />}
     </ClubsReader>
   );
 }
@@ -53,19 +55,49 @@ type Part = "seat" | "run" | "guests";
 /** The last thing that the person did. `seat`: where they stand now. `saved`: the version of the tasting that they made. */
 type Done = { part: Part; words: string; seat?: Seat; saved?: number };
 
-function Tasting({ eventId, accountId, check, isNew, onTold }: {
-  eventId: string; accountId: string | null; check: number; /** The reader planned it just now, and hasn't been told. */ isNew: boolean; onTold: () => void;
+function Tasting({ eventId, accountId, check, show, isNew, onTold }: {
+  eventId: string; accountId: string | null; check: number; show: string | null | undefined; /** The reader planned it just now, and hasn't been told. */ isNew: boolean; onTold: () => void;
 }) {
-  const reading = useClubsRead({ view: "event", eventId }, accountId, check), { value: event, problem } = reading;
-  const lastDone = useLastDone<Done>(check, event), { done } = lastDone;
+  const reading = useClubsRead({ view: "event", eventId }, accountId, check), { value: event, problem, read } = reading;
+  const lastDone = useLastDone<Done>(check, event), { last, done, drop } = lastDone;
   useEffect(() => {
     if (!isNew || event === null) return;
     done({ part: "run", words: "The tasting is planned.", saved: event.eventVersion });
     onTold();
   }, [isNew, event, done, onTold]);
-  const router = useRouter(), code = problem?.code;
+  const router = useRouter(), code = problem?.code, isEditing = show === "edit" && accountId !== null;
   useEffect(() => { askForAge(code, router); }, [code, router]);
-  return <TastingPage eventId={eventId} accountId={accountId} check={check} reading={reading} lastDone={lastDone} />;
+
+  const [shown, setShown] = useState(show);
+  if (shown !== show) {
+    setShown(show);
+    // Whoever goes to the form has read what was said. Only a change to the tasting is told on the next page.
+    if (shown !== "edit" || last?.saved === undefined) drop();
+  }
+  // The tasting as its form was opened. The form stays with what was typed in it, whatever becomes of the tasting.
+  // It opens from the newest read, or a change that was just saved would seem lost.
+  const [opened, setOpened] = useState<Event | null>(null), isRead = event !== null && !problem && !reading.busy;
+  // Words from before show also to somebody who can't change it any more, to copy them or to hear if they were saved.
+  const opens = isEditing && opened === null && isRead && (event.me?.can.includes("edit") || hasKeptEvent(accountId, eventId));
+  if (isEditing ? opens : opened !== null) setOpened(isEditing ? event : null);
+  // Each part has its own title, and the one that says "Loading…" may have the focus when the other takes its place.
+  const trail = useFocusTrail();
+
+  return (
+    <div tabIndex={-1} className="outline-none" {...trail}>
+      {isEditing && (opened || event) ? (
+        <EditEvent
+          eventId={eventId} reading={reading} opened={opened} accountId={accountId} onNewest={() => setOpened(event)}
+          onSaved={async (saved, isHere) => {
+            // First the change itself, or the words about it would stand beside what the tasting was before.
+            await read();
+            done({ part: "run", words: "Your changes are saved.", saved: "eventVersion" in saved ? saved.eventVersion : undefined });
+            if (isHere()) router.replace(eventHref(eventId));
+          }}
+        />
+      ) : <TastingPage eventId={eventId} accountId={accountId} check={check} reading={reading} lastDone={lastDone} />}
+    </div>
+  );
 }
 
 function TastingPage({ eventId, accountId, check, reading: { value: event, mark, problem, busy, read }, lastDone: { last, isFresh, isOld, done, drop } }: {
@@ -75,7 +107,7 @@ function TastingPage({ eventId, accountId, check, reading: { value: event, mark,
   // The way on stays while that is asked again, and without an answer: a report may be open there, with words in it.
   const [wasGone, setWasGone] = useState(isGone), staysGone = isGone || (wasGone && (busy || code === "unknown"));
   if (staysGone !== wasGone) setWasGone(staysGone);
-  const now = useMinute(), stage = event && stageWords(event, now), isPast = event !== null && (event.state === "cancelled" || isOver(event, now));
+  const now = useMinute(), stage = event && stageWords(event, now), isPast = event !== null && (event.state === "cancelled" || isOver(event, now)), hasStarted = event !== null && isStarted(event, now);
   // What people can do changes at its start and at its end, so the page asks again then, and twice more: this device's clock may be ahead.
   const before = useRef(now);
   useEffect(() => {
@@ -96,15 +128,16 @@ function TastingPage({ eventId, accountId, check, reading: { value: event, mark,
   useEffect(() => { if (last && last.part !== "guests" && focusIsFree(null, line.current)) line.current?.focus(); }, [last]);
   // What had the focus may go with the tasting.
   useEffect(() => { if (isGone && focusIsFree(null, line.current)) line.current?.focus(); }, [isGone]);
-  const trail = useFocusTrail();
   // Sending again finds it out and reads the tasting too, so one notice says that there was no answer.
+  // What the old read offers there may be gone. What was saved by a form was read again before that.
+  const isOldPart = (part: Part) => isOld && last?.part === part && last.saved === undefined;
   // The part where it was pressed may be gone by now: the tasting is over, or they aren't in the club any more.
   const isIn = event?.me?.place === "organiser" || event?.me?.place === "member";
   const isLoose = event === null ? sender.problem?.code !== code : pressed === "seat" ? isPast || !isIn : pressed === "guests" && event.me?.place !== "organiser" && !(isIn && event.me?.seat === "going");
   const isUnread = problem !== null && !isGone && !(code === "unknown" && sender.problem?.code === "unknown");
   return (
     // One tree whether there is a tasting or not, so the title and the line below it keep the focus.
-    <div tabIndex={-1} className="grid gap-lg outline-none" onClickCapture={settledPress} {...trail}>
+    <div tabIndex={-1} className="grid gap-lg outline-none" onClickCapture={settledPress}>
       <header className={styles.head}>
         <h1 tabIndex={-1} className={`${event ? styles.name : ""} font-serif focus-ring`}>{event ? <bdi>{event.title}</bdi> : "Tasting"}</h1>
         {event ? <ClubOf event={event} /> : null}
@@ -121,6 +154,7 @@ function TastingPage({ eventId, accountId, check, reading: { value: event, mark,
               sender={senderOf("seat")} onDone={(words, seat) => { done({ part: "seat", words, seat }); reread(); }}
             />
           )}
+          {isOldPart("run") ? null : <RunTasting event={event} isStarted={hasStarted} sender={senderOf("run")} onAsk={() => { drop(); reread(); }} onDone={(words) => { done({ part: "run", words }); reread(); }} />}
           {event.about ? <p className={`${styles.written} text-body`}>{event.about}</p> : null}
           <EventWines event={event} />
           <Moved value={moved}>

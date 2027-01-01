@@ -4,7 +4,7 @@ import type { NamedWine } from "@/domains/pilot/wines/port";
 /** Tastings in plain words, and where their page is. */
 
 export const EVENT_PAGE = "/pilot/clubs/event";
-export const eventHref = (eventId: string) => `${EVENT_PAGE}?id=${eventId}`;
+export const eventHref = (eventId: string, show?: "edit") => `${EVENT_PAGE}?id=${eventId}${show ? `&show=${show}` : ""}`;
 /** The form for a new one. */
 export const planHref = (clubId: string) => `${EVENT_PAGE}?club=${clubId}`;
 export const wineHref = ({ wineId, editionId }: Pick<NamedWine, "wineId" | "editionId">) => `/pilot/wines?${new URLSearchParams({ id: wineId, ...(editionId ? { edition: editionId } : {}) })}`;

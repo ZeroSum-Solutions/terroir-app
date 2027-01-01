@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
@@ -13,7 +13,9 @@ import type { Read } from "../clubs-api";
 import { ClubsProblem } from "../clubs-reader";
 import { clubHref } from "../clubs-words";
 import { eventHref, planHref } from "../events-words";
-import { useClubsRead } from "../use-clubs-read";
+import type { FormFrame, Stop } from "../sent-form";
+import type { EventChange } from "../use-clubs-command";
+import { useClubsRead, type ClubsReading } from "../use-clubs-read";
 import { EventForm } from "./event-form";
 
 const Loading = () => <p role="status" className="text-control text-ink-soft">Loading…</p>;
@@ -57,4 +59,36 @@ function Planner({ clubId, accountId, check, onPlanned }: { clubId: string; acco
   }
   if (problem) return <ClubsProblem problem={problem} onRetry={() => void read()} />;
   return club && !busy ? <WayBack words={club.closed ? "This club is closed, so nobody can plan a tasting any more." : "Only an organiser of this club can plan a tasting."} href={href}>Back to the club</WayBack> : <Loading />;
+}
+
+type Props = {
+  eventId: string; accountId: string; reading: ClubsReading<"event">; /** As the form was opened. Null until it is read, and for somebody who can't change it. */ opened: Read<"event"> | null;
+  /** Opens the newest version. */ onNewest: () => void; onSaved: FormFrame<EventChange>["onSaved"];
+};
+
+/** Changes the tasting that is open. */
+export function EditEvent({ eventId, reading: { value: event, problem, busy, read }, opened, accountId, onNewest, onSaved }: Props) {
+  const href = eventHref(eventId), title = useRef<HTMLHeadingElement>(null);
+  const [isNewest, setIsNewest] = useState(false), stop = opened && stopFor(event, opened, problem?.code), again = () => void read();
+  return (
+    <div className="grid gap-lg">
+      <header>
+        <h1 ref={title} tabIndex={-1} className="font-serif focus-ring">Change the tasting</h1>
+        <p role="status" className="mt-sm text-control text-ink-soft empty:hidden">{isNewest && !stop ? "This is the newest version." : ""}</p>
+      </header>
+      {opened ? (
+        <EventForm key={opened.eventVersion} accountId={accountId} of={opened} stop={stop} onRead={again} onNewest={() => { onNewest(); setIsNewest(true); title.current?.focus(); }} onSaved={onSaved} backTo={href} />
+      ) : problem ? <ClubsProblem problem={problem} onRetry={again} /> : busy ? <Loading /> : <WayBack words="You can’t change this tasting now." href={href}>Back to the tasting</WayBack>}
+    </div>
+  );
+}
+
+/** Why the form can't be saved any more, by what the tasting is now, or by why it can't be read. */
+function stopFor(event: Read<"event"> | null, opened: Read<"event">, code: string | undefined): Stop | null {
+  const copy = "so this can’t be saved. Copy what you want to keep";
+  // Something about their account, perhaps. The answer to a save says that better, and it can be put right.
+  if (!event && code !== "EVENTS_NOT_FOUND") return null;
+  if (event?.state === "cancelled") return { words: `This tasting is cancelled now, ${copy}.`, hasNewer: false };
+  if (!event?.me?.can.includes("edit")) return { words: `You can’t change this tasting any more, ${copy}.`, hasNewer: false };
+  return event.eventVersion === opened.eventVersion ? null : { words: `This tasting changed after you opened it, ${copy}, then open the newest version.`, hasNewer: true };
 }
