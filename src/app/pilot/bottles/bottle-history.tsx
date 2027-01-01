@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { ActionDialog } from "@/components/action-dialog";
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { bottleIdSchema, type BottlesRefusalCode, type BottleState, type HistoryEntry, type OwnBottle } from "@/domains/pilot/bottles/port";
+import { bottleIdSchema, type BottlesRefusalCode, type HistoryEntry, type OwnBottle } from "@/domains/pilot/bottles/port";
 import { PILOT_UUID } from "@/lib/pilot/scope-context";
 
 import { useLeaveGuard, useLeaveGuardWithWords, useOnClear } from "../setup/setup-api";
@@ -18,7 +18,7 @@ import type { Refused } from "./bottles-api";
 import { Failed, SignedInOnly } from "./signed-in-only";
 import { StockPanel, type StockAsked } from "./stock-panel";
 import { ToCollection } from "./to-collection";
-import { useBottleCommand } from "./use-bottle-command";
+import { useBottleCommand, type BottleAfter } from "./use-bottle-command";
 import { useBottlePages } from "./use-bottle-pages";
 import { focusIsFree, useGoOn } from "./use-go-on";
 
@@ -175,7 +175,7 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
       }}
     />
   ) : null;
-  const bottle = isBarred ? null : held && newestOf(held.last.bottle, [take.state, back.state]);
+  const bottle = isBarred ? null : held && newestOf(held.last.bottle, [take.after, back.after]);
   // One heading before and after the first answer, so the focus can stay on it.
   const head = (
     <header className={held ? undefined : "mb-md"}>
@@ -221,7 +221,7 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
           {rows.map((entry) => {
             // While the list is behind, a line can look as if it wasn't undone yet.
             const undo = isOpen || take.busy || take.isUnseen || isBehind || bottle.state.version !== held.last.bottle.state.version ? null : undoOf(entry, bottle, rows, held.last.next === null);
-            return <HistoryLine key={entry.entryId} entry={entry} onUndo={undo && (() => ask({ question: undoQuestion(entry, undo) }))} />;
+            return <HistoryLine key={entry.entryId} entry={entry} onUndo={undo && (() => ask({ question: undoQuestion(entry, undo, bottle) }))} />;
           })}
         </ol>
         <div className="mt-md grid justify-items-start gap-md">
@@ -243,8 +243,8 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
 }
 
 /** The bottle as the newest receipt has it, when the list is older or couldn't be read. Only a sealed bottle has a slot. */
-const newestOf = (read: OwnBottle, states: readonly (BottleState | null)[]) => states.reduce<OwnBottle>((now, state) =>
-  (state !== null && state.version > now.state.version ? { ...now, state, slot: null } : now), read);
+const newestOf = (read: OwnBottle, receipts: readonly (BottleAfter | null)[]) => receipts.reduce<OwnBottle>((now, after) =>
+  (after !== null && after.state.version > now.state.version ? { ...now, ...after, slot: null } : now), read);
 
 const lineOf = (list: HTMLElement | null, entryId: string) => list?.querySelector<HTMLElement>(`[data-entry="${entryId}"]`) ?? null;
 

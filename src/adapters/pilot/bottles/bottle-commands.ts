@@ -1,17 +1,19 @@
 import { z } from "zod";
 
 import {
-  bottleIdSchema, bottleReceiptSchema, bottleStateSchema, BOTTLES_VIEWS, isBottlesRefusal,
+  bottleIdSchema, bottleReceiptSchema, bottleStateSchema, BOTTLES_VIEWS, isBottlesRefusal, isStockCommand, matchBottleReceipt,
   type BottleReceipt, type BottleRequest, type BottlesAnswer, type BottlesRefusalCode, type StockCommand,
 } from "@/domains/pilot/bottles/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { callMember, MemberCallFailed, type MemberRpc } from "@/lib/pilot/member-rpc";
 
-/** The commands of the stock ledger. The others of the port have no database function yet. */
-export type ServiceCommand = Extract<StockCommand, { kind: "open" | "pour" | "waste" | "close" | "undo" }>;
-export type ServiceRequest = BottleRequest & { command: ServiceCommand };
-const SERVICE: ReadonlySet<string> = new Set<ServiceCommand["kind"]>(["open", "pour", "waste", "close", "undo"]);
-export const isServiceRequest = (request: BottleRequest): request is ServiceRequest => SERVICE.has(request.command.kind);
+/** What the database can do with a bottle so far. The other commands of the port have no function yet. */
+export type StockRequest = BottleRequest & { command: StockCommand };
+export const isStockRequest = (request: BottleRequest): request is StockRequest => isStockCommand(request.command);
+type OutCommand = Extract<StockCommand, { kind: "take_out" | "put_back" }>;
+const isOut = (command: StockCommand): command is OutCommand => command.kind === "take_out" || command.kind === "put_back";
+/** The commands of the stock ledger that restaurants use too. */
+type ServiceCommand = Exclude<StockCommand, OutCommand>;
 
 /** One row by its id, as the person's own token may see it, or null. */
 export type OwnRow = (table: "physical_bottles" | "personal_contexts", columns: string, id: string) => PromiseLike<{ data: unknown; error: unknown }>;
@@ -37,7 +39,7 @@ const contextRow = z.strictObject({ owner_actor_id: id });
 type Facts = { tenantId: string; lotId: string; wineId: string; capturedCapacityMl: number; actorId: string };
 
 /** The ledger's command has exactly these fields, in the order in which its receipt repeats them. `after` is what the bottle must hold when it is done. */
-function ledgerCommand({ operationKey, command }: ServiceRequest, { tenantId, lotId, wineId, capturedCapacityMl, actorId }: Facts) {
+function ledgerCommand(operationKey: string, command: ServiceCommand, { tenantId, lotId, wineId, capturedCapacityMl, actorId }: Facts) {
   const of = (expectedStatus: "sealed" | "open", expectedRemainingMl: number, more: Record<string, unknown>, status: "open" | "closed", remainingMl: number) => ({
     sent: {
       version: 1, operationKey, actorId, tenantId, venueId: null, bottleId: command.bottleId, lotId, wineId, capturedCapacityMl,
@@ -66,8 +68,8 @@ const ledgerReceipt = z.object({
 });
 
 /**
- * Opens, pours, throws away, finishes and undoes for one person, through the ledger that restaurants use too. `rpc` and `row`
- * carry their token, from which the database reads who they are, and `accountId` is its owner.
+ * Opens, pours, throws away, finishes and undoes for one person, through the ledger that restaurants use too, and takes a sealed
+ * bottle out or puts it back. `rpc` and `row` carry their token, from which the database reads who they are, and `accountId` is its owner.
  */
 export function createBottleCommands({ accountId, rpc, row }: { accountId: string; rpc: MemberRpc; row: OwnRow }) {
   /** Whose bottle it is and what never changes about it. Nothing is written here, so a fault means that nothing was. */
@@ -87,14 +89,24 @@ export function createBottleCommands({ accountId, rpc, row }: { accountId: strin
     }
   }
 
+  /** The function (0227) finds whose bottle it is by itself, takes the port's command and gives the port's receipt. */
+  async function outOrBack(request: StockRequest): Promise<BottlesAnswer<BottleReceipt>> {
+    const result = await callMember(rpc, "take_out_personal_bottle", { p_operation_key: request.operationKey, p_command: request.command },
+      bottleReceiptSchema.refine((receipt) => matchBottleReceipt(request, receipt) !== null), isBottlesRefusal);
+    if (result.ok) return result;
+    if (isBottlesRefusal(result.code)) return { ok: false, refusal: result.code };
+    throw new MemberCallFailed("not a refusal of this command");
+  }
+
   return {
-    async run(request: ServiceRequest): Promise<BottlesAnswer<BottleReceipt>> {
+    async run(request: StockRequest): Promise<BottlesAnswer<BottleReceipt>> {
       if (request.accountId !== accountId) return { ok: false, refusal: ACCOUNT_CHANGED };
       const { operationKey, command } = request;
+      if (isOut(command)) return outOrBack(request);
       const read = await factsOf(command.bottleId);
       if (!read.ok) return read;
       const facts = read.value;
-      const { sent, after } = ledgerCommand(request, facts);
+      const { sent, after } = ledgerCommand(operationKey, command, facts);
       const result = await callMember(rpc, "pilot_commit_physical_service",
         { p_tenant_id: facts.tenantId, p_venue_id: null, p_operation_key: operationKey, p_command: sent },
         ledgerReceipt.refine(({ postState: post, ...receipt }) => receipt.operationKey === operationKey && receipt.canonicalPayload === JSON.stringify(sent) && receipt.actorId === facts.actorId
