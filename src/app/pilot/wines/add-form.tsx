@@ -1,22 +1,21 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import { NOT_THESE_MAX, WINE_STYLES } from "@/domains/pilot/wines/port";
-import { guarded } from "@/lib/pilot/guarded-link";
-import { RefusedLine, TextField, TickField, type Refused } from "../people/form-parts";
+import { TextField, TickField, type Refused } from "../people/form-parts";
 import { maybeDone, useKeyed } from "../people/use-command";
 import { INPUT, useLeaveGuardWithWords } from "../setup/setup-api";
 import { dropDraft, keepDraft, lastDraft, type Draft } from "./last-draft";
+import { JOIN, RefusedAdd } from "./refused-add";
 import { FIELD_MAX, readWineForm, WINE_FIELDS, type WineProblems } from "./typed-wine";
 import { WineRow, type WinePageRow } from "./wine-row";
 import { sendWine, wineAddress, type AddCommand } from "./wines-api";
 
-const JOIN = "/pilot/people/join", ME = "/pilot/people/me";
+const ME = "/pilot/people/me";
 /** Where somebody answers what a refusal asks for. The form lets them go there, and has what they typed when they come back. */
 const WAY_ON: Readonly<Record<string, string>> = { PEOPLE_NOT_JOINED: JOIN, PEOPLE_AGE_NEEDED: ME, PEOPLE_CONSENT_NEEDED: ME };
 /** Pages with the same names, which the person looks at before theirs is added as another wine. */
@@ -78,8 +77,7 @@ export function AddForm({ accountId, page, onSomeoneElse }: { accountId: string;
   const field = { id, problems, disabled: isFixed, autoComplete: "off" };
   const said = refused ? (
     <div ref={note} tabIndex={-1} className="grid justify-items-start gap-sm outline-none">
-      <RefusedLine refused={refused} page={page} />
-      {refused.code === "PEOPLE_NOT_JOINED" ? <Link href={JOIN} onClick={guarded(JOIN)} className="inline-flex min-h-11 items-center text-control font-medium underline underline-offset-2 focus-ring">Finish joining</Link> : null}
+      <RefusedAdd refused={refused} page={page} />
     </div>
   ) : null;
   const again = stuck ? (

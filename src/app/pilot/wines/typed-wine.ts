@@ -1,4 +1,4 @@
-import { GRAPES_MAX, typedWineSchema, vintageSchema, VINTAGE_MAX, VINTAGE_MIN, WINE_TEXT_MAX } from "@/domains/pilot/wines/port";
+import { GRAPES_MAX, typedWineSchema, vintageSchema, VINTAGE_MAX, VINTAGE_MIN, WINE_TEXT_MAX, type Vintage } from "@/domains/pilot/wines/port";
 import type { AddCommand } from "./wines-api";
 
 /** The fields of the form that adds a wine, as somebody typed them. */
@@ -13,14 +13,21 @@ const PROBLEMS: Record<FieldName, string> = {
   grapes: `Give each grape once, with commas between them, and at most ${GRAPES_MAX}.`, year: `Give a year between ${VINTAGE_MIN} and ${VINTAGE_MAX}.`,
 };
 
+/** The vintage that the fields `year` and `nonVintage` give, or what is wrong with them. Both empty is null: nobody knows it. */
+export function readVintage(form: FormData): { vintage: Vintage | null; problem?: undefined } | { vintage: null; problem: string } {
+  const year = String(form.get("year") ?? "").trim();
+  if (form.get("nonVintage") !== null) return year === "" ? { vintage: "non_vintage" } : { vintage: null, problem: "Give a year, or say that the label has none, but not both." };
+  if (year === "") return { vintage: null };
+  const { data } = vintageSchema.safeParse(/^\d{4}$/u.test(year) ? Number(year) : Number.NaN);
+  return data === undefined ? { vintage: null, problem: PROBLEMS.year } : { vintage: data };
+}
+
 /** Makes the command. What was left empty is not known, and nothing is guessed for it. */
 export function readWineForm(form: FormData): Read {
   const said = (name: string) => String(form.get(name) ?? "").trim(), known = (name: string) => said(name) || null;
   const problems: WineProblems = {};
-  const isNonVintage = form.get("nonVintage") !== null, year = said("year");
-  const vintage = isNonVintage ? "non_vintage" as const : year === "" ? null : /^\d{4}$/u.test(year) ? Number(year) : Number.NaN;
-  if (isNonVintage && year !== "") problems.year = "Give a year, or say that the label has none, but not both.";
-  else if (vintage !== null && !vintageSchema.safeParse(vintage).success) problems.year = PROBLEMS.year;
+  const { vintage, problem } = readVintage(form);
+  if (problem) problems.year = problem;
   const wine = typedWineSchema.safeParse({
     producer: said("producer"), name: said("name"), style: known("style"), country: known("country"), region: known("region"),
     grapes: said("grapes").split(/[,;\n]/u).map((grape) => grape.trim()).filter(Boolean),

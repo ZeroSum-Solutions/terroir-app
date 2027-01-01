@@ -1,18 +1,15 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { NOT_THESE_MAX, type CatalogEntry, type Vintage } from "@/domains/pilot/wines/port";
-import { guarded } from "@/lib/pilot/guarded-link";
-import { RefusedLine, type Refused } from "../people/form-parts";
+import type { Refused } from "../people/form-parts";
 import { maybeDone, useKeyed } from "../people/use-command";
+import { RefusedAdd } from "./refused-add";
 import { WineRow, type WinePageRow } from "./wine-row";
 import { sendWine, wineAddress, type AddCommand } from "./wines-api";
-
-const JOIN = "/pilot/people/join";
 
 /** Makes the page of a catalog's wine, and opens it. When pages have the same names already, the person looks at those first. */
 export function EntryAdd({ accountId, entry, vintage, page, onSomeoneElse }: {
@@ -48,8 +45,7 @@ export function EntryAdd({ accountId, entry, vintage, page, onSomeoneElse }: {
           <ul className="mt-sm divide-y divide-rule border-y border-rule">{choice.pages.map((wine) => <WineRow key={wine.wineId} wine={wine} />)}</ul>
         </div>
       ) : null}
-      {refused ? <RefusedLine refused={refused} page={page} /> : null}
-      {refused?.code === "PEOPLE_NOT_JOINED" ? <Link href={JOIN} onClick={guarded(JOIN)} className="inline-flex min-h-11 items-center font-medium underline underline-offset-2 focus-ring">Finish joining</Link> : null}
+      {refused ? <RefusedAdd refused={refused} page={page} /> : null}
       {isAdded ? <p role="status" className="text-ink-soft">The wine has a page. Opening it…</p>
         : notThese.length > NOT_THESE_MAX ? <p>Too many wines here have these names, so another one can&apos;t be added.</p>
           : <PressButton tone="primary" busy={sending} onClick={() => void send(next)}>{sending ? "Adding…" : stuck ? "Try again" : choice ? "None of these, add it" : "Add this wine"}</PressButton>}
