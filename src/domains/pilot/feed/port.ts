@@ -27,8 +27,8 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   that is opened by its id don't.
  * ORDER. Newest first by the time of posting, then by id. No other ranking, and nothing says that there is one. An edit moves
  *   nothing. Comments run the other way, oldest first.
- * A PRODUCER'S POST. `posts` has no page column yet, so until `producer_pages`, `create_post` with a page and `follow` of one are
- *   SAFETY_NOT_OPEN. That migration adds the page and replaces the functions here that must know it. Readers see the page's name
+ * A PRODUCER'S POST. `posts` has no page column yet, so until the migration after `post_wines`, `create_post` with a page is
+ *   SAFETY_NOT_OPEN, and `follow` of one until later. That migration adds the page and replaces the functions here that must know it. Readers see the page's name
  *   and nobody's. So nothing about the person who wrote it changes what they see: no block, mute, withdrawn consent, turned-off
  *   account or closed profile. `followers` are those of the page and, for `can_see`, whoever is on the team that runs it now.
  *   The post belongs to the page and stays when its writer leaves; its photos go by Media's rules for their owner. `mayChange` in
@@ -285,10 +285,11 @@ export const FEED_VIEWS = {
   records: pageOf(recordSchema, ROWS_PAGE),
 } as const satisfies Record<FeedView, z.ZodType>;
 export type FeedRead<V extends FeedView> = z.infer<(typeof FEED_VIEWS)[V]>;
-/** Whether a visitor may get this: no view that needs an account, and no post that isn't open to everyone. */
+/** Whether a visitor may get this: no view that needs an account, no post that isn't open to everyone, and nothing that is the reader's own. */
 const forVisitor = (view: FeedView, body: unknown): boolean => {
-  const { rows = [], post } = body as { rows?: { audience?: string }[]; post?: Post };
-  return (SIGNED_OUT_VIEWS as readonly FeedView[]).includes(view) && [...rows, ...(post ? [post] : [])].every(({ audience = "everyone" }) => audience === "everyone");
+  type Row = { audience?: string; canChange?: boolean; canDelete?: boolean; isMine?: boolean };
+  const { rows = [], post } = body as { rows?: Row[]; post?: Post }, all: Row[] = post ? [...rows, post] : rows;
+  return (SIGNED_OUT_VIEWS as readonly FeedView[]).includes(view) && all.every(({ audience = "everyone", canChange, canDelete, isMine }) => audience === "everyone" && !canChange && !canDelete && !isMine);
 };
 /** A read as the route answers it, with the signed-in account it was made for. Null for a visitor. */
 export const feedViewAnswerSchema = <V extends FeedView>(view: V) =>

@@ -269,8 +269,9 @@ describe("reading the feed", () => {
     expect(calls).toEqual([]);
     expect(await get(query, saidYes())).toEqual({ ...answer, accountId: null });
     expect(calls).toEqual([expect.objectContaining({ what: name, token: SERVER_KEY, body: args })]);
-    // Something that isn't open to everyone, or an answer for an account, is a fault and goes nowhere.
-    for (const wrong of [...(view === "comments" ? [] : [raw(view, { accountId: null })]), { ...open, accountId: alice.id }]) {
+    // Something that isn't open to everyone, something of one's own, or an answer for an account, is a fault and goes nowhere.
+    const own = JSON.parse(JSON.stringify(open).replace(view === "comments" ? '"isMine":false' : '"canDelete":false', (flag) => flag.replace("false", "true"))) as object;
+    for (const wrong of [...(view === "comments" ? [] : [raw(view, { accountId: null })]), own, { ...open, accountId: alice.id }]) {
       replies.set(name, says(wrong));
       expect(await get(query, saidYes())).toMatchObject({ status: 503 });
     }
