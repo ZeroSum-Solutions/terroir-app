@@ -67,8 +67,8 @@ function WriteAs({ pageId, name, mayWrite, accountId, cleared, onChanged, onEmpt
   function close() {
     setIsOpen(false);
     // Without a clear answer it may be there after all.
-    if (draft.writing.stuck) onChanged();
-    else if (!draft.isDirty) draft.clear();
+    if (draft.writing.refused) onChanged();
+    if (!draft.writing.stuck && !draft.isDirty) draft.clear();
   }
   if (!mayWrite) return draft.text.trim() === "" ? null : <WordsToCopy why={OVER} text={draft.text} held={draft.held} onDone={() => { draft.clear(); onEmpty(); }} />;
   return (

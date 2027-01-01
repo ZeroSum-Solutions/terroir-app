@@ -181,6 +181,30 @@ describe("writing as the page", () => {
     expect(cards(part)).toHaveLength(1);
     expect(await leave()).toBe(true);
   });
+  it("never offers to send dropped words again when their answer is lost", async () => {
+    const writer = await ana(), now = { accountId: writer.account, mayWrite: true }, { part, turn } = await around(now), wait = later();
+    await click(button(part, WRITE));
+    await type(part.querySelector("textarea")!, "Dropped words");
+    await click(part.querySelector('input[value="everyone"]')!);
+    feed.next = [wait.wait.then(() => { throw new TypeError("offline"); })];
+    await submit(part.querySelector("form")!);
+    await turn({ ...now, cleared: 1 });
+    await wait.release();
+    expect(said(part)).toHaveLength(1);
+    expect(button(part, "Try again")).toBeUndefined();
+    expect([part.querySelector("textarea")!.value, part.querySelector("textarea")!.readOnly]).toEqual(["", false]);
+    // It may have arrived after all, so closing looks for it. What is written next is a new post.
+    addPost(writer, "Dropped words", { audience: "everyone", page });
+    await click(button(part, "Not now"));
+    expect(cards(part)).toHaveLength(1);
+    await click(button(part, WRITE));
+    expect(said(part)).toEqual([]);
+    await type(part.querySelector("textarea")!, "Other words");
+    await click(part.querySelector('input[value="members"]')!);
+    await submit(part.querySelector("form")!);
+    expect(cards(part)).toHaveLength(2);
+    expect(new Set(feed.sent.map((one) => one.operationKey)).size).toBe(2);
+  });
   it("closes only the sheet for the wines with Escape", async () => {
     const part = await write();
     await click(button(part, "Add a wine"));

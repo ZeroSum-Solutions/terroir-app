@@ -14,13 +14,15 @@ import type { FeedSender } from "./use-feed-command";
 export function useWriting(sender: FeedSender, slot: string) {
   const [stuck, setStuck] = useState<FeedCommand | null>(null);
   const [refused, setRefused] = useState<Refused | null>(null);
+  /** How often what was written was given up. Once it is, "Try again" must not send it. */
+  const drops = useRef(0);
 
   /** The code of a refusal, "ok", or null when there is nothing to say. */
   async function submit(command: FeedCommand): Promise<string | null> {
     setRefused(null);
-    const outcome = await sender.send(slot, command);
+    const before = drops.current, outcome = await sender.send(slot, command);
     if (!outcome) return null;
-    setStuck(!outcome.ok && outcome.maybe ? command : null);
+    setStuck(!outcome.ok && outcome.maybe && drops.current === before ? command : null);
     setRefused(outcome.ok ? null : outcome);
     return outcome.ok ? "ok" : outcome.code;
   }
@@ -28,7 +30,7 @@ export function useWriting(sender: FeedSender, slot: string) {
     stuck, refused, submit, isSending: sender.sending === slot,
     /** The fields may not change now. */
     isFixed: sender.busy || stuck !== null,
-    change: () => { setStuck(null); setRefused(null); },
+    change: () => { drops.current += 1; setStuck(null); setRefused(null); },
     forget: () => setRefused(null),
   };
 }
