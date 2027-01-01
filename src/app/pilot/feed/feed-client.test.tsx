@@ -67,6 +67,25 @@ describe("reading", () => {
     expect(page.querySelectorAll("article img")).toHaveLength(1);
     expect(cards(page)[0]).toContain("2 more photos in the post.");
   });
+  it("names the first wines with the way to each, and how many more there are", async () => {
+    const wine = (name: string, more = {}) => ({ wineId: uuid(), editionId: null, producer: "Clos Exemple", name, vintage: null, style: null, ...more });
+    const edition = uuid(), wines = [wine("Uno", { editionId: edition, vintage: 2019 }), wine("Dos"), wine("Tres"), wine("Cuatro")];
+    const { page } = await open((ada) => { addPost(ada, null, { wines }); });
+    const links = [...page.querySelectorAll('ol[aria-label="Wines in this post"] a')];
+    expect(links.map((one) => one.textContent)).toEqual(["Clos Exemple, Uno, 2019", "Clos Exemple, Dos", "Clos Exemple, Tres"]);
+    expect(links.slice(0, 2).map((one) => one.getAttribute("href"))).toEqual([`/pilot/wines?id=${wines[0].wineId}&edition=${edition}`, `/pilot/wines?id=${wines[1].wineId}`]);
+    expect(cards(page)[0]).toContain("1 more wine in the post.");
+    expect(cards(page)[0]).not.toContain("isn't here any more");
+  });
+  it("says when all that a post showed is gone", async () => {
+    expect(cards((await open((ada) => { addPost(ada, null); })).page)[0]).toContain("What this post showed isn't here any more.");
+  });
+  it("names a producer's page as the author, with the way to it, and not who wrote it", async () => {
+    const pageId = uuid(), { page } = await open((ada) => { addPost(ada, "We start picking on Monday", { page: { pageId, name: "Clos Exemple" } }); });
+    expect(page.querySelector("article")!.getAttribute("aria-label")).toBe("Post by Clos Exemple");
+    expect(page.querySelector("article a")!.getAttribute("href")).toBe(`/pilot/producers?id=${pageId}`);
+    expect(cards(page)[0]).not.toContain("Ada");
+  });
   it("says when there is nothing", async () => {
     expect(visible((await open()).page)).toContain("There is nothing to read yet.");
   });

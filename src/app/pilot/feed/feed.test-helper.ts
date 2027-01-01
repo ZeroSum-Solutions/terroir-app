@@ -10,7 +10,7 @@ import { installPeopleServer, server, type Member } from "../people/people.test-
  * A pretend feed for the screen tests, beside the pretend People server. It checks each request with the port's schemas. It
  * knows who wrote what and nothing of audiences or blocks: those are the database's, and a test takes a row away by itself.
  */
-type Stored = { id: string; writer: Member & { name: string }; text: string | null; audience: Audience; version: number; deleted: boolean; photos: Post["photos"] };
+type Stored = { id: string; writer: Member & { name: string }; text: string | null; audience: Audience; version: number; deleted: boolean; photos: Post["photos"]; wines: Post["wines"]; page: { pageId: string; name: string } | null };
 type Said = { id: string; postId: string; writer: Member & { name: string }; text: string; replyTo: string | null; state: "shown" | "gone" };
 type Reply = () => Response;
 /** What the network does with one request. "lost": it was carried out, and the answer never came. "offline": it never arrived. */
@@ -28,7 +28,7 @@ const refusal = (code: FeedRefusalCode) => Response.json({ code, message: FEED_R
 const person = ({ memberId, name }: Member & { name: string }) => ({ state: "member" as const, memberId, handle: `${name.toLowerCase()}_example`, displayName: name });
 
 export const addPost = (writer: Stored["writer"], text: string | null, more: Partial<Stored> = {}) => {
-  const post: Stored = { id: uuid(), writer, text, audience: "members", version: 1, deleted: false, photos: [], ...more };
+  const post: Stored = { id: uuid(), writer, text, audience: "members", version: 1, deleted: false, photos: [], wines: [], page: null, ...more };
   feed.posts = [post, ...feed.posts];
   return post;
 };
@@ -41,8 +41,8 @@ export const addComment = (post: Stored, writer: Said["writer"], text: string, m
 function viewOf(post: Stored): Post {
   const isMine = post.writer.account === server.account;
   return {
-    postId: post.id, author: person(post.writer), canChange: isMine, canDelete: isMine, postVersion: isMine ? post.version : null, audience: post.audience, text: post.text,
-    photos: post.photos, wines: [], postedAt: AT, changedAt: null, likes: { count: 0, mine: false }, comments: feed.comments.filter((one) => one.postId === post.id && one.state === "shown").length,
+    postId: post.id, author: post.page ? { state: "page", ...post.page } : person(post.writer), canChange: isMine, canDelete: isMine, postVersion: isMine ? post.version : null, audience: post.audience, text: post.text,
+    photos: post.photos, wines: post.wines, postedAt: AT, changedAt: null, likes: { count: 0, mine: false }, comments: feed.comments.filter((one) => one.postId === post.id && one.state === "shown").length,
   };
 }
 const lineOf = (one: Said): Comment => one.state === "gone" ? { state: "gone", commentId: one.id }
@@ -61,6 +61,10 @@ async function read(url: URL): Promise<Response> {
   if (spoiled instanceof Promise) await spoiled; else if (spoiled) return refusal(spoiled);
   const answer = (body: unknown) => Response.json({ version: 1, accountId: server.account, view: query.view, body });
   if (query.view === "latest") return answer(paged(feed.posts.filter((post) => !post.deleted).map(viewOf), (post) => post.postId, query.after));
+  if (query.view === "wine") {
+    const named = feed.posts.filter((post) => !post.deleted && post.wines.some(({ wineId, editionId }) => wineId === query.id && (query.editionId === undefined || editionId === query.editionId)));
+    return answer(paged(named.map(viewOf), (post) => post.postId, query.after));
+  }
   if (query.view !== "post" && query.view !== "comments") throw new Error(`Not read by these screens: ${query.view}`);
   const post = feed.posts.find((one) => one.id === query.id), below = feed.comments.filter((one) => one.postId === query.id);
   if (!post || (post.deleted && below.length === 0)) return refusal("FEED_NOT_FOUND");

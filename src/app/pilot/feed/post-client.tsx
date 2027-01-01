@@ -47,7 +47,7 @@ function OnePost({ id, kit }: { id: string; kit: Kit }) {
   const { me, done } = kit, { part, show } = useBehindSheets();
   const sender = useFeedCommand(me.accountId, kit);
   const { shown, refused, readAgain, replace } = usePost(id, me, show);
-  const list = useRows(useCallback((after: string | null, signal: AbortSignal) => readComments(id, after, signal), [id]), me, show);
+  const list = useRows(useCallback((after: string | null, signal: AbortSignal) => readComments(id, after, signal), [id]), me, { show });
   /** The reader deleted it here, so a page without it needs no "we can't find it". */
   const [isMyDelete, setIsMyDelete] = useState(false);
   const [text, setText] = useState(""), [replyTo, setReplyTo] = useState<ReplyTo | null>(null);
@@ -75,7 +75,7 @@ function OnePost({ id, kit }: { id: string; kit: Kit }) {
           <>
             {shown.state === "deleted" ? <p className="text-control text-ink-soft">This post was deleted. The comments below it stay.</p> : (
               <div className={`${CARD} grid gap-md`}>
-                <WholePost post={shown.post} myId={me.profile.memberId} />
+                <WholePost post={shown.post} />
                 {shown.post.canDelete ? <OwnPost post={shown.post} sender={sender} onChanged={allAgain}
                   onDeleted={() => { setIsMyDelete(true); done("Your post is deleted.", { takesFocus: true }); replace({ state: "deleted", postId: id }); readListAgain(); }} />
                   : <About post={shown.post} accountId={me.accountId} onOut={onOut} />}
