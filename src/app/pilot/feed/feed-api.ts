@@ -31,6 +31,8 @@ export const readLatest = (after: string | null, signal?: AbortSignal) => read("
 /** The same for the posts that name one wine, or with an edition one vintage of it. */
 export const readWinePosts = ({ wineId, editionId }: PickedWine, after: string | null, signal?: AbortSignal) =>
   read("wine", { id: wineId, ...(editionId === null ? {} : { editionId }), ...from(after) }, signal);
+/** And for the posts that one producer's page wrote. */
+export const readPagePosts = (pageId: string, after: string | null, signal?: AbortSignal) => read("producer", { id: pageId, ...from(after) }, signal);
 export const readPost = (id: string, signal?: AbortSignal) => read("post", { id }, signal);
 /** One page of what the reader may see below a post, oldest first. */
 export const readComments = (id: string, after: string | null, signal?: AbortSignal) => read("comments", { id, ...from(after) }, signal);

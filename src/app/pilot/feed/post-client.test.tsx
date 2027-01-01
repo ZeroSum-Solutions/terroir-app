@@ -266,6 +266,14 @@ describe("what a writer takes back", () => {
     expect(visible(page)).toContain("This post was deleted.");
     expect(visible(page)).not.toContain("A cold morning");
   });
+  it("offers the team of a page only to delete what the page wrote", async () => {
+    const ada = named(await member("ada", "Ada"), "Ada"), post = addPost(ada, "We start picking", { audience: "everyone", page: { pageId: uuid(), name: "Clos Exemple" } });
+    server.account = ada.account;
+    const page = await show(post.id);
+    expect(page.querySelector('[aria-label="This post"]')!.querySelectorAll("button, input")).toHaveLength(1);
+    await click(labelled(page, "Delete this post")); await click(button(page, "Delete it"));
+    expect(said(page)).toContain("The post is deleted.");
+  });
   it("leaves nothing unknown once the page says that the post is deleted", async () => {
     const { page } = await open({ mine: true });
     feed.next = ["lost"];
@@ -307,6 +315,11 @@ describe("showing a post to fewer people", () => {
     expect(commands()).toEqual([{ kind: "change_audience", postId: post.id, expectedVersion: 1, audience: "followers" }]);
     expect(page.querySelector("article")!.textContent).toContain("Shared with followers.");
     expect(levels(page)).toEqual(["only_me"]);
+  });
+  it("offers for a page's post only what such a post can have", async () => {
+    const ada = named(await member("ada", "Ada"), "Ada"), page = { pageId: uuid(), name: "Clos Exemple" };
+    server.account = ada.account;
+    expect(levels(await show(addPost(ada, "We start picking", { audience: "everyone", page, canChange: true }).id))).toEqual(["members"]);
   });
   it("says who can read it once that is known after a lost answer", async () => {
     const { page } = await open({ mine: true });

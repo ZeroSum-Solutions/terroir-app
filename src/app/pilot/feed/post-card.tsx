@@ -24,6 +24,7 @@ function Head({ post }: { post: Post }) {
     <div className="text-control">
       {author.state !== "page" ? <PersonName person={author} isMe={post.canChange} />
         : <Link href={producerHref(author.pageId)} onClick={guarded(producerHref(author.pageId))} className="inline-flex min-h-11 items-center font-medium underline underline-offset-4 wrap-anywhere focus-ring"><bdi>{author.name}</bdi></Link>}
+      {author.state === "page" ? <p className="text-ink-soft">Posted by a team member</p> : null}
       <p className="text-ledger text-ink-soft">{when(post.postedAt)}{post.changedAt ? `, changed ${when(post.changedAt)}` : ""}. {POST_AUDIENCE_WORDS[post.audience].told}.</p>
     </div>
   );
