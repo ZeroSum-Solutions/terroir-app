@@ -1,5 +1,5 @@
 import { expect, test as base, type BrowserContext, type Page } from "@playwright/test";
-import { createPilotFreshFixture, type PilotFreshFixture } from "../src/test/fixtures/pilot-fresh";
+import { createPilotFreshFixture, createPilotMembers, type PilotFreshFixture, type PilotMembers } from "../src/test/fixtures/pilot-fresh";
 import { submitSignIn } from "./sign-in";
 
 export { expect };
@@ -16,7 +16,7 @@ export type Person = { page: Page; accountId: string };
  * and they are removed at the end. So a spec clears what it writes and never commits stock.
  * Each test signs in twice, and sign-in takes five a minute: a third test waits for the limit (./sign-in.ts).
  */
-export const test = base.extend<{ openSession: () => Promise<Page>; people: [Person, Person] }, { accounts: () => Promise<PilotFreshFixture>; fixture: PilotFreshFixture }>({
+export const test = base.extend<{ openSession: () => Promise<Page>; people: [Person, Person]; unfinished: Person; newMembers: () => Promise<PilotMembers> }, { accounts: () => Promise<PilotFreshFixture>; fixture: PilotFreshFixture }>({
   // They would record a password. scripts/local/browser-run.mjs turns off the copy of the page that a failure would leave.
   trace: ["off", { scope: "worker" }],
   video: ["off", { scope: "worker" }],
@@ -55,5 +55,21 @@ export const test = base.extend<{ openSession: () => Promise<Page>; people: [Per
       await tab.waitForURL("**/pilot/start**");
     }
     await provide([{ page, accountId: fixture.actors.a1.id }, { page: other, accountId: fixture.actors.b1.id }]);
+  },
+
+  // Two steps here too, for the same reason as `accounts`.
+  newMembers: async ({}, provide) => {
+    let making: Promise<PilotMembers> | undefined;
+    await provide(() => making ??= createPilotMembers());
+    const made = await making?.catch(() => undefined);
+    if (made) expect((await made.cleanup()).kind).toBe("removed");
+  },
+  /** Somebody who made an account of their own and did not finish joining, signed in on `page`. Removed after the test, so it can't join. */
+  unfinished: async ({ page, newMembers }, provide, testInfo) => {
+    testInfo.setTimeout(testInfo.timeout + 60_000);
+    const { accounts: { m1 } } = await newMembers();
+    await submitSignIn(page, m1);
+    await page.waitForURL("**/pilot/people/join**"); // The app takes them there by itself, as `people` above.
+    await provide({ page, accountId: m1.id });
   },
 });

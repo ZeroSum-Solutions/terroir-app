@@ -142,7 +142,7 @@ No lane owns `src/domains/custody/`, `src/domains/wine-knowledge/` or the restau
   9. Consumer home. The age page sends a visitor with no page to return to `/pilot`, so the signed-out home must give them a public place to open.
   10. Invented data runner that loads each lane's `demo.ts`.
   11. Check that every connected consumer write has its row in the action map (section 5, rule 13). Done with slice 2, in `agent-action-map.test.ts`. It fails when a write route has no row, or when a route's "not connected" or "reads" line is no longer true. What a row says about its write, a person checks.
-  12. Give live tests members. `createPilotMembers` in the shared fixture makes three accounts the way `open_member_signup` asks, signed up and not joined. `join` joins one through the real `join_terroir`, so no lane's test needs People's adapter for it. What joining writes can't be deleted, so the clean-up then answers `retained`, as after a committed receipt. Join only where a journey needs it. A browser test gets two members signed in side by side once slices 7 and 8 are in.
+  12. Give live tests members. `createPilotMembers` in the shared fixture makes three accounts the way `open_member_signup` asks, signed up and not joined. `join` joins one through the real `join_terroir`, so no lane's test needs People's adapter for it. What joining writes can't be deleted, so the clean-up then answers `retained`, as after a committed receipt. Join only where a journey needs it. In a browser test, `unfinished` in `e2e/two-people.ts` is signed in and has not finished joining, and `e2e/newcomer.ts` makes members on the join page.
 - **Out of scope:** feature logic; a second workflow; hosting.
 
 ### S. Schema

@@ -27,6 +27,19 @@ async function signIn(container: HTMLElement) {
   await act(async () => { container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
 }
 
+it("offers someone without an account joining and a look round, and sends staff to the account their restaurant gives them", async () => {
+  const { container } = await mountSignedOut(() => Promise.reject(new TypeError("offline")));
+  expect([...container.querySelectorAll("a")].map((link) => [link.textContent, link.getAttribute("href")])).toEqual([["Join Terroir", "/pilot/people/join"], ["Explore wines", "/pilot/wines"]]);
+  expect(container.textContent).toContain("For work, use the account your restaurant gives you.");
+});
+
+it("sends a member who has not finished joining there, and not to a restaurant's owner", async () => {
+  const { container } = await mountSignedOut(() => Promise.reject(new TypeError("offline")), () => Response.json({ member: true, contexts: [] }));
+  expect(container.querySelector("h1")?.textContent).toBe("Finish joining Terroir");
+  expect(container.querySelector("a")?.getAttribute("href")).toBe("/pilot/people/join");
+  expect(container.textContent).not.toContain("wine list");
+});
+
 describe("pilot sign-in failures", () => {
   it.each([
     [429, "Too many sign-in attempts"],

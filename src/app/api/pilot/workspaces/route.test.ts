@@ -137,10 +137,11 @@ const personalGrant = {
 };
 const noFlags = { receive: false, correct: false, service: false, count: false, collection: false };
 type Row = Record<string, unknown>;
+const setupStatus = (actor: "none" | "active" | "disabled") => ({ data: { version: 1, actor, owned: [], otherAccess: false }, error: null });
 
 // Exercise both real context readers. Only the authenticated actor's grants are visible
 // to the client. The route's separate post-query actor check is exercised above.
-function workspaces(userId: string, grants: Row[]) {
+function workspaces(userId: string, grants: Row[], user: Row = {}, setup: { data: unknown; error: unknown } = setupStatus("none")) {
   const actors = [memberA, memberB];
   const actor = actors.find((row) => row.auth_user_id === userId);
   const tables: Record<string, Row[]> = {
@@ -157,7 +158,9 @@ function workspaces(userId: string, grants: Row[]) {
     personal_contexts: [{ id: id(5), owner_actor_id: memberA.id }],
   };
   mocks.create.mockResolvedValueOnce({
-    auth: { getUser: async () => ({ data: { user: { id: userId } }, error: null }) },
+    auth: { getUser: async () => ({ data: { user: { id: userId, ...user } }, error: null }) },
+    // Row security hides a turned-off actor from the tables; only this function tells it from no actor at all.
+    rpc: async (name: string) => name === "pilot_setup_status" ? setup : { data: null, error: { message: `${name}: not in this test` } },
     from(table: string) {
       let rows = tables[table];
       let keys: string[];
@@ -200,6 +203,35 @@ describe("workspace authority from signed-in scope readers", () => {
 
   it("returns 403 for a signed-in user without an enabled actor", async () => {
     expect((await workspaces(id(99), [businessGrant])).status).toBe(403);
+  });
+
+  it("says that an account was made for a member, also before joining gave it an actor, and only by the server's own mark", async () => {
+    const marked = { app_metadata: { terroir_member: true } };
+    const joining = await workspaces(id(99), [], marked);
+    expect([joining.status, joining.headers.get("cache-control")]).toEqual([200, "no-store"]);
+    expect(await joining.json()).toEqual({ accountId: id(99), member: true, contexts: [] });
+    const joined = await (await workspaces(memberA.auth_user_id, [personalGrant], marked)).json();
+    expect([joined.member, joined.contexts.length]).toEqual([true, 1]);
+    for (const own of [{ user_metadata: { terroir_member: true } }, { app_metadata: { terroir_member: "true" } }, { app_metadata: {} }]) {
+      expect((await workspaces(id(99), [], own)).status, JSON.stringify(own)).toBe(403);
+      expect(await (await workspaces(memberA.auth_user_id, [], own)).json()).toEqual({ accountId: memberA.auth_user_id, contexts: [] });
+    }
+  });
+
+  it("keeps refusing a member whose account is turned off, and guesses nothing when it can't tell", async () => {
+    const marked = { app_metadata: { terroir_member: true } };
+    const refused = await workspaces(id(99), [], marked, setupStatus("disabled"));
+    expect(refused.status).toBe(403);
+    expect(await refused.text()).toBe(await (await workspaces(id(99), [])).text());
+    expect((await workspaces(id(99), [], marked, { data: null, error: { message: "offline" } })).status).toBe(503);
+  });
+
+  it("reads again for a member who finished joining between the two reads", async () => {
+    const real = mocks.personal.getMockImplementation()!;
+    mocks.personal.mockImplementationOnce(async () => ({ kind: "member-without-actor", actorUserId: memberA.auth_user_id, response: new Response(null, { status: 403 }) })).mockImplementation(real);
+    const answer = await workspaces(memberA.auth_user_id, [personalGrant], { app_metadata: { terroir_member: true } }, setupStatus("active"));
+    const { member, contexts } = await answer.json();
+    expect([answer.status, member, contexts.length]).toEqual([200, true, 1]);
   });
 
   it("returns 200 with no contexts for an enabled actor with no grants", async () => {

@@ -122,7 +122,7 @@ describe("Playwright safety contract", () => {
     const shared = new Set(["@playwright/test", "./two-people", "./newcomer", "./sound-page", "./a11y", ...ownHelpers]);
     return [
       ...names.filter((name) => !shared.has(name)),
-      ...[...code.matchAll(/\bprocess\b|(?<!\.)\bfetch\(|\.browser\(|[{,]\s*(?:browser|playwright|accounts|fixture)\b|\.tracing\b|\.(?:launch|connect)\w*\(|\b(?:channel|trace|video|screenshot)["']?\s*:/gu)].map(([found]) => found),
+      ...[...code.matchAll(/\bprocess\b|(?<!\.)\bfetch\(|\.browser\(|[{,]\s*(?:browser|playwright|accounts|fixture|newMembers)\b|\.tracing\b|\.(?:launch|connect)\w*\(|\b(?:channel|trace|video|screenshot)["']?\s*:/gu)].map(([found]) => found),
       // Written out, so that a reader sees where each request goes.
       ...[...code.matchAll(/\b(?:goto|request\.\w+)\((?!\s*["'`]\/(?!\/)).{0,40}/gu)].map(([found]) => found),
     ];
@@ -153,7 +153,7 @@ describe("Playwright safety contract", () => {
     ["await page.request.get(rows);"], ["await page.goto(process.env.X);"], ["await fetch(rows);"], ['await page.goto("/pilot/*"); /* a */ await fetch(rows); /** b */'],
     ["const other = await page.context().browser()!.newPage();"], ['test("x", async ({ browser: b }) => { await b.newPage(); });'], ['test("x", async ({ page, playwright }) => { await playwright.chromium.launchPersistentContext(""); });'],
     ['test.use({ channel: "chrome" });'], ['test.use({ trace: "on" });'], ['test.use({ "trace": "on" });'], ["await page.context().tracing.start({ snapshots: true });"],
-    ['test("x", async ({ people: [one], fixture }) => { await one.page.getByLabel("Name").fill(fixture.actors.a1.password); });'], ['test("x", async ({ accounts }) => { await (await accounts()).cleanup(); });'],
+    ['test("x", async ({ people: [one], fixture }) => { await one.page.getByLabel("Name").fill(fixture.actors.a1.password); });'], ['test("x", async ({ accounts }) => { await (await accounts()).cleanup(); });'], ['test("x", async ({ newMembers }) => { await (await newMembers()).join("m1"); });'],
     ['await page.goto("//elsewhere.example");'], ['import { test } from "@playwright/test";\nimport { submitSignIn } from "./sign-in";'], ['export * from "pg";'], ['type Db = import("pg").Client;'], ["const { Client } = await import(`pg`);"], ["await page.goto(`${rows}/pilot`);"],
     ['await page.request.get(`/${""}/elsewhere.example`);'], ['const load = require; load("pg");'], ['await import(("pg"));'], ['await import("p" + "g");'], ['(require)("pg");'], ['globalThis.require("pg");'],
     ['await page.request.get("/" + "/elsewhere.example");'], ['await page.goto("/\\\\elsewhere.example");'], ['await page.goto("/\\t/elsewhere.example");'], ["await page.goto(`/\\\\${host}`);"],

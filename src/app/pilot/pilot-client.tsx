@@ -10,10 +10,12 @@ import { signOutOfPilot } from "@/lib/pilot/sign-out";
 import { failureMessage } from "../login/password-form";
 import { useAnswerGuard } from "./setup/setup-api";
 import { useRetryOnReconnect } from "./shell/connection-notice";
+import { JOIN } from "./home/home-destination";
 import { WorkspaceHome } from "./home/workspace-home";
 import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
+import { cn } from "@/lib/utils";
 
-type ViewState = { kind: "loading" | "denied" | "unavailable" } | { kind: "signed-out"; message?: string } | { kind: "sign-out-unfinished"; message: string } | { kind: "ready"; contexts: WorkspaceContext[] };
+type ViewState = { kind: "loading" | "denied" | "unavailable" } | { kind: "signed-out"; message?: string } | { kind: "sign-out-unfinished"; message: string } | { kind: "ready"; contexts: WorkspaceContext[]; member?: true };
 const CARD = "rounded-card border border-rule bg-surface p-lg shadow-card sm:p-xl";
 /** On a phone the home page is already a stack of cards, so the frame around them only appears on wider screens. */
 const HOME_FRAME = "sm:rounded-card sm:border sm:border-rule sm:bg-surface sm:p-xl sm:shadow-card";
@@ -55,7 +57,7 @@ export function PilotClient() {
       const response = await readFetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal });
       const parsed = response.ok ? workspacesSchema.safeParse(await response.json().catch(() => null)) : null;
       if (epoch !== generation.current) return;
-      setState(response.status === 401 ? { kind: "signed-out" } : response.status === 403 ? { kind: "denied" } : response.ok && parsed?.success ? { kind: "ready", contexts: parsed.data.contexts } : { kind: "unavailable" });
+      setState(response.status === 401 ? { kind: "signed-out" } : response.status === 403 ? { kind: "denied" } : response.ok && parsed?.success ? { kind: "ready", contexts: parsed.data.contexts, member: parsed.data.member } : { kind: "unavailable" });
     } catch { if (epoch === generation.current) setState({ kind: "unavailable" }); }
   }, [cancelProbe]);
   /** Asks who is signed in without touching the screen; only a signed-in answer (ok or denied) replaces the form, so a typed email survives a 401 or a server blip. */
@@ -130,7 +132,7 @@ export function PilotClient() {
     return (
       <section className={CARD}>
         <h1 className="font-serif text-heading-sm focus-ring" ref={headingRef} tabIndex={-1}>Sign in to Terroir</h1>
-        <p className="mt-xs text-control text-ink-soft">Use the email and password you were given.</p>
+        <p className="mt-xs text-control text-ink-soft">Use your email and password.</p>
         <form method="post" className="mt-lg space-y-md" onSubmit={signIn}>
           <label className="block text-body-sm font-medium text-ink" htmlFor="pilot-email">
             Email
@@ -150,7 +152,11 @@ export function PilotClient() {
           </PressButton>
         </form>
         <div className="mt-lg grid justify-items-start gap-sm border-t border-rule pt-lg">
-          <p className="text-control">No account? You can look round first: how a wine tastes, what goes with it and where it is from.</p>
+          <h2 className="font-serif text-subheading text-ink">New to Terroir?</h2>
+          {/* An account that someone makes for themselves can never be given access to a restaurant, so staff must not make one. */}
+          <p className="text-control">Join and keep a cellar of your own. For work, use the account your restaurant gives you.</p>
+          <Link href={JOIN} className={SECONDARY_LINK}>Join Terroir</Link>
+          <p className="mt-sm text-control">Or look round first: how a wine tastes, what goes with it and where it is from.</p>
           <Link href="/pilot/wines" className={SECONDARY_LINK}>Explore wines</Link>
         </div>
       </section>
@@ -174,6 +180,16 @@ export function PilotClient() {
         <h1 className="font-serif text-heading-sm focus-ring" ref={headingRef} tabIndex={-1}>Your venues are temporarily unavailable</h1>
         <p className="mt-xs text-control text-ink-soft">Nothing has changed. Try again in a moment.</p>
         <PressButton className="mt-lg" onClick={() => { interacted.current = true; void load(); }}>Try again</PressButton>
+      </section>
+    );
+  }
+  if (state.kind === "ready" && state.member && state.contexts.length === 0) {
+    // The shell takes them there by itself. This is what they see until then, or when it can't.
+    return (
+      <section className={CARD}>
+        <h1 className="font-serif text-heading-sm focus-ring" ref={headingRef} tabIndex={-1}>Finish joining Terroir</h1>
+        <p className="mt-xs text-control text-ink-soft">Your account is made. A few answers are still missing.</p>
+        <Link href={JOIN} className={cn(SECONDARY_LINK, "mt-lg")}>Finish joining</Link>
       </section>
     );
   }

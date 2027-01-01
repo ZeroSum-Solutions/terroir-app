@@ -49,7 +49,7 @@ function waitFor(response: Response): number {
 /** What the login page got for its sign-in. */
 async function tryLogin(page: Page, person: Newcomer): Promise<{ status: number; wait: number }> {
   await page.goto("/login?next=/pilot/people/join");
-  await page.getByLabel("Work email").fill(person.email);
+  await page.getByLabel(/^(?:Work email|Email)$/).fill(person.email); // Members sign in there too, so the field is about to lose "Work".
   await typePassword(page, "Password", person);
   const answer = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === LOGIN);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
