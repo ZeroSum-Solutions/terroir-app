@@ -1008,6 +1008,70 @@ export type Database = {
           },
         ]
       }
+      collection_year_corrections: {
+        Row: {
+          actor_ref: string
+          after_kind: string
+          after_year: number | null
+          before_kind: string
+          before_year: number | null
+          corrected_at: string
+          id: string
+          operation_id: string
+          owner_tenant_id: string
+          package_id: string
+        }
+        Insert: {
+          actor_ref: string
+          after_kind: string
+          after_year?: number | null
+          before_kind: string
+          before_year?: number | null
+          corrected_at: string
+          id?: string
+          operation_id: string
+          owner_tenant_id: string
+          package_id: string
+        }
+        Update: {
+          actor_ref?: string
+          after_kind?: string
+          after_year?: number | null
+          before_kind?: string
+          before_year?: number | null
+          corrected_at?: string
+          id?: string
+          operation_id?: string
+          owner_tenant_id?: string
+          package_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "collection_year_corrections_actor_ref_fkey"
+            columns: ["actor_ref"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "collection_year_corrections_operation_id_fkey"
+            columns: ["operation_id"]
+            referencedRelation: "stock_operations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "collection_year_corrections_owner_tenant_id_package_id_fkey"
+            columns: ["owner_tenant_id", "package_id"]
+            referencedRelation: "collection_identity_assertions"
+            referencedColumns: ["owner_tenant_id", "package_id"]
+          },
+          {
+            foreignKeyName: "collection_year_corrections_owner_tenant_id_package_id_fkey"
+            columns: ["owner_tenant_id", "package_id"]
+            referencedRelation: "collection_wines"
+            referencedColumns: ["owner_tenant_id", "package_id"]
+          },
+        ]
+      }
       comments: {
         Row: {
           author_member_id: string
@@ -7745,6 +7809,43 @@ export type Database = {
       }
     }
     Views: {
+      collection_wines: {
+        Row: {
+          identity_snapshot: Json | null
+          owner_tenant_id: string | null
+          package_id: string | null
+        }
+        Insert: {
+          identity_snapshot?: never
+          owner_tenant_id?: string | null
+          package_id?: string | null
+        }
+        Update: {
+          identity_snapshot?: never
+          owner_tenant_id?: string | null
+          package_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "collection_identity_assertions_owner_tenant_id_fkey"
+            columns: ["owner_tenant_id"]
+            referencedRelation: "personal_contexts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "collection_identity_assertions_package_id_fkey"
+            columns: ["package_id"]
+            referencedRelation: "pilot_packages"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "collection_identity_assertions_package_id_fkey"
+            columns: ["package_id"]
+            referencedRelation: "pilot_v1_approved_catalog"
+            referencedColumns: ["package_id"]
+          },
+        ]
+      }
       pilot_receipt_history: {
         Row: {
           correction_event_id: string | null
@@ -8180,6 +8281,11 @@ export type Database = {
         }
         Returns: Json
       }
+      correct_personal_wine_year: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
+      }
+      corrected_years: { Args: never; Returns: Json }
       count_import_batch_rows: {
         Args: { p_batch_id: string }
         Returns: {
