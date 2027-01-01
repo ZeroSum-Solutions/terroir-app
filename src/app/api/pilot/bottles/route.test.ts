@@ -7,7 +7,7 @@ import { GET, POST } from "./route";
 
 vi.mock("next/headers", () => ({ cookies: async () => jar }));
 
-const ORIGIN = "http://127.0.0.1:3100", READ = "POST /rest/v1/rpc/read_personal_bottle_history", RUN = "POST /rest/v1/rpc/pilot_commit_physical_service", OF_WINE = "POST /rest/v1/rpc/read_my_bottles_of_wine", OUT = "POST /rest/v1/rpc/take_out_personal_bottle";
+const ORIGIN = "http://127.0.0.1:3100", READ = "POST /rest/v1/rpc/read_personal_bottle_history", RUN = "POST /rest/v1/rpc/pilot_commit_physical_service", OF_WINE = "POST /rest/v1/rpc/read_my_bottles_of_wine", OUT = "POST /rest/v1/rpc/take_out_personal_bottle", GONE = "POST /rest/v1/rpc/read_my_gone_bottles";
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [bottleId, operationKey, tenantId, lotId, wineId, actorId, eventId, undoesKey, other, placeId] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(id);
 const BOTTLE = `GET /rest/v1/physical_bottles?select=owner_tenant_id%2Clot_id%2Cwine_id%2Ccaptured_capacity_ml&id=eq.${bottleId}`;
@@ -199,13 +199,15 @@ describe("what a person does with a bottle", () => {
       { kind: "take_back_claim", bottleId, entryId: other },
       { kind: "correct_year", bottleId, vintageKind: "year", vintageYear: 2018, seen: { vintageKind: "year", vintageYear: 2019 } },
     ]) expect(await post(command)).toMatchObject({ status: 503, code: "not_ready" });
-    for (const query of ["?view=gone", "?view=records"]) expect(await get(query)).toMatchObject({ status: 503, code: "not_ready" });
+    expect(await get("?view=records")).toMatchObject({ status: 503, code: "not_ready" });
     expect(calls).toEqual([]);
     replies.set(READ, raise("Could not find the function", "PGRST202", 404));
     expect(await post(open)).toMatchObject({ status: 503, code: "not_ready" });
     expect(await get(`?view=bottle&id=${bottleId}`)).toMatchObject({ status: 503, code: "not_ready" });
     replies.set(OF_WINE, raise("Could not find the function", "PGRST202", 404));
     expect(await get(`?view=wine&wineId=${wineId}`)).toMatchObject({ status: 503, code: "not_ready" });
+    replies.set(GONE, raise("Could not find the function", "PGRST202", 404));
+    expect(await get("?view=gone")).toMatchObject({ status: 503, code: "not_ready" });
     replies.set(OUT, raise("Could not find the function", "PGRST202", 404));
     expect(await post(takeOut)).toMatchObject({ status: 503, code: "not_ready" });
     replies.set(OUT, raise("Could not find the function", "PGRST202", 404, "Perhaps you meant to call the function public.take_out_personal_bottle(p_command)"));
@@ -306,7 +308,7 @@ describe("what a person reads of a wine", () => {
       expect(answer).toMatchObject({ status, code });
       expect(JSON.stringify(answer)).not.toMatch(/saved/u);
     }
-    for (const broken of [says({ ...bottles, counts: { sealed: 1 } }), says({ ...bottles, rows: [own, { ...own, tenantId }] }), raise("anything else", "XX000", 500)]) {
+    for (const broken of [says({ ...bottles, counts: { sealed: 1 } }), says({ ...bottles, rows: [own, { ...own, tenantId }] }), raise("BOTTLES_CHANGED"), raise("anything else", "XX000", 500)]) {
       replies.set(OF_WINE, broken);
       const answer = await get(query);
       expect(answer).toMatchObject({ status: 503 });
@@ -315,6 +317,44 @@ describe("what a person reads of a wine", () => {
   });
 
   it.each(["?view=wine", "?view=wine&wineId=7", `${query}&editionId=`, `${query}&id=${bottleId}`, `${query}&wineId=${other}`, `${query}&accountId=${other}`])("is refused when no screen asks it: %s", async (asked) => {
+    await signIn();
+    expect(await get(asked)).toMatchObject({ status: 400, code: "BOTTLES_REQUEST_INVALID" });
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("what a person reads of the bottles that left", () => {
+  const query = "?view=gone", left = { ...history.bottle, gone: true }, bottles = { rows: [left], next: `gone/${bottleId}` };
+  beforeEach(() => { replies.set(GONE, says(bottles)); });
+
+  it("is their own, page after page, under their own token", async () => {
+    expect(await get(query)).toMatchObject({ status: 401, code: "SETUP_AUTH_REQUIRED" });
+    expect(calls).toEqual([]);
+    const token = await signIn();
+    const { status, ...answer } = await get(query);
+    expect(status).toBe(200);
+    expect(bottlesViewAnswerSchema("gone").parse(answer)).toEqual({ version: 1, accountId: alice.id, view: "gone", body: bottles });
+    await get(`${query}&${new URLSearchParams({ after: bottles.next })}`);
+    expect(calls.map((call) => [call.what, call.token, call.body])).toEqual([["GET user", token, null], [GONE, token, {}], ["GET user", token, null], [GONE, token, { p_after: bottles.next }]]);
+  });
+
+  it("is a refusal in words about reading, or a fault, and never a part of an answer", async () => {
+    await signIn();
+    for (const [code, status] of [["BOTTLES_REQUEST_INVALID", 400], ["SETUP_AUTH_REQUIRED", 401], ["SETUP_ACTOR_DISABLED", 403]] as const) {
+      replies.set(GONE, raise(code));
+      const answer = await get(query);
+      expect(answer).toMatchObject({ status, code });
+      expect(JSON.stringify(answer)).not.toMatch(/saved/u);
+    }
+    for (const broken of [says({ ...bottles, rows: [left, history.bottle] }), says({ ...bottles, rows: [{ ...left, tenantId }] }), says({ rows: [] }), raise("BOTTLES_CHANGED"), raise("anything else", "XX000", 500)]) {
+      replies.set(GONE, broken);
+      const answer = await get(query);
+      expect(answer).toMatchObject({ status: 503 });
+      expect(answer).not.toHaveProperty("body");
+    }
+  });
+
+  it.each([`${query}&id=${bottleId}`, `${query}&after=`, `${query}&${query.slice(1)}`, `${query}&accountId=${other}`])("is refused when no screen asks it: %s", async (asked) => {
     await signIn();
     expect(await get(asked)).toMatchObject({ status: 400, code: "BOTTLES_REQUEST_INVALID" });
     expect(calls).toEqual([]);

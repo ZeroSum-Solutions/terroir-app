@@ -3,9 +3,9 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 
 import { BOTTLES_PAGE_LIMIT } from "@/domains/pilot/bottles/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
-import { mount } from "@/test/render";
+import { cleanup, mount } from "@/test/render";
 
-import { actorOf, alerts, ana, bo, button, comeBack, fails, isKept, later, leave, press, pretendBottles, settle, status, text, TINTO } from "./bottles-test-helpers";
+import { actorOf, alerts, ana, bo, button, comeBack, fails, isKept, later, leave, press, pretendBottles, settle, status, text, TINTO, uuid } from "./bottles-test-helpers";
 import BottlesPage, { generateMetadata } from "./page";
 
 const NONE = "None of your bottles has left.", MORE = "Show more bottles", FAILED = "We couldn’t load these bottles. Check the connection, then try again.";
@@ -219,4 +219,17 @@ it("sends a visitor to sign in and back here, and asks the server nothing", asyn
   server.signedIn = null;
   await open();
   expect([title()?.textContent, document.querySelector("a")?.getAttribute("href"), server.reads]).toEqual(["Bottles that left", `/login?next=${encodeURIComponent("/pilot/bottles")}`, []]);
+});
+
+it("keeps the collection that the person came from, on the way to a bottle, to sign in and back", async () => {
+  const [lost] = gone(1), tenantId = uuid(900);
+  const from = async (value: string | string[]) => { await mount(await BottlesPage({ searchParams: Promise.resolve({ tenantId: value }) })); await settle(); return [...document.querySelectorAll("a")].map((link) => link.getAttribute("href")); };
+  expect(await from(tenantId)).toEqual([`/pilot/bottles?id=${lost}&tenantId=${tenantId}`, `/pilot/collection?tenantId=${tenantId}`]);
+  await cleanup();
+  for (const broken of ["7&id=8", [tenantId, tenantId]]) {
+    expect(await from(broken)).toEqual([wayTo(lost), "/pilot/collection"]);
+    await cleanup();
+  }
+  server.signedIn = null;
+  expect(await from(tenantId)).toEqual([`/login?next=${encodeURIComponent(`/pilot/bottles?tenantId=${tenantId}`)}`]);
 });

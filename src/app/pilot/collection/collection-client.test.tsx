@@ -23,6 +23,12 @@ describe("private collection presentation",()=>{
 });
 
 describe("private collection transitions", () => {
+ it("leads to the bottles that left, also when none is in the collection any more", async () => {
+  for (const bottles of [data.bottles, []]) {
+   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...data, bottles, photos: [] }))); const { container } = await mount();
+   expect([...container.querySelectorAll("a")].filter(link => link.textContent === "Bottles that left").map(link => link.getAttribute("href"))).toEqual([`/pilot/bottles?tenantId=${id(3)}`]);
+  }
+ });
  it("persists selection of a contract-valid fixture bottle without trapping navigation", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json(data))); const { container } = await mount();
   await act(async () => button(container, "Move or add a photo").click());

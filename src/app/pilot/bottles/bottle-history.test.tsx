@@ -8,7 +8,7 @@ import { cleanup, mount } from "@/test/render";
 
 import { BottleHistory } from "./bottle-history";
 import {
-  actorOf, alerts, ana, bo, button, CELLAR, comeBack, drink, fails, GIFT, HOME, later, leave, lines, press, pretendBottles, RACK, settle, status, text, TINTO, uuid,
+  actorOf, alerts, ana, bo, button, CELLAR, comeBack, drink, fails, GIFT, HOME, isKept, later, leave, lines, press, pretendBottles, RACK, settle, status, text, TINTO, uuid,
 } from "./bottles-test-helpers";
 import BottlesPage, { generateMetadata } from "./page";
 
@@ -57,10 +57,17 @@ describe("one bottle's history", () => {
   it("says where the bottle is now, and nothing about a place when it is gone", async () => {
     server.bottles.put(bottle, RACK);
     const page = await open();
+    const others = () => [...page.querySelectorAll("a")].filter((link) => link.textContent === "All bottles that left");
     expect(page.querySelector("header")?.textContent).toContain("Sealed, 750 mlHome: Hall rack, Row 2, column 4");
+    expect(others()).toEqual([]);
     server.bottles.retire(bottle);
     await comeBack();
     expect(page.querySelector("header")?.textContent).toContain("Sealed, 750 ml. No longer in your collection.Only");
+    expect(others().map((link) => link.getAttribute("href"))).toEqual(["/pilot/bottles"]);
+    const guard = (event: Event) => event.preventDefault();
+    window.addEventListener("terroir:workspace-navigation", guard);
+    expect(await isKept(others()[0])).toBe(true);
+    window.removeEventListener("terroir:workspace-navigation", guard);
   });
 
   it("is what the page shows for the bottle in its address", async () => {
@@ -326,6 +333,9 @@ describe("whose page it is", () => {
     await mount(<BottleHistory bottleId={bottle} tenantId={tenantId} />);
     await settle();
     expect(way()).toContainEqual(["Back to your collection", `/pilot/collection?tenantId=${tenantId}`]);
+    server.bottles.retire(bottle);
+    await comeBack();
+    expect(way()).toContainEqual(["All bottles that left", `/pilot/bottles?tenantId=${tenantId}`]);
     await cleanup();
     await mount(<BottleHistory bottleId={uuid(901)} tenantId={tenantId} />);
     await settle();
@@ -421,6 +431,10 @@ describe("whose page it is", () => {
     const page = await open();
     expect(headings()).toEqual(["Bottle history"]);
     expect(page.querySelector("a")?.getAttribute("href")).toBe(`/login?next=${encodeURIComponent(`/pilot/bottles?id=${bottle}`)}`);
+    await cleanup();
+    await mount(<BottleHistory bottleId={bottle} tenantId={uuid(900)} />);
+    await settle();
+    expect(document.querySelector("a")?.getAttribute("href")).toBe(`/login?next=${encodeURIComponent(`/pilot/bottles?id=${bottle}&tenantId=${uuid(900)}`)}`);
     expect(server.reads).toEqual([]);
   });
 });

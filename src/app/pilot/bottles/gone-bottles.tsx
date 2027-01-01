@@ -5,11 +5,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { guarded } from "@/lib/pilot/guarded-link";
+import { PILOT_UUID } from "@/lib/pilot/scope-context";
 
 import { choiceTails } from "../collection/choice-names";
 import { useFocusTrail } from "../people/use-focus-trail";
 import { useRetryOnReconnect } from "../shell/connection-notice";
 import type { Refused } from "./bottles-api";
+import { bottlesAddress } from "./bottles-address";
 import {
   buildGoneStatusChips,
   GONE_FILTER_MIN_ROWS,
@@ -28,15 +30,16 @@ import { focusIsFree, useGoOn } from "./use-go-on";
 const TITLE = "Bottles that left";
 const FAILED = "We couldn’t load these bottles. Check the connection, then try again.", OVER = "We couldn’t load more of these bottles. Try again to load them from the start.";
 
-/** The reader's own bottles that are no longer in their collection. No other page has them, so without this one a bottle that turns up again couldn't be put back. */
-export function GoneBottles() {
-  return <SignedInOnly title={TITLE} back="/pilot/bottles">{(accountId, check) => <Gone key={accountId} accountId={accountId} check={check} />}</SignedInOnly>;
+/** The reader's own bottles that are no longer in their collection. No other page has them, so without this one a bottle that turns up again couldn't be put back. `tenantId` only names the collection to go back to. */
+export function GoneBottles({ tenantId }: { tenantId: string | null }) {
+  const from = PILOT_UUID.safeParse(tenantId).data ?? null;
+  return <SignedInOnly title={TITLE} back={bottlesAddress(from)}>{(accountId, check) => <Gone key={accountId} accountId={accountId} check={check} from={from} />}</SignedInOnly>;
 }
 
 /** Refusals that another try can't change. After any other it can: it also asks again who is here. */
 const FINAL: ReadonlySet<string> = new Set<Refused["code"]>(["not_ready", "SETUP_ACTOR_DISABLED"]);
 
-function Gone({ accountId, check }: { accountId: string; check: number }) {
+function Gone({ accountId, check, from }: { accountId: string; check: number; from: string | null }) {
   const { held, task, problem, read } = useBottlePages({ view: "gone" }, accountId, check);
   const heading = useRef<HTMLHeadingElement>(null), list = useRef<HTMLUListElement>(null), retry = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null), moreRef = useRef<HTMLButtonElement>(null);
@@ -178,7 +181,7 @@ function Gone({ accountId, check }: { accountId: string; check: number }) {
           <ul ref={list} className="w-full">
             {visibleRows.map(({ bottle, what, now, tail }) => (
               <li key={bottle.bottleId} tabIndex={-1} className="border-t border-rule focus-ring">
-                <Row bottleId={bottle.bottleId} what={what} now={now} tail={tail} />
+                <Row href={bottlesAddress(from, bottle.bottleId)} what={what} now={now} tail={tail} />
               </li>
             ))}
           </ul>
@@ -204,7 +207,7 @@ function Gone({ accountId, check }: { accountId: string; check: number }) {
         ) : null}
         {failed !== null ? <Failed retry={retry} words={failedWords(failed.refused, rows.length > 0)} onRetry={() => again(true)} /> : null}
         {isFinal ? <p role="alert" className="text-control">{problem.refused.words}</p> : null}
-        <ToCollection words="Go to your collection" from={null} />
+        <ToCollection words="Go to your collection" from={from} />
       </div>
     </section>
   );
@@ -215,8 +218,7 @@ function failedWords({ code, words }: Refused, hasRows: boolean): string {
   return code === "BOTTLES_REQUEST_INVALID" || code === "unknown" ? FAILED : words;
 }
 
-function Row({ bottleId, what, now, tail }: ReturnType<typeof goneRowWords> & { bottleId: string; /** The end of its id, when another row has the same words. */ tail: string }) {
-  const href = `/pilot/bottles?id=${bottleId}`;
+function Row({ href, what, now, tail }: ReturnType<typeof goneRowWords> & { href: string; /** The end of its id, when another row has the same words. */ tail: string }) {
   return (
     <Link href={href} prefetch={false} onClick={guarded(href)} className="block min-h-11 py-sm text-control wrap-anywhere focus-ring">
       <span className="font-medium underline">{what}</span>{" "}
