@@ -2,13 +2,24 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { isRoom } from "@/domains/pilot/inbox/port";
 
 import { focusIsFree } from "../safety/free-focus";
 import { useSettledPress } from "../safety/settled-press";
+import {
+  categoriesForView,
+  countInboxCategories,
+  filterInboxByCategory,
+  hasHiddenNewNotice,
+  INBOX_FILTER_COPY,
+  INBOX_FILTER_MIN_ROWS,
+  InboxFilterBar,
+  indexInboxRows,
+  matchInboxSearch,
+} from "./chat-list-filters";
 import { GoneMessage, useWriters } from "./gone-message";
 import styles from "./inbox.module.css";
 import { chatHref, countWords, lastLine, nameOf, STATE_WORDS, when, type ChatRow } from "./inbox-words";
@@ -32,13 +43,35 @@ const WORDS = {
 export function ChatList({ view, accountId, check, onAnswered }: { view: ListView; accountId: string; check: unknown; /** Something here waits no more. */ onAnswered: () => void }) {
   const page = useRef<HTMLElement>(null);
   const items = useRef<HTMLUListElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const beforeOlder = useRef<ReadonlySet<string> | null>(null);
+  const restoreFocus = useRef(false);
   const isHeld = () => items.current?.querySelector("dialog[open]") != null;
   const { rows, more, task, problem, read, drop } = useInboxList(view, accountId, check, isHeld);
   const writers = useWriters(rows);
-  const fresh = useNoticesSeen(rows, accountId, onAnswered);
   const router = useRouter();
   // Here and not in the card, which a read may take away while its answer is on the way.
   const whileHere = useWhileHere();
+  const [prevView, setPrevView] = useState(view);
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("all");
+  if (prevView !== view) {
+    setPrevView(view);
+    setQuery("");
+    setCategory("all");
+  }
+  const loadedRows = useMemo(() => rows ?? [], [rows]);
+  // Primitive key keeps indexInboxRows memoized across keystrokes; only `received` rows use writer numbers.
+  const receivedWriterKey = view === "received"
+    ? loadedRows.map((row) => ("messageId" in row ? (writers(row) ?? "") : "")).join("\0")
+    : "";
+  const indexed = useMemo(
+    () => indexInboxRows(loadedRows, receivedWriterKey ? receivedWriterKey.split("\0") : null),
+    [loadedRows, receivedWriterKey],
+  );
+  const searchMatched = useMemo(() => matchInboxSearch(indexed, query), [indexed, query]);
+  const hiddenNewNotice = view === "notices" && (query !== "" || category !== "all") && hasHiddenNewNotice(indexed, searchMatched, category);
+  const fresh = useNoticesSeen(hiddenNewNotice ? null : rows, accountId, onAnswered);
   /** `gone` is the request that these words are about, when it left the list by itself. */
   const [{ words: said, gone }, setSaid] = useState<{ words: string; gone?: string }>({ words: "" });
   // It can come back by itself too.
@@ -60,14 +93,60 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
   const retry = useRef<HTMLButtonElement>(null);
   const status = useRef<HTMLParagraphElement>(null);
   const older = useRef<HTMLButtonElement>(null);
+
+  const categories = useMemo(() => categoriesForView(view), [view]);
+  const totalCategoryCounts = useMemo(
+    () => countInboxCategories(indexed, categories, fresh),
+    [indexed, categories, fresh],
+  );
+  const matchedCategoryCounts = useMemo(
+    () => countInboxCategories(searchMatched, categories, fresh),
+    [searchMatched, categories, fresh],
+  );
+  const visibleEntries = useMemo(
+    () => filterInboxByCategory(searchMatched, category, categories, fresh),
+    [searchMatched, category, categories, fresh],
+  );
+  const visibleRows = useMemo(() => visibleEntries.map((entry) => entry.row), [visibleEntries]);
+
+  const hasQuery = query.trim().length > 0;
+  const hasActiveFilter = query !== "" || category !== "all";
+  const showControls = rows !== null && (loadedRows.length >= INBOX_FILTER_MIN_ROWS || hasActiveFilter);
+  const presentCategories = useMemo(
+    () => categories.filter((choice) => (totalCategoryCounts[choice.id] ?? 0) > 0 || category === choice.id),
+    [categories, totalCategoryCounts, category],
+  );
+  const showCategory = showControls && categories.length > 0 && (presentCategories.length >= 2 || category !== "all");
+  const categoryOptions = useMemo(
+    () => presentCategories.map((choice) => ({ id: choice.id, label: choice.label, count: matchedCategoryCounts[choice.id] ?? 0 })),
+    [presentCategories, matchedCategoryCounts],
+  );
+
   // A list that is read again by itself can put another chat under the finger.
-  const settledPress = useSettledPress(`${rows?.map(rowId)} ${problem?.words} ${said}`);
+  const settledPress = useSettledPress(`${rows?.map(rowId)} ${problem?.words} ${said} ${query} ${category}`);
+
+  useEffect(() => {
+    if (!restoreFocus.current) return;
+    restoreFocus.current = false;
+    (searchRef.current ?? status.current)?.focus();
+  }, [query, category, showControls]);
 
   // The button that was pressed may be gone, so the reader goes on at the first row it brought, or at what they can press now.
   useEffect(() => {
-    if (came === null || !focusIsFree(older.current)) return;
+    if (came === null) return;
+    const prevVisible = beforeOlder.current;
+    beforeOlder.current = null;
+    if (!focusIsFree(older.current)) return;
     const row = (which: string) => items.current?.querySelector<HTMLElement>(which);
-    const place = (came.first === null ? null : row(`[data-row="${CSS.escape(came.first)}"]`)) ?? retry.current ?? (came.task === "older" ? older.current : null) ?? row("[data-row]") ?? status.current;
+    const firstVisibleNew = prevVisible
+      ? [...(items.current?.querySelectorAll<HTMLElement>("[data-row]") ?? [])].find((el) => el.dataset.row !== undefined && !prevVisible.has(el.dataset.row)) ?? null
+      : null;
+    const allRows = items.current?.querySelectorAll<HTMLElement>("[data-row]");
+    const place = (prevVisible ? firstVisibleNew : came.first === null ? null : row(`[data-row="${CSS.escape(came.first)}"]`))
+      ?? retry.current
+      ?? (came.task === "older" ? older.current : null)
+      ?? (prevVisible ? allRows?.[allRows.length - 1] ?? searchRef.current : row("[data-row]"))
+      ?? status.current;
     // The way to try again stands below its problem, which may be lower than the button was.
     place?.focus({ preventScroll: place !== retry.current });
   }, [came]);
@@ -75,8 +154,9 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
   useEffect(() => { if (left !== null) status.current?.focus(); }, [left]);
   // A read did this, and not the reader, who may be further down.
   useEffect(() => { if (settled !== null && focusIsFree(null)) status.current?.focus({ preventScroll: true }); }, [settled]);
-  // What has the focus can also go with a read that nobody asked for: a problem that has passed, or the row itself.
-  const { around, asked } = useFocusKept(page, "[data-row], [data-foot]", (part) => {
+  // What has the focus can also go with a read that nobody asked for: a problem that has passed, a collapsed filter, or the row itself.
+  const { around, asked } = useFocusKept(page, "[data-row], [data-foot], [data-filter]", (part) => {
+    if (part?.matches("[data-filter]")) return (searchRef.current ?? status.current)?.focus({ preventScroll: true });
     // Only something in it has gone, as a name does that is hidden now.
     if (part?.matches("[data-row]") && part.isConnected) return part.focus({ preventScroll: true });
     // A request can go by itself while the reader is busy with it. After a refusal all of them go, and may be back soon.
@@ -90,10 +170,22 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
     (foot ?? all?.[0] ?? retry.current ?? status.current)?.focus({ preventScroll: true });
   });
 
-  async function readOn(task: "all" | "older") {
+  async function readOn(taskKind: "all" | "older") {
     setSaid({ words: "" });
-    const first = await asked(read(task));
-    setCame({ task, first: first && rowId(first) });
+    beforeOlder.current = taskKind === "older" && hasActiveFilter ? new Set(visibleEntries.map((entry) => entry.id)) : null;
+    const first = await asked(read(taskKind));
+    setCame({ task: taskKind, first: first && rowId(first) });
+  }
+
+  function clearQuery() {
+    restoreFocus.current = true;
+    setQuery("");
+  }
+
+  function clearAll() {
+    restoreFocus.current = true;
+    setQuery("");
+    setCategory("all");
   }
 
   /** It is no request any more. A sheet that was opened on it since stays, with what is typed in it, and the row goes once that has closed. */
@@ -101,7 +193,7 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
     const row = items.current?.querySelector(`[data-row="${CSS.escape(chatId)}"]`);
     const sheet = row?.querySelector<HTMLDialogElement>("dialog[open]");
     const go = () => {
-      const stayed = focusIsFree(row);
+      const stayed = row !== null && focusIsFree(row);
       drop(chatId);
       if (stayed) setLeft({});
     };
@@ -128,6 +220,7 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
   // The counts say the same in place of the whole page, as soon as they are answered.
   if (problem && stops(problem)) return <Stopped refused={problem} />;
   const words = WORDS[view];
+  const copy = INBOX_FILTER_COPY[view];
   // Where the button for them was, which may be far below.
   const isAtFoot = more && problem?.task === "older";
   const failed = problem ? (
@@ -136,16 +229,50 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
       <PressButton ref={retry} onClick={() => void readOn(problem.task === "older" ? "older" : "all")}>Try again</PressButton>
     </div>
   ) : null;
+
+  const filterPhrase = category === "all" ? "this search" : hasQuery ? "these filters" : "this filter";
+  const emptyFiltered = loadedRows.length === 0
+    ? words.empty
+    : problem !== null
+      ? isAtFoot
+        ? `No loaded ${copy.singular} matches ${filterPhrase}. Try again below to load earlier ones, or clear filters.`
+        : `No loaded ${copy.singular} matches ${filterPhrase}. Try again above to refresh, or clear filters.`
+      : more
+        ? `No loaded ${copy.singular} matches ${filterPhrase}. Use “${words.older}” below to check earlier ones, or clear filters.`
+        : `No loaded ${copy.singular} matches ${filterPhrase}.`;
+  const liveFilterStatus = !hasActiveFilter || rows === null ? ""
+    : visibleRows.length === 0 ? emptyFiltered
+    : `Showing ${visibleRows.length} of ${loadedRows.length} loaded ${loadedRows.length === 1 ? copy.singular : copy.plural}`;
+  const clearButtonLabel = category === "all" ? "Clear search" : "Clear filters";
+
   return (
     <section {...around} aria-label={words.title} onClickCapture={settledPress}>
       {view === "requests" && rows?.length ? <p className="mb-sm text-control text-ink-soft">These people wrote to you and wait for your yes. They can’t see if you have read it.</p> : null}
       {view === "received" ? <h2 tabIndex={-1} className="mb-xs text-control font-semibold focus-ring">{words.title}</h2> : null}
       {view === "received" && rows?.length ? <p className="mb-sm text-control text-ink-soft">Somebody wrote these to you, and no chat shows them now. Perhaps one of you isn’t in it any more, one of you blocked the other, or they have no profile any more. We can’t show the words here. A moderator who gets your report can read them.</p> : null}
       <p ref={status} role="status" tabIndex={-1} className="mb-sm text-control focus-ring empty:mb-0">{said || (rows === null && task !== null ? "Loading…" : "")}</p>
+      <p aria-live="polite" aria-atomic="true" className="sr-only">{liveFilterStatus}</p>
       {isAtFoot ? null : failed}
-      {rows?.length ? (
+      {showControls ? (
+        <InboxFilterBar
+          view={view}
+          searchRef={searchRef}
+          query={query}
+          onQuery={setQuery}
+          onClearQuery={clearQuery}
+          category={category}
+          onCategory={setCategory}
+          showCategory={showCategory}
+          categoryOptions={categoryOptions}
+          totalMatchedCount={searchMatched.length}
+        />
+      ) : null}
+      {liveFilterStatus && visibleRows.length > 0 ? (
+        <p aria-hidden="true" className="mb-sm text-body-sm text-ink-soft">{liveFilterStatus}</p>
+      ) : null}
+      {rows && visibleRows.length > 0 ? (
         <ul ref={items} className={view === "requests" || view === "received" ? styles.requests : styles.chats}>
-          {rows.map((row) => (
+          {visibleRows.map((row) => (
             <li key={rowId(row)} data-row={rowId(row)} data-at={row.at} tabIndex={-1} className="focus-ring">
               {"noticeId" in row ? <NoticeLink row={row} isNew={row.isNew || fresh.has(row.noticeId)} /> : "messageId" in row ? <GoneMessage row={row} writer={writers(row)} accountId={accountId} /> : view === "chats" || isRoom(row) ? <ChatLink row={row} /> : <RequestCard row={row} accountId={accountId} onYes={() => whileHere(() => opened(row.chatId))}
                 onUnsure={(answer) => setUnsure({ chatId: row.chatId, at: row.at, answer })} onGone={(why) => answered(row.chatId, why)}
@@ -154,6 +281,11 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
             </li>
           ))}
         </ul>
+      ) : rows && hasActiveFilter && loadedRows.length > 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-rule bg-surface-raised p-md">
+          <p className="text-control text-ink-soft">{emptyFiltered}</p>
+          <PressButton size="sm" onClick={clearAll}>{clearButtonLabel}</PressButton>
+        </div>
       ) : rows && !more ? <p className="text-control">{words.empty}</p> : null}
       {isAtFoot ? failed : more ? <PressButton ref={older} className="mt-md" busy={task === "older"} disabled={task !== null} onClick={() => void readOn("older")}>{words.older}</PressButton> : null}
     </section>
