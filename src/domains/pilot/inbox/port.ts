@@ -13,9 +13,9 @@ import { NOTICE_KINDS } from "./rules";
  * Inbox port, lane L10: chats between two people, and notices. It is also the request to lane S. `./rules` holds the decisions
  * as plain functions, and the table of notices.
  *   First: the notices, in the migration that comes before the first lane that gives one.
- *   Then: `conversations`, for the chats between two people. Its table has a `kind`, with one value for now. The migrations
- *   `producer_pages` and `clubs` add chats with a page and club rooms, each with its own columns, and replace the functions here
- *   that have to know. The change of this file that says how comes before them.
+ *   Then: `conversations`, for the chats between two people. Its table has a `kind`, with one value for now. Later migrations
+ *   add club rooms, as `./rooms` says, and chats with a producer's page, each with its own columns, and replace the functions
+ *   here that have to know. How a chat with a page works comes here before its migration.
  * What the database must hold and do beyond the types here:
  *
  * CHATS
