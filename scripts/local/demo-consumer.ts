@@ -23,7 +23,7 @@ import { portListeners, workingDirectory } from "./process-tree.mjs";
 
 /** The order in which the lanes' steps run: a lane comes after those whose things it uses. Safety reports what the others made. */
 export const DEMO_LANES = [
-  "people", "media", "collection", "wines", "storage", "bottles", "producers", "reviews", "feed", "clubs", "market", "inbox", "learn", "story", "safety",
+  "people", "media", "collection", "wines", "storage", "bottles", "producers", "reviews", "feed", "clubs", "market", "inbox", "story", "learn", "safety",
 ];
 const KIND = "terroir-demo-consumer";
 const WAIT_MAX_SECONDS = 90;

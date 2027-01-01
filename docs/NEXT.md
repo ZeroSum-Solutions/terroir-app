@@ -23,7 +23,8 @@ words or fewer, large rows split by rules, phone first.
 - `pnpm db:types` runs one pinned generator image. Its digest covers arm64 and x86-64, and the
   refusal prints the pull command. Change that pin on purpose, in its own commit.
 - A fresh machine has no accounts and no wine. `pnpm demo:restaurant provision` adds a made-up
-  restaurant.
+  restaurant. `pnpm demo:consumer` adds four made-up members with wines, a cellar, posts, a sale and a
+  chat, once the local app runs.
 
 ## Two tracks
 
@@ -40,7 +41,8 @@ Learn, Story, Market (0219), Producers (0220), and reviews and prices on a wine 
 - A wine page says how such a wine usually tastes, what goes with it, how to serve it, and tells of its region, vintage and grapes. That is
   worked out from the page's facts by `src/domains/pilot/wines/guide/`. Its texts are general notes that nobody in the trade has checked yet.
 - Market's sale terms (`market-terms-test-1`) are test wording. The owner approves real terms before real use.
-- Not built in Market: a notice to the other side, a shared bottle history, and taking a sold bottle out of stock.
+- Not built in Market: a notice to the other side, and a shared bottle history. The seller takes a sold bottle out of their
+  collection on the bottle's own page, with the reason "Sold" (0227). A finished sale doesn't do that by itself.
 - Nothing links to the waiting claims (`/pilot/producers/manage?claims=waiting`). Add it to the moderation desk.
 - Reviews: no ratings from outside Terroir, and reviews are not in a wine's story yet. The rating asks each writer's standing, about
   0.4 ms a review: keep a total per wine before one wine has thousands.

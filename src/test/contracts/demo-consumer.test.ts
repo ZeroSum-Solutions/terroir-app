@@ -238,7 +238,7 @@ describe("the files", () => {
 describe("the demo of every lane in this checkout", () => {
   it.each([
     ["collection", "wines"], ["collection", "storage"], ["collection", "bottles"], ["storage", "bottles"], ["wines", "producers"], ["wines", "reviews"],
-    ["wines", "feed"], ["wines", "market"], ["wines", "inbox"], ["media", "feed"], ["bottles", "market"], ["market", "inbox"], ["producers", "feed"], ["producers", "learn"], ["reviews", "story"], ["feed", "story"],
+    ["wines", "feed"], ["wines", "market"], ["wines", "inbox"], ["media", "feed"], ["bottles", "market"], ["market", "inbox"], ["producers", "feed"], ["producers", "learn"], ["reviews", "story"], ["feed", "story"], ["story", "learn"],
   ])("runs %s before %s, which uses its things", (first, second) => {
     expect(DEMO_LANES).toContain(first);
     expect(DEMO_LANES.indexOf(second)).toBeGreaterThan(DEMO_LANES.indexOf(first));
