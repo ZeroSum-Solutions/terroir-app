@@ -2732,6 +2732,74 @@ export type Database = {
           },
         ]
       }
+      notice_marks: {
+        Row: {
+          member_id: string
+          seen_to: string
+        }
+        Insert: {
+          member_id: string
+          seen_to: string
+        }
+        Update: {
+          member_id?: string
+          seen_to?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notice_marks_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
+      notices: {
+        Row: {
+          about_id: string | null
+          at: string
+          by_id: string | null
+          kind: string
+          notice_id: string
+          opens_id: string | null
+          taken_back: boolean
+          to_id: string
+        }
+        Insert: {
+          about_id?: string | null
+          at: string
+          by_id?: string | null
+          kind: string
+          notice_id?: string
+          opens_id?: string | null
+          taken_back?: boolean
+          to_id: string
+        }
+        Update: {
+          about_id?: string | null
+          at?: string
+          by_id?: string | null
+          kind?: string
+          notice_id?: string
+          opens_id?: string | null
+          taken_back?: boolean
+          to_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notices_by_id_fkey"
+            columns: ["by_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "notices_to_id_fkey"
+            columns: ["to_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
       open_bottles: {
         Row: {
           closed_at: string | null
@@ -8467,6 +8535,10 @@ export type Database = {
         Args: { p_command: Json; p_operation_key: string }
         Returns: Json
       }
+      mark_notices_seen: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
+      }
       mark_story_read: {
         Args: { p_operation_key: string; p_read_to: string; p_wine_id: string }
         Returns: Json
@@ -9000,6 +9072,7 @@ export type Database = {
         Returns: Json
       }
       read_inbox_counts: { Args: never; Returns: Json }
+      read_inbox_notices: { Args: { p_after: string }; Returns: Json }
       read_lessons: { Args: { p_query: Json }; Returns: Json }
       read_listing: { Args: { p_listing: string }; Returns: Json }
       read_listings: {
