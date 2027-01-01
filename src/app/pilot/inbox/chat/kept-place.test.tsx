@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -22,7 +25,7 @@ const rows = () => [...document.querySelectorAll<HTMLElement>("[data-message]")]
 /** A removed one is lower than it was, and lower than what counts as a line. */
 const height = (row: Element) => (row.textContent?.includes("was removed") ? 40 : photosOf(row) + wordsOf(row) + (row.querySelector("a") ? 50 : 0));
 /** The photos stand above the words, and the wine below them. */
-const photosOf = (row: Element) => (!row.querySelector("[class*=photos]") ? 0 : row.textContent?.includes("low photo") ? 100 : 900);
+const photosOf = (row: Element) => (row.querySelector("[class*=photos]")?.children.length ?? 0) * (row.textContent?.includes("low photo") ? 100 : 900);
 const wordsOf = (row: Element) => (row.textContent?.includes("tall") ? 1000 : row.querySelector("[class*=photos]") && !row.querySelector("p[dir]") ? 0 : 100);
 const sum = (some: Element[]) => some.reduce((all, one) => all + height(one), 0);
 
@@ -48,6 +51,8 @@ beforeEach(async () => {
     const its = this.matches("[data-message] :is(p[dir], [class*=photos])") ? this.closest("[data-message]")! : null;
     if (its && this.tagName === "DIV") return new DOMRect(0, its.getBoundingClientRect().top, 300, photosOf(its));
     if (its) return new DOMRect(0, its.getBoundingClientRect().top + photosOf(its), 300, wordsOf(its));
+    const photos = this.parentElement?.matches("[data-message] [class*=photos]") ? this.parentElement : null;
+    if (photos) return new DOMRect(0, photos.getBoundingClientRect().top + [...photos.children].indexOf(this) * 900, 300, 900);
     // What is open on a message is the last of it.
     const under = this.matches("[data-message] [class*=about]") ? this.closest("[data-message]")!.getBoundingClientRect() : null;
     if (under) return new DOMRect(0, under.bottom - 30, 300, 30);
@@ -218,6 +223,21 @@ describe("the place of a reader in a chat", () => {
     expect([top(), topOf("b3")]).toEqual([-300, what === "the wine below it" ? 600 : 650]);
   });
 
+  it.each([["below", 2, 700], ["above", 0, 1600]])("is that of a photo when one %s it in the same message goes", async (_, gone, next) => {
+    await open("b1", "b2");
+    const photos = await Promise.all([0, 1, 2].map(() => server.world.addPhoto(server.ana.accountId)));
+    await add("Look", null, ...photos);
+    await tell("b3");
+    await again();
+    // The second one fills the screen.
+    scrollInto(200 + 1200);
+    const second = [...row("Look").querySelector("[class*=photos]")!.children][1];
+    expect(second.getBoundingClientRect().top).toBe(-300);
+    await server.world.removePhoto(photos[gone]);
+    await again();
+    expect([row("Look").contains(second), second.getBoundingClientRect().top, topOf("b3")]).toEqual([true, -300, next]);
+  });
+
   it("is where a message begins on the screen when its photo goes, and not where its words do", async () => {
     const mediaId = await server.world.addPhoto(server.ana.accountId);
     await open("b1", "b2");
@@ -269,6 +289,10 @@ describe("the place of a reader in a chat", () => {
     await server.world.hide(wine.wineId, true);
     await again();
     expect(topOf("a tall one")).toBe(now);
+  });
+
+  it("knows from the list's own style how much lies under the tabs", () => {
+    expect(readFileSync(join(__dirname, "chat.module.css"), "utf8")).toMatch(/\.messages \{[^}]*scroll-padding-bottom: var\(--under\);/);
   });
 
   it("is that of a removed message too, which is lower than a line", async () => {
@@ -355,16 +379,16 @@ describe("the place of a reader in a chat", () => {
     expect([topOf("b2"), topOf("was removed"), topOf("b3")]).toEqual([-100, 0, 40]);
   });
 
-  it("is at the rest of a message too, when its photo goes that filled the screen", async () => {
+  it.each(["Look", null])("is at the rest of a message too, when its photo goes that filled the screen (its words: %s)", async (words) => {
     await open("b1", "b2");
     const mediaId = await server.world.addPhoto(server.ana.accountId);
-    await add("Look", null, mediaId);
+    await add(words, null, mediaId);
     await tell("b3");
     await again();
     scrollInto(400);
     await server.world.removePhoto(mediaId);
     await again();
-    expect([topOf("b2"), topOf("Look"), topOf("b3")]).toEqual([-100, 0, 100]);
+    expect([topOf("b2"), topOf("b3")]).toEqual([-100, 100]);
   });
 
   it("doesn't leave what stands above the messages while that is on the screen", async () => {

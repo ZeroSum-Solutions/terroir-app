@@ -20,6 +20,7 @@ const LINE = 44;
 const openOn = (row: Element) => document.getElementById(row.querySelector('[aria-expanded="true"]')?.getAttribute("aria-controls") ?? "");
 /** The lower end of what can be seen: above the place to write, and above the tabs where that is not on the screen. */
 const floorOf = (list: HTMLElement, dock: HTMLElement | null) => Math.min(window.innerHeight - (parseFloat(getComputedStyle(list).scrollPaddingBottom) || 0), dock?.getBoundingClientRect().top ?? Infinity);
+const photosOf = (message?: Messages[number]) => (message?.state === "shown" ? message.photos.map(({ mediaId }) => mediaId) : []);
 /** What became of a message that makes it higher or lower. Its photos stand above its words, and its wine below them. */
 function changeOf(was: Messages[number] | undefined, now: Messages[number]): "none" | "wine" | "photos" | "removed" {
   if (now.state === "removed") return was?.state === "removed" ? "none" : "removed";
@@ -30,16 +31,15 @@ function changeOf(was: Messages[number] | undefined, now: Messages[number]): "no
 /** What the reader goes on at. Null where the browser's own way is right. */
 function placeOf({ list: { current: list }, dock, isOlder, messages }: Props, rows: HTMLElement[], before: Messages): Held | null {
   if (list === null || rows.length === 0) return null;
-  const was = new Map(before.map((message) => [message.messageId, message]));
-  /** What became of each message that is left. */
-  const left = new Map(messages.map((message) => [message.messageId, changeOf(was.get(message.messageId), message)]));
+  const was = new Map(before.map((message) => [message.messageId, message])), now = new Map(messages.map((message) => [message.messageId, message]));
   const all = list.getBoundingClientRect(), floor = floorOf(list, dock.current);
   const isRead = ({ top, bottom }: Pick<DOMRect, "top" | "bottom">) => Math.min(bottom, floor) - Math.max(top, 0) >= Math.min(bottom - top, LINE);
   /** The messages that have a place, and what holds it. */
   const stay = rows.flatMap((row): { row: HTMLElement; box: DOMRect; held: Held }[] => {
-    const box = row.getBoundingClientRect(), became = left.get(row.dataset.message ?? "");
+    const box = row.getBoundingClientRect(), id = row.dataset.message ?? "", had = was.get(id), has = now.get(id);
     const by = (edge: Held["edge"], part: Element = row) => [{ row, box, held: { part, edge, at: part.getBoundingClientRect()[edge] } }];
-    if (became === undefined) return [];
+    if (has === undefined) return [];
+    const became = changeOf(had, has);
     // By where it ends, because the reader goes on after it.
     if (became === "none" || box.bottom < LINE) return by("bottom");
     const open = became === "removed" ? null : openOn(row);
@@ -47,10 +47,13 @@ function placeOf({ list: { current: list }, dock, isOlder, messages }: Props, ro
     if (open && isRead(open.getBoundingClientRect())) return by("bottom");
     if (box.top >= 0) return by("top");
     if (became === "removed") return [];
-    // It begins above the screen. What is read of it stays: a wine that goes or comes moves only what is below it, and a photo what is above it.
-    const words = row.querySelector("p[dir]"), last = words ?? row.querySelector(`.${styles.photos}`), its = last?.getBoundingClientRect();
+    // It begins above the screen. What is read of it stays: a wine that goes or comes moves only what is below it, and a photo what is around it.
+    const words = row.querySelector("p[dir]"), photos = row.querySelector(`.${styles.photos}`), its = (words ?? photos)?.getBoundingClientRect();
     if (became === "wine" && its && isRead({ top: box.top, bottom: its.bottom })) return by("top");
-    if (words && isRead(words.getBoundingClientRect())) return by("top", words);
+    // The photos that stay, in the order in which they stand there, and then the words.
+    const kept = [...(photos?.children ?? [])].filter((_, at) => photosOf(has).includes(photosOf(had)[at]));
+    const part = [...kept, ...(words ? [words] : [])].find((one) => isRead(one.getBoundingClientRect()));
+    if (part) return by("top", part);
     return isRead({ top: its?.bottom ?? box.top, bottom: box.bottom }) ? by("bottom") : [];
   });
   const read = stay.filter(({ box }) => isRead(box));
