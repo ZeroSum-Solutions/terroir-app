@@ -389,8 +389,11 @@ everyone who can see the deliveries can call. It adds no table and changes no ri
 function for the server. For announced accounts only, it changes the sign-up trigger and refuses every owner's command and every
 place in a restaurant. No stored row changes, and nothing calls the new function until the join page lands.
 
-- **Keep public sign-up off in Auth.** An account that Auth makes without the server is not announced, so it counts as a
-  restaurant account and gets a restaurant.
+- **Keep public sign-up off in Auth**, on every stack. An account that Auth makes without the server is not announced, so it
+  counts as a restaurant account and gets a restaurant. `supabase/config.toml` turns it off for the local stack (`[auth]`,
+  `enable_signup = false`), and the stack's guard refuses anything else. A hosted project doesn't read that file: turn off
+  "Allow new users to sign up" there by hand. Leave the email provider itself on, or nobody can sign in with a password.
+  Joining, the accounts that an administrator makes, sign-in, reset and sign-in links for an account that exists work as before.
 - **The server announces first.** It calls `open_member_signup` with an id of its own, waits for the answer, and only then makes
   the account with that id. The announcement must be committed first: Auth uses its own connection and can't see one that is
   still open. Announced after the account exists, it is refused with `MEMBER_ACCOUNT_EXISTS`, and the restaurant is already made.
@@ -817,6 +820,7 @@ the database reads those tables once while it does so. Nobody can record stock i
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
 - [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226` and `0227`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
+- [ ] Public sign-up is off in Auth: `GET /auth/v1/settings` answers `"disable_signup": true`, also after the last change to Auth's settings.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
 - [ ] Explicit product-owner approval recorded before promotion or enabling any live LLM provider.

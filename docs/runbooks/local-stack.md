@@ -69,6 +69,10 @@ so use it only when the warning at the top is met. If the stack is stopped, chec
 other program holds its 583xx ports: the volumes are deleted before the start can fail on a
 busy port.
 
+Auth reads its settings when its container is made. So a stack that was built before a change to `supabase/config.toml` keeps
+the old ones until the next build, and the guard, which reads the file, doesn't notice. Public sign-up is such a setting: it is
+off on a stack built since January 2027. `/auth/v1/settings` says what the running one does (`disable_signup`).
+
 After a schema change, `pnpm db:types` writes `src/types/database.ts` from the running stack
 and `pnpm db:types --check` only compares. Both need the pinned generator image, which the
 bootstrap does not pull. The refusal prints the pull command, and one digest covers arm64
