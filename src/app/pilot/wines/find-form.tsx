@@ -1,12 +1,15 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { X } from "lucide-react";
+import { useId, useRef, useState, type FormEvent } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import { FIND_TEXT_MAX, findTextSchema, VINTAGE_MAX, VINTAGE_MIN, WINE_STYLES, type WineStyle } from "@/domains/pilot/wines/port";
+import { cn } from "@/lib/utils";
 import { RISK_NOTICE } from "../people/form-parts";
 import { INPUT } from "../setup/setup-api";
+import { ActiveFilters } from "./active-filters";
 import { findAddress, isAskable, type Asked, type AskedKey } from "./find-address";
 import { QuickStarts } from "./quick-starts";
 import { useChoices } from "./use-found";
@@ -18,6 +21,7 @@ const counted = (all: { value: string; wines: number }[] = []): Option[] => all.
 /** Words, and below them what to browse by. Nothing is looked for before the button is pressed. */
 export function FindForm({ asked, onFind }: { asked: Asked; onFind: (asked: Asked) => void }) {
   const id = useId();
+  const textInput = useRef<HTMLInputElement>(null);
   const [fields, setFields] = useState<Asked>(asked);
   const [problem, setProblem] = useState<{ field: "text" | "years"; words: string } | null>(null);
   // Back and a link change the address, and the fields with it.
@@ -27,12 +31,18 @@ export function FindForm({ asked, onFind }: { asked: Asked; onFind: (asked: Aske
   const choices = useChoices(fields.country ?? "");
   // A style alone is what a tile asks for. Its wines come first then, not the other choices.
   const isNarrowed = FACTS.some((key) => key !== "style" && asked[key] !== undefined);
+  const selectedFacts = FACTS.filter((key) => (fields[key] ?? "").trim() !== "").length;
 
   const change = (key: AskedKey) => ({ target }: { target: { value: string } }) => {
     setProblem(null);
     // The regions are those of one country.
     setFields((before) => ({ ...before, [key]: target.value, ...(key === "country" ? { region: "" } : {}) }));
   };
+  function clearText() {
+    setProblem((before) => (before?.field === "text" ? null : before));
+    setFields((before) => ({ ...before, text: "" }));
+    textInput.current?.focus();
+  }
   function submit(event: FormEvent) {
     event.preventDefault();
     const next = Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, value.trim()]).filter(([, value]) => value !== "")) as Asked;
@@ -68,13 +78,25 @@ export function FindForm({ asked, onFind }: { asked: Asked; onFind: (asked: Aske
     <form role="search" onSubmit={submit} noValidate className="grid gap-md">
       <div>
         <label htmlFor={`${id}-text`} className="text-control">Producer, wine or year</label>
-        <input id={`${id}-text`} type="text" maxLength={FIND_TEXT_MAX} autoComplete="off" autoCapitalize="none" spellCheck={false} enterKeyHint="search" className={INPUT}
-          value={fields.text ?? ""} onChange={change("text")} aria-invalid={problem?.field === "text" || undefined} aria-describedby={`${id}-text-hint${problem?.field === "text" ? ` ${id}-text-problem` : ""}`} />
+        <div className="relative mt-xs">
+          <input ref={textInput} id={`${id}-text`} type="text" maxLength={FIND_TEXT_MAX} autoComplete="off" autoCapitalize="none" spellCheck={false} enterKeyHint="search"
+            className={cn(INPUT, "mt-0", fields.text ? "pr-12" : "")}
+            value={fields.text ?? ""} onChange={change("text")} aria-invalid={problem?.field === "text" || undefined} aria-describedby={`${id}-text-hint${problem?.field === "text" ? ` ${id}-text-problem` : ""}`} />
+          {fields.text ? (
+            <button type="button" aria-label="Clear search" onClick={clearText}
+              className="absolute right-1 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-pill text-ink-soft hover:text-ink focus-ring">
+              <X size={20} strokeWidth={2} aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
         <p id={`${id}-text-hint`} className="mt-xs text-control text-ink-soft">Nearly right is enough. Leave it empty to see the wines that members added.</p>
         {problem?.field === "text" ? <p id={`${id}-text-problem`} role="alert" className={`mt-xs ${RISK_NOTICE}`}>{problem.words}</p> : null}
       </div>
       <details open={isNarrowed || undefined}>
-        <summary className="text-control font-medium">Browse by style, place, grape or year</summary>
+        <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-sm rounded-pill px-xs text-control font-medium focus-ring">
+          <span>Browse by style, place, grape or year</span>
+          {selectedFacts > 0 ? <span className="rounded-pill bg-surface-raised px-sm py-3xs text-body-sm text-ink-soft">{selectedFacts} selected</span> : null}
+        </summary>
         <div className="mt-sm grid gap-md sm:grid-cols-2">
           {select("style", "Style", "Any style", styles)}
           {select("country", "Country", "Any country", counted(choices?.countries))}
@@ -87,6 +109,7 @@ export function FindForm({ asked, onFind }: { asked: Asked; onFind: (asked: Aske
         {problem?.field === "years" ? <p id={`${id}-years-problem`} role="alert" className={`mt-sm ${RISK_NOTICE}`}>{problem.words}</p> : null}
       </details>
       <PressButton type="submit" tone="primary" size="lg" className="justify-self-start">Find wines</PressButton>
+      <ActiveFilters asked={asked} onFind={onFind} />
       {address === findAddress({}) && choices ? <QuickStarts styles={choices.styles.map(({ value }) => value)} /> : null}
     </form>
   );
