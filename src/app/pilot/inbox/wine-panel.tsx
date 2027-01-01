@@ -15,7 +15,6 @@ import { mayPass } from "../setup/held-screen";
 import type { Refused } from "../setup/setup-api";
 import type { WinePanelProps } from "../shell/wine-panels";
 import { readWine } from "../wines/wines-api";
-import styles from "./chat/chat.module.css";
 import { giveWine, type ChosenWine } from "./chat/outbox";
 import inbox from "./inbox.module.css";
 import { chatHref, nameOf, type ChatRow } from "./inbox-words";
@@ -23,6 +22,7 @@ import { useSecondTapHeld } from "./second-tap-held";
 import { stops, Stopped } from "./stopped";
 import { useFocusKept } from "./use-focus-kept";
 import { rowId, useInboxList } from "./use-inbox-list";
+import styles from "./wine-choice.module.css";
 
 const SOFT = "text-control text-ink-soft";
 const never = () => false;

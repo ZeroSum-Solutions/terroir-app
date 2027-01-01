@@ -1,0 +1,7 @@
+/* The sheet that finds a wine, and the list of chats that a wine goes to. The colours and the type are the tokens of DESIGN.md. */
+.actions, .years { display: flex; flex-wrap: wrap; gap: 8px; }
+.found { margin-inline: -8px; }
+.found > p { padding: 12px 8px; }
+.found li + li { border-top: 1px solid var(--t-rule); }
+.pick { display: grid; width: 100%; min-height: 44px; padding: 12px 8px; border-radius: 14px; text-align: start; overflow-wrap: anywhere; }
+@media (hover: hover) { .pick:hover { background: var(--t-surface-sunken); } }

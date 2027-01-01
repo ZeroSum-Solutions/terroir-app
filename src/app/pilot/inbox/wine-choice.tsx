@@ -5,30 +5,37 @@ import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, ty
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { CATALOGS, FIND_TEXT_MAX, FITS, findTextSchema, vintageWords, WINE_STYLES, wineWords, type FoundWine, type Vintage, type WinesRead } from "@/domains/pilot/wines/port";
-import { guarded } from "@/lib/pilot/guarded-link";
 
-import { SafetySheet } from "../../safety/safety-sheet";
-import { useSettledPress } from "../../safety/settled-press";
-import { mayPass } from "../../setup/held-screen";
-import { INPUT, type Refused } from "../../setup/setup-api";
-import { ADD_ADDRESS } from "../../wines/find-address";
-import { keyOf, useFound } from "../../wines/use-found";
-import { entryAddress, readWine } from "../../wines/wines-api";
-import inbox from "../inbox.module.css";
-import { useSecondTapHeld } from "../second-tap-held";
-import styles from "./chat.module.css";
-import type { ChosenWine } from "./outbox";
+import { SafetySheet } from "../safety/safety-sheet";
+import { useSettledPress } from "../safety/settled-press";
+import { mayPass } from "../setup/held-screen";
+import { INPUT, type Refused } from "../setup/setup-api";
+import { ADD_ADDRESS } from "../wines/find-address";
+import { keyOf, useFound } from "../wines/use-found";
+import { entryAddress, readWine } from "../wines/wines-api";
+import type { ChosenWine } from "./chat/outbox";
+import { guardedFromSheet } from "./from-sheet";
+import inbox from "./inbox.module.css";
+import { useSecondTapHeld } from "./second-tap-held";
+import styles from "./wine-choice.module.css";
+
+export type { ChosenWine };
 
 const SOFT = "text-control text-ink-soft";
 const TEXT_LINK = "inline-flex min-h-11 items-center justify-self-start text-control font-medium underline underline-offset-2 focus-ring";
-const PHOTOS_GO = "What you wrote stays here. Your photos don’t, so add them again when you come back.";
 type PageWine = Extract<FoundWine, { from: "page" }>;
 type Choose = (wine: ChosenWine) => void;
+/** What the sheet says of the place that the wine goes to. */
+export type WineChoiceWords = {
+  /** The name of the list of wines that can go there. */ list: string;
+  /** What comes after adding a wine that has no page yet, as a sentence. */ then: string;
+  /** What the page below loses when a link in the sheet leaves it, in sentences. Left out when it loses nothing. */ leaving?: string;
+};
 
-/** Finds a wine for a message, and then its vintage. Only a wine that has a page can go into one: the other person opens it there. */
-export function WineChoice({ hasPhotos, opener, onChoose, onClose }: {
-  /** The message has photos, which don't stay when the page is left. */ hasPhotos: boolean;
-  opener: RefObject<HTMLButtonElement | null>; onChoose: Choose; onClose: () => void;
+/** Finds a wine, and then its vintage. Only a wine that has a page can be chosen: whoever reads of it opens it there. */
+export function WineChoice({ words, opener, onChoose, onClose }: {
+  words: WineChoiceWords; /** The button that it came from, which gets the focus back. */ opener: RefObject<HTMLButtonElement | null>;
+  /** The sheet stays open until the page takes it away. */ onChoose: Choose; onClose: () => void;
 }) {
   const [typed, setTyped] = useState("");
   /** Each search starts a new list, also one for the same words. */
@@ -70,7 +77,7 @@ export function WineChoice({ hasPhotos, opener, onChoose, onClose }: {
           {problem !== null ? <p id={`${id}-problem`} role="alert" className={`${inbox.problem} mt-xs text-control`}>{problem}</p> : null}
         </div>
         <div className={styles.actions}><PressButton type="submit">Find wines</PressButton><PressButton onClick={onClose}>Close</PressButton></div>
-        {search ? <Found key={search.round} text={search.text} hasPhotos={hasPhotos} isTyping={isTyping} onRetry={turn} onPick={(wine) => { from.current = wine.wineId; setPicked(wine); }} /> : null}
+        {search ? <Found key={search.round} text={search.text} words={words} onLeave={onClose} isTyping={isTyping} onRetry={turn} onPick={(wine) => { from.current = wine.wineId; setPicked(wine); }} /> : null}
       </form>
       {picked ? <Vintages key={picked.wineId} wine={picked} onChoose={onChoose} onBack={() => setPicked(null)} /> : null}
     </SafetySheet>
@@ -90,7 +97,7 @@ function About({ wine }: { wine: FoundWine }) {
   );
 }
 
-function Found({ text, hasPhotos, isTyping, onRetry, onPick }: { text: string; hasPhotos: boolean; isTyping: () => boolean; onRetry: () => void; onPick: (wine: PageWine) => void }) {
+function Found({ text, words, isTyping, onLeave, onRetry, onPick }: { text: string; words: WineChoiceWords; isTyping: () => boolean; onLeave: () => void; onRetry: () => void; onPick: (wine: PageWine) => void }) {
   const { list, refused, retry, isGoingOn, more } = useFound({ text });
   const pages = list?.wines.filter((wine) => wine.from === "page") ?? [];
   const entries = list?.wines.filter((wine) => wine.from === "catalog") ?? [];
@@ -121,23 +128,23 @@ function Found({ text, hasPhotos, isTyping, onRetry, onPick }: { text: string; h
       {count > 0 ? (
         <div ref={rows} className={styles.found}>
           {pages.length > 0 ? (
-            <ul aria-label="Wines that can go into a message">
+            <ul aria-label={words.list}>
               {pages.map((wine) => <li key={keyOf(wine)}><button type="button" data-row data-wine={wine.wineId} className={`${styles.pick} focus-ring-inset`} onClick={() => onPick(wine)}><About wine={wine} /></button></li>)}
             </ul>
           ) : null}
           {entries.length > 0 ? (
             <>
-              <p className={SOFT}>{pages.length > 0 ? "These have no page here yet." : "No page here fits. These are in a catalog."} Open one and add it. Then you can choose it in your message.{hasPhotos ? ` ${PHOTOS_GO}` : ""}</p>
+              <p className={SOFT}>{pages.length > 0 ? "These have no page here yet." : "No page here fits. These are in a catalog."} Open one and add it. {words.then}{words.leaving ? ` ${words.leaving}` : ""}</p>
               <ul aria-label="Wines without a page">
-                {entries.map((wine) => <li key={keyOf(wine)}><Link href={entryAddress(wine.entry, null)} onClick={guarded(entryAddress(wine.entry, null))} prefetch={false} data-row className={`${styles.pick} focus-ring-inset`}><About wine={wine} /></Link></li>)}
+                {entries.map((wine) => <li key={keyOf(wine)}><Link href={entryAddress(wine.entry, null)} onClick={guardedFromSheet(entryAddress(wine.entry, null), onLeave)} prefetch={false} data-row className={`${styles.pick} focus-ring-inset`}><About wine={wine} /></Link></li>)}
               </ul>
             </>
           ) : null}
           {list?.next && !refused ? <PressButton size="sm" className="my-sm" busy={isGoingOn} onClick={() => { awaited.current = count; more(); }}>Show more</PressButton> : null}
         </div>
       ) : null}
-      {list && count === 0 && hasPhotos ? <p className={SOFT}>You can add it yourself. {PHOTOS_GO}</p> : null}
-      {list && count === 0 ? <Link href={ADD_ADDRESS} onClick={guarded(ADD_ADDRESS)} className={TEXT_LINK}>Add a wine</Link> : null}
+      {list && count === 0 && words.leaving ? <p className={SOFT}>You can add it yourself. {words.leaving}</p> : null}
+      {list && count === 0 ? <Link href={ADD_ADDRESS} onClick={guardedFromSheet(ADD_ADDRESS, onLeave)} className={TEXT_LINK}>Add a wine</Link> : null}
       {/* The button goes while it tries, so the focus waits at the line that says how it stands. */}
       {refused ? <Failed refused={refused} again={again} retry={() => { if (list) awaited.current = count; said.current?.focus({ preventScroll: true }); onRetry(); retry(); }} /> : null}
     </div>
