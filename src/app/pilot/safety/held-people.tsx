@@ -16,10 +16,10 @@ const WORDS = {
   blocks: {
     title: "Blocked people", about: "While you’re signed in, you don’t see each other. We don’t tell them.", empty: "You haven’t blocked anyone.", older: "Show earlier blocks",
     since: "Blocked", undo: "Unblock", undoing: "Unblocking…", undone: "Your block has ended.", noun: "block", command: "unblock", state: "blocked",
-    warning: "This ends your block. A follow that ended with it does not come back.",
+    warning: "This ends your block. A follow or a place in a club that ended with it does not come back.",
   },
   mutes: {
-    title: "Muted people", about: "They are out of your lists, with any message request from them. A chat you are both in stays. They can’t tell.", empty: "You haven’t muted anyone.", older: "Show earlier mutes",
+    title: "Muted people", about: "They are out of your lists, with any message request from them. A chat you are both in stays, but in a club’s room you don’t see what they write. They can’t tell.", empty: "You haven’t muted anyone.", older: "Show earlier mutes",
     since: "Muted", undo: "Unmute", undoing: "Unmuting…", undone: "Your mute has ended.", noun: "mute", command: "unmute", state: "muted", warning: null,
   },
 } as const;
