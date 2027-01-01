@@ -32,6 +32,7 @@ export const BROWSER_SPECS = Object.freeze([
   "e2e/pilot-feed.test.ts",
   "e2e/pilot-producers.test.ts",
   "e2e/pilot-readers.test.ts",
+  "e2e/pilot-learn.test.ts",
 ]);
 
 /** The bound on one browser run, and how long Playwright gets to clean up once told to stop. */
