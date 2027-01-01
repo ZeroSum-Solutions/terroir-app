@@ -39,6 +39,13 @@ describe("the reader's own bottles on a wine page", () => {
     expect([server.reads, button(MORE)]).toEqual([[`/api/pilot/bottles?view=wine&wineId=${WINE}`], undefined]);
   });
 
+  it("tells two bottles apart by the end of their ids, when nothing else does", async () => {
+    const twins = server.bottles.add(actorOf(ana), { ...OF_2016, count: 2 }).sort();
+    server.bottles.add(actorOf(ana), OF_2019);
+    await open();
+    expect(seen().sort()).toEqual([...twins.map((id) => `2016. Sealed, 750 ml Home. Bottle ID …${id.slice(-8)}`), "2019. Sealed, 750 ml Home"].sort());
+  });
+
   it("shows only the chosen vintage, and starts over for another one", async () => {
     server.bottles.add(actorOf(ana), OF_2016);
     server.bottles.add(actorOf(ana), { ...OF_2019, count: 2 });

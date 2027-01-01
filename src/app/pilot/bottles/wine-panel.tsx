@@ -8,6 +8,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import type { BottlesRead, OwnBottle } from "@/domains/pilot/bottles/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 
+import { choiceTails } from "../collection/choice-names";
 import { useFocusTrail } from "../people/use-focus-trail";
 import { CARD, useSessionRevision } from "../setup/setup-api";
 import { useRetryOnReconnect } from "../shell/connection-notice";
@@ -47,6 +48,9 @@ function YourBottles({ wineId, editionId, accountId }: WinePanelProps & { accoun
   const isWaiting = isTold && rows.length === 0 && isReading, isNone = isTold && rows.length === 0 && held !== null && !isReading && failed === null;
   if (rows.length === 0 && failed === null && !isWaiting && !isNone) return null;
   const isMore = isOpen || rows.length <= FIRST;
+  const wordsOf = (bottle: OwnBottle) => rowWords(bottle, editionId === null);
+  // Two bottles can be told apart by nothing else than the end of their ids, which the collection shows too.
+  const tailOf = choiceTails(rows.map((bottle) => ({ id: bottle.bottleId, name: Object.values(wordsOf(bottle)).join("\n") })));
   function showAll() {
     flushSync(() => setOpen(true));
     (list.current?.children[FIRST] as HTMLElement | undefined)?.focus({ preventScroll: true });
@@ -63,7 +67,7 @@ function YourBottles({ wineId, editionId, accountId }: WinePanelProps & { accoun
             <p className="text-control font-semibold">{countWords(held.last.counts)}</p>
             <ul ref={list} className="w-full">
               {rows.slice(0, isMore ? undefined : FIRST).map((bottle) => (
-                <li key={bottle.bottleId} tabIndex={-1} className="border-t border-rule focus-ring"><Row bottle={bottle} hasVintage={editionId === null} /></li>
+                <li key={bottle.bottleId} tabIndex={-1} className="border-t border-rule focus-ring"><Row bottleId={bottle.bottleId} {...wordsOf(bottle)} tail={tailOf(bottle.bottleId)} /></li>
               ))}
             </ul>
             {!isMore ? <PressButton onClick={showAll}>Show more bottles</PressButton>
@@ -97,13 +101,17 @@ const newest = (rows: readonly OwnBottle[]) => [...new Map(rows.map((bottle) => 
 const countWords = ({ sealed, open, closed }: BottlesRead<"wine">["counts"]) =>
   ([[open, "open"], [sealed, "sealed"], [closed, "finished"]] as const).filter(([count]) => count !== 0).map(([count, state]) => `${count} ${state}`).join(", ");
 
-function Row({ bottle, hasVintage }: { bottle: OwnBottle; /** The page shows all vintages, so each row says its own. */ hasVintage: boolean }) {
-  const { bottleId, wine, place, slot } = bottle;
+/** `hasVintage`: the page shows all vintages, so each row says its own. */
+const rowWords = ({ wine, place, slot, ...bottle }: OwnBottle, hasVintage: boolean) => ({
+  what: `${hasVintage ? `${vintageWords(wine)}. ` : ""}${stateWords(bottle)}`, where: `${placeWords(place)}${slot ? `: ${slot.unitName}, ${slot.slotName}` : ""}`,
+});
+
+function Row({ bottleId, what, where, tail }: ReturnType<typeof rowWords> & { bottleId: string; /** The end of its id, when another row has the same words. */ tail: string }) {
   const href = `/pilot/bottles?id=${bottleId}`;
   return (
     <Link href={href} prefetch={false} onClick={guarded(href)} className="block min-h-11 py-sm text-control wrap-anywhere focus-ring">
-      <span className="font-medium underline">{hasVintage ? `${vintageWords(wine)}. ` : ""}{stateWords(bottle)}</span>{" "}
-      <span className="block text-ink-soft">{placeWords(place)}{slot ? `: ${slot.unitName}, ${slot.slotName}` : ""}</span>
+      <span className="font-medium underline">{what}</span>{" "}
+      <span className="block text-ink-soft">{where}{tail ? `. Bottle ID ${tail}` : ""}</span>
     </Link>
   );
 }
