@@ -2,6 +2,7 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 
 import { createMessages, type MessageRow } from "./fake-messages";
 import { createNotices } from "./fake-notices";
+import { createPages } from "./fake-pages";
 import { createPeople, type Profile } from "./fake-people";
 import { createRooms } from "./fake-rooms";
 import { HOUR, type Keyed, pageOf, pair, refuse, settle } from "./fake-tools";
@@ -27,6 +28,7 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
   const messages = createMessages(people);
   const { hidden, isRemoved } = messages;
   const rooms = createRooms(people, messages);
+  const pages = createPages(people, messages);
   const things = new Set<string>();
   const chats: ChatRow[] = [];
 
@@ -87,7 +89,7 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
       if (found.state !== null && !withdrawn(found.them)) return [];
       return [{ key: pair(row.at, row.messageId), row: { messageId: row.messageId, at: row.at, memberId: gone(found.them) ? null : found.them.memberId } }];
     });
-    return [...ofTwo, ...rooms.received(me).filter(({ row }) => row.at >= from)];
+    return [...ofTwo, ...[...rooms.received(me), ...pages.received(me)].filter(({ row }) => row.at >= from)];
   }
 
   const nextAfter = (found: ReturnType<typeof look>, followsMe: boolean) =>
@@ -127,10 +129,12 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
     const { to } = command;
     if (to.kind !== "chat" && to.from !== me.memberId) refuse("INBOX_PROFILE_CHANGED");
     assertStanding(me);
-    if (!people.isOn()) refuse("SAFETY_NOT_OPEN");
+    if (!people.isOn("message")) refuse("SAFETY_NOT_OPEN");
     if (to.kind === "room") return sendToRoom(me, to.chatId, command);
-    if (to.kind === "page") return refuse("PRODUCER_NOT_FOUND");
-    if (to.kind === "as_page") return refuse("INBOX_NOT_FOUND");
+    if (to.kind === "page" || to.kind === "as_page" || (to.kind === "chat" && pages.has(to.chatId))) {
+      const { row, state } = pages.send(me, command);
+      return arrived(row, state);
+    }
     const reached = to.kind === "member" ? reach(me, to.memberId) : within(me, to.chatId);
     const { them, found, next } = reached;
     if (next === "wait") refuse("INBOX_REQUEST_WAITS");
@@ -156,6 +160,7 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
 
   /** The rest answer whether they changed something. */
   function leave(me: Profile, { chatId, onlyRequest }: Command<"leave">): boolean {
+    if (pages.has(chatId)) return pages.leave(me, chatId, onlyRequest);
     const { mine, them } = look(me, chats.find((chat) => chat.chatId === chatId)) ?? refuse("INBOX_NOT_FOUND");
     if (mine.leftAt !== null) return false;
     if (onlyRequest && mine.joined) refuse("INBOX_ANSWERED");
@@ -175,6 +180,7 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
   }
   function seen(me: Profile, { chatId, messageId }: Command<"seen">): boolean {
     if (rooms.has(chatId)) return rooms.see(me, chatId, messageId);
+    if (pages.has(chatId)) return pages.see(me, chatId, messageId);
     const { chat, mine, other } = chatFor(me, chatId);
     const { at } = messagesIn(me, chat).find((row) => row.messageId === messageId) ?? refuse("INBOX_NOT_FOUND");
     if (!mine.joined || !other.joined || at <= mine.seen) return false;
@@ -227,12 +233,12 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
     }
     const me = joined(account.accountId);
     if (!account.ageConfirmed) refuse("PEOPLE_AGE_NEEDED");
-    const open = (): Keyed<InboxRead<"chats">["rows"][number]>[] => [...chatRows(me, "chats"), ...rooms.rows(me)];
+    const open = (): Keyed<InboxRead<"chats">["rows"][number]>[] => [...chatRows(me, "chats"), ...rooms.rows(me), ...pages.rows(me)];
     switch (query.view) {
       case "counts": {
         const [unread, requests, fresh] = [open().filter(({ row }) => row.unread > 0), chatRows(me, "requests"), noticeRows(me).filter(({ row }) => row.isNew)]
           .map((rows) => Math.min(rows.length, INBOX_COUNT_MAX));
-        return { ...answered, view: "counts", me: me.memberId, chats: unread, requests, notices: fresh, pages: [] };
+        return { ...answered, view: "counts", me: me.memberId, chats: unread, requests, notices: fresh, pages: pages.counts(me) };
       }
       case "chats": return { ...answered, view: "chats", ...pageOf(open(), query.after, "newest") };
       case "requests": return { ...answered, view: "requests", ...pageOf(chatRows(me, "requests"), query.after, "newest") };
@@ -245,7 +251,8 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
         const chatId = found && ["open", "waiting", "request"].includes(found.state ?? "") ? found.chat.chatId : null;
         return { ...answered, view: "with", from: me.memberId, other: nameFor(them, found?.other.joined === true), chatId, message: next === "wait" ? "wait" : next.endsWith("request") ? "as_request" : "at_once" };
       }
-      case "with_page": case "page_chats": return refuse("PRODUCER_NOT_FOUND");
+      case "with_page": return { ...answered, view: "with_page", ...pages.withPage(me, query.pageId) };
+      case "page_chats": return { ...answered, view: "page_chats", ...pages.ofPage(me, query.pageId, query.after) };
       case "room": return { ...answered, view: "room", me: me.memberId, room: rooms.byClub(me, query.clubId) };
       case "chat": {
         if (rooms.has(query.id)) {
@@ -253,6 +260,7 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
           const { rows, next } = pageOf(rooms.messagesIn(me, room).map((row) => ({ key: pair(row.at, row.messageId), row: rooms.shownTo(me, row) })), query.before, "newest");
           return { ...answered, view: "chat", me: me.memberId, chat: rooms.roomOf(me, room), messages: rows.reverse(), next, seenByOther: null };
         }
+        if (pages.has(query.id)) return { ...answered, view: "chat", me: me.memberId, ...pages.read(me, query.id, query.before) };
         const found = chatFor(me, query.id);
         const { chat, mine, other, them } = found;
         const all = messagesIn(me, chat);
@@ -279,6 +287,7 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
         for (const side of blocked(profile, profileOf(other.memberId)) ? [mine, other] : [mine]) side.leftAt ??= at;
       }
       rooms.closeProfile(profile);
+      pages.closeProfile(profile);
       people.close(profile);
       notices.close(profile.memberId);
     },
@@ -299,6 +308,10 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
     async enterClub(clubId, person) { rooms.enter(clubId, person); },
     async leaveClub(clubId, person, by = "self") { rooms.end(clubId, person, by); },
     async closeClub(clubId) { rooms.close(clubId); },
+    async addPage(name = "Bodega Uno") { return pages.add(name); },
+    async joinTeam(pageId, person, role = "writer") { pages.enter(pageId, person, role); },
+    async leaveTeam(pageId, person) { pages.end(pageId, person); },
+    async takePage(pageId) { pages.takeAway(pageId); },
     async openChat(from, to) {
       const [me, them] = [profileOf(from.memberId), profileOf(to.memberId)];
       // A fault here. The lane that asks gets INBOX_NOT_FOUND from the database.

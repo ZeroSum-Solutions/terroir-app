@@ -36,6 +36,16 @@ export function hands(world: InboxWorld, who: Joined) {
     /** Writes in a room. */
     tell: (chatId: string, text: string | null, extras: Extras = {}, key?: string) =>
       run({ kind: "send", to: { kind: "room", chatId, from: who.memberId }, text, wine: null, photos: [], ...extras }, key),
+    /** Writes to a producer's page, and answers as one. */
+    ask: (pageId: string, text: string | null, extras: Extras = {}, key?: string) =>
+      run({ kind: "send", to: { kind: "page", pageId, from: who.memberId }, text, wine: null, photos: [], ...extras }, key),
+    answer: (chatId: string, text: string | null, extras: Extras = {}, key?: string) =>
+      run({ kind: "send", to: { kind: "as_page", chatId, from: who.memberId }, text, wine: null, photos: [], ...extras }, key),
+    withPage: (pageId: string) => read({ view: "with_page", pageId }),
+    /** The chats of a page, as its team finds them: the last words of each, with its state. */
+    ofPage: async (pageId: string) => (await read({ view: "page_chats", pageId })).rows.map(({ last, state }) => `${words([last])[0]} ${state}`),
+    /** For each page whose team they are on, how many of its chats have something new. */
+    pages: async () => (await read({ view: "counts" })).pages?.map(({ chats }) => chats),
     accept: (chatId: string) => run({ kind: "accept", chatId }),
     leave: (chatId: string) => run({ kind: "leave", chatId, onlyRequest: false }),
     sayNo: (chatId: string, key?: string) => run({ kind: "leave", chatId, onlyRequest: true }, key),
