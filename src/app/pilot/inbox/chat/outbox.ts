@@ -5,6 +5,7 @@ import { pickedWineSchema } from "@/domains/pilot/wines/port";
 
 import { INBOX_SLOT, readDraft, saveDraft } from "../../setup/setup-api";
 import type { ResultOf, Sent } from "../inbox-api";
+import { isOver } from "../signed-in";
 
 export type SendCommand = Extract<InboxCommand, { kind: "send" }>;
 /** Why a message waits for the person: a refusal of the port, `doubt` when it may have arrived all the same, or `untried`. */
@@ -55,15 +56,17 @@ function readAll(accountId: string): Record<string, Outbox> {
 export const openOutbox = (accountId: string, place: Place): Outbox => readAll(accountId)[place] ?? EMPTY;
 
 export function keepOutbox(accountId: string, place: Place, box: Outbox): void {
+  if (isOver()) return;
   const all = { ...readAll(accountId), [place]: { ...box, entries: box.entries.filter(({ sentAs }) => sentAs === null) } };
   if (!isUnsent(box)) delete all[place];
   saveDraft(accountId, INBOX_SLOT, Object.keys(all).length === 0 ? null : JSON.stringify(all));
 }
 
 export const doubt = (words = "We didn’t get an answer to this, so it may have arrived already."): Why => ({ code: "doubt", words });
+const UNTRIED: Why = { code: "untried", words: "This wasn’t sent." };
 /** Leaves everything that has no answer to the person, in place of sending it by itself. */
 export const asked = (box: Outbox): Outbox => ({
-  ...box, entries: box.entries.map((entry) => (entry.refused !== null || entry.sentAs !== null ? entry : { ...entry, refused: entry.tried ? doubt() : { code: "untried", words: "This wasn’t sent." } })),
+  ...box, entries: box.entries.map((entry) => (entry.refused !== null || entry.sentAs !== null ? entry : { ...entry, refused: entry.tried ? doubt() : UNTRIED })),
 });
 /** It is not at the other person's, and nothing is on its way there. */
 const isStillHere = ({ tried, sentAs }: Outgoing) => sentAs === null && !tried;
@@ -133,10 +136,8 @@ export function outcomeOf(sent: Sent<ResultOf<SendCommand>>, wasTried: boolean, 
   if (sent.ok) return { tried: true, refused: null, sentAs: sent.value.messageId };
   const { code, words } = sent;
   if (code === "unknown") return null;
-  // No other try changes that. It says nothing of a try before it.
-  if (code === "SETUP_ACTOR_DISABLED") {
-    return { tried: wasTried, sentAs: null, refused: { code, words: `This account is turned off, ${wasTried ? "and we got no answer before that, so this may have arrived already." : "so this wasn’t sent."}` } };
-  }
+  // The page says that the account is turned off. It says nothing of a try before this one, and once it is on again this can go with the same key.
+  if (code === "SETUP_ACTOR_DISABLED") return { tried: wasTried, sentAs: null, refused: wasTried ? doubt() : UNTRIED };
   const isWord = !isInboxRefusal(code) || (Object.hasOwn(KEYS_GONE, code) && (code !== "INBOX_NOT_FOUND" || to === "chat"));
   if (!isWord && !provesNothingDone(code)) return null;
   if (isWord && wasTried) return { tried: true, sentAs: null, refused: { ...doubt(KEYS_GONE[code]), ...(code === "INBOX_PROFILE_CHANGED" ? { code } : null) } };

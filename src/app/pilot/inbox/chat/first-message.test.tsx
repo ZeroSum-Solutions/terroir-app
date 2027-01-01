@@ -596,7 +596,7 @@ describe("a first message", () => {
     await wait(6_000);
     expect(field()).not.toBeNull();
     await click(button("Leave chat"));
-    expect(page()).toContain("It leaves your inbox. We don’t tell them, but if they said yes before you deleted your message, they can see that the chat has ended.");
+    expect(page()).toContain("It leaves your inbox. We don’t tell them, but if they said yes while your message was there, they can see that the chat has ended.");
   });
 
   it("leaves the field to somebody who types in it when whether they may is asked again and gets no answer", async () => {

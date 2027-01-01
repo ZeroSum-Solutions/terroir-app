@@ -14,7 +14,7 @@ import styles from "./chat.module.css";
 
 export type AboutChatProps = {
   chat: Chat; accountId: string; /** The server doesn't show it any more. */ gone: boolean; /** Something that the reader wrote here waits to be sent. */ unsent: boolean;
-  /** The reader deleted their first message before an answer. */ isTakenBack: boolean;
+  /** The reader's first message is gone before an answer: they deleted it, or a moderator hid it. */ isTakenBack: boolean;
   /** Keeps what waits here from going out. */ rest: () => Promise<void>; onLeft: () => void; onBlocked: () => void;
 };
 
@@ -49,7 +49,7 @@ export function AboutChat({ chat: { chatId, other, state }, accountId, gone, uns
       </h2>
       {asked && !gone ? (
         <div key="question" ref={question} role="group" tabIndex={-1} aria-label="Leave this chat?" className={`${styles.question} focus-ring`}>
-          <p>{isTakenBack ? "It leaves your inbox. We don’t tell them, but if they said yes before you deleted your message, they can see that the chat has ended." : state === "waiting"
+          <p>{isTakenBack ? "It leaves your inbox. We don’t tell them, but if they said yes while your message was there, they can see that the chat has ended." : state === "waiting"
             ? "If they haven’t answered, your message goes from their inbox too, and we don’t tell them. If they have said yes meanwhile, they can still read it, and they can see that the chat has ended."
             : `It leaves your inbox and you can’t read it again.${state === "open" ? " They can see that the chat has ended." : ""} If a message here should be reported, report it first.`}{unsent ? " What you wrote here and didn’t send goes with it." : ""}</p>
           {problem ? <SheetProblem>{problem.words}</SheetProblem> : null}

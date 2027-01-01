@@ -9,7 +9,8 @@ import { chatIdSchema, type Chat } from "@/domains/pilot/inbox/port";
 import { memberIdSchema } from "@/domains/pilot/people/port";
 
 import { SignedInOnly } from "../../safety/signed-in-only";
-import { readInbox } from "../inbox-api";
+import { GONE_HREF } from "../gone-message";
+import { ASK_AGAIN_MS, readInbox } from "../inbox-api";
 import inbox from "../inbox.module.css";
 import { nameOf, writeHref } from "../inbox-words";
 import { onceClosed } from "../once-closed";
@@ -21,7 +22,7 @@ import styles from "./chat.module.css";
 import { Composer } from "./composer";
 import { MessageList } from "./message-list";
 import { isUnsent } from "./outbox";
-import { KeptHere, OutgoingList, StoppedChat } from "./outgoing-list";
+import { KeptHere, OutgoingList, showsUnsent, StoppedChat } from "./outgoing-list";
 import { useChat } from "./use-chat";
 import { useChatPress } from "./use-chat-press";
 import { useGoingOn } from "./use-going-on";
@@ -68,12 +69,12 @@ function NoChat() {
     <div className="grid justify-items-start gap-md">
       <p data-heading tabIndex={-1} className="text-control focus-ring">We can’t find that chat. You may have left it, or it isn’t there any more.</p>
       <Link href={LIST} className={SECONDARY_LINK}>Open your inbox</Link>
+      <Link href={GONE_HREF} prefetch={false} className={`${inbox.gone} focus-ring`}>Report a message that is gone</Link>
     </div>
   );
 }
 
 type AskAgain = "yes" | "no" | "unreachable";
-const ASK_AGAIN_MS = 5_000;
 /**
  * Whether the reader may write another first message to this person, once their chat shows none any more. Only the server knows if
  * they took it back or a moderator hid it, and if that person can be written to at all. No until it has answered, so it is asked
@@ -106,10 +107,10 @@ function Open({ chatId, accountId, check, isLed }: OpenProps) {
   const { page, around, retry, goOn, goOnAfter } = useGoingOn();
   const { held, gone, task, problem, again, older, newest, removed } = useChat(chatId, accountId, check, () => page.current?.querySelector("dialog[open]") != null);
   const isMissing = gone || (held === null && problem?.code === "INBOX_NOT_FOUND");
-  const outbox = useOutbox(accountId, `id=${chatId}`, () => void newest(), isMissing ? "missing" : held ? "there" : "unread");
+  const outbox = useOutbox(accountId, `id=${chatId}`, () => void newest(), isMissing || problem?.code === "SETUP_ACTOR_DISABLED" ? "missing" : held ? "there" : "unread", check);
   const unsent = isUnsent(outbox);
   // While the page can say that something waits here.
-  useKeptFromLoss(unsent && !stops(problem) && (held !== null || problem !== null));
+  useKeptFromLoss(unsent && showsUnsent(problem) && (held !== null || problem !== null));
   const router = useRouter();
   const whileHere = useWhileHere();
   /** The reader wants no more of this chat or this person, and what they wrote here goes too. */
@@ -140,7 +141,7 @@ function Open({ chatId, accountId, check, isLed }: OpenProps) {
   const askAgain = useAskAgain(showsNone && held.chat.other.state !== "former" ? held.chat.other.memberId : null, accountId, check);
   const settledPress = useChatPress(`${held?.chat.state} ${held?.messages.at(-1)?.messageId} ${gone} ${askAgain} ${problem?.words}`, entries);
 
-  if (problem && stops(problem)) return <StoppedChat refused={problem} outbox={outbox} />;
+  if (problem && stops(problem)) return <StoppedChat refused={problem} outbox={outbox} page={{ ...around, onClickCapture: settledPress }} />;
   if (isMissing && held === null) return <div {...around} className={styles.chat} onClickCapture={settledPress}><OutgoingList {...outgoing} canSend={false} canWrite={false} /><NoChat /></div>;
   const failed = problem && (held === null || problem.task !== "older") ? (
     <div className="grid justify-items-start gap-sm">

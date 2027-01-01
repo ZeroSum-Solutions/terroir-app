@@ -9,9 +9,9 @@ import { recheckAccount } from "@/lib/pilot/page-account";
 import { readInbox, type Refused } from "./inbox-api";
 import { LIST_PACE, usePoll } from "./use-poll";
 
-export type ListView = "chats" | "requests" | "notices";
+export type ListView = "chats" | "requests" | "notices" | "received";
 export type Row = InboxRead<ListView>["rows"][number];
-export const rowId = (row: Row) => ("chatId" in row ? row.chatId : row.noticeId);
+export const rowId = (row: Row) => ("chatId" in row ? row.chatId : "noticeId" in row ? row.noticeId : row.messageId);
 type Held = { rows: Row[]; next: string | null; pages: number };
 /** `quiet` is a read that nobody asked for. */
 type Task = "all" | "older" | "quiet";
@@ -36,7 +36,7 @@ export function useRecheckOnce() {
 }
 
 /**
- * The reader's chats, requests or notices. The list is read again from the start each time `check` changes and every few seconds after
+ * The reader's chats, requests, notices or messages that are gone. The list is read again from the start each time `check` changes and every few seconds after
  * that, as far down as it was open, and the old rows stay until the new ones are all there. After a refusal they go: this
  * person may not read them now. After no answer they stay, with the problem beside them. While `isHeld` says so, the rows stay
  * too: a sheet that is open on a row would go with the row, and what is typed in it too.

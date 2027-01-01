@@ -27,6 +27,19 @@ describe("what waits in the tab after a sign-out in another one", () => {
 });
 
 describe("the way back from the inbox", () => {
+  it("stays when the account is turned off, and so does the question before a sign-out", async () => {
+    await open(`id=${await talk()}`);
+    server.next = ["lost"];
+    await send("Hello Ana");
+    await cleanup();
+    await server.world.set(server.bo.accountId, { turnedOff: true });
+    await openList();
+    expect(page()).toContain("This account is turned off.");
+    expect([line(), goesOut()]).toEqual(["A message of yours waits for you. Open its chat to see why.", false]);
+    await follows("Open that chat");
+    expect(outgoing()).toEqual(["You: Hello Ana"]);
+  });
+
   const line = () => [...document.querySelectorAll("p")].map((one) => one.textContent ?? "").find((words) => /of yours|your messages|Messages in/.test(words)) ?? null;
 
   it.each(["chat", "person"])("says nothing of a message whose answer is only late, and nothing once it has arrived: %s", async (to) => {

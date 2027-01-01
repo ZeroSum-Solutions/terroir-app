@@ -2,8 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { SIGNED_OUT_EVENT } from "@/lib/pilot/navigation-events";
+import { recheckAccount } from "@/lib/pilot/page-account";
+
 import { useLeaveGuard } from "../../setup/setup-api";
 import { sendInbox, type ResultOf } from "../inbox-api";
+import { isOver, keepAgain, onKeptAgain } from "../signed-in";
 import { useRecheckOnce } from "../use-inbox-list";
 import {
   answered, asked, carryWords, doubt, EMPTY, emptyPlace, keepOutbox, moveOutbox, onUnsentChange, openOutbox, outcomeOf, setOff, settled, toChange, withOutcome, type ChosenWine, type Outbox,
@@ -12,6 +16,7 @@ import {
 
 /** How long to wait after the first, second and every later try without an answer. */
 const AGAIN_AFTER_MS = [2_000, 5_000, 15_000, 30_000];
+const ASK_WHO_MS = 60_000;
 
 export type UseOutbox = {
   draft: string; wine?: ChosenWine; entries: Outgoing[]; /** The last try of the first one had no answer. */ isStuck: boolean;
@@ -46,9 +51,9 @@ function reopen(accountId: string, place: Place): Outbox {
  * the same key, sooner when the connection is back, and one that was refused stops those behind it until the person decides.
  * Nothing goes out from a chat before this person has read it, and what waits in one that is `missing` is left to them: they may
  * have said no, or have a new profile since. `onSettled` hears of each message that arrived, and gets null for a refusal: things
- * are not as the page shows them then.
+ * are not as the page shows them then. `check` grows each time the server has named the account.
  */
-export function useOutbox(accountId: string, place: Place, onSettled: (sent: ResultOf<SendCommand> | null) => void, chat: "unread" | "there" | "missing" = "there"): UseOutbox {
+export function useOutbox(accountId: string, place: Place, onSettled: (sent: ResultOf<SendCommand> | null) => void, chat: "unread" | "there" | "missing", check: unknown): UseOutbox {
   const [box, setBox] = useState(() => reopen(accountId, place));
   /** The key of the last one that got no answer. */
   const [stuck, setStuck] = useState<string | null>(null);
@@ -70,6 +75,27 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
     keepOutbox(accountId, where.current, current.current);
     setBox(current.current);
   }, [accountId]);
+  // What was written while nobody was known to be here.
+  useEffect(() => onKeptAgain(() => change((now) => now)), [change]);
+  useEffect(() => keepAgain(), [check]);
+  // That word may be wrong, and not every page reads again by itself. The server is asked once in a while only, because its answer can bring
+  // the same word. One that comes too soon after is asked about later, if nothing has settled it by then.
+  const askedAt = useRef(-Infinity);
+  useEffect(() => {
+    let later: ReturnType<typeof setTimeout> | undefined;
+    const ask = () => {
+      clearTimeout(later);
+      const rest = askedAt.current + ASK_WHO_MS - Date.now();
+      if (rest > 0) return void (later = setTimeout(() => { if (isOver()) ask(); }, rest));
+      askedAt.current = Date.now();
+      recheckAccount();
+    };
+    window.addEventListener(SIGNED_OUT_EVENT, ask);
+    return () => {
+      clearTimeout(later);
+      window.removeEventListener(SIGNED_OUT_EVENT, ask);
+    };
+  }, []);
   const mark = useCallback((operationKey: string, patch: Partial<Outgoing>) => change((now) => withOutcome(now, operationKey, patch)), [change]);
   const flush = useCallback(async () => {
     const waitsFirst = () => current.current.entries.find(({ sentAs }) => sentAs === null);

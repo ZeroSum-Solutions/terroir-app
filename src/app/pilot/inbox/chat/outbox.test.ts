@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 
+import { requestPilotVisibilityCheck, SIGNED_OUT_EVENT } from "@/lib/pilot/navigation-events";
+
+import { endingsNow, keepAgain, onKeptAgain } from "../signed-in";
 import {
   answered, asked, behind, canComeBack, carryWords, doubt, isUnsent, keepOutbox, moveOutbox, openOutbox, outcomeOf, setOff, toChange, unsentPlaces, withOutcome, type Answered,
   type Outgoing,
@@ -149,13 +152,35 @@ describe("what waits in the tab", () => {
     if (outcome) expect(outcome.tried).toBe(why === "doubt");
   });
 
-  it.each([[false, "so this wasn’t sent."], [true, "so this may have arrived already."]])("stops at an account that is turned off (tried before: %s)", (wasTried, end) => {
+  it.each([[false, "untried"], [true, "doubt"]])("leaves a message to the person at an account that is turned off (tried before: %s)", (wasTried, code) => {
     for (const to of ["chat", "member"] as const) {
-      const outcome = outcomeOf({ ok: false, code: "SETUP_ACTOR_DISABLED", words: "Words" }, wasTried, to);
-      expect(outcome).toMatchObject({ tried: wasTried, sentAs: null, refused: { code: "SETUP_ACTOR_DISABLED" } });
-      expect(outcome?.refused?.words).toMatch(/^This account is turned off, /);
-      expect(outcome?.refused?.words.endsWith(end)).toBe(true);
+      expect(outcomeOf({ ok: false, code: "SETUP_ACTOR_DISABLED", words: "Words" }, wasTried, to)).toMatchObject({ tried: wasTried, sentAs: null, refused: { code } });
     }
+  });
+
+  it("keeps nothing once nobody is signed in, until the server names somebody", () => {
+    const told: string[] = [];
+    const stop = onKeptAgain(() => { told.push("kept again"); });
+    for (const end of [new Event(SIGNED_OUT_EVENT), new Event("terroir:session-changed")]) {
+      const before = endingsNow();
+      window.dispatchEvent(end);
+      // The answer to a question from before that.
+      keepAgain(before);
+      keepOutbox(me, chat, { draft: "private", entries: [] });
+      expect(openOutbox(me, chat)).toEqual({ draft: "", entries: [] });
+      expect(told.splice(0)).toEqual([]);
+      keepAgain();
+      keepAgain();
+      expect(told.splice(0)).toEqual(["kept again"]);
+      keepOutbox(me, chat, { draft: "private", entries: [] });
+      expect(openOutbox(me, chat).draft).toBe("private");
+      sessionStorage.clear();
+    }
+    stop();
+    // A return to the tab is no end.
+    requestPilotVisibilityCheck();
+    keepOutbox(me, chat, { draft: "private", entries: [] });
+    expect(openOutbox(me, chat).draft).toBe("private");
   });
 
   it("keeps a refusal that came after the page was left, wherever the message waits by then, and none once it has arrived", () => {

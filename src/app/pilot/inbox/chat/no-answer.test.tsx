@@ -1,7 +1,8 @@
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import { INBOX_REFUSALS } from "@/domains/pilot/inbox/port";
+import { INBOX_PAGE, INBOX_REFUSALS } from "@/domains/pilot/inbox/port";
+import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, click } from "@/test/render";
 
 import { clearSetupStorage } from "../../setup/setup-api";
@@ -253,6 +254,35 @@ describe("a connection that drops", () => {
     expect([messages().at(-1), focused()]).toEqual(["You: Four", null]);
   });
 
+  it.each(["id", "with"])("shows what waits in an account that was turned off, and holds the way out until that is thrown away (%s)", async (by) => {
+    await open(by === "id" ? `id=${await talk()}` : `with=${server.ana.memberId}`);
+    server.next = ["lost", "lost"];
+    // The page of a first message has no second one.
+    const sent = by === "id" ? ["Hello Ana"] : [];
+    for (const words of sent) await send(words);
+    await type("Half a message");
+    await server.world.set(server.bo.accountId, { turnedOff: true });
+    await again();
+    expect([outgoing(), page()?.includes("You were writing this. It isn’t sent.Half a message"), goesOut()]).toEqual([sent.map((words) => `You: ${words}`), true, false]);
+    for (const _ of sent) await press("Throw it away");
+    expect([outgoing(), page()?.includes("Half a message"), goesOut()]).toEqual([[], true, false]);
+    await press("Throw it away");
+    expect([page()?.includes("Half a message"), goesOut()]).toEqual([false, true]);
+  });
+
+  it("comes back once the account is on again, also when it was earlier messages that were refused", async () => {
+    const chatId = await talk();
+    for (let n = 0; n < INBOX_PAGE + 3; n += 1) await run(server.world, server.ana, { kind: "send", to: { kind: "chat", chatId }, text: `Number ${n}`, wine: null, photos: [] });
+    const wait = await openWithClock(`id=${chatId}`);
+    await server.world.set(server.bo.accountId, { turnedOff: true });
+    await click(button("Show earlier messages"));
+    await wait(100);
+    expect(page()).toContain("This account is turned off.");
+    await server.world.set(server.bo.accountId, { turnedOff: false });
+    await wait(10_000);
+    expect(messages()).toHaveLength(INBOX_PAGE);
+  });
+
   it("shows where to agree to the member terms when they are in the way", async () => {
     await open(`id=${await talk()}`);
     await server.world.set(server.bo.accountId, { consent: "outdated" });
@@ -262,7 +292,6 @@ describe("a connection that drops", () => {
   });
 
   it.each([
-    ["was turned off", () => server.world.set(server.bo.accountId, { turnedOff: true })],
     ["has no current age answer", () => server.world.set(server.bo.accountId, { ageConfirmed: false })],
     ["is no member any more", () => server.world.close(server.bo.accountId)],
   ])("lets somebody out of an account that %s, where the page can't show what waits", async (_what, change) => {
@@ -291,16 +320,33 @@ describe("a connection that drops", () => {
     await server.world.set(server.bo.accountId, { turnedOff: true });
     await wait(3_000);
     expect(keysSent()).toHaveLength(2);
-    expect([outgoing(), alertText()]).toEqual([["You: Hello Ana"], "This account is turned off, and we got no answer before that, so this may have arrived already."]);
+    expect([outgoing(), alertText()]).toEqual([["You: Hello Ana"], "We didn’t get an answer to this, so it may have arrived already."]);
+    expect(page()).toContain(INBOX_REFUSALS.SETUP_ACTOR_DISABLED.message);
     expect([page()?.includes("we keep trying"), field(), buttons()]).toEqual([false, null, ["Throw it away"]]);
     await wait(120_000);
     expect(keysSent()).toHaveLength(2);
-    // Once it is on again, the person may still not send this one a second time.
+    // Once it is on again, it still waits for the person, and the same key makes sure that it arrives only once.
     await server.world.set(server.bo.accountId, { turnedOff: false });
     await act(async () => window.dispatchEvent(new Event("online")));
+    await act(async () => requestPilotVisibilityCheck());
     await wait(60_000);
     expect(keysSent()).toHaveLength(2);
-    expect(buttons()).not.toContain("Send again");
+    await click(button("Send again"));
+    await wait(1_000);
+    expect([keysSent().length, new Set(keysSent()).size, buttons().includes("Send again")]).toEqual([3, 1, false]);
+    expect(page()).not.toContain("We didn’t get an answer");
+  });
+
+  it.each(["id", "with"])("shows what became of a message that was on its way when the account was turned off (%s)", async (by) => {
+    await open(by === "id" ? `id=${await talk()}` : `with=${server.ana.memberId}`);
+    const slow = late("lost");
+    server.next = [slow.promise];
+    await send("Hello Ana");
+    await server.world.set(server.bo.accountId, { turnedOff: true });
+    await again();
+    expect([outgoing(), alertText()]).toEqual([["You: Hello Ana"], "We didn’t get an answer to this, so it may have arrived already."]);
+    await slow.arrive();
+    expect([outgoing(), buttons()]).toEqual([["You: Hello Ana"], ["Throw it away"]]);
   });
 
   it.each(["id", "with"])("says that something is kept while its page can't be loaded, and holds the way out (%s)", async (by) => {

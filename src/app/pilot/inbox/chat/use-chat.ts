@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { INBOX_PAGE } from "@/domains/pilot/inbox/port";
 
-import { readInbox, type Refused, type Sent } from "../inbox-api";
+import { readInbox, stillRefused, type Refused, type Sent } from "../inbox-api";
 import { useRecheckOnce } from "../use-inbox-list";
 import { usePoll, type Pace } from "../use-poll";
 import { withNewest, withOlder, type ChatAnswer, type HeldChat } from "./held-chat";
@@ -75,7 +75,8 @@ export function useChat(chatId: string, accountId: string, check: unknown, isHel
     reading.current = { stop, kind };
     if (kind === "all" || kind === "older") {
       setTask(kind);
-      setProblem(null);
+      // A refusal that stands in place of the page stays until the answer is there: what the person is at would go with it.
+      setProblem((said) => (shown.current === null && said !== null && said.code !== "unknown" ? said : null));
     }
     if (kind === "all") owes.current = true;
     // The newest answer says nothing of what lies before it.
@@ -105,7 +106,7 @@ export function useChat(chatId: string, accountId: string, check: unknown, isHel
           // What the person asked for and didn't get stays said while nothing else is known.
           const isQuiet = (kind === "quiet" || kind === "newest") && sent.code === "unknown";
           const failed = { ...sent, task: kind };
-          setProblem((said) => (isGone ? null : isQuiet && said?.task === "older" ? said : failed));
+          setProblem((said) => (isGone ? null : (isQuiet && said?.task === "older") || (shown.current === null && stillRefused(said, sent)) ? said : failed));
           setTask(null);
           return null;
         }
@@ -117,7 +118,7 @@ export function useChat(chatId: string, accountId: string, check: unknown, isHel
     }
     reading.current = null;
     setTask(null);
-    setProblem((said) => (kind !== "all" && said?.task === "older" ? said : null));
+    setProblem((said) => (kind !== "all" && said?.task === "older" && said.code === "unknown" ? said : null));
     // The next read has all of this.
     if (kind !== "older" && holds.current()) return null;
     if (isWhole) {

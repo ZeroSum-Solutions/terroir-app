@@ -1,11 +1,13 @@
 "use client";
 
+import type { ComponentProps } from "react";
+
 import { PressButton } from "@/components/terroir-ui/press-button";
 
 import inbox from "../inbox.module.css";
 import { besideWords } from "../inbox-words";
 import type { Refused } from "../inbox-api";
-import { Stopped, WayOn } from "../stopped";
+import { Stopped, stops, WayOn } from "../stopped";
 import styles from "./chat.module.css";
 import { behind, canCarry as goesAlong, canComeBack, isGoneHere, isWineGone, type Outgoing } from "./outbox";
 import type { UseOutbox } from "./use-outbox";
@@ -17,8 +19,8 @@ export type OutgoingListProps = Pick<UseOutbox, "draft" | "write" | "wine" | "ch
   /** A first message in doubt can be sent again though nothing new can: the server knows it by its key, and says if it arrived. */ canSettle?: boolean;
 };
 
-/** With the same wine or photos in it, or from a profile that is closed or an account that is turned off, it would be refused again. */
-const NOT_AGAIN = ["SETUP_ACTOR_DISABLED", "INBOX_PHOTOS_LATER", "MEDIA_NOT_FOUND", "INBOX_WINE_NOT_FOUND", "INBOX_PROFILE_CHANGED"];
+/** With the same wine or photos in it, or from a profile that is closed, it would be refused again. */
+const NOT_AGAIN = ["INBOX_PHOTOS_LATER", "MEDIA_NOT_FOUND", "INBOX_WINE_NOT_FOUND", "INBOX_PROFILE_CHANGED"];
 
 const hasPhotos = (entries: Outgoing[]) => entries.some(({ command }) => command.photos.length > 0);
 const inOne = (...sentences: (string | false)[]) => sentences.filter(Boolean).join(" ") || null;
@@ -107,9 +109,14 @@ export function OutgoingList({ draft, write, wine: chosen, choose, entries, isSt
   );
 }
 
-/** Why the reader can't use the chat now, with what became of the messages that were stopped by it. */
-export function StoppedChat({ refused, outbox }: { refused: Refused; outbox: UseOutbox }) {
-  const isHere = outbox.entries.some((entry) => entry.refused?.code === "SETUP_ACTOR_DISABLED");
-  if (refused.code !== "SETUP_ACTOR_DISABLED" || !isHere) return <Stopped refused={refused} />;
-  return <div className={styles.chat}><Stopped refused={refused} /><OutgoingList {...outbox} canSend={false} canWrite={false} /></div>;
+/** An account that is turned off may be on again later, so its page goes on showing what waits. The others show why it can't be used, and nothing else. */
+export const showsUnsent = (refused: Refused | null) => !stops(refused) || refused?.code === "SETUP_ACTOR_DISABLED";
+/** Why the reader can't use the chat now, with what waits in it. */
+export function StoppedChat({ refused, outbox, page }: { refused: Refused; outbox: UseOutbox; page: ComponentProps<"div"> }) {
+  return (
+    <div {...page} className={styles.chat}>
+      <Stopped refused={refused} />
+      {showsUnsent(refused) ? <OutgoingList {...outbox} canSend={false} canWrite={false} /> : null}
+    </div>
+  );
 }
