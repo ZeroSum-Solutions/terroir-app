@@ -8,11 +8,11 @@ import { BlockButton } from "../safety/block-button";
 import { ReportButton } from "../safety/report-button";
 import { emptyPlace, isUnsent, openOutbox, restPlace } from "./chat/outbox";
 import styles from "./inbox.module.css";
-import { GONE_WORDS, nameOf, when, wineHref, type ChatRow } from "./inbox-words";
+import { GONE_WORDS, nameOf, when, wineHref, type RequestRow } from "./inbox-words";
 import { RequestAnswer } from "./request-answer";
 
 export type RequestCardProps = {
-  row: ChatRow; accountId: string; onYes: () => void; /** An answer that may have been saved. */ onUnsure: (answer: "yes" | "no") => void;
+  row: RequestRow; accountId: string; onYes: () => void; /** An answer that may have been saved. */ onUnsure: (answer: "yes" | "no") => void;
   /** It is no request any more, and why. */ onGone: (words: string) => void; /** They were blocked, on a sheet that closes now. */ onBlocked: () => void;
   /** The same for a mute. */ onMuted: () => void; /** A block or a mute that may have been saved. */ onMaybeOut: () => void;
 };

@@ -1,7 +1,8 @@
 import type { Audience } from "@/domains/pilot/people/port";
 import type { ItemKind } from "@/domains/pilot/safety/port";
+import type { NamedWine } from "@/domains/pilot/wines/port";
 
-import type { InboxPort, NamedWine, NoticeKind } from "./port";
+import type { InboxPort, NoticeKind } from "./port";
 
 export type Standing = { ageConfirmed: boolean; consent: "given" | "outdated" | "withdrawn"; suspended: boolean; nameHidden: boolean; turnedOff: boolean };
 export type Joined = { accountId: string; memberId: string };
