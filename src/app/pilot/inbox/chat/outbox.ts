@@ -113,6 +113,14 @@ export function carryWords(accountId: string, box: Outbox, to: Place): Outbox {
   keepOutbox(accountId, to, { ...there, ...oneDraft([there, ...goes], firstWine(goes) ?? there.wine) });
   return { draft: "", entries: box.entries.filter((entry) => !canCarry(entry)) };
 }
+/** Puts a wine from another page into what is being written in a place. One that was chosen there before stays by its words, in the last line. */
+export function giveWine(accountId: string, place: Place, wine: ChosenWine): void {
+  const there = openOutbox(accountId, place);
+  const lines = there.draft.split("\n");
+  // It is chosen again. Any other line may be the person's own.
+  const draft = (lines.at(-1) === wine.words ? lines.slice(0, -1) : lines).join("\n");
+  keepOutbox(accountId, place, { ...there, ...oneDraft([{ ...there, draft }, { draft: "", wine }], wine) });
+}
 /** Takes one out to be changed, with those behind it: they must not arrive before it. */
 export function toChange(box: Outbox, entry: Outgoing): Outbox {
   const out = [entry, ...behind(box.entries, entry)];
