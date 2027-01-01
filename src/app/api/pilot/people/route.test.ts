@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AGE_RULE, MEMBER_CONSENT, MEMBER_MARK } from "@/domains/pilot/people/port";
+import { AGE_RULE, MEMBER_CONSENT, MEMBER_MARK, PEOPLE_REFUSALS } from "@/domains/pilot/people/port";
 import { __resetRateLimitForTests } from "@/lib/api/rate-limit";
 import { consumeAuthAttempt } from "@/lib/auth/attempt-rate-limit";
 import { alice, calls, jar, PUBLIC_KEY, refusal, replies, resetFakeAuth, signInAs, victim, written } from "@/lib/auth/fake-auth.test-helper";
@@ -290,7 +290,7 @@ describe("joining and reading where one stands", () => {
   });
 
   it("saves nothing for a page that shows another account, or for nobody", async () => {
-    expect(await told(await post(command))).toMatchObject({ status: 401, code: "SETUP_AUTH_REQUIRED" });
+    expect(await told(await post(command))).toMatchObject({ status: 401, code: "SETUP_AUTH_REQUIRED", message: PEOPLE_REFUSALS.SETUP_AUTH_REQUIRED.message });
     await signIn();
     expect(await told(await post({ ...command, accountId: victim.id }))).toMatchObject({ status: 409, code: "ACCOUNT_CHANGED" });
     replies.set("GET user", refusal(503));
@@ -354,10 +354,9 @@ describe("joining and reading where one stands", () => {
     expect(await told(await get("?view=me"))).toMatchObject({ status: 503 });
   });
 
-  it("refuses a question it can't read, and says what is not built yet", async () => {
+  it("refuses a question it can't read", async () => {
     await signIn();
     for (const query of ["", "?view=all", "?view=me&view=me", "?view=me&id=1", "?view=person&id=1"]) expect(await told(await get(query)), query).toMatchObject({ status: 400, code: "PEOPLE_REQUEST_INVALID" });
-    expect(await told(await post({ version: 1, kind: "delete_account", accountId: alice.id, operationKey: command.operationKey, currentPassword: "x" }))).toMatchObject({ status: 503, code: "not_ready" });
     expect(calls).toEqual([]);
   });
 });

@@ -2,12 +2,11 @@ import { memberAnswerSchema, type MemberAnswer, type MemberCommand, type PeopleR
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { callMember, type MemberRpc } from "@/lib/pilot/member-rpc";
 
-/** The commands that work now. Deleting an account checks a password and takes more than one step, so it is not one call like these. */
-export type Connected = Exclude<MemberCommand, { kind: "delete_account" }>;
-export const isConnected = (command: MemberCommand): command is Connected => command.kind !== "delete_account";
+/** Every command but one: deleting an account takes more than one step (`leave.ts`). */
+type OneCall = Exclude<MemberCommand, { kind: "delete_account" }>;
 
 /** The command's database function, and what it takes beside the operation key. */
-function callFor(command: Connected): [name: string, args: Record<string, unknown>] {
+function callFor(command: OneCall): [name: string, args: Record<string, unknown>] {
   switch (command.kind) {
     case "join": {
       const { handle, displayName, age, consent } = command;
@@ -29,7 +28,7 @@ function callFor(command: Connected): [name: string, args: Record<string, unknow
 /** Runs commands for one person. `rpc` carries their token, from which the database reads who they are, and `accountId` is its owner. */
 export function createMember({ accountId, rpc }: { accountId: string; rpc: MemberRpc }) {
   return {
-    async run(command: Connected): Promise<PeopleResult<MemberAnswer, string>> {
+    async run(command: OneCall): Promise<PeopleResult<MemberAnswer, string>> {
       if (command.accountId !== accountId) return { ok: false, code: ACCOUNT_CHANGED };
       const [name, args] = callFor(command);
       return callMember(rpc, name, { p_operation_key: command.operationKey, ...args }, memberAnswerSchema.refine(({ kind }) => kind === command.kind));
