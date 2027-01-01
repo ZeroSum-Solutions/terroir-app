@@ -25,6 +25,8 @@ beforeEach(() => {
   }));
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
     const blob = blobs.get(this.getAttribute("href")!)!, name = this.download;
+    // A browser's own click is seen all over the page.
+    this.dispatchEvent(new Event("click", { bubbles: true }));
     void blob.text().then((words) => { saved = [...saved, { name, words }]; });
   });
 });

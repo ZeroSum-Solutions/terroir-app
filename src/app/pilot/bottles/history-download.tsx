@@ -75,7 +75,10 @@ export function HistoryDownload({ accountId, bottleId }: { accountId: string; bo
     link.href = file.current;
     link.download = `terroir-bottle-history-${new Date().toISOString().slice(0, 19).replaceAll(":", "-")}.csv`;
     document.body.append(link);
+    // This click is not the person's own, so the button still gets the focus back.
+    const owed = isOwed.current;
     link.click();
+    isOwed.current = owed;
     link.remove();
     return `The download has started: ${linesOf(lines)}. Look in your downloads to be sure that the file is there.${pages > 1 ? " Changes saved while it was being prepared may be missing." : ""}`;
   }
