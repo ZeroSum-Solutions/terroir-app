@@ -58,7 +58,15 @@ async function decide(page: Page, kind: "comment" | "post", id: string, action: 
   await expect(page.getByText(`Saved: ${action.toLowerCase()}.`)).toBeVisible();
 }
 
-test("a visitor can open the feed, and a broken link says so", async ({ page }) => {
+/** A visitor's first page of posts asks for it, and then goes on to that page. */
+async function sayAge(page: Page): Promise<void> {
+  await page.goto("/pilot/feed");
+  await page.getByRole("button", { name: "Yes, I'm 21 or older" }).click();
+  await page.waitForURL(({ pathname }) => pathname === "/pilot/feed");
+}
+
+test("a visitor can open the feed once they have said their age, and a broken link says so", async ({ page }) => {
+  await sayAge(page);
   await expectSoundPage(page, "/pilot/feed", "Feed");
   await expectSoundPage(page, "/pilot/feed/post?id=post-1", "Post");
   await expect(page.getByRole("heading", { name: "We can't find that post" })).toBeVisible();
@@ -114,7 +122,7 @@ test("a post with a photo is read and answered, and a moderator, a block and its
   expect([asVisitor.status(), (await asVisitor.json() as { code: string }).code]).toEqual([403, "age_needed"]);
   expect(await photoFor(visitor, mediaId)).toBe(403);
   await visitor.goto("/pilot/age");
-  await visitor.getByRole("button", { name: "Yes, I'm 21 or older" }).click();
+  await press(visitor, button(visitor, "Yes, I'm 21 or older"));
   await visitor.waitForURL(({ pathname }) => pathname !== "/pilot/age");
   const older = await readsFor(visitor, postId);
   expect(older.status).toEqual([404, 404, 200]);
@@ -218,4 +226,72 @@ test("a post with a photo is read and answered, and a moderator, a block and its
   expect((await readsFor(moPage, postId)).text).not.toContain(words);
   expect([await photoFor(moPage, mediaId), await photoFor(beaPage, mediaId)]).toEqual([404, 404]);
   expect(await commentAnyway(moPage, postId)).toEqual([404, "FEED_NOT_FOUND"]);
+});
+
+/** Each run leaves one invented member, a wine, two posts and a comment. */
+test("a post names a wine, and a visitor reads it in the feed, on its own page and on the page of the wine", async ({ openSession }) => {
+  test.setTimeout(240_000);
+  const ada = newcomer("Ada Writer"), tag = ada.handle.slice(-8), page = await openSession(), visitor = await openSession();
+  await signUp(page, ada);
+  await signIn(page, ada);
+  const producer = `Domaine Exemple ${tag}`, wine = `Cuvée Publique ${tag}`, forAll = `Opened one tonight, ${tag}`, forMembers = `And a second one, ${tag}`;
+  const { accountId } = await (await page.request.get("/api/pilot/people?view=me")).json() as { accountId: string };
+  const tell = async (lane: string, command: object) => {
+    const sent = await page.request.post(`/api/pilot/${lane}`, { headers: { origin: new URL(page.url()).origin }, data: { version: 1, accountId, operationKey: crypto.randomUUID(), command } });
+    expect(sent.status(), await sent.text()).toBe(200);
+    return await sent.json() as { postId: string; result: { wine: { wineId: string } } };
+  };
+  const { wineId } = (await tell("wines", { kind: "add_wine", wine: { producer, name: wine, style: "red", country: "France", region: null, grapes: ["Gamay"] }, vintage: 2019, notThese: [] })).result.wine;
+
+  // Ada finds the wine while she writes, on a phone.
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/pilot/feed");
+  await press(page, button(page, "Write a post"));
+  const form = page.getByRole("form", { name: "Write a post" });
+  await form.getByLabel("Your words").fill(forAll);
+  await press(page, button(form, "Add a wine"));
+  await sheetSays(page, "Choose a wine");
+  await page.getByLabel("Producer, wine or year").fill(tag);
+  await press(page, button(page, "Find wines"));
+  await press(page, page.getByRole("list", { name: "Wines for your post" }).getByRole("button").first());
+  await press(page, button(page, "2019"));
+  await expect(form.getByRole("region", { name: "Wines in your post" }).getByRole("listitem")).toContainText(wine);
+  await assertNoSeriousA11yViolations(page, "writing a post with a wine");
+  await press(page, form.getByRole("radio", { name: /^Everyone/ }));
+  await expect(form.getByRole("radio", { name: /^Everyone/ })).toBeChecked();
+  await press(page, button(form, "Post"));
+  await expect(page.getByText("Your post is shared.")).toBeVisible();
+  const card = (where: Page, words: string) => where.getByRole("article").filter({ hasText: words });
+  await expect(card(page, forAll).getByRole("link", { name: new RegExp(wine) })).toHaveAttribute("href", new RegExp(`/pilot/wines\\?id=${wineId}`));
+  await press(page, card(page, forAll).getByRole("link", { name: "Open post (0 comments)" }));
+  await page.waitForURL(({ pathname }) => pathname === "/pilot/feed/post");
+  const postId = new URL(page.url()).searchParams.get("id")!;
+  await tell("feed", { kind: "add_comment", postId, replyTo: null, text: `It was open too long, ${tag}` });
+  await tell("feed", { kind: "create_post", asPage: null, audience: "members", text: forMembers, wines: [{ wineId, editionId: null }], photos: null });
+
+  // A visitor finds it in all three places, and never the one for members.
+  const findsOnlyThePublicOne = async () => {
+    await expect(card(visitor, forAll)).toBeVisible();
+    await expect(visitor.getByText(forMembers)).toHaveCount(0);
+  };
+  await sayAge(visitor);
+  await expectSoundPage(visitor, "/pilot/feed", "Feed");
+  await findsOnlyThePublicOne();
+  await expectSoundPage(visitor, `/pilot/wines?id=${wineId}`, wine);
+  await findsOnlyThePublicOne();
+  await expectSoundPage(visitor, `/pilot/feed/post?id=${postId}`, "Post");
+  await findsOnlyThePublicOne();
+  await expect(visitor.getByRole("list", { name: "Comments" }).getByRole("listitem")).toContainText(`It was open too long, ${tag}`);
+  await expect(visitor.getByText("You're signed out")).toBeVisible();
+  for (const name of ["Send", "Report this post", "Block or mute"]) await expect(button(visitor, name)).toHaveCount(0);
+
+  // Once it is for members, no visitor has it any more.
+  await page.reload();
+  await press(page, page.getByText("Show it to fewer people"));
+  await page.getByRole("form", { name: "Show it to fewer people" }).getByRole("radio", { name: /^Members/ }).check();
+  await press(page, button(page, "Save"));
+  await expect(page.getByText("Saved. The new choice counts from now on.")).toBeVisible();
+  await visitor.reload();
+  await expect(visitor.getByRole("heading", { name: "We can't find that post" })).toBeVisible();
+  expect((await readsFor(visitor, postId)).text).not.toContain(tag);
 });
