@@ -88,11 +88,11 @@ import { PRODUCER_ROLES } from "./rules";
  *   claim on it. A party gets no claim on that page, and the two commands answer PRODUCER_GONE. Safety's `is_party` says yes for
  *   the same people, for the page and for whatever is written as it, and for the page also for whoever added it. A block
  *   changes nothing here, or a person could choose their judge.
- * NOT CONNECTED YET, though the rules above already say how it will work. The database (0220) has no photos on a page:
- *   `save_page` with `photos` is PRODUCER_REQUEST_INVALID, and a page answers none. Nobody can follow a page (`iFollow` is always
- *   "no"), write a post, a lesson or a chat as one, or write to one, so PRODUCER_NO_TEAM never comes. A review says nothing of a
- *   team. Nobody gets a notice: an invitation and the answer to a claim stand under "Your producers". The screens offer none of
- *   these. A writer can therefore only see the team and what was done.
+ * NOT CONNECTED YET, though the rules above already say how it will work. The database (0220, and 0232 for posts) has no photos
+ *   on a page: `save_page` with `photos` is PRODUCER_REQUEST_INVALID, and a page answers none. Nobody can follow a page
+ *   (`iFollow` is always "no"), write a lesson or a chat as one, or write to one, so PRODUCER_NO_TEAM never comes. Nobody changes
+ *   the words of a post, so `post_changed` never comes. A review says nothing of a team. Nobody gets a notice: an invitation and
+ *   the answer to a claim stand under "Your producers". The screens offer none of these.
  */
 export { PRODUCER_NAME_MAX, producerNameKey, producerNameSchema, producerSearchWords } from "./names";
 export { isProducerRefusal, PRODUCER_REFUSALS } from "./refusals";
@@ -360,19 +360,21 @@ export interface ProducersPort {
  * INTERNAL, for other lanes: page_role(member, page) is `manager`, `writer` or null, on the team that runs the page now;
  *   page_team(page) is that team's id, or null. Safety's `item_facts`, `can_see`, `could_open` and `is_party` know pages. For a
  *   page, `item_facts` gives the name, the region and `about`, and as its author whoever saved it last, or else added it.
+ *   Since 0232, for what is written as a page: assert_page_act(member, page, act) raises what `pageActRefusal` says, and holds
+ *   the page until the transaction ends; page_shows(viewer, page, team) says whether what that team wrote shows to somebody; and
+ *   note_page_act(team, act, member, item) writes the row of the history.
  * LOCKS. The account, then the two people (`lock_pair`) where a command names one, then the page, or several in order of id,
  *   then places. Everything about one page's claims, team and invitations goes under its lock, so two claims are never both
  *   accepted, and two managers who step down at once never leave a team without one. `add_page` takes one on the key and the
  *   country. Closing a profile updates its own row first, so that it meets `lock_pair` there. Only then does it lock its pages in
  *   order of id, and end its places, claims and invitations.
- * FOR LATER, whoever connects posts, chats, lessons, labels, photos or notices:
- *   - What is written as a page asks `pageActRefusal` in the database and holds the person's place on the team until the
- *     transaction ends, so a post and the removal of its writer never pass each other. To write a message, `lock_pair` with the
- *     person who wrote to the page comes before that, and a look for a block between the two after it.
+ * FOR LATER, whoever connects chats, lessons, labels, photos or notices. Posts do it since 0232:
+ *   - What is written as a page asks `assert_page_act`, so a post and the removal of its writer never pass each other. To write a
+ *     message, `lock_pair` with the person who wrote to the page comes before that, and a look for a block between the two after it.
  *   - It holds the page id and the team id, and shows to nobody once that team's claim was taken away. While a moderator hides
  *     the page, its team alone still sees the posts (`can_see` of the page), and nobody the lessons (Learn's port).
  *   - To change or delete a post asks `mayChange` before any wait, so that whoever may not waits for nobody. Then it takes the
- *     page's lock, then the post's, and asks again. A manager who is removed at that moment deletes nothing any more.
+ *     post's lock, then the page's, and asks again. A manager who is removed at that moment deletes nothing any more.
  *   - The label of a review goes by the member id that wrote it, and not by the person. By the person, it would tell who wrote
  *     the review of a "Former member". A team counts while its page is hidden, but not when its claim was taken away.
  *   - `producer_invite` goes to the invited person. `producer_claim` goes to the claimant, to everybody whose claim a yes closed,
