@@ -28,19 +28,19 @@ const PAGE = "00000000-0000-4000-9000-000000000077", page = { pageId: PAGE, name
 const ana = async () => named(await member("ana", "Ana"), "Ana");
 function open({ accountId = null as string | null, mayWrite = false } = {}) {
   server.account = accountId;
-  return mount(<PagePosts pageId={PAGE} name="Clos Exemple" mayWrite={mayWrite} accountId={accountId} onChanged={changed} />);
+  return mount(<PagePosts pageId={PAGE} name="Clos Exemple" mayWrite={mayWrite} accountId={accountId} cleared={0} onChanged={changed} />);
 }
 const cards = (part: Element) => [...part.querySelectorAll("article")].map((one) => one.textContent ?? "");
 const sheet = (part: Element) => part.querySelector("dialog");
 const escape = (dialog: Element) => act(async () => { dialog.dispatchEvent(new Event("cancel", { cancelable: true })); });
 const leave = async () => { const event = new Event("terroir:workspace-navigation", { cancelable: true }); await act(async () => { window.dispatchEvent(event); }); return !event.defaultPrevented; };
 /** The page around, which reads again who may write and who is here. */
-async function around(first: { accountId: string | null; mayWrite: boolean }) {
+async function around(first: { accountId: string | null; mayWrite: boolean; cleared?: number }) {
   let set!: (next: typeof first) => void;
   function Host() {
     const [now, setNow] = useState(first);
     set = setNow;
-    return <PagePosts pageId={PAGE} name="Clos Exemple" {...now} onChanged={changed} />;
+    return <PagePosts pageId={PAGE} name="Clos Exemple" cleared={0} {...now} onChanged={changed} />;
   }
   server.account = first.accountId;
   const part = await mount(<Host />);
@@ -162,6 +162,24 @@ describe("writing as the page", () => {
     expect(await leave()).toBe(true);
     expect(part.querySelectorAll("textarea, button")).toHaveLength(0);
     expect(document.activeElement).toBe(part.querySelector("section"));
+  });
+  it("drops what was typed when the page asks, and still tells what became of a post on its way", async () => {
+    const writer = await ana(), now = { accountId: writer.account, mayWrite: true }, { part, turn } = await around(now), wait = later();
+    await click(button(part, WRITE));
+    await type(part.querySelector("textarea")!, "First words");
+    await turn({ ...now, cleared: 1 });
+    expect(part.querySelector("textarea")!.value).toBe("");
+    expect(await leave()).toBe(true);
+    await type(part.querySelector("textarea")!, "We start picking on Monday.");
+    await click(part.querySelector('input[value="everyone"]')!);
+    feed.next = [wait.wait];
+    await submit(part.querySelector("form")!);
+    await turn({ ...now, cleared: 2 });
+    expect(await leave()).toBe(false);
+    await wait.release();
+    expect(said(part)).toEqual(["The post is shared."]);
+    expect(cards(part)).toHaveLength(1);
+    expect(await leave()).toBe(true);
   });
   it("closes only the sheet for the wines with Escape", async () => {
     const part = await write();

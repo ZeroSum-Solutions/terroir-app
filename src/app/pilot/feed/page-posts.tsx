@@ -8,7 +8,7 @@ import { recheckAccount } from "@/lib/pilot/page-account";
 import { OK_NOTICE } from "../people/form-parts";
 import { producerHref } from "../producers/producer-words";
 import { SafetySheet } from "../safety/safety-sheet";
-import { useSessionRevision } from "../setup/setup-api";
+import { useOnClear, useSessionRevision } from "../setup/setup-api";
 import { readPagePosts } from "./feed-api";
 import { WordsToCopy } from "./kept-words";
 import { PostForm, usePostDraft } from "./post-form";
@@ -24,6 +24,7 @@ type Props = {
   pageId: string; /** The producer's, as its page shows it. */ name: string;
   /** The reader is on the team that runs the page now, and nobody hid it. The database asks that again. */ mayWrite: boolean;
   accountId: string | null;
+  /** Grows each time that the person asks to drop what they typed here. A post on its way still gets its answer. */ cleared: number;
   /** A post was written, or it turned out that this person can't write for the page any more. */ onChanged: () => void;
 };
 
@@ -34,19 +35,20 @@ export function PagePosts(props: Props) {
   return <PostsNow key={`${props.pageId} ${props.accountId} ${changes}`} {...props} />;
 }
 
-function PostsNow({ pageId, name, mayWrite, accountId, onChanged }: Props) {
+function PostsNow({ onChanged, ...writing }: Props) {
+  const { pageId, mayWrite, accountId } = writing;
   const read: ReadPosts = useCallback((after, signal) => readPagePosts(pageId, after, signal), [pageId]);
   const [turn, setTurn] = useState(0), [couldWrite, setCouldWrite] = useState(mayWrite);
   if (mayWrite && !couldWrite) setCouldWrite(true);
   const changed = () => { setTurn((value) => value + 1); onChanged(); };
   return (
     <PostsPart read={read} accountId={accountId} turn={turn} empty="There is nothing to read from this producer yet."
-      head={couldWrite && accountId !== null ? <WriteAs pageId={pageId} name={name} mayWrite={mayWrite} accountId={accountId} onChanged={changed} onEmpty={() => setCouldWrite(false)} /> : null} />
+      head={couldWrite && accountId !== null ? <WriteAs {...writing} accountId={accountId} onChanged={changed} onEmpty={() => setCouldWrite(false)} /> : null} />
   );
 }
 
 /** The form stands in a sheet: the page around keeps newer answers back while one is open. What was typed stays here when it is closed, also for somebody who can't write for the page any more. */
-function WriteAs({ pageId, name, mayWrite, accountId, onChanged, onEmpty }: Props & { accountId: string; /** They can't, and nothing of theirs is left here. */ onEmpty: () => void }) {
+function WriteAs({ pageId, name, mayWrite, accountId, cleared, onChanged, onEmpty }: Props & { accountId: string; /** They can't, and nothing of theirs is left here. */ onEmpty: () => void }) {
   const { send, ...rest } = useFeedCommand(accountId, TOLD);
   const sender: FeedSender = {
     ...rest,
@@ -60,6 +62,7 @@ function WriteAs({ pageId, name, mayWrite, accountId, onChanged, onEmpty }: Prop
   const draft = usePostDraft(sender, !mayWrite), opener = useRef<HTMLButtonElement>(null);
   const [isOpen, setIsOpen] = useState(false), [isShared, setIsShared] = useState(false);
   const title = `Write as ${name}`;
+  useOnClear(cleared, () => { draft.clear(); if (!mayWrite) onEmpty(); });
   if (isOpen && !mayWrite) setIsOpen(false);
   function close() {
     setIsOpen(false);
