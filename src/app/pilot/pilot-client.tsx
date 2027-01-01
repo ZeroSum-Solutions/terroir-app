@@ -10,6 +10,7 @@ import { signOutOfPilot } from "@/lib/pilot/sign-out";
 import { failureMessage } from "../login/password-form";
 import { useAnswerGuard } from "./setup/setup-api";
 import { useRetryOnReconnect } from "./shell/connection-notice";
+import { JOIN } from "./home/home-destination";
 import { WorkspaceHome } from "./home/workspace-home";
 import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 
@@ -130,7 +131,7 @@ export function PilotClient() {
     return (
       <section className={CARD}>
         <h1 className="font-serif text-heading-sm focus-ring" ref={headingRef} tabIndex={-1}>Sign in to Terroir</h1>
-        <p className="mt-xs text-control text-ink-soft">Use the email and password you were given.</p>
+        <p className="mt-xs text-control text-ink-soft">Use your email and password.</p>
         <form method="post" className="mt-lg space-y-md" onSubmit={signIn}>
           <label className="block text-body-sm font-medium text-ink" htmlFor="pilot-email">
             Email
@@ -150,7 +151,11 @@ export function PilotClient() {
           </PressButton>
         </form>
         <div className="mt-lg grid justify-items-start gap-sm border-t border-rule pt-lg">
-          <p className="text-control">No account? You can look round first: how a wine tastes, what goes with it and where it is from.</p>
+          <h2 className="font-serif text-subheading text-ink">New to Terroir?</h2>
+          {/* An account that someone makes for themselves can never be given access to a restaurant, so staff must not make one. */}
+          <p className="text-control">Join and keep a cellar of your own. For work, use the account your restaurant gives you.</p>
+          <Link href={JOIN} className={SECONDARY_LINK}>Join Terroir</Link>
+          <p className="mt-sm text-control">Or look round first: how a wine tastes, what goes with it and where it is from.</p>
           <Link href="/pilot/wines" className={SECONDARY_LINK}>Explore wines</Link>
         </div>
       </section>

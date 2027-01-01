@@ -11,6 +11,13 @@ test("a visitor can open the people, profile and join pages", async ({ page }) =
   await expectSoundPage(page, "/pilot/people/join", "Join Terroir");
 });
 
+test("someone who did not finish joining is taken there from the home page", async ({ unfinished: { page, accountId } }) => {
+  await page.goto("/pilot");
+  await expect(page).toHaveURL("/pilot/people/join");
+  const workspaces = await page.request.get("/api/pilot/workspaces");
+  expect(await workspaces.json()).toEqual({ accountId, member: true, contexts: [] });
+});
+
 type Me = { accountId: string; marked: boolean; ageConfirmed: boolean; consent: string; profile: { memberId: string; handle: string; displayName: string; audience: string; profileVersion: number } };
 async function whoAmI(page: Page): Promise<Me> {
   const response = await page.request.get("/api/pilot/people?view=me");
