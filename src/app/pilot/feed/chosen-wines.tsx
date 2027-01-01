@@ -12,7 +12,7 @@ export type Chosen = { wine: ChosenWine; isNew: boolean };
 export const isSameWine = (one: ChosenWine, other: ChosenWine) => one.wineId === other.wineId && one.editionId === other.editionId;
 
 /** The wines of a post that is being written, in the order its readers will see. */
-export function ChosenWines({ wines, disabled, chosen, opener, onAdd, onChange }: {
+export function ChosenWines({ wines, disabled, chosen: last, opener, onAdd, onChange }: {
   wines: readonly ChosenWine[]; disabled: boolean;
   chosen: Chosen | null;
   /** For the sheet that finds a wine, which gives the focus back to the button. */ opener: Ref<HTMLButtonElement>;
@@ -24,6 +24,8 @@ export function ChosenWines({ wines, disabled, chosen, opener, onAdd, onChange }
     if (isFull && !wasFull.current && focusIsFree()) full.current?.focus();
     wasFull.current = isFull;
   }, [isFull]);
+  // Somebody can have cleared the whole form since.
+  const chosen = last && wines.some((one) => isSameWine(one, last.wine)) ? last : null;
   const trail = useFocusTrail(), again = chosen?.isNew === false ? chosen.wine : null;
   /** What the last press did, for somebody who can't see the list change. */
   const [done, setDone] = useState("");

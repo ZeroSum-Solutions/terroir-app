@@ -4,13 +4,15 @@ import { beforeEach, vi } from "vitest";
 import { FEED_REFUSALS, feedQuerySchema, feedRequestSchema, type Comment, type FeedCommand, type FeedRefusalCode, type FeedRequest, type Post } from "@/domains/pilot/feed/port";
 import { audienceChange } from "@/domains/pilot/feed/rules";
 import type { Audience } from "@/domains/pilot/people/port";
+import { AGE_NEEDED } from "@/lib/pilot/age-contract";
 import { installPeopleServer, server, type Member } from "../people/people.test-helper";
 
 /**
  * A pretend feed for the screen tests, beside the pretend People server. It checks each request with the port's schemas. It
- * knows who wrote what and nothing of audiences or blocks: those are the database's, and a test takes a row away by itself.
+ * knows who wrote what, and that a visitor gets what is for everyone. Of other audiences and of blocks it knows nothing: those are
+ * the database's, and a test takes a row away by itself.
  */
-type Stored = { id: string; writer: Member & { name: string }; text: string | null; audience: Audience; version: number; deleted: boolean; photos: Post["photos"]; wines: Post["wines"]; page: { pageId: string; name: string } | null };
+type Stored = { id: string; writer: Member & { name: string }; text: string | null; audience: Audience; version: number; deleted: boolean; photos: Post["photos"]; wines: Post["wines"]; page: { pageId: string; name: string } | null; /** Otherwise it goes by what is open now: a page's post can't be changed yet. */ canChange?: boolean };
 type Said = { id: string; postId: string; writer: Member & { name: string }; text: string; replyTo: string | null; state: "shown" | "gone" };
 type Reply = () => Response;
 /** What the network does with one request. "lost": it was carried out, and the answer never came. "offline": it never arrived. */
@@ -20,6 +22,8 @@ export const feed = {
   posts: [] as Stored[], comments: [] as Said[],
   sent: [] as FeedRequest[], next: [] as Fate[], reads: [] as string[], nextRead: [] as (FeedRefusalCode | "offline" | Promise<void> | undefined)[],
   answers: new Map<string, Response>(), page: 20,
+  /** What a visitor meets, and somebody who hasn't joined: the posts, the question about their age, or a part that isn't open. */
+  visitors: "open" as "open" | "age" | "closed",
 };
 let ids = 0;
 const AT = "2026-12-20T10:00:00.000000Z";
@@ -39,9 +43,9 @@ export const addComment = (post: Stored, writer: Said["writer"], text: string, m
 };
 
 function viewOf(post: Stored): Post {
-  const isMine = post.writer.account === server.account;
+  const isMine = post.writer.account === server.account, canChange = isMine && (post.canChange ?? post.page === null);
   return {
-    postId: post.id, author: post.page ? { state: "page", ...post.page } : person(post.writer), canChange: isMine, canDelete: isMine, postVersion: isMine ? post.version : null, audience: post.audience, text: post.text,
+    postId: post.id, author: post.page ? { state: "page", ...post.page } : person(post.writer), canChange, canDelete: isMine, postVersion: canChange ? post.version : null, audience: post.audience, text: post.text,
     photos: post.photos, wines: post.wines, postedAt: AT, changedAt: null, likes: { count: 0, mine: false }, comments: feed.comments.filter((one) => one.postId === post.id && one.state === "shown").length,
   };
 }
@@ -59,14 +63,18 @@ async function read(url: URL): Promise<Response> {
   const spoiled = feed.nextRead.shift();
   if (spoiled === "offline") throw new TypeError("offline");
   if (spoiled instanceof Promise) await spoiled; else if (spoiled) return refusal(spoiled);
+  const mine = await server.world.reader(server.account).read({ view: "me" }), isVisitor = !mine.ok || mine.value.state !== "joined";
+  if (isVisitor && feed.visitors !== "open") return feed.visitors === "closed" ? refusal("SAFETY_NOT_OPEN") : Response.json({ code: AGE_NEEDED, message: "Confirm your age." }, { status: 403 });
+  const open = feed.posts.filter((post) => !isVisitor || post.audience === "everyone");
   const answer = (body: unknown) => Response.json({ version: 1, accountId: server.account, view: query.view, body });
-  if (query.view === "latest") return answer(paged(feed.posts.filter((post) => !post.deleted).map(viewOf), (post) => post.postId, query.after));
+  if (query.view === "latest") return answer(paged(open.filter((post) => !post.deleted).map(viewOf), (post) => post.postId, query.after));
   if (query.view === "wine") {
-    const named = feed.posts.filter((post) => !post.deleted && post.wines.some(({ wineId, editionId }) => wineId === query.id && (query.editionId === undefined || editionId === query.editionId)));
+    const named = open.filter((post) => !post.deleted && post.wines.some(({ wineId, editionId }) => wineId === query.id && (query.editionId === undefined || editionId === query.editionId)));
     return answer(paged(named.map(viewOf), (post) => post.postId, query.after));
   }
+  if (query.view === "producer") return answer(paged(open.filter((post) => !post.deleted && post.page?.pageId === query.id).map(viewOf), (post) => post.postId, query.after));
   if (query.view !== "post" && query.view !== "comments") throw new Error(`Not read by these screens: ${query.view}`);
-  const post = feed.posts.find((one) => one.id === query.id), below = feed.comments.filter((one) => one.postId === query.id);
+  const post = open.find((one) => one.id === query.id), below = feed.comments.filter((one) => one.postId === query.id);
   if (!post || (post.deleted && below.length === 0)) return refusal("FEED_NOT_FOUND");
   if (query.view === "comments") return answer(paged(below.map(lineOf), (row) => row.commentId, query.after));
   return answer(post.deleted ? { state: "deleted", postId: post.id } : { state: "shown", post: viewOf(post) });
@@ -78,7 +86,7 @@ function carryOut(command: FeedCommand): object | FeedRefusalCode {
   if (command.kind === "create_post") {
     const photos = (command.photos?.photos ?? []).map((photo) => ({ ...photo, width: 40, height: 30 }));
     const wines = command.wines.map((wine) => ({ ...wine, producer: "Clos Exemple", name: "Cuvée Modèle", vintage: null, style: null }));
-    return { postId: addPost(mine, command.text, { audience: command.audience, photos, wines }).id, postVersion: 1 };
+    return { postId: addPost(mine, command.text, { audience: command.audience, photos, wines, page: command.asPage === null ? null : { pageId: command.asPage, name: "Clos Exemple" } }).id, postVersion: 1 };
   }
   if (command.kind === "add_comment") {
     const post = feed.posts.find((one) => one.id === command.postId && !one.deleted);
@@ -125,7 +133,7 @@ export function named(member: Member, name: string) {
 export function installFeedServer(): void {
   installPeopleServer();
   beforeEach(() => {
-    Object.assign(feed, { posts: [], comments: [], sent: [], next: [], reads: [], nextRead: [], answers: new Map(), page: 20 });
+    Object.assign(feed, { posts: [], comments: [], sent: [], next: [], reads: [], nextRead: [], answers: new Map(), page: 20, visitors: "open" });
     writers.clear();
     const people = globalThis.fetch;
     vi.stubGlobal("fetch", vi.fn(async (address: string, init?: RequestInit) => {

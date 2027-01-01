@@ -77,7 +77,7 @@ function OnePost({ id, kit }: { id: string; kit: Kit }) {
               <div className={`${CARD} grid gap-md`}>
                 <WholePost post={shown.post} />
                 {shown.post.canDelete ? <OwnPost post={shown.post} sender={sender} onChanged={allAgain}
-                  onDeleted={() => { setIsMyDelete(true); done("Your post is deleted.", { takesFocus: true }); replace({ state: "deleted", postId: id }); readListAgain(); }} />
+                  onDeleted={() => { setIsMyDelete(true); done(shown.post.author.state === "page" ? "The post is deleted." : "Your post is deleted.", { takesFocus: true }); replace({ state: "deleted", postId: id }); readListAgain(); }} />
                   : <About post={shown.post} accountId={me.accountId} onOut={onOut} />}
               </div>
             )}
