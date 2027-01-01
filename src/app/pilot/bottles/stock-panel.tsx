@@ -153,7 +153,7 @@ function StockForm({ action, bottle, command: { send, busy, problem, last }, onD
       {action === "out" ? (
         <>
           <Labelled label="Why it leaves" problem={wrong("reason")}><Choice {...field("reason")} choices={Object.entries(OUT_REASONS)} /></Labelled>
-          <Labelled label="Your note, if you like. Needed for “Another reason”." problem={wrong("note")}><textarea {...field("note")} rows={3} /></Labelled>
+          <Labelled label="Your note, if you like. Needed for “Another reason”." problem={wrong("note")}><textarea {...field("note")} className={`${INPUT} py-sm`} rows={3} /></Labelled>
         </>
       ) : action !== "open" && remainingMl > 0 ? (
         <>
