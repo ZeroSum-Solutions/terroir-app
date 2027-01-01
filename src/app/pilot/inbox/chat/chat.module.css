@@ -30,6 +30,8 @@
 }
 .messages > li[data-mine] .wine:focus-visible { outline-color: var(--t-on-inverse); }
 .photos { display: grid; gap: 8px; width: min(320px, 70vw); max-width: 100%; }
+.writer { display: inline-flex; align-items: center; max-width: 100%; margin: 0; color: var(--t-ink-soft); font-size: 14px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+a.writer { min-width: 44px; min-height: 44px; }
 .meta { display: flex; align-items: center; gap: 4px; }
 .messages > li[data-mine] .meta { flex-direction: row-reverse; }
 .more { display: inline-grid; place-items: center; min-width: 44px; min-height: 44px; border-radius: 999px; color: var(--t-ink-soft); }

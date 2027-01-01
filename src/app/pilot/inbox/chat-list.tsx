@@ -140,7 +140,7 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
     <section {...around} aria-label={words.title} onClickCapture={settledPress}>
       {view === "requests" && rows?.length ? <p className="mb-sm text-control text-ink-soft">These people wrote to you and wait for your yes. They can’t see if you have read it.</p> : null}
       {view === "received" ? <h2 tabIndex={-1} className="mb-xs text-control font-semibold focus-ring">{words.title}</h2> : null}
-      {view === "received" && rows?.length ? <p className="mb-sm text-control text-ink-soft">Somebody wrote these to you, and no chat shows them now. Perhaps one of you left it or blocked the other, or they have no profile any more. We can’t show the words here. A moderator who gets your report can read them.</p> : null}
+      {view === "received" && rows?.length ? <p className="mb-sm text-control text-ink-soft">Somebody wrote these to you, and no chat shows them now. Perhaps one of you isn’t in it any more, one of you blocked the other, or they have no profile any more. We can’t show the words here. A moderator who gets your report can read them.</p> : null}
       <p ref={status} role="status" tabIndex={-1} className="mb-sm text-control focus-ring empty:mb-0">{said || (rows === null && task !== null ? "Loading…" : "")}</p>
       {isAtFoot ? null : failed}
       {rows?.length ? (
@@ -163,6 +163,8 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
 function ChatLink({ row }: { row: ChatRow }) {
   // Nobody has anything to answer once the first message was taken back.
   const state = row.state === "waiting" && row.last?.state === "removed" ? null : STATE_WORDS[row.state];
+  const { last } = row;
+  const by = last?.state !== "shown" ? null : last.mine ? "You: " : "by" in last ? <><bdi>{nameOf(last.by)}</bdi>: </> : null;
   return (
     <Link href={chatHref(row.chatId)} prefetch={false} className={`${styles.chat} focus-ring`}>
       <span className={styles.chatHead}>
@@ -170,10 +172,10 @@ function ChatLink({ row }: { row: ChatRow }) {
         <span className={styles.time}>{when(row.at)}</span>
       </span>
       <span className={styles.chatLine}>
-        <span className={styles.last} data-unread={row.unread > 0 || undefined}>{row.last?.mine && row.last.state === "shown" ? "You: " : null}<bdi>{lastLine(row)}</bdi></span>
+        <span className={styles.last} data-unread={row.unread > 0 || undefined}>{by}<bdi>{lastLine(row)}</bdi></span>
         {row.unread > 0 ? <span className={styles.count}>{countWords(row.unread)}<span className="sr-only"> new</span></span> : null}
       </span>
-      {state ? <span className={styles.state}>{state}</span> : null}
+      {isRoom(row) || state ? <span className={styles.state}>{[isRoom(row) ? "Club" : null, state].filter(Boolean).join(" · ")}</span> : null}
     </Link>
   );
 }

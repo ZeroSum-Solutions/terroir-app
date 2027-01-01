@@ -41,6 +41,11 @@ describe("what an open page holds of a chat", () => {
     expect(ids(withNewest(deep, answer([], null)))).toBe("");
   });
 
+  it("is the answer alone when nothing lies before that, so that whoever left no other sign goes", () => {
+    const all = withNewest(null, answer([1, 2, 3], null));
+    expect(ids(withNewest(all, answer([2, 3, 4], null)))).toBe("m2 m3 m4");
+  });
+
   it("holds an unbroken stretch when a page of older ones reaches into it", () => {
     expect(ids(withOlder(start, answer([2, 3, 4], "before 2")))).toBe("m2 m3 m4 m5 m6");
   });
