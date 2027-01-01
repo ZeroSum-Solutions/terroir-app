@@ -1,21 +1,29 @@
 "use client";
 
 import Link from "next/link";
-import { useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
-import type { OwnBottle } from "@/domains/pilot/bottles/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 
 import { choiceTails } from "../collection/choice-names";
 import { useFocusTrail } from "../people/use-focus-trail";
 import { useRetryOnReconnect } from "../shell/connection-notice";
 import type { Refused } from "./bottles-api";
-import { stateWords, vintageWords } from "./history-words";
+import {
+  buildGoneStatusChips,
+  GONE_FILTER_MIN_ROWS,
+  GoneBottleFilters,
+  goneRowWords,
+  indexGoneBottles,
+  matchGoneSearch,
+  selectGoneBottles,
+  type GoneStatusFilter,
+} from "./gone-filters";
 import { Failed, SignedInOnly } from "./signed-in-only";
 import { ToCollection } from "./to-collection";
 import { useBottlePages } from "./use-bottle-pages";
-import { useGoOn } from "./use-go-on";
+import { focusIsFree, useGoOn } from "./use-go-on";
 
 const TITLE = "Bottles that left";
 const FAILED = "We couldn’t load these bottles. Check the connection, then try again.", OVER = "We couldn’t load more of these bottles. Try again to load them from the start.";
@@ -31,43 +39,167 @@ const FINAL: ReadonlySet<string> = new Set<Refused["code"]>(["not_ready", "SETUP
 function Gone({ accountId, check }: { accountId: string; check: number }) {
   const { held, task, problem, read } = useBottlePages({ view: "gone" }, accountId, check);
   const heading = useRef<HTMLHeadingElement>(null), list = useRef<HTMLUListElement>(null), retry = useRef<HTMLButtonElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null), moreRef = useRef<HTMLButtonElement>(null);
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<GoneStatusFilter>("all");
   const goOn = useGoOn(list, retry, task !== null);
   const isFinal = problem !== null && FINAL.has(problem.refused.code), failed = isFinal ? null : problem;
+
+  const rows = useMemo(() => held?.rows ?? [], [held]);
+  const isMore = held !== null && held.last.next !== null;
+  const tailOf = useMemo(
+    () => choiceTails(rows.map((bottle) => ({ id: bottle.bottleId, name: Object.values(goneRowWords(bottle)).join("\n") }))),
+    [rows],
+  );
+  const indexed = useMemo(() => indexGoneBottles(rows, tailOf), [rows, tailOf]);
+  const searchMatched = useMemo(() => matchGoneSearch(indexed, query), [indexed, query]);
+  const chips = useMemo(() => buildGoneStatusChips(indexed, searchMatched, statusFilter), [indexed, searchMatched, statusFilter]);
+  const visibleRows = useMemo(() => selectGoneBottles(searchMatched, statusFilter), [searchMatched, statusFilter]);
+
+  const hasFilters = query !== "" || statusFilter !== "all";
+  const showControls = held !== null && (rows.length >= GONE_FILTER_MIN_ROWS || hasFilters);
+  const showChips = showControls && chips.length > 0;
+
+  const restoreFocus = useRef(false);
+  const filterHadFocus = useRef(false);
+  const wasVisible = useRef({ controls: showControls, chips: showChips });
+  const beforeMore = useRef<{ ids: ReadonlySet<string>; focus: Element | null } | null>(null);
+
+  useEffect(() => {
+    const next = { controls: showControls, chips: showChips };
+    const prev = wasVisible.current;
+    wasVisible.current = next;
+    const anyCollapsed = (prev.controls && !next.controls) || (prev.chips && !next.chips);
+    if (restoreFocus.current) {
+      restoreFocus.current = false;
+      filterHadFocus.current = false;
+      (searchRef.current ?? heading.current)?.focus();
+    } else if (anyCollapsed) {
+      const shouldRestore = filterHadFocus.current;
+      if (!next.controls) filterHadFocus.current = false;
+      const at = document.activeElement;
+      if (shouldRestore && (!at || at === document.body)) {
+        ((next.controls ? searchRef.current : null) ?? heading.current)?.focus();
+      }
+    }
+  }, [showControls, showChips, query, statusFilter]);
+
+  useEffect(() => {
+    if (beforeMore.current === null || task !== null) return;
+    const { ids, focus } = beforeMore.current;
+    beforeMore.current = null;
+    const section = heading.current?.closest("section") ?? null;
+    if (!focusIsFree(section, focus)) return;
+    if (failed !== null) {
+      retry.current?.focus({ preventScroll: true });
+      return;
+    }
+    const firstNewIndex = visibleRows.findIndex(({ bottle }) => !ids.has(bottle.bottleId));
+    if (firstNewIndex >= 0) {
+      (list.current?.children[firstNewIndex] as HTMLElement | undefined)?.focus({ preventScroll: true });
+    } else if (isMore && problem === null) {
+      moreRef.current?.focus({ preventScroll: true });
+    } else if (visibleRows.length > 0) {
+      (list.current?.children[visibleRows.length - 1] as HTMLElement | undefined)?.focus();
+    } else {
+      (searchRef.current ?? heading.current)?.focus();
+    }
+  }, [task, failed, visibleRows, isMore, problem]);
+
   function again(isOnButton: boolean) {
     if (failed === null) return;
     // The button goes while the list is read.
-    if (isOnButton && failed.task === "more") goOn(); else if (isOnButton) heading.current?.focus({ preventScroll: true });
+    if (isOnButton && failed.task === "more") {
+      if (hasFilters) beforeMore.current = { ids: new Set(visibleRows.map(({ bottle }) => bottle.bottleId)), focus: document.activeElement };
+      else goOn();
+    } else if (isOnButton) {
+      heading.current?.focus({ preventScroll: true });
+    }
     void read(failed.task);
   }
   useRetryOnReconnect(failed !== null, () => again(document.activeElement === retry.current));
   // After the effects that move the focus themselves. A return to the tab reads again, and then "Try again" goes, or a row that was put back elsewhere.
   const trail = useFocusTrail();
 
-  const rows = held?.rows ?? [], isMore = held !== null && held.last.next !== null;
-  const tailOf = choiceTails(rows.map((bottle) => ({ id: bottle.bottleId, name: Object.values(rowWords(bottle)).join("\n") })));
+  const clearSearch = () => { restoreFocus.current = true; setQuery(""); };
+  const clearAll = () => { restoreFocus.current = true; setQuery(""); setStatusFilter("all"); };
+
+  const emptyFilteredMessage = rows.length === 0
+    ? "No bottles are loaded right now."
+    : failed !== null
+      ? failed.task === "more"
+        ? "No loaded bottle matches these filters. Try again below to load more, or clear filters."
+        : "No loaded bottle matches these filters. Try again below to reload from the start, or clear filters."
+      : isMore && problem === null
+        ? "No loaded bottle matches these filters. Show more bottles to check further back, or clear filters."
+        : "No loaded bottle matches these filters.";
+  const liveStatus = !hasFilters || held === null ? ""
+    : visibleRows.length === 0 ? emptyFilteredMessage
+    : `Showing ${visibleRows.length} of ${rows.length} loaded ${rows.length === 1 ? "bottle" : "bottles"}`;
+
   return (
     <section aria-labelledby="gone" tabIndex={-1} className="focus-ring" {...trail}>
       <h1 ref={heading} id="gone" tabIndex={-1} className="font-serif focus-ring">{TITLE}</h1>
+      <p aria-live="polite" aria-atomic="true" className="sr-only">{liveStatus}</p>
       <div className="my-md grid justify-items-start gap-md">
         {rows.length === 0 && task !== null ? <p role="status" className="text-control text-ink-soft">Loading…</p> : null}
         {/* Said only when it is known, and aloud, because whoever tried again waits for it. */}
-        {held !== null && rows.length === 0 && !isMore && task === null && problem === null ? <p role="status" className="text-control">None of your bottles has left.</p> : null}
+        {held !== null && rows.length === 0 && !isMore && task === null && problem === null && !hasFilters ? <p role="status" className="text-control">None of your bottles has left.</p> : null}
         {rows.length > 0 ? (
           <>
             <p className="text-control">These are no longer in your collection. Open one to see where it has been. A sealed bottle that you took out can be put back there.</p>
             <p className="text-control text-ink-soft">Only you can see this.</p>
-            <ul ref={list} className="w-full">
-              {rows.map((bottle) => (
-                <li key={bottle.bottleId} tabIndex={-1} className="border-t border-rule focus-ring"><Row bottleId={bottle.bottleId} {...rowWords(bottle)} tail={tailOf(bottle.bottleId)} /></li>
-              ))}
-            </ul>
           </>
+        ) : null}
+        {showControls ? (
+          <div
+            className="w-full"
+            onFocusCapture={() => { filterHadFocus.current = true; }}
+            onBlurCapture={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) filterHadFocus.current = false; }}
+          >
+            <GoneBottleFilters
+              searchRef={searchRef}
+              query={query}
+              onQuery={setQuery}
+              onClearQuery={clearSearch}
+              status={statusFilter}
+              chips={chips}
+              onStatus={setStatusFilter}
+              hasFilters={hasFilters}
+              hasMatches={visibleRows.length > 0}
+              onClearAll={clearAll}
+            />
+          </div>
+        ) : null}
+        {liveStatus && visibleRows.length > 0 ? (
+          <p aria-hidden="true" className="text-body-sm text-ink-soft">{liveStatus}</p>
+        ) : null}
+        {visibleRows.length > 0 ? (
+          <ul ref={list} className="w-full">
+            {visibleRows.map(({ bottle, what, now, tail }) => (
+              <li key={bottle.bottleId} tabIndex={-1} className="border-t border-rule focus-ring">
+                <Row bottleId={bottle.bottleId} what={what} now={now} tail={tail} />
+              </li>
+            ))}
+          </ul>
+        ) : held !== null && hasFilters ? (
+          <div className="flex w-full flex-wrap items-center justify-between gap-sm rounded-card border border-rule bg-surface-raised p-md">
+            <p className="text-control text-ink-soft">{emptyFilteredMessage}</p>
+            <PressButton size="sm" onClick={clearAll}>Clear filters</PressButton>
+          </div>
         ) : null}
         {isMore && problem === null ? (
           // While all of it is read again, on a return to the tab, a disabled button would lose the focus.
           <PressButton
+            ref={moreRef}
             busy={task === "more"} aria-disabled={task === "all" || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:text-ink-disabled"
-            onClick={() => { if (task === null) { goOn(); void read("more"); } }}
+            onClick={() => {
+              if (task === null) {
+                if (hasFilters) beforeMore.current = { ids: new Set(visibleRows.map(({ bottle }) => bottle.bottleId)), focus: document.activeElement };
+                else goOn();
+                void read("more");
+              }
+            }}
           >Show more bottles</PressButton>
         ) : null}
         {failed !== null ? <Failed retry={retry} words={failedWords(failed.refused, rows.length > 0)} onRetry={() => again(true)} /> : null}
@@ -83,10 +215,7 @@ function failedWords({ code, words }: Refused, hasRows: boolean): string {
   return code === "BOTTLES_REQUEST_INVALID" || code === "unknown" ? FAILED : words;
 }
 
-/** The page says already that they left. */
-const rowWords = ({ wine, ...bottle }: OwnBottle) => ({ what: `${wine.producerName}, ${wine.wineName}, ${vintageWords(wine)}`, now: stateWords({ ...bottle, gone: false }) });
-
-function Row({ bottleId, what, now, tail }: ReturnType<typeof rowWords> & { bottleId: string; /** The end of its id, when another row has the same words. */ tail: string }) {
+function Row({ bottleId, what, now, tail }: ReturnType<typeof goneRowWords> & { bottleId: string; /** The end of its id, when another row has the same words. */ tail: string }) {
   const href = `/pilot/bottles?id=${bottleId}`;
   return (
     <Link href={href} prefetch={false} onClick={guarded(href)} className="block min-h-11 py-sm text-control wrap-anywhere focus-ring">
