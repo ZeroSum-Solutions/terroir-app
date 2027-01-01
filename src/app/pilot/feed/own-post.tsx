@@ -21,7 +21,7 @@ export function OwnPost({ post, sender, onChanged, onDeleted }: { post: Post; se
     <section aria-label="Your post" className="grid justify-items-start gap-md border-t border-rule pt-md">
       {canNarrow && post.postVersion !== null ? <FewerReaders post={post} version={post.postVersion} sender={sender} onChanged={onChanged} /> : null}
       <div className={canNarrow ? "w-full border-t border-rule pt-md" : "w-full"}>
-        <AskFirst name="Delete post" label="Delete this post" ask="Its words and photos go for everybody, and that can't be undone. Comments below it stay." yes="Delete it" keep="Keep it"
+        <AskFirst name="Delete post" label="Delete this post" ask="Its words, wines and photos go for everybody, and that can't be undone. Comments below it stay." yes="Delete it" keep="Keep it"
           busy={sender.busy} sending={sender.sending === slot}
           onYes={async () => {
             const outcome = await sender.send(slot, { kind: "delete_post", postId: post.postId });

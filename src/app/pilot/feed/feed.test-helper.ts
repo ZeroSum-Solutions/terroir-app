@@ -77,7 +77,8 @@ function carryOut(command: FeedCommand): object | FeedRefusalCode {
   const mine = feed.posts.find((post) => post.writer.account === server.account)?.writer ?? writers.get(server.account!) ?? writer;
   if (command.kind === "create_post") {
     const photos = (command.photos?.photos ?? []).map((photo) => ({ ...photo, width: 40, height: 30 }));
-    return { postId: addPost(mine, command.text, { audience: command.audience, photos }).id, postVersion: 1 };
+    const wines = command.wines.map((wine) => ({ ...wine, producer: "Clos Exemple", name: "Cuvée Modèle", vintage: null, style: null }));
+    return { postId: addPost(mine, command.text, { audience: command.audience, photos, wines }).id, postVersion: 1 };
   }
   if (command.kind === "add_comment") {
     const post = feed.posts.find((one) => one.id === command.postId && !one.deleted);
