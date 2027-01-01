@@ -164,6 +164,25 @@ describe("your producers", () => {
     expect([document.getElementById("own-invites"), document.activeElement?.textContent]).toEqual([null, "Your teams"]);
   });
 
+  it("goes on at the teams when a team went with its button, also while the claims are asked for again", async () => {
+    const pageId = await team();
+    await invite(pageId);
+    const { rows: [waits] } = (await server.world.as(bo.accountId).read({ view: "my_invites" }) as { value: { rows: { inviteId: string }[] } }).value;
+    await run(server.world, bo.accountId, { kind: "answer_invite", pageId, inviteId: waits.inviteId, accept: true });
+    const never = () => new Promise<Response>(() => undefined);
+    server.nextRead = [undefined, undefined, lost(), never(), undefined, undefined, never()];
+    await open(<YourProducers />);
+    button("Try again")!.focus();
+    await press("Try again");
+    button("Leave the team")!.focus();
+    await press("Leave the team");
+    await run(server.world, ana.accountId, { kind: "remove_member", pageId, memberId: bo.memberId });
+    await click(dialog()!.querySelector('[data-tone="danger"]')!);
+    await settle();
+    await press("Not now");
+    expect([dialog(), button("Leave the team"), document.activeElement?.textContent]).toEqual([null, undefined, "Your teams"]);
+  });
+
   it("lists the person's claims with what became of each, and takes back only one that waits", async () => {
     const [won, waiting] = [await add("One"), await add("Two")];
     await run(server.world, bo.accountId, { kind: "claim", pageId: won, statement: "Mine." }, { kind: "claim", pageId: waiting, statement: "Mine too." });

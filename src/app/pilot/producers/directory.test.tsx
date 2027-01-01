@@ -128,6 +128,22 @@ describe("the directory", () => {
     expect([status(), document.activeElement]).toEqual([["The first 50 producers"], document.body]);
   });
 
+  it("leaves the focus alone when something else is asked while the first rows are asked for again", async () => {
+    await add("House 1");
+    const answer = Promise.withResolvers<undefined>();
+    server.nextRead = [lost(), new Promise<Response>(() => undefined), answer.promise];
+    await open(<Directory />);
+    button("Try again")!.focus();
+    await press("Try again");
+    search().focus();
+    await type(search(), "house");
+    await settle(300);
+    search().blur();
+    await act(async () => answer.resolve(undefined));
+    await settle();
+    expect([rows().length, document.activeElement]).toEqual([1, document.body]);
+  });
+
   it("says above the old rows that a search failed, and goes on at the first answer", async () => {
     for (let i = 10; i < 20; i += 1) await add(`House ${i}`).catch(async () => { ana = await server.world.join(`p${i}`); });
     await open(<Directory />);

@@ -62,6 +62,19 @@ describe("the moderators' list of claims", () => {
       expect([button("Try again"), document.activeElement?.textContent]).toEqual([undefined, "Past"]);
     });
 
+    it("goes on at the first claim also when the reader pressed plain text meanwhile", async () => {
+      const answer = Promise.withResolvers<undefined>();
+      server.nextRead = [lost(), answer.promise];
+      await open("waiting");
+      await again();
+      const around = document.body.firstElementChild as HTMLElement;
+      around.tabIndex = -1;
+      around.focus();
+      await act(async () => answer.resolve(undefined));
+      await settle();
+      expect([first() === null, document.activeElement]).toEqual([false, first()]);
+    });
+
     it("goes on at the first claim when a return to the tab took the place of the answer", async () => {
       server.nextRead = [lost(), new Promise<Response>(() => undefined)];
       await open("waiting");
@@ -82,7 +95,8 @@ describe("the moderators' list of claims", () => {
       await settle();
       expect([place()!.closest("[hidden]") === null, document.activeElement]).toEqual([false, document.body]);
       server.accountDown = false;
-      await comeBack();
+      // The page's own button, the only one that isn't hidden. It goes with the notice.
+      await again();
       expect([place()!.closest("[hidden]"), document.activeElement]).toEqual([null, place()]);
     });
   });
