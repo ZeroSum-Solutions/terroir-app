@@ -1,23 +1,28 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
-import { CLUB_AREA_MAX, clubsFindTextSchema, type ClubsRead } from "@/domains/pilot/clubs/port";
+import { CLUB_AREA_MAX, clubsFindTextSchema, type ClubPlace, type ClubsRead } from "@/domains/pilot/clubs/port";
 import { askForAge } from "@/lib/pilot/age-visit";
 import { guarded } from "@/lib/pilot/guarded-link";
 
 import { TextField } from "../people/form-parts";
+import { useFocusTrail } from "../people/use-focus-trail";
 import { usePressGuard } from "../safety/settled-press";
 import { CARD } from "../setup/setup-api";
+import { ClubActions } from "./club-actions";
 import { ClubLink, ClubList } from "./club-list";
 import { ClubsProblem, ClubsReader } from "./clubs-reader";
-import { CLUB_PAGE, CLUBS_HOME } from "./clubs-words";
+import { CLUB_PAGE, CLUBS_HOME, mineNote, PLACE_WORDS } from "./clubs-words";
+import { useMayGoOn } from "./last-press";
+import { useClubsCommand, type ClubsSender } from "./use-clubs-command";
 import { useClubsRead } from "./use-clubs-read";
+import { useActed, useLastDone } from "./use-last-done";
 
-/** A way to find a club. */
+/** The person's own clubs, and a way to find others. */
 export function ClubsHome() {
   // The way to sign in names this address, so it is drawn again with it.
   useSearchParams();
@@ -38,7 +43,10 @@ function Home({ accountId, check, onShown }: { accountId: string | null; check: 
   const found = useClubsRead({ view: "clubs", text }, accountId, check);
   const router = useRouter(), form = useRef<HTMLFormElement>(null);
   const { moved, settledPress } = usePressGuard();
-  const code = found.problem?.code;
+  const code = found.problem?.code, isUnread = found.busy || code === "unknown", [wasShut, setWasShut] = useState(false);
+  // Without an age answer no club opens for them. That stays so until a read says otherwise.
+  const isShut = code === "PEOPLE_AGE_NEEDED" || (wasShut && isUnread);
+  if (isShut !== wasShut) setWasShut(isShut);
   const foundText = foundWords(found.value, text) ?? (found.problem ? "" : "Loading…");
   // What is wrong with the field goes for good when another search shows.
   if (wrong && wrong.text !== text) setWrong(null);
@@ -64,8 +72,8 @@ function Home({ accountId, check, onShown }: { accountId: string | null; check: 
   }
 
   if (code === "not_ready") return <ClubsProblem problem={found.problem!} />;
-  return (
-    <div className="grid gap-lg" onClickCapture={settledPress}>
+  const page = (
+    <>
       {/* Above the list, so that it stays where it is as the clubs come. */}
       <div><Link href={CLUB_PAGE} onClick={guarded(CLUB_PAGE)} className={SECONDARY_LINK}>Start a club</Link></div>
       <section className={CARD}>
@@ -82,6 +90,11 @@ function Home({ accountId, check, onShown }: { accountId: string | null; check: 
         {found.problem && !found.problem.ofMore ? <div className="mt-md"><ClubsProblem problem={found.problem} of="clubs to find" onRetry={() => void found.read()} /></div> : null}
         <ClubList list={found} keyOf={(club) => club.clubId} more="Show more clubs">{(club) => <ClubLink club={club} />}</ClubList>
       </section>
+    </>
+  );
+  return (
+    <div className="grid gap-lg" onClickCapture={settledPress}>
+      {accountId === null ? page : <WithMyClubs accountId={accountId} check={check} moved={moved} isShut={isShut}>{page}</WithMyClubs>}
     </div>
   );
 }
@@ -93,4 +106,71 @@ function foundWords(value: ClubsRead<"clubs"> | null, text: string | undefined):
   if (text === undefined) return count === 0 ? "There are no clubs to find yet." : "";
   if (count === 0) return `We found no club with “${text}” in its name, town or region. Private clubs don’t show here.`;
   return `${value.next ? "More than " : ""}${count === 1 ? "1 club" : `${count} clubs`} found for “${text}”.`;
+}
+
+/**
+ * The person's own clubs above the rest of the page. The rest waits for them, or they would shove it down under a finger. There
+ * is no such list for somebody who is in no club: the search is their way in.
+ */
+function WithMyClubs({ accountId, check, moved, isShut, children }: {
+  accountId: string; check: number; moved: () => void; /** This person can't open a club's page now, but may still leave a club. */ isShut: boolean; children: ReactNode;
+}) {
+  const mine = useClubsRead({ view: "mine" }, accountId, check), { value, mark, problem, busy, read } = mine, rows = value?.rows ?? [];
+  const reread = () => void read(), sender = useClubsCommand(accountId, { shows: mark, reread, check });
+  const { last, isFresh, done, drop } = useLastDone<{ words: string }>(check, mark), { isActed, act } = useActed(mark);
+  const [pressed, setPressed] = useState<string | null>(null), line = useRef<HTMLParagraphElement>(null), mayGoOn = useMayGoOn();
+  const [isOpen, setIsOpen] = useState(false), [wasShown, setWasShown] = useState(false);
+  if (!isOpen && (value || problem)) setIsOpen(true);
+  // Nobody hears that they have no clubs because they haven't joined. An account that is turned off has clubs that it can't show.
+  const unread = problem?.code === "unknown" || problem?.code === "SETUP_ACTOR_DISABLED" ? problem : null;
+  // About a club that has left the list.
+  const gone = sender.problem && !rows.some(({ clubId }) => clubId === pressed) ? sender.problem : null;
+  const said = last && isFresh ? last.words : "", isAgain = wasShown && value === null && busy;
+  const isShown = said !== "" || unread !== null || gone !== null || rows.length > 0 || isAgain;
+  if (isShown !== wasShown) setWasShown(isShown);
+  const drawn = JSON.stringify([value, said, unread?.words, isAgain, sender.problem?.words, isShut]);
+  useLayoutEffect(() => { moved(); }, [moved, drawn]);
+  // The button that was pressed goes, so the reader goes on at what it did.
+  useEffect(() => { if (last && mayGoOn(line.current)) line.current?.focus(); }, [last, mayGoOn]);
+  const trail = useFocusTrail();
+  if (!isOpen) return <p role="status" className="text-control text-ink-soft">Loading…</p>;
+  return (
+    <div tabIndex={-1} className="grid gap-lg outline-none" {...trail}>
+      {isShown ? (
+        <section className={CARD}>
+          <h2 tabIndex={-1} className="font-serif text-subheading focus-ring">Your clubs</h2>
+          <p ref={line} role="status" tabIndex={-1} className="mt-sm text-control font-medium empty:hidden focus-ring">{said || (isAgain ? "Loading…" : "")}</p>
+          {gone ? <div className="mt-sm"><ClubsProblem problem={gone} /></div> : null}
+          {unread && !unread.ofMore ? <div className="mt-sm"><ClubsProblem problem={unread} of="your clubs" onRetry={reread} /></div> : null}
+          <ClubList list={mine} keyOf={(row) => row.clubId} more="Show more of your clubs">
+            {(row) => (row.club && !isShut ? <ClubLink club={row.club} note={mineNote(row)} /> : (
+              <WayOut
+                row={row} sender={{ ...sender, problem: pressed === row.clubId ? sender.problem : null, send: (command) => { setPressed(row.clubId); drop(); return sender.send(command); } }}
+                above={unread?.words} isOld={isActed(row.clubId)} onDone={(words) => { done({ words }); act(row.clubId); reread(); }} onAsk={() => { drop(); reread(); }}
+              />
+            ))}
+          </ClubList>
+        </section>
+      ) : null}
+      {children}
+    </div>
+  );
+}
+
+/** A club without a page for this person, so the ways out of it stand here: a moderator took it down, or they have to confirm their age first. */
+function WayOut({ row, sender, above, isOld, onDone, onAsk }: {
+  row: ClubsRead<"mine">["rows"][number]; /** Its problem is about this club. */ sender: ClubsSender; /** What a notice above the list says. */ above: string | undefined;
+  /** Something was done here, and the list hasn't been read since. */ isOld: boolean; onDone: (words: string, place: ClubPlace) => void; onAsk: () => void;
+}) {
+  const id = useId(), { clubId, club, place, since, can } = row, day = new Date(since).toLocaleDateString("en-US", { dateStyle: "long" });
+  return (
+    <div role="group" aria-labelledby={id} className="grid gap-sm py-xs">
+      {club ? <p id={id} className="wrap-anywhere"><bdi className="font-semibold">{club.name}</bdi>{isOld ? null : <span className="block font-medium">{mineNote(row)}</span>}</p> : (
+        // Nothing names the club, so the day tells two of them apart. Whoever runs it may have come in long before they did.
+        <p id={id}>A moderator took this club down. {isOld ? null : <span className="block font-medium">{PLACE_WORDS[place]} · {place === "organiser" ? "in it since" : "since"} {day}</span>}</p>
+      )}
+      {sender.problem ? <ClubsProblem problem={sender.problem} /> : null}
+      {isOld ? null : <ClubActions clubId={clubId} place={place} can={can} closed={club?.closed ?? false} access={club?.access ?? null} sender={sender} above={above} onDone={onDone} onAsk={onAsk} />}
+    </div>
+  );
 }
