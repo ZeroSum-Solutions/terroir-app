@@ -102,7 +102,7 @@ function Chats({ wineId, editionId, accountId, onClose }: { wineId: string; edit
               <li key={chatId}>
                 <button type="button" data-row={chatId} className={`${styles.pick} focus-ring-inset`} onClick={() => take(chatId)}>
                   <bdi className="text-control font-medium">{nameOf(other)}</bdi>
-                  {other.state === "member" ? <span className="text-body-sm text-ink-soft">@{other.handle}</span> : null}
+                  {other.state === "member" ? <span className="text-body-sm text-ink-soft">@{other.handle}</span> : other.state === "club" ? <span className="text-body-sm text-ink-soft">Club</span> : null}
                 </button>
               </li>
             ))}

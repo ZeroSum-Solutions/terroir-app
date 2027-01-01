@@ -18,7 +18,9 @@ import { RequestAnswer } from "../request-answer";
 import { stops } from "../stopped";
 import { useWhileHere } from "../use-inbox-command";
 import { AboutChat } from "./about-chat";
+import { AboutRoom } from "./about-room";
 import styles from "./chat.module.css";
+import { ClubRoom } from "./club-room";
 import { Composer } from "./composer";
 import { MessageList } from "./message-list";
 import { isUnsent } from "./outbox";
@@ -37,19 +39,21 @@ const STANDS: Record<Chat["state"], string | null> = {
   request: "This is a request. They can’t see if you have read this.",
   closed: "You can read this chat, but you can’t write in it now.",
 };
+const CLUB_CLOSED = "This club is closed, so nobody can write here any more.";
 
-/** One chat of the signed-in person, by the id in the address, or a first message to the person in the address. */
+/** One chat of the signed-in person, by the id in the address, or a first message to the person in the address, or the room of the club there. */
 export function ChatScreen() {
   const asked = useSearchParams();
   const id = chatIdSchema.safeParse(asked.get("id")).data;
   const memberId = memberIdSchema.safeParse(asked.get("with")).data;
-  /** The chat that the page of a first message has led to, and the one that it has arrived in. */
+  const clubId = chatIdSchema.safeParse(asked.get("club")).data;
+  /** The chat that the page of a first message or of a club has led to, and the one that a first message has arrived in. */
   const [led, setLed] = useState<string | null>(null);
   const [made, setMade] = useState<{ chatId: string; check: number } | null>(null);
   const madeIn = made?.chatId;
   // Once that chat is left it is no news any more, also on the way back, nor once it is asked again who is here.
   useEffect(() => (id !== undefined && id === madeIn ? () => setMade(null) : undefined), [id, madeIn]);
-  if (id === undefined && memberId === undefined) return <NoChat />;
+  if (id === undefined && memberId === undefined && clubId === undefined) return <NoChat />;
   return (
     <SignedInOnly why="Sign in to read and answer your messages.">
       {(accountId, check) => (
@@ -57,7 +61,8 @@ export function ChatScreen() {
           {/* The page of the first message goes as soon as it has arrived, and this stays. */}
           <p role="status" className="sr-only">{id !== undefined && id === madeIn && made?.check === check ? "Your message was sent" : ""}</p>
           {id !== undefined ? <Open key={`${accountId} ${id}`} chatId={id} accountId={accountId} check={check} isLed={id === led} />
-            : <WithPerson key={`${accountId} ${memberId}`} memberId={memberId!} accountId={accountId} check={check} onLed={setLed} onMade={(chatId) => setMade({ chatId, check })} />}
+            : memberId !== undefined ? <WithPerson key={`${accountId} ${memberId}`} memberId={memberId} accountId={accountId} check={check} onLed={setLed} onMade={(chatId) => setMade({ chatId, check })} />
+              : <ClubRoom key={`${accountId} ${clubId}`} clubId={clubId!} accountId={accountId} check={check} onLed={setLed} />}
         </>
       )}
     </SignedInOnly>
@@ -102,7 +107,7 @@ function useAskAgain(memberId: string | null, accountId: string, check: unknown)
   return may;
 }
 
-type OpenProps = { chatId: string; accountId: string; check: unknown; /** The reader comes here from its first message. */ isLed: boolean; };
+type OpenProps = { chatId: string; accountId: string; check: unknown; /** The reader comes here from its first message, or from its club. */ isLed: boolean; };
 function Open({ chatId, accountId, check, isLed }: OpenProps) {
   const { page, around, retry, goOn, goOnAfter } = useGoingOn();
   const { held, gone, task, problem, again, older, newest, removed } = useChat(chatId, accountId, check, () => page.current?.querySelector("dialog[open]") != null);
@@ -128,6 +133,7 @@ function Open({ chatId, accountId, check, isLed }: OpenProps) {
   const { shown, entries } = outbox;
   const onEnd = useSeen(gone ? null : held, accountId);
   const onDeleted = useCallback((messageId: string) => { removed(messageId); void again(); }, [removed, again]);
+  const onApart = useCallback(() => void again(), [again]);
   /** Why a no changed nothing. The answer that shows the open chat takes the question away, with what it said. */
   const [said, setSaid] = useState("");
   const readFor = (to: "field" | "newest") => void goOnAfter(again(), to);
@@ -140,7 +146,7 @@ function Open({ chatId, accountId, check, isLed }: OpenProps) {
   const showsNone = held?.chat.state === "waiting" && held.next === null && held.messages.every((message) => !message.mine || message.state === "removed");
   const asksOf = held && showsNone && !isRoom(held.chat) && held.chat.other.state !== "former" ? held.chat.other.memberId : null;
   const askAgain = useAskAgain(asksOf, accountId, check);
-  const settledPress = useChatPress(`${held?.chat.state} ${held?.messages.at(-1)?.messageId} ${gone} ${askAgain} ${problem?.words}`, entries);
+  const settledPress = useChatPress(`${held?.chat.state} ${held?.messages.at(0)?.messageId} ${held?.messages.at(-1)?.messageId} ${held?.messages.length} ${gone} ${askAgain} ${problem?.words}`, entries);
 
   if (problem && stops(problem)) return <StoppedChat refused={problem} outbox={outbox} page={{ ...around, onClickCapture: settledPress }} />;
   if (isMissing && held === null) return <div {...around} className={styles.chat} onClickCapture={settledPress}><OutgoingList {...outgoing} canSend={false} canWrite={false} /><NoChat /></div>;
@@ -159,9 +165,9 @@ function Open({ chatId, accountId, check, isLed }: OpenProps) {
   const mode = !canWrite ? null : chat.state === "open" ? "at_once" : entries.length > 0 ? null : "as_request";
   const canCarry = chat.state === "closed" && !gone && chat.other.state === "member";
   // Another first message is on its way, and says itself how it stands.
-  const stands = gone ? "This chat isn’t there any more. What you see stays until you close the page, so you can still report a message."
+  const stands = gone ? `This ${isRoom(chat) ? "room" : "chat"} isn’t there any more. What you see stays until you close the page, so you can still report a message.`
     : showsNone && entries.length > 0 ? null : showsNone && askAgain === "unreachable" ? "You can’t write to them now."
-      : chat.state === "closed" && held.messages.length === 0 ? "You can’t write in this chat now." : STANDS[chat.state];
+      : isRoom(chat) ? (chat.state === "closed" ? CLUB_CLOSED : null) : chat.state === "closed" && held.messages.length === 0 ? "You can’t write in this chat now." : STANDS[chat.state];
   const foot = (
     <>
       {failed}
@@ -176,9 +182,9 @@ function Open({ chatId, accountId, check, isLed }: OpenProps) {
   return (
     <div {...around} className={styles.chat} onClickCapture={settledPress}>
       {mode ? <button type="button" className="shell-skip focus-ring" onClick={() => page.current?.querySelector("textarea")?.focus()}>Go to the place to write</button> : null}
-      {isRoom(chat) ? <h2 data-heading tabIndex={-1} className={`${styles.name} focus-ring`}>{name}</h2> : <AboutChat chat={chat} accountId={accountId} gone={gone} unsent={unsent} isTakenBack={showsNone} rest={outbox.rest} onLeft={() => answeredSo(LIST)} onBlocked={() => leaveTo(LIST)} />}
+      {isRoom(chat) ? <AboutRoom room={chat} gone={gone} /> : <AboutChat chat={chat} accountId={accountId} gone={gone} unsent={unsent} isTakenBack={showsNone} rest={outbox.rest} onLeft={() => answeredSo(LIST)} onBlocked={() => leaveTo(LIST)} />}
       <MessageList held={held} accountId={accountId} name={name} gone={gone} isReadingOlder={task === "older"} older={older} olderProblem={problem?.task === "older" ? problem.words : null}
-        onDeleted={onDeleted} onEnd={onEnd} onTheirWay={entries.length}
+        onDeleted={onDeleted} onApart={onApart} onEnd={onEnd} onTheirWay={entries.length}
         foot={foot} dock={mode ? <Composer mode={mode} name={name} accountId={accountId} to={isRoom(chat) ? { kind: "room", chatId, from: held.me } : { kind: "chat", chatId }} draft={outbox.draft} write={outbox.write} wine={outbox.wine ?? null} choose={outbox.choose} post={(command) => { setSaid(""); outbox.post(command); }} /> : null}>
         <OutgoingList {...outgoing} canSend={canWrite || (chat.state === "request" && !gone)} canWrite={canWrite} takesPhotos={mode === "at_once"} canCarry={canCarry} canSettle={chat.state === "waiting" && !gone} />
       </MessageList>
