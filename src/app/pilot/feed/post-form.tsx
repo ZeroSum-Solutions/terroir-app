@@ -46,7 +46,7 @@ export function usePostDraft(sender: FeedSender, isOver = false) {
   };
 }
 export type PostDraft = ReturnType<typeof usePostDraft>;
-/** `at` is the photos as they were then: once they change, nothing is wrong until the next press. */
+/** `at` is the photos as they were then. */
 type Problem = { field: "words" | "audience" | "photos"; text: string; at: AttachedPhotos | null };
 
 /** Words, wines and photos, or only some of them, and who can read them. */
@@ -69,7 +69,9 @@ export function PostForm({ draft, accountId, sender, asPage = null, head, photoP
   const [choosingIn, setChoosingIn] = useState<number | null>(null), isChoosing = choosingIn === draft.round, wineOpener = useRef<HTMLButtonElement>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   useEffect(() => { words.current?.focus(); }, []);
-  const wrong = (field: Problem["field"]) => problem?.field === field && problem.at === photos ? problem.text : null;
+  // Once they change, nothing is wrong until the next press.
+  if (problem && problem.at !== photos) setProblem(null);
+  const wrong = (field: Problem["field"]) => problem?.field === field ? problem.text : null;
 
   function stop(field: Problem["field"], why: string) {
     setProblem({ field, text: why, at: photos });

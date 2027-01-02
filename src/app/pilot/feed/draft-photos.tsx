@@ -3,7 +3,7 @@
 import { PhotoPicker } from "../media/photo-picker";
 import type { PostDraft } from "./post-form";
 
-/** The photos of a post that is being written. The picker keeps the list itself, so it starts anew with each draft, and is never taken away while the draft stays. */
+/** The photos of a post that is being written. The picker keeps the list itself, so it starts anew with each draft. Whoever keeps the draft keeps this too, or the photos go. */
 export function DraftPhotos({ draft: { round, photos, setPhotos, writing }, accountId }: { draft: PostDraft; accountId: string }) {
   return (
     <PhotoPicker key={round} accountId={accountId} opened={[]} disabled={writing.isFixed} onChange={(value) => {

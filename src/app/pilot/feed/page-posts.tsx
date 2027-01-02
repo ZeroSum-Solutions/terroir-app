@@ -4,11 +4,12 @@ import { useCallback, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { FEED_REFUSALS } from "@/domains/pilot/feed/port";
+import { FEED_REFUSALS, type FeedCommand } from "@/domains/pilot/feed/port";
 import { recheckAccount } from "@/lib/pilot/page-account";
 import { OK_NOTICE } from "../people/form-parts";
 import { producerHref } from "../producers/producer-words";
 import { SafetySheet } from "../safety/safety-sheet";
+import { useSettledPress } from "../safety/settled-press";
 import { useOnClear, useSessionRevision } from "../setup/setup-api";
 import { DraftPhotos } from "./draft-photos";
 import { readPagePosts } from "./feed-api";
@@ -21,6 +22,7 @@ import type { ReadPosts } from "./use-rows";
 const OVER = "You can't write for this page now.", NOT_NOW = `${OVER} You may have left its team, or a moderator hid the page. Copy your words if you want to keep them.`;
 /** A photo of a page's post has no other use. So when its first post was saved after all, the next one can't have it. */
 const TWICE = "We had no answer to the first post with these photos, and it may be there already. Close this to look for it among the posts below. If it isn't there, take the photos out and add them again. Nothing was saved this time.";
+const photosOf = (command: FeedCommand) => command.kind === "create_post" ? (command.photos?.photos ?? []).map(({ mediaId }) => mediaId) : [];
 /** The page around finds out by itself who is here, and nothing below it says more about what was sent. */
 const TOLD = { onSomeoneElse: recheckAccount, onUnknown: () => {} };
 
@@ -57,14 +59,17 @@ function PostsNow({ onChanged, iFollow = "no", ...writing }: Props) {
 function WriteAs({ pageId, name, mayWrite, accountId, cleared, onChanged, onEmpty }: Props & { accountId: string; /** They can't, and nothing of theirs is left here. */ onEmpty: () => void }) {
   const { send, ...rest } = useFeedCommand(accountId, TOLD);
   /** A post may be there without a clear answer, so closing the form looks for it. */
-  const mayBeThere = useRef(false), sentPhotos = useRef(new Set<string>());
+  const mayBeThere = useRef(false), lost = useRef(new Set<FeedCommand>());
   const sender: FeedSender = {
     ...rest,
     send: async (slot, command) => {
       const outcome = await send(slot, command);
-      const photos = command.kind === "create_post" ? (command.photos?.photos ?? []).map(({ mediaId }) => mediaId) : [];
-      if (outcome && !outcome.ok && outcome.code === "MEDIA_NOT_FOUND" && photos.some((id) => sentPhotos.current.has(id))) { onChanged(); return { ...outcome, message: TWICE }; }
-      if (outcome && !outcome.ok && outcome.maybe) { mayBeThere.current = true; photos.forEach((id) => sentPhotos.current.add(id)); }
+      if (outcome && !outcome.ok && outcome.maybe) { mayBeThere.current = true; lost.current.add(command); }
+      // Not for the same one, sent again: had it been saved, that would have been the answer.
+      if (outcome && !outcome.ok && outcome.code === "MEDIA_NOT_FOUND" && [...lost.current].some((one) => one !== command && photosOf(one).some((id) => photosOf(command).includes(id)))) {
+        onChanged();
+        return { ...outcome, message: TWICE };
+      }
       if (!outcome || outcome.ok || outcome.code !== "FEED_NOT_FOUND") return outcome;
       onChanged();
       return { ...outcome, message: outcome.message.replace(FEED_REFUSALS.FEED_NOT_FOUND.message, NOT_NOW) };
@@ -74,6 +79,9 @@ function WriteAs({ pageId, name, mayWrite, accountId, cleared, onChanged, onEmpt
   const [isOpen, setIsOpen] = useState(false), [isShared, setIsShared] = useState(false);
   /** The photos stand in an element of their own, which moves into the sheet and stays when the sheet goes: also one that is still on its way. */
   const [apart, setApart] = useState<HTMLElement | null>(null);
+  // The sheet guards its own buttons this way, and doesn't hear of a press on the photos.
+  const settledPress = useSettledPress(`${isOpen} ${draft.writing.refused?.message}`);
+  const photos = apart ? createPortal(<div onClickCapture={settledPress}><DraftPhotos draft={draft} accountId={accountId} /></div>, apart) : null;
   const title = `Write as ${name}`;
   useOnClear(cleared, () => { draft.clear(); if (!mayWrite) onEmpty(); });
   if (isOpen && !mayWrite) setIsOpen(false);
@@ -82,16 +90,16 @@ function WriteAs({ pageId, name, mayWrite, accountId, cleared, onChanged, onEmpt
     if (mayBeThere.current) { mayBeThere.current = draft.writing.stuck !== null; onChanged(); }
     if (!draft.writing.stuck && !draft.isDirty) draft.clear();
   }
-  if (!mayWrite) return draft.text.trim() === "" ? null : <WordsToCopy why={OVER} text={draft.text} held={draft.held} onDone={() => { draft.clear(); onEmpty(); }} />;
-  return (
+  // The photos stand first either way, so they stay for somebody who can write for the page again.
+  if (!mayWrite) return <>{photos}{draft.text.trim() === "" ? null : <WordsToCopy why={OVER} text={draft.text} held={draft.held} onDone={() => { draft.clear(); onEmpty(); }} />}</>;
+  return <>{photos}
     <div className="grid justify-items-start gap-sm">
       <PressButton ref={opener} tone="primary" aria-haspopup="dialog" className="wrap-anywhere" onClick={() => { setIsShared(false); setApart((was) => was ?? document.createElement("div")); setIsOpen(true); }}>{draft.isDirty ? "Go on with your post" : title}</PressButton>
       {isOpen ? null : draft.held}
-      {apart ? createPortal(<DraftPhotos draft={draft} accountId={accountId} />, apart) : null}
       <div role="status" className="empty:hidden">{isShared ? <p className={OK_NOTICE}>The post is shared.</p> : null}</div>
       {isOpen ? (
         <SafetySheet title={title} opener={opener} notice={draft.writing.refused?.message ?? null} busy={draft.writing.isSending} onClose={close}>
-          <p className="text-control text-ink-soft">Readers see the name of the page and “posted by a team member”. Your team can see that it was you. So could readers who know one of your photos here from something of your own.</p>
+          <p className="text-control text-ink-soft">Readers see the name of the page and “posted by a team member”. Your team can see that it was you. Readers who have seen one of your photos here under your own name could tell too.</p>
           <PostForm draft={draft} accountId={accountId} sender={sender} asPage={pageId} page={producerHref(pageId)} where="among the posts of this page"
             photoPart={<div ref={(place) => { if (place && apart && apart.parentElement !== place) place.append(apart); }} />}
             onPosted={() => { draft.clear(); setIsOpen(false); setIsShared(true); onChanged(); }} />
@@ -99,5 +107,5 @@ function WriteAs({ pageId, name, mayWrite, accountId, cleared, onChanged, onEmpt
         </SafetySheet>
       ) : null}
     </div>
-  );
+  </>;
 }
