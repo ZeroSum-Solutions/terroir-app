@@ -7,6 +7,8 @@ export const CLUBS_HOME = "/pilot/clubs";
 /** Without an `id` it starts a new club. */
 export const CLUB_PAGE = "/pilot/clubs/club";
 export const clubHref = (clubId: string, show?: "edit" | "people") => `${CLUB_PAGE}?id=${clubId}${show ? `&show=${show}` : ""}`;
+/** The chat of everybody who is in the club. */
+export const roomHref = (clubId: string) => `/pilot/inbox/chat?club=${clubId}`;
 
 export const ACCESS_WORDS: Record<ClubAccess, string> = { public: "Open to everyone", request: "Ask to join", private: "Private" };
 export const membersWords = (members: number) => (members === 1 ? "1 member" : `${members.toLocaleString("en-US")} members`);

@@ -164,4 +164,23 @@ describe("a bottle whose wine was linked anew while its form was open", () => {
     expect(await mine(server)).toEqual([]);
     expect(named(page, "I’ve looked at it again")).toBeDefined();
   });
+
+  it("sends it as it was also when the bottle had no wine page in between, and the form went", async () => {
+    const { server, page } = await open();
+    await type(page, "note", "Kept cool");
+    server.next = ["saved but lost"];
+    server.nextRead = ["lost"];
+    await press(page, "List this bottle");
+    const { rows: [{ listingId }] } = await server.world.reader(sam).read({ view: "mine" }).then((answer) => (answer.ok ? answer.value : { rows: [] }) as { rows: { listingId: string }[] });
+    await run(server.world, sam, { kind: "end_listing", listingId, outcome: "taken_down" });
+    await server.world.linkWine(bottleId, null);
+    await back();
+    expect(page.querySelector("form")).toBeNull();
+    await server.world.linkWine(bottleId, other);
+    await back();
+    await press(page, "Send again");
+    // The first try was saved, so this lists nothing anew.
+    expect(server.sent[1]).toEqual(server.sent[0]);
+    expect(await mine(server)).toEqual(["Les Terrasses"]);
+  });
 });

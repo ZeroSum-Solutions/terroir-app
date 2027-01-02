@@ -4,11 +4,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
-import type { ProducerRead } from "@/domains/pilot/producers/port";
+import { mayAct, type ProducerRead } from "@/domains/pilot/producers/port";
 import { REASONS } from "@/domains/pilot/safety/port";
 import { askForAge } from "@/lib/pilot/age-visit";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { confirmAccount } from "@/lib/pilot/page-account";
+import { PagePosts } from "../feed/page-posts";
 import { Photo } from "../media/photo";
 import { RISK_NOTICE } from "../people/form-parts";
 import { focusIsFree } from "../safety/free-focus";
@@ -18,6 +19,7 @@ import { confirmedAt, failedAt, heldBy, HeldScreen, type Confirmed } from "../se
 import { CARD, useSessionRevision } from "../setup/setup-api";
 import { useSheetsAside } from "../setup/use-sheets-aside";
 import { useRetryOnReconnect } from "../shell/connection-notice";
+import { PanelBoundary } from "../shell/panel-boundary";
 import { MISSING, OwnProblem } from "./own-problem";
 import { ProducerList } from "./producer-list";
 import { placeWords, TeamBadge } from "./producer-words";
@@ -49,6 +51,8 @@ function Producer({ id }: { id: string }) {
   const newest = useRef<Shown | null>(null);
   const [again, setAgain] = useState(0);
   const refresh = useCallback(() => setAgain((value) => value + 1), []);
+  /** The session in which somebody opened the form for a post, so they may have typed there, and how often they dropped that. */
+  const [typedIn, setTypedIn] = useState<number | null>(null), [cleared, setCleared] = useState(0);
   const take = useCallback((next: Shown | Refused) => {
     const gone = "code" in next;
     newest.current = null;
@@ -123,8 +127,8 @@ function Producer({ id }: { id: string }) {
   }
   const { page, me } = shown.answer;
   // After a session change nothing about the reader before it is here any more, not even hidden.
-  const reader = shown.session === changes && me && shown.accountId ? { me, accountId: shown.accountId } : null;
-  const veiled = held !== null && justHidden;
+  const isCurrent = shown.session === changes, reader = isCurrent && me && shown.accountId ? { me, accountId: shown.accountId } : null;
+  const hidden = me?.hiddenFor ?? null, veiled = held !== null && justHidden;
   const head = (
     <header>
       <h1 ref={title} tabIndex={-1} className="font-serif outline-none wrap-anywhere">{page.name}</h1>
@@ -142,35 +146,42 @@ function Producer({ id }: { id: string }) {
       </p>
     </>
   );
-  const own = reader ? <ReaderPart key={reader.accountId} page={page} me={reader.me} accountId={reader.accountId} onChanged={refresh} /> : null;
+  const posts = (
+    <div className="contents" onFocusCapture={(event) => { if (event.target.closest("dialog")) setTypedIn(changes); }}>
+      <PanelBoundary name="Posts" subject={`${id} ${shown.accountId}`}>
+        <PagePosts pageId={id} name={page.name} mayWrite={reader !== null && hidden === null && mayAct(reader.me.role, "announce")} accountId={shown.accountId} cleared={cleared} onChanged={refresh} />
+      </PanelBoundary>
+    </div>
+  );
   return (
     <article onFocusCapture={keepFocus}>
       <div ref={content} tabIndex={-1} className="grid gap-lg outline-none">
-        {me?.hiddenFor ? (
-          <HeldScreen key="hidden" held={held} onRetry={refresh}>
+        {hidden ? null : veiled ? <Heading title={title} /> : head}
+        {hidden || held ? null : problem}
+        {hidden || veiled ? null : words}
+        {shown.accountId === null ? posts : (
+          // What is typed for a post stops its writer from leaving, also while nobody sees it.
+          <HeldScreen held={held} onRetry={refresh} onClear={typedIn === changes ? () => setCleared((count) => count + 1) : undefined}>
             <div className="grid gap-lg">
-              {head}
-              {problem}
-              <p className={RISK_NOTICE}>A moderator hid this page. The reason: {REASONS[me.hiddenFor]}. Only its team sees it until it is restored.</p>
-              {words}
-              {/* It can’t be reported again, and what is for everyone can't be read. The team's own page says why. */}
-              {own}
+              {/* All of a hidden page is for its team alone, so it is in here. */}
+              {hidden ? (
+                <>
+                  {head}
+                  {problem}
+                  <p className={RISK_NOTICE}>A moderator hid this page. The reason: {REASONS[hidden]}. Only its team sees it until it is restored.</p>
+                  {words}
+                </>
+              ) : null}
+              {reader ? <ReaderPart key={reader.accountId} page={page} me={reader.me} accountId={reader.accountId} cleared={cleared} onChanged={refresh} /> : null}
+              {/* A hidden page can’t be reported again. Mounted anew, it drops its note. What was on its way arrives without a word about it, and sent again it changes nothing. */}
+              {reader && !hidden ? <div className="flex flex-wrap items-center gap-xs"><ReportButton key={cleared} item={{ kind: "producer_page", id }} accountId={reader.accountId} /></div> : null}
+              {/* They stay where they are when a moderator hides the page, because there may be words in them that nobody has sent yet. */}
+              {isCurrent ? posts : null}
             </div>
           </HeldScreen>
-        ) : (
-          <>
-            {veiled ? <Heading title={title} /> : head}
-            {held ? null : problem}
-            {veiled ? null : words}
-            {shown.accountId === null ? null : (
-              <HeldScreen key="shown" held={held} onRetry={refresh}>
-                {reader ? <div className="grid gap-lg">{own}<div className="flex flex-wrap items-center gap-xs"><ReportButton item={{ kind: "producer_page", id }} accountId={reader.accountId} /></div></div> : null}
-              </HeldScreen>
-            )}
-            {/* What is for everyone can't be read any more. */}
-            {justHidden ? null : <Wines id={id} />}
-          </>
         )}
+        {/* What is for everyone can't be read any more. The team's own page says why. */}
+        {hidden || justHidden ? null : <Wines id={id} />}
       </div>
     </article>
   );
@@ -178,9 +189,11 @@ function Producer({ id }: { id: string }) {
 
 function Wines({ id }: { id: string }) {
   const { rows, ...list } = useProducerList<"wines">({ view: "wines", id });
+  const title = useRef<HTMLHeadingElement>(null);
+  const keepFocus = useFocusHome(() => title.current);
   return (
-    <section aria-labelledby="producer-wines" className={CARD}>
-      <h2 id="producer-wines" className="font-serif text-subheading">Wines</h2>
+    <section aria-labelledby="producer-wines" onFocusCapture={keepFocus} className={CARD}>
+      <h2 id="producer-wines" ref={title} tabIndex={-1} className="font-serif text-subheading outline-none">Wines</h2>
       <p className="mt-xs mb-md text-control text-ink-soft">Every wine here that names this producer.</p>
       <ProducerList rows={rows} list={list} rowKey={(wine) => wine.wineId} empty={<p className="text-control">No wine names it yet.</p>}>
         {({ wineId, name }) => {

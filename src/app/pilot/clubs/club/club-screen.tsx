@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
@@ -14,16 +14,17 @@ import { signInTo } from "../../people/people-api";
 import { useFocusTrail } from "../../people/use-focus-trail";
 import { focusIsFree } from "../../safety/free-focus";
 import { ReportButton } from "../../safety/report-button";
-import { useSettledPress } from "../../safety/settled-press";
+import { Moved, usePressGuard } from "../../safety/settled-press";
 import { CARD } from "../../setup/setup-api";
 import { ClubsProblem, ClubsReader } from "../clubs-reader";
 import { aboutCard, clubHref, CLUBS_HOME } from "../clubs-words";
 import styles from "../clubs.module.css";
+import { ClubTastings } from "../event-list";
 import { useClubsCommand } from "../use-clubs-command";
 import { useClubsRead, type ClubsReading } from "../use-clubs-read";
 import { useLastDone } from "../use-last-done";
+import { hasKeptClub } from "./club-form";
 import { ClubPeople } from "./club-people";
-import { keptWords } from "./kept-words";
 import { PersonName } from "./person-name";
 import { EditClub, StartClub } from "./write-club";
 import { YourPlace } from "./your-place";
@@ -58,7 +59,7 @@ function Club({ clubId, accountId, check, show }: { clubId: string; accountId: s
   // It opens from the newest read, or a change that was just saved would seem lost.
   const [opened, setOpened] = useState<Club | null>(null), isRead = club !== null && !problem && !reading.busy;
   // Words from before show also to somebody who can't change the club any more, to copy them or to hear if they were saved.
-  const opens = isEditing && opened === null && isRead && (club.me?.can.includes("edit") || keptWords(accountId, clubId) !== null);
+  const opens = isEditing && opened === null && isRead && (club.me?.can.includes("edit") || hasKeptClub(accountId, clubId));
   if (isEditing ? opens : opened !== null) setOpened(isEditing ? club : null);
   // Each part has its own title, and the one that says "Loading…" may have the focus when another part takes its place.
   const trail = useFocusTrail();
@@ -68,10 +69,10 @@ function Club({ clubId, accountId, check, show }: { clubId: string; accountId: s
       {isEditing && (opened || club) ? (
         <EditClub
           clubId={clubId} reading={reading} opened={opened} accountId={accountId} onNewest={() => setOpened(club)}
-          onSaved={async ({ clubVersion }, isHere) => {
+          onSaved={async (saved, isHere) => {
             // First the change itself, or the words about it would stand beside what the club was before.
             await read();
-            done({ words: "Your changes are saved.", place: "organiser", saved: clubVersion });
+            done({ words: "Your changes are saved.", place: "organiser", saved: "clubVersion" in saved ? saved.clubVersion : undefined });
             if (isHere()) router.replace(clubHref(clubId));
           }}
         />
@@ -81,7 +82,7 @@ function Club({ clubId, accountId, check, show }: { clubId: string; accountId: s
   );
 }
 
-function ClubPage({ clubId, accountId, check, reading: { value: club, problem, busy, read }, lastDone: { last, isFresh, isOld, done, drop } }: {
+function ClubPage({ clubId, accountId, check, reading: { value: club, mark, problem, busy, read }, lastDone: { last, isFresh, isOld, done, drop } }: {
   clubId: string; accountId: string | null; check: number;
   reading: ClubsReading<"club">; lastDone: ReturnType<typeof useLastDone<Done>>;
 }) {
@@ -95,7 +96,8 @@ function ClubPage({ clubId, accountId, check, reading: { value: club, problem, b
   // The words stand as long as the club doesn't say otherwise.
   const isSaid = last !== null && isFresh && (isOld || (club?.me?.place ?? "none") === last.place);
   const said = !isSaid ? "" : last.saved !== undefined && club !== null && club.clubVersion < last.saved ? `${last.words} This page still shows the club as it was.` : last.words;
-  const settledPress = useSettledPress(JSON.stringify([club, said, now, problem?.words, sender.problem?.words]));
+  const { moved, settledPress } = usePressGuard(), drawn = JSON.stringify([club, said, now, problem?.words, sender.problem?.words]);
+  useLayoutEffect(() => { moved(); }, [moved, drawn]);
   // The button that was pressed goes, so the reader goes on at what it did.
   useEffect(() => { if (last && focusIsFree(null, line.current)) line.current?.focus(); }, [last]);
   // It took the place of another part of this page, because the club went, and the focus with it.
@@ -123,6 +125,7 @@ function ClubPage({ clubId, accountId, check, reading: { value: club, problem, b
           {club.photos.length > 0 ? <div className="grid gap-sm">{club.photos.map((photo) => <Photo key={photo.mediaId} photo={photo} />)}</div> : null}
           {club.about ? <p className={`${styles.written} text-body`}>{club.about}</p> : null}
           {club.organisers && club.organisers.length > 0 ? <Organisers people={club.organisers} /> : null}
+          <Moved value={moved}><ClubTastings clubId={clubId} accountId={accountId} check={mark} mayPlan={club.me?.can.includes("edit") ?? false} /></Moved>
           <div><ReportButton item={{ kind: "club", id: clubId }} accountId={accountId} /></div>
         </>
       ) : null}

@@ -9,13 +9,15 @@ import { addComment, addPost, feed, installFeedServer, named, submit, type, uuid
 import PostPage from "./post/page";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
+const away = vi.hoisted(() => ({ replace: vi.fn() }));
+vi.mock("next/navigation", async (original) => ({ ...await original<object>(), useRouter: () => away }));
 /** What the two buttons of Safety were last given for each item or person. */
 const given = vi.hoisted(() => ({ reports: [] as string[], blocks: new Map<string, unknown>() }));
 vi.mock("../safety/block-button", () => ({ BlockButton: (props: BlockButtonProps) => { given.blocks.set(props.memberId, props); return createElement("button", { "data-block": props.memberId }); } }));
 vi.mock("../safety/report-button", () => ({ ReportButton: ({ item }: ReportButtonProps) => createElement("button", { "data-report": `${item.kind} ${item.id}` }) }));
 
 installFeedServer();
-afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); given.blocks.clear(); });
+afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); away.replace.mockClear(); given.blocks.clear(); });
 
 const show = async (id?: string | string[]) => mount(await PostPage({ searchParams: Promise.resolve({ id }) }));
 /** Ada looks at a post by Bo with a comment by each of them, or at her own post when `mine`. */
@@ -43,6 +45,49 @@ describe("reading a post", () => {
     expect([...page.querySelectorAll("[data-report]")].map((one) => one.getAttribute("data-report"))).toEqual([`post ${post.id}`, `comment ${first.id}`]);
     expect([...page.querySelectorAll("[data-block]")].map((one) => one.getAttribute("data-block"))).toEqual([bo.memberId, bo.memberId]);
     expect(page.querySelector('[aria-label="Your post"]')).toBeNull();
+  });
+  it("gives a visitor a post that is for everyone, with its comments, and nothing to do there but sign in", async () => {
+    const bo = named(await member("bo_example", "Bo"), "Bo"), post = addPost(bo, "A cold morning", { audience: "everyone" });
+    addComment(post, bo, "First", { replyTo: addComment(post, bo, "Gone", { state: "gone" }).id });
+    const page = await show(post.id);
+    expect(page.querySelector("article")!.textContent).toContain("A cold morning");
+    expect(talk(page)).toEqual(["-", "First"]);
+    expect(rows(page)[1].textContent).toContain("Replying to a comment that isn't shown");
+    expect(page.querySelectorAll("button, form, [data-report], [data-block]")).toHaveLength(0);
+    expect([...page.querySelectorAll("a")].at(-1)?.getAttribute("href")).toBe(`/login?next=${encodeURIComponent(`/pilot/feed/post?id=${post.id}`)}`);
+  });
+  it.each([["SAFETY_NOT_OPEN", []], ["offline", ["Comments", "Try again"]]] as const)("shows a visitor the post when its comments answer %s", async (fate, shown) => {
+    const post = addPost(named(await member("bo_example", "Bo"), "Bo"), "A cold morning", { audience: "everyone" });
+    feed.nextRead = [undefined, fate];
+    const page = await show(post.id);
+    expect(visible(page)).toContain("A cold morning");
+    expect([...page.querySelectorAll("h2#feed-comments, button")].map((one) => one.textContent)).toEqual(shown);
+  });
+  it("says to a visitor that it can't find a post for members, beside the way in, and asks for no comments", async () => {
+    const post = addPost(named(await member("bo_example", "Bo"), "Bo"), "For members");
+    const page = await show(post.id);
+    expect(visible(page)).toContain("We can't find that post");
+    expect(visible(page)).toContain("You're signed out");
+    expect(visible(page)).not.toContain("For members");
+    expect(feed.reads).toEqual(["post"]);
+  });
+  it.each([["closed", 0], ["age", 1]] as const)("shows a visitor no post and no comments while the answer is %s", async (visitors, leaves) => {
+    feed.visitors = visitors;
+    const post = addPost(named(await member("bo_example", "Bo"), "Bo"), "A cold morning", { audience: "everyone" });
+    history.replaceState(null, "", `/pilot/feed/post?id=${post.id}`);
+    const page = await show(post.id);
+    expect(away.replace).toHaveBeenCalledTimes(leaves);
+    expect(visible(page)).not.toContain("A cold morning");
+    expect(visible(page)).toContain("You're signed out");
+    expect(feed.reads).toEqual(["post"]);
+  });
+  it("takes a visitor's post away when it is open to everyone no more", async () => {
+    const post = addPost(named(await member("bo_example", "Bo"), "Bo"), "A cold morning", { audience: "everyone" });
+    const page = await show(post.id);
+    post.audience = "members";
+    await backToTab();
+    expect(visible(page)).not.toContain("A cold morning");
+    expect(visible(page)).toContain("We can't find that post");
   });
   it("shows every wine of the post, in the writer's order", async () => {
     const wines = ["Uno", "Dos", "Tres", "Cuatro"].map((name) => ({ wineId: uuid(), editionId: null, producer: "Clos Exemple", name, vintage: null, style: null }));
@@ -174,6 +219,85 @@ describe("writing a comment", () => {
     expect(commands()[1]).toMatchObject({ replyTo: first.id, text: "Yes" });
     expect(talk(page)).toEqual(["First", "Second", "Yes"]);
   });
+  it.each([["right away", false, []], ["after choosing to change it", true, []], ["when the delete had no answer either", false, ["lost"]]] as const)(
+    "sends the same words as a new comment once the writer deleted what was saved without an answer, %s", async (_when, changes, fate) => {
+      const { page } = await open();
+      await type(words(page), "Third");
+      feed.next = ["lost"];
+      await submit(form(page));
+      if (changes) await click(button(page, "Change it"));
+      await backToTab();
+      expect(talk(page)).toEqual(["First", "Second", "Third"]);
+      feed.next = [...fate];
+      await click([...page.querySelectorAll('button[aria-label^="Delete your comment"]')].at(-1)!); await click(button(page, "Delete it"));
+      expect(talk(page)).toEqual(["First", "Second"]);
+      if (changes) await submit(form(page)); else await click(button(page, "Try again"));
+      expect(talk(page)).toEqual(["First", "Second", "Third"]);
+      expect(said(page)).toContain("Your comment is saved.");
+      expect(words(page).value).toBe("");
+    });
+  it("says only what became of the new one when that is refused", async () => {
+    const { page } = await open();
+    await type(words(page), "Third");
+    feed.next = ["lost"];
+    await submit(form(page));
+    await backToTab();
+    await click([...page.querySelectorAll('button[aria-label^="Delete your comment"]')].at(-1)!); await click(button(page, "Delete it"));
+    const replay = feed.answers.size;
+    feed.next = [Promise.resolve(), "SAFETY_SLOW_DOWN"];
+    await click(button(page, "Try again"));
+    expect(feed.answers.size).toBe(replay);
+    expect(visible(page)).not.toContain("what you sent before that");
+    expect([words(page).value, words(page).readOnly]).toEqual(["Third", false]);
+  });
+  it("doesn't take a comment for deleted that may be on a later page, when the delete had no answer", async () => {
+    const { page, post, bo } = await open();
+    await type(words(page), "Third");
+    feed.next = ["lost"];
+    await submit(form(page));
+    await backToTab();
+    feed.next = ["offline"];
+    await click([...page.querySelectorAll('button[aria-label^="Delete your comment"]')].at(-1)!); await click(button(page, "Delete it"));
+    addComment(post, bo, "Earlier"); feed.comments.unshift(feed.comments.pop()!); feed.page = 3;
+    await backToTab();
+    expect(talk(page)).toEqual(["Earlier", "First", "Second"]);
+    await click(button(page, "Try again"));
+    expect(feed.comments.filter((one) => one.text === "Third")).toHaveLength(1);
+  });
+  it("leaves nothing unknown about the first try when somebody else is signed in at the second", async () => {
+    const { page } = await open();
+    await type(words(page), "Third");
+    feed.next = ["lost"];
+    await submit(form(page));
+    await backToTab();
+    await click([...page.querySelectorAll('button[aria-label^="Delete your comment"]')].at(-1)!); await click(button(page, "Delete it"));
+    feed.next = [Promise.resolve(), "ACCOUNT_CHANGED"];
+    await click(button(page, "Try again"));
+    expect(commands().filter((one) => one.kind === "add_comment")).toHaveLength(3);
+    expect(visible(page)).toContain("Someone else is signed in on this device now.");
+    expect(visible(page)).not.toContain("what you sent before that");
+  });
+  it("sends it as a new one too when the writer deleted it in another tab before", async () => {
+    const { page } = await open();
+    await type(words(page), "Third");
+    feed.next = ["lost"];
+    await submit(form(page));
+    await backToTab();
+    feed.comments.pop(); feed.next = ["FEED_NOT_FOUND"];
+    await click([...page.querySelectorAll('button[aria-label^="Delete your comment"]')].at(-1)!); await click(button(page, "Delete it"));
+    await click(button(page, "Try again"));
+    expect(talk(page)).toEqual(["First", "Second", "Third"]);
+  });
+  it("saves a comment without an answer only once when the writer deletes an older one with the same words", async () => {
+    const { page } = await open();
+    await type(words(page), "Second");
+    feed.next = ["lost"];
+    await submit(form(page));
+    await click(labelled(page, "Delete your comment")); await click(button(page, "Delete it"));
+    await click(button(page, "Try again"));
+    expect(talk(page)).toEqual(["First", "Second"]);
+    expect(commands().filter((one) => one.kind === "add_comment")).toHaveLength(2);
+  });
   it("doesn't answer a comment that is gone, and says so", async () => {
     const { page, first } = await open();
     await click(labelled(page, "Reply to Bo")); await type(words(page), "Yes");
@@ -266,6 +390,14 @@ describe("what a writer takes back", () => {
     expect(visible(page)).toContain("This post was deleted.");
     expect(visible(page)).not.toContain("A cold morning");
   });
+  it("offers the team of a page only to delete what the page wrote", async () => {
+    const ada = named(await member("ada", "Ada"), "Ada"), post = addPost(ada, "We start picking", { audience: "everyone", page: { pageId: uuid(), name: "Clos Exemple" } });
+    server.account = ada.account;
+    const page = await show(post.id);
+    expect(page.querySelector('[aria-label="This post"]')!.querySelectorAll("button, input")).toHaveLength(1);
+    await click(labelled(page, "Delete this post")); await click(button(page, "Delete it"));
+    expect(said(page)).toContain("The post is deleted.");
+  });
   it("leaves nothing unknown once the page says that the post is deleted", async () => {
     const { page } = await open({ mine: true });
     feed.next = ["lost"];
@@ -273,7 +405,7 @@ describe("what a writer takes back", () => {
     expect(visible(page)).toContain("This post was deleted.");
     server.account = null;
     await sessionChanged();
-    expect(visible(page)).toContain("Sign in to read what people share");
+    expect(visible(page)).toContain("Sign in to comment, and to read what is shared with members.");
     expect(visible(page)).not.toContain("before we knew");
   });
   it("takes what was deleted off the screen when nothing can be read then", async () => {
@@ -307,6 +439,11 @@ describe("showing a post to fewer people", () => {
     expect(commands()).toEqual([{ kind: "change_audience", postId: post.id, expectedVersion: 1, audience: "followers" }]);
     expect(page.querySelector("article")!.textContent).toContain("Shared with followers.");
     expect(levels(page)).toEqual(["only_me"]);
+  });
+  it("offers for a page's post only what such a post can have", async () => {
+    const ada = named(await member("ada", "Ada"), "Ada"), page = { pageId: uuid(), name: "Clos Exemple" };
+    server.account = ada.account;
+    expect(levels(await show(addPost(ada, "We start picking", { audience: "everyone", page, canChange: true }).id))).toEqual(["members"]);
   });
   it("says who can read it once that is known after a lost answer", async () => {
     const { page } = await open({ mine: true });

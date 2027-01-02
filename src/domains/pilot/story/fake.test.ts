@@ -39,7 +39,10 @@ const statement = (date: string | null, more: Partial<FakeItem> = {}) => story.p
 });
 const tasting = (more: Partial<FakeItem> = {}) => story.put({
   id: uuid(++ids), date: "2027-01-10T18:00:00.000000Z", wines: [names()], source: club,
-  shows: { kind: "club_event", title: "Blind six", state: "planned", startsLocal: "2027-01-10T19:00", timeZone: "Europe/Rome" }, ...more,
+  shows: {
+    kind: "club_event", title: "Blind six",
+    time: { startsAt: "2027-01-10T18:00:00.000000Z", startsLocal: "2027-01-10T19:00", timeZone: "Europe/Rome", endsAt: "2027-01-10T20:00:00.000000Z", endsLocal: "2027-01-10T21:00" },
+  }, ...more,
 });
 
 /** Reads a view and checks that the answer fits the port. */
@@ -114,6 +117,23 @@ describe("who sees what", () => {
     expect(JSON.stringify(rows)).not.toContain(member(bo));
   });
 
+  it("goes by whom a page or a club lets in, before the audience, and no count or mark tells", async () => {
+    for (const reader of [ana, bo, cy]) await watch(reader);
+    const before = await open(ana);
+    const [hidden, lost] = [post(bo, { source: producer, letsIn: [member(bo), member(cy)] }), post(bo, { source: producer, letsIn: [] })];
+    const inClub = tasting({ letsIn: [member(cy)] });
+    expect(await open(ana)).toEqual(before);
+    expect((await watched(ana))[0].watch).toEqual(before.watch);
+    expect(await idsOf(null)).toEqual([]);
+    // The team still reads what it wrote while the page is hidden. After a false claim nobody does, the writer neither.
+    expect([await idsOf(bo), await idsOf(cy)]).toEqual([[hidden.id], [inClub.id, hidden.id]]);
+    [hidden, lost, inClub].forEach((item) => { item.letsIn = null; });
+    expect(await idsOf(ana)).toEqual([inClub.id, lost.id, hidden.id]);
+    hidden.audience = "members";
+    hidden.letsIn = [member(cy)];
+    expect([await idsOf(null), await idsOf(cy)]).toEqual([[inClub.id, lost.id], [inClub.id, lost.id, hidden.id]]);
+  });
+
   it("goes by the reader's own mutes and follows, not by those of the writer", async () => {
     const { id } = post(bo);
     post(bo, { audience: "followers" });
@@ -122,27 +142,46 @@ describe("who sees what", () => {
     expect(await idsOf(ana)).toEqual([id]);
   });
 
-  it("knows one's own under a page's name and from a closed profile, and shows one's photo without consent", async () => {
+  it("shows one's own without consent, with its photo", async () => {
     const photo = { mediaId: uuid(70), description: null, width: 800, height: 600 };
-    post(bo, { source: producer, shows: { kind: "post", text: null, photo } });
+    post(bo, { shows: { kind: "post", text: null, photo } });
     post(bo, { audience: "only_me", shows: { kind: "post", text: "a".repeat(STORY_TEXT_MAX + 1), photo: null } });
-    story.close(bo);
-    story.join({ accountId: bo, memberId: uuid(190), handle: "bo_again", displayName: "Bo" });
-    story.people.filter((one) => one.accountId === bo).forEach((one) => { one.withdrawn = true; });
+    person(bo).withdrawn = true;
     expect((await open(bo)).rows).toMatchObject([{ own: "only_me", cut: true }, { own: "everyone", text: null, cut: false, photo }]);
   });
 
-  it("names a person who left, or whose account was turned off, as a former member, and ends their follows", async () => {
-    story.follows.add(`${member(ana)} ${member(bo)}`);
-    const { id } = post(bo);
-    const inner = post(bo, { audience: "followers" }).id;
-    post(cy);
-    expect(await idsOf(ana)).toContain(inner);
+  it("calls a page's post one's own only while one is on its team, and never from a later profile", async () => {
+    await watch(bo);
+    const photo = { mediaId: uuid(70), description: null, width: 800, height: 600 };
+    const item = post(bo, { source: producer, audience: "members", shows: { kind: "post", text: null, photo } });
+    person(bo).withdrawn = true;
+    expect((await open(bo)).rows).toMatchObject([{ own: "members", isNew: false, source: producer, photo }]);
+    item.onTeam = false;
+    // The photo stays theirs.
+    expect((await open(bo)).rows).toMatchObject([{ own: null, isNew: true, source: producer, photo }]);
+    item.onTeam = true;
+    story.close(bo);
+    expect((await open(ana)).rows).toMatchObject([{ id: item.id, photo: null }]);
+    // Joining again is a new yes, so others see the photo until the next no.
+    const again = story.join({ accountId: bo, memberId: uuid(190), handle: "bo_again", displayName: "Bo" });
+    expect((await open(ana)).rows).toMatchObject([{ id: item.id, photo }]);
+    again.withdrawn = true;
+    expect((await open(ana)).rows).toMatchObject([{ id: item.id, photo: null }]);
+    expect((await open(bo)).rows).toMatchObject([{ id: item.id, own: null, source: producer, photo }]);
+  });
+
+  it("takes out what a person wrote when they leave or their account is turned off, and keeps what stands under a page's name", async () => {
+    await watch(ana);
+    const before = await open(ana);
+    const [, back] = [post(bo), post(cy)];
+    const kept = [post(bo, { source: producer }), post(cy, { source: producer })].map(({ id }) => id).reverse();
     story.close(bo);
     person(cy).disabled = true;
-    const { rows } = await open(ana);
-    expect(rows.map((row) => row.source)).toEqual([{ state: "former" }, { state: "former" }]);
-    expect(rows[1].id).toBe(id);
+    const { rows, watch: marks } = await open(ana);
+    expect([rows.map(({ id }) => id), marks!.newCount]).toEqual([kept, 2]);
+    expect(rows.every(({ source }) => source.state === "page")).toBe(true);
+    person(cy).disabled = false;
+    expect(await idsOf(ana)).toEqual([...kept, back.id, ...before.rows.map(({ id }) => id)]);
   });
 
   it("keeps a blind tasting out until its wine is revealed, for everyone, and shows only the vintages that are", async () => {

@@ -33,7 +33,8 @@ export function WhatNow({ side, listing: { bottleGone, state }, wineChanged }: {
     isOver ? null : "Settle payment and handover between the two of you, in your chat. Terroir takes no part in either.",
     isBuyer ? "When you have the bottle, add it to your collection yourself. Nothing moves it there." : null,
     isBuyer || isOver ? null : `When it’s done, say so at “Your listing”. If it falls through, ${bottleGone ? "take the listing down" : "show the listing again"} there.`,
-    isBuyer || bottleGone ? null : "The bottle stays in your collection. Nothing takes it out after a sale.",
+    isBuyer || bottleGone ? null : // An ended listing no longer follows its bottle, so these words are true before and after it is taken out.
+      isOver ? "Ending the listing took nothing out of your collection. If the bottle is still there and sealed, you can take it out on its page." : "The bottle stays in your collection until you take it out. Do that after you’ve said that the sale is done.",
   ].filter((words) => words !== null);
   if (next.length === 0) return null;
   return (
@@ -51,7 +52,7 @@ export function TakeBack({ accountId, enquiry, offer, listing, about, onStart, o
   accountId: string; enquiry: Enquiry; offer: Offer; /** Null when the reader can't see it, so nobody can say how it stands. */ listing: Pick<ListingCard, "state" | "bottleGone"> | null; about?: string;
   onStart?: () => void; onDone: ReadAgain; onTaken: () => void;
 }) {
-  const then = `${listing === null ? "If they haven’t ended the listing, the sale is off then" : `The sale is off then${listing.bottleGone ? "" : ", and they can sell the bottle to somebody else"}`}. Terroir sends them no message about it, so write to them yourself.`;
+  const then = `${listing === null ? "If they haven’t ended the listing, the sale is off then" : `The sale is off then${listing.bottleGone ? "" : ", and they can sell the bottle to somebody else"}`}. ${listing === null ? "They may get no notice of it" : "They get a notice that you took it back, but not why"}, so write to them yourself.`;
   const steps: AskedStep[] = listing?.state === "ended" || (offer.state !== "waiting" && offer.state !== "accepted") ? [] : [{
     button: "Take it back", command: { kind: "withdraw_offer", offerId: offer.offerId }, title: `Take back your offer of ${priceWords(offer.price)}?`,
     description: offer.state === "accepted" ? `The seller said yes to it. ${then}` : "The seller can’t accept it any more. If they said yes just now, the sale is off.",
@@ -73,18 +74,22 @@ export function MyOffer({ accountId, listing, enquiry, writing, onWriting, typed
 }) {
   const [isSent, setSent] = useState(false);
   // What was just sent stands here until a read brings it, also when that fails: the enquiry still holds the offer `before` it.
-  const [made, setMade] = useState<{ before: string | null; sent: Sent } | null>(null);
-  const known = enquiry.offer?.offerId ?? null, unread = made?.before === known ? made.sent : null;
+  // The answer to an earlier try can be about an offer that another one replaced since, so that stands only until anything is read.
+  const [made, setMade] = useState<{ before: string | null; seen: Enquiry; sent: Sent } | null>(null);
+  const known = enquiry.offer?.offerId ?? null, unread = made?.before === known && (!made.sent.isReplay || made.seen === enquiry) ? made.sent : null;
   const offer: Offer | null = unread ? { offerId: unread.offerId, price: unread.price, madeAt: unread.madeAt, state: "waiting", settledAt: null, wineChanged: false } : enquiry.offer;
   // An offer without a clear answer. It outlives its form, until the question is read again.
   const [unclear, setUnclear] = useState<{ price: Price; seen: Enquiry } | null>(null);
   const latest = useRef(enquiry);
   useEffect(() => { latest.current = enquiry; });
-  const isUnclear = unclear?.seen === enquiry;
   const [tried, setTried] = useState<Tried | null>(null), [isSending, setSending] = useState(false);
   const isTried = isSame(typed, tried?.typed ?? null), amount = typed.amount.trim();
+  const isThere = (price: Price) => tried !== null && enquiry.offer !== null && enquiry.offer.offerId !== tried.before && samePrice(enquiry.offer.price, price);
+  const isUnclear = unclear?.seen === enquiry && !isThere(unclear.price);
   // It was saved after all, and its form is gone.
-  if (writing !== "yes" && !isSending && tried && isTried && amount !== "" && enquiry.offer && enquiry.offer.offerId !== tried.before && samePrice(enquiry.offer.price, tried.price)) onType(EMPTY);
+  const isSaved = writing !== "yes" && !isSending && tried !== null && isTried && amount !== "" && isThere(tried.price);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when it shows
+  useEffect(() => { if (isSaved) onType(EMPTY); }, [isSaved]);
   const title = useRef<HTMLHeadingElement>(null);
   // However the form goes, the reader goes on here.
   const [was, setWas] = useState(writing), [closings, setClosings] = useState(0);
@@ -102,7 +107,7 @@ export function MyOffer({ accountId, listing, enquiry, writing, onWriting, typed
     setSent(true);
     setUnclear(null);
     if (sent === "shown") return;
-    setMade({ before: known, sent });
+    setMade({ before: known, seen: latest.current, sent });
     void onDone();
   };
   const onStale = (doubt: Doubt, price: Price) => {
@@ -122,7 +127,7 @@ export function MyOffer({ accountId, listing, enquiry, writing, onWriting, typed
       {offer?.state === "accepted" ? <WhatNow side="buying" listing={listing} wineChanged={offer.wineChanged} /> : null}
       {writing === "yes" ? <OfferForm accountId={accountId} listing={listing} enquiryId={enquiry.enquiryId} latest={offer} typed={typed} onType={onType} tried={tried} onTry={setTried} onSending={setSending} onStale={onStale} onClose={close} /> : (
         <>
-        {amount === "" || (isUnclear && isTried) ? null : (
+        {amount === "" || isSaved || (isUnclear && isTried) ? null : (
           <LeftOver says={isSending ? "We don’t know yet if this was saved:" : "What you typed wasn’t saved:"} words={wordsOf(typed)} isUnsure={isSending} onDrop={() => { onType(EMPTY); title.current?.focus(); }} />
         )}
         <div className="flex flex-wrap items-start gap-sm">
@@ -137,8 +142,8 @@ export function MyOffer({ accountId, listing, enquiry, writing, onWriting, typed
 }
 
 const wordsOf = ({ amount, currency }: PriceTyped) => `Your offer of ${amount.trim()} ${currency}`.trim();
-function OfferForm({ accountId, listing: { listingVersion, price }, enquiryId, latest, typed, onType: setTyped, tried, onTry, onSending, onStale, onClose }: {
-  accountId: string; listing: Listing; enquiryId: string; /** The reader's offer as the page shows it. */ latest: Offer | null; typed: PriceTyped; onType: (typed: PriceTyped) => void;
+function OfferForm({ accountId, listing: { listingVersion, price }, enquiryId, latest, typed: kept, onType: setTyped, tried, onTry, onSending, onStale, onClose }: {
+  accountId: string; listing: Listing; enquiryId: string; /** The reader's offer as the page shows it. */ latest: Offer | null; /** As it was typed last, also in another currency. */ typed: PriceTyped; onType: (typed: PriceTyped) => void;
   tried: Tried | null; onTry: (tried: Tried) => void; onSending: (isSending: boolean) => void; /** Reads the listing and the offer again, after a no or no clear answer. */ onStale: (doubt: Doubt, price: Price) => Promise<void>;
   /** With what was sent, `shown` when the page shows it already, or null after a Cancel. */ onClose: (sent: Sent | "shown" | null) => void;
 }) {
@@ -147,6 +152,18 @@ function OfferForm({ accountId, listing: { listingVersion, price }, enquiryId, l
   // The version that the buyer offers on. A newer one takes its place only when they say that they looked at it.
   const [seen, setSeen] = useState(listingVersion);
   const { send, busy, problem, doubt, isUnsure, know, forget } = useMarketCommand(accountId);
+  // The seller can choose another currency meanwhile. An amount is never carried into it: 150 euros aren't 150 yen.
+  const asks: CostCurrency | "" = price?.currency ?? "", hasAmount = kept.amount.trim() !== "";
+  const isOtherCurrency = asks !== "" && kept.currency !== "" && kept.currency !== asks && hasAmount, typed = isOtherCurrency ? EMPTY : kept;
+  // One that was typed before there was a currency is read in the first one that the seller asks in, and stays in it.
+  const isInNone = asks !== "" && kept.currency === "" && hasAmount;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when it is so
+  useEffect(() => { if (isInNone) setTyped({ ...kept, currency: asks }); }, [isInNone]);
+  const [asked, setAsked] = useState(asks);
+  if (asked !== asks) {
+    setAsked(asks);
+    setProblems({});
+  }
   const isTried = isSame(typed, tried?.typed ?? null), amount = typed.amount.trim();
   // The same try once more, exactly as it was sent: its key gives the first answer, or a no when the listing changed since.
   const again = doubt.ofThis && isTried ? tried : null, isNews = again === null && seen !== listingVersion;
@@ -155,21 +172,11 @@ function OfferForm({ accountId, listing: { listingVersion, price }, enquiryId, l
   const toField = (name: keyof PriceTyped) => form.current?.querySelector<HTMLElement>(`[name=${name}]`)?.focus();
   useEffect(() => { toField("amount"); }, []);
 
-  // The seller can choose another currency meanwhile. An amount is never carried into it: 150 euros aren't 150 yen.
-  const asks: CostCurrency | "" = price?.currency ?? "";
-  const [asked, setAsked] = useState(typed.currency || asks), [wasEmptied, setEmptied] = useState(false);
-  if (asked !== asks) {
-    const meant = asked || typed.currency;
-    setAsked(asks);
-    setProblems({});
-    if (asks === "") setTyped({ ...typed, currency: meant });
-    else if (meant !== "" && meant !== asks && amount !== "") { setTyped(EMPTY); setEmptied(true); }
-  }
-
   // The answer got lost, but the page shows by now what was saved. Another amount that was typed since then isn't sent, so the form stays for it.
+  // It doesn't stay for the saved one, also when that is out of sight because of its currency.
   const isShown = tried !== null && latest !== null && latest.offerId !== tried.before && (doubt.ofThis ? samePrice(latest.price, tried.price) : doubt.ofEarlier);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when it shows
-  useEffect(() => { if (isShown && isTried && doubt.ofThis) onClose("shown"); else if (isShown) know(); }, [isShown]);
+  useEffect(() => { if (isShown && doubt.ofThis && isSame(kept, tried.typed)) onClose("shown"); else if (isShown) know(); }, [isShown]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -199,7 +206,7 @@ function OfferForm({ accountId, listing: { listingVersion, price }, enquiryId, l
       />
       <Terms />
       {seen !== listingVersion && (isUnsure || problem?.code !== "MARKET_LISTING_CHANGED") ? <p role="status" className="text-control font-semibold">The seller changed this listing after you started. Look at it again before you send your offer.</p> : null}
-      {wasEmptied && typed.amount === "" ? <p role="status" className="text-control font-semibold">The seller asks in another currency now, so write your amount again.</p> : null}
+      {isOtherCurrency ? <p role="status" className="text-control font-semibold">The seller asks in another currency now, so write your amount again.</p> : null}
       {problem ? <Problem problem={problem} /> : null}
       {held}
       <div className="flex flex-wrap gap-sm">

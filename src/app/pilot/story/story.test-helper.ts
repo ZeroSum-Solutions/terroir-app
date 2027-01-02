@@ -29,8 +29,10 @@ export function inventedStory() {
     review: (more?: Partial<FakeItem>) => put(bo, undefined, { kind: "wine_review", halfStars: 9, text: "Tar and roses.", editedAt: null, byProducer: false }, more, y2015),
     statement: (date: string | null, more?: Partial<FakeItem>) => put(null, date, { kind: "wine_statement", text: "Closed and firm.", rating: 4.1 },
       { source: { state: "outside", source: "Invented Journal", link: "https://journal.example/barolo", confidence: "medium" }, ...more }, y2016),
-    tasting: (state: "planned" | "cancelled" = "planned") => put(null, "2027-01-10T18:00:00.000000Z",
-      { kind: "club_event", title: "Six from one hill", state, startsLocal: "2027-01-10T19:00", timeZone: "Europe/Rome" }, { source: { state: "club", clubId: uuid(61), name: "Invented Club" } }),
+    tasting: () => put(null, "2027-01-10T18:00:00.000000Z", {
+      kind: "club_event", title: "Six from one hill",
+      time: { startsAt: "2027-01-10T18:00:00.000000Z", startsLocal: "2027-01-10T19:00", timeZone: "Europe/Rome", endsAt: "2027-01-10T20:00:00.000000Z", endsLocal: "2027-01-10T21:00" },
+    }, { source: { state: "club", clubId: uuid(61), name: "Invented Club" } }),
     lesson: () => put(null, undefined, { kind: "lesson", title: "Why it takes time", summary: "What tannin does over the years." }, { source: { state: "terroir" } }),
   };
 }
@@ -100,6 +102,17 @@ export const otherField = () => document.querySelector("textarea") ?? document.b
 export const loseFocus = () => { otherField().focus(); otherField().blur(); };
 /** Safari gives the focus of a press on a button to the block around it that can have it, as the page's layout has one. */
 export const focusAround = () => { const around = document.querySelector<HTMLElement>("body > div")!; around.tabIndex = -1; around.focus(); };
+/** Presses each link to another page of Terroir while the page has something that isn't saved. Says where each one asked to go, and fails when one left all the same. */
+export async function askedToLeave(): Promise<string[]> {
+  const links = [...document.querySelectorAll<HTMLAnchorElement>('a[href^="/pilot"]')];
+  const refuse = vi.fn((event: Event) => event.preventDefault());
+  window.addEventListener("terroir:workspace-navigation", refuse);
+  let left: boolean[] = [];
+  await act(async () => { left = links.map((link) => link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))); });
+  window.removeEventListener("terroir:workspace-navigation", refuse);
+  if (left.includes(true)) throw new Error(`left without asking: ${links[left.indexOf(true)].textContent}`);
+  return refuse.mock.calls.map(([event]) => (event as CustomEvent<{ destination: string }>).detail.destination);
+}
 /** What a screen reader is told without asking. */
 export const said = () => [...document.querySelectorAll('[role="status"]')].map((one) => one.textContent).join(" ");
 /** The date lines of what is new. */

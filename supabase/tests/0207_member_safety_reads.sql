@@ -96,8 +96,8 @@ select throws_ok($$select pg_temp.case_of(5,9)$$,'42501','SAFETY_NOT_FOUND','nor
 
 -- One case, whole. Nothing in it says who reported.
 create temporary table s_case as select pg_temp.case_of(1,6) j;
-select is((select array_agg(k order by k) from s_case,jsonb_object_keys(j) k),array['about','actions','copies','decisions','firstAt','item','itemState','lastAt','openReports','reasons','reports','seen','suspensions'],'the fields of a case');
-select is((select j-'firstAt'-'lastAt'-'item'-'about'-'copies'-'reports'-'reasons' from s_case),'{"seen":{"reports":2,"decisions":0,"suspensions":0},"actions":["dismiss","hide","warn","suspend"],"decisions":[],"itemState":"visible","openReports":2,"suspensions":[]}','nothing decided yet');
+select is((select array_agg(k order by k) from s_case,jsonb_object_keys(j) k),array['about','actions','copies','decisions','firstAt','item','itemState','lastAt','openReports','reasons','reports','seen','suspensions','writtenAs'],'the fields of a case');
+select is((select j-'firstAt'-'lastAt'-'item'-'about'-'copies'-'reports'-'reasons' from s_case),'{"seen":{"reports":2,"decisions":0,"suspensions":0},"actions":["dismiss","hide","warn","suspend"],"decisions":[],"itemState":"visible","openReports":2,"suspensions":[],"writtenAs":null}','nothing decided yet');
 select is((select j->'copies' from s_case),(select jsonb_build_array(jsonb_build_object('at',member_internal.moment(max(r.created_at)),'text','Ben_seven (@ben_seven)','photoIds','[]'::jsonb)) from public.content_reports r where r.item_id=pg_temp.member(6)),
  'two reports of one version make one copy, at the time of the later one');
 select is((select j->'reports' from s_case),(select jsonb_build_object('next',null,'rows',jsonb_agg(jsonb_build_object('reportId',r.report_id,'reason',r.reason,'note',r.note,'at',member_internal.moment(r.created_at),'open',true) order by r.number)) from public.content_reports r where r.item_id=pg_temp.member(6)),'the reports in order');
@@ -226,9 +226,9 @@ select is(pg_temp.walk('read_my_reports(%L)','reportId'),'2 60 60','sixty at one
 update public.moderator_grants set revoked_at=clock_timestamp() where actor_id=pg_temp.actor(3);
 select is(public.read_my_standing()->'body'->>'moderator','false','a grant that was taken back');
 create temporary table s_desk as select public.read_case_desk('open',null) j from pg_temp.as_user(1);
-select pg_temp.rep(pg_temp.key(2010),1,8,7,'spam',now()-interval '1 year','club');
+select pg_temp.rep(pg_temp.key(2010),1,8,7,'spam',now()-interval '1 year','no_such_kind');
 select is(public.read_case_desk('open',null),(select j from s_desk),'a case of a kind that is_party doesn''t know closes no other') from pg_temp.as_user(1);
-select throws_ok($$select public.read_case('club',pg_temp.key(2010),null)$$,'42501','SAFETY_NOT_OPEN','and nobody opens it');
+select throws_ok($$select public.read_case('no_such_kind',pg_temp.key(2010),null)$$,'42501','SAFETY_NOT_OPEN','and nobody opens it');
 
 -- Fifty cases for max and then two of his own, later than any other. His page says nothing of what he may not see.
 select pg_temp.rep(pg_temp.key(3000+n),1,8,case when n<=50 then 7 else 2 end,'spam',now()+interval '1 year'+n*interval '1 second') from generate_series(1,52) n;
@@ -240,7 +240,7 @@ select is(pg_temp.last_page(2)||' / '||pg_temp.last_page(1),'50 3050 end / 50 30
 -- Whoever leaves: their name goes, their case and their own rows stay with the person.
 select pg_temp.as_user(6);
 select public.close_membership(pg_temp.key(70));
-select is(pg_temp.case_of(1,6)-'copies'-'reports'-'decisions'-'reasons'-'firstAt'-'lastAt'-'item'-'seen','{"about":null,"actions":["warn","suspend"],"itemState":"deleted","openReports":0,"suspensions":[]}','a closed profile has no name in its case');
+select is(pg_temp.case_of(1,6)-'copies'-'reports'-'decisions'-'reasons'-'firstAt'-'lastAt'-'item'-'seen','{"about":null,"actions":["warn","suspend"],"itemState":"deleted","openReports":0,"suspensions":[],"writtenAs":null}','a closed profile has no name in its case');
 delete from member_internal.accounts where account_id=pg_temp.account(2);
 select pg_temp.as_user(2);
 select public.close_membership(pg_temp.key(71));

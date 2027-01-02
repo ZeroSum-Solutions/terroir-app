@@ -1,24 +1,35 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ActionDialog } from "@/components/action-dialog";
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { bottleIdSchema, type BottlesRefusalCode, type BottleState, type HistoryEntry, type OwnBottle } from "@/domains/pilot/bottles/port";
+import { bottleIdSchema, type BottleVintage, type BottlesRefusalCode, type HistoryEntry, type OwnBottle } from "@/domains/pilot/bottles/port";
 import { PILOT_UUID } from "@/lib/pilot/scope-context";
 
 import { useLeaveGuard, useLeaveGuardWithWords, useOnClear } from "../setup/setup-api";
 import { BottleLinks } from "./bottle-links";
+import { bottlesAddress } from "./bottles-address";
 import { leaveWords, RISK } from "./form-parts";
 import { HistoryDownload } from "./history-download";
+import {
+  countHistoryCategories,
+  HISTORY_FILTER_MIN_ROWS,
+  HistoryFilterBar,
+  indexHistoryEntries,
+  matchHistorySearch,
+  selectHistoryEntries,
+  type HistoryCategoryFilter,
+  type HistoryOrder,
+} from "./history-filters";
 import { HistoryLine } from "./history-line";
 import { newestLines, placeWords, stateWords, vintageWords } from "./history-words";
 import { undoOf, undoQuestion, type LineQuestion } from "./line-question";
 import type { Refused } from "./bottles-api";
 import { Failed, SignedInOnly } from "./signed-in-only";
 import { StockPanel, type StockAsked } from "./stock-panel";
-import { ToCollection } from "./to-collection";
-import { useBottleCommand } from "./use-bottle-command";
+import { ToCollection, ToGone } from "./to-collection";
+import { useBottleCommand, type BottleAfter } from "./use-bottle-command";
 import { useBottlePages } from "./use-bottle-pages";
 import { focusIsFree, useGoOn } from "./use-go-on";
 
@@ -33,7 +44,7 @@ export function BottleHistory({ bottleId, tenantId = null }: { bottleId: string 
   const [cleared, setCleared] = useState(0);
   if (bottleId === null || !bottleIdSchema.safeParse(bottleId).success) return <Elsewhere words="This address doesn’t name a bottle." />;
   return (
-    <SignedInOnly title="Bottle history" back={`/pilot/bottles?id=${bottleId}${from === null ? "" : `&tenantId=${from}`}`} onClear={isOpen ? () => setCleared((value) => value + 1) : undefined}>
+    <SignedInOnly title="Bottle history" back={bottlesAddress(from, bottleId)} onClear={isOpen ? () => setCleared((value) => value + 1) : undefined}>
       {(accountId, check, isHeld) => <History key={`${accountId}:${bottleId}`} accountId={accountId} bottleId={bottleId} check={check} isHeld={isHeld} cleared={cleared} onOpen={setOpen} from={from} />}
     </SignedInOnly>
   );
@@ -52,9 +63,13 @@ const Elsewhere = ({ words }: { words: string }) => (
 
 function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: { accountId: string; bottleId: string; check: number; isHeld: boolean; cleared: number; onOpen: (isOpen: boolean) => void; from: string | null }) {
   const { held, task, problem, read, begun } = useBottlePages({ view: "bottle", id: bottleId }, accountId, check);
-  const heading = useRef<HTMLHeadingElement>(null), list = useRef<HTMLOListElement>(null), retry = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null), list = useRef<HTMLOListElement>(null), retry = useRef<HTMLButtonElement>(null), searchRef = useRef<HTMLInputElement>(null);
   const acting = useRef<HTMLButtonElement>(null), refused = useRef<HTMLParagraphElement>(null), unsure = useRef<HTMLParagraphElement>(null), told = useRef<HTMLParagraphElement>(null);
-  const goOn = useGoOn(list, retry, task !== null);
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState<HistoryCategoryFilter>("all");
+  const [order, setOrder] = useState<HistoryOrder>("oldest");
+  const goOn = useGoOn(list, retry, task !== null, { fallback: searchRef, scrollToNew: order === "newest" });
+  const restoreFocus = useRef(false);
   /** What is being recorded of the bottle. */
   const [stock, setStock] = useState<StockAsked | null>(null);
   /** Whether a part of the last one was saved when the rest was refused: finishing takes up to three commands. */
@@ -64,6 +79,8 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
   /** How the last command ended, and the line where the reader goes on once it is on screen. */
   const [said, setSaid] = useState<{ words: string; entryId: string | null } | null>(null);
   const take = useBottleCommand(accountId), back = useBottleCommand(accountId);
+  /** The vintage as the last receipt had it, until a read that began after it or has its line. */
+  const [corrected, setCorrected] = useState<{ turn: number; entryId: string; now: BottleVintage } | null>(null);
   const isUnsure = back.problem?.code === "unknown";
   // Its key is only here. The dialog covers the links, so only leaving the page itself has to be held. While the page is hidden the
   // question can't be closed, so then an answer that never came holds nobody: the history says what was saved.
@@ -83,6 +100,35 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
   const beforeRetry = () => ((list.current?.lastElementChild as HTMLElement | null | undefined) ?? heading.current)?.focus({ preventScroll: true });
   // A return to the tab reads again by itself, and then nobody has pressed the button.
   useEffect(() => { if (retry.current !== null && retry.current === document.activeElement) beforeRetry(); }, [check]);
+  const rows = useMemo(() => (held ? newestLines(held.rows) : []), [held]);
+  const indexed = useMemo(() => indexHistoryEntries(rows), [rows]);
+  const totalCounts = useMemo(() => countHistoryCategories(indexed), [indexed]);
+  const searchMatched = useMemo(() => matchHistorySearch(indexed, query), [indexed, query]);
+  const matchedCounts = useMemo(() => countHistoryCategories(searchMatched), [searchMatched]);
+  const visibleRows = useMemo(
+    () => selectHistoryEntries(searchMatched, category, order),
+    [searchMatched, category, order],
+  );
+  const hasFilters = query !== "" || category !== "all";
+  const hasActiveControls = hasFilters || order !== "oldest";
+  const showControls = held !== null && (rows.length >= HISTORY_FILTER_MIN_ROWS || hasActiveControls);
+  const categoryOptions = useMemo(() => {
+    const options: { id: Exclude<HistoryCategoryFilter, "all">; label: string; count: number }[] = [];
+    const hasOver = totalCounts.active < totalCounts.all;
+    if (hasOver || category === "active") options.push({ id: "active", label: "Active only", count: matchedCounts.active });
+    if (totalCounts.owner > 0 || category === "owner") options.push({ id: "owner", label: "You recorded", count: matchedCounts.owner });
+    if (totalCounts.service > 0 || category === "service") options.push({ id: "service", label: "Opening & pours", count: matchedCounts.service });
+    if (totalCounts.storage > 0 || category === "storage") options.push({ id: "storage", label: "Storage & moves", count: matchedCounts.storage });
+    return options;
+  }, [totalCounts, matchedCounts, category]);
+  const showCategory = showControls && (categoryOptions.length >= 2 || category !== "all");
+
+  useEffect(() => {
+    if (!restoreFocus.current) return;
+    restoreFocus.current = false;
+    (searchRef.current ?? heading.current)?.focus();
+  }, [query, category, order, showControls]);
+
   useEffect(() => {
     if (!said?.entryId) return;
     if (task !== null) {
@@ -97,9 +143,18 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
     }
     const line = lineOf(list.current, said.entryId);
     if (focusIsFree(list.current, null) || document.activeElement === told.current) (line ?? acting.current ?? heading.current)?.focus();
-    const isLater = line === null && held !== null && held.last.next !== null;
-    queueMicrotask(() => setSaid((now) => now && { words: isLater ? `${now.words} It is further down, with the later lines.` : now.words, entryId: null }));
-  }, [said, task, problem, held]);
+    const isLoaded = rows.some((entry) => entry.entryId === said.entryId);
+    const isHiddenByFilter = line === null && isLoaded && hasFilters;
+    const isLater = line === null && !isLoaded && held !== null && held.last.next !== null;
+    queueMicrotask(() => setSaid((now) => now && {
+      words: isHiddenByFilter
+        ? `${now.words} Clear filters to see it in the list.`
+        : isLater
+          ? `${now.words} It is further down, with the later lines.`
+          : now.words,
+      entryId: null,
+    }));
+  }, [said, task, problem, held, rows, hasFilters]);
   // A refusal closes the question, and the focus goes back to its button, which may be far from the reason or gone.
   useEffect(() => {
     if (!back.problem) return;
@@ -116,8 +171,9 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
     if ((document.activeElement ?? document.body) !== document.body) return;
     const now = held?.rows.find((entry) => entry.kind === "claim" && entry.earlier.some(({ entryId }) => entryId === was.entryId));
     const line = now && list.current?.querySelector<HTMLElement>(`[data-entry="${now.entryId}"]`);
-    (line ?? heading.current)?.focus({ preventScroll: true });
-  }, [held]);
+    const fallback = was.entryId === undefined ? searchRef.current : null;
+    (line ?? fallback ?? heading.current)?.focus({ preventScroll: true });
+  }, [held, showControls, showCategory]);
 
   /** One question at a time, and nothing more about the one before. */
   function ask(about: { question: LineQuestion } | { stock: StockAsked }) {
@@ -175,7 +231,7 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
       }}
     />
   ) : null;
-  const bottle = isBarred ? null : held && newestOf(held.last.bottle, [take.state, back.state]);
+  const bottle = isBarred ? null : held && newestOf(corrected && held.turn <= corrected.turn && !held.rows.some((entry) => entry.entryId === corrected.entryId) ? { ...held.last.bottle, wine: { ...held.last.bottle.wine, ...corrected.now } } : held.last.bottle, [take.after, back.after]);
   // One heading before and after the first answer, so the focus can stay on it.
   const head = (
     <header className={held ? undefined : "mb-md"}>
@@ -188,16 +244,35 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
   }
   if (isBarred) return <>{head}<p role="alert" className="mb-md text-control">{against.words}</p>{failed}{staying}<ToCollection words="Go to your collection" from={null} /></>;
   if (held === null || bottle === null) return <>{head}{failed ?? <p role="status" className="text-control text-ink-soft">Loading…</p>}{staying}</>;
-  const rows = newestLines(held.rows);
+  const clearQuery = () => { restoreFocus.current = true; setQuery(""); };
+  const clearFilters = () => { restoreFocus.current = true; setQuery(""); setCategory("all"); };
+  const filterPhrase = category === "all" ? "this search" : query.trim() ? "these filters" : "this filter";
+  const hasMoreButton = held.last.next !== null && problem?.task !== "more" && refusal !== "BOTTLES_REQUEST_INVALID";
+  const emptyFiltered = problem !== null
+    ? problem.task === "more"
+      ? `No loaded line matches ${filterPhrase}. Try again below to load later lines, or clear filters.`
+      : `No loaded line matches ${filterPhrase}. Try again below to refresh, or clear filters.`
+    : hasMoreButton
+      ? `No loaded line matches ${filterPhrase}. Use “Show later lines” below to check later ones, or clear filters.`
+      : `No loaded line matches ${filterPhrase}.`;
+  const liveFilterStatus = !hasFilters ? ""
+    : visibleRows.length === 0 ? emptyFiltered
+    : `Showing ${visibleRows.length} of ${rows.length} loaded ${rows.length === 1 ? "line" : "lines"}`;
+  const orderSubtitle = order === "newest"
+    ? "The newest line comes first, before any line without a date."
+    : "The oldest line comes first, after any line without a date.";
+
   return (
     <>
       {head}
       <StockPanel
-        bottle={bottle} asked={stock} isPart={isPart} isTold={back.problem?.code === "BOTTLES_SERVICE_OFF"} isBehind={isBehind} isRead={task === null && problem === null} hasMore={held.last.next !== null} staying={staying} command={take} first={acting}
+        bottle={bottle} sameWine={held.last.sameWine} asked={stock} isPart={isPart} isTold={back.problem?.code === "BOTTLES_SERVICE_OFF"} isBehind={isBehind} isRead={task === null && problem === null} hasMore={held.last.next !== null} staying={staying} command={take} first={acting}
         onAsk={(asked) => ask({ stock: asked })} onClose={() => end(true)}
-        onDone={(words, entryId) => {
+        onDone={(words, { command, entryId, replayed }) => {
           setStock(null);
           setSaid({ words, entryId });
+          // The answer to an older try can be older than the page.
+          if (command.kind === "correct_year" && !replayed) setCorrected({ turn: begun(), entryId, now: { vintageKind: command.vintageKind, vintageYear: command.vintageYear } });
           void read("all");
         }}
         onRefused={(isOver, isLater) => {
@@ -212,23 +287,52 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
         onFocus={({ target }) => { reading.current = { at: target, entryId: target.closest<HTMLElement>("[data-entry]")?.dataset.entry }; }}
       >
         <h2 id="history" className="font-serif text-subheading font-bold">Where it has been</h2>
-        <p className="mt-xs text-control text-ink-soft">The oldest line comes first, after any line without a date.</p>
+        <p className="mt-xs text-control text-ink-soft">{orderSubtitle}</p>
+        <p aria-live="polite" aria-atomic="true" className="sr-only">{liveFilterStatus}</p>
         <div className="my-md grid justify-items-start gap-sm">
           <p ref={told} tabIndex={-1} role="status" className="text-control focus-ring empty:sr-only">{said?.words}</p>
           {back.problem && question === null ? <p ref={refused} tabIndex={-1} role="alert" className={`${RISK} focus-ring`}>{back.problem.words}</p> : null}
         </div>
-        <ol ref={list} className="grid gap-sm">
-          {rows.map((entry) => {
-            // While the list is behind, a line can look as if it wasn't undone yet.
-            const undo = isOpen || take.busy || take.isUnseen || isBehind || bottle.state.version !== held.last.bottle.state.version ? null : undoOf(entry, bottle, rows, held.last.next === null);
-            return <HistoryLine key={entry.entryId} entry={entry} onUndo={undo && (() => ask({ question: undoQuestion(entry, undo) }))} />;
-          })}
-        </ol>
+        {showControls ? (
+          <HistoryFilterBar
+            searchRef={searchRef}
+            query={query}
+            onQuery={setQuery}
+            onClearQuery={clearQuery}
+            category={category}
+            onCategory={setCategory}
+            showCategory={showCategory}
+            categoryOptions={categoryOptions}
+            totalMatchedCount={searchMatched.length}
+            order={order}
+            onOrder={setOrder}
+          />
+        ) : null}
+        {liveFilterStatus && visibleRows.length > 0 ? (
+          <p aria-hidden="true" className="mb-sm text-body-sm text-ink-soft">{liveFilterStatus}</p>
+        ) : null}
+        {visibleRows.length > 0 ? (
+          <ol ref={list} className="grid gap-sm">
+            {visibleRows.map((entry) => {
+              // While the list is behind, a line can look as if it wasn't undone yet. Undo always checks the full chronological list.
+              const undo = isOpen || take.busy || take.isUnseen || isBehind || bottle.state.version !== held.last.bottle.state.version ? null : undoOf(entry, bottle, rows, held.last.next === null);
+              return <HistoryLine key={entry.entryId} entry={entry} onUndo={undo && (() => ask({ question: undoQuestion(entry, undo, bottle) }))} />;
+            })}
+          </ol>
+        ) : hasFilters ? (
+          <div className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-rule bg-surface-raised p-md">
+            <p className="text-control text-ink-soft">{emptyFiltered}</p>
+            <PressButton size="sm" onClick={clearFilters}>{category === "all" ? "Clear search" : "Clear filters"}</PressButton>
+          </div>
+        ) : (
+          <ol ref={list} className="grid gap-sm" />
+        )}
         <div className="mt-md grid justify-items-start gap-md">
           {failed}
-          {held.last.next !== null && problem?.task !== "more" && refusal !== "BOTTLES_REQUEST_INVALID"
+          {hasMoreButton
             ? <PressButton busy={task === "more"} disabled={task !== null} onClick={() => { goOn(); void read("more"); }}>Show later lines</PressButton> : null}
           <HistoryDownload accountId={accountId} bottleId={bottleId} />
+          {bottle.gone ? <ToGone from={from} /> : null}
           <ToCollection words="Back to your collection" from={from} />
         </div>
       </section>
@@ -243,8 +347,8 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
 }
 
 /** The bottle as the newest receipt has it, when the list is older or couldn't be read. Only a sealed bottle has a slot. */
-const newestOf = (read: OwnBottle, states: readonly (BottleState | null)[]) => states.reduce<OwnBottle>((now, state) =>
-  (state !== null && state.version > now.state.version ? { ...now, state, slot: null } : now), read);
+const newestOf = (read: OwnBottle, receipts: readonly (BottleAfter | null)[]) => receipts.reduce<OwnBottle>((now, after) =>
+  (after !== null && after.state.version > now.state.version ? { ...now, ...after, slot: null } : now), read);
 
 const lineOf = (list: HTMLElement | null, entryId: string) => list?.querySelector<HTMLElement>(`[data-entry="${entryId}"]`) ?? null;
 

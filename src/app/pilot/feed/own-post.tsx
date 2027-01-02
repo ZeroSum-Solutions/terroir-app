@@ -9,19 +9,19 @@ import { AUDIENCES, type Audience } from "@/domains/pilot/people/port";
 import { OK_NOTICE, RefusedLine } from "../people/form-parts";
 import { AskFirst } from "./ask-first";
 import { AudienceField } from "./audience-field";
-import { POST_AUDIENCE_WORDS } from "./feed-words";
+import { PAGE_AUDIENCES, POST_AUDIENCE_WORDS } from "./feed-words";
 import { postPage } from "./post-card";
 import type { FeedSender } from "./use-feed-command";
 import { useFocusAfter, useWriting } from "./use-writing";
 
-/** What a writer can do with their own post: show it to fewer people, or delete it. */
+/** What a writer can do with their own post: show it to fewer people, or delete it. For a page's post its team's managers too. */
 export function OwnPost({ post, sender, onChanged, onDeleted }: { post: Post; sender: FeedSender; onChanged: () => void; onDeleted: () => void }) {
   const slot = `delete:${post.postId}`, canNarrow = post.canChange && post.postVersion !== null;
   return (
-    <section aria-label="Your post" className="grid justify-items-start gap-md border-t border-rule pt-md">
+    <section aria-label={post.author.state === "page" ? "This post" : "Your post"} className="grid justify-items-start gap-md border-t border-rule pt-md">
       {canNarrow && post.postVersion !== null ? <FewerReaders post={post} version={post.postVersion} sender={sender} onChanged={onChanged} /> : null}
       <div className={canNarrow ? "w-full border-t border-rule pt-md" : "w-full"}>
-        <AskFirst name="Delete post" label="Delete this post" ask="Its words and photos go for everybody, and that can't be undone. Comments below it stay." yes="Delete it" keep="Keep it"
+        <AskFirst name="Delete post" label="Delete this post" ask="Its words, wines and photos go for everybody, and that can't be undone. Comments below it stay." yes="Delete it" keep="Keep it"
           busy={sender.busy} sending={sender.sending === slot}
           onYes={async () => {
             const outcome = await sender.send(slot, { kind: "delete_post", postId: post.postId });
@@ -40,7 +40,7 @@ function FewerReaders({ post, version, sender, onChanged }: { post: Post; versio
   const [picked, setPicked] = useState<Audience | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [isSaved, setIsSaved] = useState(false);
-  const levels = AUDIENCES.filter((level) => audienceChange(post.audience, level) === "narrower");
+  const levels = (post.author.state === "page" ? PAGE_AUDIENCES : AUDIENCES).filter((level) => audienceChange(post.audience, level) === "narrower");
   /** The answer was lost, and the page shows now that nobody else can read it any more than was asked. */
   const { stuck } = writing, isThere = stuck?.kind === "change_audience" && stuck.audience === post.audience, { settle } = sender;
   useEffect(() => { if (isThere) settle(slot); }, [isThere, settle, slot]);

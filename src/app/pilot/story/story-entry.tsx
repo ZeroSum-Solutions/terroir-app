@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import type { StoryEntry } from "@/domains/pilot/story/port";
+import { guarded } from "@/lib/pilot/guarded-link";
 
 import { Photo } from "../media/photo";
 import { ReportButton } from "../safety/report-button";
@@ -26,7 +27,7 @@ export function StoryEntryView({ entry, accountId }: { entry: StoryEntry; accoun
       {entry.own === null ? null : <p className={styles.quiet}>{SEEN_BY[entry.own]}</p>}
       {page || reported ? (
         <div className={styles.actions}>
-          {page ? <Link href={page.href} className={`${styles.open} focus-ring`}>{page.words}</Link> : null}
+          {page ? <Link href={page.href} onClick={guarded(page.href)} className={`${styles.open} focus-ring`}>{page.words}</Link> : null}
           {reported ? <ReportButton item={reported} accountId={accountId} /> : null}
         </div>
       ) : null}
@@ -39,7 +40,7 @@ function Source({ line: { words, href, note } }: { line: SourceLine }) {
   return (
     <p className={styles.source}>
       {href === null ? <span className={styles.name}>{name}</span>
-        : href.startsWith("/") ? <Link href={href} className={`${styles.name} ${styles.link} focus-ring`}>{name}</Link>
+        : href.startsWith("/") ? <Link href={href} onClick={guarded(href)} className={`${styles.name} ${styles.link} focus-ring`}>{name}</Link>
         : <a href={href} target="_blank" rel="noopener noreferrer nofollow" className={`${styles.name} ${styles.link} focus-ring`}>{name}<span className="sr-only"> (opens another site)</span></a>}
       {note === null ? null : <span className={styles.quiet}>{note}</span>}
     </p>
@@ -48,16 +49,11 @@ function Source({ line: { words, href, note } }: { line: SourceLine }) {
 
 function Body({ entry }: { entry: StoryEntry }) {
   switch (entry.kind) {
-    case "club_event": return (
-      <>
-        <p dir="auto" className={styles.title}>{entry.title}</p>
-        {entry.state === "cancelled" ? <p className={styles.cancelled}>This tasting was cancelled.</p> : null}
-      </>
-    );
+    case "club_event": return <p dir="auto" className={styles.title}>{entry.title}</p>;
     case "lesson": return <><p dir="auto" className={styles.title}>{entry.title}</p><p dir="auto" className={styles.words}>{entry.summary}</p></>;
     case "wine_review": return (
       <>
-        <p>{starWords(entry.halfStars)}{entry.byProducer ? ", by someone from this producer" : ""}{entry.editedAt === null ? "" : ", edited"}</p>
+        <p>{starWords(entry.halfStars)}{entry.byProducer ? ", works or worked for the producer" : ""}{entry.editedAt === null ? "" : ", edited"}</p>
         <Words text={entry.text} cut={entry.cut} />
       </>
     );

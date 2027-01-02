@@ -24,11 +24,11 @@ describe("what happens after a yes", () => {
     expect(named(page, "Open the chat")).toBeDefined();
   });
 
-  it("tells the seller where to say that it's done, and that the bottle stays in their collection", async () => {
+  it("tells the seller where to say that it's done, and that the bottle stays in their collection until they take it out", async () => {
     const { page } = await openAsked({ reader: sam, offer: eur("15000"), prepare: agreed });
     expect(theirs(page).textContent).toContain(TOLD);
     expect(theirs(page).textContent).toContain("say so at “Your listing”");
-    expect(theirs(page).textContent).toContain("Nothing takes it out after a sale.");
+    expect(theirs(page).textContent).toContain("The bottle stays in your collection until you take it out. Do that after you’ve said that the sale is done.");
     expect(section(page, "Your listing")).toBeDefined();
   });
 
@@ -37,7 +37,7 @@ describe("what happens after a yes", () => {
     expect(page.textContent).toContain(words);
     // It can't be shown again, and it doesn't stay.
     expect(page.textContent).not.toContain("show the listing again there");
-    expect(page.textContent).not.toContain("The bottle stays in your collection.");
+    expect(page.textContent).not.toContain("The bottle stays in your collection");
     if (reader === sam) expect(page.textContent).toContain("If it falls through, take the listing down there.");
   });
 
@@ -68,6 +68,18 @@ describe("what happens after a yes", () => {
       expect(page.textContent).not.toContain("Tell the buyer");
       await cleanup();
       window.dispatchEvent(new Event("terroir:session-changed"));
+    }
+  });
+
+  it("tells the seller after the sale that the bottle wasn't taken out, in words that stay true once they did that", async () => {
+    const { page, server, bottleId } = await openAsked({ reader: sam, offer: eur("15000"), prepare: async (context) => {
+      await agreed(context);
+      await run(context.server.world, sam, { kind: "end_listing", listingId: context.listingId, outcome: "finished" });
+    } });
+    for (const isOut of [false, true]) {
+      if (isOut) { await server.world.useBottle(bottleId); await back(); }
+      expect(theirs(page).textContent).toContain("If the bottle is still there and sealed, you can take it out on its page.");
+      expect(page.textContent).not.toContain("The bottle stays in your collection");
     }
   });
 

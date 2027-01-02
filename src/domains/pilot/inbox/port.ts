@@ -1,17 +1,20 @@
 import { z } from "zod";
 
-import { attachedPhotosSchema, MEDIA_REFUSALS, shownPhotosSchema } from "@/domains/pilot/media/port";
+import { attachedPhotosSchema, MEDIA_REFUSALS } from "@/domains/pilot/media/port";
 import { memberIdSchema, PEOPLE_REFUSALS, personSchema } from "@/domains/pilot/people/port";
 import { hasLoneSurrogate } from "@/domains/pilot/receiving/text-rules";
 import { SAFETY_REFUSALS } from "@/domains/pilot/safety/port";
+import { pickedWineSchema } from "@/domains/pilot/wines/port";
 import { SETUP_REFUSALS } from "@/domains/setup/onboarding-contract";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 
+import { ROOM_ANSWERS, roomQuerySchema, roomTargetSchema } from "./rooms";
 import { NOTICE_KINDS } from "./rules";
+import { chatIdSchema, chatSchema, count, cursor, INBOX_PAGE, messageSchema, moment, uuid } from "./shapes";
 
 /**
- * Inbox port, lane L10: chats between two people, and notices. It is also the request to lane S. `./rules` holds the decisions
- * as plain functions, and the table of notices.
+ * Inbox port, lane L10: chats between two people, the rooms of clubs, and notices. It is also the request to lane S. `./rules`
+ * holds the decisions as plain functions, and the table of notices. `./rooms` is the part about rooms.
  *   First: the notices, in the migration that comes before the first lane that gives one.
  *   Then: `conversations`, for the chats between two people. Its table has a `kind`, with one value for now. Later migrations
  *   add club rooms, as `./rooms` says, and chats with a producer's page, each with its own columns, and replace the functions
@@ -99,9 +102,10 @@ import { NOTICE_KINDS } from "./rules";
  *   no to it.
  * The list asks again on every read, and leaves out a notice while `can_see` says no to its `about`, or the profile of `by` is
  *   closed. Where `by` is named, also while either has blocked the other, the reader has muted `by`, or `by` can't be named
- *   (`personSchema` is not `member`). Not for the others: a mute would tell who it was. Nothing says that one is left out. So
- *   the lane that gives a notice sees to it that its reader passes `can_see` for as long as it matters: somebody with an open
- *   invitation to a private club, or both sides of a listing that is sold.
+ *   (`personSchema` is not `member`). Not for the others: a mute would tell who it was. Nothing says which one is left out, or
+ *   why. A read asks about a few hundred at most, so there its page can end early, or be empty, and the counts can miss new ones
+ *   that lie below. So the lane that gives a notice sees to it that its reader passes `can_see` for as long as it matters:
+ *   somebody with an open invitation to a private club, or both sides of a listing that is sold.
  * Order. `notify`, `forget_notice`, `mark_notices_seen` and the closing of a profile take one lock on the notices of that
  *   member id, as the last of their locks, and only then look at the profile and the time. A function that gives or forgets
  *   notices of several people goes in the order of their member ids, also a yes to a follow, which does one of each. So nothing
@@ -112,24 +116,18 @@ import { NOTICE_KINDS } from "./rules";
  *   `follow_asked` is forgotten once the request is answered or ended in any way, and the other two when the follow ends, by a
  *   block too. When a profile closes nothing is forgotten one by one: notices to it are deleted, and those by it are left out
  *   as it is.
- * To `authenticated`: read_my_notices, mark_notices_seen.
+ * To `authenticated`: read_inbox_notices, mark_notices_seen.
  */
 export { chatState, nextMessage, NOTICE_KINDS } from "./rules";
 export type { ChatFacts, ChatState, NextMessage, Side } from "./rules";
+export { isRoom } from "./rooms";
+export type { Room, RoomMessage } from "./rooms";
+export { chatIdSchema, INBOX_COUNT_MAX, INBOX_PAGE, messageSchema } from "./shapes";
+export type { Chat, Message } from "./shapes";
 
 const one = z.literal(1);
-const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
-/** Always UTC, always microseconds, as in `people/port.ts`: `YYYY-MM-DD"T"HH24:MI:SS.US"Z"`. */
-const moment = z.iso.datetime({ precision: 6 });
-const cursor = z.string().min(1).max(200);
-
-/** The `id` in `/pilot/inbox/chat?id=`. */
-export const chatIdSchema = uuid;
 export const MESSAGE_MAX = 2000;
 export const MESSAGE_PHOTOS_MAX = 4;
-export const INBOX_PAGE = 50;
-/** A count stops here: 100 means 100 or more. */
-export const INBOX_COUNT_MAX = 100;
 /** How far back `received` goes. */
 export const INBOX_RECEIVED_DAYS = 30;
 /** The rows these migrations add to `write_allowances`: how often one person may do it in a rolling hour. A no counts nowhere. */
@@ -141,21 +139,15 @@ export const INBOX_HOURLY_ALLOWANCES = { message: 300, message_request: 20, acce
 export const messageTextSchema = z.string().trim().min(1).max(MESSAGE_MAX)
   .refine((text) => !hasLoneSurrogate(text) && !/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/.test(text));
 
-/** STAND-INS for `pickedWineSchema` and `namedWineSchema` of `wines/port.ts`, until that is on main. */
-const pickedWineSchema = z.strictObject({ wineId: uuid, editionId: uuid.nullable() });
-const namedWineSchema = z.strictObject({
-  ...pickedWineSchema.shape, producer: z.string(), name: z.string(), vintage: z.union([z.number().int(), z.literal("non_vintage")]).nullable(),
-  style: z.enum(["red", "white", "rose", "sparkling", "dessert", "fortified"]).nullable(),
-});
-export type NamedWine = z.infer<typeof namedWineSchema>;
-
 /**
  * `member` starts a chat or finds the one there is. `from` is the writer's own member id, as `with` gave it, and stays with the
- * message for good. Any other id than their profile's now is INBOX_PROFILE_CHANGED. `chat` writes in one that the writer has open.
+ * message for good. Any other id than their profile's now is INBOX_PROFILE_CHANGED. `chat` writes in one that the writer has open,
+ * and `room` in the room of a club that they are in.
  */
 const targetSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("member"), memberId: memberIdSchema, from: memberIdSchema }),
   z.strictObject({ kind: z.literal("chat"), chatId: chatIdSchema }),
+  roomTargetSchema,
 ]);
 
 export const inboxCommandSchema = z.discriminatedUnion("kind", [
@@ -235,38 +227,16 @@ export const inboxQuerySchema = z.discriminatedUnion("view", [
   z.strictObject({ view: z.literal("requests"), after: cursor.optional() }),
   z.strictObject({ view: z.literal("chat"), id: chatIdSchema, before: cursor.optional() }),
   z.strictObject({ view: z.literal("with"), id: memberIdSchema }),
+  roomQuerySchema,
   z.strictObject({ view: z.literal("received"), after: cursor.optional() }),
   z.strictObject({ view: z.literal("notices"), after: cursor.optional() }),
   z.strictObject({ view: z.literal("records"), after: cursor.optional() }),
 ]);
 export type InboxQuery = z.infer<typeof inboxQuerySchema>;
 
-const wrote = { messageId: uuid, mine: z.boolean(), at: moment };
-/**
- * One message as this reader sees it. A stored text is never refused, so one odd row can't close a chat. What the reader may not
- * see for a block or a withdrawn consent is left out without a word.
- *   shown    a wine page that went since is null and a photo that went since is missing, so all three can be empty
- *   removed  its writer deleted it or a moderator hid it. It doesn't say which
- */
-export const messageSchema = z.discriminatedUnion("state", [
-  z.strictObject({ ...wrote, state: z.literal("shown"), text: z.string().nullable(), wine: namedWineSchema.nullable(), photos: shownPhotosSchema }),
-  z.strictObject({ ...wrote, state: z.literal("removed") }),
-]);
-export type Message = z.infer<typeof messageSchema>;
-
-const count = z.number().int().min(0).max(INBOX_COUNT_MAX);
-const chatSchema = z.strictObject({
-  chatId: chatIdSchema, other: personSchema, state: z.enum(["open", "waiting", "request", "closed"]),
-  /** When its newest message was written, whatever became of that message, or when the chat was opened. */
-  at: moment,
-  /** The other person's messages after the reader's mark, without removed ones. Zero in a request, and for somebody the reader muted. */
-  unread: count,
-});
-export type Chat = z.infer<typeof chatSchema>;
-
 const page = { version: one, accountId: uuid };
 const next = cursor.nullable();
-const chatRows = z.array(z.strictObject({ ...chatSchema.shape, /** The newest message this reader sees. */ last: messageSchema.nullable() })).max(INBOX_PAGE);
+const chatRow = z.strictObject({ ...chatSchema.shape, /** The newest message this reader sees. */ last: messageSchema.nullable() });
 const read = <V extends InboxQuery["view"], T extends z.ZodRawShape>(view: V, body: T) => z.strictObject({ ...page, view: z.literal(view), ...body });
 
 export type NoticeKind = keyof typeof NOTICE_KINDS;
@@ -281,16 +251,17 @@ export type Notice = z.infer<typeof noticeSchema>;
 
 /**
  * Every answer to a read, by its view. All but `records` need a joined member with a current age answer (PEOPLE_NOT_JOINED,
- * PEOPLE_AGE_NEEDED); consent and suspension are not asked. A page has `INBOX_PAGE` rows. A chat or a notice that gets a new
- * time while somebody pages goes to the top, so it can be missing from a later page, and is on the first one when asked again.
+ * PEOPLE_AGE_NEEDED); consent and suspension are not asked. A page has `INBOX_PAGE` rows at most, and only a `next` that is
+ * null ends the list: a page of notices can be short, or empty, and still lead on. A chat or a notice that gets a new time while
+ * somebody pages goes to the top, so it can be missing from a later page, and is on the first one when asked again.
  */
 export const INBOX_VIEWS = {
   /** Chats with something unread, requests that wait, and new notices. Cheap enough to ask often. `me`: the reader's own member id. */
   counts: read("counts", { me: memberIdSchema, chats: count, requests: count, notices: count }),
-  /** The reader's `open`, `waiting` and `closed` chats, newest first. */
-  chats: read("chats", { rows: chatRows, next }),
+  /** The reader's `open`, `waiting` and `closed` chats and their rooms, newest first. */
+  chats: read("chats", { rows: z.array(z.union([chatRow, ROOM_ANSWERS.chats])).max(INBOX_PAGE), next }),
   /** The reader's `request` chats, newest first, while the first message can be seen. */
-  requests: read("requests", { rows: chatRows, next }),
+  requests: read("requests", { rows: z.array(chatRow).max(INBOX_PAGE), next }),
   /**
    * The newest messages, or those before the cursor, oldest first. `next` leads to older ones. A page that is open asks for the
    * newest ones again. The answer replaces all that the page holds from the answer's oldest message on. When nothing the page
@@ -303,17 +274,22 @@ export const INBOX_VIEWS = {
    * names the same `me`, because a new profile on the account may not read what an earlier one did, and a request only while
    * `received` lists its message, because one that was deleted leaves the page.
    */
-  chat: read("chat", {
-    me: memberIdSchema, chat: chatSchema, messages: z.array(messageSchema).max(INBOX_PAGE), next,
-    /** The newest of the reader's own messages that the other person has seen. Null until both have said yes, and without a name. */
-    seenByOther: uuid.nullable(),
-  }),
+  chat: z.union([
+    read("chat", {
+      me: memberIdSchema, chat: chatSchema, messages: z.array(messageSchema).max(INBOX_PAGE), next,
+      /** The newest of the reader's own messages that the other person has seen. Null until both have said yes, and without a name. */
+      seenByOther: uuid.nullable(),
+    }),
+    read("chat", { me: memberIdSchema, next, ...ROOM_ANSWERS.chat.shape }),
+  ]),
   /**
    * Before writing to a person, by member id. INBOX_NOT_FOUND where a message to them would be, and for one's own id, also one of
    * an earlier profile (which `send` answers with INBOX_SELF). `chatId`: the chat to open, or null when there is none that the
    * reader can write in or is waiting in. `from`: the reader's own member id, for `send`. `message`: now `at_once`, `as_request` (so without photos), or `wait` for an answer.
    */
   with: read("with", { from: memberIdSchema, other: personSchema, chatId: chatIdSchema.nullable(), message: z.enum(["at_once", "as_request", "wait"]) }),
+  /** The room of a club, by the club. INBOX_NOT_FOUND for whoever is not in it. */
+  room: read("room", ROOM_ANSWERS.room.shape),
   /**
    * For a report or a block after the fact, newest first: messages of the last INBOX_RECEIVED_DAYS days that somebody else wrote to
    * the reader and that no other view shows them now, because somebody left, blocked the other or withdrew consent, or because
@@ -321,7 +297,7 @@ export const INBOX_VIEWS = {
    * joined, also while the account is turned off. Not what was deleted or hidden, and not what was written after the reader left.
    */
   received: read("received", { rows: z.array(z.strictObject({ messageId: uuid, at: moment, memberId: memberIdSchema.nullable() })).max(INBOX_PAGE), next }),
-  /** Newest first. `isNew`: after the reader's mark. */
+  /** Newest first. `isNew`: after the reader's mark. A page without rows can still have a `next`. */
   notices: read("notices", { rows: z.array(noticeSchema).max(INBOX_PAGE), next }),
   /**
    * For a copy of one's own data: every message this person wrote and did not delete, under every profile, oldest first. Not who

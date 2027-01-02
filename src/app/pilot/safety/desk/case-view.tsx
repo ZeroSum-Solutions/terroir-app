@@ -5,8 +5,10 @@ import Link from "next/link";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { REASONS, type ReportedItem, type SafetyRead } from "@/domains/pilot/safety/port";
+import { guarded } from "@/lib/pilot/guarded-link";
 
 import { photoSource } from "../../media/photo";
+import { producerHref } from "../../producers/producer-words";
 import { CARD } from "../../setup/setup-api";
 import { focusIsFree } from "../free-focus";
 import { SafetyList } from "../safety-list";
@@ -107,6 +109,7 @@ export function CaseView({ item, from, accountId, check, held, heard, least, onO
           {back}
           <h2 ref={heading} tabIndex={-1} className="mt-xs font-serif text-heading-sm wrap-anywhere focus-ring">{caseTitle(found)}</h2>
           <p className="text-control text-ink-soft">{found.about ? `@${found.about.handle}. ` : ""}{old ? "" : STATE[found.itemState]}</p>
+          {found.writtenAs ? <WrittenAs page={found.writtenAs} /> : null}
           <p role="status" className="mt-xs text-control font-semibold empty:hidden">{saved.words}{!old && saved.words && found.seen.decisions > saved.made ? " Something else was decided after it." : ""}</p>
           <p role="status" className="mt-xs text-control text-ink-soft empty:hidden">{list.task === "all" ? "Reading the case again…" : ""}</p>
           {list.stale ? <div className="mt-sm"><Failed words={stale} onRetry={readAgain} /></div> : null}
@@ -131,6 +134,16 @@ export function CaseView({ item, from, accountId, check, held, heard, least, onO
         )}
       </div>
     </Moved>
+  );
+}
+
+/** Readers see the page and not the person, so a moderator can look at the page too. Words like these in a copy are only what somebody wrote. */
+function WrittenAs({ page: { pageId, name } }: { page: NonNullable<Case["writtenAs"]> }) {
+  const href = producerHref(pageId);
+  return (
+    <p className="text-control">
+      Written as a producer’s page: <Link href={href} onClick={guarded(href)} className="inline-flex min-h-11 items-center font-semibold underline wrap-anywhere focus-ring"><bdi>{name}</bdi></Link>
+    </p>
   );
 }
 

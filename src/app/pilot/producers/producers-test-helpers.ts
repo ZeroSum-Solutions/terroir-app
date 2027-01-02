@@ -1,6 +1,7 @@
 import { act, type ReactElement } from "react";
 import { vi } from "vitest";
 
+import { FEED_REFUSALS, feedRequestSchema, type Post } from "@/domains/pilot/feed/port";
 import { FakeProducers } from "@/domains/pilot/producers/fake";
 import { asShown, type Said } from "@/domains/pilot/producers/fake-stage";
 import {
@@ -22,14 +23,28 @@ export function pretendProducers() {
     /** Answers one read another way, or when it settles; undefined lets the port answer after all. */ nextRead: [] as (Answer | Promise<Answer>)[],
     /** The same for what is sent. `lostAfter`: the port carries it out, and the answer gets lost. */ nextSend: [] as (Answer | "lostAfter")[],
     /** Whom People finds by handle. */ found: [] as { memberId: string; handle: string }[],
+    /** What the page wrote, newest first. Null while the database has no posts by a page. */ posts: null as Post[] | null,
   };
   const refused = (code: ProducerRefusalCode) => refusal(code, PRODUCER_REFUSALS[code].status, PRODUCER_REFUSALS[code].message);
+  /** As much of the feed as a page's posts need. The team is asked as the database asks it. */
+  async function feed({ method, body }: RequestInit) {
+    const no = (code: "SAFETY_NOT_OPEN" | "FEED_NOT_FOUND") => refusal(code, FEED_REFUSALS[code].status, FEED_REFUSALS[code].message);
+    if (server.posts === null) return no("SAFETY_NOT_OPEN");
+    if (method !== "POST") return Response.json({ version: 1, accountId: server.signedIn, view: "producer", body: { rows: server.posts, next: null } });
+    const { operationKey, command } = feedRequestSchema.parse(JSON.parse(String(body)));
+    if (command.kind !== "create_post" || command.asPage === null) throw new Error(`Not a post by a page: ${command.kind}`);
+    const post = await world.writePost(server.signedIn!, command.asPage);
+    if (!post.ok) return no("FEED_NOT_FOUND");
+    server.posts = [postBy(command.asPage, command.text!, post.value), ...server.posts];
+    return Response.json({ version: 1, operationKey, replayed: false, kind: command.kind, postId: post.value, postVersion: 1 });
+  }
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
     if (url === "/api/pilot/account" && server.accountDown) return lost();
     if (url === "/api/pilot/account") return server.signedIn === null ? new Response(null, { status: 401 }) : Response.json({ accountId: server.signedIn, email: null });
     if (url.startsWith("/api/pilot/people?view=find&")) {
       return Response.json({ version: 1, view: "find", people: server.found.map(({ memberId, handle }) => ({ state: "member", memberId, handle, displayName: `Name of ${handle}` })) });
     }
+    if (url.startsWith("/api/pilot/feed")) return feed(init);
     if (url === "/api/pilot/producers" && init.method === "POST") {
       const request = producerRequestSchema.parse(JSON.parse(String(init.body)));
       server.sent = [...server.sent, request];
@@ -53,6 +68,10 @@ export function pretendProducers() {
 }
 export const refusal = (code: string, status: number, message = "From the server.") => Response.json({ code, message }, { status });
 export const lost = () => new Response("<html>", { status: 502 });
+export const postBy = (pageId: string, text: string, postId: string = crypto.randomUUID()): Post => ({
+  postId, author: { state: "page", pageId, name: "Bodega Ejemplo" }, canChange: false, canDelete: false, postVersion: null, audience: "everyone", text,
+  photos: [], wines: [], postedAt: "2026-12-20T10:00:00.000000Z", changedAt: null, likes: { count: 0, mine: false }, comments: 0,
+});
 
 /** Sends commands as one person, past the screen, with the ids that are there now, and answers with the last result. */
 export async function run(world: FakeProducers, accountId: string, ...commands: Said[]): Promise<ProducerResult> {

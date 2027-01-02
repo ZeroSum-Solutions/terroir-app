@@ -58,7 +58,17 @@ async function decide(page: Page, kind: "comment" | "post", id: string, action: 
   await expect(page.getByText(`Saved: ${action.toLowerCase()}.`)).toBeVisible();
 }
 
-test("a visitor can open the feed, and a broken link says so", async ({ page }) => {
+/** A visitor's first page of posts asks for it, and then goes on to that page. */
+async function sayAge(page: Page): Promise<void> {
+  // As in `expectSoundPage`: the development server compiles two pages here.
+  test.info().setTimeout(test.info().timeout + 20_000);
+  await page.goto("/pilot/feed");
+  await page.getByRole("button", { name: "Yes, I'm 21 or older" }).click();
+  await page.waitForURL(({ pathname }) => pathname === "/pilot/feed");
+}
+
+test("a visitor can open the feed once they have said their age, and a broken link says so", async ({ page }) => {
+  await sayAge(page);
   await expectSoundPage(page, "/pilot/feed", "Feed");
   await expectSoundPage(page, "/pilot/feed/post?id=post-1", "Post");
   await expect(page.getByRole("heading", { name: "We can't find that post" })).toBeVisible();
@@ -114,11 +124,10 @@ test("a post with a photo is read and answered, and a moderator, a block and its
   expect([asVisitor.status(), (await asVisitor.json() as { code: string }).code]).toEqual([403, "age_needed"]);
   expect(await photoFor(visitor, mediaId)).toBe(403);
   await visitor.goto("/pilot/age");
-  await visitor.getByRole("button", { name: "Yes, I'm 21 or older" }).click();
+  await press(visitor, button(visitor, "Yes, I'm 21 or older"));
   await visitor.waitForURL(({ pathname }) => pathname !== "/pilot/age");
   const older = await readsFor(visitor, postId);
-  expect(older.status).toEqual([403, 403, 403]);
-  expect(older.text.match(/SAFETY_NOT_OPEN/gu)).toHaveLength(3);
+  expect(older.status).toEqual([404, 404, 200]);
   expect(older.text).not.toContain(tag);
   expect(await photoFor(visitor, mediaId)).toBe(404);
   expect([await photoFor(beaPage, mediaId), await photoFor(moPage, mediaId)]).toEqual([200, 200]);
@@ -219,4 +228,191 @@ test("a post with a photo is read and answered, and a moderator, a block and its
   expect((await readsFor(moPage, postId)).text).not.toContain(words);
   expect([await photoFor(moPage, mediaId), await photoFor(beaPage, mediaId)]).toEqual([404, 404]);
   expect(await commentAnyway(moPage, postId)).toEqual([404, "FEED_NOT_FOUND"]);
+});
+
+/** Each run leaves one invented member, a wine, two posts and a comment. */
+test("a post names a wine, and a visitor reads it in the feed, on its own page and on the page of the wine", async ({ openSession }) => {
+  test.setTimeout(240_000);
+  const ada = newcomer("Ada Writer"), tag = ada.handle.slice(-8), page = await openSession(), visitor = await openSession();
+  await signUp(page, ada);
+  await signIn(page, ada);
+  const producer = `Domaine Exemple ${tag}`, wine = `Cuvée Publique ${tag}`, forAll = `Opened one tonight, ${tag}`, forMembers = `And a second one, ${tag}`;
+  const { accountId } = await (await page.request.get("/api/pilot/people?view=me")).json() as { accountId: string };
+  const tell = async (lane: string, command: object) => {
+    const sent = await page.request.post(`/api/pilot/${lane}`, { headers: { origin: new URL(page.url()).origin }, data: { version: 1, accountId, operationKey: crypto.randomUUID(), command } });
+    expect(sent.status(), await sent.text()).toBe(200);
+    return await sent.json() as { postId: string; result: { wine: { wineId: string } } };
+  };
+  const { wineId } = (await tell("wines", { kind: "add_wine", wine: { producer, name: wine, style: "red", country: "France", region: null, grapes: ["Gamay"] }, vintage: 2019, notThese: [] })).result.wine;
+
+  // Ada finds the wine while she writes, on a phone.
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/pilot/feed");
+  await press(page, button(page, "Write a post"));
+  const form = page.getByRole("form", { name: "Write a post" });
+  await form.getByLabel("Your words").fill(forAll);
+  await press(page, button(form, "Add a wine"));
+  await sheetSays(page, "Choose a wine");
+  await page.getByLabel("Producer, wine or year").fill(tag);
+  await press(page, button(page, "Find wines"));
+  await press(page, page.getByRole("list", { name: "Wines for your post" }).getByRole("button").first());
+  await press(page, button(page, "2019"));
+  await expect(form.getByRole("region", { name: "Wines in your post" }).getByRole("listitem")).toContainText(wine);
+  await assertNoSeriousA11yViolations(page, "writing a post with a wine");
+  await press(page, form.getByRole("radio", { name: /^Everyone/ }));
+  await expect(form.getByRole("radio", { name: /^Everyone/ })).toBeChecked();
+  await press(page, button(form, "Post"));
+  await expect(page.getByText("Your post is shared.")).toBeVisible();
+  const card = (where: Page, words: string) => where.getByRole("article").filter({ hasText: words });
+  await expect(card(page, forAll).getByRole("link", { name: new RegExp(wine) })).toHaveAttribute("href", new RegExp(`/pilot/wines\\?id=${wineId}`));
+  await press(page, card(page, forAll).getByRole("link", { name: "Open post (0 comments)" }));
+  await page.waitForURL(({ pathname }) => pathname === "/pilot/feed/post");
+  const postId = new URL(page.url()).searchParams.get("id")!;
+  await tell("feed", { kind: "add_comment", postId, replyTo: null, text: `It was open too long, ${tag}` });
+  await tell("feed", { kind: "create_post", asPage: null, audience: "members", text: forMembers, wines: [{ wineId, editionId: null }], photos: null });
+
+  // A visitor finds it in all three places, and never the one for members.
+  const findsOnlyThePublicOne = async () => {
+    await expect(card(visitor, forAll)).toBeVisible();
+    await expect(visitor.getByText(forMembers)).toHaveCount(0);
+  };
+  await sayAge(visitor);
+  await expectSoundPage(visitor, "/pilot/feed", "Feed");
+  await findsOnlyThePublicOne();
+  await expectSoundPage(visitor, `/pilot/wines?id=${wineId}`, wine);
+  await findsOnlyThePublicOne();
+  await expectSoundPage(visitor, `/pilot/feed/post?id=${postId}`, "Post");
+  await findsOnlyThePublicOne();
+  await expect(visitor.getByRole("list", { name: "Comments" }).getByRole("listitem")).toContainText(`It was open too long, ${tag}`);
+  await expect(visitor.getByText("You're signed out")).toBeVisible();
+  for (const name of ["Send", "Report this post", "Block or mute"]) await expect(button(visitor, name)).toHaveCount(0);
+
+  // Once it is for members, no visitor has it any more.
+  await page.reload();
+  await press(page, page.getByText("Show it to fewer people"));
+  await page.getByRole("form", { name: "Show it to fewer people" }).getByRole("radio", { name: /^Members/ }).check();
+  await press(page, button(page, "Save"));
+  await expect(page.getByText("Saved. The new choice counts from now on.")).toBeVisible();
+  await visitor.reload();
+  await expect(visitor.getByRole("heading", { name: "We can't find that post" })).toBeVisible();
+  expect((await readsFor(visitor, postId)).text).not.toContain(tag);
+});
+
+/** Each run leaves three invented members, one producer with its team, one wine, two posts and a comment. */
+test("a team writes as its producer's page, everybody reads it there, and only the team learns who wrote it", async ({ openSession, moderators }) => {
+  test.setTimeout(360_000);
+  const ada = newcomer("Ada Manager"), bea = newcomer("Bea Writer"), mo = newcomer("Mo Reader"), tag = ada.handle.slice(-8);
+  const adaPage = await openSession(), beaPage = await openSession(), moPage = await openSession(), visitor = await openSession();
+  for (const [page, person] of [[adaPage, ada], [beaPage, bea], [moPage, mo]] as const) {
+    await signUp(page, person);
+    await signIn(page, person);
+  }
+  const ids = new Map<Page, string>();
+  const ask = async (page: Page, lane: string, command: object) => {
+    if (!ids.has(page)) ids.set(page, (await (await page.request.get("/api/pilot/people?view=me")).json() as { accountId: string }).accountId);
+    const sent = await page.request.post(`/api/pilot/${lane}`, { headers: { origin: new URL(page.url()).origin }, data: { version: 1, accountId: ids.get(page), operationKey: crypto.randomUUID(), command } });
+    return { status: sent.status(), answer: await sent.json() as Record<string, never> & { code?: string; pageId: string; claimId: string; postId: string; result: { wine: { wineId: string } } } };
+  };
+  const tell = async (page: Page, lane: string, command: object) => {
+    const { status, answer } = await ask(page, lane, command);
+    expect(status, JSON.stringify(answer)).toBe(200);
+    return answer;
+  };
+
+  // A producer whose team is Ada, who runs it, and Bea, who writes for it.
+  const producer = `Bodega Ejemplo ${tag}`, wine = `Cosecha ${tag}`;
+  const { pageId } = await tell(adaPage, "producers", { kind: "add_page", name: producer, country: "ES" });
+  const { claimId } = await tell(adaPage, "producers", { kind: "claim", pageId, statement: "I make the wine here." });
+  const post = { kind: "create_post", asPage: pageId, audience: "everyone", text: `Too early. ${tag}`, wines: [], photos: null };
+  expect(await ask(adaPage, "feed", post)).toMatchObject({ status: 404, answer: { code: "FEED_NOT_FOUND" } });
+  moderators.appoint(mo.handle);
+  await tell(moPage, "producers", { kind: "decide_claim", claimId, accept: true, note: "An invented reason.", claimsSeen: 1 });
+  const { people: [{ memberId }] } = await (await adaPage.request.get(`/api/pilot/people?view=find&handle=${bea.handle}`)).json() as { people: { memberId: string }[] };
+  await tell(adaPage, "producers", { kind: "invite", pageId, memberId, role: "writer" });
+  const invites = await (await beaPage.request.get("/api/pilot/producers?view=my_invites")).json() as { body: { rows: { inviteId: string }[] } };
+  await tell(beaPage, "producers", { kind: "answer_invite", pageId, inviteId: invites.body.rows[0].inviteId, accept: true });
+  const { wineId } = (await tell(adaPage, "wines", { kind: "add_wine", wine: { producer, name: wine, style: "red", country: "Spain", region: null, grapes: ["Garnacha"] }, vintage: 2021, notThese: [] })).result.wine;
+
+  // Bea writes as the page, on a phone.
+  await beaPage.setViewportSize({ width: 320, height: 640 });
+  await beaPage.goto(`/pilot/producers?id=${pageId}`);
+  const words = `We start to pick on Monday. ${tag}`;
+  await press(beaPage, button(beaPage, `Write as ${producer}`));
+  await sheetSays(beaPage, `Write as ${producer}`);
+  const form = beaPage.getByRole("form").filter({ has: beaPage.getByLabel("Your words") });
+  await form.getByLabel("Your words").fill(words);
+  await press(beaPage, button(form, "Add a wine"));
+  await sheetSays(beaPage, "Choose a wine");
+  await beaPage.getByLabel("Producer, wine or year").fill(tag);
+  await press(beaPage, button(beaPage, "Find wines"));
+  await press(beaPage, beaPage.getByRole("list", { name: "Wines for your post" }).getByRole("button").first());
+  await press(beaPage, button(beaPage, "2021"));
+  await expect(form.getByRole("region", { name: "Wines in your post" }).getByRole("listitem")).toContainText(wine);
+  expect(await form.getByRole("radio").count()).toBe(2);
+  await assertNoSeriousA11yViolations(beaPage, "writing as a producer");
+  await press(beaPage, form.getByRole("radio", { name: /^Everyone/ }));
+  await expect(form.getByRole("radio", { name: /^Everyone/ })).toBeChecked();
+  await press(beaPage, button(form, "Post"));
+  await expect(beaPage.getByText("The post is shared.")).toBeVisible();
+  const card = (where: Page) => where.getByRole("article").filter({ hasText: words }).filter({ hasNotText: "Write as" }).last();
+  await expect(card(beaPage)).toBeVisible();
+  await press(beaPage, card(beaPage).getByRole("link", { name: "Open post (0 comments)" }));
+  await beaPage.waitForURL(({ pathname }) => pathname === "/pilot/feed/post");
+  const postId = new URL(beaPage.url()).searchParams.get("id")!;
+  await expect(beaPage.getByRole("button", { name: "Delete this post" })).toBeVisible();
+  await expect(beaPage.getByText("Show it to fewer people")).toHaveCount(0);
+  const { postId: second } = await tell(adaPage, "feed", { ...post, audience: "members", text: `For members. ${tag}` });
+  // What is not open yet says so, and nobody outside the team writes for it.
+  expect(await ask(beaPage, "feed", { ...post, audience: "followers" })).toMatchObject({ status: 403, answer: { code: "SAFETY_NOT_OPEN" } });
+  expect(await ask(beaPage, "feed", { kind: "change_audience", postId, expectedVersion: 1, audience: "members" })).toMatchObject({ status: 403, answer: { code: "SAFETY_NOT_OPEN" } });
+  expect(await ask(moPage, "feed", post)).toMatchObject({ status: 404, answer: { code: "FEED_NOT_FOUND" } });
+  expect(await ask(moPage, "feed", { kind: "delete_post", postId })).toMatchObject({ status: 404, answer: { code: "FEED_NOT_FOUND" } });
+  // Mo blocked Bea and learns nothing by it: the post is there as for everybody, and takes a comment.
+  await tell(moPage, "safety", { kind: "block", memberId });
+  await tell(moPage, "feed", { kind: "add_comment", postId, replyTo: null, text: `I will come and look. ${tag}` });
+
+  // A visitor and another member read it on the page, in the feed, on its own page and below its wine. It names the producer and nobody.
+  await sayAge(visitor);
+  for (const reader of [visitor, moPage]) {
+    await expectSoundPage(reader, `/pilot/producers?id=${pageId}`, producer);
+    await expect(card(reader)).toBeVisible();
+    await expect(reader.getByText(`For members. ${tag}`)).toHaveCount(reader === visitor ? 0 : 1);
+    await expect(button(reader, `Write as ${producer}`)).toHaveCount(0);
+    await expectSoundPage(reader, `/pilot/feed/post?id=${postId}`, "Post");
+    await expect(card(reader).getByRole("link", { name: producer, exact: true })).toHaveAttribute("href", `/pilot/producers?id=${pageId}`);
+    await expect(reader.getByText("posted by a team member")).toBeVisible();
+    await reader.goto("/pilot/feed");
+    await expect(card(reader)).toBeVisible();
+    await reader.goto(`/pilot/wines?id=${wineId}`);
+    await expect(card(reader)).toBeVisible();
+    const list = await reader.request.get(`/api/pilot/feed?view=producer&id=${pageId}`), others = await readsFor(reader, postId);
+    expect([list.status(), ...others.status]).toEqual([200, 200, 200, 200]);
+    const all = `${await list.text()}\n${others.text}`;
+    expect(all).toContain(words);
+    expect(all).toContain(`I will come and look. ${tag}`);
+    for (const person of [ada, bea]) for (const trace of [person.name, person.handle]) expect(all).not.toContain(trace);
+  }
+
+  // The team sees who acted, and its manager deletes what Bea wrote.
+  await adaPage.goto(`/pilot/producers/manage?id=${pageId}`);
+  const history = adaPage.getByRole("region", { name: "What was done" });
+  await expect(history).toContainText(`@${bea.handle} wrote a post`);
+  await expect(history).toContainText(`@${ada.handle} wrote a post`);
+  const byBea = history.getByRole("listitem").filter({ hasText: `@${bea.handle} wrote a post` });
+  await expect(byBea.getByRole("link")).toHaveAttribute("href", `/pilot/feed/post?id=${postId}`);
+  await adaPage.goto(`/pilot/feed/post?id=${postId}`);
+  await press(adaPage, button(adaPage, "Delete this post"));
+  await press(adaPage, button(adaPage, "Delete it"));
+  await expect(adaPage.getByText(words)).toHaveCount(0);
+  await moPage.goto(`/pilot/producers?id=${pageId}`);
+  await expect(moPage.getByText(`For members. ${tag}`)).toBeVisible();
+  await expect(moPage.getByText(words)).toHaveCount(0);
+  const left = await visitor.request.get(`/api/pilot/feed?view=producer&id=${pageId}`);
+  expect([left.status(), (await left.json() as { body: { rows: unknown[] } }).body.rows]).toEqual([200, []]);
+  await adaPage.goto(`/pilot/producers/manage?id=${pageId}`);
+  await expect(history).toContainText(`@${ada.handle} deleted a post`);
+  await expect(byBea).toHaveCount(1);
+  await expect(byBea.getByRole("link")).toHaveCount(0);
+  expect((await readsFor(moPage, second)).text).toContain(`For members. ${tag}`);
+  moderators.dismiss(mo.handle);
 });

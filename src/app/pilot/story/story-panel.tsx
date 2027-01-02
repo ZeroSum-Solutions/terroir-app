@@ -7,7 +7,7 @@ import type { StoryCommand, StoryEntry, Watch } from "@/domains/pilot/story/port
 
 import { focusIsFree } from "../safety/free-focus";
 import type { WinePanelProps } from "../shell/wine-panels";
-import { sheetClosed } from "./open-sheet";
+import { sheetClosed, useShownVintage } from "./open-sheet";
 import { StoryEntryView } from "./story-entry";
 import { readAfter, sendStory } from "./story-api";
 import styles from "./story.module.css";
@@ -32,10 +32,11 @@ function isDone(command: StoryCommand, watch: Watch | null): boolean {
 }
 
 /** What has been said and done about this wine over time, from new to old. */
-export function StoryPanel({ wineId, editionId, accountId }: WinePanelProps) {
+export function StoryPanel({ wineId, editionId: chosen, accountId }: WinePanelProps) {
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLOListElement>(null);
+  const editionId = useShownVintage(chosen, list, heading);
   const button = useRef<HTMLButtonElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
   /** The last answer about older entries, with the first one it brought. */
@@ -52,11 +53,11 @@ export function StoryPanel({ wineId, editionId, accountId }: WinePanelProps) {
   // Until the story was read again, the buttons would have their old words.
   const busy = sending ?? (isBehind && last ? last.command.kind : null);
 
-  // The button that was pressed moves down or goes, so the reader goes on at the first entry it brought, or can try again.
+  // The button that was pressed moves down or goes, so the reader goes on at the first entry it brought, or can try again. It can also bring none: what was left went meanwhile.
   useEffect(() => {
     if (answered === null || !focusIsFree(button.current, heading.current)) return;
     const first = answered.first && list.current?.querySelector<HTMLElement>(`[data-entry="${CSS.escape(entryKey(answered.first))}"]`);
-    (first ?? retry.current ?? button.current)?.focus({ preventScroll: true });
+    (first ?? retry.current ?? button.current ?? list.current?.querySelector<HTMLElement>("li:last-of-type"))?.focus({ preventScroll: true });
   }, [answered]);
 
   async function readOlder() {

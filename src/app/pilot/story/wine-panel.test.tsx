@@ -5,7 +5,7 @@ import { STORY_PAGE } from "@/domains/pilot/story/port";
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, mount } from "@/test/render";
 
-import { ana, barolo, bo, button, focusAround, heldBack, loseFocus, member, openPanel as open, otherField, press, pretendStory, settle, uuid, watched, y2015, y2016 } from "./story.test-helper";
+import { ana, askedToLeave, barolo, bo, button, focusAround, heldBack, loseFocus, member, openPanel as open, otherField, press, pretendStory, settle, uuid, watched, y2015, y2016 } from "./story.test-helper";
 import { WinePanel } from "./wine-panel";
 
 afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); otherField().remove(); });
@@ -21,11 +21,11 @@ describe("the story on a wine page", () => {
     server.review();
     server.post(ana, { audience: "only_me" });
     server.lesson();
-    server.tasting("cancelled");
+    server.tasting();
     await open();
     const seen = entries().map((entry) => entry.textContent);
     const expected = [
-      ["2027", "Tasting", "Invented Club", "Six from one hill", "This tasting was cancelled."], ["2026", "Lesson", "Terroir", "Why it takes time"],
+      ["2027", "Rome time", "Tasting", "Invented Club", "Six from one hill"], ["2026", "Lesson", "Terroir", "Why it takes time"],
       ["2026", "Post", "Ana Invented", "Only you can see this"], ["2026", "Review, vintage 2015", "Bo Invented", "4.5 out of 5 stars", "Tar and roses."],
       ["1998", "Wine record, vintage 2016", "Invented Journal", "From its source, not checked", "Rated 4.1"], ["Date unknown", "Invented Journal"],
     ];
@@ -47,6 +47,17 @@ describe("the story on a wine page", () => {
     expect([outside.target, outside.rel]).toEqual(["_blank", "noopener noreferrer nofollow"]);
   });
 
+  it("asks the page before any link of the story leaves it, as a review on it may not be saved yet", async () => {
+    const server = pretendStory();
+    for (const put of [() => server.post(bo), server.tasting, server.lesson, () => server.statement("1998")]) put();
+    await open();
+    server.nextSent = [Response.json({ code: "PEOPLE_NOT_JOINED" }, { status: 403 })];
+    await press("Watch this wine");
+    const links = [...document.querySelectorAll('a[href^="/"]')];
+    expect(links.map((link) => link.textContent)).toEqual(["Join", "Invented Club", "Open tasting", "Open lesson", "Bo Invented", "Open post"]);
+    expect(await askedToLeave()).toEqual(links.map((link) => link.getAttribute("href")));
+  });
+
   it("offers a report for what others wrote, and never for one's own, a statement or to a visitor", async () => {
     const server = pretendStory();
     for (const put of [() => server.post(bo), () => server.post(ana), () => server.statement("1998"), server.review, server.tasting, server.lesson]) put();
@@ -64,7 +75,7 @@ describe("the story on a wine page", () => {
     server.review({ shows: { kind: "wine_review", halfStars: 10, text: null, editedAt: "2026-12-26T12:00:00.000000Z", byProducer: true } });
     server.post(bo, { shows: { kind: "post", text: null, photo: { mediaId: uuid(70), description: "Full crates", width: 800, height: 600 } } });
     await open();
-    expect(entries()[1].textContent).toContain("by someone from this producer, edited");
+    expect(entries()[1].textContent).toContain("works or worked for the producer, edited");
     expect(entries()[0].querySelector("img")!.alt).toBe("Full crates");
   });
 
@@ -104,6 +115,16 @@ describe("the story on a wine page", () => {
     expect(document.activeElement).toBe(button("Try again"));
     await press("Try again");
     expect([entries().length, document.activeElement]).toEqual([STORY_PAGE + 1, entries()[STORY_PAGE]]);
+  });
+
+  it("goes on at the last entry when the older ones went meanwhile", async () => {
+    const server = await watched((s) => { for (let n = 0; n < STORY_PAGE + 1; n += 1) s.post(); });
+    await open();
+    await press("Only new");
+    server.story.items[0].deleted = true;
+    button("Show older entries")!.focus();
+    await press("Show older entries");
+    expect([entries().length, button("Show older entries"), document.activeElement]).toEqual([STORY_PAGE, undefined, entries()[STORY_PAGE - 1]]);
   });
 
   it("goes on at the older entries unless the reader is somewhere else by then", async () => {

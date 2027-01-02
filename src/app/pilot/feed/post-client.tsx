@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import type { Post } from "@/domains/pilot/feed/port";
@@ -11,8 +11,8 @@ import { BlockButton } from "../safety/block-button";
 import { ReportButton } from "../safety/report-button";
 import { CARD } from "../setup/setup-api";
 import type { ReplyTo } from "./comment-form";
-import { Comments, outOf, type Out } from "./comments";
-import { readComments } from "./feed-api";
+import { CommentList, Comments, outOf, type Out } from "./comments";
+import { readComments, readPost } from "./feed-api";
 import { FeedFrame, type Kit } from "./feed-frame";
 import { KeptWords } from "./kept-words";
 import { OwnPost } from "./own-post";
@@ -21,15 +21,21 @@ import { useBehindSheets } from "./use-behind-sheets";
 import { useFeedCommand } from "./use-feed-command";
 import { usePost } from "./use-post";
 import { useRows } from "./use-rows";
+import { asItIs, isQuiet, useAgeFirst, useReader } from "./use-visitor";
 import { useWriting } from "./use-writing";
 
 const FEED = "/pilot/feed";
+const DELETED = "This post was deleted. The comments below it stay.";
 const BackToFeed = () => <Link href={FEED} onClick={guarded(FEED)} className={`${SECONDARY_LINK} justify-self-start`}>All posts</Link>;
 
 /** One post with its comments. A null `id` is a broken link. */
 export function PostClient({ id }: { id: string | null }) {
   if (id === null) return <NotFound />;
-  return <FeedFrame page={postPage(id)}>{(kit) => <OnePost key={id} id={id} kit={kit} />}</FeedFrame>;
+  return (
+    <FeedFrame page={postPage(id)} why="comment, and to read what is shared with members." visitor={(accountId, card) => <VisitorPost key={id} id={id} accountId={accountId} card={card} />}>
+      {(kit) => <OnePost key={id} id={id} kit={kit} />}
+    </FeedFrame>
+  );
 }
 
 /** The same words for every reason, because the server never says which one it is. */
@@ -46,12 +52,12 @@ function NotFound() {
 function OnePost({ id, kit }: { id: string; kit: Kit }) {
   const { me, done } = kit, { part, show } = useBehindSheets();
   const sender = useFeedCommand(me.accountId, kit);
-  const { shown, refused, readAgain, replace } = usePost(id, me, show);
+  const { shown, refused, readAgain, replace } = usePost(id, me, { show });
   const list = useRows(useCallback((after: string | null, signal: AbortSignal) => readComments(id, after, signal), [id]), me, { show });
   /** The reader deleted it here, so a page without it needs no "we can't find it". */
   const [isMyDelete, setIsMyDelete] = useState(false);
   const [text, setText] = useState(""), [replyTo, setReplyTo] = useState<ReplyTo | null>(null);
-  const draft = { text, setText, replyTo, setReplyTo, writing: useWriting(sender, `comment:${id}`) };
+  const draft = { text, setText, replyTo, setReplyTo, writing: useWriting(sender, `comment:${id}`), deletes: useRef(new Map<string, boolean>()) };
   const { readAgain: readListAgain } = list;
   const { settle } = sender, isDeleted = shown?.state === "deleted";
   // The page says what became of a delete without an answer.
@@ -73,11 +79,11 @@ function OnePost({ id, kit }: { id: string; kit: Kit }) {
       {isMissing ? isMyDelete ? null : <NotFound />
         : shown === null ? refused ? null : <p role="status" className="text-control text-ink-soft">Loading…</p> : (
           <>
-            {shown.state === "deleted" ? <p className="text-control text-ink-soft">This post was deleted. The comments below it stay.</p> : (
+            {shown.state === "deleted" ? <p className="text-control text-ink-soft">{DELETED}</p> : (
               <div className={`${CARD} grid gap-md`}>
                 <WholePost post={shown.post} />
                 {shown.post.canDelete ? <OwnPost post={shown.post} sender={sender} onChanged={allAgain}
-                  onDeleted={() => { setIsMyDelete(true); done("Your post is deleted.", { takesFocus: true }); replace({ state: "deleted", postId: id }); readListAgain(); }} />
+                  onDeleted={() => { setIsMyDelete(true); done(shown.post.author.state === "page" ? "The post is deleted." : "Your post is deleted.", { takesFocus: true }); replace({ state: "deleted", postId: id }); readListAgain(); }} />
                   : <About post={shown.post} accountId={me.accountId} onOut={onOut} />}
               </div>
             )}
@@ -86,6 +92,41 @@ function OnePost({ id, kit }: { id: string; kit: Kit }) {
         )}
       {(isMissing || shown?.state === "deleted") && text.trim() !== "" ? <KeptWords text={text} onDone={() => { setText(""); setReplyTo(null); draft.writing.change(); part.current?.focus(); }} /> : null}
     </div>
+  );
+}
+
+/**
+ * The post as a visitor reads it, with the way in below. One that isn't open to everyone is "we can't find it", so the card is there
+ * then too. Until Terroir opens posts to visitors, the card is all there is.
+ */
+function VisitorPost({ id, accountId, card }: { id: string; accountId: string | null; card: ReactNode }) {
+  const me = useReader(accountId), ageFirst = useAgeFirst();
+  const read = useCallback(async (one: string, signal: AbortSignal) => ageFirst(await readPost(one, signal), signal), [ageFirst]);
+  const { shown, refused, readAgain } = usePost(id, me, { about: asItIs, read });
+  return (
+    <div className="grid gap-xl">
+      {refused?.code === "FEED_NOT_FOUND" ? <NotFound />
+        : refused && !isQuiet(refused) ? <FailedRead refused={refused} page={postPage(id)} onRetry={readAgain} />
+          : shown === null && refused === null ? <p role="status" className="text-control text-ink-soft">Loading…</p> : null}
+      {shown === null ? null : (
+        <>
+          <BackToFeed />
+          {shown.state === "deleted" ? <p className="text-control text-ink-soft">{DELETED}</p> : <div className={CARD}><WholePost post={shown.post} /></div>}
+          <VisitorComments id={id} me={me} />
+        </>
+      )}
+      {card}
+    </div>
+  );
+}
+function VisitorComments({ id, me }: { id: string; me: ReturnType<typeof useReader> }) {
+  const list = useRows(useCallback((after: string | null, signal: AbortSignal) => readComments(id, after, signal), [id]), me, { about: asItIs });
+  if (list.refused && isQuiet(list.refused)) return null;
+  return (
+    <section aria-labelledby="feed-comments" className="grid gap-md">
+      <h2 id="feed-comments" className="font-serif text-subheading">Comments</h2>
+      <CommentList postId={id} list={list} />
+    </section>
   );
 }
 

@@ -389,8 +389,11 @@ everyone who can see the deliveries can call. It adds no table and changes no ri
 function for the server. For announced accounts only, it changes the sign-up trigger and refuses every owner's command and every
 place in a restaurant. No stored row changes, and nothing calls the new function until the join page lands.
 
-- **Keep public sign-up off in Auth.** An account that Auth makes without the server is not announced, so it counts as a
-  restaurant account and gets a restaurant.
+- **Keep public sign-up off in Auth**, on every stack. An account that Auth makes without the server is not announced, so it
+  counts as a restaurant account and gets a restaurant. `supabase/config.toml` turns it off for the local stack (`[auth]`,
+  `enable_signup = false`), and the stack's guard refuses anything else. A hosted project doesn't read that file: turn off
+  "Allow new users to sign up" there by hand. Leave the email provider itself on, or nobody can sign in with a password.
+  Joining, the accounts that an administrator makes, sign-in, reset and sign-in links for an account that exists work as before.
 - **The server announces first.** It calls `open_member_signup` with an id of its own, waits for the answer, and only then makes
   the account with that id. The announcement must be committed first: Auth uses its own connection and can't see one that is
   still open. Announced after the account exists, it is refused with `MEMBER_ACCOUNT_EXISTS`, and the restaurant is already made.
@@ -688,7 +691,7 @@ them, so they know listings and enquiries.
 - **A listing changes no stock.** The trigger on `physical_bottles` only marks the listing of a bottle that was opened or taken out,
   and ends its waiting offers. It refuses no stock change. A stock change of a listed bottle waits for an offer on it that is being accepted.
 - **Nothing here takes a payment or ships.** The two people finish the sale outside Terroir. The bottle stays in the seller's
-  collection, because no command takes it out after a sale. An accepted offer opens a chat between them, in the tables of 0216. Writing in it needs the switch `message`.
+  collection until they take it out as sold (0227). An accepted offer opens a chat between them, in the tables of 0216. Writing in it needs the switch `message`.
 - **The wording that both sides agree to is test text** (`market-terms-test-1`). The owner supplies the real one before people outside
   the team use Market. It is in `market_terms()` and in the app's `MARKET_TERMS`, and both change together.
 - **The undo stops once a listing exists**, also one that ended, or a report or a decision about one, with
@@ -795,13 +798,158 @@ row, so it can go in while people work.
 0226 adds one function that reads one's own bottles of a wine, `read_my_bottles_of_wine`, and changes no table and no row. It locks
 nothing, and its undo never stops. Code that asks for it goes live after the database.
 
+### Migration 0227 on a database in use
+
+0227 lets a person take a sealed bottle out of their own collection, and put it back. It adds one function for signed-in people and
+one kind of stock operation. No stored row changes. Four check constraints on the stock tables are made again with the new words, and
+the database reads those tables once while it does so. Nobody can record stock in that moment, so apply it at a quiet time.
+
+- **A bottle that is out is retired, as after a count.** It leaves every list and number of the collection, its slot is emptied, and its
+  listing says that the bottle is gone. Its history stays, and shows the leaving with its reason.
+- **Putting it back can be refused for good.** A later count of the same delivery in that place settles the number, and so does one
+  elsewhere that found more of it than recorded. Then the person records the bottle again as a new one.
+- **It can't be taken back once it was used.** The down file stops with `PERSONAL_BOTTLE_OUT_DOWN_REQUIRES_NO_ROWS` when anybody took
+  a bottle out, because the older schema can't hold those entries and the log is never deleted. Go forward with a new migration.
+- **Take 0227 back before 0197, 0193, 0178, 0176 or 0175.** It relies on all five, and the database does not stop them being taken
+  back first.
+
+### Migration 0228 on a database in use
+
+0228 lets a person correct the year of a wine in their own collection. It adds one table, one view, two functions for signed-in people and
+one kind of stock operation. No stored row changes. It makes the list of operation kinds again, and the database reads
+`stock_operations` once while it does so. It also replaces the views `pilot_stock_bottles`, `stock_cellar` and `pilot_receipt_history`
+with the same columns, and it points a new key at `actors`. In that moment nobody can record or read stock. Somebody who
+joins or sets up a restaurant waits too, and so does a change to an account. Apply it at a quiet time.
+
+- **A restaurant sees no difference.** For a row with a venue the views ask nothing new.
+- **What a person typed first is kept.** The year that stands is on the wine's release and in the newest correction. An app that reads
+  `collection_identity_assertions` for the year shows the old one: it has to read `collection_wines`. That view shows the corrected year
+  to the owner alone, so a job without a signed-in person reads the release.
+- **Never change the release of a wine in a personal collection by hand.** Its owner could then no longer correct the year: each try fails
+  with `COLLECTION_YEAR_BINDING` until the release has its year back.
+- **A listing follows a corrected year from 0233 on.** Before that it keeps the year that it was saved with, so don't offer the command in the app.
+- **It can't be taken back once it was used.** The down file stops with `PERSONAL_WINE_YEAR_DOWN_REQUIRES_NO_ROWS` when anybody
+  corrected a year, because the older schema can't hold those entries and the log is never deleted. Go forward with a new migration.
+- **Its down file may stop with `55P03`.** It waits for `stock_operations` only. When somebody is at work in another table it needs, it
+  stops there and has changed nothing: run it again.
+- **Take 0228 back before 0227, and before 0197, 0193, 0178, 0176 or 0175.** It relies on all of them, and the database does not
+  stop them being taken back first.
+
+### Migration 0229 on a database in use
+
+0229 adds the notices of the Inbox: two empty tables, a trigger on `member_profiles` and one on `member_blocks`. It replaces the functions
+behind a follow and a comment, which give notices from then on, and the counts of the Inbox. Nothing that was done before gives one.
+
+- **It waits for people who join, change or close a profile, or block somebody**, and they wait for it, for the moment in which the triggers
+  go in.
+- **Nobody can switch notices off.** What they are about has its own switch: while comments are off, there are no notices of comments.
+- **A notice shows only what its reader may see at that moment.** A list that got shorter is no fault: something was deleted or hidden,
+  somebody was blocked or muted, or a person withdrew their consent. The row is still there, and it comes back when that ends. Only the
+  notices of a follow don't come back after a block, because the block ended the follow.
+- **Known limit: one read asks about 200 notices at most.** When 200 new ones on top can't be shown, a page is empty and still leads on, and
+  the number of new ones leaves out those below. A deleted comment doesn't count for the 200, and somebody who was blocked counts once.
+- **The number of new ones takes longer the more there are**, up to about 0.2 seconds for a hundred or more.
+- **A profile that closes takes its notices along.** What it did stays in the other people's rows, and no list shows it.
+- **A later trigger on these two tables** must have a name that sorts before `member_profiles_zz_notices_trg` and
+  `member_blocks_zz_notices_trg`, and must not give or forget a notice. A migration that needs that adds it to `end_notices`, which then
+  locks the notices of everybody concerned at once. Two triggers that each took such a lock would stop two people who close their
+  profiles at the same moment. The suite of 0229 checks both rules.
+- **The undo stops once anybody has a notice or has marked theirs as seen**, with `NOTICES_DOWN_REQUIRES_NO_ROWS`. From then on, repair forward.
+
+### Migration 0230 on a database in use
+
+0230 adds one function that reads one's own bottles that are gone, `read_my_gone_bottles`, and changes no table and no row. It locks
+nothing, and its undo never stops. Code that asks for it goes live after the database.
+
+### Migration 0231 on a database in use
+
+0231 adds wines to posts, the list of the posts that name a wine, and what a visitor reads. It adds one empty table and replaces functions of the
+feed, and the one that copies an item for a report. No stored row changes, and no old post gets a wine. It locks `posts`, `wine_pages` and
+`wine_page_editions` for the moment in which the keys go in, so a post or a new wine page waits that long.
+
+- **Anybody on the internet can read a post for everyone from then on**, with its photos and comments, once the app asks for it. The three
+  functions for that, `public_feed`, `public_post` and `public_comments`, are for the app server alone, and they don't check an age: the app does
+  that first. Never grant them to `anon` or `authenticated`.
+- **Hiding a wine page takes its name off every post**, also for the writer, and empties its list. The posts stay, and all comes back with the page.
+- **A mute works for members only.** A visitor has none, and nobody can be hidden from somebody who reads without signing in.
+- **A post with wines can't be written while a page is hidden or unknown**: `FEED_WINE_NOT_FOUND`, and nothing is saved.
+- **The undo stops once a post names a wine**, with `POST_WINES_DOWN_REQUIRES_NO_ROWS`, because the older feed can't show it. A post that is deleted
+  takes its wines along.
+
+### Migration 0232 on a database in use
+
+0232 lets the team of a producer's page write posts as the page. It adds two columns to `posts` and one to `producer_history`, all empty, and replaces
+functions of the feed, of reports and of the producer pages. No stored row changes. It locks `posts`, `producer_pages`, `producer_claims` and
+`producer_history` for the moment in which the columns go in, and reads `posts` and `producer_history` once for their new checks.
+
+- **Readers never learn who wrote for a page**, and the team learns it from its history alone. `posts.author_member_id` holds it, so never give out
+  that column, a count by it, or a list that goes by it. A moderator who opens a report sees the name, and can warn or suspend that person.
+- **Somebody whom the writer blocked sees the page's posts**, comments below them and can report them. That is meant: a gap would tell them who wrote it.
+- **Hiding a page hides its posts** from everybody but its team. Ending a team over a false claim hides what that team wrote for good, also once another
+  team runs the page. A team that just ends leaves its posts, and nobody can delete them then: a moderator hides one that has to go.
+- **Somebody who closes their profile leaves the page's posts.** They belong to the page.
+- **Switch `producer_page` and `post` off in a statement each.** Writing for a page holds both, so one statement for the two can end in a deadlock
+  while people write, and then it turned nothing off.
+- **The undo stops once there is such a post**, also a deleted one, or a row about one in a team's history, with `PRODUCER_POSTS_DOWN_REQUIRES_NO_ROWS`.
+
+### Migration 0233 on a database in use
+
+0233 gives Market its notices and lets a listing follow a corrected year. It adds a column to `listing_offers`, a small table and a trigger on
+`collection_year_corrections`, and replaces functions of 0219. No stored row changes. It locks `listing_offers` for a moment and reads it once.
+
+- **Notices begin with this migration.** What happened in Market before gives none. A notice is written when the command commits, never earlier.
+- **`member_internal.coming_notices` is empty whenever nobody is in the middle of a command.** Market puts its notices there, and the commit gives and
+  removes them. A row that stays there was written by hand, or while triggers were off. The next commit gives it: delete it first if it isn't right.
+- **A listing that hasn't ended follows a corrected year at once**, and the offers that wait are closed. A correction from before this migration
+  doesn't reach a listing that was there already: its seller saves it once. An accepted offer stands, and both sides read that the wine changed.
+- **Two limits, both far off.** A correction takes about 2 milliseconds for each listing of that wine, and the commit a third of a millisecond for
+  each notice, or five times that while the table of notices is still small. A call of the app is stopped after 8 seconds: some 4,000 listings of
+  one wine by one person, with 20 offers waiting on each. And the commit holds one lock for each person it tells. With some 12,000 people waiting
+  on one bottle there is no room for more, and taking that bottle out is refused.
+- **The undo stops once an accepted offer was marked so**, with `MARKET_FOLLOW_UPS_DOWN_REQUIRES_NO_ROWS`. The notices that Market gave stay in the Inbox.
+  A command of Market that is running while the undo goes in can fail once. It saves nothing, and works when it is sent again.
+- **Take 0233 back before 0229 or 0228.** It relies on both, and the database does not stop them being taken back first.
+
+### Migration 0234 on a database in use
+
+0234 puts reviews and posts into the story of a wine. It adds two indexes and two inner functions and replaces two functions of 0218. No stored row
+changes. Nobody can save a review or a post while the indexes are built: 0.15 seconds for 200,000 of each here.
+
+- **People see what is there already.** Whoever watches a wine finds each review and post since their last look as new, also from before this migration.
+- **One limit, far off.** The list of watched wines takes about a millisecond for each new entry that it counts, and it counts at most a hundred for a
+  wine. A call of the app is stopped after 8 seconds: some 7,000 new entries in one person's list. Each wine's own page still opens then, and
+  marking it as read there takes its entries out of the count. Reviews of a wine whose pages were merged take longer, but nothing merges pages yet.
+- **The undo loses nothing and refuses nothing.** Reviews and posts stay where they were written and are gone from the stories. It waits for
+  `wine_reviews` only. When somebody is saving or reading posts at that moment, it stops with `55P03` and has changed nothing: run it again.
+
+### Migration 0235 on a database in use
+
+0235 adds clubs: four empty tables, a trigger on `member_blocks` and one on `member_profiles`, and three functions for the app. It replaces four
+functions of 0220 and 0232, two of 0229 and one of 0203. No stored row changes. It holds `member_blocks` and `member_profiles` for a moment.
+
+- **Clubs start switched off**: the row `club` in `surface_switches`. While it is off nobody starts, joins or changes one. Leaving, closing and
+  putting somebody out still work.
+- **`public_clubs` is for the app server alone**, and it doesn't check an age: the app does that first. Never grant it to `anon` or `authenticated`.
+- **Nobody may learn why they can't get in.** A removal and a block with an organiser read the same, so never give out `club_removals`, `club_endings`
+  or a count of them. An organiser isn't told either that an invite does nothing because of somebody else's block.
+- **A moderator who is or was in the club in the last 30 days can't judge a report about it.** A club that is hidden stays with those who are in it, and
+  they can only leave, say no or close it.
+- **A club is never deleted.** One that is closed is read by those who were in it then, and by nobody else. To take its words away, hide it.
+- **A club with very many people waiting closes slowly.** Each request and invite ends on its own. 5,000 took 2 to 4 seconds on a small machine, and so did
+  turning such a club private. Where a statement may take 8 seconds, about 10,000 is the most: put people out or let them in first. Every page of a club
+  with 6,000 people in it, or of 50,000 clubs, took less than 0.2 seconds.
+- **Many clubs or many people can't fill the server's table of locks.** It has room for a few thousand, and a person can be in more clubs than that. So a
+  club is locked by its row, and more than 500 people who are told at once take one lock: other notices wait for that moment.
+- **The undo stops once there was a club**, also a closed one, with `CLUBS_DOWN_REQUIRES_NO_ROWS`.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225` and `0226`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234` and `0235`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
+- [ ] Public sign-up is off in Auth: `GET /auth/v1/settings` answers `"disable_signup": true`, also after the last change to Auth's settings.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
 - [ ] Explicit product-owner approval recorded before promotion or enabling any live LLM provider.

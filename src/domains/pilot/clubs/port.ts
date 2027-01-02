@@ -7,6 +7,8 @@ import { SAFETY_REFUSALS } from "@/domains/pilot/safety/port";
 import { SETUP_REFUSALS } from "@/domains/setup/onboarding-contract";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 
+import { at, clubPlaceSchema, CLUBS_NOT_FOUND, count, id, line, pageAfter, pageOf, paragraphs, rowVersion } from "./shapes";
+
 /**
  * Clubs port, lane L12: clubs and who is in them. It is also the request to lane S for the migration `clubs`. Tastings, their
  * seats, wines and notes are a second part of this port, for `club_events`. `./rules` holds the decisions as plain functions.
@@ -84,12 +86,15 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   another organiser could run (SAFETY_SUSPENDED). They can still leave, give up the role, say no to a request, take an invite
  *   or an offer back, and close a club that only they run, because that is their way out.
  * Locks. After the account's own lock every command holds its caller's open profile (`hold_profile`), and one that names
- *   somebody else takes Safety's lock on the pair, which holds that person's account and profile (`lock_pair`). Then a command
- *   locks the club as a report and a decision do (`lock_item`), and only then reads places and blocks, in a new statement. A
- *   block, after its lock on the pair, locks every club in which either of the two has a place, in order of id, and only then
- *   looks for places to end. A closing profile does the same for that person's clubs once the profile row has changed. So a
- *   place and a block that land together can't miss each other. Photos come last, as in `attach_media`. A closing profile locks
- *   them in `member_profiles_end_posts_trg`, so the trigger that ends its places has a name before that one.
+ *   somebody else takes Safety's lock on the pair, which holds that person's account and profile (`lock_pair`). Then a
+ *   command locks the club as a report and a decision do (`lock_item`), and only then reads places and blocks, in a new
+ *   statement. Before that it looks without a lock, as comments do (0214): for a club that the caller can't see, and where
+ *   they have no place, it locks nothing and goes straight to its answer. A wait would tell that a private club is there. All
+ *   is asked again under the locks. A block, after its lock on the pair, locks every club in which either of the two has a
+ *   place, in order of id, and only then looks for places to end. A closing profile does the same for that person's clubs
+ *   once the profile row has changed. So a place and a block that land together can't miss each other. Photos come last, as
+ *   in `attach_media`. A closing profile locks them in `member_profiles_end_posts_trg`, so the trigger that ends its places
+ *   has a name before that one.
  * Notices, by Inbox's `notify`, one to each person, in order of member id and last in the transaction. If `clubs` lands before
  *   `notify` it gives none, and the migration that brings `notify` adds them here. They name the club and never who acted.
  *   `club_invited` is by the organiser who invites, `club_role` (an offer of the role) by the one who offers, and `club_asked`,
@@ -105,18 +110,9 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   not joined or is turned off. The migration also adds the switch `club`, off, the allowances below, and `club` to the four
  *   functions that know each kind: `item_facts`, `can_see`, `could_open` and `is_party`.
  */
+export * from "./events";
 export { CLUB_ASK_AGAIN_DAYS, CLUB_REPORT_DAYS, canReportClub, canSeeClub, clubActions, foldClubText, isIn, personActions, standsAbove } from "./rules";
 export type { ClubFacts, Standing } from "./rules";
-
-const id = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
-/** Always UTC, always microseconds, as in `people/port.ts`. */
-const at = z.iso.datetime({ precision: 6 });
-const count = z.number().int().min(0).max(1_000_000_000);
-const rowVersion = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
-/** A few paragraphs. Line breaks (U+000A) are fine. Other control characters and broken text are refused, here and again in the database. */
-const paragraphs = (max: number) => z.string().trim().min(1).max(max)
-  .refine((text) => !hasLoneSurrogate(text) && !/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/.test(text));
-const line = (max: number) => z.string().trim().min(1).max(max).refine((text) => !hasLoneSurrogate(text) && !NAME_FORBIDDEN.test(text));
 
 /**
  * Who may open the club, and how a person gets in.
@@ -129,7 +125,7 @@ export const CLUB_ACCESS = ["public", "request", "private"] as const;
 export const clubAccessSchema = z.enum(CLUB_ACCESS);
 export type ClubAccess = z.infer<typeof clubAccessSchema>;
 
-export const clubPlaceSchema = z.enum(["none", "asked", "invited", "member", "organiser"]);
+export { clubPlaceSchema };
 /** What a person is told about their own place. `none` also for someone who was removed. */
 export type ClubPlace = z.infer<typeof clubPlaceSchema>;
 export const clubActionSchema = z.enum(["join", "ask", "take_role", "refuse_role", "edit", "invite", "close", "leave"]);
@@ -231,9 +227,6 @@ export function matchesClubsResult({ operationKey, command }: ClubsRequest, resu
 
 /* ---------------------------------------------------------------- Reads: the query of GET /api/pilot/clubs */
 
-/** 50 rows a page. `next` is opaque: send it back as `after`. A row that came or went in between makes a page lose or repeat nothing else. */
-const pageOf = <T extends z.ZodType>(row: T) => z.strictObject({ rows: z.array(row).max(50), next: z.string().min(1).max(200).nullable() });
-const after = z.string().min(1).max(200).optional();
 /** `%` and `_` are ordinary characters here. */
 export const clubsFindTextSchema = z.string().trim().min(2).max(CLUB_AREA_MAX).refine((text) => !hasLoneSurrogate(text) && !NAME_FORBIDDEN.test(text));
 
@@ -244,14 +237,14 @@ export const clubsQuerySchema = z.discriminatedUnion("view", [
    * The clubs that aren't private, newest first. With `text`: those whose name or area holds it, both after `foldClubText`. The
    * database uses `fold_text`, which keeps the marks of some scripts.
    */
-  z.strictObject({ view: z.literal("clubs"), text: clubsFindTextSchema.optional(), after }),
+  z.strictObject({ view: z.literal("clubs"), text: clubsFindTextSchema.optional(), after: pageAfter }),
   /** The reader's own places, latest first. */
-  z.strictObject({ view: z.literal("mine"), after }),
+  z.strictObject({ view: z.literal("mine"), after: pageAfter }),
   /**
    * Longest in, or longest waiting, first. `members` holds organisers too and is for those who are in. The others are for
    * organisers. With `memberId`: that person's row, or none when the list leaves them out for any reason.
    */
-  z.strictObject({ view: z.literal("people"), clubId: id, list: z.enum(CLUB_LISTS), memberId: memberIdSchema.optional(), after }),
+  z.strictObject({ view: z.literal("people"), clubId: id, list: z.enum(CLUB_LISTS), memberId: memberIdSchema.optional(), after: pageAfter }),
 ]);
 export type ClubsQuery = z.infer<typeof clubsQuerySchema>;
 
@@ -324,8 +317,7 @@ export const CLUBS_REFUSALS = {
   MEDIA_ITEM_FULL: MEDIA_REFUSALS.MEDIA_ITEM_FULL,
   CLUBS_REQUEST_INVALID: { status: 400, message: "Something in this request isn't right. Nothing was saved." },
   CLUBS_KEY_CONFLICT: { status: 409, message: "This request was already used for something else. Nothing new was saved." },
-  /** One answer for missing, private, hidden and closed. */
-  CLUBS_NOT_FOUND: { status: 404, message: "We can't find that club. It may be private, closed or taken down." },
+  CLUBS_NOT_FOUND,
   CLUBS_PERSON_NOT_FOUND: { status: 404, message: "We can't find that person." },
   CLUBS_NOT_MEMBER: { status: 403, message: "Only members of this club can see that." },
   CLUBS_NOT_ORGANISER: { status: 403, message: "Only an organiser of this club can do that." },

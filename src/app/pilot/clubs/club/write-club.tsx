@@ -13,7 +13,9 @@ import { PRIMARY_LINK } from "../../setup/setup-api";
 import { ClubsProblem } from "../clubs-reader";
 import { CLUB_PAGE, clubHref, CLUBS_HOME } from "../clubs-words";
 import { useClubsRead, type ClubsReading } from "../use-clubs-read";
-import { ClubForm, type Saved } from "./club-form";
+import type { FormFrame, Stop } from "../sent-form";
+import type { ClubChange } from "../use-clubs-command";
+import { ClubForm } from "./club-form";
 
 /** The page without a club in its address: a form for a new one. */
 export function StartClub({ accountId, check }: { accountId: string | null; check: number }) {
@@ -47,7 +49,7 @@ function Starter({ accountId, check }: { accountId: string; check: number }) {
 type Club = ClubsRead<"club">;
 type Props = {
   clubId: string; accountId: string; reading: ClubsReading<"club">; /** As the form was opened. Null until it is read, and for somebody who can't change it. */ opened: Club | null;
-  /** Opens the newest version. */ onNewest: () => void; /** `isHere`: the person is still at the form. */ onSaved: (saved: Saved, isHere: () => boolean) => void;
+  /** Opens the newest version. */ onNewest: () => void; onSaved: FormFrame<ClubChange>["onSaved"];
 };
 
 /** Changes the club that is open. */
@@ -76,7 +78,7 @@ export function EditClub({ clubId, reading: { value: club, problem, busy, read }
 }
 
 /** Why the form can't be saved any more, by what the club is now, or by why it can't be read. */
-function stopFor(club: Club | null, opened: Club, code: string | undefined): { words: string; hasNewer: boolean } | null {
+function stopFor(club: Club | null, opened: Club, code: string | undefined): Stop | null {
   const copy = "so this can’t be saved. Copy what you want to keep";
   // Something about their account, perhaps. The answer to a save says that better, and it can be put right.
   if (!club && code !== "CLUBS_NOT_FOUND") return null;

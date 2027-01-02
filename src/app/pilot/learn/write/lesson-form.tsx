@@ -6,6 +6,7 @@ import { flushSync } from "react-dom";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { LEARN_REFUSALS, LESSON_LIMITS, type LearnCommand, type LearnResult, type LessonAuthor } from "@/domains/pilot/learn/port";
 
+import { WineChoice, type ChosenWine } from "../../inbox/wine-choice";
 import { readDraft, useLeaveGuard, useLeaveGuardWithWords } from "../../setup/setup-api";
 import type { LearnProblem } from "../learn-api";
 import { LearnProblemCard, Own } from "../learn-parts";
@@ -13,7 +14,7 @@ import { nameOf } from "../learn-words";
 import styles from "../learn.module.css";
 import { useLearnCommand } from "../use-learn-command";
 import { Newer, Part, Parts, Wines } from "./form-parts";
-import { contentOf, draftOf, draftSlot, EMPTY_DRAFT, keepWords, keptOf, nextKey, noteOf, problemsOf, type Base, type Draft, type Kept, type Section, type Source } from "./lesson-draft";
+import { contentOf, draftOf, draftSlot, EMPTY_DRAFT, keepWords, keptOf, nextKey, noteOf, problemsOf, winesOn, withWine, type Base, type Draft, type Kept, type Section, type Source } from "./lesson-draft";
 import { AskFirst, Field, HELD, heldLines } from "./write-parts";
 
 export type Published = Extract<LearnResult, { kind: "publish" | "revise" }>;
@@ -21,8 +22,8 @@ export type Published = Extract<LearnResult, { kind: "publish" | "revise" }>;
 export type Right = "yes" | "no" | "not_now";
 const pageOf = (author: LessonAuthor | undefined) => (author?.kind === "producer" ? author.pageId : null);
 const MAYBE = "It may have been published all the same";
-/** The port's words also offer to choose the wine again, which this form can't do yet. */
-const NO_WINE = "We can’t find one of these wines any more, so nothing was published. Take it off, then publish again.";
+/** The port's words don't say how to find out which one it is. */
+const NO_WINE = "We can’t find one of these wines any more, so nothing was published. Open them to see which one, and take it off. Then publish again.";
 /** The lesson, or what this person may do with it, is not as this form shows it. */
 const STALE: readonly LearnProblem["code"][] = ["LEARN_LESSON_CHANGED", "LEARN_NOT_FOUND", "LEARN_NOT_AUTHOR", "LEARN_WINE_NOT_FOUND"];
 /** What these say to do is only for someone who may publish. */
@@ -53,8 +54,12 @@ export function LessonForm({ accountId, authors = [], lesson, right, shown, fail
   const [kept, setKept] = useState(true);
   /** `refused`: the line beside the button, for the last press alone. */
   const [{ tried, refused }, setTried] = useState({ tried: false, refused: false });
+  const [choosing, setChoosing] = useState(false);
+  /** The wine that came in last, for a screen reader. */
+  const [added, setAdded] = useState<string | null>(null);
   const form = useRef<HTMLFormElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
+  const addWine = useRef<HTMLButtonElement>(null), winesTitle = useRef<HTMLHeadingElement>(null);
   const { send, busy, problem, unsure, reset, forget } = useLearnCommand(accountId, first.unsure);
   const { base, draft, writeFor } = now;
   const command: LearnCommand = lesson ? { kind: "revise", lessonId: lesson.lessonId, expectedVersion: base, note: noteOf(draft), content: contentOf(draft) }
@@ -94,6 +99,9 @@ export function LessonForm({ accountId, authors = [], lesson, right, shown, fail
     return () => window.removeEventListener("terroir:workspace-navigation", hold);
   }, [typed]);
   const away = !shown && failed;
+  // A sheet that can't be seen would still keep the rest of the page from being used.
+  if (away && choosing) setChoosing(false);
+  const full = winesOn(draft.wines) >= LESSON_LIMITS.wines;
   const held = useLeaveGuardWithWords(busy || (typed && !kept), busy ? "This lesson is still being sent. Wait for the answer, then leave." : away ? CANT_LEAVE : cantKeep(right));
 
   useEffect(() => { title.current?.focus({ preventScroll: true }); title.current?.scrollIntoView?.({ block: "nearest" }); }, []);
@@ -113,6 +121,12 @@ export function LessonForm({ accountId, authors = [], lesson, right, shown, fail
   }
   const section = (key: number, part: Partial<Section>) => change({ sections: draft.sections.map((one) => (one.key === key ? { ...one, ...part } : one)) });
   const source = (key: number, part: Partial<Source>) => change({ sources: draft.sources.map((one) => (one.key === key ? { ...one, ...part } : one)) });
+
+  function choseWine(wine: ChosenWine) {
+    const wines = withWine(draft.wines, wine);
+    flushSync(() => { setChoosing(false); change({ wines }); setAdded(wine.words); });
+    if (winesOn(wines) >= LESSON_LIMITS.wines) winesTitle.current?.focus();
+  }
 
   function close(throwAway: boolean) {
     if (throwAway) keepWords(accountId, slot, null);
@@ -185,11 +199,12 @@ export function LessonForm({ accountId, authors = [], lesson, right, shown, fail
           ))}
         </Parts>
 
-        {draft.wines.length > 0 ? (
-          <Parts title="Wines in this lesson" count={draft.wines.length} busy={busy}>
-            <Wines wines={draft.wines} shown={lesson?.version === base ? lesson.wines : null} busy={busy} onSwitch={(wine) => change({ wines: draft.wines.map((one) => (one === wine ? { ...one, off: !one.off } : one)) })} />
-          </Parts>
-        ) : null}
+        <Parts title="Wines in this lesson" hint="People also find the lesson on the page of each wine you add. A lesson needs none." count={draft.wines.length} more="Add a wine" full={full} busy={busy}
+          sheet={{ opener: addWine, title: winesTitle }} onMore={() => { setAdded(null); setChoosing(true); }}>
+          <Wines wines={draft.wines} shown={lesson?.version === base ? lesson.wines : null} full={full} busy={busy}
+            onSwitch={(wine) => { setAdded(null); change({ wines: draft.wines.map((one) => (one === wine ? { ...one, off: !one.off } : one)) }); }} />
+        </Parts>
+        <p role="status" className="sr-only">{added ? `${added} is in this lesson.` : ""}</p>
 
         {lesson ? <Field {...field("note")} label="What you changed" hint="Everyone sees this. It tells people who finished the lesson what is new." value={draft.note} onType={(value) => change({ note: value })} /> : null}
         {problem && !stale && (right === "yes" || !asksToPublish(problem)) ? <LearnProblemCard problem={problem} words={problem.code === "LEARN_WINE_NOT_FOUND" ? NO_WINE : undefined} /> : null}
@@ -204,9 +219,17 @@ export function LessonForm({ accountId, authors = [], lesson, right, shown, fail
           {typed ? <AskFirst label="Throw away" question="Throw away what you typed here? You can’t undo this." yes="Throw it away" no="Keep it" busy={busy} onYes={() => close(true)} /> : null}
         </div>
       </form>
+      {/* Beside the form and not in it: finding a wine would publish the lesson too. Hidden here as well, because a sheet can be seen and used inside a part that can't. */}
+      {choosing ? (
+        <div hidden={!shown}>
+          <WineChoice words={{ ...WINE_WORDS, leaving: !typed ? undefined : kept ? "This tab keeps what you typed." : "Open links in a new tab, because this device can’t keep what you typed." }}
+            opener={addWine} onClose={() => setChoosing(false)} onChoose={choseWine} />
+        </div>
+      ) : null}
     </Own>
   );
 }
 const stay = () => false;
+const WINE_WORDS = { list: "Wines that can go into a lesson", then: "Then come back here and choose it." };
 /** Terroir's own value in the list of authors, where the others have a page's id. */
 const TERROIR = "terroir";

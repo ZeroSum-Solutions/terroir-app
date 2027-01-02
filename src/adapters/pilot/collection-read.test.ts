@@ -10,8 +10,8 @@ function db(bottles: unknown[], repeatPage = false, options: { maxServerRows?: n
   const calls: { table: string; filters: [string, unknown][]; cursor?: string; end?: number }[] = [];
   const rows: Record<string, unknown[]> = { pilot_stock_bottles: bottles,
     custody_locations: [{ id: id(6), tenant_id: id(3), venue_id: null, parent_location_id: null, kind: "personal_cellar", name: "Cellar", active: true }],
-    collection_identity_assertions: [{ owner_tenant_id: id(3), package_id: id(8), identity_snapshot: identity }], collection_photos: [], ...(options.photos ? { collection_photos: options.photos } : {}),
-    ...(options.identities ? { collection_identity_assertions: options.identities } : {}), ...(options.locations ? { custody_locations: options.locations } : {}) };
+    collection_wines: [{ owner_tenant_id: id(3), package_id: id(8), identity_snapshot: identity }], collection_photos: [], ...(options.photos ? { collection_photos: options.photos } : {}),
+    ...(options.identities ? { collection_wines: options.identities } : {}), ...(options.locations ? { custody_locations: options.locations } : {}) };
   const client = { from: (table: string) => {
     const call: typeof calls[number] = { table, filters: [] }; calls.push(call); let key = "";
     const query = { select: () => query, eq: (field: string, value: unknown) => { call.filters.push([field, value]); return query; },
@@ -45,7 +45,15 @@ describe("authenticated collection keyset reader", () => {
     const scalar = db([bottle(100)], false, { photos, identities: Array(MAX_COLLECTION_ROWS + 1).fill(null) });
     const data = await readCollection(scalar.client, resolution, { inventoryOnly: true });
     expect(data.bottles).toHaveLength(1); expect(data.photos).toEqual([]); expect(data.identities).toEqual([]);
-    expect(scalar.calls.some(call => call.table === "collection_photos" || call.table === "collection_identity_assertions")).toBe(false);
+    expect(scalar.calls.some(call => call.table === "collection_photos" || call.table === "collection_wines")).toBe(false);
+  });
+  it("reads the saved wines with the vintage as it was corrected, only the owner's, and never what was typed first", async () => {
+    const corrected = { ...identity, vintage_kind: "year", vintage_year: 2015 };
+    const { client, calls } = db([{ ...bottle(100), identity_snapshot: corrected }], false, { identities: [{ owner_tenant_id: id(3), package_id: id(8), identity_snapshot: corrected }] });
+    const data = await readCollection(client, resolution);
+    expect([data.identities, data.bottles[0].identity]).toEqual([[corrected], corrected]);
+    expect(calls.filter(call => call.table === "collection_wines").map(call => call.filters)).toEqual([[["owner_tenant_id", id(3)]], [["owner_tenant_id", id(3)]]]);
+    expect(calls.some(call => call.table === "collection_identity_assertions")).toBe(false);
   });
   it("filters inactive places in the authenticated database query before applying the row cap", async () => {
     const locations = [{ id: id(6), tenant_id: id(3), venue_id: null, parent_location_id: null, kind: "personal_cellar", name: "Cellar", active: true },
@@ -84,5 +92,7 @@ describe("authenticated collection keyset reader", () => {
     for (const row of [{ ...bottle(100), owner_tenant_id: id(99) }, { ...bottle(100), wine_id: id(99) }]) {
       const { client } = db([row]); await expect(readCollection(client, resolution)).rejects.toThrow("collection_scope_mismatch");
     }
+    const { client } = db([], false, { identities: [{ owner_tenant_id: id(99), package_id: id(8), identity_snapshot: identity }] });
+    await expect(readCollection(client, resolution)).rejects.toThrow("collection_scope_mismatch");
   });
 });

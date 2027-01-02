@@ -2,14 +2,15 @@ import { z } from "zod";
 
 import { CLUB_REPORT_DAYS, isIn, type ClubFacts, type Standing } from "@/domains/pilot/clubs/port";
 import { memberIdSchema, personSchema } from "@/domains/pilot/people/port";
-import { chatIdSchema, INBOX_COUNT_MAX, INBOX_PAGE, messageSchema } from "./port";
+
+import { chatIdSchema, count, INBOX_PAGE, messageSchema, moment, type Chat } from "./shapes";
 
 /**
  * Inbox port, second part: the room of a club. It is also the request to lane S, for the migration `clubs`, or for a later one
  * that gives a room to every club there is. What `./port` says of chats holds for a room too, unless this file says otherwise.
- * Nothing here is connected yet. Once the tables are there, the `chats`, `counts`, `chat` and `received` of `./port` answer for
- * rooms as well, and the view `room` joins them. `chats` and `chat` get the shapes below beside those for two people, and
- * `counts` and `received` keep theirs.
+ * Until the tables are there, no chat is a room. From then on `send_message`, `mark_chat_seen`, `read_my_chats`,
+ * `read_inbox_counts`, `read_chat` and `read_received_messages` know rooms as well. New is read_room(p_club_id uuid), to
+ * `authenticated`, for the view `room`.
  *
  * ONE FOR EACH CLUB. A row of `conversations` with the kind `room` and its club, made in the transaction that starts the club.
  *   There are no other groups: whoever wants one starts a private club. The name is the club's as it is now.
@@ -102,7 +103,7 @@ export function isKeptForReport({ mine, stay, blocked, withdrawn, clubHidden, af
   return !mine && !afterBlock && (stay === "ended" || (stay === "lasts" && (blocked || withdrawn || clubHidden)));
 }
 
-/** Where a message to a room goes, beside the two targets in `./port`. `from` is the writer's own member id, as `me` in the chat's answer. */
+/** Where a message to a room goes. `from` is the writer's own member id, as `me` in the chat's answer. */
 export const roomTargetSchema = z.strictObject({ kind: z.literal("room"), chatId: chatIdSchema, from: memberIdSchema });
 
 /* ---------------------------------------------------------------- Reads */
@@ -115,20 +116,21 @@ const [shown, removed] = messageSchema.options;
 export const roomMessageSchema = z.discriminatedUnion("state", [shown.extend({ by: personSchema }), removed.extend({ by: personSchema })]);
 export type RoomMessage = z.infer<typeof roomMessageSchema>;
 
-const moment = shown.shape.at;
 export const roomSchema = z.strictObject({
   chatId: chatIdSchema, other: roomNameSchema, state: z.enum(["open", "closed"]),
   /** When the newest message that this reader finds was written. Without one: when they came in. */
   at: moment,
   /** What others wrote after the reader's mark and the reader finds, without removed ones. Also from a profile that has closed since, unlike in a chat of two. */
-  unread: z.number().int().min(0).max(INBOX_COUNT_MAX),
+  unread: count,
 });
 export type Room = z.infer<typeof roomSchema>;
+/** Where an answer has a room or a chat of two people. */
+export const isRoom = (chat: Chat | Room): chat is Room => chat.other.state === "club";
 
 /** The query of the new view. The club's page and its link `/pilot/inbox/chat?club=` know the club and not the chat. */
 export const roomQuerySchema = z.strictObject({ view: z.literal("room"), clubId: chatIdSchema });
 
-/** What the answers in `./port` hold for a room. Where a list has both kinds, `other.state` tells them apart. */
+/** What the answers in `./port` hold for a room, beside or in place of what they hold for two people. Where a list has both kinds, `other.state` tells them apart. */
 export const ROOM_ANSWERS = {
   /** A row of `chats`, between those with one person. */
   chats: z.strictObject({ ...roomSchema.shape, /** The newest message this reader finds. */ last: roomMessageSchema }),

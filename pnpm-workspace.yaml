@@ -11,10 +11,12 @@ onlyBuiltDependencies:
 # Security overrides — pinned to the lowest version that clears `pnpm audit`
 # advisories. Entries stay inside the existing major except where no same-major
 # fix exists and usage is verified:
-#   - glob (14.0.6) retains glob.sync(pattern, options) for archiver-utils@2/3
-#     (^7) and async glob(patterns, options) for @sentry/bundler-plugins (^13).
-#   - minimatch (11.0.10) retains the named minimatch(path, pattern, { dot: true })
-#     used by @typescript-eslint/typescript-estree (^10.2.2). glob@14 accepts ^11.0.5.
+#   - glob (15.0.14; two advisories have no fix in 14) retains
+#     glob.sync(pattern, options) for archiver-utils@2/3 (^7) and async
+#     glob(patterns, options) for @sentry/bundler-plugins (^13).
+#   - minimatch (11.0.33, the one glob@15 gets, so that there is one) retains the
+#     named minimatch(path, pattern, { dot: true }) used by
+#     @typescript-eslint/typescript-estree (^10.2.2).
 #   - unzipper (^0.12.5): exceljs@4.4.0 declares ^0.10.11; only reached by
 #     exceljs's streaming reader, whereas Terroir uses workbook.xlsx.load(buffer).
 #   - sharp (0.35.6): direct dependency also pinned here so transitive consumers
@@ -31,10 +33,10 @@ overrides:
   "brace-expansion@5": "^5.0.12"
   "cross-spawn@7": "^7.1.1"
   "fast-uri@3": "^3.1.9"
-  "glob@7": "14.0.6"
-  "glob@13": "14.0.6"
+  "glob@7": "15.0.14"
+  "glob@13": "15.0.14"
   "ip-address": "^10.7.4"
-  "minimatch@10": "11.0.10"
+  "minimatch@10": "11.0.33"
   "nanoid@3": "^3.3.18"
   "postcss": "^8.5.23"
   "semver@6": "^6.3.2"
@@ -44,4 +46,4 @@ overrides:
   "terser": "^5.51.3"
   "unzipper": "^0.12.5"
   "uuid": "^11.1.1"
-  "ws": "^8.23.0"
+  "ws": "^8.23.4"

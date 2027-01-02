@@ -135,7 +135,7 @@ describe("blocks and mutes", () => {
   });
 
   it("asks who is looking, whether the writer withdrew, and whose name is on it", async () => {
-    const page = safety.put({ kind: "post", id: uuid(704), writer: member(ana), text: "From the page", asPage: true, team: [ana] });
+    const page = safety.put({ kind: "post", id: uuid(704), writer: member(ana), text: "From the page", asPage: { pageId: uuid(720), name: "Example Estate" }, team: [ana] });
     const forFollowers = safety.put({ ...page, id: uuid(707), audience: "followers" });
     const close = safety.put({ kind: "post", id: uuid(705), writer: member(ana), text: "For followers", audience: "followers" });
     safety.follows.set(following(bo, ana), "waiting");
@@ -490,7 +490,7 @@ describe("the desk", () => {
 
   it("does not open a case for a blocked moderator through their own report, but does through another person's", async () => {
     const page = { kind: "post" as const, id: uuid(723) };
-    safety.put({ ...page, writer: member(ana), text: "From the page", asPage: true, team: [ana] });
+    safety.put({ ...page, writer: member(ana), text: "From the page", asPage: { pageId: uuid(720), name: "Example Estate" }, team: [ana] });
     await send(ana, person("block", mod));
     await send(mod, reporting());
     await send(mod, reporting(page));

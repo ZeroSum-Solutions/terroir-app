@@ -29,11 +29,13 @@ const PRIORITY = { exact_bottle: 0, label: 1, representative: 2 };
 const STATUS: Record<Bottle["status"], string> = { sealed: "Sealed", open: "Open", closed: "Closed" };
 
 /** One bottle as words, with its photograph when its owner took one. What can be done with it opens underneath. */
-export function BottleRow({ bottle, data, place, tail, locked, selected, onChoose, children }: {
-  bottle: Bottle; data: CollectionWorkspace; place: string; tail: string; locked: boolean; selected: boolean; onChoose: () => void; children?: ReactNode;
+export function BottleRow({ bottle, data, place, tail, locked, selected, onChoose, primaryPhoto, children }: {
+  bottle: Bottle; data: CollectionWorkspace; place: string; tail: string; locked: boolean; selected: boolean; onChoose: () => void; primaryPhoto?: Photo | null; children?: ReactNode;
 }) {
-  const photo = data.photos.filter((item) => item.bottleId === bottle.id)
-    .sort((a, b) => PRIORITY[a.semantics] - PRIORITY[b.semantics] || b.recordedAt.localeCompare(a.recordedAt) || b.id.localeCompare(a.id))[0];
+  const photo = primaryPhoto !== undefined
+    ? (primaryPhoto ?? undefined)
+    : data.photos.filter((item) => item.bottleId === bottle.id)
+      .sort((a, b) => PRIORITY[a.semantics] - PRIORITY[b.semantics] || b.recordedAt.localeCompare(a.recordedAt) || b.id.localeCompare(a.id))[0];
   const action = bottle.status === "sealed" ? "Move or add a photo" : "Add a photo";
   const about = [bottle.identity.producer_name, bottle.identity.wine_name, vintageWords(bottle.identity), `${bottle.identity.volume_ml} ml`, place, tail].filter(Boolean).join(", ");
   return (

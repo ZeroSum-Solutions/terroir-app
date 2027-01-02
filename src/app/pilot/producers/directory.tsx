@@ -26,16 +26,30 @@ export function Directory() {
   const id = useId();
   const router = useRouter();
   const searchInput = useRef<HTMLInputElement>(null);
-  // The server only knows the address that was first asked for, and this one changes here.
   const start = useSearchParams().get("name") ?? "";
   const [typed, setTyped] = useState(start);
   const [name, setName] = useState(asked(start));
   const [country, setCountry] = useState("");
   const [claimedOnly, setClaimedOnly] = useState(false);
+  /** What stands in the address, as far as this page knows. */
+  const stood = useRef(start);
   const ask = useCallback((next: string) => {
+    // Noted here and not at the next draw, or a question from here would look like a press in the menu.
+    stood.current = next;
     setName(next);
     window.history.replaceState(null, "", `${window.location.pathname}${next ? `?${new URLSearchParams({ name: next })}` : ""}`);
   }, []);
+
+  /** A press in the menu, or Back, changes the address too. Words that nobody has asked for yet stay, and are asked for next. */
+  const follow = useCallback(() => {
+    const before = stood.current, now = new URLSearchParams(window.location.search).get("name") ?? "";
+    if (now === before) return;
+    stood.current = now;
+    setTyped((words) => asked(words) === asked(before) ? now : words);
+    setName(asked(now));
+  }, []);
+  // After each draw, because the router is late with a question from here, and never tells of one that is gone again by then.
+  useEffect(() => { follow(); });
 
   useEffect(() => {
     if (asked(typed) === name) return;

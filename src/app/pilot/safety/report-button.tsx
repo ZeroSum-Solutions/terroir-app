@@ -21,7 +21,7 @@ export type ReportButtonProps = {
 const NOTE_MAX = 1000;
 const SENT = {
   done: { title: "Report sent", text: "A moderator will look at it. Nobody is told who reported it." },
-  // Only the two of them read a private chat.
+  // Only who is in a chat reads it. This sheet isn't told how many that are, so its words hold for a club's room too.
   doneInChat: { title: "Report sent", text: "A moderator will look at it. We tell nobody who reported it, but the person who wrote it may guess." },
   unchanged: { title: "You already reported this", text: "Your earlier report still waits for a moderator. Nothing new was sent." },
 } as const;
@@ -85,7 +85,7 @@ function Report({ item, accountId }: { item: ReportedItem; accountId: string }) 
             </>
           ) : (
             <form noValidate onSubmit={submit} className={styles.form}>
-              <p className={styles.text}>Moderators get a copy of it as it is now. They see what you write here, but not who you are.{isPrivate ? " We don’t tell the other person, but only the two of you read this chat, so they may guess." : ""}</p>
+              <p className={styles.text}>Moderators get a copy of it as it is now. They see what you write here, but not who you are.{isPrivate ? " We don’t tell the person who wrote it, but they may guess, most of all in a chat of two." : ""}</p>
               <fieldset disabled={busy} className={styles.reasons} aria-describedby={missing === "reason" ? `${id}-reason` : undefined}>
                 <legend className={styles.label}>What is wrong with it?</legend>
                 {missing === "reason" ? <FieldProblem key={tries} id={`${id}-reason`}>Choose what is wrong first.</FieldProblem> : null}

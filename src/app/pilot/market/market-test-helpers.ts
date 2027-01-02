@@ -1,5 +1,5 @@
 import { act, type ReactElement } from "react";
-import { afterEach, beforeEach, vi } from "vitest";
+import { afterEach, beforeEach, expect, vi, type MockInstance } from "vitest";
 
 import { createMarketWorld, type MarketWorld } from "@/domains/pilot/market/fake";
 import { asOnPage, type Short } from "@/domains/pilot/market/fixtures.test-helper";
@@ -122,10 +122,11 @@ export async function elsewhere() {
   await cleanup();
   window.dispatchEvent(new Event("terroir:session-changed"));
 }
-/** For every test file that shows a screen. As in a browser, nothing that is hidden takes the focus, and a button that is turned off loses it. */
+/** For every test file that shows a screen. As in a browser, nothing that is hidden takes the focus, and a button that is turned off loses it. React has nothing to warn about. */
 export function onScreens() {
-  let turnedOff: MutationObserver;
+  let turnedOff: MutationObserver, warnings: MockInstance<typeof console.error>;
   beforeEach(() => {
+    warnings = vi.spyOn(console, "error");
     turnedOff = new MutationObserver(() => {
       const active = document.activeElement;
       if (!active?.hasAttribute("disabled")) return;
@@ -141,9 +142,11 @@ export function onScreens() {
   afterEach(async () => {
     await elsewhere();
     turnedOff.disconnect();
+    const warned = warnings.mock.calls.map(([words]) => String(words));
     vi.unstubAllGlobals();
     vi.useRealTimers();
     vi.restoreAllMocks();
+    expect(warned).toEqual([]);
   });
 }
 

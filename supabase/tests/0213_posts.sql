@@ -7,6 +7,7 @@ do $forward_suite$ begin if current_setting('terroir.forward_suite', true) is di
 select no_plan();
 -- What the browser journeys or people left in this database is out of the way until the rollback.
 delete from public.comments;
+delete from public.post_items;
 delete from public.posts;
 
 -- 1 ana writes, 2 max is a member, 3 fay follows her, 4 ben is blocked by her, 5 cleo blocked her, 6 ada has an old age answer,
@@ -86,8 +87,8 @@ select is((select count(*)::integer from member_internal.requests r where r.kind
 insert into s_post select a,(pg_temp.write(1,40+n::integer,pg_temp.command('For '||a,a,pg_temp.with_photo(n::integer+1)))->>'postId')::uuid from unnest(array['members','followers','only_me']) with ordinality x(a,n);
 select is(pg_temp.said($$select pg_temp.write(1,50,pg_temp.command(null,'everyone'))$$),'PT422 FEED_POST_EMPTY','neither words nor a photo');
 select is(pg_temp.said($$select pg_temp.write(1,50,pg_temp.command(null,'everyone','{"photos":{"photos":[],"shown":[]}}'))$$),'PT422 FEED_POST_EMPTY','an empty list of photos is none');
-select is(pg_temp.said($$select pg_temp.write(1,50,pg_temp.command('Mine','everyone','{"wines":[{"wineId":"f2134000-0000-4000-8000-000000000001","editionId":null}]}'))$$),'42501 SAFETY_NOT_OPEN','a post with wines waits for its migration: it is not saved without them');
-select is(pg_temp.said($$select pg_temp.write(1,50,pg_temp.command('Ours','everyone','{"asPage":"f2134000-0000-4000-8000-000000000001"}'))$$),'42501 SAFETY_NOT_OPEN','and so does a page''s');
+select is(pg_temp.said($$select pg_temp.write(1,50,pg_temp.command('Mine','everyone','{"wines":[{"wineId":"f2134000-0000-4000-8000-000000000001","editionId":null}]}'))$$),'PT409 FEED_WINE_NOT_FOUND','a post with a wine that isn''t there is not saved without it');
+select is(pg_temp.said($$select pg_temp.write(1,50,pg_temp.command('Ours','everyone','{"asPage":"f2134000-0000-4000-8000-000000000001"}'))$$),'42501 FEED_NOT_FOUND','a page that isn''t there writes none');
 select is(pg_temp.said($$select pg_temp.write(1,50,pg_temp.command('Not mine','everyone',pg_temp.with_photo(9)))$$),'42501 MEDIA_NOT_FOUND','somebody else''s photo');
 select is(pg_temp.said($$select pg_temp.write(1,50,pg_temp.command('Not there','everyone',pg_temp.with_photo(99)))$$),'42501 MEDIA_NOT_FOUND','reads like one that is not there');
 select is(pg_temp.said(format('select pg_temp.write(1,51,%L)',c)),'22023 FEED_REQUEST_INVALID',w) from (values
@@ -248,7 +249,7 @@ select is(pg_temp.after($$update public.actors set disabled_at=now() where id=pg
 
 -- Order of the locks and checks, which one session can't show.
 select is((select p.prosrc ~ 'writer_profile.*replay.*closed_at is null for share.*assert_can_act.*SAFETY_NOT_OPEN.*insert into public.posts.*attach_media' from pg_proc p where p.oid='public.create_post(uuid,jsonb)'::regprocedure),true,'a post is written while its profile is held open');
-select is((select p.prosrc ~ 'writer_profile.*replay.*author_member_id=mine.member_id.*lock_item.*detach_media.*deleted_at is null' from pg_proc p where p.oid='public.delete_post(uuid,jsonb)'::regprocedure),true,'whose it is comes before the wait');
+select is((select p.prosrc ~ 'writer_profile.*replay.*assert_may_delete.*lock_item..post.*assert_may_delete.*detach_media.*deleted_at is null' from pg_proc p where p.oid='public.delete_post(uuid,jsonb)'::regprocedure),true,'whose it is comes before the wait');
 
 select is((select p.prosrc ~ 'replay.*report_refusal.*lock_case.*report_refusal.*item_facts' from pg_proc p where p.oid='public.report_content(uuid,text,uuid,text,text)'::regprocedure),true,'a report asks before it waits, and again after');
 select is((select p.prosrc ~ 'replay.*review_refusal.*lock_case.*safety_person.*review_refusal.*case_facts' from pg_proc p where p.oid='public.decide_case(uuid,text,uuid,text,text,integer,text,integer,integer,integer)'::regprocedure),true,'and so does a decision');

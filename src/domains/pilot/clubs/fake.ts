@@ -2,9 +2,9 @@ import type { AttachedPhotos } from "@/domains/pilot/media/port";
 
 import { answer, DAY, FakeBase, pageOf, refuse, type Club, type FakeMember, type Listed, type Row } from "./fake-base";
 import {
-  canReportClub, canSeeClub, CLUB_ASK_AGAIN_DAYS, CLUB_ORGANISERS_MAX, CLUB_REPORT_DAYS, clubActions, CLUBS_ADDING, clubsQuerySchema, clubsRequestSchema,
-  foldClubText, isIn, personActions, standsAbove, type ClubCard, type ClubPlace, type ClubsCommand, type ClubsPort, type ClubsQuery, type ClubsRead, type ClubsResult,
-  type ClubsView, type Standing,
+  canReportClub, canSeeClub, CLUB_ASK_AGAIN_DAYS, CLUB_ORGANISERS_MAX, CLUB_REPORT_DAYS, clubActions, CLUBS_ADDING, CLUBS_HOURLY_ALLOWANCES, clubsQuerySchema,
+  clubsRequestSchema, foldClubText, isIn, personActions, standsAbove, type ClubCard, type ClubPlace, type ClubsCommand, type ClubsPort, type ClubsQuery, type ClubsRead,
+  type ClubsRefusalCode, type ClubsResult, type ClubsView, type Standing,
 } from "./port";
 
 export type { FakeMember } from "./fake-base";
@@ -25,13 +25,13 @@ const shownPlace = (place: Standing["place"]): ClubPlace => (place === "removed"
 export class FakeClubs extends FakeBase {
   /** What Inbox tells people now. */
   notices: FakeNotice[] = [];
-  private readonly clubs = new Map<string, Club>();
+  protected readonly clubs = new Map<string, Club>();
 
   /** What one signed-in person can do and read; null is a visitor who passed the age screen. */
   as(accountId: string | null): ClubsPort {
     return {
       run: (request) => answer(() => this.run(accountId, request)),
-      read: <Q extends ClubsQuery>(query: Q) => answer(() => this.read(accountId, query) as ClubsRead<Q["view"]>),
+      read: <Q extends ClubsQuery>(query: Q) => answer<ClubsRead<Q["view"]>, ClubsRefusalCode>(() => this.read(accountId, query) as ClubsRead<Q["view"]>),
     };
   }
 
@@ -52,9 +52,10 @@ export class FakeClubs extends FakeBase {
     for (const member of this.members.values()) if (member.accountId === accountId) member.closed = true;
     for (const club of this.clubs.values()) {
       const row = club.rows.find((one) => one.accountId === accountId);
+      // First, as in `close_club`: an invite that a block with this organiser kept from counting doesn't count at its end either.
+      if (row?.place === "organiser" && !club.closed && !club.rows.some((one) => one !== row && one.place === "organiser")) this.shut(club);
       if (row) this.end(club, row);
       for (const one of club.endings) if (one.accountId === accountId) one.shutOut = false;
-      if (row?.place === "organiser" && !club.closed && !club.rows.some((one) => one.place === "organiser")) this.shut(club);
     }
   }
   /** A moderator hides or restores a club. */
@@ -84,12 +85,12 @@ export class FakeClubs extends FakeBase {
     return last ? (this.now() - last.at) / DAY : null;
   }
 
-  private viewer(accountId: string | null) {
+  protected viewer(accountId: string | null) {
     return accountId === null ? "signed_out" : this.openProfile(accountId)?.ageConfirmed ? "member" : "not_joined";
   }
 
   /** Longest in the role first, without those whose account is turned off. */
-  private organisers(club: Club): Row[] {
+  protected organisers(club: Club): Row[] {
     return club.rows.filter((row) => row.place === "organiser" && !this.isOff(row.accountId)).sort((one, other) => (one.organiserSince! < other.organiserSince! ? -1 : 1));
   }
 
@@ -117,7 +118,7 @@ export class FakeClubs extends FakeBase {
       || !(kind === "club_asked" ? by === memberId : kind !== "club_let_in" && to === memberId));
   }
 
-  private end(club: Club, row: Row, { own = false, shutOut = false } = {}): void {
+  protected end(club: Club, row: Row, { own = false, shutOut = false } = {}): void {
     const { accountId, memberId, place } = row;
     club.endings.push({ accountId, memberId, place, at: this.now(), own, shutOut: shutOut && !this.isApart(club, accountId) });
     club.rows = club.rows.filter((one) => one !== row);
@@ -140,7 +141,7 @@ export class FakeClubs extends FakeBase {
     this.forget(club, row.memberId);
   }
 
-  private shut(club: Club): void {
+  protected shut(club: Club): void {
     for (const row of club.rows) {
       if (isIn(row.place)) this.endOffer(club, row);
       else this.end(club, row, { shutOut: true });
@@ -156,7 +157,9 @@ export class FakeClubs extends FakeBase {
     if (!parsed.success) return refuse("CLUBS_REQUEST_INVALID");
     const { command } = parsed.data;
     const adds = command.kind in CLUBS_ADDING && !(command.kind === "set_role" && command.role === "member");
-    return this.once(accountId, parsed.data, adds ? CLUBS_ADDING[command.kind as keyof typeof CLUBS_ADDING] : null, (me) => ({ kind: command.kind, ...this.act(me, command) }));
+    const action = adds ? CLUBS_ADDING[command.kind as keyof typeof CLUBS_ADDING] : null;
+    const use = action && { action, limit: CLUBS_HOURLY_ALLOWANCES[action], switchedOn: this.switches.club };
+    return this.once<ClubsResult>(accountId, parsed.data, use, "CLUBS_KEY_CONFLICT", (me) => ({ kind: command.kind, ...this.act(me, command) }));
   }
 
   private act(me: FakeMember, command: ClubsCommand) {

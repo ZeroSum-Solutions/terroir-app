@@ -14,8 +14,8 @@
 .thread { position: relative; display: grid; gap: 16px; scroll-margin-bottom: 16px; }
 .end { position: absolute; inset-block-end: 0; }
 .older { display: grid; justify-self: center; justify-items: center; gap: 8px; }
-/* The page keeps the place itself when earlier messages come, so that every browser does. */
-.messages { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; overflow-anchor: none; }
+/* `kept-place.ts` keeps the reader's place, so that every browser does. It reads here how much of the screen lies under the tabs. */
+.messages { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; overflow-anchor: none; scroll-padding-bottom: var(--under); }
 .day { margin-block: 12px 4px; color: var(--t-ink-soft); font-size: 14px; text-align: center; }
 .message { display: grid; justify-items: start; gap: 2px; }
 .messages > li[data-mine] .message { justify-items: end; }
@@ -30,6 +30,8 @@
 }
 .messages > li[data-mine] .wine:focus-visible { outline-color: var(--t-on-inverse); }
 .photos { display: grid; gap: 8px; width: min(320px, 70vw); max-width: 100%; }
+.writer { display: inline-flex; align-items: center; max-width: 100%; margin: 0; color: var(--t-ink-soft); font-size: 14px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+a.writer { min-width: 44px; min-height: 44px; }
 .meta { display: flex; align-items: center; gap: 4px; }
 .messages > li[data-mine] .meta { flex-direction: row-reverse; }
 .more { display: inline-grid; place-items: center; min-width: 44px; min-height: 44px; border-radius: 999px; color: var(--t-ink-soft); }

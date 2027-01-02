@@ -6,6 +6,7 @@ import { cleanup, mount } from "@/test/render";
 
 import { entry } from "../bottles/entry";
 import { BottleRow } from "./collection-view";
+import { GoneLink } from "./history-link";
 
 vi.mock("../bottles/entry", () => ({ entry: { path: "/pilot/collection", label: "Bottles", ready: true, also: ["/pilot/bottles"] } }));
 vi.mock("../market/entry", () => ({ entry: { path: "/pilot/market", label: "Market", ready: false } }));
@@ -28,6 +29,7 @@ describe("the way from the collection to where its bottles have been", () => {
   it("isn't there before the history works", async () => {
     entry.ready = false;
     await show();
+    await mount(<GoneLink tenantId={data.scope.tenantId} />);
     expect(links()).toEqual([]);
   });
 
@@ -39,7 +41,8 @@ describe("the way from the collection to where its bottles have been", () => {
   });
 
   it("asks before it leaves, because the page can hold a photo or a change that isn't saved", async () => {
-    await show();
+    await mount(<><BottleRow bottle={bottle} data={data} place="Hall" tail="05" locked={false} selected={false} onChoose={() => {}} /><GoneLink tenantId={data.scope.tenantId} /></>);
+    expect(links().at(-1)?.textContent).toBe("Bottles that left");
     let [asked, stayed]: [string[], boolean[]] = [[], []];
     const hold = (event: Event) => { event.preventDefault(); asked = [...asked, (event as CustomEvent<{ destination: string }>).detail.destination]; };
     window.addEventListener("terroir:workspace-navigation", hold);
@@ -47,6 +50,6 @@ describe("the way from the collection to where its bottles have been", () => {
       await act(async () => { stayed = [...stayed, !link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))]; });
     }
     window.removeEventListener("terroir:workspace-navigation", hold);
-    expect([asked, stayed]).toEqual([[page], [true]]);
+    expect([asked, stayed]).toEqual([[page, `/pilot/bottles?tenantId=${data.scope.tenantId}`], [true, true]]);
   });
 });

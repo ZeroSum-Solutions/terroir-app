@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 
 import { focusIsFree } from "./free-focus";
 import { readSafety } from "./safety-api";
+import { indexSafetyRows, matchSafetySearch, type SafetyListFilterConfig } from "./safety-filters";
 import { SafetyList } from "./safety-list";
 import { SheetProblem } from "./safety-sheet";
 import { when } from "./safety-words";
@@ -16,11 +17,13 @@ const WORDS = {
   blocks: {
     title: "Blocked people", about: "While you’re signed in, you don’t see each other. We don’t tell them.", empty: "You haven’t blocked anyone.", older: "Show earlier blocks",
     since: "Blocked", undo: "Unblock", undoing: "Unblocking…", undone: "Your block has ended.", noun: "block", command: "unblock", state: "blocked",
-    warning: "This ends your block. A follow that ended with it does not come back.",
+    warning: "This ends your block. A follow or a place in a club that ended with it does not come back.",
+    searchLabel: "Search blocked people", clearSearchLabel: "Clear blocked people search", singular: "blocked person", plural: "blocked people",
   },
   mutes: {
-    title: "Muted people", about: "They are out of your lists, with any message request from them. A chat you are both in stays. They can’t tell.", empty: "You haven’t muted anyone.", older: "Show earlier mutes",
+    title: "Muted people", about: "They are out of your lists, with any message request from them. A chat you are both in stays, but in a club’s room you don’t see what they write. They can’t tell.", empty: "You haven’t muted anyone.", older: "Show earlier mutes",
     since: "Muted", undo: "Unmute", undoing: "Unmuting…", undone: "Your mute has ended.", noun: "mute", command: "unmute", state: "muted", warning: null,
+    searchLabel: "Search muted people", clearSearchLabel: "Clear muted people search", singular: "muted person", plural: "muted people",
   },
 } as const;
 
@@ -39,6 +42,7 @@ export function HeldPeople({ view, accountId, check }: { view: "blocks" | "mutes
   /** The person whose button was pressed last. */
   const [asked, setAsked] = useState<string | null>(null);
   const [sure, setSure] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
   const [said, setSaid] = useState<Said>({ words: "" });
   const [checked, setChecked] = useState(check);
   if (checked !== check) {
@@ -47,6 +51,21 @@ export function HeldPeople({ view, accountId, check }: { view: "blocks" | "mutes
     if (said.ages) setSaid({ words: "" });
   }
   const heading = useRef<HTMLHeadingElement>(null);
+  const loadedIds = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    loadedIds.current = new Set((list.rows ?? []).map((row) => row.memberId));
+  }, [list.rows]);
+
+  const textOf = useMemo(
+    () => (row: Row) => `${row.name ? `${row.name.displayName} @${row.name.handle} ${row.name.handle}` : "We can’t show this person’s name now"} ${words.since} ${when(row.at)}`,
+    [words.since],
+  );
+  const visibleIds = useMemo(() => {
+    if (list.rows === null) return null;
+    const matched = matchSafetySearch(indexSafetyRows(list.rows, (row) => row.memberId, textOf), query);
+    return new Set(matched.map((entry) => entry.key));
+  }, [list.rows, textOf, query]);
+  if (sure !== null && visibleIds !== null && !visibleIds.has(sure)) setSure(null);
 
   const rowOf = (memberId: string) => heading.current?.closest("section")?.querySelector(`[data-row="${CSS.escape(memberId)}"]`) ?? null;
 
@@ -64,7 +83,8 @@ export function HeldPeople({ view, accountId, check }: { view: "blocks" | "mutes
   function ended(memberId: string, why: string) {
     const row = rowOf(memberId);
     const next = (row?.nextElementSibling ?? row?.previousElementSibling ?? heading.current) as HTMLElement | null;
-    const stayed = focusIsFree(row);
+    const stayed = row !== null && focusIsFree(row);
+    loadedIds.current.delete(memberId);
     setSure((now) => (now === memberId ? null : now));
     setSaid({ words: why });
     list.drop((one) => one.memberId === memberId);
@@ -75,7 +95,7 @@ export function HeldPeople({ view, accountId, check }: { view: "blocks" | "mutes
   async function findOut({ memberId, name }: Row) {
     const now = await readSafety({ view: "relation", memberId }, accountId, new AbortController().signal);
     const over = `Your ${words.noun}${of(name)} had already ended. You can ${words.noun} them again on their profile.`;
-    if (now.ok && !now.value[words.state] && rowOf(memberId)) return ended(memberId, over);
+    if (now.ok && !now.value[words.state] && loadedIds.current.has(memberId)) return ended(memberId, over);
     setSaid((last) => (last.waitsFor !== memberId ? last
       : now.ok && now.value[words.state] ? { words: `Your ${words.noun}${of(name)} still stands.`, ages: true } : { words: now.ok ? over : "" }));
     if (!now.ok) void list.read("all");
@@ -91,8 +111,24 @@ export function HeldPeople({ view, accountId, check }: { view: "blocks" | "mutes
     void findOut(row);
   }
 
+  const filter = useMemo<SafetyListFilterConfig<Row>>(() => ({
+    searchLabel: words.searchLabel,
+    placeholder: "Name, handle or date",
+    clearSearchLabel: words.clearSearchLabel,
+    singular: words.singular,
+    plural: words.plural,
+    textOf,
+    query,
+    onQuery: setQuery,
+  }), [words, textOf, query]);
+
   return (
-    <SafetyList title={words.title} about={words.about} empty={words.empty} older={words.older} list={list} heading={heading} status={said.words} change={`${sure} ${problem} ${busy}`}>
+    <SafetyList
+      title={words.title} about={words.about} empty={words.empty} older={words.older} list={list} heading={heading}
+      status={said.words} change={`${sure} ${problem} ${busy}`}
+      filter={filter}
+      problemFor={asked !== null && problem !== null ? { key: asked, words: problem } : null}
+    >
       {(row) => (
         <Person
           row={row} words={words} busy={busy} working={busy && asked === row.memberId} sure={sure === row.memberId} asking={sure !== null}

@@ -420,8 +420,8 @@ describe("a change of a lesson", () => {
     const { id, page } = await change({ wines: [{ wineId: wine, editionId: v2019 }, { wineId: other, editionId: null }] });
     server.learn.wines.get(wine)!.hidden = true;
     await press(page, "Publish this version");
-    expect(alerts(page)).toEqual(["We can’t find one of these wines any more, so nothing was published. Take it off, then publish again."]);
-    expect(page.querySelector("form li")?.textContent).toBe("Example Estate, Slope, 2019The lesson doesn’t show it under this name any more.Take off");
+    expect(alerts(page)).toEqual(["We can’t find one of these wines any more, so nothing was published. Open them to see which one, and take it off. Then publish again."]);
+    expect(page.querySelector("form li")?.textContent).toBe("Example Estate, Slope, 2019 (opens in a new tab)The lesson doesn’t show it under this name any more.Take off");
     // Safari gives a pressed button no focus, and the page would jump back to the words above it.
     const off = page.querySelector<HTMLElement>("form li button")!;
     await act(async () => { (document.activeElement as HTMLElement).blur(); off.click(); });

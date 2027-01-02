@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { groupRows, searchRows } from "./purchasing-order";
-import { NONE, row } from "./purchasing.fixtures.test-helper";
+import { countPurchasingFilters, filterIndexedRows, groupRows, indexPurchasingRows, isCostUp, searchRows } from "./purchasing-order";
+import { NONE, point, row } from "./purchasing.fixtures.test-helper";
 
 const known = (days: number, underOneTenth?: true) => ({ state: "known" as const, days, ...(underOneTenth ? { underOneTenth } : {}) });
 const order = (rows: ReturnType<typeof row>[]) => groupRows(rows).map(({ group, rows: inside }) => [group, inside.map((item) => item.wineName)]);
@@ -54,7 +54,41 @@ describe("groupRows", () => {
 
 describe("searchRows", () => {
   const rows = [row(1, { producerName: "Château Écart", wineName: "Rosé" }), row(2, { vintageKind: "non_vintage", vintageYear: null, volumeMl: 1500 })];
-  it.each([["", 2], ["  ", 2], ["ecart rose", 1], ["1500ml nv", 1], ["2020", 1], ["ecart nv", 0]])("%j finds %i", (query, count) => {
+  it.each([["", 2], ["  ", 2], ["ecart rose", 1], ["1500ml nv", 1], ["1500 ml nv", 1], ["2020", 1], ["ecart nv", 0]])("%j finds %i", (query, count) => {
     expect(searchRows(rows, query)).toHaveLength(count);
+  });
+});
+
+describe("isCostUp and filterIndexedRows", () => {
+  const up = row(1, {
+    cost: { state: "compared", latest: point("1650", 1), previous: point("1500", 2), changeMinor: "150", changePercent: "10.0" },
+  });
+  const same = row(2, {
+    cost: { state: "compared", latest: point("1500", 1), previous: point("1500", 2), changeMinor: "0", changePercent: "0.0" },
+  });
+  const down = row(3, {
+    onHand: NONE,
+    daysOfSupply: { state: "known", days: 0 },
+    cost: { state: "compared", latest: point("1400", 1), previous: point("1500", 2), changeMinor: "-100", changePercent: "-6.7" },
+  });
+  const mismatch = row(4, {
+    cost: { state: "currency_mismatch", latest: point("1500", 1), previous: { ...point("1500", 2), currency: "EUR" } },
+  });
+  const noCost = row(5);
+
+  it("identifies only positive compared cost movements as cost increases", () => {
+    expect([isCostUp(up), isCostUp(same), isCostUp(down), isCostUp(mismatch), isCostUp(noCost)]).toEqual([true, false, false, false, false]);
+  });
+
+  it("counts and filters rows by group and cost_up without mutating input", () => {
+    const indexed = indexPurchasingRows([up, same, down, mismatch, noCost]);
+    expect(countPurchasingFilters(indexed)).toEqual({
+      all: 5,
+      byGroup: { none_left: 1, lasting: 4, stock_unknown: 0, not_enough_history: 0, no_usage: 0 },
+      costUp: 1,
+    });
+    expect(filterIndexedRows(indexed, "cost_up").map((item) => item.wineName)).toEqual(["Wine 1"]);
+    expect(filterIndexedRows(indexed, "none_left").map((item) => item.wineName)).toEqual(["Wine 3"]);
+    expect(filterIndexedRows(indexed, "all")).toHaveLength(5);
   });
 });

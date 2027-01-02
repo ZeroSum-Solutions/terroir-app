@@ -36,6 +36,7 @@ insert into public.wine_pages(wine_id,added_by,producer,name) select id,pg_temp.
 create function pg_temp.wine() returns uuid language sql as $$ select id from pg_temp.one('wine_page') $$;
 select pg_temp.item('post',gen_random_uuid()),pg_temp.item('comment',gen_random_uuid(),gen_random_uuid());
 insert into public.posts(post_id,author_member_id,audience,text) select id,pg_temp.mia(),'everyone',mark from pg_temp.one('post') union all select more,m.id,'everyone','By tom' from pg_temp.one('comment'),s_member m where m.i=5;
+insert into public.post_items(post_id,position,wine_id,named_at) select id,1,pg_temp.wine(),now() from pg_temp.one('post');
 insert into public.comments(comment_id,post_id,author_member_id,text) select id,more,pg_temp.mia(),mark from pg_temp.one('comment');
 -- A chat with each.
 insert into s_item select 'message',i,gen_random_uuid(),gen_random_uuid(),'message mark' from generate_series(2,4) i;
@@ -69,6 +70,11 @@ select pg_temp.item('wine_review',gen_random_uuid(),pg_temp.wine()),pg_temp.item
 insert into public.wine_reviews(review_id,member_id,wine_id,audience,half_stars,text) select id,pg_temp.mia(),more,'everyone',8,mark from pg_temp.one('wine_review');
 insert into public.wine_prices(price_id,member_id,wine_id,amount_minor,currency,shop,seen_on) select id,pg_temp.mia(),more,1000,'EUR',mark,current_date from pg_temp.one('wine_price');
 
+-- A club of mia's, and one that each of the others runs, under the id of their producer page.
+select pg_temp.item('club',gen_random_uuid());
+insert into public.clubs(club_id,name,access,changed_by) select id,mark,'public',pg_temp.mia() from pg_temp.one('club') union all select page,'Block matrix '||i,'public',id from s_member where i between 2 and 4;
+insert into public.club_members(club_id,actor_id,member_id,place,since,organiser_since) select case i when 1 then (select id from pg_temp.one('club')) else page end,actor,id,'organiser',now(),now() from s_member where i<5;
+
 -- The matrix. `closed`: the two no longer see it of each other. `open`: they still do, and why.
 create temporary table s_matrix(kind text primary key,block text not null check(block in ('closed','open')),why text,check((block='open')=(why is not null)));
 insert into s_matrix values
@@ -81,6 +87,7 @@ insert into s_matrix values
  ('listing','closed',null),
  ('listing_enquiry','closed',null),
  ('producer_page','open','it is a producer''s, and says who acted to its team alone'),
+ ('club','open','it belongs to nobody, and the page names no organiser to somebody who has a block with one'),
  ('wine_review','closed',null),
  ('wine_price','open','it names nobody, and a no would tell whose it is');
 -- Where a reader comes across it: every list and page of its lane. %1$L is the item, %2$L what it stands in. The way from her page to the
@@ -89,13 +96,14 @@ create temporary table s_read(kind text,q text);
 insert into s_read values
  ('member_profile','select public.read_member_profile(%1$L)'),('member_profile','select public.find_members(''mia_matrix'')'),
  ('wine_page','select public.public_wine_page(%1$L,null)'),
- ('post','select public.read_post(%1$L)'),('post','select public.read_feed(''{"view":"latest"}'')'),
+ ('post','select public.read_post(%1$L)'),('post','select public.read_feed(''{"view":"latest"}'')'),('post','select public.read_feed(jsonb_build_object(''view'',''wine'',''id'',pg_temp.wine()))'),
  ('comment','select public.read_comments(%2$L,null)'),
  ('message','select public.read_chat(%2$L,null)'),('message','select public.read_my_chats(null)'),('message','select replace(public.read_chat_with(pg_temp.mia())::text,%2$L,''message mark'')'),
  ('lesson','select public.read_lessons(jsonb_build_object(''view'',''lesson'',''id'',%1$L))'),('lesson','select public.read_lessons(''{"view":"lessons"}'')'),
  ('listing','select public.read_listing(%1$L)'),('listing','select public.read_listings(null,null,null)'),('listing','select public.read_listings(null,pg_temp.mia(),null)'),
  ('listing_enquiry','select public.read_enquiry(%1$L)'),('listing_enquiry','select public.read_enquiries(''selling'',%2$L,null)'),
  ('producer_page','select public.read_producers(jsonb_build_object(''view'',''page'',''id'',%1$L))'),('producer_page','select public.read_producers(''{"view":"directory","name":"producer page mark"}'')'),
+ ('club','select public.read_clubs(jsonb_build_object(''view'',''club'',''clubId'',%1$L))'),('club','select public.read_clubs(''{"view":"clubs","text":"club mark"}'')'),
  ('wine_review','select public.read_wine_reviews(jsonb_build_object(''view'',''reviews'',''wineId'',%2$L))'),
  ('wine_price','select public.read_wine_reviews(jsonb_build_object(''view'',''prices'',''wineId'',%2$L))');
 -- Every way to reach mia through it: to follow, answer, write, ask or invite. None: nobody is written to through it. %3$L is the reader, and %4$L a
@@ -112,6 +120,8 @@ insert into s_way values
  ('listing','ask about it','select public.send_enquiry(pg_temp.key(),jsonb_build_object(''kind'',''enquire'',''listingId'',%1$L,''words'',''Hello''))','42501 MARKET_NOT_FOUND'),
  ('listing_enquiry','answer it','select public.answer_enquiry(pg_temp.key(),jsonb_build_object(''kind'',''answer_enquiry'',''enquiryId'',%1$L))','42501 MARKET_NOT_FOUND'),
  ('producer_page','invite to a team','select public.write_producer(pg_temp.key(),jsonb_build_object(''kind'',''invite'',''pageId'',%4$L,''memberId'',pg_temp.mia(),''role'',''writer''))','42501 PEOPLE_NOT_FOUND'),
+ ('club','join it','select public.write_club(pg_temp.key(),jsonb_build_object(''kind'',''join_club'',''clubId'',%1$L))','PT409 CLUBS_UNAVAILABLE'),
+ ('club','invite her to another','select public.write_club(pg_temp.key(),jsonb_build_object(''kind'',''admit_person'',''clubId'',%4$L,''memberId'',pg_temp.mia(),''from'',''none''))','42501 CLUBS_PERSON_NOT_FOUND'),
  ('wine_review','none',null,null),
  ('wine_price','none',null,null);
 

@@ -13,6 +13,8 @@ vi.mock("next/headers", () => ({ cookies: async () => jar }));
 const ORIGIN = "http://127.0.0.1:3100", SERVER_KEY = "synthetic-server-key";
 const rpc = (name: string) => `POST /rest/v1/rpc/${name}`;
 const [FEED, POST_READ, COMMENTS, CREATE, ME] = ["read_feed", "read_post", "read_comments", "create_post", "read_my_membership"].map(rpc);
+/** The same read for whoever is no member. */
+const publicOf = (name: string) => name.replace("/read_", "/public_");
 const [postId, commentId, memberId, mediaId, operationKey, third] = ["a1", "a2", "b1", "b2", "e1", "c3"].map((end) => `00000000-0000-4000-8000-0000000000${end}`);
 
 const raise = (message: string, code = "42501", status = 403) => () => Response.json({ code, message, details: null, hint: null }, { status });
@@ -48,6 +50,8 @@ const shown = {
 };
 const bodies = {
   latest: { rows: [shown], next: "next page" },
+  wine: { rows: [shown], next: null },
+  producer: { rows: [{ ...shown, author: { state: "page", pageId: third, name: "Clos Exemple" } }], next: null },
   post: { state: "shown", post: shown },
   comments: { rows: [{ state: "shown", commentId, author, isMine: false, text: "I liked it too.", replyTo: null, at, likes }], next: null },
 };
@@ -60,6 +64,9 @@ const raw = (view: keyof typeof bodies, more: object = {}) => {
 const READS = [
   ["latest", "?view=latest", FEED, { p_query: { view: "latest" } }],
   ["latest", "?view=latest&after=next%20page", FEED, { p_query: { view: "latest", after: "next page" } }],
+  ["latest", "?view=latest&fromYear=2015", FEED, { p_query: { view: "latest", fromYear: 2015 } }],
+  ["wine", `?view=wine&id=${third}&editionId=${mediaId}`, FEED, { p_query: { view: "wine", id: third, editionId: mediaId } }],
+  ["producer", `?view=producer&id=${third}&after=next`, FEED, { p_query: { view: "producer", id: third, after: "next" } }],
   ["post", `?view=post&id=${postId}`, POST_READ, { p_post_id: postId }],
   ["comments", `?view=comments&id=${postId}`, COMMENTS, { p_post_id: postId, p_after: null }],
   ["comments", `?view=comments&id=${postId}&after=next`, COMMENTS, { p_post_id: postId, p_after: "next" }],
@@ -224,6 +231,11 @@ describe("reading the feed", () => {
     }
     replies.set(POST_READ, says(whole("post", { body: { state: "deleted", postId } })));
     expect(await get(`?view=post&id=${postId}`)).toMatchObject({ status: 200, body: { state: "deleted" } });
+    // Nor what a person or another producer wrote for this producer's words.
+    for (const rows of [[shown], [{ ...shown, author: { state: "page", pageId: memberId, name: "Another" } }]]) {
+      replies.set(FEED, says(whole("producer", { body: { rows, next: null } })));
+      expect(await get(`?view=producer&id=${third}`)).toMatchObject({ status: 503 });
+    }
   });
 
   it("asks a member's age before other people's words, but not before their own post", async () => {
@@ -248,17 +260,56 @@ describe("reading the feed", () => {
     }
   });
 
-  it.each(["?view=latest", `?view=post&id=${postId}`, `?view=comments&id=${postId}`])("isn't open to a visitor yet, after their age: %s", async (query) => {
+  it.each(READS)("answers a visitor after their age, and an account that has not joined, with what is open to everyone: %s %s", async (view, query, member, args) => {
+    const name = publicOf(member), open = JSON.parse(JSON.stringify(raw(view, { accountId: null })).replaceAll('"audience":"members"', '"audience":"everyone"')) as { body: object };
+    const { postId: _named, ...body } = open.body as { postId?: string };
+    const answer = { status: 200, ...whole(view, { body }) };
+    replies.set(name, says(open));
     expect(await get(query)).toMatchObject({ status: 403, code: "age_needed" });
-    expect(await get(query, saidYes())).toMatchObject({ status: 403, code: "SAFETY_NOT_OPEN" });
     expect(calls).toEqual([]);
+    expect(await get(query, saidYes())).toEqual({ ...answer, accountId: null });
+    expect(calls).toEqual([expect.objectContaining({ what: name, token: SERVER_KEY, body: args })]);
+    // Something that isn't open to everyone, something of one's own, or an answer for an account, is a fault and goes nowhere.
+    const own = JSON.parse(JSON.stringify(open).replace(view === "comments" ? '"isMine":false' : '"canDelete":false', (flag) => flag.replace("false", "true"))) as object;
+    for (const wrong of [...(view === "comments" ? [] : [raw(view, { accountId: null })]), own, { ...open, accountId: alice.id }]) {
+      replies.set(name, says(wrong));
+      expect(await get(query, saidYes())).toMatchObject({ status: 503 });
+    }
+    replies.set(name, missing(name));
+    expect(await get(query, saidYes()), "before the migration").toMatchObject({ status: 503, code: "not_ready" });
+    // Signed in, but not joined. The page is told who is here.
     await signIn();
     replies.set(POST_READ, raise("PEOPLE_NOT_JOINED"));
-    expect(await get(query, saidYes()), "an account that has not joined").toMatchObject({ status: 403, code: "SAFETY_NOT_OPEN" });
+    replies.set(name, says(open));
+    expect(await get(query)).toMatchObject({ status: 403, code: "age_needed" });
+    expect(await get(query, saidYes())).toEqual(answer);
+  });
+
+  it("never answers a member, or an account it can't tell, with what is open to everyone", async () => {
+    await signIn();
+    for (const name of [FEED, POST_READ, COMMENTS]) replies.set(publicOf(name), says({}));
+    for (const standing of [() => joined(true), () => replies.set(ME, raise("canceling statement", "57014", 500))]) {
+      standing();
+      for (const code of ["FEED_NOT_FOUND", "SAFETY_NOT_OPEN", "PEOPLE_NOT_JOINED"]) {
+        for (const [, query, name] of READS) {
+          replies.set(name, raise(code));
+          expect((await get(query, saidYes())).status).toBeGreaterThanOrEqual(403);
+        }
+      }
+    }
     expect(calls.map((call) => call.token)).not.toContain(SERVER_KEY);
   });
 
-  it.each(["?view=latest&fromYear=2015", "?view=latest&toYear=2015", "?view=following", `?view=person&id=${memberId}`, `?view=producer&id=${third}`, `?view=wine&id=${third}`, `?view=follow&kind=wine_page&id=${third}`, "?view=follows", "?view=records"])("isn't open yet: %s", async (query) => {
+  it("gives a visitor the refusals of the function, in the same words", async () => {
+    for (const [, query, name] of READS) {
+      for (const code of ["FEED_NOT_FOUND", "SAFETY_NOT_OPEN"] as const) {
+        replies.set(publicOf(name), raise(code));
+        expect(await get(query, saidYes())).toEqual({ status: FEED_REFUSALS[code].status, code, message: FEED_REFUSALS[code].message });
+      }
+    }
+  });
+
+  it.each(["?view=following", `?view=person&id=${memberId}`, `?view=follow&kind=wine_page&id=${third}`, "?view=follows", "?view=records"])("isn't open yet: %s", async (query) => {
     await signIn();
     expect(await get(query, saidYes())).toMatchObject({ status: 403, code: "SAFETY_NOT_OPEN" });
     expect(calls).toEqual([]);

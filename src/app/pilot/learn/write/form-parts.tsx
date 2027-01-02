@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { wineWords } from "@/domains/pilot/wines/port";
 
+import { wineAddress } from "../../wines/wines-api";
 import { goOnHere, lessonHref } from "../learn-parts";
-import { wineLine } from "../learn-words";
 import styles from "../learn.module.css";
 import type { Base, Wine } from "./lesson-draft";
 import { AskFirst } from "./write-parts";
@@ -29,18 +30,20 @@ export function Newer({ lesson, base, own, onGoOn }: { lesson: Base; base: numbe
 }
 
 /**
- * The wines of a lesson. One that is taken off can be put back until the version is published. `shown` is what the lesson has now,
- * null when that says nothing. A page that was merged has another id, and may have another name.
+ * The wines of a lesson. One that is taken off can be put back until the version is published, unless the lesson is `full`. `shown`
+ * is what the lesson has now, null when that says nothing. A page that was merged has another id, and may have another name.
  */
-export function Wines({ wines, shown, busy, onSwitch }: { wines: Wine[]; shown: Base["wines"] | null; busy: boolean; onSwitch: (wine: Wine) => void }) {
+export function Wines({ wines, shown, full, busy, onSwitch }: { wines: Wine[]; shown: Base["wines"] | null; full: boolean; busy: boolean; onSwitch: (wine: Wine) => void }) {
+  if (wines.length === 0) return null;
   return (
     <ul className="grid gap-xs">
       {wines.map((wine) => {
-        const words = wineLine(wine), press = wine.off ? "Put back" : "Take off", gone = shown !== null && !shown.some((one) => (one.wineId === wine.wineId && one.editionId === wine.editionId) || wineLine(one) === words);
+        const { words } = wine, press = wine.off ? "Put back" : "Take off";
+        const gone = shown !== null && !wine.added && !shown.some((one) => (one.wineId === wine.wineId && one.editionId === wine.editionId) || wineWords(one) === words);
         return (
           <li key={`${wine.wineId} ${wine.editionId}`} className="flex flex-wrap items-center justify-between gap-sm text-control">
-            <span className="min-w-0 wrap-anywhere"><span dir="auto">{words}</span>{wine.off ? <span className="block text-ink-soft">Taken off</span> : gone ? <span className="block text-risk-ink">The lesson doesn’t show it under this name any more.</span> : null}</span>
-            <PressButton size="sm" disabled={busy} aria-label={`${press} ${words}`} onClick={() => onSwitch(wine)}>{press}</PressButton>
+            <span className="min-w-0 wrap-anywhere"><a href={wineAddress(wine)} target="_blank" rel="noopener" className={`${styles.source} focus-ring`}><span dir="auto">{words}</span><span className="sr-only"> (opens in a new tab)</span></a>{wine.off ? <span className="block text-ink-soft">Taken off</span> : gone ? <span className="block text-risk-ink">The lesson doesn’t show it under this name any more.</span> : null}</span>
+            <PressButton size="sm" disabled={busy || (full && wine.off)} aria-label={`${press} ${words}`} onClick={() => onSwitch(wine)}>{press}</PressButton>
           </li>
         );
       })}
@@ -48,27 +51,31 @@ export function Wines({ wines, shown, busy, onSwitch }: { wines: Wine[]; shown: 
   );
 }
 
-/** A group of `count` parts. The writer goes on in a part they add, and at the title after one they take out. */
-export function Parts({ title, hint, count, more, full = false, busy, onMore, children }: {
-  title: string; hint?: string; count: number; more?: string; full?: boolean; busy: boolean; onMore?: () => void; children: ReactNode;
+/**
+ * A group of `count` parts. The writer goes on in a part they add, and at the title after one they take out. `sheet`: the button for
+ * more opens one. It names that button, which gets the focus back, and the title, for when the button went with the last that fits.
+ */
+export function Parts({ title, hint, count, more, full = false, busy, sheet, onMore, children }: {
+  title: string; hint?: string; count: number; more: string; full?: boolean; busy: boolean; sheet?: { opener: RefObject<HTMLButtonElement | null>; title: RefObject<HTMLHeadingElement | null> }; onMore: () => void; children: ReactNode;
 }) {
   const list = useRef<HTMLDivElement>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
+  const own = useRef<HTMLHeadingElement>(null);
+  const heading = sheet?.title ?? own;
   const had = useRef(count);
   useEffect(() => {
     if (count > had.current) list.current?.querySelector<HTMLElement>("fieldset:last-of-type input")?.focus();
     if (count < had.current) heading.current?.focus();
     had.current = count;
-  }, [count]);
+  }, [count, heading]);
   return (
     <section className="grid gap-md border-t border-rule pt-md">
       <div>
         <h3 ref={heading} tabIndex={-1} className="font-serif text-subheading font-bold outline-none">{title}</h3>
         {hint ? <p className="text-control text-ink-soft">{hint}</p> : null}
       </div>
-      <div ref={list} className="grid gap-lg">{children}</div>
+      <div ref={list} className="grid gap-lg empty:hidden">{children}</div>
       {full ? <p className="text-control text-ink-soft">That is as many as a lesson can have.</p>
-        : more ? <PressButton className="justify-self-start" disabled={busy} onClick={onMore}>{more}</PressButton> : null}
+        : <PressButton ref={sheet?.opener} aria-haspopup={sheet && "dialog"} className="justify-self-start" disabled={busy} onClick={onMore}>{more}</PressButton>}
     </section>
   );
 }

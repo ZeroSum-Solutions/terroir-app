@@ -30,6 +30,11 @@ export const BesideLink = ({ href, look = SECONDARY_LINK, children }: { href: st
   <a href={href} target="_blank" rel="noopener" className={look}>{children} in another tab</a>
 );
 
+/** After a sale, the way to the page where its seller takes the bottle out of their collection. */
+export const SoldBottle = ({ own, bottleGone, about }: { own: { bottleId: string; outcome: string | null }; bottleGone: boolean; /** The wine, in a list. */ about?: string }) => (
+  own.outcome === "finished" && !bottleGone ? <AppLink href={bottlePage(own.bottleId)} label={about && `See the bottle’s page, ${about}`}>See the bottle’s page</AppLink> : null
+);
+
 /** Names a bottle by its wine. Without one, a moderator took the wine's page away. */
 export function WineHead({ wine, sizeMl, heading: Heading = "h2" }: { wine: ListingCard["wine"]; sizeMl: number; heading?: "h2" | "h3" }) {
   return (

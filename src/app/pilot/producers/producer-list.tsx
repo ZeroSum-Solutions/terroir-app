@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { ProducerCard } from "@/domains/pilot/producers/port";
@@ -41,21 +41,41 @@ export function ProducerList<Row>({ rows, list, rowKey, empty = null, count, chi
   const { old, more, task, problem, readMore, tryAgain } = list;
   useRetryOnReconnect(problem?.code === "unknown", tryAgain);
   const box = useRef<HTMLDivElement>(null), control = useRef<HTMLButtonElement>(null), line = useRef<HTMLParagraphElement>(null);
-  /** The answer to a press is here, and the rows that were there before it. */
-  const [answered, setAnswered] = useState<{ before: number } | null>(null);
-  async function press(read: () => Promise<void>) {
+  /** How many rows were there when a button was pressed, until the focus has gone on. `data-waits` says to `useFocusHome` that it hasn't. */
+  const before = useRef<number | null>(null);
+  function press(read: () => Promise<void>) {
     // Only "Show more" leaves the rows that are there where they are.
-    const before = (problem?.task ?? "more") === "more" ? rows?.length ?? 0 : 0;
-    await read();
-    setAnswered({ before });
+    before.current = (problem?.task ?? "more") === "more" ? rows?.length ?? 0 : 0;
+    box.current?.setAttribute("data-waits", "");
+    void read();
   }
-  // The button that was pressed may be gone. The reader goes on at the first row it brought, at the button that is there now, or at the line.
+  function rest() {
+    before.current = null;
+    box.current?.removeAttribute("data-waits");
+  }
+  // Whoever goes elsewhere meanwhile waits for these rows no longer. An old row is not elsewhere: it may go with the answer. Nor is
+  // something around the list, which a press on plain text gives the focus to (`focusIsFree`). And on a page that is held nobody can stay.
   useEffect(() => {
-    if (answered === null || !focusIsFree(control.current, box.current)) return;
+    const goes = ({ target }: FocusEvent) => {
+      const list = box.current, now = target as Element;
+      if (!list?.contains(now) && !now.contains(list) && !list?.closest("[hidden]")) rest();
+    };
+    document.addEventListener("focusin", goes);
+    return () => document.removeEventListener("focusin", goes);
+  }, []);
+  // The button that was pressed may be gone. The reader goes on at the first row it brought, at the button that is there now, or at the line.
+  // That is once the list has come to rest: another read may have taken the place of the one that was asked for. And nothing can have the
+  // focus while the page is held.
+  useEffect(() => {
+    const from = before.current;
+    if (from === null || task !== null || box.current?.closest("[hidden]")) return;
+    rest();
+    if (!focusIsFree(control.current, box.current)) return;
     // Without an answer the rows are still the old ones.
-    const row = box.current?.querySelector('[role="alert"]') ? null : box.current?.querySelectorAll<HTMLElement>("[data-row]")[answered.before];
-    (row ?? control.current ?? line.current)?.focus({ preventScroll: true });
-  }, [answered]);
+    const row = box.current?.querySelector('[role="alert"]') ? null : box.current?.querySelectorAll<HTMLElement>("[data-row]")[from];
+    // An empty line is hidden.
+    (row ?? control.current ?? (line.current?.textContent ? line.current : null))?.focus({ preventScroll: true });
+  });
   const trouble = problem ? (
     <>
       <p role="alert" className={RISK_NOTICE}>{problem.words}</p>

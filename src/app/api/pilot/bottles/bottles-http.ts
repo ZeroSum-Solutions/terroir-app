@@ -1,4 +1,4 @@
-import { createBottleCommands, isServiceRequest, type OwnRow, type ServiceRequest } from "@/adapters/pilot/bottles/bottle-commands";
+import { createBottleCommands, isKnownRequest, type KnownRequest, type OwnRow } from "@/adapters/pilot/bottles/bottle-commands";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { BOTTLES_REFUSALS, BOTTLES_VIEWS, bottleRequestSchema, bottlesQuerySchema, type BottlesRefusalCode } from "@/domains/pilot/bottles/port";
 import { pinSession, type NoSession, type PinnedSession } from "@/lib/auth/pinned-session";
@@ -28,12 +28,12 @@ function nothingSaved(cause: unknown): Response {
 }
 /**
  * The database API found no such function, so nothing ran. It names the function in its hint when that is there and takes other
- * arguments: a fault. Without the hint the app reached a server before the migration that brings the history (0212).
+ * arguments: a fault. Without the hint the app reached a server before the migration that brings the history (0212), the taking out (0227) or the corrected year (0228).
  */
 function notRun(error: unknown): "missing" | "mismatch" | null {
   const cause = error instanceof MemberCallFailed ? error.cause as { code?: unknown; hint?: unknown } | undefined : undefined;
   if (cause?.code !== "PGRST202") return null;
-  return /public\.(read_personal_bottle_history|pilot_commit_physical_service)\(/u.test(String(cause.hint)) ? "mismatch" : "missing";
+  return /public\.(read_personal_bottle_history|pilot_commit_physical_service|take_out_personal_bottle|correct_personal_wine_year)\(/u.test(String(cause.hint)) ? "mismatch" : "missing";
 }
 /** Reads one row as the owner of this token: row security decides whether they see it. */
 function rowsAs(accessToken: string): OwnRow {
@@ -41,17 +41,21 @@ function rowsAs(accessToken: string): OwnRow {
   return (table, columns, id) => client.from(table).select(columns).eq("id", id).setHeader("Authorization", `Bearer ${accessToken}`).maybeSingle();
 }
 
-/** GET /api/pilot/bottles. Only one bottle with its history can be read so far. The database reads from their token who asks. */
+/** GET /api/pilot/bottles: one bottle with its history, one's own bottles of a wine, or those that left. The records have no function yet. The database reads from their token who asks. */
 export async function readBottles(request: Request): Promise<Response> {
   const asked = new URL(request.url).searchParams;
   const { data } = bottlesQuerySchema.safeParse(Object.fromEntries(asked));
   if (!data || asked.size !== Object.keys(data).length) return refuseRead("BOTTLES_REQUEST_INVALID");
-  if (data.view !== "bottle") return notReady();
+  if (data.view === "records") return notReady();
   const account = await openAccountReader();
   // The screen looks at the sign-in again only when the refusal has this name, which the shared reader doesn't give.
   if (account instanceof Response) return account.status === 401 ? refuseRead("SETUP_AUTH_REQUIRED") : account;
-  const read = await account.read("read_personal_bottle_history", { p_bottle_id: data.id, ...(data.after === undefined ? {} : { p_after: data.after }) },
-    BOTTLES_VIEWS.bottle.refine(({ bottle }) => bottle.bottleId === data.id), READ_REFUSALS);
+  const from = data.after === undefined ? {} : { p_after: data.after };
+  // A wine or a vintage that was merged answers for the one that it went into, so the ids of this answer can be others.
+  const read = data.view === "wine"
+    ? await account.read("read_my_bottles_of_wine", { p_wine_id: data.wineId, ...(data.editionId === undefined ? {} : { p_edition_id: data.editionId }), ...from }, BOTTLES_VIEWS.wine, READ_REFUSALS)
+    : data.view === "gone" ? await account.read("read_my_gone_bottles", from, BOTTLES_VIEWS.gone.refine(({ rows }) => rows.every(({ gone }) => gone)), READ_REFUSALS)
+    : await account.read("read_personal_bottle_history", { p_bottle_id: data.id, ...from }, BOTTLES_VIEWS.bottle.refine(({ bottle }) => bottle.bottleId === data.id), READ_REFUSALS);
   return read instanceof Response ? read
     : Response.json({ version: 1, accountId: account.accountId, view: data.view, body: read.value }, { headers: NO_STORE });
 }
@@ -80,11 +84,11 @@ export async function commandBottles(request: Request): Promise<Response> {
   }
 }
 
-async function readRequest(request: Request): Promise<ServiceRequest | Response> {
+async function readRequest(request: Request): Promise<KnownRequest | Response> {
   try {
     const { data } = bottleRequestSchema.safeParse(await readPilotJson(request));
     if (!data) return refuse("BOTTLES_REQUEST_INVALID");
-    return isServiceRequest(data) ? data : notReady();
+    return isKnownRequest(data) ? data : notReady();
   } catch (error) {
     if (!(error instanceof PilotBodyError)) return nothingSaved(error);
     return error.reason === "timeout" ? words("REQUEST_TIMEOUT", "The request didn't finish sending, and this try saved nothing. Try again.", 408) : refuse("BOTTLES_REQUEST_INVALID");

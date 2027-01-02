@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, type RefObject } from "react";
+import { useLayoutEffect, useRef, type RefObject } from "react";
 
 import { focusIsFree } from "../people/use-focus-trail";
+import { DOUBLE_TAP_MS } from "../safety/settled-press";
 import type { Held } from "./held-screen";
 
 /**
@@ -13,7 +14,8 @@ import type { Held } from "./held-screen";
 export function useSheetsAside(held: Held | null): RefObject<HTMLDivElement | null> {
   const page = held === null ? "shown" : held.message === null ? "asking" : "stuck";
   const around = useRef<HTMLDivElement>(null), aside = useRef<HTMLDialogElement[]>([]);
-  useEffect(() => {
+  // In the same moment as the page is drawn. A later effect leaves a slow phone long enough for the second tap.
+  useLayoutEffect(() => {
     const part = around.current;
     if (!part) return;
     if (page === "shown") {
@@ -32,5 +34,34 @@ export function useSheetsAside(held: Held | null): RefObject<HTMLDivElement | nu
       sheet.close();
     }
   }, [page]);
+  useNoSecondTap(around, held !== null);
   return around;
+}
+
+/**
+ * Somebody who taps a held page taps "Try again", and the page comes back under that finger. For a moment it takes no tap then,
+ * on a sheet or beside it, because that is the second half of a double tap. It takes a press from a keyboard or a screen reader.
+ */
+function useNoSecondTap(around: RefObject<HTMLDivElement | null>, isHeld: boolean): void {
+  const wasTapped = useRef(false);
+  useLayoutEffect(() => {
+    if (isHeld) {
+      const note = (event: MouseEvent) => { if (event.detail !== 0) wasTapped.current = true; };
+      document.addEventListener("click", note, true);
+      return () => document.removeEventListener("click", note, true);
+    }
+    const part = around.current;
+    if (!part) wasTapped.current = false;
+    if (!part || !wasTapped.current) return;
+    const settle = (event: MouseEvent) => {
+      if (event.detail === 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    part.addEventListener("click", settle, true);
+    const stop = () => part.removeEventListener("click", settle, true);
+    // Only then is the tap forgotten. A page that is held once more before that comes back under the same finger again.
+    const settled = setTimeout(() => { wasTapped.current = false; stop(); }, DOUBLE_TAP_MS);
+    return () => { clearTimeout(settled); stop(); };
+  }, [around, isHeld]);
 }

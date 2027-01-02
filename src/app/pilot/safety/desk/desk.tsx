@@ -6,7 +6,9 @@ import { useSearchParams } from "next/navigation";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { reportedItemSchema, type ReportedItem } from "@/domains/pilot/safety/port";
+import { guarded } from "@/lib/pilot/guarded-link";
 
+import { claimsHref } from "../../producers/producer-words";
 import { SafetyList } from "../safety-list";
 import { mayPass } from "../safety-api";
 import styles from "../safety.module.css";
@@ -14,6 +16,7 @@ import { Moved, usePressGuard, useSettledPress } from "../settled-press";
 import { NotRead, SignedInOnly } from "../signed-in-only";
 import { useSafetyPages } from "../use-safety-pages";
 import { CaseView } from "./case-view";
+import { DESK_FILTERS } from "./desk-filters";
 import { caseTitle, caseUrl, deskUrl, newsOf, reasonsWords, reportsWords, sameItem, STATE, type DeskState } from "./desk-words";
 import { CLOSES, useClosed, type Outcome } from "./use-decision";
 
@@ -21,6 +24,9 @@ const VIEWS = {
   open: { label: "Open", title: "Open cases", empty: "Nothing waits for you.", older: "Show later cases" },
   decided: { label: "Decided", title: "Decided cases", empty: "There are no decided cases here.", older: "Show earlier cases" },
 } as const;
+
+/** Who works for a producer is decided on a page of its own. */
+const CLAIMS = claimsHref("waiting", null);
 
 type Kept = Outcome & { count: number; accountId: string };
 const keyOf = (accountId: string, { kind, id }: ReportedItem) => `${accountId} ${kind} ${id}`;
@@ -104,25 +110,28 @@ function Cases({ state, accountId, check, onRead }: { state: DeskState; accountI
   const { moved, settledPress } = usePressGuard();
   // The page that comes back after a check of the account counts too.
   useLayoutEffect(() => { moved(); }, [moved, check]);
-  // The two links stand above the list, so nothing that happens in it moves them.
+  // These links stand above the list, so nothing that happens in it moves them.
   const settledChoice = useSettledPress(check);
   // Someone who may not open the desk reads why, and no list.
   if (list.rows === null && list.problem && !mayPass(list.problem.code)) return <NotRead problem={list.problem} onRetry={() => void list.read("all")} />;
   return (
     <Moved value={moved}>
       <div className="grid gap-md">
-        <nav aria-label="Cases" className="flex gap-xs" onClickCapture={settledChoice}>
-          {(["open", "decided"] as const).map((key) => (
-            <Link
-              key={key} href={deskUrl(key)} aria-current={key === state ? "page" : undefined}
-              className={`${styles.choice} inline-flex min-h-11 items-center rounded-pill border border-rule-strong px-md text-control font-semibold focus-ring aria-[current]:bg-surface-inverse aria-[current]:text-on-inverse`}
-            >
-              {VIEWS[key].label}
-            </Link>
-          ))}
-        </nav>
+        <div className="flex flex-wrap items-center gap-x-md gap-y-xs" onClickCapture={settledChoice}>
+          <nav aria-label="Cases" className="flex gap-xs">
+            {(["open", "decided"] as const).map((key) => (
+              <Link
+                key={key} href={deskUrl(key)} aria-current={key === state ? "page" : undefined}
+                className={`${styles.choice} inline-flex min-h-11 items-center rounded-pill border border-rule-strong px-md text-control font-semibold focus-ring aria-[current]:bg-surface-inverse aria-[current]:text-on-inverse`}
+              >
+                {VIEWS[key].label}
+              </Link>
+            ))}
+          </nav>
+          <Link href={CLAIMS} onClick={guarded(CLAIMS)} className="inline-flex min-h-11 items-center text-control font-semibold underline focus-ring">Producer claims</Link>
+        </div>
         <div onClickCapture={settledPress}>
-          <SafetyList title={title} empty={empty} older={older} list={list}>
+          <SafetyList key={state} title={title} empty={empty} older={older} list={list} filter={DESK_FILTERS[state]}>
             {(row) => (
               <>
                 <Link href={caseUrl(row.item, state)} className="inline-flex min-h-11 min-w-11 items-center font-medium underline wrap-anywhere focus-ring">{caseTitle(row)}</Link>

@@ -10,7 +10,8 @@ import { Field } from "./write-parts";
 
 afterEach(cleanup);
 
-const slope: Wine = { wineId: uuid(60), editionId: uuid(70), producer: "Example Estate", name: "Slope", style: "red", vintage: 2019, off: false };
+const slope: Wine = { wineId: uuid(60), editionId: uuid(70), words: "Example Estate, Slope, 2019", off: false, added: false };
+const shownSlope: Base["wines"][number] = { wineId: uuid(60), editionId: uuid(70), producer: "Example Estate", name: "Slope", style: "red", vintage: 2019 };
 
 /** A group of up to three parts, each with one field. */
 function Group({ busy = false }: { busy?: boolean }) {
@@ -62,7 +63,7 @@ describe("a group of parts", () => {
     const page = await mount(<Group busy />);
     expect([button(page, "Add a part"), ...fields(page, "Text")].map(({ disabled }) => disabled)).toEqual([true, true]);
     for (const filled of [false, true]) expect(button(await mount(<Part kind="part" number={2} filled={filled} busy onRemove={() => undefined}>Words</Part>), "Take out part 2").disabled).toBe(true);
-    expect(button(await mount(<Wines wines={[slope]} shown={null} busy onSwitch={() => undefined} />), "Take off").disabled).toBe(true);
+    expect(button(await mount(<Wines wines={[slope]} shown={null} full={false} busy onSwitch={() => undefined} />), "Take off").disabled).toBe(true);
   });
 });
 
@@ -90,11 +91,11 @@ describe("a version that came out while someone typed", () => {
 });
 
 describe("the wines of a lesson", () => {
-  const rows = (page: Element) => [...page.querySelectorAll("li")].map(({ textContent }) => textContent);
+  const rows = (page: Element) => [...page.querySelectorAll("li")].map(({ textContent }) => textContent.replace(" (opens in a new tab)", ""));
 
   it("can be taken off and put back, and one that the lesson doesn't show under its name any more is marked", async () => {
-    const onSwitch = vi.fn(), other: Wine = { ...slope, editionId: null, vintage: null, off: true };
-    const page = await mount(<Wines wines={[slope, other]} shown={[{ ...slope, wineId: uuid(61), name: "The Slope" }]} busy={false} onSwitch={onSwitch} />);
+    const onSwitch = vi.fn(), other: Wine = { ...slope, editionId: null, words: "Example Estate, Slope", off: true };
+    const page = await mount(<Wines wines={[slope, other]} shown={[{ ...shownSlope, wineId: uuid(61), name: "The Slope" }]} full={false} busy={false} onSwitch={onSwitch} />);
     expect(rows(page)).toEqual(["Example Estate, Slope, 2019The lesson doesn’t show it under this name any more.Take off", "Example Estate, SlopeTaken offPut back"]);
     expect(page.querySelector('[aria-label="Put back Example Estate, Slope"]')).not.toBeNull();
     await press(page, "Take off");
@@ -103,8 +104,19 @@ describe("the wines of a lesson", () => {
   });
 
   it("marks none whose page was merged into another of that name, or got another name, and none while it isn't known", async () => {
-    for (const shown of [[{ ...slope, wineId: uuid(61), editionId: uuid(71) }], [{ ...slope, name: "Slope Reserve" }], null]) {
-      expect(rows(await mount(<Wines wines={[slope]} shown={shown} busy={false} onSwitch={() => undefined} />))).toEqual(["Example Estate, Slope, 2019Take off"]);
+    for (const shown of [[{ ...shownSlope, wineId: uuid(61), editionId: uuid(71) }], [{ ...shownSlope, name: "Slope Reserve" }], null]) {
+      expect(rows(await mount(<Wines wines={[slope]} shown={shown} full={false} busy={false} onSwitch={() => undefined} />))).toEqual(["Example Estate, Slope, 2019Take off"]);
     }
+  });
+
+  it("marks none that was added in this form, and opens each one in a new tab", async () => {
+    const page = await mount(<Wines wines={[{ ...slope, added: true }, { ...slope, editionId: null }]} shown={[]} full={false} busy={false} onSwitch={() => undefined} />);
+    expect(rows(page).map((row) => row.includes("doesn’t show it"))).toEqual([false, true]);
+    expect([...page.querySelectorAll("a")].map((link) => [link.getAttribute("href"), link.target])).toEqual([[`/pilot/wines?id=${uuid(60)}&edition=${uuid(70)}`, "_blank"], [`/pilot/wines?id=${uuid(60)}`, "_blank"]]);
+  });
+
+  it("can't be put back while the lesson has as many as it can hold", async () => {
+    const page = await mount(<Wines wines={[slope, { ...slope, editionId: null, off: true }]} shown={null} full busy={false} onSwitch={() => undefined} />);
+    expect(["Take off", "Put back"].map((name) => button(page, name).disabled)).toEqual([false, true]);
   });
 });

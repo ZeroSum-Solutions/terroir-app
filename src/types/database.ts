@@ -840,6 +840,205 @@ export type Database = {
           },
         ]
       }
+      club_endings: {
+        Row: {
+          actor_id: string
+          came_back: boolean
+          club_id: string
+          ended_at: string
+          ended_by: string
+          ending_id: number
+          member_id: string
+          place: string
+          since: string
+        }
+        Insert: {
+          actor_id: string
+          came_back?: boolean
+          club_id: string
+          ended_at?: string
+          ended_by: string
+          ending_id?: never
+          member_id: string
+          place: string
+          since: string
+        }
+        Update: {
+          actor_id?: string
+          came_back?: boolean
+          club_id?: string
+          ended_at?: string
+          ended_by?: string
+          ending_id?: never
+          member_id?: string
+          place?: string
+          since?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "club_endings_actor_id_fkey"
+            columns: ["actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "club_endings_club_id_fkey"
+            columns: ["club_id"]
+            referencedRelation: "clubs"
+            referencedColumns: ["club_id"]
+          },
+          {
+            foreignKeyName: "club_endings_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
+      club_members: {
+        Row: {
+          actor_id: string
+          club_id: string
+          member_id: string
+          offered: boolean
+          organiser_since: string | null
+          place: string
+          said_no_at: string | null
+          since: string
+        }
+        Insert: {
+          actor_id: string
+          club_id: string
+          member_id: string
+          offered?: boolean
+          organiser_since?: string | null
+          place: string
+          said_no_at?: string | null
+          since: string
+        }
+        Update: {
+          actor_id?: string
+          club_id?: string
+          member_id?: string
+          offered?: boolean
+          organiser_since?: string | null
+          place?: string
+          said_no_at?: string | null
+          since?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "club_members_actor_id_fkey"
+            columns: ["actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "club_members_club_id_fkey"
+            columns: ["club_id"]
+            referencedRelation: "clubs"
+            referencedColumns: ["club_id"]
+          },
+          {
+            foreignKeyName: "club_members_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
+      club_removals: {
+        Row: {
+          actor_id: string
+          club_id: string
+          late: boolean
+          member_id: string
+          since: string
+        }
+        Insert: {
+          actor_id: string
+          club_id: string
+          late: boolean
+          member_id: string
+          since: string
+        }
+        Update: {
+          actor_id?: string
+          club_id?: string
+          late?: boolean
+          member_id?: string
+          since?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "club_removals_actor_id_fkey"
+            columns: ["actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "club_removals_club_id_fkey"
+            columns: ["club_id"]
+            referencedRelation: "clubs"
+            referencedColumns: ["club_id"]
+          },
+          {
+            foreignKeyName: "club_removals_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
+      clubs: {
+        Row: {
+          about: string | null
+          access: string
+          area: string | null
+          changed_by: string
+          closed_at: string | null
+          club_id: string
+          name: string
+          private_since: string | null
+          search_words: string
+          started_at: string
+          version: number
+        }
+        Insert: {
+          about?: string | null
+          access: string
+          area?: string | null
+          changed_by: string
+          closed_at?: string | null
+          club_id?: string
+          name: string
+          private_since?: string | null
+          search_words?: string
+          started_at?: string
+          version?: number
+        }
+        Update: {
+          about?: string | null
+          access?: string
+          area?: string | null
+          changed_by?: string
+          closed_at?: string | null
+          club_id?: string
+          name?: string
+          private_since?: string | null
+          search_words?: string
+          started_at?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "clubs_changed_by_fkey"
+            columns: ["changed_by"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
       collection_consents: {
         Row: {
           actor_ref: string
@@ -1005,6 +1204,70 @@ export type Database = {
             columns: ["operation_id"]
             referencedRelation: "stock_operations"
             referencedColumns: ["id"]
+          },
+        ]
+      }
+      collection_year_corrections: {
+        Row: {
+          actor_ref: string
+          after_kind: string
+          after_year: number | null
+          before_kind: string
+          before_year: number | null
+          corrected_at: string
+          id: string
+          operation_id: string
+          owner_tenant_id: string
+          package_id: string
+        }
+        Insert: {
+          actor_ref: string
+          after_kind: string
+          after_year?: number | null
+          before_kind: string
+          before_year?: number | null
+          corrected_at: string
+          id?: string
+          operation_id: string
+          owner_tenant_id: string
+          package_id: string
+        }
+        Update: {
+          actor_ref?: string
+          after_kind?: string
+          after_year?: number | null
+          before_kind?: string
+          before_year?: number | null
+          corrected_at?: string
+          id?: string
+          operation_id?: string
+          owner_tenant_id?: string
+          package_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "collection_year_corrections_actor_ref_fkey"
+            columns: ["actor_ref"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "collection_year_corrections_operation_id_fkey"
+            columns: ["operation_id"]
+            referencedRelation: "stock_operations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "collection_year_corrections_owner_tenant_id_package_id_fkey"
+            columns: ["owner_tenant_id", "package_id"]
+            referencedRelation: "collection_identity_assertions"
+            referencedColumns: ["owner_tenant_id", "package_id"]
+          },
+          {
+            foreignKeyName: "collection_year_corrections_owner_tenant_id_package_id_fkey"
+            columns: ["owner_tenant_id", "package_id"]
+            referencedRelation: "collection_wines"
+            referencedColumns: ["owner_tenant_id", "package_id"]
           },
         ]
       }
@@ -1927,6 +2190,7 @@ export type Database = {
           seller_terms: string | null
           settled_at: string | null
           state: string
+          wine_changed: boolean
         }
         Insert: {
           amount_minor: number
@@ -1939,6 +2203,7 @@ export type Database = {
           seller_terms?: string | null
           settled_at?: string | null
           state?: string
+          wine_changed?: boolean
         }
         Update: {
           amount_minor?: number
@@ -1951,6 +2216,7 @@ export type Database = {
           seller_terms?: string | null
           settled_at?: string | null
           state?: string
+          wine_changed?: boolean
         }
         Relationships: [
           {
@@ -2665,6 +2931,74 @@ export type Database = {
             columns: ["actor_id"]
             referencedRelation: "actors"
             referencedColumns: ["id"]
+          },
+        ]
+      }
+      notice_marks: {
+        Row: {
+          member_id: string
+          seen_to: string
+        }
+        Insert: {
+          member_id: string
+          seen_to: string
+        }
+        Update: {
+          member_id?: string
+          seen_to?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notice_marks_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
+      notices: {
+        Row: {
+          about_id: string | null
+          at: string
+          by_id: string | null
+          kind: string
+          notice_id: string
+          opens_id: string | null
+          taken_back: boolean
+          to_id: string
+        }
+        Insert: {
+          about_id?: string | null
+          at: string
+          by_id?: string | null
+          kind: string
+          notice_id?: string
+          opens_id?: string | null
+          taken_back?: boolean
+          to_id: string
+        }
+        Update: {
+          about_id?: string | null
+          at?: string
+          by_id?: string | null
+          kind?: string
+          notice_id?: string
+          opens_id?: string | null
+          taken_back?: boolean
+          to_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notices_by_id_fkey"
+            columns: ["by_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "notices_to_id_fkey"
+            columns: ["to_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
           },
         ]
       }
@@ -4735,14 +5069,59 @@ export type Database = {
           },
         ]
       }
+      post_items: {
+        Row: {
+          edition_id: string | null
+          named_at: string
+          position: number
+          post_id: string
+          wine_id: string
+        }
+        Insert: {
+          edition_id?: string | null
+          named_at: string
+          position: number
+          post_id: string
+          wine_id: string
+        }
+        Update: {
+          edition_id?: string | null
+          named_at?: string
+          position?: number
+          post_id?: string
+          wine_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "post_items_edition_id_fkey"
+            columns: ["edition_id"]
+            referencedRelation: "wine_page_editions"
+            referencedColumns: ["edition_id"]
+          },
+          {
+            foreignKeyName: "post_items_post_id_fkey"
+            columns: ["post_id"]
+            referencedRelation: "posts"
+            referencedColumns: ["post_id"]
+          },
+          {
+            foreignKeyName: "post_items_wine_id_fkey"
+            columns: ["wine_id"]
+            referencedRelation: "wine_pages"
+            referencedColumns: ["wine_id"]
+          },
+        ]
+      }
       posts: {
         Row: {
           audience: string
           author_member_id: string
           changed_at: string | null
           deleted_at: string | null
+          page_id: string | null
           post_id: string
           posted_at: string
+          team_id: string | null
           text: string | null
           version: number
         }
@@ -4751,8 +5130,10 @@ export type Database = {
           author_member_id: string
           changed_at?: string | null
           deleted_at?: string | null
+          page_id?: string | null
           post_id?: string
           posted_at?: string
+          team_id?: string | null
           text?: string | null
           version?: number
         }
@@ -4761,8 +5142,10 @@ export type Database = {
           author_member_id?: string
           changed_at?: string | null
           deleted_at?: string | null
+          page_id?: string | null
           post_id?: string
           posted_at?: string
+          team_id?: string | null
           text?: string | null
           version?: number
         }
@@ -4772,6 +5155,18 @@ export type Database = {
             columns: ["author_member_id"]
             referencedRelation: "member_profiles"
             referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "posts_page_id_fkey"
+            columns: ["page_id"]
+            referencedRelation: "producer_pages"
+            referencedColumns: ["page_id"]
+          },
+          {
+            foreignKeyName: "posts_team_id_fkey"
+            columns: ["team_id"]
+            referencedRelation: "producer_claims"
+            referencedColumns: ["claim_id"]
           },
         ]
       }
@@ -5012,6 +5407,7 @@ export type Database = {
           at: string
           by_member: string | null
           id: string
+          item_id: string | null
           role: string | null
           team_id: string
         }
@@ -5021,6 +5417,7 @@ export type Database = {
           at?: string
           by_member?: string | null
           id?: string
+          item_id?: string | null
           role?: string | null
           team_id: string
         }
@@ -5030,6 +5427,7 @@ export type Database = {
           at?: string
           by_member?: string | null
           id?: string
+          item_id?: string | null
           role?: string | null
           team_id?: string
         }
@@ -7745,6 +8143,43 @@ export type Database = {
       }
     }
     Views: {
+      collection_wines: {
+        Row: {
+          identity_snapshot: Json | null
+          owner_tenant_id: string | null
+          package_id: string | null
+        }
+        Insert: {
+          identity_snapshot?: never
+          owner_tenant_id?: string | null
+          package_id?: string | null
+        }
+        Update: {
+          identity_snapshot?: never
+          owner_tenant_id?: string | null
+          package_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "collection_identity_assertions_owner_tenant_id_fkey"
+            columns: ["owner_tenant_id"]
+            referencedRelation: "personal_contexts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "collection_identity_assertions_package_id_fkey"
+            columns: ["package_id"]
+            referencedRelation: "pilot_packages"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "collection_identity_assertions_package_id_fkey"
+            columns: ["package_id"]
+            referencedRelation: "pilot_v1_approved_catalog"
+            referencedColumns: ["package_id"]
+          },
+        ]
+      }
       pilot_receipt_history: {
         Row: {
           correction_event_id: string | null
@@ -8180,6 +8615,11 @@ export type Database = {
         }
         Returns: Json
       }
+      correct_personal_wine_year: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
+      }
+      corrected_years: { Args: never; Returns: Json }
       count_import_batch_rows: {
         Args: { p_batch_id: string }
         Returns: {
@@ -8358,6 +8798,10 @@ export type Database = {
         Returns: Json
       }
       mark_chat_seen: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
+      }
+      mark_notices_seen: {
         Args: { p_command: Json; p_operation_key: string }
         Returns: Json
       }
@@ -8846,9 +9290,16 @@ export type Database = {
         }
         Returns: Json
       }
+      public_clubs: { Args: { p_query: Json }; Returns: Json }
+      public_comments: {
+        Args: { p_after: string; p_post_id: string }
+        Returns: Json
+      }
+      public_feed: { Args: { p_query: Json }; Returns: Json }
       public_find_wines: { Args: { p_query: Json }; Returns: Json }
       public_lessons: { Args: { p_query: Json }; Returns: Json }
       public_member_profile: { Args: { p_member_id: string }; Returns: Json }
+      public_post: { Args: { p_post_id: string }; Returns: Json }
       public_producers: { Args: { p_query: Json }; Returns: Json }
       public_read_media: { Args: { p_media_id: string }; Returns: boolean }
       public_wine_choices: { Args: { p_country: string }; Returns: Json }
@@ -8879,6 +9330,7 @@ export type Database = {
         Returns: Json
       }
       read_chat_with: { Args: { p_member_id: string }; Returns: Json }
+      read_clubs: { Args: { p_query: Json }; Returns: Json }
       read_comments: {
         Args: { p_after: string; p_post_id: string }
         Returns: Json
@@ -8894,6 +9346,7 @@ export type Database = {
         Returns: Json
       }
       read_inbox_counts: { Args: never; Returns: Json }
+      read_inbox_notices: { Args: { p_after: string }; Returns: Json }
       read_lessons: { Args: { p_query: Json }; Returns: Json }
       read_listing: { Args: { p_listing: string }; Returns: Json }
       read_listings: {
@@ -8913,6 +9366,7 @@ export type Database = {
         Args: { p_after: string; p_view: string }
         Returns: Json
       }
+      read_my_gone_bottles: { Args: { p_after?: string }; Returns: Json }
       read_my_lessons: { Args: { p_query: Json }; Returns: Json }
       read_my_listings: { Args: { p_after: string }; Returns: Json }
       read_my_media: { Args: { p_after: string }; Returns: Json }
@@ -9152,6 +9606,10 @@ export type Database = {
         Args: { p_command: Json; p_operation_key: string }
         Returns: Json
       }
+      take_out_personal_bottle: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
+      }
       unaccent: { Args: { "": string }; Returns: string }
       undo_last_pour: {
         Args: { p_wine_id: string }
@@ -9186,6 +9644,10 @@ export type Database = {
         Returns: {
           slug: string
         }[]
+      }
+      write_club: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
       }
       write_lesson: {
         Args: { p_command: Json; p_operation_key: string }

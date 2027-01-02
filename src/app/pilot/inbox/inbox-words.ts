@@ -1,15 +1,18 @@
-import type { InboxRead, NamedWine } from "@/domains/pilot/inbox/port";
+import type { InboxRead, Room } from "@/domains/pilot/inbox/port";
 import { FORMER_MEMBER, NAME_HIDDEN, type Person } from "@/domains/pilot/people/port";
-import { wineWords } from "@/domains/pilot/wines/port";
+import { wineWords, type NamedWine } from "@/domains/pilot/wines/port";
 import { readingTime } from "@/domains/setup/reading-time";
 
 /** The inbox in plain words. */
 export type ChatRow = InboxRead<"chats">["rows"][number];
+export type RequestRow = InboxRead<"requests">["rows"][number];
 
 export const chatHref = (chatId: string) => `/pilot/inbox/chat?id=${chatId}`;
 /** Where a first message to this person is written. It leads on to the chat when there is one. */
 export const writeHref = (memberId: string) => `/pilot/inbox/chat?with=${memberId}`;
-export const nameOf = (person: Person) => (person.state === "member" ? person.displayName : person.state === "hidden" ? NAME_HIDDEN : FORMER_MEMBER);
+export const clubHref = (clubId: string) => `/pilot/clubs/club?id=${clubId}`;
+/** A person, or the club whose room it is. */
+export const nameOf = (person: Person | Room["other"]) => (person.state === "club" ? person.name : person.state === "member" ? person.displayName : person.state === "hidden" ? NAME_HIDDEN : FORMER_MEMBER);
 
 /** A time inside a sentence: "today, 6:42 PM" or "Mar 4, 6:42 PM". */
 export const when = (at: string) => readingTime(at).replace(/^(Today|Yesterday),/, (word) => word.toLowerCase());

@@ -70,6 +70,15 @@ export const tap = (target: Element) => act(async () => {
   target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
 });
 
+/** Whether somebody who holds a question or a form that is not sent can stop this link, which leaves the page. */
+export async function canBeStopped(link: Element | null | undefined) {
+  const stop = vi.fn((event: Event) => event.preventDefault()), press = new MouseEvent("click", { bubbles: true, cancelable: true });
+  window.addEventListener("terroir:workspace-navigation", stop);
+  await act(async () => { link?.dispatchEvent(press); });
+  window.removeEventListener("terroir:workspace-navigation", stop);
+  return stop.mock.calls.length === 1 && press.defaultPrevented;
+}
+
 export async function type(field: HTMLTextAreaElement, text: string) {
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, text);

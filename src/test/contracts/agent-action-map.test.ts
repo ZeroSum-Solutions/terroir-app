@@ -56,11 +56,13 @@ describe("pilot action map (real tree)", () => {
     const folder = `src/app/api/pilot/${name}/`, file = `${folder}route.ts`;
     const wrong = `/api/pilot/${name}: change its line in agent-action-map.data.ts, as rule 13 of the consumer build plan says`;
     expect({ GET: isStub(file, "GET"), POST: isStub(file, "POST") }, wrong).toEqual({ GET: state === "not connected", POST: true });
-    // The line speaks for the whole folder, so nothing else in it may write.
-    expect(discoverWriteFiles(REAL).map((found) => found.file).filter((found) => found.startsWith(folder)), wrong).toEqual([file]);
-    expect(readFileSync(path.join(REAL, file), "utf8"), wrong).not.toMatch(/\b(?:PUT|PATCH|DELETE)\b/u);
+    // The line speaks for the whole folder, so whatever else could write in it is a stub too.
+    const writers = discoverWriteFiles(REAL).map((found) => found.file).filter((found) => found.startsWith(folder));
+    expect(writers, wrong).toContain(file);
+    expect(writers.filter((found) => found !== file && !(isStub(found, "GET") && isStub(found, "POST"))), wrong).toEqual([]);
+    for (const found of writers) expect(readFileSync(path.join(REAL, found), "utf8"), wrong).not.toMatch(/\b(?:PUT|PATCH|DELETE)\b/u);
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const route = await import(`../../app/api/pilot/${name}/route.ts`) as Record<string, (request: Request) => Promise<Response>>;
+    const route = await import(/* @vite-ignore */ path.join(REAL, file)) as Record<string, (request: Request) => Promise<Response>>;
     for (const method of state === "reads" ? ["POST"] : ["GET", "POST"]) {
       const answer = await route[method](new Request(`http://127.0.0.1:3140/api/pilot/${name}`, { method, ...(method === "POST" ? { body: "{}" } : {}) }));
       expect([method, answer.status, await answer.json()], wrong).toEqual([method, 503, expect.objectContaining({ code: "not_ready" })]);

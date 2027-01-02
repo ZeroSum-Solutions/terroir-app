@@ -1,31 +1,47 @@
 "use client";
-import { useId, useMemo, useState, type ReactNode } from "react";
+import { Check, ChevronDown, X } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
-import type { CountProposalSummary, CountProposalView, ProposalView } from "@/domains/agents";
-import { wineLabel } from "@/domains/agents/tools/labels";
-import { CountProposalCard, countStatusText, everyWineKnown, hasCountItems } from "../count/variance-review";
-import { ProposalCard, formatProposalWine, statusText } from "./proposal-card";
+import type { CountProposalView, ProposalView } from "@/domains/agents";
+import { CountProposalCard } from "../count/variance-review";
+import { ProposalCard } from "./proposal-card";
 import { sameId } from "./opened-proposal";
 import type { VenueSelection } from "./today-api";
+import {
+  buildUnifiedInbox,
+  countInboxKinds,
+  countInboxStatuses,
+  filterIndexedBySearch,
+  indexInboxEntries,
+  matchesStatusFilter,
+  unsearchedCountsFromIndex,
+  type CountProposalItem,
+  type InboxEntry,
+  type InboxKindFilter,
+  type InboxStatusFilter,
+} from "./today-inbox-index";
 import { UnsearchedCounts } from "./unsearched-counts";
+
+export {
+  buildUnifiedInbox,
+  compareInboxEntries,
+  countsNotSearched,
+  matchesInboxSearch,
+  matchesStatusFilter,
+  type CountProposalItem,
+  type InboxEntry,
+  type InboxKindFilter,
+  type InboxStatusFilter,
+} from "./today-inbox-index";
 
 const PILL_TRACK =
   "inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-pill border border-rule bg-surface-sunken/85 p-1 backdrop-blur-sm";
 const PILL_ITEM =
-  "min-h-11 rounded-pill px-3.5 text-body-sm font-medium tracking-tight transition-[background,background-color,color,box-shadow] duration-150 focus-ring";
+  "inline-flex min-h-11 items-center gap-xs rounded-pill border border-transparent px-3.5 text-body-sm font-medium tracking-tight transition-[background,background-color,color,box-shadow] duration-150 focus-ring";
 const PILL_ACTIVE =
-  "bg-surface-inverse text-on-inverse";
+  "bg-surface-inverse text-on-inverse forced-colors:border-2 forced-colors:underline forced-colors:underline-offset-4";
 const PILL_IDLE = "text-ink-soft hover:bg-surface/80 hover:text-ink";
-
-export type CountProposalItem = CountProposalSummary | CountProposalView;
-
-export type InboxEntry =
-  | { kind: "receiving"; proposal: ProposalView }
-  | { kind: "count"; proposal: CountProposalItem };
-
-export type InboxKindFilter = "all" | "receiving" | "count";
-export type InboxStatusFilter = "all" | "pending" | "executed" | "rejected" | "undone";
 
 const KIND_OPTIONS: readonly { value: InboxKindFilter; label: string }[] = [
   { value: "all", label: "All" },
@@ -40,94 +56,6 @@ const STATUS_OPTIONS: readonly { value: InboxStatusFilter; label: string }[] = [
   { value: "rejected", label: "Rejected" },
   { value: "undone", label: "Undone" },
 ];
-
-/** Pending first, then newest-first by createdAt, with deterministic ID tiebreaker. */
-export function compareInboxEntries(a: InboxEntry, b: InboxEntry): number {
-  const aPending = a.proposal.status === "pending";
-  const bPending = b.proposal.status === "pending";
-  if (aPending !== bPending) return aPending ? -1 : 1;
-
-  const aTime = Date.parse(a.proposal.createdAt);
-  const bTime = Date.parse(b.proposal.createdAt);
-  if (Number.isFinite(aTime) && Number.isFinite(bTime) && aTime !== bTime) {
-    return bTime - aTime;
-  }
-  const timeCmp = b.proposal.createdAt.localeCompare(a.proposal.createdAt);
-  if (timeCmp !== 0) return timeCmp;
-
-  return a.proposal.id.localeCompare(b.proposal.id);
-}
-
-export function matchesStatusFilter(proposal: ProposalView | CountProposalItem, status: InboxStatusFilter): boolean {
-  if (status === "all") return true;
-  if (status === "undone") return proposal.undoState === "undone";
-  if (status === "executed") return proposal.status === "executed" && proposal.undoState !== "undone";
-  return proposal.status === status;
-}
-
-function searchHaystack(entry: InboxEntry): string {
-  if (entry.kind === "receiving") {
-    const { proposal } = entry;
-    const s = proposal.summary;
-    return [
-      proposal.id,
-      proposal.agentRole,
-      statusText(proposal),
-      formatProposalWine(s),
-      s.producerName ?? "",
-      s.wineName ?? "",
-      s.sourceRef ?? "",
-      s.packageCount ?? "",
-      s.packageKind ?? "",
-      s.venueName ?? "",
-    ].join(" ").toLowerCase();
-  }
-  const { proposal } = entry;
-  const s = proposal.summary;
-  const itemText = hasCountItems(proposal)
-    ? proposal.items.map((item) => [item.identity ? wineLabel(item.identity) : item.wineName ?? "", item.locationLabel ?? "", item.kind === "bottle" ? item.bottleId : item.lotId].join(" ")).join(" ")
-    : "";
-  return [
-    proposal.id,
-    proposal.agentRole,
-    countStatusText(proposal),
-    `count ${s.itemCount} items ${s.bottleCount} open bottles ${s.sealedCount} sealed stock`,
-    s.venueName ?? "",
-    itemText,
-  ].join(" ").toLowerCase();
-}
-
-export function matchesInboxSearch(entry: InboxEntry, rawQuery: string): boolean {
-  const terms = rawQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (terms.length === 0) return true;
-  const haystack = searchHaystack(entry);
-  return terms.every((term) => haystack.includes(term));
-}
-
-/** Counts a search could not look inside: only a count read on its own says exactly which wines it holds. */
-export function countsNotSearched(
-  countProposals: readonly CountProposalItem[], filters: { kind: InboxKindFilter; status: InboxStatusFilter; search: string },
-): CountProposalItem[] {
-  if (filters.search.trim() === "" || filters.kind === "receiving") return [];
-  return countProposals.filter((proposal) => !(hasCountItems(proposal) && everyWineKnown(proposal.items)) && matchesStatusFilter(proposal, filters.status)
-    && !matchesInboxSearch({ kind: "count", proposal }, filters.search));
-}
-
-export function buildUnifiedInbox(
-  proposals: readonly ProposalView[],
-  countProposals: readonly CountProposalItem[],
-  filters: { kind: InboxKindFilter; status: InboxStatusFilter; search: string },
-): InboxEntry[] {
-  const combined: InboxEntry[] = [
-    ...proposals.map((proposal): InboxEntry => ({ kind: "receiving", proposal })),
-    ...countProposals.map((proposal): InboxEntry => ({ kind: "count", proposal })),
-  ];
-  return combined
-    .filter((entry) => (filters.kind === "all" || entry.kind === filters.kind))
-    .filter((entry) => matchesStatusFilter(entry.proposal, filters.status))
-    .filter((entry) => matchesInboxSearch(entry, filters.search))
-    .sort(compareInboxEntries);
-}
 
 type TodayInboxProps = {
   /** One a link asked for. It leads the page, whatever the filters say. */
@@ -166,6 +94,11 @@ export function TodayInbox({
   advice,
 }: TodayInboxProps) {
   const searchId = useId();
+  const inboxRef = useRef<HTMLDivElement>(null);
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  const summaryRef = useRef<HTMLElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const restoreFocus = useRef(false);
   const [kindFilter, setKindFilter] = useState<InboxKindFilter>("all");
   const [statusFilter, setStatusFilter] = useState<InboxStatusFilter>("all");
   const [search, setSearch] = useState("");
@@ -177,21 +110,44 @@ export function TodayInbox({
   const proposals = useMemo(() => allProposals.filter((item) => openedId === undefined || !sameId(item.id, openedId)), [allProposals, openedId]);
   const countProposals = useMemo(() => allCounts.filter((item) => openedId === undefined || !sameId(item.id, openedId)), [allCounts, openedId]);
   const totalCount = proposals.length + countProposals.length;
+  const indexed = useMemo(() => indexInboxEntries(proposals, countProposals), [proposals, countProposals]);
+  const searchMatched = useMemo(() => filterIndexedBySearch(indexed, search), [indexed, search]);
+  const kindCounts = useMemo(() => countInboxKinds(searchMatched, statusFilter), [searchMatched, statusFilter]);
+  const statusCounts = useMemo(() => countInboxStatuses(searchMatched, kindFilter), [searchMatched, kindFilter]);
   const entries = useMemo(
-    () => buildUnifiedInbox(proposals, countProposals, { kind: kindFilter, status: statusFilter, search }),
-    [proposals, countProposals, kindFilter, statusFilter, search],
+    () => searchMatched
+      .filter(({ entry }) => (kindFilter === "all" || entry.kind === kindFilter) && matchesStatusFilter(entry.proposal, statusFilter))
+      .map(({ entry }) => entry),
+    [searchMatched, kindFilter, statusFilter],
   );
   const unsearched = useMemo(
-    () => countsNotSearched(countProposals, { kind: kindFilter, status: statusFilter, search }),
-    [countProposals, kindFilter, statusFilter, search],
+    () => unsearchedCountsFromIndex(indexed, { kind: kindFilter, status: statusFilter, search }),
+    [indexed, kindFilter, statusFilter, search],
   );
   const filtersActive = kindFilter !== "all" || statusFilter !== "all" || search.trim() !== "";
   // An active filter keeps its controls, so a shrinking list never hides an item with no way back.
   const showFilters = totalCount >= FILTER_MIN_ITEMS || filtersActive;
   const waiting = entries.filter((entry) => entry.proposal.status === "pending");
   const recent = entries.filter((entry) => entry.proposal.status !== "pending");
+  const emptyMessage = unsearched.length > 0 ? "Nothing matches in what was searched." : "Nothing matches these filters.";
+  const statusLine = !filtersActive ? ""
+    : entries.length === 0 && totalCount > 0 ? emptyMessage
+    : `Showing ${entries.length} of ${totalCount} ${totalCount === 1 ? "item" : "items"}`;
+
+  useEffect(() => {
+    if (!restoreFocus.current) return;
+    restoreFocus.current = false;
+    const target = detailsRef.current?.open ? searchRef.current : summaryRef.current;
+    (target ?? inboxRef.current)?.focus();
+  }, [showFilters, filtersActive, search]);
+
+  function clearSearch() {
+    restoreFocus.current = true;
+    setSearch("");
+  }
 
   function clearFilters() {
+    restoreFocus.current = true;
     setKindFilter("all");
     setStatusFilter("all");
     setSearch("");
@@ -226,7 +182,7 @@ export function TodayInbox({
   ));
 
   return (
-    <div className="flex min-w-0 flex-col gap-lg" data-testid="unified-today-inbox">
+    <div ref={inboxRef} tabIndex={-1} className="flex min-w-0 flex-col gap-lg outline-none" data-testid="unified-today-inbox">
       {opened.length > 0 ? (
         <section aria-labelledby="today-opened-heading" className="flex min-w-0 flex-col gap-md">
           <h2 id="today-opened-heading" className="font-serif text-subheading text-ink">The one you opened</h2>
@@ -235,27 +191,51 @@ export function TodayInbox({
       ) : null}
 
       {showFilters ? (
-        <details className="group min-w-0 rounded-card bg-surface p-md sm:px-lg">
-          <summary className="flex min-h-11 cursor-pointer items-center text-control font-medium text-ink focus-ring">
-            Filter or search {totalCount} items{filtersActive ? " · filters on" : ""}
+        <details ref={detailsRef} className="group min-w-0 rounded-card bg-surface p-md sm:px-lg">
+          <summary ref={summaryRef} className="flex min-h-11 list-none cursor-pointer items-center gap-xs text-control font-medium text-ink focus-ring [&::-webkit-details-marker]:hidden">
+            <ChevronDown size={18} strokeWidth={2} aria-hidden="true" className="shrink-0 text-ink-soft transition-transform group-open:rotate-180 motion-reduce:transition-none" />
+            <span>Filter or search {totalCount} items{filtersActive ? " · filters on" : ""}</span>
           </summary>
           <div className="mt-sm flex min-w-0 flex-col gap-md">
-            <PillGroup label="Type" groupLabel="Filter by proposal kind" options={KIND_OPTIONS} value={kindFilter} onChange={setKindFilter} />
-            <PillGroup label="Status" groupLabel="Filter by proposal status" options={STATUS_OPTIONS} value={statusFilter} onChange={setStatusFilter} />
-            <label htmlFor={searchId} className="flex flex-col gap-xs">
-              <span className="text-caption font-medium uppercase tracking-wider text-ink-soft">Search</span>
-              <input
-                id={searchId}
-                type="search"
-                value={search}
-                placeholder="Wine, producer or invoice number"
-                onChange={(event) => setSearch(event.target.value)}
-                className="min-h-11 w-full rounded-pill border border-edge bg-surface-raised px-md text-base text-ink transition-colors placeholder:text-grey hover:border-mark/50 focus:bg-surface focus-ring"
-              />
-            </label>
+            <PillGroup label="Type" groupLabel="Filter by proposal kind" options={KIND_OPTIONS} counts={kindCounts} value={kindFilter} onChange={setKindFilter} />
+            <PillGroup label="Status" groupLabel="Filter by proposal status" options={STATUS_OPTIONS} counts={statusCounts} value={statusFilter} onChange={setStatusFilter} />
+            <div className="flex flex-col gap-xs">
+              <label htmlFor={searchId} className="text-caption font-medium uppercase tracking-wider text-ink-soft">Search</label>
+              <div className="relative">
+                <input
+                  ref={searchRef}
+                  id={searchId}
+                  type="search"
+                  value={search}
+                  placeholder="Wine, producer or invoice number"
+                  onChange={(event) => setSearch(event.target.value)}
+                  className={`min-h-11 w-full rounded-pill border border-edge bg-surface-raised px-md text-base text-ink transition-colors placeholder:text-grey hover:border-mark/50 focus:bg-surface focus-ring [&::-webkit-search-cancel-button]:appearance-none ${search ? "pr-12" : ""}`}
+                />
+                {search ? (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={clearSearch}
+                    className="absolute right-0.5 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-pill text-ink-soft hover:text-ink focus-ring"
+                  >
+                    <X size={20} strokeWidth={2} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
+            </div>
+            {filtersActive && entries.length > 0 ? (
+              <div className="flex justify-end">
+                <PressButton size="sm" onClick={clearFilters}>Clear filters</PressButton>
+              </div>
+            ) : null}
           </div>
         </details>
       ) : null}
+
+      {/* Kept mounted outside the collapsible disclosure so screen readers announce the first filter and zero-result transitions. */}
+      <p aria-live="polite" aria-atomic="true" className={statusLine && entries.length > 0 ? "text-body-sm text-ink-soft" : "sr-only"}>
+        {statusLine}
+      </p>
 
       {unsearched.length > 0 ? <UnsearchedCounts counts={unsearched} scope={scope} onRead={onCountRead} /> : null}
 
@@ -267,8 +247,8 @@ export function TodayInbox({
       ) : null}
 
       {entries.length === 0 && totalCount > 0 && filtersActive ? (
-        <div role="status" className="flex flex-wrap items-center justify-between gap-sm rounded-card bg-surface p-lg">
-          <p className="text-control text-ink-soft">{unsearched.length > 0 ? "Nothing matches in what was searched." : "Nothing matches these filters."}</p>
+        <div className="flex flex-wrap items-center justify-between gap-sm rounded-card bg-surface p-lg">
+          <p className="text-control text-ink-soft">{emptyMessage}</p>
           <PressButton size="sm" onClick={clearFilters}>Clear filters</PressButton>
         </div>
       ) : null}
@@ -285,8 +265,8 @@ export function TodayInbox({
   );
 }
 
-function PillGroup<T extends string>({ label, groupLabel, options, value, onChange }: {
-  label: string; groupLabel: string; options: readonly { value: T; label: string }[]; value: T; onChange: (value: T) => void;
+function PillGroup<T extends string>({ label, groupLabel, options, counts, value, onChange }: {
+  label: string; groupLabel: string; options: readonly { value: T; label: string }[]; counts: Record<T, number>; value: T; onChange: (value: T) => void;
 }) {
   return (
     <div className="flex flex-col gap-xs">
@@ -302,7 +282,8 @@ function PillGroup<T extends string>({ label, groupLabel, options, value, onChan
               className={`${PILL_ITEM} ${active ? PILL_ACTIVE : PILL_IDLE}`}
               onClick={() => onChange(option.value)}
             >
-              {option.label}
+              {active ? <Check size={16} strokeWidth={2.25} aria-hidden="true" className="shrink-0" /> : null}
+              <span>{option.label} ({counts[option.value]})</span>
             </button>
           );
         })}

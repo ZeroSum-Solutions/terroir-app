@@ -75,7 +75,7 @@ const BODY: Record<string, string> = {
 };
 
 /** The consumer routes, which may answer "not ready" until their lane connects them. No other route may. */
-const CONSUMER = new Set(["bottles", "clubs", "feed", "inbox", "label", "learn", "market", "media", "people", "producers", "reviews", "safety", "storage", "story", "wines"]);
+const CONSUMER = new Set(["bottles", "clubs", "clubs/events", "feed", "inbox", "label", "learn", "market", "media", "people", "producers", "reviews", "safety", "storage", "story", "wines"]);
 /** Opens no session, because it keeps a visitor's own answer. It fails where it signs: this file sets no secret for it. */
 const NO_SESSION: Record<string, string> = { "POST age": "AGE_CHECK_NOT_CONFIGURED" };
 

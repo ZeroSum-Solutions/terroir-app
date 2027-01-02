@@ -1,18 +1,25 @@
 import { act, createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { FEED_REFUSALS } from "@/domains/pilot/feed/port";
 import { cleanup, click, mount } from "@/test/render";
 import type { PhotoPickerProps } from "../media/photo-picker";
+import type { ChosenWine, WineChoiceWords } from "../inbox/wine-choice";
 import { backToTab, button, later, member, said, server, sessionChanged, visible } from "../people/people.test-helper";
 import { addComment, addPost, feed, installFeedServer, named, submit, type, uuid } from "./feed.test-helper";
 import FeedPage from "./page";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
+const away = vi.hoisted(() => ({ replace: vi.fn() }));
+vi.mock("next/navigation", async (original) => ({ ...await original<object>(), useRouter: () => away }));
+/** The sheet that finds a wine has tests of its own. Here a test chooses for it. */
+const choice = vi.hoisted(() => ({ props: null as { onChoose: (wine: ChosenWine) => void; words: WineChoiceWords; opener: { current: HTMLButtonElement | null } } | null }));
+vi.mock("../inbox/wine-choice", () => ({ WineChoice: (props: NonNullable<typeof choice.props>) => { Object.assign(choice, { props }); return createElement("dialog", { open: true }); } }));
 const picker = vi.hoisted(() => ({ props: null as PhotoPickerProps | null }));
 vi.mock("../media/photo-picker", () => ({ PhotoPicker: (props: PhotoPickerProps) => { Object.assign(picker, { props }); return null; } }));
 
 installFeedServer();
-afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); Object.assign(picker, { props: null }); });
+afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); away.replace.mockClear(); Object.assign(picker, { props: null }); });
 
 async function open(prepare?: (ada: ReturnType<typeof named>) => void | Promise<void>) {
   const ada = named(await member("ada", "Ada"), "Ada");
@@ -34,16 +41,44 @@ const pick = (photos: Parameters<PhotoPickerProps["onChange"]>[0]) => act(async 
 const keys = () => feed.sent.map((one) => one.operationKey);
 
 describe("who gets the feed", () => {
-  it("asks a visitor to sign in, and reads nothing", async () => {
-    const page = await mount(FeedPage());
-    expect(visible(page)).toContain("Sign in to read what people share");
-    expect(feed.reads).toEqual([]);
+  const visit = async () => {
+    const bo = named(await member("bo_example", "Bo"), "Bo");
+    addPost(bo, "For members"); addPost(bo, "For everyone", { audience: "everyone" });
+    return mount(FeedPage());
+  };
+  it("gives a visitor what is for everyone, with the way in and nothing to write with", async () => {
+    const page = await visit();
+    expect(cards(page)).toHaveLength(1);
+    expect(cards(page)[0]).toContain("For everyone");
+    expect(visible(page)).toContain("Sign in to read what is shared with members");
+    expect(page.querySelectorAll("button, form")).toHaveLength(0);
   });
-  it("asks somebody who hasn't joined to join, and reads nothing", async () => {
+  it("gives the same to somebody who hasn't joined, and asks them to join", async () => {
     server.account = await server.world.addAccount({ email: "new@example.test" });
-    const page = await mount(FeedPage());
-    expect(visible(page)).toContain("Join with this account");
-    expect(feed.reads).toEqual([]);
+    const page = await visit();
+    expect(cards(page)).toHaveLength(1);
+    expect(visible(page)).toContain("Join with this account to read what is shared with members");
+    expect(page.querySelectorAll("button, form")).toHaveLength(0);
+  });
+  it("shows a visitor the way in alone while posts aren't open to them", async () => {
+    feed.visitors = "closed";
+    const page = await visit();
+    expect(page.querySelectorAll("h2")).toHaveLength(1);
+    expect(visible(page)).toContain("You're signed out");
+  });
+  it("opens the age page for a visitor who didn't answer yet, and comes back here", async () => {
+    feed.visitors = "age";
+    history.replaceState(null, "", "/pilot/feed");
+    const page = await visit();
+    expect(away.replace.mock.calls).toEqual([["/pilot/age?next=%2Fpilot%2Ffeed"]]);
+    expect(said(page)).toEqual(["Loading…"]);
+  });
+  it("lets a visitor try again when it couldn't be read", async () => {
+    feed.nextRead = ["offline"];
+    const page = await visit();
+    expect(said(page)).toHaveLength(1);
+    await click(button(page, "Try again"));
+    expect(cards(page)).toHaveLength(1);
   });
 });
 
@@ -171,6 +206,77 @@ it("keeps nothing on screen once the answer is that a visitor asks", async () =>
   expect(visible(page)).not.toContain("Private words");
 });
 
+describe("the wines of a new post", () => {
+  const one = { wineId: uuid(), editionId: null, words: "Clos Exemple, Uno" }, two = { ...one, editionId: uuid(), words: "Clos Exemple, Uno, 2019" }, three = { wineId: uuid(), editionId: null, words: "Clos Exemple, Tres" };
+  const add = async (page: Element, wine: ChosenWine) => {
+    await click([...page.querySelectorAll("button")].find((each) => /^Add an?(?:other)? wine$/u.test(each.textContent ?? ""))!);
+    await act(async () => choice.props!.onChoose(wine));
+  };
+  const chosen = (page: Element) => [...page.querySelectorAll('section[aria-label="Wines in your post"] li > span:first-child')].map((each) => each.textContent);
+  const labelled = (page: Element, label: string) => page.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+
+  it("sends them in the writer's own order, also without any words", async () => {
+    const { page } = await write();
+    for (const wine of [one, two, three]) await add(page, wine);
+    expect(page.querySelector("dialog")).toBeNull();
+    await click(labelled(page, `Move ${three.words} up`));
+    expect(chosen(page)).toEqual([one.words, three.words, two.words]);
+    await click(labelled(page, `Take out ${one.words}`));
+    expect(labelled(page, `Move ${three.words} up`)).toBeNull();
+    await choose(page, "members");
+    await submit(form(page));
+    const picked = [three, two].map(({ wineId, editionId }) => ({ wineId, editionId }));
+    expect(feed.sent.map((each) => each.command)).toEqual([{ kind: "create_post", asPage: null, audience: "members", text: null, wines: picked, photos: null }]);
+    expect(page.querySelectorAll("article ol a")).toHaveLength(2);
+  });
+  it("takes a wine once, and says so", async () => {
+    const { page } = await write();
+    await add(page, one); await add(page, one);
+    expect(chosen(page)).toEqual([one.words]);
+    expect(said(page)).toEqual(["Clos Exemple, Uno is in your post already."]);
+    await add(page, two);
+    expect(chosen(page)).toEqual([one.words, two.words]);
+    expect(said(page)).toEqual(["Clos Exemple, Uno, 2019 is in your post now."]);
+  });
+  it("offers no more than a post can hold", async () => {
+    const { page } = await write();
+    for (let n = 0; n < 11; n += 1) await add(page, { ...one, wineId: uuid(), words: `Wine ${n}` });
+    button(page, "Add another wine").focus();
+    await add(page, { ...one, wineId: uuid(), words: "Wine 11" });
+    expect(button(page, "Add another wine")).toBeUndefined();
+    // The button that the sheet gave the focus back to went in the same draw.
+    expect(document.activeElement?.textContent).toBe("A post can name 12 wines. Take one out to add another.");
+    await click(labelled(page, "Take out Wine 4"));
+    expect(button(page, "Add another wine")).toBeTruthy();
+  });
+  it("keeps the focus close to a button that goes", async () => {
+    const { page } = await write();
+    for (const wine of [one, two]) await add(page, wine);
+    for (const label of [`Move ${two.words} up`, `Take out ${two.words}`]) { labelled(page, label).focus(); await click(labelled(page, label)); expect(page.querySelector("ol")!.contains(document.activeElement)).toBe(true); }
+    labelled(page, `Take out ${one.words}`).focus();
+    await click(labelled(page, `Take out ${one.words}`));
+    expect(document.activeElement).toBe(page.querySelector('section[aria-label="Wines in your post"]'));
+  });
+  it("keeps the form as it is when a wine is gone, and warns that the form isn't kept", async () => {
+    const { page } = await write();
+    await click(button(page, "Add a wine"));
+    expect(choice.props!.opener.current).toBe(button(page, "Add a wine"));
+    expect(choice.props!.words.leaving).toBeUndefined();
+    await act(async () => choice.props!.onChoose(one));
+    await click(button(page, "Add another wine"));
+    expect(choice.props!.words.leaving).toContain("isn't kept");
+    await act(async () => choice.props!.onChoose(three));
+    await choose(page, "members");
+    feed.next = ["FEED_WINE_NOT_FOUND"];
+    await submit(form(page));
+    expect(said(page)).toEqual([FEED_REFUSALS.FEED_WINE_NOT_FOUND.message]);
+    await click(labelled(page, `Take out ${one.words}`));
+    expect(said(page).join()).not.toContain("can't be found");
+    await submit(form(page));
+    expect(cards(page)).toHaveLength(1);
+  });
+});
+
 describe("writing a post", () => {
   it("sends the trimmed words to the chosen readers, puts the form away and shows the post", async () => {
     const { page } = await write();
@@ -208,7 +314,7 @@ describe("writing a post", () => {
   it("sends nothing that is empty, without readers, with an unfinished photo or with unstorable words", async () => {
     const { page } = await write();
     await submit(form(page));
-    expect(said(page)).toEqual(["Write something, or add a photo."]);
+    expect(said(page)).toEqual(["Write something, or add a wine or a photo."]);
     expect(document.activeElement).toBe(words(page));
     await type(words(page), "Hello");
     await submit(form(page));
@@ -283,7 +389,12 @@ describe("writing a post", () => {
     await type(words(page), "Hello");
     expect(await leave()).toBe(false);
     expect(visible(page)).toContain("Your post isn't shared yet.");
-    await choose(page, "members"); await submit(form(page));
+    await choose(page, "members");
+    feed.next = ["lost"];
+    await submit(form(page));
+    expect(await leave()).toBe(false);
+    expect(visible(page)).toContain("We don't know yet if your post is shared.");
+    await click(button(page, "Try again"));
     expect(await leave()).toBe(true);
   });
   it("shows the next person nothing of the one before", async () => {

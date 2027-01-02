@@ -2,18 +2,17 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { ClubsQuery, ClubsRead, ClubsView } from "@/domains/pilot/clubs/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { recheckAccount } from "@/lib/pilot/page-account";
 
-import { allAnswered, readClubs, type Refused } from "./clubs-api";
+import { allAnswered, readClubs, type Query, type Read, type Refused, type View } from "./clubs-api";
 
 type Paged = { rows: unknown[]; next: string | null };
 const isPaged = (value: object): value is Paged => "rows" in value;
 /** Names a row for good. People who can't be named have no id, and never come twice. */
 const keyOf = (row: unknown) => {
-  const { clubId, person } = row as { clubId?: string; person?: { memberId?: string } };
-  return clubId ?? person?.memberId ?? null;
+  const { noteId, pourId, eventId, event, clubId, person } = row as { noteId?: string; pourId?: string; eventId?: string; event?: { eventId: string }; clubId?: string; person?: { memberId?: string } };
+  return noteId ?? pourId ?? eventId ?? event?.eventId ?? clubId ?? person?.memberId ?? null;
 };
 /** One page after another. A row that moved down in between comes once, where it stands now. */
 function joined<T extends object>(before: T | null, page: T): T {
@@ -27,10 +26,10 @@ export type Mark = { time: number };
 let times = 0;
 export const nextTime = () => (times += 1);
 
-type Held<V extends ClubsView> = { asked: string; value: ClubsRead<V>; pages: number; mark: Mark; /** The whole of it was read again since, without an answer. */ isOld?: boolean };
+type Held<V extends View> = { asked: string; value: Read<V>; pages: number; mark: Mark; /** The whole of it was read again since, without an answer. */ isOld?: boolean };
 export type ReadProblem = Refused & { /** Only one page more is missing, and the rows before it still show. */ ofMore: boolean };
-export type ClubsReading<V extends ClubsView> = {
-  /** Null until the first answer. A list is all its pages so far. */ value: ClubsRead<V> | null;
+export type ClubsReading<V extends View> = {
+  /** Null until the first answer. A list is all its pages so far. */ value: Read<V> | null;
   /** Another object after every read of the whole of it. One page more says nothing new of the rows before. */ mark: Mark | null;
   problem: ReadProblem | null; busy: boolean;
   /** Reads it again as far down as it was open, or one page more: then the rows before too, if the last read of them had no answer. */ read: (more?: "more") => Promise<void>;
@@ -40,7 +39,7 @@ export type ClubsReading<V extends ClubsView> = {
  * One read, again each time `check` changes. After no answer the old value stays beside the problem. After a refusal it goes:
  * this person may not see it now. Who is signed in is asked again when a read puts that in doubt, once until one is answered.
  */
-export function useClubsRead<V extends ClubsView>(query: Extract<ClubsQuery, { view: V }>, accountId: string | null, check: unknown): ClubsReading<V> {
+export function useClubsRead<V extends View>(query: Extract<Query, { view: V }>, accountId: string | null, check: unknown): ClubsReading<V> {
   const [held, setHeld] = useState<Held<V> | null>(null);
   const [problem, setProblem] = useState<ReadProblem | null>(null);
   const [busy, setBusy] = useState(true);
@@ -57,16 +56,16 @@ export function useClubsRead<V extends ClubsView>(query: Extract<ClubsQuery, { v
     setBusy(true);
     setProblem(null);
     const mine = shown.current?.asked === asked ? shown.current : null, before = more && mine && !mine.isOld ? mine : null;
-    let [value, pages] = before ? [before.value as ClubsRead<V> | null, before.pages] : [null, 0];
+    let [value, pages] = before ? [before.value as Read<V> | null, before.pages] : [null, 0];
     const mark = before ? before.mark : { time: nextTime() }, until = (mine?.pages ?? 1) + (more ? 1 : 0);
     let keep: Held<V> | null = null, refusal: Refused | null = null;
     try {
       while (pages < until) {
         const after: string | null = value && isPaged(value) ? value.next : null;
-        const sent = await readClubs({ ...JSON.parse(asked), ...(after === null ? {} : { after }) } as Extract<ClubsQuery, { view: V }>, accountId, stop.signal);
+        const sent = await readClubs({ ...JSON.parse(asked), ...(after === null ? {} : { after }) } as Extract<Query, { view: V }>, accountId, stop.signal);
         if (stop.signal.aborted) return;
         if (!sent.ok) { refusal = sent; break; }
-        value = joined(value, sent.value as ClubsRead<V>);
+        value = joined(value, sent.value as Read<V>);
         pages += 1;
         keep = { asked, value: value!, pages, mark };
         if (!isPaged(value!) || value.next === null) break;

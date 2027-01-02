@@ -32,7 +32,8 @@ export async function readCollection(client: ReceivingDb, resolution: Extract<Pe
     const [bottles, locations, identities, photos] = await Promise.all([
         pages(client, "pilot_stock_bottles", "bottle_id,owner_tenant_id,venue_id,lot_id,wine_id,package_id,remaining_ml,state_version,status,custody_location_id,identity_snapshot", "bottle_id", "owner_tenant_id", tenantId),
         pages(client, "custody_locations", "id,tenant_id,venue_id,parent_location_id,kind,name,active", "id", "tenant_id", tenantId),
-        options.inventoryOnly ? Promise.resolve([]) : pages(client, "collection_identity_assertions", "owner_tenant_id,package_id,identity_snapshot", "package_id", "owner_tenant_id", tenantId),
+        // The saved wines with the vintage as it was last corrected. The assertions keep what was typed first.
+        options.inventoryOnly ? Promise.resolve([]) : pages(client, "collection_wines", "owner_tenant_id,package_id,identity_snapshot", "package_id", "owner_tenant_id", tenantId),
         options.inventoryOnly ? Promise.resolve([]) : pages(client, "collection_photos", "id,owner_tenant_id,bottle_id,semantics,captured_at,recorded_at", "id", "owner_tenant_id", tenantId),
     ]);
     const rows = bottles.map((value) => {

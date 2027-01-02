@@ -52,15 +52,50 @@ const MEMBER_MIGRATIONS = [
   "0224_xwines_entry",
   "0225_scope_check_plans",
   "0226_personal_bottles_of_wine",
+  "0227_personal_bottle_out",
+  "0228_personal_wine_year",
+  "0229_notices",
+  "0230_personal_bottles_gone",
+  "0231_post_wines",
+  "0232_producer_posts",
+  "0233_market_follow_ups",
+  "0234_story_sources",
+  "0235_clubs",
 ];
-const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports,public.moderation_actions,public.moderator_grants,public.member_media,public.wine_pages,public.wine_page_links,public.storage_units,public.slot_placements,public.slot_events,public.posts,public.comments,public.wine_watches,public.wine_reviews,public.wine_review_versions,public.wine_prices,public.conversations,public.conversation_members,public.messages,public.lessons,public.lesson_versions,public.lesson_progress,public.listings,public.listing_enquiries,public.listing_offers,public.producer_pages,public.producer_claims,public.producer_decisions,public.producer_places,public.producer_invites,public.producer_history,public.producer_saves,member_internal.allowance_uses,member_internal.requests cascade;"
-  + "set local storage.allow_delete_query='true';delete from storage.objects where bucket_id='member-media';set local storage.allow_delete_query='false';";
+/** Down files of member migrations that build on the stock functions of 0197, the last one first. */
+const STOCK_AFTER_0197 = ["supabase/migrations/down/0228_personal_wine_year.down.sql", "supabase/migrations/down/0227_personal_bottle_out.down.sql"];
+const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.notices,public.notice_marks,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports,public.moderation_actions,public.moderator_grants,public.member_media,public.wine_pages,public.wine_page_links,public.storage_units,public.slot_placements,public.slot_events,public.post_items,public.posts,public.comments,public.wine_watches,public.wine_reviews,public.wine_review_versions,public.wine_prices,public.conversations,public.conversation_members,public.messages,public.lessons,public.lesson_versions,public.lesson_progress,public.listings,public.listing_enquiries,public.listing_offers,public.producer_pages,public.producer_claims,public.producer_decisions,public.producer_places,public.producer_invites,public.producer_history,public.producer_saves,public.clubs,public.club_members,public.club_removals,public.club_endings,public.collection_year_corrections,member_internal.allowance_uses,member_internal.requests cascade;"
+  + "set local storage.allow_delete_query='true';delete from storage.objects where bucket_id='member-media';set local storage.allow_delete_query='false';"
+  // The ledger lets nobody delete a row, so its guards are off for the operations that the older schema can't hold, and what they wrote.
+  + "set local session_replication_role='replica';create temporary table gone_ops on commit drop as select id from public.stock_operations where kind in ('collection_take_out','collection_year');"
+  + "delete from public.stock_postings where movement_id in (select m.id from public.stock_movements m join gone_ops g on g.id=m.operation_id);"
+  + "delete from public.physical_stock_events where operation_id in (select id from gone_ops);delete from public.stock_movements where operation_id in (select id from gone_ops);"
+  + "delete from public.stock_operations where id in (select id from gone_ops);drop table gone_ops;set local session_replication_role='origin';";
 
 /**
  * What a down file must refuse over, one row at a time, by the name of its migration. The runner sends the real down file with that
  * row there, and wants this error from it. The rows need no members, so foreign keys are off while they are written.
  */
 const REFUSALS = {
+  "0235_clubs": { error: "CLUBS_DOWN_REQUIRES_NO_ROWS", rows: {
+    "a club": "insert into public.clubs(name,access,changed_by) values('x','public',gen_random_uuid());",
+    "a closed club": "insert into public.clubs(name,access,changed_by,closed_at) values('x','public',gen_random_uuid(),clock_timestamp());",
+  } },
+  "0233_market_follow_ups": { error: "MARKET_FOLLOW_UPS_DOWN_REQUIRES_NO_ROWS", rows: {
+    "an accepted offer on a wine that changed": "insert into public.listing_offers(enquiry_id,listing_id,amount_minor,currency,buyer_terms,seller_terms,state,settled_at,wine_changed) values(gen_random_uuid(),gen_random_uuid(),1,'EUR','x','x','accepted',clock_timestamp(),true);",
+  } },
+  "0232_producer_posts": { error: "PRODUCER_POSTS_DOWN_REQUIRES_NO_ROWS", rows: {
+    "a page's post": "insert into public.posts(author_member_id,page_id,team_id,audience) values(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'everyone');",
+    "a page's post that is deleted": "insert into public.posts(author_member_id,page_id,team_id,audience,deleted_at) values(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'everyone',clock_timestamp());",
+    "a team's history of one": "insert into public.producer_history(team_id,act,by_member,item_id) values(gen_random_uuid(),'post_deleted',gen_random_uuid(),gen_random_uuid());",
+  } },
+  "0231_post_wines": { error: "POST_WINES_DOWN_REQUIRES_NO_ROWS", rows: {
+    "a wine on a post": "insert into public.post_items(post_id,position,wine_id,named_at) values(gen_random_uuid(),1,gen_random_uuid(),clock_timestamp());",
+  } },
+  "0229_notices": { error: "NOTICES_DOWN_REQUIRES_NO_ROWS", rows: {
+    "a notice": "insert into public.notices(to_id,by_id,kind,at) values(gen_random_uuid(),gen_random_uuid(),'followed',clock_timestamp());",
+    "a mark": "insert into public.notice_marks(member_id,seen_to) values(gen_random_uuid(),clock_timestamp());",
+  } },
   "0217_lessons": { error: "LESSONS_DOWN_REQUIRES_NO_ROWS", rows: {
     "a lesson": "insert into public.lessons default values;",
     "a removed lesson": "insert into public.lessons(removed_at,removed_by) values(clock_timestamp(),gen_random_uuid());",
@@ -193,18 +228,18 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 }, {
   name: "0175_restaurant_onboarding", up: "supabase/migrations/0175_restaurant_onboarding.sql",
   down: "supabase/migrations/down/0175_restaurant_onboarding.down.sql",
-  unwind: ["supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
+  unwind: [...STOCK_AFTER_0197, "supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
 }, {
   name: "0176_service_write_offs", up: "supabase/migrations/0176_service_write_offs.sql",
   down: "supabase/migrations/down/0176_service_write_offs.down.sql",
-  unwind: ["supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
+  unwind: [...STOCK_AFTER_0197, "supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
 }, {
   name: "0177_write_off_guards", up: "supabase/migrations/0177_write_off_guards.sql",
   down: "supabase/migrations/down/0177_write_off_guards.down.sql",
 }, {
   name: "0178_batch_setup_and_move", up: "supabase/migrations/0178_batch_setup_and_move.sql",
   down: "supabase/migrations/down/0178_batch_setup_and_move.down.sql",
-  unwind: ["supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
+  unwind: [...STOCK_AFTER_0197, "supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
 }, {
   name: "0179_venue_settings", up: "supabase/migrations/0179_venue_settings.sql",
   down: "supabase/migrations/down/0179_venue_settings.down.sql",
@@ -235,7 +270,7 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 }, {
   name: "0193_correct_before_count", up: "supabase/migrations/0193_correct_before_count.sql",
   down: "supabase/migrations/down/0193_correct_before_count.down.sql",
-  unwind: ["supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
+  unwind: [...STOCK_AFTER_0197, "supabase/migrations/down/0197_correct_counted_delivery.down.sql"],
 }, {
   name: "0194_count_reversed_delivery", up: "supabase/migrations/0194_count_reversed_delivery.sql",
   down: "supabase/migrations/down/0194_count_reversed_delivery.down.sql",
@@ -249,6 +284,7 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 }, {
   name: "0197_correct_counted_delivery", up: "supabase/migrations/0197_correct_counted_delivery.sql",
   down: "supabase/migrations/down/0197_correct_counted_delivery.down.sql",
+  unwind: STOCK_AFTER_0197,
 }, ...MEMBER_MIGRATIONS.map((name, index) => ({
   name, up: `supabase/migrations/${name}.sql`, down: `supabase/migrations/down/${name}.down.sql`, clear: NO_MEMBERS,
   ...(REFUSALS[name] && { refuses: REFUSALS[name] }),
@@ -445,12 +481,22 @@ export function refusalScript(pair, row, systemIdentifier, root = REPO_ROOT) {
     `select '${DOWN_DID_NOT_REFUSE}';`, "ROLLBACK;"].join("\n");
 }
 
+/** Sends a script that undoes all it does. Down files wait for their first lock alone, so the database's own cleaning of a table can stop one: then it is
+ * sent again, three times in all. */
+function sendUndone(read, script) {
+  for (let left = 2; ; left -= 1) {
+    try { return read.sql(script); } catch (thrown) {
+      if (!left || !/^(?:psql failed .*: )?(?:psql:.*: )?ERROR: +could not obtain lock on relation /m.test(thrown.message)) throw thrown;
+    }
+  }
+}
+
 /** Each row that the down file of a pair must refuse over. Any other error, or none, fails the run. */
 function checkRefusals(pair, read, systemIdentifier) {
   const { error, rows } = pair.refuses;
   for (const [what, row] of Object.entries(rows)) {
     let said = "no error";
-    try { read.sql(refusalScript(pair, row, systemIdentifier)); } catch (thrown) { said = thrown.message; }
+    try { sendUndone(read, refusalScript(pair, row, systemIdentifier)); } catch (thrown) { said = thrown.message; }
     if (!new RegExp(`ERROR: +${error}$`, "m").test(said)) throw new Error(`the down file of ${pair.name} did not refuse ${what} with ${error}: ${said}`);
     console.log(`rollback refused with ${error} over ${what}: ${pair.name}`);
   }
@@ -468,7 +514,7 @@ function runRollback(history, stack, only) {
     const { read, systemIdentifier } = checkedStack(stack, history, forwardPsql());
     for (const pair of pairs) {
       if (pair.refuses) checkRefusals(pair, read, systemIdentifier);
-      const output = read.sql(roundtripScript(pair, systemIdentifier));
+      const output = sendUndone(read, roundtripScript(pair, systemIdentifier));
       if (output.split("\n").at(-1) !== ROUND_TRIP_COMPLETE) throw new Error(`round trip of ${pair.name} did not run to its end`);
       console.log(`rollback down->up ${pair.check ? "check" : "smoke test"} ok (rolled back): ${pair.name}`);
     }

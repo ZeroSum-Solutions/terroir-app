@@ -20,6 +20,8 @@ import { useMarketRead } from "./use-market-read";
 
 type Bottle = MarketRead<"bottle">;
 type Listed = { listingId: string; expiresAt: string; replayed: boolean };
+/** What was sent last, and for which wine. */
+type Tried = { typed: ListingTyped; wine: NonNullable<ReturnType<typeof idsOf>> };
 const NOTHING: ListingTyped = { amount: "", currency: "", note: "" };
 
 /** Where the owner of a sealed bottle offers it to the other members. */
@@ -40,9 +42,9 @@ function Start({ accountId, bottleId, check }: { accountId: string; bottleId: st
   const [listed, setListed] = useState<{ answer: Listed; again: ListingTyped; before: Bottle | null; check: number } | null>(null);
   /** What was listed here and is over by now. */
   const [ended, setEnded] = useState<string | null>(null);
-  // Not in the form, which goes when the bottle first needs a wine page and comes back after that.
+  // Not in the form, which goes when the bottle first needs a wine page and comes back after that, maybe with another wine.
   const command = useMarketCommand(accountId);
-  const [typed, setTyped] = useState(NOTHING), [tried, setTried] = useState<ListingTyped | null>(null);
+  const [typed, setTyped] = useState(NOTHING), [tried, setTried] = useState<Tried | null>(null), isTried = isSame(typed, tried?.typed ?? null);
   const [wasSent, setSent] = useState(false);
   const now = { body: found.body, check, typed }, latest = useRef(now);
   useEffect(() => { latest.current = now; });
@@ -77,7 +79,7 @@ function Start({ accountId, bottleId, check }: { accountId: string; bottleId: st
         if (listed) return <Done listed={listed.answer} isUnread={isUnread} isNew={listed.check === check} />;
         // A form that is being sent stays for its answer.
         if (bottle.state !== "ready" && !command.busy) {
-          const { ofThis, ofEarlier } = command.doubt, isUnsure = ofThis && isSame(typed, tried);
+          const { ofThis, ofEarlier } = command.doubt, isUnsure = ofThis && isTried;
           // With two tries in doubt nobody can tell which of them was saved.
           const isOurs = bottle.state === "listed" && isUnsure && !ofEarlier;
           return <Blocked bottle={bottle} takesFocus={wasSent} isOurs={isOurs} isUnsure={isUnsure} words={isOurs ? null : typedWords(typed)} onDrop={drop} />;
@@ -85,7 +87,7 @@ function Start({ accountId, bottleId, check }: { accountId: string; bottleId: st
         return (
           <div className="grid gap-xl">
             {ended ? <Ended listingId={ended} /> : null}
-            <ListingForm bottle={bottle} command={command} typed={typed} isTried={isSame(typed, tried)} onType={setTyped} onTry={setTried} onReadAgain={readAgain} onListed={onListed} onDrop={drop} />
+            <ListingForm bottle={bottle} command={command} typed={typed} tried={isTried ? tried : null} onType={setTyped} onTry={setTried} onReadAgain={readAgain} onListed={onListed} onDrop={drop} />
           </div>
         );
       }}
@@ -129,18 +131,18 @@ function Blocked({ bottle: { state, bottleId, listingId, wine, sizeMl }, takesFo
 }
 
 const idsOf = (wine: Bottle["wine"]) => wine && { wineId: wine.wineId, editionId: wine.editionId };
-function ListingForm({ bottle: { bottleId, wine, sizeMl, vintageMissing }, command: { send, busy, problem, doubt, isUnsure, forget }, typed, isTried, onType, onTry, onListed, onReadAgain, onDrop }: {
-  bottle: Bottle; command: MarketSender; typed: ListingTyped; /** This is what was sent last. */ isTried: boolean; onType: (typed: ListingTyped) => void; onTry: (typed: ListingTyped) => void;
+function ListingForm({ bottle: { bottleId, wine, sizeMl, vintageMissing }, command: { send, busy, problem, doubt, isUnsure, forget }, typed, tried, onType, onTry, onListed, onReadAgain, onDrop }: {
+  bottle: Bottle; command: MarketSender; typed: ListingTyped; /** What was sent last, if the same still stands here. */ tried: Tried | null; onType: (typed: ListingTyped) => void; onTry: (tried: Tried) => void;
   onListed: (listed: Listed) => void; /** Reads the bottle again: it may not be what it was when the page was opened. */ onReadAgain: () => Promise<void>; onDrop: () => void;
 }) {
   const form = useRef<HTMLFormElement>(null);
   const [problems, setProblems] = useState<ListingProblems>({});
   // The wine that the person lists. Another one takes its place only when they say that they looked at it.
-  const [seen, setSeen] = useState(wine), [triedWine, setTriedWine] = useState(wine);
+  const [seen, setSeen] = useState(wine);
   // The same try once more goes out as it was: its key gives the first answer, or a no when the wine is another one now.
-  const isAgain = doubt.ofThis && isTried, isNews = !isAgain && !isSame(idsOf(seen), idsOf(wine));
+  const again = doubt.ofThis ? tried : null, isNews = again === null && !isSame(idsOf(seen), idsOf(wine));
   useCleared(() => { onDrop(); setProblems({}); });
-  const held = useUnsent({ words: typedWords(typed), isUnsure: doubt.ofThis && isTried, busy, leave: "List the bottle or empty the fields before you leave this page." });
+  const held = useUnsent({ words: typedWords(typed), isUnsure: again !== null, busy, leave: "List the bottle or empty the fields before you leave this page." });
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -155,10 +157,9 @@ function ListingForm({ bottle: { bottleId, wine, sizeMl, vintageMissing }, comma
       form.current?.querySelector<HTMLElement>(`[name="${first}"]`)?.focus();
       return;
     }
-    const listing = idsOf(isAgain ? triedWine : seen);
+    const listing = again ? again.wine : idsOf(seen);
     if (listing === null) return void onReadAgain();
-    onTry(typed);
-    if (!isAgain) setTriedWine(seen);
+    onTry({ typed, wine: listing });
     const listed = await send({ kind: "create_listing", bottleId, wine: listing, ...checked, historyIds: [] }, onReadAgain);
     if (listed) onListed(listed);
   }
@@ -183,7 +184,7 @@ function ListingForm({ bottle: { bottleId, wine, sizeMl, vintageMissing }, comma
         {problem ? <Problem problem={problem} /> : null}
         {held}
         <div className="flex flex-wrap gap-sm">
-          <PressButton type="submit" tone="primary" busy={busy}>{busy ? "Listing…" : isNews ? "I’ve looked at it again" : problem?.code === "unknown" && isTried ? "Send again" : "List this bottle"}</PressButton>
+          <PressButton type="submit" tone="primary" busy={busy}>{busy ? "Listing…" : isNews ? "I’ve looked at it again" : problem?.code === "unknown" && tried ? "Send again" : "List this bottle"}</PressButton>
           <AppLink href={COLLECTION}>Go to your collection</AppLink>
         </div>
       </div>

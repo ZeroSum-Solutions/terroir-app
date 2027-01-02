@@ -119,7 +119,8 @@ describe("finding bottles", () => {
   it("filters by status and names each action after its bottle", async () => {
     const container = await mount();
     expect(find(row(container, "Red Hill"), "Move or add a photo")!.getAttribute("aria-label")).toBe("Move or add a photo, Grower, Red Hill, 2021, 750 ml, Cellar");
-    await fill(field(container, "Status"), "open");
+    const openChip = [...container.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Filter by bottle status"] button')].find((item) => item.textContent?.startsWith("Open"))!;
+    await act(async () => openChip.click());
     expect([...container.querySelectorAll("article h3")].map((item) => item.textContent)).toEqual(["Blue Hill"]);
   });
 

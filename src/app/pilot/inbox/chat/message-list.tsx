@@ -4,44 +4,58 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, ty
 import { flushSync } from "react-dom";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { isRoom } from "@/domains/pilot/inbox/port";
+import type { Person } from "@/domains/pilot/people/port";
 
 import { focusIsFree } from "../../safety/free-focus";
 import inbox from "../inbox.module.css";
-import { dayAndTime } from "../inbox-words";
+import { dayAndTime, nameOf } from "../inbox-words";
 import styles from "./chat.module.css";
 import type { HeldChat } from "./held-chat";
+import { KeptPlace } from "./kept-place";
 import { MessageItem } from "./message-item";
 
 export type MessageListProps = {
-  held: HeldChat; accountId: string; /** The other person, in words. */ name: string;
+  held: HeldChat; accountId: string; /** The other person, or the club, in words. */ name: string;
   /** The server doesn't show this chat any more. */ gone: boolean;
   isReadingOlder: boolean; /** Reads them, and answers with what puts them on the page. */ older: () => Promise<(() => void) | null>;
   /** Why they didn't come. */ olderProblem: string | null;
-  onDeleted: (messageId: string) => void;
+  onDeleted: (messageId: string) => void; /** The reader blocked or muted somebody in a room, or may have. */ onApart: () => void;
   /** Whether the newest message is on the screen. */ onEnd: (isAtEnd: boolean) => void;
   /** The reader's own messages on their way, below the others, and how many. */ children?: ReactNode; onTheirWay?: number;
   /** What stands below them all. */ foot?: ReactNode; /** What stays on the screen while the messages move behind it. */ dock?: ReactNode;
 };
 
+/** The same one each time, so that setting it again draws nothing. */
+const NONE: string[] = [];
+
+/** Nobody can tell one former member from another, so each of their messages says that it is from one. */
+const isSamePerson = (by: Person, before: HeldChat["messages"][number]) =>
+  by.state !== "former" && "by" in before && !before.mine && before.by.state !== "former" && before.by.memberId === by.memberId;
+
 /**
  * The messages, oldest first. The page opens at the newest one and stays there while the reader is there. A reader further up
  * is never moved: a button says that something new came.
  */
-export function MessageList({ held, accountId, name, gone, isReadingOlder, older, olderProblem, onDeleted, onEnd, children, onTheirWay = 0, foot, dock }: MessageListProps) {
+export function MessageList({ held, accountId, name, gone, isReadingOlder, older, olderProblem, onDeleted, onApart, onEnd, children, onTheirWay = 0, foot, dock }: MessageListProps) {
   const { chat, messages, next, seenByOther } = held;
+  const inRoom = isRoom(chat);
   const thread = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLOListElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const earlier = useRef<HTMLButtonElement>(null);
   const above = useRef<HTMLDivElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  const isOlder = useRef(false);
   const atEnd = useRef(true);
   const newest = messages.at(-1);
   const times = messages.map(({ at }) => dayAndTime(at));
   /** When the newest one that was ever here was written. */
   const last = useRef<string | undefined>(undefined);
   const drawn = useRef(false);
-  /** What came while the reader was further up: the first of them, and how many. */
-  const [unseen, setUnseen] = useState<{ first: string; count: number } | null>(null);
+  /** What came while the reader was further up, and is still here. */
+  const [came, setCame] = useState<string[]>([]);
+  const unseen = came.length === 0 ? came : messages.filter(({ messageId, state }) => state === "shown" && came.includes(messageId)).map(({ messageId }) => messageId);
   const [said, setSaid] = useState({ words: "", about: "", name });
   // A name that was hidden since goes from here too, for good: when it comes back, that is no new message.
   if (said.name !== name) setSaid({ words: "", about: "", name });
@@ -58,7 +72,7 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
       // The last one is how it is now. A busy page hears of several at once.
       const isIn = entries.at(-1)?.isIntersecting === true;
       atEnd.current = isIn;
-      if (isIn) setUnseen(null);
+      if (isIn) setCame(NONE);
       onEnd(isIn);
     });
     watch.observe(mark);
@@ -82,12 +96,12 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
       onEnd(false);
     }
     if (isFirst) return;
-    const came = theirs.length === 0 ? [] : [theirs.length === 1 ? `New message from ${name}` : `${theirs.length} new messages from ${name}`];
+    const news = theirs.length === 0 ? [] : [`${theirs.length === 1 ? "New message" : `${theirs.length} new messages`} ${inRoom ? "in" : "from"} ${name}`];
     queueMicrotask(() => {
-      if (!isShown && theirs.length > 0) setUnseen((now) => ({ first: now?.first ?? theirs[0].messageId, count: (now?.count ?? 0) + theirs.length }));
-      setSaid({ words: [...came, ...(newest.mine && newest.state === "shown" ? ["Your message was sent"] : [])].join(". "), about: newest.messageId, name });
+      if (!isShown && theirs.length > 0) setCame((now) => [...now, ...theirs.map(({ messageId }) => messageId)]);
+      setSaid({ words: [...news, ...(newest.mine && newest.state === "shown" ? ["Your message was sent"] : [])].join(". "), about: newest.messageId, name });
     });
-  }, [messages, newest, name, toEnd, isBusy, onEnd]);
+  }, [messages, newest, name, inRoom, toEnd, isBusy, onEnd]);
 
   // A reader at the end stays there when the messages or the place to write grow, unless they are busy with one message. What
   // is above them may still be loading when the page opens, so until the reader does something the same goes for the whole page.
@@ -104,13 +118,14 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
   }, [toEnd, isBusy]);
 
   /** How much of the screen the dock covers, so that nothing the reader goes to is left behind it. */
-  const measured = useCallback((bar: HTMLDivElement | null) => {
-    if (!bar) return;
-    const tell = () => thread.current?.style.setProperty("--dock", getComputedStyle(bar).position === "sticky" ? `${bar.offsetHeight + 8}px` : "0px");
+  const measured = useCallback((dock: HTMLDivElement | null) => {
+    if (!dock) return;
+    bar.current = dock;
+    const tell = () => thread.current?.style.setProperty("--dock", getComputedStyle(dock).position === "sticky" ? `${dock.offsetHeight + 8}px` : "0px");
     const grown = new ResizeObserver(tell);
-    grown.observe(bar);
+    grown.observe(dock);
     // Read again here: the dock is there before the page around it is.
-    return () => { grown.disconnect(); thread.current?.style.removeProperty("--dock"); };
+    return () => { bar.current = null; grown.disconnect(); thread.current?.style.removeProperty("--dock"); };
   }, []);
 
   // Somebody who sends a message goes to it.
@@ -123,25 +138,24 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
   // The button lost the focus while it was busy.
   useEffect(() => { if (olderProblem !== null && focusIsFree(null)) earlier.current?.focus({ preventScroll: true }); }, [olderProblem]);
 
-  /** Puts them above what is being read, which stays where it is on the screen. */
+  /** Puts them above what is being read, which stays where it is. */
   async function showOlder() {
     const put = await older();
-    const first = list.current?.querySelector<HTMLElement>("[data-message]");
-    if (!put || !first) return;
-    const top = first.getBoundingClientRect().top;
+    if (!put) return;
     // The button will be above the older messages, or gone.
-    if (focusIsFree(above.current, list.current)) first.focus({ preventScroll: true });
+    if (focusIsFree(above.current, list.current)) list.current?.querySelector<HTMLElement>("[data-message]")?.focus({ preventScroll: true });
+    isOlder.current = true;
     flushSync(put);
-    window.scrollBy({ top: first.getBoundingClientRect().top - top, behavior: "instant" });
+    isOlder.current = false;
   }
 
   /** Goes to what came, and on from there: the button goes. When not all of it fits on the screen, the first one stands at the top. */
   function showNew() {
-    const first = list.current?.querySelector<HTMLElement>(`[data-message="${CSS.escape(unseen?.first ?? "")}"]`);
+    const first = list.current?.querySelector<HTMLElement>(`[data-message="${CSS.escape(unseen[0] ?? "")}"]`);
     toEnd();
     first?.focus({ preventScroll: true });
     if (first && first.getBoundingClientRect().top < 0) first.scrollIntoView({ block: "start" });
-    setUnseen(null);
+    setCame(NONE);
   }
 
   return (
@@ -152,26 +166,29 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
           <PressButton ref={earlier} busy={isReadingOlder} onClick={() => void showOlder()}>Show earlier messages</PressButton>
         </div>
       ) : null}
+      <KeptPlace list={list} dock={bar} isOlder={isOlder} messages={messages} />
       <ol ref={list} aria-label="Messages" className={styles.messages}>
         {messages.map((message, index) => {
           const { day, time } = times[index];
           const isNewDay = index === 0 || times[index - 1].day !== day;
+          const by = "by" in message && !message.mine ? message.by : null;
+          const isNamed = by !== null && (isNewDay || !isSamePerson(by, messages[index - 1]));
           return (
             <Fragment key={message.messageId}>
               {isNewDay ? <li className={styles.day}>{day}</li> : null}
               <li data-message={message.messageId} data-mine={message.mine || undefined} tabIndex={-1} className="focus-ring">
-                <MessageItem message={message} time={time} accountId={accountId} name={name} isSeen={message.messageId === seenByOther} onDeleted={onDeleted} />
+                <MessageItem message={message} time={time} accountId={accountId} name={by ? nameOf(by) : name} writer={isNamed ? by : null} inRoom={inRoom} isSeen={message.messageId === seenByOther} onDeleted={onDeleted} onApart={onApart} />
               </li>
             </Fragment>
           );
         })}
       </ol>
       {children}
-      {messages.length === 0 && onTheirWay === 0 ? <p className="text-control text-ink-soft">{chat.state === "closed" ? "There is nothing to show here." : "No messages here yet."}</p> : null}
+      {messages.length === 0 && onTheirWay === 0 ? <p className="text-control text-ink-soft">{gone || chat.state === "closed" ? "There is nothing to show here." : inRoom ? "Nothing to show here yet. What was written before you came into the club isn’t shown." : "No messages here yet."}</p> : null}
       {/* A new part each time, because the same words twice are said once. */}
       <p role="status" className="sr-only"><span key={said.about}>{said.words}</span></p>
       {foot}
-      {unseen ? <div className={styles.news}><PressButton tone={dock ? "secondary" : "primary"} onClick={showNew}>{unseen.count === 1 ? "1 new message" : `${unseen.count} new messages`}</PressButton></div> : null}
+      {unseen.length > 0 ? <div className={styles.news}><PressButton tone={dock ? "secondary" : "primary"} onClick={showNew}>{unseen.length === 1 ? "1 new message" : `${unseen.length} new messages`}</PressButton></div> : null}
       {dock ? <div ref={measured} className={styles.dock}>{dock}</div> : null}
       <div ref={end} className={styles.end} />
     </div>

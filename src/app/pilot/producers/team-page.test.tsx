@@ -4,7 +4,7 @@ import { PRODUCER_REFUSALS, type ProducerRole } from "@/domains/pilot/producers/
 import { cleanup } from "@/test/render";
 
 import ManageProducersPage from "./manage/page";
-import { accept, alertText, comeBack, dialog, endTest, labelled, lost, press, pressLabelled, pretendProducers, run, settle, show, status, text, title, type Who } from "./producers-test-helpers";
+import { accept, alertText, button, comeBack, dialog, endTest, labelled, lost, press, pressLabelled, pretendProducers, run, settle, show, status, text, title, type Who } from "./producers-test-helpers";
 import { TeamPage } from "./team-page";
 
 let server: ReturnType<typeof pretendProducers>;
@@ -42,6 +42,45 @@ describe("a team's page", () => {
       "Name of bo_test @bo_test wrote a post", "Name of ana_test @ana_test changed the page", "Name of bo_test @bo_test joined as a writer",
       "Name of ana_test @ana_test invited Name of bo_test @bo_test as a writer", "A moderator accepted Name of ana_test @ana_test as a manager. That started the team",
     ]);
+  });
+
+  it("opens a post from the row that says who wrote it, until somebody deletes it", async () => {
+    await joins(bo);
+    const writes = async (who: Who) => {
+      const post = await server.world.writePost(who.accountId, pageId);
+      return post.ok ? post.value : post.refusal;
+    };
+    const [theirs, mine] = [await writes(bo), await writes(ana)];
+    const links = () => [...document.querySelectorAll('section[aria-labelledby="team-history"] a')].map((link) => [link.getAttribute("href"), link.textContent!.replace(/Today, .*$/, "")]);
+    await open(<TeamPage id={pageId} />);
+    expect(links()).toEqual([[`/pilot/feed/post?id=${mine}`, "Name of ana_test @ana_test wrote a post"], [`/pilot/feed/post?id=${theirs}`, "Name of bo_test @bo_test wrote a post"]]);
+    const theirLink = document.querySelector<HTMLElement>(`a[href$="${theirs}"]`)!;
+    theirLink.focus();
+    await comeBack();
+    expect(document.activeElement).toBe(theirLink);
+    await server.world.deletePost(ana.accountId, theirs);
+    await comeBack();
+    expect([links().map(([href]) => href), document.activeElement?.textContent]).toEqual([[`/pilot/feed/post?id=${mine}`], "What was done"]);
+    expect(section("team-history").slice(0, 3).map((row) => row!.replace(/Today, .*$/, ""))).toEqual([
+      "Name of ana_test @ana_test deleted a post", "Name of ana_test @ana_test wrote a post", "Name of bo_test @bo_test wrote a post",
+    ]);
+    // Only the row that opens something looks like a link.
+    expect([...document.querySelectorAll('section[aria-labelledby="team-history"] .underline')].map((words) => [words.closest("a")?.getAttribute("href"), words.textContent])).toEqual([[`/pilot/feed/post?id=${mine}`, "wrote a post"]]);
+  });
+
+  it("has no link for a post while the database doesn't say which one it was", async () => {
+    await server.world.writePost(ana.accountId, pageId);
+    const read = server.world.as.bind(server.world);
+    vi.spyOn(server.world, "as").mockImplementation((who) => {
+      const port = read(who);
+      return { run: port.run.bind(port), read: async (query) => {
+        const answer = await port.read(query);
+        if (answer.ok && "rows" in answer.value) for (const row of answer.value.rows) if ("itemId" in row) row.itemId = null;
+        return answer;
+      } };
+    });
+    await open(<TeamPage id={pageId} />);
+    expect([section("team-history")[0], document.querySelectorAll("li a").length]).toEqual([expect.stringContaining("wrote a post"), 0]);
   });
 
   it("gives a writer nothing to change but their own place", async () => {
@@ -161,6 +200,20 @@ describe("a team's page", () => {
     await server.world.writePost(ana.accountId, pageId);
     await comeBack();
     expect(section("team-history")).toHaveLength(72);
+  });
+
+  it("goes on at the first row that a second try brought, and at the button while there is none", async () => {
+    for (let count = 0; count < 70; count += 1) await server.world.writePost(ana.accountId, pageId);
+    await open(<TeamPage id={pageId} />);
+    server.nextRead = [lost(), lost()];
+    button("Show more")!.focus();
+    await press("Show more");
+    for (const found of [() => button("Try again"), () => document.querySelectorAll('section[aria-labelledby="team-history"] li')[50]]) {
+      expect(document.activeElement).toBe(button("Try again"));
+      await press("Try again");
+      expect(document.activeElement).toBe(found());
+    }
+    expect(section("team-history")).toHaveLength(71);
   });
 
   it("says why it is hidden, and keeps away who isn't on the team", async () => {

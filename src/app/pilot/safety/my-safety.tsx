@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import Link from "next/link";
 
 import { REASONS, type SafetyRead } from "@/domains/pilot/safety/port";
+import { guarded } from "@/lib/pilot/guarded-link";
 
 import { CARD, PRIMARY_LINK } from "../setup/setup-api";
 import { DESK } from "./desk/desk-words";
 import { HeldPeople } from "./held-people";
 import { readSafety, type Refused } from "./safety-api";
+import type { SafetyListFilterConfig } from "./safety-filters";
 import { SafetyList } from "./safety-list";
 import styles from "./safety.module.css";
 import { aKind, because, capital, noticeWords, OUTCOMES, suspensionWords, when } from "./safety-words";
@@ -52,7 +54,7 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
     return (
       <section className={CARD}>
         <p className="text-control">{refused.words}</p>
-        <Link href="/pilot/people/join" className={`mt-md ${PRIMARY_LINK}`}>Join</Link>
+        <Link href="/pilot/people/join" onClick={guarded("/pilot/people/join")} className={`mt-md ${PRIMARY_LINK}`}>Join</Link>
       </section>
     );
   }
@@ -64,7 +66,7 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
     <Moved value={moved}>
       <div className="grid gap-lg" onClickCapture={settledPress}>
         {failed}
-        {standing.moderator && !standing.suspension ? <Link href={DESK} className="inline-flex min-h-11 items-center justify-self-start text-control font-semibold underline focus-ring">Open the moderation desk</Link> : null}
+        {standing.moderator && !standing.suspension ? <Link href={DESK} onClick={guarded(DESK)} className="inline-flex min-h-11 items-center justify-self-start text-control font-semibold underline focus-ring">Open the moderation desk</Link> : null}
         {standing.suspension ? (
           <section className="rounded-card border border-risk-ink bg-risk-wash p-md text-control text-risk-ink">
             <h2 className="font-semibold">{suspensionWords(standing.suspension)}</h2>
@@ -80,12 +82,31 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
   );
 }
 
+type MyReportRow = SafetyRead<"reports">["rows"][number];
+type MyNoticeRow = SafetyRead<"notices">["rows"][number];
+
+const REPORT_CATEGORIES = [
+  { id: "waiting", label: "Waiting for a moderator", match: (row: MyReportRow) => row.outcome === "waiting" },
+  { id: "closed", label: "Closed", match: (row: MyReportRow) => row.outcome !== "waiting" },
+] as const;
+
 function Reports({ accountId, check }: { accountId: string; check: number }) {
   const list = useSafetyPages({ view: "reports" }, accountId, check);
+  const filter = useMemo<SafetyListFilterConfig<MyReportRow>>(() => ({
+    searchLabel: "Search your reports",
+    placeholder: "Item, reason, note or status",
+    clearSearchLabel: "Clear reports search",
+    categoryLabel: "Filter reports",
+    allCategoryLabel: "All reports",
+    categories: REPORT_CATEGORIES,
+    singular: "report",
+    plural: "reports",
+    textOf: (row) => `${capital(aKind(row.kind))} ${REASONS[row.reason]} ${row.note ?? ""} ${OUTCOMES[row.outcome]} Reported ${when(row.at)}${row.decidedAt === null ? "" : ` Closed ${when(row.decidedAt)}`}`,
+  }), []);
   return (
     <SafetyList
       title="Your reports" about="What you reported, and what came of it." empty="You haven’t reported anything." older="Show earlier reports"
-      list={list}
+      list={list} filter={filter}
     >
       {(row) => (
         <>
@@ -101,11 +122,19 @@ function Reports({ accountId, check }: { accountId: string; check: number }) {
 
 function Notices({ accountId, check }: { accountId: string; check: number }) {
   const list = useSafetyPages({ view: "notices" }, accountId, check);
+  const filter = useMemo<SafetyListFilterConfig<MyNoticeRow>>(() => ({
+    searchLabel: "Search decisions",
+    placeholder: "Decision, reason or date",
+    clearSearchLabel: "Clear decisions search",
+    singular: "decision",
+    plural: "decisions",
+    textOf: (row) => `${noticeWords(row)} ${row.rule === null ? "" : because(row.rule)} Decided ${when(row.at)}`,
+  }), []);
   return (
     <SafetyList
       title="Decisions about you" empty="There are none."
       about="If a moderator hides something you wrote, warns you or suspends you, it is listed here. What is decided about a club, an event, a lesson or a page is not."
-      older="Show earlier decisions" list={list}
+      older="Show earlier decisions" list={list} filter={filter}
     >
       {(row) => (
         <>

@@ -101,6 +101,10 @@ describe("what a person is told", () => {
     };
     const parse = (value: object) => SAFETY_VIEWS.case.safeParse(value).success;
     expect(parse(read)).toBe(true);
+    // Until somebody can post as a page, the database says nothing of it.
+    expect(SAFETY_VIEWS.case.parse(read).writtenAs).toBeNull();
+    const writtenAs = { pageId: uuid(6), name: "Example Estate" };
+    expect([parse({ ...read, writtenAs }), parse({ ...read, writtenAs: { ...writtenAs, by: uuid(5) } })]).toEqual([true, false]);
     expect(parse({ ...read, reports: { rows: [{ ...row, by: uuid(5) }], next: null } })).toBe(false);
     expect(parse({ ...read, conversation: [] })).toBe(false);
   });
