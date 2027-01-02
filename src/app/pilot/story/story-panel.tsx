@@ -53,11 +53,11 @@ export function StoryPanel({ wineId, editionId: chosen, accountId }: WinePanelPr
   // Until the story was read again, the buttons would have their old words.
   const busy = sending ?? (isBehind && last ? last.command.kind : null);
 
-  // The button that was pressed moves down or goes, so the reader goes on at the first entry it brought, or can try again.
+  // The button that was pressed moves down or goes, so the reader goes on at the first entry it brought, or can try again. It can also bring none: what was left went meanwhile.
   useEffect(() => {
     if (answered === null || !focusIsFree(button.current, heading.current)) return;
     const first = answered.first && list.current?.querySelector<HTMLElement>(`[data-entry="${CSS.escape(entryKey(answered.first))}"]`);
-    (first ?? retry.current ?? button.current)?.focus({ preventScroll: true });
+    (first ?? retry.current ?? button.current ?? list.current?.querySelector<HTMLElement>("li:last-of-type"))?.focus({ preventScroll: true });
   }, [answered]);
 
   async function readOlder() {

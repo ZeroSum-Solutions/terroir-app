@@ -10,6 +10,12 @@ import { entryKey } from "./use-story";
 export const SEEN_AFTER_MS = 1_000;
 /** The whole line, with room for how a browser rounds. */
 const WHOLE = 0.99;
+/** What a bar covers at the top and at the bottom of the screen, as the page itself says it for scrolling. */
+function uncovered(): string {
+  const { scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(document.documentElement);
+  const [top, bottom] = [scrollPaddingTop, scrollPaddingBottom].map((edge) => -parseFloat(edge) || 0);
+  return `${top}px 0px ${bottom}px 0px`;
+}
 
 /**
  * Calls `onSeen` when the reader leaves the story, if every new entry of the whole wine had been on the screen by then. Not
@@ -34,25 +40,44 @@ export function useSeen(list: RefObject<HTMLElement | null>, rows: StoryEntry[] 
     // One that came after the first page was read isn't in the count, and the mark doesn't cover it.
     const fresh = rows.filter((row) => row.isNew && row.arrivedAt <= readTo).map(entryKey);
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
-    const observer = new IntersectionObserver((changes) => {
+    const notice: IntersectionObserverCallback = (changes) => {
       for (const { intersectionRatio, target } of changes) {
         const key = (target as HTMLElement).dataset.new!;
         clearTimeout(timers.get(key));
         // `isIntersecting` is also true for a sliver, in the first word about each line.
         if (intersectionRatio >= WHOLE) timers.set(key, setTimeout(() => {
+          if (turn()) return;
           seen.current.add(key);
           if (fresh.length >= newCount && fresh.every((one) => seen.current.has(one))) due.current = { readTo, count: newCount };
         }, SEEN_AFTER_MS));
       }
-    }, { threshold: WHOLE });
+    };
+    let observer: IntersectionObserver | null = null, rootMargin = "";
     // The line with the date, because a long entry may never fit on a phone.
     const lines = list.current.querySelectorAll("[data-new]");
-    const stop = () => { observer.disconnect(); timers.forEach(clearTimeout); };
+    const stop = () => { observer?.disconnect(); timers.forEach(clearTimeout); };
     // The observer doesn't say that the tab was hidden. It tells of each line again once it is asked anew.
-    const look = () => { stop(); if (document.visibilityState !== "hidden") lines.forEach((line) => observer.observe(line)); };
+    const look = () => {
+      stop();
+      if (document.visibilityState === "hidden") return;
+      rootMargin = uncovered();
+      observer = new IntersectionObserver(notice, { threshold: WHOLE, rootMargin });
+      for (const line of lines) observer.observe(line);
+    };
+    // A bar can come after the story, or go: nothing tells of it, so each line is asked again before it counts, and so is a screen that moves.
+    const turn = () => {
+      const hasChanged = uncovered() !== rootMargin;
+      if (hasChanged) look();
+      return hasChanged;
+    };
     look();
     document.addEventListener("visibilitychange", look);
-    return () => { document.removeEventListener("visibilitychange", look); stop(); };
+    for (const moves of ["resize", "scroll"]) window.addEventListener(moves, turn, { passive: true });
+    return () => {
+      document.removeEventListener("visibilitychange", look);
+      for (const moves of ["resize", "scroll"]) window.removeEventListener(moves, turn);
+      stop();
+    };
   }, [list, rows, watch]);
 
   useEffect(() => {

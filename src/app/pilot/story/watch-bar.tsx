@@ -5,6 +5,7 @@ import Link from "next/link";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { NEW_COUNT_MAX, type Watch } from "@/domains/pilot/story/port";
+import { guarded } from "@/lib/pilot/guarded-link";
 
 import { focusIsFree } from "../safety/free-focus";
 import { useSettledPress } from "../safety/settled-press";
@@ -59,7 +60,7 @@ export function WatchBar({ children, isOffered, hasButtons, watch, busy, problem
           {watch && watch.newCount > 0 ? <PressButton size="sm" busy={busy === "mark_read"} disabled={busy !== null} onClick={onRead}>Mark all as read</PressButton> : null}
         </div>
       ) : null}
-      {problem ? <p role="alert" className={styles.alert}>{problem.words}{wayOn ? <> <Link href={wayOn.href} className={`${styles.link} focus-ring`}>{wayOn.words}</Link></> : null}</p> : null}
+      {problem ? <p role="alert" className={styles.alert}>{problem.words}{wayOn ? <> <Link href={wayOn.href} onClick={guarded(wayOn.href)} className={`${styles.link} focus-ring`}>{wayOn.words}</Link></> : null}</p> : null}
     </>
   );
 }
