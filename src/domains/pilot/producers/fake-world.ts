@@ -93,8 +93,8 @@ export abstract class HeldWorld implements ProducersWorld {
   protected readonly photos = new Map<string, { owner: string; usedOn: string | null }>();
   protected readonly follows = new Set<string>();
   private readonly blocks = new Set<string>();
-  /** The posts and lessons that stand, with the team and the person that wrote each. */
-  private readonly written = new Map<string, { item: Item; pageId: string; teamId: string; memberId: string }>();
+  /** The posts and lessons, with the team and the person that wrote each. A deleted post leaves nothing, a deleted lesson leaves its row. */
+  private readonly written = new Map<string, { item: Item; pageId: string; teamId: string; memberId: string; deleted: boolean }>();
   private switchedOn = true;
   private last = 0;
 
@@ -160,9 +160,10 @@ export abstract class HeldWorld implements ProducersWorld {
   async changeLesson(accountId: string, lessonId: string) {
     return settle(() => {
       const { account, memberId } = this.joined(accountId);
-      const { pageId, teamId } = this.changeable("lesson", "change", accountId, memberId, lessonId);
+      const { pageId, teamId, deleted } = this.changeable("lesson", "change", accountId, memberId, lessonId);
       this.acting(account, pageId, "teach");
       this.standing(account, true);
+      if (deleted) return refuse("PRODUCER_NOT_FOUND");
       this.note(teamId, "lesson_changed", memberId, { itemId: lessonId });
     });
   }
@@ -173,7 +174,7 @@ export abstract class HeldWorld implements ProducersWorld {
       const { team } = this.acting(account, pageId, item === "post" ? "announce" : "teach");
       this.standing(account, true);
       const itemId = crypto.randomUUID();
-      this.written.set(itemId, { item, pageId, teamId: team.claimId, memberId });
+      this.written.set(itemId, { item, pageId, teamId: team.claimId, memberId, deleted: false });
       this.note(team.claimId, `${item}_written`, memberId, { itemId });
       return itemId;
     });
@@ -181,15 +182,17 @@ export abstract class HeldWorld implements ProducersWorld {
   private deleteAs(item: Item, accountId: string, itemId: string) {
     return settle(() => {
       const { account, memberId } = this.joined(accountId);
-      const { pageId, teamId, memberId: writer } = this.changeable(item, "delete", accountId, memberId, itemId);
+      const it = this.changeable(item, "delete", accountId, memberId, itemId);
       // Nothing else is asked of whoever wrote it, or they could never take it back.
-      if (writer !== memberId && account.suspended) {
+      if (it.memberId !== memberId && account.suspended) {
         // Somebody who is suspended doesn't hear that a hidden page has a post. Of a lesson they know it from Learn's own list.
-        if (item === "post") this.pageFor(accountId, pageId);
+        if (item === "post") this.pageFor(accountId, it.pageId);
         return refuse("SAFETY_SUSPENDED");
       }
-      this.written.delete(itemId);
-      this.note(teamId, `${item}_deleted`, memberId, { itemId });
+      if (it.deleted) return;
+      if (item === "post") this.written.delete(itemId);
+      it.deleted = true;
+      this.note(it.teamId, `${item}_deleted`, memberId, { itemId });
     });
   }
   /** What this person may change or delete now. Anything else is as if it weren't there. */

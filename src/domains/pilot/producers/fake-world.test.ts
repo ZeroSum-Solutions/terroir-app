@@ -195,28 +195,52 @@ function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld
       ]);
     });
 
-    it("is known for a lesson too: its writer and every manager change and delete it, and nothing of it is readable while the page is hidden", async () => {
-      const { mia, will, pageId } = await withTeam();
+    describe("for a lesson", () => {
       const gone = { ok: false, refusal: "PRODUCER_NOT_FOUND" }, done = { ok: true }, suspended = { ok: false, refusal: "SAFETY_SUSPENDED" };
-      const teach = async (who: Hands) => {
+      const teach = async (who: Hands, pageId: string) => {
         const lesson = await world().writeLesson(who.accountId, pageId);
         return lesson.ok ? lesson.value : lesson.refusal;
       };
-      const [wills, mias] = [await teach(will), await teach(mia)];
       const change = (who: Hands, id: string) => world().changeLesson(who.accountId, id), drop = (who: Hands, id: string) => world().deleteLesson(who.accountId, id);
-      const stranger = await member("stranger");
-      expect([await change(stranger, wills), await change(will, mias), await drop(will, mias), await world().deletePost(will.accountId, wills)]).toEqual([gone, gone, gone, gone]);
-      expect([await change(will, wills), await change(mia, wills)]).toMatchObject([done, done]);
-      await world().setHidden(pageId, true);
-      expect([await change(will, wills), await teach(will)]).toEqual([{ ok: false, refusal: "PRODUCER_HIDDEN" }, "PRODUCER_HIDDEN"]);
-      // Learn's own list still tells a manager of it, so it is said why they can't.
-      await world().setStanding(mia.accountId, { suspended: true });
-      expect([await drop(mia, wills), await drop(mia, mias), await drop(will, wills), await drop(will, wills)]).toMatchObject([suspended, done, done, gone]);
       const by = ({ memberId }: Hands) => ({ state: "member", memberId });
-      expect((await will.read({ view: "history", id: pageId })).rows.slice(0, 6)).toMatchObject([
-        { act: "lesson_deleted", by: by(will), itemId: wills }, { act: "lesson_deleted", by: by(mia), itemId: mias }, { act: "lesson_changed", by: by(mia), itemId: wills },
-        { act: "lesson_changed", by: by(will), itemId: wills }, { act: "lesson_written", by: by(mia), itemId: mias }, { act: "lesson_written", by: by(will), about: null, itemId: wills },
-      ]);
+
+      it("is known to the team, and its writer and every manager change and delete it", async () => {
+        const { mia, will, pageId } = await withTeam();
+        const [wills, mias] = [await teach(will, pageId), await teach(mia, pageId)];
+        for (const not of [change(await member("stranger"), wills), change(will, mias), drop(will, mias), world().deletePost(will.accountId, wills)]) expect(await not).toEqual(gone);
+        expect([await change(will, wills), await change(mia, wills), await drop(mia, wills), await drop(mia, mias)]).toMatchObject([done, done, done, done]);
+        // The row of a removed lesson stays. So removing it again is no news, and nobody can change it any more.
+        expect([await drop(mia, wills), await drop(will, wills), await change(mia, wills)]).toMatchObject([done, done, gone]);
+        expect((await will.read({ view: "history", id: pageId })).rows.slice(0, 7)).toMatchObject([
+          { act: "lesson_deleted", by: by(mia), itemId: mias }, { act: "lesson_deleted", by: by(mia), itemId: wills },
+          { act: "lesson_changed", by: by(mia), itemId: wills }, { act: "lesson_changed", by: by(will), itemId: wills },
+          { act: "lesson_written", by: by(mia), itemId: mias }, { act: "lesson_written", by: by(will), about: null, itemId: wills }, { act: "joined" },
+        ]);
+      });
+
+      it("asks for the page, the switch and the person to write or to change one, and only for a suspension to remove a colleague's", async () => {
+        const { mia, will, pageId } = await withTeam();
+        const [wills, mias] = [await teach(will, pageId), await teach(mia, pageId)];
+        const refused = async (why: string) => expect([await teach(will, pageId), await change(will, wills)]).toEqual([why, { ok: false, refusal: why }]);
+        for (const { accountId } of [mia, will]) await world().setStanding(accountId, { suspended: true });
+        await refused("SAFETY_SUSPENDED");
+        await world().setSwitch(false);
+        await refused("SAFETY_NOT_OPEN");
+        await world().setHidden(pageId, true);
+        await refused("PRODUCER_HIDDEN");
+        // Learn's own list still tells a manager of it, so it is said why they can't.
+        expect([await drop(mia, wills), await drop(mia, mias), await drop(will, wills), await drop(mia, wills)]).toMatchObject([suspended, done, done, suspended]);
+        await world().setSwitch(true);
+      });
+
+      it("is over with its team, also for somebody who leads the next one", async () => {
+        const { will, pageId, claimId } = await withTeam();
+        const [lesson, posted] = [await teach(will, pageId), await post(will, pageId)];
+        await endTeam(claimId, false);
+        await decide(await claim(will, pageId));
+        expect([await change(will, lesson), await drop(will, lesson), await world().deletePost(will.accountId, posted)]).toEqual([gone, gone, gone]);
+        expect(await acts(will, pageId)).toEqual(["team_started"]);
+      });
     });
 
     it("is never told to anybody else, and not to the next team", async () => {

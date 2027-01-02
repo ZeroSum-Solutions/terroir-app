@@ -55,12 +55,12 @@ import { PRODUCER_ROLES } from "./rules";
  *   needs, such as a claimant, is looked up: `use_allowance` locks the signed-in account, whoever it is asked about. These never
  *   ask it: leaving, taking back a claim or an invitation, saying no to one, and deleting a post or a lesson. So age, consent,
  *   suspension, the switch, an allowance and a hidden page refuse none of them, except that somebody who is suspended can't take
- *   back an invitation or delete a colleague's post. Where a role is needed they ask `page_role` and not `assert_page_act`, and
- *   who has none gets the same answer from both. Moderators' commands ask only what MODERATORS says.
+ *   back an invitation or delete what a colleague wrote. Where a role is needed they ask `page_role` and not `assert_page_act`,
+ *   and who has none gets the same answer from both. Moderators' commands ask only what MODERATORS says.
  *   Somebody who is SUSPENDED does nothing for a team and reads nothing of it: `team`, `history`, `withdraw_invite` and, for a
- *   manager, deleting a post that a colleague wrote are SAFETY_SUSPENDED. A hidden page and its posts are not found. They can
- *   still read `mine`, `my_claims` and `my_invites`, delete a post of their own, and leave, take back a claim or say no, or they
- *   could never go. For a page's lesson the rules of Learn's port count.
+ *   manager, deleting a post or a lesson that a colleague wrote are SAFETY_SUSPENDED. A hidden page and its posts are not found.
+ *   They can still read `mine`, `my_claims` and `my_invites`, delete a post or a lesson of their own, and leave, take back a claim
+ *   or say no, or they could never go. The refusals of a page's lesson are those of Learn's port.
  * WHAT A SCREEN SHOWED. An old tab must not do to a new thing what its reader decided about an earlier one. So a command names
  *   the claim, the invitation or the place on the team by its own id, which is checked under the page's lock. Every new claim,
  *   invitation and place has another id, also for the same person in the same role. An invitation or a claim that is another by

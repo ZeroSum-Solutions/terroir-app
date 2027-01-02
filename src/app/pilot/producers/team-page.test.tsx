@@ -109,6 +109,7 @@ describe("a team's page", () => {
     await open(<TeamPage id={pageId} />, bo);
     expect([...document.querySelectorAll("section button")]).toEqual([]);
     expect([...document.querySelectorAll("a")].map((link) => link.textContent)).toEqual(["See the page", "Write a lesson", "Your producers"]);
+    expect(text()).toContain("You are a writer. A writer posts and writes lessons for the page, and sees the team and what was done.");
     expect(section("team-people")).toHaveLength(3);
   });
 

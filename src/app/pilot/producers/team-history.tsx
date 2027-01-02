@@ -38,7 +38,8 @@ function deed({ act, about, role }: Row): ReactNode {
 
 /**
  * The post or the lesson that a row is about, unless a row above says that it is gone. One that went since the list was read is missed on its
- * own page. While a moderator hides the producer's page, its team still reads the posts and nobody the lessons.
+ * own page, and so is one that a moderator hid by itself, which no row tells. While the producer's page is hidden, its team still reads the
+ * posts and nobody the lessons.
  */
 function itemOf({ act, itemId }: Row, rows: Row[], pageHidden: boolean): string | null {
   if (itemId === null || rows.some((other) => other.itemId === itemId && (other.act === "post_deleted" || other.act === "lesson_deleted"))) return null;
