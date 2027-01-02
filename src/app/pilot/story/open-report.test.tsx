@@ -228,6 +228,6 @@ describe("an open report", () => {
     if (stays) await press("Not now");
     await settle();
     expect(entries()).toBe(0);
-    expect(page.innerHTML === "").toBe(code === "STORY_NOT_FOUND" || code === "age_needed");
+    expect([page.querySelector("h2")?.textContent, page.querySelector('[role="alert"]') !== null]).toEqual(["Story", true]);
   });
 });

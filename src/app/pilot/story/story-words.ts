@@ -5,6 +5,9 @@ import type { StoryDate, StoryEntry, StoryKind, StorySource } from "@/domains/pi
 /** A story in plain words. A statement is the wine's page or a vintage that was added: nothing published elsewhere is connected yet. */
 export const KINDS: Record<StoryKind, string> = { wine_statement: "Wine record", wine_review: "Review", post: "Post", club_event: "Tasting", lesson: "Lesson" };
 
+/** A tasting to come stands on top of the story, so its kind says that it is still ahead. */
+export const tastingWords = ({ startsAt }: Pick<EventTime, "startsAt">, now: number) => (Date.parse(startsAt) > now ? "Coming tasting" : KINDS.club_event);
+
 export const SEEN_BY: Record<Audience, string> = {
   everyone: "Yours, open to everyone", members: "Yours, for members", followers: "Yours, for your followers", only_me: "Only you can see this",
 };

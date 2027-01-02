@@ -75,6 +75,30 @@ describe("watching a wine", () => {
     expect(button("Watch this wine")).toBeDefined();
   });
 
+  it("keeps the focus in the story when the button it was on goes with the wine", async () => {
+    const server = pretendStory();
+    await open();
+    server.next = [Response.json({ code: "STORY_NOT_FOUND" }, { status: 404 })];
+    button("Watch this wine")!.focus();
+    await press("Watch this wine");
+    expect([button("Watch this wine"), button("Stop watching"), document.activeElement]).toEqual([undefined, undefined, document.querySelector("h2")]);
+  });
+
+  it("says only once that the wine is gone when a press and the older entries were both refused", async () => {
+    const server = pretendStory();
+    for (let n = 0; n <= STORY_PAGE; n += 1) server.post();
+    await open();
+    const gone = () => Response.json({ code: "STORY_NOT_FOUND" }, { status: 404 });
+    server.nextSent = [gone()];
+    await press("Watch this wine");
+    expect(alert()).toContain("We can't find that wine.");
+    server.next = [gone()];
+    await press("Show older entries");
+    expect([document.querySelectorAll('[role="alert"]').length, alert()]).toEqual([1, expect.stringContaining("We can't find that wine.")]);
+    await press("Try again");
+    expect([alert(), button("Watch this wine")]).toEqual([undefined, expect.anything()]);
+  });
+
   it("asks who is signed in when it was refused for somebody else", async () => {
     const server = pretendStory();
     const rechecks = vi.fn();

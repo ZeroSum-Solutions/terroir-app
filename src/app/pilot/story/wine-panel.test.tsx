@@ -8,13 +8,14 @@ import { cleanup, mount } from "@/test/render";
 import { ana, askedToLeave, barolo, bo, button, focusAround, heldBack, loseFocus, member, openPanel as open, otherField, press, pretendStory, settle, uuid, watched, y2015, y2016 } from "./story.test-helper";
 import { WinePanel } from "./wine-panel";
 
-afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); otherField().remove(); });
+afterEach(async () => { await cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); otherField().remove(); });
 
 const entries = () => [...document.querySelectorAll("li")];
 const reports = () => document.querySelectorAll('button[aria-label^="Report"]');
 
 describe("the story on a wine page", () => {
   it("shows the date, the kind and the source of every entry, from new to old", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-26T12:00:00Z"));
     const server = pretendStory();
     server.statement("1998-03");
     server.statement(null);
@@ -25,12 +26,23 @@ describe("the story on a wine page", () => {
     await open();
     const seen = entries().map((entry) => entry.textContent);
     const expected = [
-      ["2027", "Rome time", "Tasting", "Invented Club", "Six from one hill"], ["2026", "Lesson", "Terroir", "Why it takes time"],
+      ["2027", "Rome time Coming tasting", "Invented Club", "Six from one hill"], ["2026", "Lesson", "Terroir", "Why it takes time"],
       ["2026", "Post", "Ana Invented", "Only you can see this"], ["2026", "Review, vintage 2015", "Bo Invented", "4.5 out of 5 stars", "Tar and roses."],
       ["1998", "Wine record, vintage 2016", "Invented Journal", "From its source, not checked", "Rated 4.1"], ["Date unknown", "Invented Journal"],
     ];
     expect(seen).toHaveLength(expected.length);
     expected.forEach((words, index) => { for (const word of words) expect(seen[index]).toContain(word); });
+  });
+
+  it("no longer calls a tasting coming once it starts while the page is open", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now: Date.parse("2027-01-10T17:59:30Z") });
+    const server = pretendStory();
+    server.tasting();
+    await open();
+    const isComing = () => entries()[0].textContent!.includes("Coming tasting");
+    expect(isComing()).toBe(true);
+    await act(async () => { vi.advanceTimersByTime(60_000); });
+    expect([isComing(), entries()[0].textContent!.includes("Tasting")]).toEqual([false, true]);
   });
 
   it("links to people, clubs and the thing itself, and leaves Terroir only for the address of the source", async () => {
@@ -107,10 +119,12 @@ describe("the story on a wine page", () => {
     await open();
     server.next = ["lost", "lost"];
     button("Show older entries")!.focus();
+    const focused = vi.spyOn(HTMLElement.prototype, "focus");
     await press("Show older entries");
     expect(entries()).toHaveLength(STORY_PAGE);
     expect(document.querySelector('[role="alert"]')!.textContent).toContain("couldn’t load");
-    expect(document.activeElement).toBe(button("Try again"));
+    // Who read on meanwhile stays where they are.
+    expect([document.activeElement, focused.mock.lastCall]).toEqual([button("Try again"), [{ preventScroll: true }]]);
     await press("Try again");
     expect(document.activeElement).toBe(button("Try again"));
     await press("Try again");
@@ -152,7 +166,7 @@ describe("the story on a wine page", () => {
     await choose(y2016);
     expect([entries().length, document.querySelector("section")!.textContent]).toEqual([0, expect.stringContaining("Loading the story…")]);
     await late.go();
-    expect(document.body.textContent).toContain("There is nothing to read about this vintage yet.");
+    expect(document.body.textContent).toContain("There is nothing to read about this vintage yet. Choose All");
     expect(server.reads.map((read) => read.editionId)).toEqual([y2015, y2016]);
   });
 
@@ -190,6 +204,24 @@ describe("the story on a wine page", () => {
       expect((await open()).page.innerHTML).toBe("");
       await cleanup();
     }
+  });
+
+  it.each([["PEOPLE_AGE_NEEDED", 403, "age"], ["not_ready", 503, "not ready"], ["STORY_NOT_FOUND", 404, "We can't find that wine."], ["age_needed", 403, "Reload the page to answer."]])("says why a press brought nothing once the story was on the page: %s", async (code, status, words) => {
+    // The server asks only a visitor for an age in this way.
+    const reader = code === "age_needed" ? null : ana, server = pretendStory(reader);
+    for (let n = 0; n <= STORY_PAGE; n += 1) server.post();
+    await open(reader);
+    server.next = [Response.json({ code }, { status })];
+    button("Show older entries")!.focus();
+    const focused = vi.spyOn(HTMLElement.prototype, "focus");
+    await press("Show older entries");
+    expect([document.querySelector("h2")?.textContent, entries().length]).toEqual(["Story", 0]);
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(words);
+    expect(document.querySelector('[role="alert"] a')?.getAttribute("href")).toBe(code === "PEOPLE_AGE_NEEDED" ? "/pilot/people/me" : undefined);
+    // The entries above it are gone, so the page comes to where the words are.
+    expect([document.activeElement, focused.mock.lastCall]).toEqual([button("Try again"), [{ preventScroll: false }]]);
+    await press("Try again");
+    expect([entries().length, document.querySelector('[role="alert"]')]).toEqual([STORY_PAGE + 1, null]);
   });
 
   it.each([[ana, 1], [null, 0]])("asks who is here when the server asks for an age as it does a visitor, unless it is one: %s", async (accountId, times) => {

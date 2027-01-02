@@ -35,5 +35,5 @@ export function useWatch(accountId: string) {
     return sent.code === "unknown" ? "unknown" : false;
   }
 
-  return { send, busy, problem };
+  return { send, busy, problem, forget: () => setProblem(null) };
 }

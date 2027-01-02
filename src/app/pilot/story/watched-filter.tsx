@@ -81,14 +81,14 @@ export function WatchedFilterBar({ rows, inputRef, fallbackFocus, query, onQuery
     : "";
 
   return (
-    <div role="search" aria-label="Filter watched wines" className="grid gap-sm">
+    <div role="search" aria-label="Filter watched wines" className="grid w-full gap-sm">
       <div className="relative">
         <Search size={18} strokeWidth={2} aria-hidden="true" className="pointer-events-none absolute left-sm top-1/2 -translate-y-1/2 text-ink-soft" />
         <input
           ref={inputRef}
           type="text"
           aria-label="Filter watched wines"
-          placeholder="Search watched wines by producer or name"
+          placeholder="Producer or name"
           autoComplete="off"
           enterKeyHint="search"
           maxLength={120}
