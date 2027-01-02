@@ -24,7 +24,7 @@ export type PhotoPickerProps = {
    * stored: the screen must not save then, or the item would go without it. The picker says in words what is wrong.
    */
   onChange: (photos: AttachedPhotos | null) => void;
-  /** True while the screen is saving. */
+  /** True while nothing may change, such as while the screen is saving. What a person wrote can still be selected and copied. */
   disabled?: boolean;
 };
 
@@ -192,9 +192,9 @@ export function PhotoPicker({ accountId, opened, most = MEDIA_MAX_PER_ITEM, onCh
               <div className="grid min-w-0 content-start gap-sm">
                 {now.state === "failed" && <p id={`${key}-why`} className="rounded-md bg-risk-wash p-sm text-control text-risk-ink">{now.message}</p>}
                 <label className="grid gap-xs text-control">What {name} shows
-                  <input type="text" value={text} maxLength={MEDIA_DESCRIPTION_MAX} disabled={disabled} aria-invalid={!storable(text) || undefined}
+                  <input type="text" value={text} maxLength={MEDIA_DESCRIPTION_MAX} readOnly={disabled} aria-invalid={!storable(text) || undefined}
                     aria-describedby={[now.state === "failed" && `${key}-why`, !storable(text) && `${key}-text`, `${id}-help`].filter(Boolean).join(" ")}
-                    className="min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled aria-invalid:border-risk-ink"
+                    className="min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring read-only:bg-surface-sunken aria-invalid:border-risk-ink"
                     onKeyDown={holdEnter} onChange={(event) => change(key, { text: event.target.value })} />
                 </label>
                 {!storable(text) && <p id={`${key}-text`} className="rounded-md bg-risk-wash p-sm text-control text-risk-ink">Some characters here can’t be saved. Type the words again.</p>}

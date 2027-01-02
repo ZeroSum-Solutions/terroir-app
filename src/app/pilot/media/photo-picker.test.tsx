@@ -515,11 +515,17 @@ describe("changing the photos of an item", () => {
     expect(picker.last()!.photos[1].description).toBe("plain text");
   });
 
-  it("turns everything off while the screen is saving", async () => {
+  it("lets nothing change while the screen is saving, and leaves the descriptions to be read and copied", async () => {
     const picker = await mount({ opened });
+    const fields = () => [...picker.box.querySelectorAll<HTMLInputElement>("input[type=text]")];
+    fields()[1].focus();
     await picker.show({ disabled: true });
-    const controls = [...picker.box.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLFieldSetElement>("button, input[type=text], fieldset")];
-    expect(controls.length).toBeGreaterThan(0);
+    const controls = [...picker.box.querySelectorAll<HTMLButtonElement | HTMLFieldSetElement>("button, fieldset")];
+    expect(controls.length).toBeGreaterThan(1);
     expect(controls.every((control) => control.disabled)).toBe(true);
+    expect(fields().map((field) => [field.readOnly, field.matches(":disabled")])).toEqual(opened.map(() => [true, false]));
+    expect(document.activeElement).toBe(fields()[1]);
+    await picker.show({ disabled: false });
+    expect(fields().every((field) => field.readOnly)).toBe(false);
   });
 });
