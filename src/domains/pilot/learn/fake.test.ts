@@ -231,14 +231,18 @@ describe("taking a lesson away", () => {
     expect([await revise(mo, lesson, words(), 2), await finish(ana, lesson)]).toEqual(["LEARN_NOT_FOUND", "LEARN_NOT_FOUND"]);
   });
 
-  it("lets a page's writer and its managers take a lesson back while suspended, with the switches off and the page hidden", async () => {
-    const byWriter = await publish(wes, asEstate), byManager = await publish(pat, asEstate);
+  it("lets a page's writer take a lesson back while suspended, and its managers only their own, with the switches off and the page hidden", async () => {
+    const byWriter = await publish(wes, asEstate), byManager = await publish(pat, asEstate), another = await publish(wes, asEstate);
     for (const who of [wes, pat]) Object.assign(learn.members.get(who)!, { suspended: true, consented: false, ageConfirmed: false, moderator: who === wes });
     Object.assign(learn.switches, { lesson: false, producer_page: false });
+    expect(await remove(pat, byWriter)).toBe("SAFETY_SUSPENDED");
     learn.producers.get(estate)!.hidden = true;
     expect([await revise(wes, byWriter), await send(pat, { kind: "publish", author: asEstate, content: words() })]).toEqual(["LEARN_NOT_AUTHOR", "LEARN_NOT_AUTHOR"]);
     expect([await remove(wes, byManager), await remove(ana, byWriter)]).toEqual(["LEARN_NOT_AUTHOR", "LEARN_NOT_AUTHOR"]);
-    expect([await remove(wes, byWriter), await remove(pat, byWriter), await remove(pat, byManager)]).toMatchObject([{ outcome: "done" }, { outcome: "unchanged" }, { outcome: "done" }]);
+    expect([await remove(pat, byWriter), await remove(wes, byWriter), await remove(pat, byWriter)]).toMatchObject(["SAFETY_SUSPENDED", { outcome: "done" }, "SAFETY_SUSPENDED"]);
+    expect([await remove(pat, byManager), await remove(pat, byManager)]).toMatchObject([{ outcome: "done" }, { outcome: "unchanged" }]);
+    learn.members.get(pat)!.suspended = false;
+    expect([await remove(pat, byWriter), await remove(pat, another)]).toMatchObject([{ outcome: "unchanged" }, { outcome: "done" }]);
   });
 
   it("closes a lesson that a moderator hid to its author too, who can still remove it", async () => {

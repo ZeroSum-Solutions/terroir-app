@@ -23,9 +23,10 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   `producer_page`. While that is off, the answer here is SAFETY_NOT_OPEN too. Its other refusals are LEARN_NOT_AUTHOR. The row
  *   keeps the team that published the lesson. Any manager of that team may change it, and so may the writer who published version
  *   1, under that very member id, while the team still runs the page (`mayChange` of the producers' port). A later team never
- *   may. `remove` and the lessons in `authoring` go by the role and `mayChange` alone, so also while the page is hidden. The
- *   page's history gets `lesson_written`, `lesson_changed` or `lesson_deleted` in the same transaction, by `note_page_act` with
- *   the lesson's id, and nothing for an `unchanged`. No answer here says which person wrote, changed or removed a lesson.
+ *   may. The lessons in `authoring` go by the role and `mayChange` alone, and so does `remove` but for a suspension (see
+ *   Writing). So both work while the page is hidden too. The page's history gets `lesson_written`, `lesson_changed` or
+ *   `lesson_deleted` in the same transaction, by `note_page_act` with the lesson's id, and nothing for an `unchanged`. No
+ *   answer here says which person wrote, changed or removed a lesson.
  * Readers. A lesson is for everyone, so nobody's block, follow or consent changes who sees it: it is one of Safety's
  *   `SHARED_KINDS`. `can_see` says no when it was removed, when a moderator hid it, and when it is by a page and the producers'
  *   `page_shows(page, team)` says no for the team that published it: the page is hidden, or that team's claim was false, whoever
@@ -45,16 +46,19 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   because it shares nothing: consent, suspension, a switch and an allowance are not asked. A visitor's progress is kept
  *   nowhere: the page offers to sign in.
  * Writing. `publish` and `revise` ask `assert_can_act(actor, 'write_lesson', 'lesson')`. `remove` asks no switch, age, consent or
- *   allowance. A suspension refuses it for a lesson of Terroir's, because a suspended moderator may not moderate, and not for a
- *   page's, where the producers lane has the same rule for posts. It wipes the content and the note of every version, for good.
- *   The rest of the rows stays.
- * Order of checks. The account, a joined profile, the operation key. Then `revise` and `remove` lock the lesson as a report and a
- *   decision do (`lock_item`). Then LEARN_NOT_AUTHOR, for any id, real or not. For a page's lesson `revise` asks `page_role` and
- *   `mayChange` for it, before `assert_page_act`, so that the page's switch tells nobody else whose lesson an id is, and once more
- *   after it, because it can wait and the role may have changed. Then `assert_can_act`, once and after all that waits, so that a
- *   suspension which came meanwhile counts too. For `finish` and `remove` the lines above take its place. Then LEARN_NOT_FOUND, but never for `remove`, which is `done` for a hidden lesson and `unchanged` for a removed one;
- *   LEARN_REQUEST_INVALID, for a `finish` of a version that was never published; LEARN_LESSON_CHANGED; LEARN_SOURCE_NEEDED;
- *   LEARN_WINE_NOT_FOUND.
+ *   allowance. A suspension refuses it for a lesson of Terroir's, because a suspended moderator may not moderate, and for a page's
+ *   lesson whose version 1 a colleague published. The member who published version 1 can still take it back. The producers lane
+ *   has the same rule for posts. It wipes the content and the note of every version, for good. The rest of the rows stays.
+ * Order of checks. The account, a joined profile, the operation key. Then LEARN_NOT_AUTHOR, for any id, real or not, and before
+ *   any wait, so that whoever may not write waits for nothing and can't tell from a wait that a lesson exists. For a page's
+ *   lesson `revise` and `remove` ask `page_role` and `mayChange` here. Then the locks (`lock_item`): for `publish`, `revise` and
+ *   `remove` the page, when it is for one, and then for `revise` and `remove` the lesson, as a report and a decision lock it.
+ *   `finish` takes neither. Then the same once more, because the role may have changed meanwhile, and only then `assert_page_act`
+ *   for `publish` and `revise`, so that the page's switch tells nobody else whose lesson an id is. Then `assert_can_act`, once
+ *   and after all that waits, so that a suspension which came meanwhile counts too. For `finish` and `remove` the lines above
+ *   take its place. Then LEARN_NOT_FOUND, but never for `remove`, which is `done` for a hidden lesson and `unchanged` for a
+ *   removed one; LEARN_REQUEST_INVALID, for a `finish` of a version that was never published; LEARN_LESSON_CHANGED;
+ *   LEARN_SOURCE_NEEDED; LEARN_WINE_NOT_FOUND.
  * Safety. The migration adds the switch `lesson`, off, the allowance below, and the kind to these helpers. `item_facts` is
  *   shared, by whoever published the newest version, and deleted once it was removed. Its words are all that a reader gets: the
  *   author, title, summary, sections, sources, the wines by name and every note that `changes` shows. It has no photos.
@@ -211,9 +215,9 @@ export const LEARN_VIEWS = {
   /**
    * `authors` is for whom this person may write: Terroir for a moderator, and each page that gives them a role and isn't hidden.
    * The rows are the lessons they may change or remove, without the removed ones. Neither: this person writes no lessons. No
-   * switch, age, consent or suspension is asked here; publishing asks. `title` is null while a moderator hides the lesson or its
-   * page: it can only be removed then. A hidden page keeps its name here, taken from the page and not from `page_name`, because
-   * only its own team gets these rows.
+   * switch, age, consent or suspension is asked here: publishing asks, and removing asks about a suspension. `title` is null
+   * while a moderator hides the lesson or its page: it can only be removed then. A hidden page keeps its name here, taken from
+   * the page and not from `page_name`, because only its own team gets these rows.
    */
   authoring: pageOf(z.strictObject({ ...published, title: stored.nullable() })).extend({ authors: z.array(lessonAuthorSchema) }),
 } as const;
