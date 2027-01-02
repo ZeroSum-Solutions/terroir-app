@@ -453,6 +453,7 @@ test("rollback checks every file of its round trips before it takes the lock or 
 /**
  * The tables that the guards of a down file look at. It reads one way of writing a guard, the one the member migrations use:
  * `if exists(select 1 from <schema>.<table>[ where ...])[ or exists(...)] then raise ..., message='<NAME>_DOWN_REQUIRES_<WHAT>';end if;`.
+ * In place of a `where`, one more table may be joined by one column of each. Then the guard looks at both.
  * A `do` block that raises in any other way is refused, and so is a guard's message outside such a block. LENT is no guard over rows: it
  * asks whether the account has lent itself the role that owns the access checks.
  */
@@ -463,10 +464,11 @@ function guardedTables(file) {
   const blocks = [...text.matchAll(/\bdo\b[^$;]*(\$\w*\$)([\s\S]*?)\1/gi)].map(([, , body]) => body).join("\n");
   const guards = [...blocks.matchAll(/ if ((?:(?! then\b)[\s\S])*) then\s+raise exception using errcode='55000',message='[A-Z]+(?:_[A-Z]+)*_DOWN_REQUIRES_[A-Z_]+';end if;/g)];
   for (const [where, sign] of [[text, /_down_requires_/gi], [blocks, /\braise\s+exception\b/gi]]) assert.equal(guards.length, [...where.matchAll(sign)].length, "a guard that this test can't read");
-  return guards.flatMap(([, condition]) => condition.split(" or ").map((part) => {
+  return guards.flatMap(([, condition]) => condition.split(" or ").flatMap((part) => {
     const table = /^exists\(select 1 from ([a-z_]+\.[a-z_]+)(?: where (?:(?!\b(?:select|from|table)\b)[^()])*)?\)$/i.exec(part)?.[1];
-    assert.ok(table, `a guard that this test can't read: ${part}`);
-    return table;
+    const both = /^exists\(select 1 from ([a-z_]+\.[a-z_]+) ([a-z]) join ([a-z_]+\.[a-z_]+) (?!\2)([a-z]) on \4\.[a-z_]+=\2\.[a-z_]+\)$/.exec(part);
+    assert.ok(table || both, `a guard that this test can't read: ${part}`);
+    return table ? [table] : [both[1], both[3]];
   }));
 }
 
@@ -479,11 +481,14 @@ test("a guard that is written another way is refused, not read as none", () => {
   assert.deepEqual(guardedTables(guard(`${one} or exists(select 1 from storage.objects where bucket_id='sample')`, `\n  ${raise}`)), ["public.sample", "storage.objects"]);
   assert.deepEqual(guardedTables(`${guard(one)}do $other$ begin\n if a then b; end if;\n if exists(select 1 from public.other) then ${raise}\nend $other$;\n`), ["public.sample", "public.other"]);
   assert.deepEqual(guardedTables(`do $$begin\n${LENT}end $$;\n${guard(one)}`), ["public.sample"]);
+  assert.deepEqual(guardedTables(guard("exists(select 1 from public.sample t join public.other r on r.id=t.id)")), ["public.sample", "public.other"]);
   for (const other of [LENT.replace("exists", "not exists"), LENT.replace(" from pg_auth_members m", " from public.sample m"), LENT + LENT]) assert.throws(() => guardedTables(`do $$begin\n${other}end $$;\n`), /can't read/, other);
   for (const other of [
     "exists(select 1\n from public.sample)", "exists(select 1 from public.sample a join public.other b on true)", "exists(select 1 from public.sample,public.other)",
     "exists(select 1 from only public.sample)", 'exists(select 1 from public."sample")', "exists(select 1 from sample)", "exists(table public.sample)", "(select count(*) from public.sample)>0",
     `${one} or n>0`, `${one} OR exists(select 1 from public.other)`, "exists(select 1 from public.sample where id in (select id from public.other))",
+    "exists(select 1 from public.sample t join public.other r on r.id=r.id)", "exists(select 1 from public.sample t join public.other r on r.id=t.id where t.a='x')", "exists(select 1 from public.sample t left join public.other r on r.id=t.id)",
+    "exists(select 1 from public.sample t join public.other r on r.id=t.id join public.third s on s.id=t.id)", "exists(select 1 from public.sample t join public.other r on r.id=t.id and false)", "exists(select 1 from public.sample t join public.other t on t.id=t.id)",
     "exists(select 1 from public.sample where a='x' union select 1 from public.other where a='y')", "exists(select 1 from public.sample where a='x' union TABLE public.other)",
   ]) assert.throws(() => guardedTables(guard(other)), /can't read/, other);
   assert.throws(() => guardedTables(guard(one, "raise exception 'SAMPLE_DOWN_REQUIRES_NO_ROWS';end if;")), /can't read/);
@@ -516,7 +521,7 @@ for (const pair of runner.ROLLBACK_ROUNDTRIP_MIGRATIONS.filter(({ refuses }) => 
     assert.deepEqual(sqlStatements(script).filter(({ control }) => control).map(({ keyword }) => keyword), ["begin", "rollback"], what);
   }
   // Every table that the guard looks at has a row here.
-  assert.deepEqual(guardedTables(down).filter((table) => !rows.some(([, row]) => row.startsWith(`insert into ${table}`))), []);
+  assert.deepEqual(guardedTables(down).filter((table) => !rows.some(([, row]) => row.split(";").some((part) => part.startsWith(`insert into ${table}(`)))), []);
   const run = (refusal) => { const events = []; return { ...runMain(["rollback", pair.name.slice(0, 4)], events, undefined, undefined, refusal), events }; };
   const good = run(`psql failed (exit 3): ERROR:  ${error}\nCONTEXT:  x`);
   assert.equal(good.error, null);

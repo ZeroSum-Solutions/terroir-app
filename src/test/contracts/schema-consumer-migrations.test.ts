@@ -122,7 +122,7 @@ function follow(state: Functions, statement: Statement): void {
   put(name, found[0], found[1].replace(/^[^(]+/, name));
 }
 
-type Migration = { name: string; up: Statement[]; down: Statement[]; made: Made[]; earlier: Functions };
+type Migration = { name: string; up: Statement[]; down: Statement[]; made: Made[]; earlier: Functions; kinds: Map<string, string> };
 const cache = new Map<string, Statement[]>();
 const readUp = (file: string) => cache.get(file) ?? cache.set(file, statements(readFileSync(join(FOLDER, file), "utf8"))).get(file)!;
 /** The functions as the migrations before this one left them. */
@@ -131,14 +131,19 @@ function earlierThan(name: string): Functions {
   for (const file of files.filter((other) => other.replace(/\.sql$/, "") < name)) for (const statement of readUp(file)) follow(state, statement);
   return state;
 }
+/** The kinds that the `_kind_check` of each table lets in, as the last of these statements wrote them. */
+const kindsOf = (list: Statement[]) => new Map(list.flatMap(({ text }) => {
+  const [, table, kinds] = new RegExp(`^alter table (${NAME}) .*add constraint \\w+_kind_check check\\(kind in\\(([^)]*)\\)\\)$`).exec(text) ?? [];
+  return table ? [[table, kinds!] as const] : [];
+}));
 /** An "alter table" with several actions reads as one statement for each. */
 const single = (list: Statement[]) => list.flatMap((statement) => {
   const [, table, actions] = /^(alter table \S+ )(.*)$/.exec(statement.head) ?? [];
   return table ? parts(actions!).map((action) => ({ ...statement, head: table + action })) : [statement];
 });
-function migration(name: string, up: string, down: string, earlier = earlierThan(name)): Migration {
+function migration(name: string, up: string, down: string, earlier = earlierThan(name), kinds = kindsOf(files.filter((other) => other.replace(/\.sql$/, "") < name).flatMap(readUp))): Migration {
   const read = single(statements(up));
-  return { name, up: read, down: single(statements(down)), made: read.map(madeBy).filter((made) => made !== undefined), earlier };
+  return { name, up: read, down: single(statements(down)), made: read.map(madeBy).filter((made) => made !== undefined), earlier, kinds };
 }
 
 /**
@@ -178,6 +183,18 @@ const BUCKET = /^(?:begin )?(?:perform pg_catalog\.set_config\('storage\.allow_d
 /** The block of a down file that refuses while rows would be lost. */
 const isGuard = (statement: Statement) => onlyLooks(statement, new RegExp(`^begin ${HOLD}$`))
   && statements(statement.bodies[0]!).some(({ text }) => /\braise exception\b[^']*('[^']*'[^']*)*?'\w*_DOWN_REQUIRES_\w+'/.test(text));
+/**
+ * The one row that a statement adds to a table, if it is of a kind that the table's check lets in since this up file and not before. So no row that was there changes.
+ * What was let in before is read from the older up files, and the down file must write the same.
+ */
+const ofNewKind = ({ up, down, kinds }: Migration, text: string) => {
+  const [, table = "", kind = ""] = new RegExp(`^(?:begin )?insert into (${NAME})\\(kind,[\\w,]+\\) values\\(('\\w+')(?:,(?:[^()]|\\([^()]*\\))*)?\\)(?: returning \\w+ into \\w+)?$`).exec(text) ?? [];
+  const before = kinds.get(table), lets = (list?: string) => parts(list ?? "").includes(kind);
+  return before !== undefined && lets(kindsOf(up).get(table)) && !lets(before) && kindsOf(down).get(table) === before ? `row kind=${kind} on ${table}` : undefined;
+};
+/** What the functions do that an up file calls for each row that is there. */
+const filling = ({ up, made }: Migration) => each(up, "select (NAME)\\(\\w+\\) from ").flatMap((name) =>
+  made.filter((one) => one.kind === "function" && one.name === name).flatMap(({ statement }) => statement.bodies.flatMap(statements)));
 /** What an up file holds before it changes tables that people use, in a block of its own. Readers take such tables in any order, so it waits for the first one only. */
 const onlyLocks = ({ head, bodies }: Statement) => head === "do $body$" && statements(bodies[0]!).every((step, i, all) => (i > 0 && i === all.length - 1
   ? step.head === "end" : new RegExp(`^${i ? "" : "begin "}lock table ${NAME}${i ? `(?:,${NAME})*` : ""} in (?:access|share row) exclusive mode${i ? " nowait" : ""}$`).test(step.head)));
@@ -278,11 +295,11 @@ const CHECKS = {
     ...opening(down).rest.filter((statement) => !DOWN.test(statement.head) && !onlyLooks(statement, BUCKET) && !isGuard(statement) && !loans(down).includes(statement)),
   ].map(({ head }) => `${head}: these checks can't read this form`),
 
-  "fills only its own tables from the rows that are there": ({ up, made }: Migration) =>
-    each(up, "select (NAME)\\(\\w+\\) from ").flatMap((name) => {
-      const by = made.find((one) => one.kind === "function" && one.name === name), own = made.filter(({ kind }) => kind === "table").map((one) => one.name);
-      const reads = made.filter(({ statement }) => / (?:stable|immutable) /.test(statement.head)).map((one) => one.name);
-      const rest = (by?.statement.bodies ?? []).flatMap(statements).map(({ head }) => head
+  "fills only its own tables from the rows that are there": (one: Migration) =>
+    each(one.up, "select (NAME)\\(\\w+\\) from ").flatMap((name) => {
+      const { made } = one, by = made.find(({ kind, name: its }) => kind === "function" && its === name), own = made.filter(({ kind }) => kind === "table").map((table) => table.name);
+      const reads = made.filter(({ statement }) => / (?:stable|immutable) /.test(statement.head)).map((reader) => reader.name);
+      const rest = (by?.statement.bodies ?? []).flatMap(statements).map(({ head, text }) => (ofNewKind(one, text) ? head.replace(/\binsert into \S+?(?=\()/, "") : head)
         .replace(new RegExp(`\\b(?:insert into|delete from) (${NAME})`, "g"), (all, table) => (own.includes(table) ? "" : all))
         .replace(new RegExp(`\\b(${NAME})\\(`, "g"), (all, called) => (reads.includes(called) ? "(" : all)));
       return by && !rest.some((head) => CHANGES.test(head)) ? [] : [`${name}: fills more than the tables made here`];
@@ -309,6 +326,7 @@ const CHECKS = {
     const sum = new Map<string, number>(), constraints = "alter table (NAME drop constraint \\w+)";
     for (const statement of up) count(sum, statement);
     for (const kind of answersOf(one)) sum.set(`row kind=${kind} on ${ANSWERS}`, 1);
+    for (const { text } of filling(one)) { const row = ofNewKind(one, text); if (row) sum.set(row, 1); }
     // A foreign key may go when the up file gives the same table another one for it, and the down file puts it back.
     const swapped = each(up, "alter table (NAME drop constraint \\w+_fkey)").filter((thing) => each(down, "alter table (NAME add constraint \\w+)").includes(thing.replace(" drop ", " add "))
       && each(up, "alter table (NAME) add constraint \\w+_fkey foreign key").includes(thing.split(" ")[0]!));
@@ -490,6 +508,21 @@ create function shop.fold(p text) returns text language sql immutable set search
     for (const bad of ["insert into public.people(id) select p.actor_id", "delete from public.actors", "update public.actors set email=null", `${good};select public.left()`])
       expect(fill(bad)).toEqual(["shop.fill: fills more than the tables made here"]);
     expect(fill(good, "public.is_member")).toEqual(["public.is_member: fills more than the tables made here"]);
+  });
+
+  it("lets it add rows of a new kind to an older table, if the down file takes them away", () => {
+    const check = (kinds: string) => `alter table public.chats drop constraint chats_kind_check,add constraint chats_kind_check check(kind in (${kinds}))`, gone = "delete from public.chats where kind='room'";
+    const fill = (body: string, kinds: string, ...steps: string[]) => problemsOf(migration("9999_sample", more(swap(UP, "revoke all on all functions in schema shop", `create function shop.fill(p public.actors) returns void language plpgsql volatile set search_path='' as
+      $$ declare made uuid;begin ${body};end $$;\n${check(kinds)};\nrevoke all on all functions in schema shop`), "select shop.fill(p) from public.actors p"), steps.reduce(more, swap(DOWN, "public.people,", "public.people,public.chats,")), earlier, new Map([["public.chats", "'pair'"]])));
+    const good = "insert into public.chats(kind,at) values('room',p.at) returning id into made;insert into shop.keys(id) values(made)", both = "'pair','room'", before = check("'pair'");
+    const NO = "shop.fill: fills more than the tables made here";
+    expect(fill(good, both, gone, before)).toEqual([]);
+    expect(fill(good, both, before)).toEqual(["row kind='room' on public.chats: not dropped"]);
+    expect(fill(good, both, gone, check(both))).toContain(NO);
+    // What was there before is no matter of what the down file says: here it forgets a kind that an older migration let in, or takes it away.
+    const older = (kind: string) => fill(good.replace("'room'", kind), both, `delete from public.chats where kind=${kind}`, check("'room'"));
+    for (const kind of ["'pair'", "'room'"]) expect(older(kind)).toContain(NO);
+    for (const bad of [good.replace("'room'", "'pair'"), good.replace("p.at)", "p.at),('pair',p.at)"), good.replace("p.at)", "p.at),(p.kind,p.at)"), good.replace("(kind,at) values('room',p.at)", "(at) values(p.at)"), good.replace("public.chats", "public.posts_of"), `${good};update public.chats set at=null`]) expect(fill(bad, both, gone, before)).toContain(NO);
   });
 
   it("wants the answers of new commands deleted, and no others", () => {

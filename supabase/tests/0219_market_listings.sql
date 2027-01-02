@@ -197,7 +197,7 @@ select is(pg_temp.send(2,56)||' '||pg_temp.send(1,57),pg_temp.id('chat2')||' '||
 
 -- A yes in a chat that is there already, as a request or as one that was open: no message came, so it keeps its place in Inbox.
 create function pg_temp.old_chat(who integer,p_joined boolean,c jsonb) returns text language plpgsql as $$ declare chat uuid;answered uuid;begin
- delete from public.messages;update public.listing_enquiries set chat_id=null;delete from public.conversation_members;delete from public.conversations;
+ delete from public.messages;update public.listing_enquiries set chat_id=null;delete from public.conversation_members;delete from public.room_marks;delete from public.club_rooms;delete from public.conversations;
  insert into public.conversations(at) values('2026-01-02T03:04:05Z') returning chat_id into chat;
  insert into public.conversation_members(chat_id,member_id,other_id,joined) values(chat,pg_temp.member(who),pg_temp.member(1),true),(chat,pg_temp.member(1),pg_temp.member(who),p_joined);
  answered:=(pg_temp.run(1,157,c)->>'chatId')::uuid;
