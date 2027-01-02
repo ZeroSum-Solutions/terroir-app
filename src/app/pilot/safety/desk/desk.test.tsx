@@ -293,6 +293,17 @@ describe("a case", () => {
     expect(page.textContent).toContain("Only the newest 20 versions are shown here.");
   });
 
+  it("says that a reported version had no words, such as a tasting note with stars alone", async () => {
+    const note = { kind: "event_note" as const, id: uuid(730) };
+    const written = server.safety.put({ ...note, writer: member(ana), text: "", insiders: [bo] });
+    await run(server.safety, bo, report(note));
+    written.text = "Cherry";
+    await run(server.safety, bo, report(note));
+    const page = await open(caseOf(note));
+    expect([...page.querySelectorAll("blockquote")].map((words) => words.textContent)).toEqual(["Cherry"]);
+    expect(page.textContent).toMatch(/“?Cherry”?As it was when it was reported .*It had no words\./);
+  });
+
   it("shows earlier decisions with their reasons, and a suspension that still runs", async () => {
     await run(server.safety, bo, report());
     await decide({ action: "warn", rule: "spam" });

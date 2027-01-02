@@ -166,7 +166,8 @@ function Copies({ copies }: Pick<Case, "copies">) {
         {copies.toReversed().map(({ at, text, photoIds }) => (
           <li key={JSON.stringify([text, photoIds])} className="mt-sm border-t border-rule pt-sm text-control">
             <p className="text-ink-soft">As it was when it was reported {when(at)}</p>
-            <blockquote className={`${styles.written} mt-xs`}>{text}</blockquote>
+            {/* A tasting note can be stars alone, and a post a photo. */}
+            {text === "" ? <p className="mt-xs">It had no words.</p> : <blockquote className={`${styles.written} mt-xs`}>{text}</blockquote>}
             {photoIds.length === 0 ? null : <Photos ids={photoIds} />}
           </li>
         ))}

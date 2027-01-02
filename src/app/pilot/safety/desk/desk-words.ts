@@ -67,12 +67,23 @@ const EFFECTS: Record<DecisionAction, string> = {
   suspend: "They can’t post, write or follow until it ends. They can still read, export their data and leave.",
   lift: "This ends every suspension of this person, from other cases too.",
 };
+/** Their lanes still show these to the one person they belong to. A listing isn't among them: its seller reads that it is hidden, and not what it says. */
+const KEPT: readonly ItemKind[] = ["member_profile", "wine_review", "event_note"];
+/**
+ * What comes back of these is what was reported, or the desk shows it: nobody can change the words of one that is written, and the title of a
+ * profile's case has the name as it is now. Any other kind can be changed after a report, and some also while they are hidden.
+ */
+const KNOWN: readonly ItemKind[] = ["member_profile", "post", "comment", "message", "listing_enquiry", "wine_price", "wine_page"];
 type Told = Pick<SafetyRead<"case">, "item" | "about">;
 export function effectOf(action: DecisionAction, { item, about }: Told): string {
   if (action === "suspend" && about === null) return "They can’t join again until it ends. If they already have, they can’t post, write or follow.";
-  // A person can still open their own profile. Anything else is closed to its writer too.
-  if (action === "hide" && item.kind === "member_profile") return "Nobody else can see it until a moderator brings it back.";
-  if (action === "hide" && !isShared(item.kind)) return "Nobody can see it until a moderator brings it back, not even the person who wrote it.";
+  if (action === "hide" && item.kind === "producer_page") return "Nobody but its team can see the page and its posts until a moderator brings it back.";
+  if (action === "hide" && item.kind === "club") return "Nobody can see the club or its tastings until a moderator brings it back.";
+  if (action === "hide" && item.kind === "listing") return "Nobody can open it until a moderator brings it back. Its seller is told that it is hidden.";
+  if (action === "hide" && KEPT.includes(item.kind)) return "Nobody but the person it belongs to can see it until a moderator brings it back.";
+  // In Terroir: the copy of their own data that the person can download may still hold it.
+  if (action === "hide" && !isShared(item.kind)) return "Nobody can see it in Terroir until a moderator brings it back, not even the person who wrote it.";
+  if (action === "restore" && !KNOWN.includes(item.kind)) return `${EFFECTS.restore} It may have been changed since it was reported, and this page shows only what was reported.`;
   return EFFECTS[action];
 }
 
