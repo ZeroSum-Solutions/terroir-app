@@ -7578,6 +7578,86 @@ export type Database = {
           },
         ]
       }
+      wine_merge_decisions: {
+        Row: {
+          accepted: boolean
+          decided_at: string
+          decided_by: string
+          merge_id: string
+        }
+        Insert: {
+          accepted: boolean
+          decided_at?: string
+          decided_by: string
+          merge_id: string
+        }
+        Update: {
+          accepted?: boolean
+          decided_at?: string
+          decided_by?: string
+          merge_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "wine_merge_decisions_decided_by_fkey"
+            columns: ["decided_by"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "wine_merge_decisions_merge_id_fkey"
+            columns: ["merge_id"]
+            referencedRelation: "wine_merges"
+            referencedColumns: ["merge_id"]
+          },
+        ]
+      }
+      wine_merges: {
+        Row: {
+          ended_at: string | null
+          goes_id: string
+          merge_id: string
+          stays_id: string
+          suggested_at: string
+          suggested_by: string
+        }
+        Insert: {
+          ended_at?: string | null
+          goes_id: string
+          merge_id?: string
+          stays_id: string
+          suggested_at?: string
+          suggested_by: string
+        }
+        Update: {
+          ended_at?: string | null
+          goes_id?: string
+          merge_id?: string
+          stays_id?: string
+          suggested_at?: string
+          suggested_by?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "wine_merges_goes_id_fkey"
+            columns: ["goes_id"]
+            referencedRelation: "wine_pages"
+            referencedColumns: ["wine_id"]
+          },
+          {
+            foreignKeyName: "wine_merges_stays_id_fkey"
+            columns: ["stays_id"]
+            referencedRelation: "wine_pages"
+            referencedColumns: ["wine_id"]
+          },
+          {
+            foreignKeyName: "wine_merges_suggested_by_fkey"
+            columns: ["suggested_by"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
       wine_note_descriptors: {
         Row: {
           descriptor_slug: string
@@ -7655,6 +7735,43 @@ export type Database = {
             columns: ["wine_id"]
             referencedRelation: "wines"
             referencedColumns: ["id"]
+          },
+        ]
+      }
+      wine_page_checks: {
+        Row: {
+          check_id: number
+          checked_at: string
+          checked_by: string
+          dropped: string[]
+          wine_id: string
+        }
+        Insert: {
+          check_id?: never
+          checked_at?: string
+          checked_by: string
+          dropped: string[]
+          wine_id: string
+        }
+        Update: {
+          check_id?: never
+          checked_at?: string
+          checked_by?: string
+          dropped?: string[]
+          wine_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "wine_page_checks_checked_by_fkey"
+            columns: ["checked_by"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "wine_page_checks_wine_id_fkey"
+            columns: ["wine_id"]
+            referencedRelation: "wine_pages"
+            referencedColumns: ["wine_id"]
           },
         ]
       }
@@ -7751,6 +7868,7 @@ export type Database = {
         Row: {
           added_at: string
           added_by: string
+          checked: boolean
           country: string | null
           country_plain: string | null
           grapes: string[]
@@ -7771,6 +7889,7 @@ export type Database = {
         Insert: {
           added_at?: string
           added_by: string
+          checked?: boolean
           country?: string | null
           country_plain?: string | null
           grapes?: string[]
@@ -7791,6 +7910,7 @@ export type Database = {
         Update: {
           added_at?: string
           added_by?: string
+          checked?: boolean
           country?: string | null
           country_plain?: string | null
           grapes?: string[]
@@ -8840,6 +8960,10 @@ export type Database = {
         Args: { p_command: Json; p_operation_key: string }
         Returns: Json
       }
+      check_wine_page: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
+      }
       claim_invoice_extract_job: {
         Args: { p_worker_id: string }
         Returns: {
@@ -8964,6 +9088,10 @@ export type Database = {
           p_seen_reports: number
           p_seen_suspensions: number
         }
+        Returns: Json
+      }
+      decide_wine_merge: {
+        Args: { p_command: Json; p_operation_key: string }
         Returns: Json
       }
       delete_comment: {
@@ -9693,6 +9821,7 @@ export type Database = {
         Returns: Json
       }
       read_watched_wines: { Args: never; Returns: Json }
+      read_wine_merges: { Args: { p_cursor: string }; Returns: Json }
       read_wine_reviews: { Args: { p_query: Json }; Returns: Json }
       read_wine_story: {
         Args: {
@@ -9911,6 +10040,10 @@ export type Database = {
       }
       start_label_reading: { Args: never; Returns: undefined }
       start_media_upload: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
+      }
+      suggest_wine_merge: {
         Args: { p_command: Json; p_operation_key: string }
         Returns: Json
       }

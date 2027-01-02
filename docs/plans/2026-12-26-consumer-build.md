@@ -104,6 +104,7 @@ Run repo commands through `bash scripts/local/candidate-env.sh`, as `AGENTS.md` 
 | 0245 | `producer_follows` | Feed, Producers | Following a producer's page, its posts in the feed of those who follow it, and the audience `followers` for a page's posts | Who follows a page: the person. Posts: by their audience | `member_follows`, `producer_posts` |
 | 0246 | `producer_photos` | Producers, Photos | Photos on a producer's page and on its posts | As the page and the post | `member_media`, `producer_posts` |
 | 0247 | `item_likes` | Feed | Likes of posts and comments: one row for a person and an item, and the real number in every answer that has one | The number: whoever sees the item. The rows: nobody. Writes: self | `comments_reactions`, `notices` |
+| 0248 | `merged_names` | Wines | The names of a page that became part of another go on finding the wine: in the search, and in the question whether a page with these names is there already | As `find_wines` | `wine_merges`, `find_wines` |
 
 **Switches.** Every surface that accepts public content (posts, comments, reviews, chat, producer posts, clubs, events, listings, lessons) starts switched off in `surface_switches`, and its write functions refuse while it is off. A surface is switched on only when its content can be reported, a block works on it, a moderator can hide it, and tests prove direct calls are refused.
 
