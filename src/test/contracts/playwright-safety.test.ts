@@ -77,7 +77,7 @@ describe("Playwright safety contract", () => {
     // Requests a spec makes from Node (page.request) do not pass through the browser's proxy flags.
     // A second session is opened in one place, with no options: options could name another proxy, and so another address.
     const session = "await browser.newContext();";
-    for (const file of [...BROWSER_SPECS, "e2e/sign-in.ts", "e2e/a11y.ts", "e2e/sound-page.ts", "e2e/two-people.ts", "e2e/newcomer.ts", "e2e/moderator.ts", "e2e/wine-owners.ts", "e2e/open-feed.ts", "e2e/open-market.ts", "e2e/open-inbox.ts", "e2e/open-learn.ts"]) {
+    for (const file of [...BROWSER_SPECS, "e2e/sign-in.ts", "e2e/a11y.ts", "e2e/sound-page.ts", "e2e/two-people.ts", "e2e/newcomer.ts", "e2e/moderator.ts", "e2e/wine-owners.ts", "e2e/open-feed.ts", "e2e/open-market.ts", "e2e/open-inbox.ts", "e2e/readers.ts", "e2e/open-learn.ts"]) {
       const written = codeOnly(file, readFileSync(path.join(repoRoot, file), "utf8"));
       const code = file === "e2e/two-people.ts" ? written.replace(session, "") : written;
       expect(written.includes(session), file).toBe(file === "e2e/two-people.ts");
@@ -155,6 +155,10 @@ describe("Playwright safety contract", () => {
     const learn = readFileSync(path.join(repoRoot, "e2e/pilot-learn.test.ts"), "utf8");
     expect(outsideTheLane(learn, ["./open-learn"])).toEqual([]);
     expect(outsideTheLane(learn)).toEqual(["./open-learn"]);
+    // And for everything at once, with somebody who works at a restaurant too.
+    const readers = readFileSync(path.join(repoRoot, "e2e/pilot-readers.test.ts"), "utf8");
+    expect(outsideTheLane(readers, ["./readers"])).toEqual([]);
+    expect(outsideTheLane(readers)).toEqual(["./readers"]);
   });
   test.each([
     ['import { createClient } from "pg";'], ['import { readFileSync } from "node:fs";'], ['import { help } from "../src/test/fixtures/pilot-fresh";'], ['const net = require("node:net");'], ["await import(`./${helper}`);"], ["await import(helper);"], ['require("node:" + name);'],
