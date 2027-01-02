@@ -1,19 +1,24 @@
 "use client";
 
-import { useEffect, useRef, type RefObject } from "react";
+import { useLayoutEffect, useRef, type RefObject } from "react";
 
 import { focusIsFree } from "../people/use-focus-trail";
+import { DOUBLE_TAP_MS } from "../safety/settled-press";
 import type { Held } from "./held-screen";
 
 /**
  * An open sheet takes every press, also one on the button that tries again. So the sheets go while that button is the way on,
  * and come back with the page. They aren't told: one that is still sending would open again at once, and one that has an answer
  * would drop it unread. Put the ref on the element around them, with `tabIndex={-1}`.
+ *
+ * After that button the page comes back under the finger. For a moment it takes no tap, on a sheet or beside it, because that
+ * is the second half of a double tap. It takes a press from a keyboard or a screen reader.
  */
 export function useSheetsAside(held: Held | null): RefObject<HTMLDivElement | null> {
   const page = held === null ? "shown" : held.message === null ? "asking" : "stuck";
-  const around = useRef<HTMLDivElement>(null), aside = useRef<HTMLDialogElement[]>([]);
-  useEffect(() => {
+  const around = useRef<HTMLDivElement>(null), aside = useRef<HTMLDialogElement[]>([]), wasStuck = useRef(false);
+  // In the same moment as the page is drawn. A later effect leaves a slow phone long enough for the second tap.
+  useLayoutEffect(() => {
     const part = around.current;
     if (!part) return;
     if (page === "shown") {
@@ -22,8 +27,19 @@ export function useSheetsAside(held: Held | null): RefObject<HTMLDivElement | nu
       // The browser gives the focus back to this when the sheet closes. The button that opened it is forgotten.
       if (back.length > 0 && focusIsFree()) part.focus({ preventScroll: true });
       for (const sheet of back) sheet.showModal();
+      if (!wasStuck.current) return;
+      wasStuck.current = false;
+      const settle = (event: MouseEvent) => {
+        if (event.detail === 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+      };
+      part.addEventListener("click", settle, true);
+      const settled = setTimeout(() => part.removeEventListener("click", settle, true), DOUBLE_TAP_MS);
+      return () => { clearTimeout(settled); part.removeEventListener("click", settle, true); };
     }
     if (page !== "stuck") return;
+    wasStuck.current = true;
     const open = [...part.querySelectorAll<HTMLDialogElement>("dialog[open]")];
     aside.current = [...aside.current, ...open];
     for (const sheet of open) {
