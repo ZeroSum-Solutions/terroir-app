@@ -38,7 +38,7 @@ export const OpensCase = createContext(false);
 const NOTE_MAX = 1000;
 const SENT = {
   done: { title: "Report sent", text: "A moderator will look at it. Nobody is told who reported it." },
-  // Only who is in a chat reads it. This sheet isn't told how many that are, so its words hold for a club's room too.
+  // Only who is in a chat reads it. This sheet isn't told how many that are, so its words hold for a club's chat too.
   doneInChat: { title: "Report sent", text: "A moderator will look at it. We tell nobody who reported it, but the person who wrote it may guess." },
   unchanged: { title: "You already reported this", text: "Your earlier report still waits for a moderator. Nothing new was sent." },
 } as const;
