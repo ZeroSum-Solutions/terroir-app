@@ -2,6 +2,7 @@ import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { NEW_COUNT_MAX, STORY_PAGE } from "@/domains/pilot/story/port";
+import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup } from "@/test/render";
 
 import { ana, barolo, bo, button, focusAround, heldBack, loseFocus, marks, openPanel as open, otherField, press, pretendStory, said, settle, uuid, watched, y2015, y2016 } from "./story.test-helper";
@@ -84,7 +85,7 @@ describe("watching a wine", () => {
     expect([button("Watch this wine"), button("Stop watching"), document.activeElement]).toEqual([undefined, undefined, document.querySelector("h2")]);
   });
 
-  it("says only once that the wine is gone when a press and the older entries were both refused", async () => {
+  it.each([["Try again", () => press("Try again")], ["a return to the tab", async () => { await act(async () => { requestPilotVisibilityCheck(); }); await settle(); }]])("says only once that the wine is gone when a press and the older entries were both refused, and not again after %s", async (_, readAgain) => {
     const server = pretendStory();
     for (let n = 0; n <= STORY_PAGE; n += 1) server.post();
     await open();
@@ -95,7 +96,7 @@ describe("watching a wine", () => {
     server.next = [gone()];
     await press("Show older entries");
     expect([document.querySelectorAll('[role="alert"]').length, alert()]).toEqual([1, expect.stringContaining("We can't find that wine.")]);
-    await press("Try again");
+    await readAgain();
     expect([alert(), button("Watch this wine")]).toEqual([undefined, expect.anything()]);
   });
 

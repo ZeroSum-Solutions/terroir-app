@@ -104,6 +104,8 @@ export function StoryPanel({ wineId, editionId: chosen, accountId }: WinePanelPr
 
   if (problem && shownWine !== wineId && SAID_BY_THE_PAGE.has(problem.why.code)) return null;
   const why = problem && (last?.isSaved && isUnread ? { ...problem.why, words: SAVED_NOT_READ } : problem.why);
+  // A press was refused for the same reason. It is said once, and not again when the story is back.
+  if (why && refused?.words === why.words) forget();
   const failed = problem && why ? (
     <div className={styles.problem}>
       <RefusedWords why={why} />
@@ -112,8 +114,6 @@ export function StoryPanel({ wineId, editionId: chosen, accountId }: WinePanelPr
         onClick={() => {
           // Once the entries are gone, the older ones can only follow from the top again.
           if (problem.task === "older" && rows !== null) return void readOlder();
-          // A press that was refused for the same reason was waiting behind these words, and would speak up now.
-          if (refused?.words === why.words) forget();
           heading.current?.focus({ preventScroll: true });
           void read("all");
         }}
@@ -125,7 +125,7 @@ export function StoryPanel({ wineId, editionId: chosen, accountId }: WinePanelPr
   return (
     <section aria-labelledby={id} className={styles.panel}>
       <WatchBar
-        isOffered={isOffered} hasButtons={hasButtons} watch={watch} busy={busy} problem={isClear || refused?.words === why?.words ? null : refused} onlyNew={onlyNew} onOnlyNew={setOnlyNew}
+        isOffered={isOffered} hasButtons={hasButtons} watch={watch} busy={busy} problem={isClear ? null : refused} onlyNew={onlyNew} onOnlyNew={setOnlyNew}
         onWatch={() => void run({ kind: "watch", wineId })} onUnwatch={() => void run({ kind: "unwatch", wineId })}
         onRead={() => { if (watch) void run({ kind: "mark_read", wineId, readTo: watch.readTo }); }}
       >

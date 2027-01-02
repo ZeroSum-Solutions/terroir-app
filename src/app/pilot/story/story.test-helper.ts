@@ -5,6 +5,7 @@ import { FakeStory, type FakeItem } from "@/domains/pilot/story/fake";
 import { STORY_REFUSALS, type StoryAnswer, type StoryCommand, type StoryQuery, type StoryRequest } from "@/domains/pilot/story/port";
 import { click, mount } from "@/test/render";
 
+import { wineAddress } from "../wines/wines-api";
 import { WinePanel } from "./wine-panel";
 
 export const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -81,8 +82,15 @@ export async function settle() {
   for (let i = 0; i < 4; i += 1) await act(async () => { await new Promise((done) => setTimeout(done)); });
 }
 
-/** The panel as the wine page shows it. Another vintage keeps it on the page. */
+/** A link, which makes a new place in the browser's history. */
+export const follow = (editionId: string | null) => window.history.pushState(null, "", wineAddress({ wineId: barolo, editionId }));
+/** The panel as the wine page shows it, for who opens the wine anew. Another vintage keeps it on the page. */
 export async function openPanel(accountId: string | null = ana, editionId: string | null = null) {
+  follow(editionId);
+  return drawPanel(accountId, editionId);
+}
+/** The panel at the place in the browser's history where the browser is. */
+export async function drawPanel(accountId: string | null = ana, editionId: string | null = null) {
   let choose = (_editionId: string | null) => {};
   function Page() {
     const [chosen, setChosen] = useState(editionId);
