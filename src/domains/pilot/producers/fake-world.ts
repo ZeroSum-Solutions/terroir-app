@@ -29,6 +29,9 @@ export type Claim = {
 export type Place = { placeId: string; teamId: string; memberId: string; role: ProducerRole; since: string; until: string | null };
 export type Invite = { inviteId: string; pageId: string; memberId: string; role: ProducerRole; by: string; at: string };
 type Item = "post" | "lesson";
+/** Who reads a post by a page, widest first. It is never for its writer alone. */
+const SIZES = ["everyone", "members", "followers"] as const;
+type Size = (typeof SIZES)[number];
 type Wine = { wineId: string; producer: string; name: string; hidden: boolean; /** The page it was merged into. */ into: string | null };
 type Row = {
   id: string; teamId: string; act: HistoryAct; /** Null is a moderator. */ by: string | null; about: string | null; role: ProducerRole | null;
@@ -46,18 +49,23 @@ export interface ProducersWorld {
   /** What a moderator does with a reported producer page or wine page, and the switch of the kind `producer_page`. */
   setHidden(id: string, hidden: boolean, rule?: Reason): Promise<void>;
   setSwitch(on: boolean): Promise<void>;
-  /** What other lanes hold: a wine page, a stored photo (`used` for something else already), a follow. */
+  /** What other lanes hold: a wine page, a stored photo (`used` for something else already). */
   addWine(producer: string, name: string): Promise<string>;
   mergeWines(goes: string, stays: string): Promise<void>;
   addPhoto(accountId: string, used?: boolean): Promise<string>;
-  follow(accountId: string, pageId: string): Promise<void>;
-  /** What Feed and Learn do with `assert_page_act`, `mayChange` and `page_shows`: write as the page, change, delete, and say whether readers get it. */
-  writePost(accountId: string, pageId: string): Promise<ProducerAnswer<string>>;
+  /** What Feed does for a reader. Its answer for a page that can't be opened is FEED_NOT_FOUND. */
+  follow(accountId: string, pageId: string): Promise<ProducerAnswer<void>>;
+  unfollow(accountId: string, pageId: string): Promise<ProducerAnswer<void>>;
+  /** What Feed and Learn do with `assert_page_act`, `mayChange` and `page_shows`: write as the page, change, delete, and say whether a reader gets it. */
+  writePost(accountId: string, pageId: string, size?: Size): Promise<ProducerAnswer<string>>;
+  /** For fewer readers. Nothing else of a post changes yet. */
+  narrowPost(accountId: string, postId: string, size: Size): Promise<ProducerAnswer<void>>;
   deletePost(accountId: string, postId: string): Promise<ProducerAnswer<void>>;
   writeLesson(accountId: string, pageId: string): Promise<ProducerAnswer<string>>;
   changeLesson(accountId: string, lessonId: string): Promise<ProducerAnswer<void>>;
   deleteLesson(accountId: string, lessonId: string): Promise<ProducerAnswer<void>>;
-  postShows(postId: string): Promise<boolean>;
+  /** To one account, or to a visitor. `forReport`: whether they may report it, which looks past a missing follow. */
+  postShows(postId: string, accountId?: string | null, forReport?: boolean): Promise<boolean>;
   onWineTeam(memberId: string, wineId: string, since: string): Promise<boolean>;
   /** The words of a claim as they are stored, to see that they were wiped. */
   claimWords(claimId: string): Promise<string>;
@@ -94,7 +102,7 @@ export abstract class HeldWorld implements ProducersWorld {
   protected readonly follows = new Set<string>();
   private readonly blocks = new Set<string>();
   /** The posts and lessons, with the team and the person that wrote each. A deleted post leaves nothing, a deleted lesson leaves its row. */
-  private readonly written = new Map<string, { item: Item; pageId: string; teamId: string; memberId: string; deleted: boolean }>();
+  private readonly written = new Map<string, { item: Item; pageId: string; teamId: string; memberId: string; deleted: boolean; size: Size }>();
   private switchedOn = true;
   private last = 0;
 
@@ -119,6 +127,7 @@ export abstract class HeldWorld implements ProducersWorld {
       claim.statement = "";
     }
     this.invites = this.invites.filter(({ memberId }) => memberId !== profile.memberId);
+    for (const follow of this.follows) if (follow.startsWith(`${profile.memberId} `)) this.follows.delete(follow);
     profile.closed = true;
     if (!withAccount) return;
     this.accounts.get(accountId)!.disabled = true;
@@ -137,7 +146,17 @@ export abstract class HeldWorld implements ProducersWorld {
     else this.pages.get(id)!.hiddenFor = hidden ? rule : null;
   }
   async setSwitch(on: boolean) { this.switchedOn = on; }
-  async follow(accountId: string, pageId: string) { this.follows.add(`${this.profileOf(accountId)!.memberId} ${pageId}`); }
+  async follow(accountId: string, pageId: string) {
+    return settle(() => {
+      const { account, memberId } = this.joined(accountId);
+      // No kind, so the switch of the pages isn't asked.
+      this.standing(account, true, true);
+      this.pageFor(accountId, pageId);
+      this.follows.add(`${memberId} ${pageId}`);
+    });
+  }
+  /** By the person's own row alone, so any id gets the same answer, and nothing keeps somebody following. */
+  async unfollow(accountId: string, pageId: string) { return settle(() => { this.follows.delete(`${this.joined(accountId).memberId} ${pageId}`); }); }
   async addWine(producer: string, name: string) {
     const wineId = crypto.randomUUID();
     this.wines.set(wineId, { wineId, producer, name, hidden: false, into: null });
@@ -150,11 +169,30 @@ export abstract class HeldWorld implements ProducersWorld {
     return mediaId;
   }
 
-  async writePost(accountId: string, pageId: string) { return this.writeAs("post", accountId, pageId); }
+  async writePost(accountId: string, pageId: string, size: Size = "everyone") { return this.writeAs("post", accountId, pageId, size); }
+  /** It only takes something back, so a suspension and a hidden page stop its writer no more than they stop a deletion. */
+  async narrowPost(accountId: string, postId: string, size: Size) {
+    return settle(() => {
+      const { memberId } = this.joined(accountId);
+      const post = this.changeable("post", "change", accountId, memberId, postId), step = SIZES.indexOf(size) - SIZES.indexOf(post.size);
+      // Feed says FEED_AUDIENCE_FIXED.
+      if (step < 0) return refuse("PRODUCER_REQUEST_INVALID");
+      if (step === 0) return;
+      post.size = size;
+      this.note(post.teamId, "post_changed", memberId, { itemId: postId });
+    });
+  }
   async deletePost(accountId: string, postId: string) { return this.deleteAs("post", accountId, postId); }
-  async postShows(postId: string) {
+  async postShows(postId: string, accountId: string | null = null, forReport = false) {
     const post = this.written.get(postId);
-    return post !== undefined && this.pages.get(post.pageId)!.hiddenFor === null && this.claimBy(post.teamId).state !== "taken_away";
+    if (!post || this.claimBy(post.teamId).state === "taken_away") return false;
+    const { pageId, teamId, memberId, size } = post, account = accountId === null ? undefined : this.accounts.get(accountId);
+    // An account that is turned off reads as a visitor does.
+    const me = account && !account.disabled ? this.profileOf(account.id)?.memberId : undefined, place = me ? this.placeOf(account!.id, pageId) : undefined;
+    const reads = place !== undefined && !account!.suspended;
+    if (this.pages.get(pageId)!.hiddenFor !== null && !reads) return false;
+    if (size === "everyone" || (place && me === memberId && this.teamOf(pageId)?.claimId === teamId)) return true;
+    return me !== undefined && account!.ageConfirmed && (size === "members" || forReport || reads || this.follows.has(`${me} ${pageId}`));
   }
   async writeLesson(accountId: string, pageId: string) { return this.writeAs("lesson", accountId, pageId); }
   async changeLesson(accountId: string, lessonId: string) {
@@ -168,13 +206,13 @@ export abstract class HeldWorld implements ProducersWorld {
     });
   }
   async deleteLesson(accountId: string, lessonId: string) { return this.deleteAs("lesson", accountId, lessonId); }
-  private writeAs(item: Item, accountId: string, pageId: string) {
+  private writeAs(item: Item, accountId: string, pageId: string, size: Size = "everyone") {
     return settle(() => {
       const { account, memberId } = this.joined(accountId);
       const { team } = this.acting(account, pageId, item === "post" ? "announce" : "teach");
       this.standing(account, true);
       const itemId = crypto.randomUUID();
-      this.written.set(itemId, { item, pageId, teamId: team.claimId, memberId, deleted: false });
+      this.written.set(itemId, { item, pageId, teamId: team.claimId, memberId, deleted: false, size });
       this.note(team.claimId, `${item}_written`, memberId, { itemId });
       return itemId;
     });
@@ -273,8 +311,8 @@ export abstract class HeldWorld implements ProducersWorld {
   /* ---------------------------------------------------------------- What is asked before anything is written */
 
   protected canActNow({ ageConfirmed, consented, suspended, disabled }: Account): boolean { return ageConfirmed && consented && !suspended && !disabled; }
-  protected standing({ ageConfirmed, consented, suspended }: Account, underAllowance: boolean): void {
-    const refusal = actRefusal({ signedIn: true, joined: true, ageConfirmed, consented, suspended, switchedOn: this.switchedOn, underAllowance });
+  protected standing({ ageConfirmed, consented, suspended }: Account, underAllowance: boolean, switchedOn = this.switchedOn): void {
+    const refusal = actRefusal({ signedIn: true, joined: true, ageConfirmed, consented, suspended, switchedOn, underAllowance });
     if (refusal) refuse(refusal as ProducerRefusalCode);
   }
   /** `assert_page_act`. What takes something back never asks for the switch. */

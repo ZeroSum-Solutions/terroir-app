@@ -53,14 +53,14 @@ import { PRODUCER_ROLES } from "./rules";
  * STANDING. A command that adds, changes or sends takes its locks and then asks `assert_can_act` once, before any other check,
  *   for the signed-in person alone, with the action named beside it below and the kind `producer_page`. What another person
  *   needs, such as a claimant, is looked up: `use_allowance` locks the signed-in account, whoever it is asked about. These never
- *   ask it: leaving, taking back a claim or an invitation, saying no to one, and deleting a post or a lesson. So age, consent,
- *   suspension, the switch, an allowance and a hidden page refuse none of them, except that somebody who is suspended can't take
- *   back an invitation or delete what a colleague wrote. Where a role is needed they ask `page_role` and not `assert_page_act`,
+ *   ask it: leaving, taking back a claim or an invitation, saying no to one, choosing fewer readers for a post, and deleting a post
+ *   or a lesson. So age, consent, suspension, the switch, an allowance and a hidden page refuse none of them, except that somebody
+ *   who is suspended can't take back an invitation or delete what a colleague wrote. Where a role is needed they ask `page_role` and not `assert_page_act`,
  *   and who has none gets the same answer from both. Moderators' commands ask only what MODERATORS says.
  *   Somebody who is SUSPENDED does nothing for a team and reads nothing of it: `team`, `history`, `withdraw_invite` and, for a
  *   manager, deleting a post or a lesson that a colleague wrote are SAFETY_SUSPENDED. A hidden page and its posts are not found.
- *   They can still read `mine`, `my_claims` and `my_invites`, delete a post or a lesson of their own, and leave, take back a claim
- *   or say no, or they could never go. The refusals of a page's lesson are those of Learn's port.
+ *   They can still read `mine`, `my_claims` and `my_invites`, choose fewer readers for a post of their own, delete a post or a lesson
+ *   of their own, and leave, take back a claim or say no, or they could never go. The refusals of a page's lesson are those of Learn's port.
  * WHAT A SCREEN SHOWED. An old tab must not do to a new thing what its reader decided about an earlier one. So a command names
  *   the claim, the invitation or the place on the team by its own id, which is checked under the page's lock. Every new claim,
  *   invitation and place has another id, also for the same person in the same role. An invitation or a claim that is another by
@@ -75,6 +75,10 @@ import { PRODUCER_ROLES } from "./rules";
  *   asks `can_contact`, and a block with somebody on the team never changes the answer, or it would tell who they are. But
  *   somebody on the team with a block between them and the other person gets that chat in no list, count, notice or read, and to
  *   open or answer it is as if it weren't there. Their colleagues still have it, and nobody is told.
+ * FOLLOWING. Whoever joined can follow a page that they can open, through Feed's port. Only they are told. No answer gives a number
+ *   or a list of followers, also not to the team or a moderator, and the history has no word of it: one more would tell a small
+ *   team who it was. It is the page that somebody follows. So a hidden page, another team, a claim that was false and a block end
+ *   nothing, and it goes with the profile. What is written for `followers` opens to them, and to the team that runs the page now.
  * LEAVING TERROIR. Closing a profile ends its places as `leave` does (the last manager's ends the team), its waiting claims,
  *   and the invitations it sent or got. The words of all its claims are wiped. An account that is turned off keeps its places,
  *   because it can be turned on again. Until then it shows as `former`, and a manager can remove it.
@@ -88,11 +92,11 @@ import { PRODUCER_ROLES } from "./rules";
  *   claim on it. A party gets no claim on that page, and the two commands answer PRODUCER_GONE. Safety's `is_party` says yes for
  *   the same people, for the page and for whatever is written as it, and for the page also for whoever added it. A block
  *   changes nothing here, or a person could choose their judge.
- * NOT CONNECTED YET, though the rules above already say how it will work. The database (0220, 0232 for posts and 0243 for
- *   lessons) has no photos on a page or its posts: `save_page` with `photos` is PRODUCER_REQUEST_INVALID, and a page answers
- *   none. Nobody can follow a page (`iFollow` is always "no"), write a chat as one, or write to one, so PRODUCER_NO_TEAM never
- *   comes. Nobody changes the words of a post, so `post_changed` never comes. A page doesn't list its lessons. Nobody gets a
- *   notice: an invitation and the answer to a claim stand under "Your producers". The screens offer none of these.
+ * NOT CONNECTED YET, though the rules above already say how it will work. The database (0220, 0232 for posts, 0243 for lessons
+ *   and 0248 for following) has no photos on a page or its posts: `save_page` with `photos` is PRODUCER_REQUEST_INVALID, and a
+ *   page answers none. Nobody can write a chat as a page, or write to one, so PRODUCER_NO_TEAM never comes. Nobody changes the
+ *   words of a post, so `post_changed` always means fewer readers. A page doesn't list its lessons. Nobody gets a notice: an
+ *   invitation and the answer to a claim stand under "Your producers". The screens offer none of these.
  */
 export { PRODUCER_NAME_MAX, producerNameKey, producerNameSchema, producerSearchWords } from "./names";
 export { isProducerRefusal, PRODUCER_REFUSALS } from "./refusals";

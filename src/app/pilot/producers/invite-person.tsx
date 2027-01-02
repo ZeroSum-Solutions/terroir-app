@@ -43,6 +43,12 @@ export function InvitePerson({ may, pageId, accountId, onDone, onStale }: { may:
     setLooking(false);
     setAnswer(next);
   }
+  /** Who was found, or is still looked for, belongs to the words that stood there. */
+  function retype() {
+    latest.current += 1;
+    setLooking(false);
+    setAnswer(null);
+  }
   function sent(text: string) {
     form.current?.reset();
     setAnswer(null);
@@ -55,7 +61,7 @@ export function InvitePerson({ may, pageId, accountId, onDone, onStale }: { may:
     <section aria-labelledby="team-invite" className={`${CARD} grid gap-md`}>
       <h2 id="team-invite" className="font-serif text-subheading">Invite somebody</h2>
       <form ref={form} role="search" noValidate onSubmit={look} className="grid justify-items-start gap-md">
-        <div className="w-full"><TextField id="invite" name="handle" problems={{ handle: failed === NOT_A_HANDLE ? failed : null }} label="Their handle" hint="The name that starts with @, or how it starts." autoComplete="off" enterKeyHint="search" /></div>
+        <div className="w-full"><TextField id="invite" name="handle" problems={{ handle: failed === NOT_A_HANDLE ? failed : null }} label="Their handle" hint="The name that starts with @, or how it starts." autoComplete="off" enterKeyHint="search" onChange={retype} /></div>
         <PressButton ref={find} type="submit" busy={looking}>{looking ? "Looking…" : "Find"}</PressButton>
       </form>
       <p role="status" className={`empty:hidden ${answer && found.length === 0 && failed !== NOT_A_HANDLE ? RISK_NOTICE : "text-control text-ink-soft"}`}>{line}</p>

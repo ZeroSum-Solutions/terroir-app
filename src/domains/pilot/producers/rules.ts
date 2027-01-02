@@ -48,9 +48,10 @@ export function pageActRefusal({ page, switchedOn, role, act }: PageActFacts): P
 
 /**
  * Whether somebody with this role may change or delete one post or lesson that was written as the page: its writer, or any
- * manager. To change it, `pageActRefusal` must allow the act now too. To delete it, nothing else is asked, except that a
- * suspended manager can't delete what a colleague wrote (STANDING in `port.ts`). One thing a manager can't do is change another
- * person's post: a moderator who finds the post bad warns or suspends its writer, and that must be who wrote the words.
+ * manager. To change it, `pageActRefusal` must allow the act now too. To delete it, or to choose fewer readers for a post, nothing
+ * else is asked, except that a suspended manager can't delete what a colleague wrote (STANDING in `port.ts`). One thing a
+ * manager can't do is change another person's post, its readers included: a moderator who finds the post bad warns or suspends
+ * its writer, and that must be who wrote the words.
  * `sameTeam`: it holds the id of the team that runs the page now. What an earlier team wrote stays as it was, or a false team
  * could rewrite it for good.
  */

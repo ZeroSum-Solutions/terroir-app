@@ -4,7 +4,7 @@ import { PRODUCER_REFUSALS, type ProducerRole } from "@/domains/pilot/producers/
 import { cleanup } from "@/test/render";
 
 import ManageProducersPage from "./manage/page";
-import { accept, alertText, button, comeBack, dialog, endTest, labelled, lost, press, pressLabelled, pretendProducers, run, settle, show, status, text, title, type Who } from "./producers-test-helpers";
+import { accept, alertText, button, comeBack, dialog, endTest, labelled, lost, press, pressLabelled, pretendProducers, run, settle, show, status, text, title, type, type Who } from "./producers-test-helpers";
 import { TeamPage } from "./team-page";
 
 let server: ReturnType<typeof pretendProducers>;
@@ -66,6 +66,10 @@ describe("a team's page", () => {
     ]);
     // Only the row that opens something looks like a link.
     expect([...document.querySelectorAll('section[aria-labelledby="team-history"] .underline')].map((words) => [words.closest("a")?.getAttribute("href"), words.textContent])).toEqual([[`/pilot/feed/post?id=${mine}`, "wrote a post"]]);
+    // Nothing else of a post changes yet, so the row says what it was.
+    await server.world.narrowPost(ana.accountId, mine, "followers");
+    await comeBack();
+    expect(links()).toEqual(["chose fewer readers for a post", "wrote a post"].map((what) => [`/pilot/feed/post?id=${mine}`, `Name of ana_test @ana_test ${what}`]));
   });
 
   it("opens a lesson from its rows, until it is removed or while a moderator hides the page", async () => {
@@ -211,6 +215,41 @@ describe("a team's page", () => {
     old.resolve(Response.json({ version: 1, accountId: ana.accountId, view: "team", body: answer.ok ? answer.value : null }));
     await settle();
     expect(section("team-people")).toHaveLength(2);
+  });
+
+  it("hides who is on the team, on each return, until the server has said that this person still is", async () => {
+    await joins(bo);
+    await open(<TeamPage id={pageId} />, bo);
+    const team = () => document.querySelector('section[aria-labelledby="team-people"]');
+    const seen = () => team() !== null && team()!.closest("[hidden]") === null;
+    expect(seen()).toBe(true);
+    const late = Promise.withResolvers<Response>();
+    server.nextRead = [late.promise];
+    await comeBack();
+    expect([seen(), status()]).toEqual([false, ["Checking your account…"]]);
+    await run(server.world, ana.accountId, { kind: "remove_member", pageId, memberId: bo.memberId });
+    late.resolve(await lost());
+    await settle();
+    expect([seen(), button("Try again")?.closest("[hidden]")]).toEqual([false, null]);
+    await press("Try again");
+    expect([team(), alertText()]).toEqual([null, PRODUCER_REFUSALS.PRODUCER_NOT_ON_TEAM.message]);
+  });
+
+  it("shows the team again after a lost connection, with the words that were typed and the sheet that was open", async () => {
+    await joins(bo);
+    await open(<TeamPage id={pageId} />);
+    const handle = document.querySelector<HTMLInputElement>('[name="handle"]')!;
+    await type(handle, "cat");
+    await pressLabelled("Change what @bo_test does on the team");
+    server.nextRead = [lost()];
+    await comeBack();
+    expect([handle.closest("[hidden]") !== null, dialog()?.open ?? false]).toEqual([true, false]);
+    await press("Try again");
+    expect([handle.isConnected, handle.value, handle.closest("[hidden]"), dialog()?.open, title()]).toEqual([true, "cat", null, true, "What they do on the team"]);
+    // What is asked again after a command, without a return to the page, hides nothing.
+    server.nextRead = [lost()];
+    await press("Make them a manager");
+    expect([handle.closest("[hidden]"), status()]).toEqual([null, ["Done. They are a manager now."]]);
   });
 
   it("keeps the history as far down as it was open", async () => {

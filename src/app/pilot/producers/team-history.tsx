@@ -28,7 +28,7 @@ function deed({ act, about, role }: Row): ReactNode {
     case "removed": return <>removed {them}</>;
     case "left": return "left the team";
     case "post_written": return "wrote a post";
-    case "post_changed": return "changed a post";
+    case "post_changed": return "chose fewer readers for a post";
     case "post_deleted": return "deleted a post";
     case "lesson_written": return "wrote a lesson";
     case "lesson_changed": return "changed a lesson";
