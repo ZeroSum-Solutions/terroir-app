@@ -281,12 +281,12 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
       const { pageVersion } = (await page(next, pageId)).page;
       expect(await endTeam(second, true)).toMatchObject({ outcome: "done" });
       expect(await page(visitor(), pageId)).toMatchObject({
-        page: { name: own("ESTATE"), region: "Montsant", about: "Our words.", photos: [honest], claimed: true, pageVersion: pageVersion + 1 },
+        page: { name: own("ESTATE"), region: "Montsant", about: "Our words.", photos: [honest], claimed: true, pageVersion: pageVersion! + 1 },
       });
       expect((await page(visitor(), pageId)).page.photos).toHaveLength(1);
       // Nothing of the first team is left by now but the photo and the words, and they go with it as well.
       await endTeam(first, true);
-      expect(await page(visitor(), pageId)).toMatchObject({ page: { name: own("Estate"), region: "Montsant", about: null, photos: [], pageVersion: pageVersion + 2 } });
+      expect(await page(visitor(), pageId)).toMatchObject({ page: { name: own("Estate"), region: "Montsant", about: null, photos: [], pageVersion: pageVersion! + 2 } });
     });
 
     it("change nothing on the page when the false team saved nothing that is still there", async () => {
@@ -503,7 +503,7 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
       const { page: now } = await page(will, pageId);
       const oldPlace = [
         [will, await will.shown({ kind: "leave", pageId, endTeam: true })],
-        [will, await will.shown({ kind: "save_page", pageId, expectedVersion: now.pageVersion, name: now.name, region: null, about: "Old words." })],
+        [will, await will.shown({ kind: "save_page", pageId, expectedVersion: now.pageVersion!, name: now.name, region: null, about: "Old words." })],
         [mia, await mia.shown({ kind: "set_role", pageId, memberId: will.memberId, role: "writer" })],
         [mia, await mia.shown({ kind: "remove_member", pageId, memberId: will.memberId })],
       ] as const;

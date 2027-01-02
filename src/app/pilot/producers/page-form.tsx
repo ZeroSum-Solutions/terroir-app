@@ -86,7 +86,8 @@ function Own({ id, accountId, check }: { id: string; accountId: string; check: n
         page={page} may={manages} start={start} typed={typed} unsaved={unsaved} waiting={awaited !== null} busy={busy !== null} problem={problem} back={back}
         onType={(field, text) => { setTyped({ ...typed, [field]: text }); unsay(); }}
         onSave={async (words) => {
-          if (placeId === null) return;
+          // Only a manager gets a version, and nobody else can save.
+          if (placeId === null || page.pageVersion === null) return;
           setSentFrom(start);
           const result = await send({ kind: "save_page", pageId: id, placeId, expectedVersion: page.pageVersion, ...words });
           if (!result) return;
@@ -95,7 +96,7 @@ function Own({ id, accountId, check }: { id: string; accountId: string; check: n
         }}
         onDrop={() => {
           reset();
-          startOver(page.pageVersion, unsure ? "This is the page as it is now. Check whether your changes are in it." : "Your changes are gone. This is the newest version of the page.");
+          startOver(page.pageVersion ?? 0, unsure ? "This is the page as it is now. Check whether your changes are in it." : "Your changes are gone. This is the newest version of the page.");
         }}
       />
     </div>

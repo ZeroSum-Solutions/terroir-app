@@ -96,9 +96,9 @@ import { PRODUCER_ROLES } from "./rules";
  *   changes nothing here, or a person could choose their judge.
  * NOT CONNECTED YET, though the rules above already say how it will work. The database (0220, 0232 for posts, 0243 for lessons
  *   and 0248 for following) has no photos on a page or its posts: `save_page` with `photos` is PRODUCER_REQUEST_INVALID, and a
- *   page answers none. Nobody can write a chat as a page, or write to one, so PRODUCER_NO_TEAM never comes. Nobody changes the
- *   words of a post, so `post_changed` always means fewer readers. A page doesn't list its lessons. Nobody gets a notice: an
- *   invitation and the answer to a claim stand under "Your producers". The screens offer none of these.
+ *   page answers none. Chats with a page are Inbox's (0246), and no screen here leads to one: PRODUCER_NO_TEAM comes only there.
+ *   Nobody changes the words of a post, so `post_changed` always means fewer readers. A page doesn't list its lessons. Nobody
+ *   gets a notice: an invitation and the answer to a claim stand under "Your producers". The screens offer none of these.
  */
 export { PRODUCER_NAME_MAX, producerNameKey, producerNameSchema, producerSearchWords } from "./names";
 export { isProducerRefusal, PRODUCER_REFUSALS } from "./refusals";
@@ -265,9 +265,12 @@ export type HistoryAct = (typeof HISTORY_ACTS)[number];
 export const PRODUCER_VIEWS = {
   /** In order of key. With `name`, the pages where each word of its key starts one of `producerSearchWords`. Without a word it finds nothing. */
   directory: listOf(producerCardSchema),
-  /** A page that is hidden opens for its team alone. Its photos are listed there, but only their own uploader can load them. */
+  /**
+   * A page that is hidden opens for its team alone, its photos too. `pageVersion` is for who can save the page. From 0249 on it is
+   * null for everybody but a manager, so this shape has to be on `main` before that migration.
+   */
   page: z.strictObject({
-    page: producerCardSchema.extend({ about: stored.nullable(), photos: shownPhotosSchema, pageVersion: positive }),
+    page: producerCardSchema.extend({ about: stored.nullable(), photos: shownPhotosSchema, pageVersion: positive.nullable() }),
     /** What the reader is to this page. Null for a visitor, and for an account that has not joined or is turned off. */
     me: z.strictObject({
       role: role.nullable(), /** Their place on the team. */ placeId: id.nullable(), hiddenFor, invitedAs: role.nullable(), inviteId: id.nullable(),
