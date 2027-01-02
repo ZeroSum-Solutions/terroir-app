@@ -131,6 +131,70 @@ describe("claiming a page", () => {
     expect(claims).toMatchObject({ value: { rows: [{ statement: "Mine again.", state: "waiting" }, { state: "withdrawn" }] } });
   });
 
+  describe("when a newer claim waits than the one on the screen", () => {
+    const older = "That claim doesn’t wait any more. You sent a newer one since, and it waits for a moderator.";
+    const waits = async () => {
+      const pageId = await add();
+      await run(server.world, bo.accountId, { kind: "claim", pageId, statement: "Mine." });
+      await open(<ProducerPage id={pageId} />);
+      return pageId;
+    };
+    const withdraw = (pageId: string) => run(server.world, bo.accountId, { kind: "withdraw_claim", pageId });
+    const claimAgain = (pageId: string) => run(server.world, bo.accountId, { kind: "claim", pageId, statement: "Mine again." });
+
+    it("says so after a press, or the press would look as if it had done nothing", async () => {
+      const pageId = await waits();
+      await withdraw(pageId);
+      await claimAgain(pageId);
+      (document.activeElement as HTMLElement).blur();
+      await press("Take it back");
+      expect([alertText(), document.activeElement?.getAttribute("role"), status(), button("Take it back")]).toEqual([older, "alert", [], expect.anything()]);
+      await comeBack();
+      expect(alertText()).toBe(older);
+      await press("Take it back");
+      expect([alertText(), status(), button("Claim this page")]).toEqual([null, ["You took your claim back."], expect.anything()]);
+    });
+
+    it("says nothing of the older one once the newer one has gone too", async () => {
+      const pageId = await waits();
+      await withdraw(pageId);
+      await claimAgain(pageId);
+      await press("Take it back");
+      await withdraw(pageId);
+      await comeBack();
+      expect([alertText(), button("Claim this page")]).toEqual([null, expect.anything()]);
+    });
+
+    it("says it also when the newer one was on the screen before the refusal came", async () => {
+      const pageId = await waits();
+      await withdraw(pageId);
+      await claimAgain(pageId);
+      const go = holdAnswers();
+      await press("Take it back");
+      await comeBack();
+      await go();
+      expect([alertText(), button("Take it back")]).toEqual([older, expect.anything()]);
+    });
+
+    it("says what became of the older one when the answer about it was lost", async () => {
+      const pageId = await waits();
+      server.nextSend = [lost()];
+      await press("Take it back");
+      expect(alertText()).toBe(MAYBE_SAVED);
+      await withdraw(pageId);
+      await claimAgain(pageId);
+      await comeBack();
+      expect([alertText(), button("Take it back")]).toEqual([older, expect.anything()]);
+      // This time it is carried out, and the page shows that no claim waits before the next one is sent.
+      server.nextSend = ["lostAfter"];
+      await press("Take it back");
+      expect(alertText()).toBe("Your claim doesn’t wait any more. “Your producers” shows what became of it.");
+      await claimAgain(pageId);
+      await comeBack();
+      expect([alertText(), button("Take it back")]).toEqual([null, expect.anything()]);
+    });
+  });
+
   it("doesn't say that new words were sent when an earlier claim waits", async () => {
     const pageId = await add();
     await open(<ProducerPage id={pageId} />);
