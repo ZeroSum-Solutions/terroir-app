@@ -311,7 +311,7 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
     });
     if (!allowed) return refuse("MEDIA_NOT_FOUND");
     const after = [...listed, ...before.filter(({ mediaId }) => !among(listed, mediaId) && !shown.includes(mediaId))];
-    // Photos that this person didn't list and still can't see make room, the last one before the others. A listed one never does.
+    // Unlisted photos of somebody else whose consent is withdrawn make room, the last one before the others. A listed one never does.
     for (let index = after.length - 1; index >= listed.length && after.length > MEDIA_MAX_PER_ITEM; index -= 1) {
       if (withheld(actorId, after[index].mediaId)) after.splice(index, 1);
     }

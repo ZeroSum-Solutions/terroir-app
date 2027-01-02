@@ -20,6 +20,9 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   member id, so this goes by the newest consent row of all the owner's profiles, closed ones too: withdrawn means it says
  *   no. Closing the profile therefore shows nothing again. Only a new yes does, such as the one for joining again. No helper
  *   of People answers this, so the functions here read the consent rows themselves.
+ * - A BLOCK closes a photo only together with its item, through `can_see`. A block with whoever uploaded a photo to a club or a
+ *   producer's page takes no photo off it while the page still opens: a photo that went would say who that was, and that there is
+ *   a block. It can end a place in a club, and then a private club closes as a whole.
  */
 
 const id = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
@@ -79,9 +82,10 @@ const distinct = (photos: readonly { mediaId: string }[]) => new Set(photos.map(
  * - A photo already on the item may stay, move or go, whoever added it.
  * - A photo on the item that is in neither list stays, after the listed ones, in its old order and with its description. The
  *   person never saw it: its owner's consent was withdrawn, or somebody else just added it. A save must not delete that.
- * - Listed and staying, there can't be more than `MEDIA_MAX_PER_ITEM`. If there are, the last of those that `item_photos`
- *   still leaves out for this person go first, or photos they can't see could block the item for good. If it is still too
- *   many, it is MEDIA_ITEM_FULL and nothing changes: when they open the item again, they see what somebody else added.
+ * - Listed and staying, there can't be more than `MEDIA_MAX_PER_ITEM`. If there are, the last of the staying ones go first that
+ *   belong to somebody else whose consent is withdrawn, or photos this person can't see could block the item for good. A listed
+ *   one never goes. If it is still too many, it is MEDIA_ITEM_FULL and nothing changes: when they open the item again, they see
+ *   what somebody else added.
  * - A photo that loses its last use is deleted in the same transaction.
  * An item that is deleted calls `detach_media`. An item that is hidden keeps its photos, because it can be restored.
  */
