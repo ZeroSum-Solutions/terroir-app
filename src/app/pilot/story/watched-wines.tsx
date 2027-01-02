@@ -6,6 +6,7 @@ import Link from "next/link";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { StoryRead } from "@/domains/pilot/story/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
+import { guarded } from "@/lib/pilot/guarded-link";
 import { recheckAccount } from "@/lib/pilot/page-account";
 
 import { heldAccount, useSignedInAccount } from "../account/use-signed-in-account";
@@ -139,7 +140,7 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
   }, [retried]);
 
   const wayOn = refused && WAY_ON[refused.code];
-  if (refused && wayOn) return <section className={CARD}><p className="text-control">{refused.words}</p><Link href={wayOn.href} className={`mt-md ${PRIMARY_LINK}`}>{wayOn.words}</Link></section>;
+  if (refused && wayOn) return <section className={CARD}><p className="text-control">{refused.words}</p><Link href={wayOn.href} onClick={guarded(wayOn.href)} className={`mt-md ${PRIMARY_LINK}`}>{wayOn.words}</Link></section>;
   if (refused?.code === "not_ready") return <p className="text-control text-ink-soft">{refused.words}</p>;
   const failed = refused ? <Failed words={refused.words} button={retry} onRetry={() => void readAgain()} /> : null;
   if (rows === null) return failed ?? <p role="status" className="text-control text-ink-soft">Loading your wines…</p>;
@@ -172,7 +173,7 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
           shown={visible.length}
         />
         {problemHidden && problem ? <p role="alert" className={styles.alert}>{problem.words}</p> : null}
-        {rows.length === 0 ? <><p className={styles.quiet}>Open a wine and choose “Watch this wine”. When something is added to its story, you’ll see it here.</p><Link href="/pilot/wines" className={PRIMARY_LINK}>Find a wine</Link></> : visible.length === 0 && hasFilter ? (
+        {rows.length === 0 ? <><p className={styles.quiet}>Open a wine and choose “Watch this wine”. When something is added to its story, you’ll see it here.</p><Link href="/pilot/wines" onClick={guarded("/pilot/wines")} className={PRIMARY_LINK}>Find a wine</Link></> : visible.length === 0 && hasFilter ? (
           <div className="grid justify-items-start gap-sm">
             <p className={styles.quiet}>No watched wine matches this filter.</p>
             <button
@@ -189,7 +190,7 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
               <li key={row.wineId} data-wine={row.wineId} className={styles.watched}>
                 <div className={styles.about}>
                   {row.wine === null ? <p className={styles.name}>This wine’s page is hidden right now</p>
-                    : <Link href={`/pilot/wines?id=${row.wineId}`} className={`${styles.wine} focus-ring`}><span dir="auto" className={styles.quiet}>{row.wine.producer}</span>{" "}<span dir="auto" className={styles.name}>{row.wine.name}</span></Link>}
+                    : <Link href={`/pilot/wines?id=${row.wineId}`} onClick={guarded(`/pilot/wines?id=${row.wineId}`)} className={`${styles.wine} focus-ring`}><span dir="auto" className={styles.quiet}>{row.wine.producer}</span>{" "}<span dir="auto" className={styles.name}>{row.wine.name}</span></Link>}
                   <p className={styles.facts}>{row.watch.newCount > 0 ? <span className={styles.new}>{newWords(row.watch.newCount)}</span> : null}<span>Watched since <bdi>{dateWords(row.watch.since)}</bdi></span></p>
                 </div>
                 <PressButton size="sm" aria-label={`Stop watching ${nameOf(row)}`} busy={isStopping && asked === row.wineId} disabled={isStopping} onClick={() => void stop(row)}>Stop watching</PressButton>

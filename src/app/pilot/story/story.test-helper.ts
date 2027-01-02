@@ -102,6 +102,17 @@ export const otherField = () => document.querySelector("textarea") ?? document.b
 export const loseFocus = () => { otherField().focus(); otherField().blur(); };
 /** Safari gives the focus of a press on a button to the block around it that can have it, as the page's layout has one. */
 export const focusAround = () => { const around = document.querySelector<HTMLElement>("body > div")!; around.tabIndex = -1; around.focus(); };
+/** Presses each link to another page of Terroir while the page has something that isn't saved. Says where each one asked to go, and fails when one left all the same. */
+export async function askedToLeave(): Promise<string[]> {
+  const links = [...document.querySelectorAll<HTMLAnchorElement>('a[href^="/pilot"]')];
+  const refuse = vi.fn((event: Event) => event.preventDefault());
+  window.addEventListener("terroir:workspace-navigation", refuse);
+  let left: boolean[] = [];
+  await act(async () => { left = links.map((link) => link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))); });
+  window.removeEventListener("terroir:workspace-navigation", refuse);
+  if (left.includes(true)) throw new Error(`left without asking: ${links[left.indexOf(true)].textContent}`);
+  return refuse.mock.calls.map(([event]) => (event as CustomEvent<{ destination: string }>).detail.destination);
+}
 /** What a screen reader is told without asking. */
 export const said = () => [...document.querySelectorAll('[role="status"]')].map((one) => one.textContent).join(" ");
 /** The date lines of what is new. */

@@ -11,10 +11,10 @@ import { WatchedWines } from "./watched-wines";
 /** How much of a line is on the screen when it is first observed. The browser's first word on it says `isIntersecting` for any part. */
 let atFirst = 0;
 /** Stands in for the browser's own, which also tells of each line once at the start. `show` puts lines, or a part of them, on the screen for a while, and `then` tells how that ends. */
-let watching: { lines: Set<Element>; tell: IntersectionObserverCallback; threshold: number }[] = [];
+let watching: { lines: Set<Element>; tell: IntersectionObserverCallback; threshold: number; rootMargin?: string }[] = [];
 class Screen {
   private readonly own;
-  constructor(tell: IntersectionObserverCallback, { threshold }: { threshold: number }) { this.own = { lines: new Set<Element>(), tell, threshold }; watching = [...watching, this.own]; }
+  constructor(tell: IntersectionObserverCallback, { threshold, rootMargin }: { threshold: number; rootMargin?: string }) { this.own = { lines: new Set<Element>(), tell, threshold, rootMargin }; watching = [...watching, this.own]; }
   observe(line: Element) {
     this.own.lines.add(line);
     queueMicrotask(() => { if (this.own.lines.has(line)) this.own.tell([{ target: line, isIntersecting: atFirst > 0, intersectionRatio: atFirst } as unknown as IntersectionObserverEntry], {} as IntersectionObserver); });
@@ -92,6 +92,48 @@ describe("reading what is new", () => {
     expect(server.sent).toHaveLength(1);
     await open();
     expect(marks()).toHaveLength(1);
+  });
+
+  /** What the page says is covered, for scrolling. */
+  function covered(scrollPaddingTop: string, scrollPaddingBottom: string) {
+    const root = document.documentElement, styles = window.getComputedStyle.bind(window);
+    const edges = { scrollPaddingTop, scrollPaddingBottom };
+    vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => (element === root ? edges as CSSStyleDeclaration : styles(element, pseudo)));
+    return edges;
+  }
+  const looking = () => watching.filter(({ lines }) => marks().some((mark) => lines.has(mark))).map(({ rootMargin }) => rootMargin);
+
+  it.each(["resize", "scroll"])("doesn't count what stands behind a bar at the edge of the screen, also after a %s", async (moves) => {
+    const edges = covered("auto", "96px");
+    const server = await watched((s) => { s.post(); });
+    await open();
+    const turn = () => act(async () => { window.dispatchEvent(new Event(moves)); });
+    expect(looking()).toEqual(["0px 0px -96px 0px"]);
+    const [before] = watching.slice(-1);
+    await turn();
+    expect(watching.at(-1)).toBe(before);
+    Object.assign(edges, { scrollPaddingTop: "112.5px", scrollPaddingBottom: "24px" });
+    await turn();
+    expect(looking()).toEqual(["-112.5px 0px -24px 0px"]);
+    await show(marks());
+    await leave();
+    expect(server.sent.map((command) => command.kind)).toEqual(["mark_read"]);
+    expect(watching.filter(({ lines }) => lines.size > 0)).toEqual([]);
+  });
+
+  it("looks again before a line counts when the bar came after the story", async () => {
+    const edges = covered("auto", "auto");
+    const server = await watched((s) => { s.post(); });
+    await open();
+    edges.scrollPaddingBottom = "96px";
+    await show(marks());
+    expect(looking()).toEqual(["0px 0px -96px 0px"]);
+    await leave();
+    expect(server.sent).toEqual([]);
+    await open();
+    await show(marks());
+    await leave();
+    expect(server.sent).toHaveLength(1);
   });
 
   it("doesn't count the time in a hidden tab, and starts again when the reader is back", async () => {

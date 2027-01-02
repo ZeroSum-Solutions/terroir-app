@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { recheckAccount } from "@/lib/pilot/page-account";
 import { cleanup, click, mount } from "@/test/render";
 
-import { ana, barolo, bo, focusAround, heldBack, loseFocus, otherField, pretendStory, said, settle, uuid } from "./story.test-helper";
+import { ana, askedToLeave, barolo, bo, focusAround, heldBack, loseFocus, otherField, pretendStory, said, settle, uuid } from "./story.test-helper";
 import { WatchedWines } from "./watched-wines";
 
 afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); otherField().remove(); });
@@ -37,7 +37,7 @@ describe("the watched wines", () => {
     await open();
     expect(rows().map((row) => row.querySelector("a")!.textContent)).toEqual(["Invented Estate Barolo", "Invented Estate Soave", "Invented Estate Gavi"]);
     expect(rows()[0].textContent).toContain("2 new");
-    expect(rows()[0].querySelector("a")!.getAttribute("href")).toBe(`/pilot/wines?id=${barolo}`);
+    expect(await askedToLeave()).toEqual([barolo, soave, gavi].map((wineId) => `/pilot/wines?id=${wineId}`));
     expect(document.querySelector("h2")!.textContent).toBe("New about 1 of 3 wines");
     for (const name of ["Gavi", "Soave"]) await stop(name);
     expect(document.querySelector("h2")!.textContent).toBe("New about this wine");
@@ -218,7 +218,7 @@ describe("the watched wines", () => {
     await pretendWatched(bo);
     await open();
     expect(document.querySelector("h2")!.textContent).toBe("You don’t watch any wines");
-    expect(document.querySelector("a")!.getAttribute("href")).toBe("/pilot/wines");
+    expect(await askedToLeave()).toEqual(["/pilot/wines"]);
   });
 
   it("asks a visitor to sign in, somebody new to join, and a member whose answer is old for their age", async () => {
@@ -229,12 +229,12 @@ describe("the watched wines", () => {
     await cleanup();
     server.signedIn = uuid(77);
     await open();
-    expect(document.querySelector("a")!.getAttribute("href")).toBe("/pilot/people/join");
+    expect(await askedToLeave()).toEqual(["/pilot/people/join"]);
     await cleanup();
     server.signedIn = ana;
     server.story.people[0].ageConfirmed = false;
     await open();
-    expect(document.querySelector("a")!.getAttribute("href")).toBe("/pilot/people/me");
+    expect(await askedToLeave()).toEqual(["/pilot/people/me"]);
     expect(rows()).toHaveLength(0);
     // Nothing was going to be saved, so nothing is said about that.
     expect(document.body.textContent).toBe("Confirm your age to see this.Confirm your age");
