@@ -22,8 +22,8 @@ const suite = readFileSync("supabase/tests/0217_lessons.sql", "utf8");
 const rows = [...suite.slice(suite.indexOf("-- matrix\n"), suite.indexOf("-- end of matrix")).matchAll(/\('(\w+)','(\w+)','([^']+)','(\w+)'\)/g)].map(([, ...row]) => row);
 
 it("looks the wines of a lesson up once, so that one hidden meanwhile is refused or kept, never dropped", () => {
-  const sql = readFileSync("supabase/migrations/0217_lessons.sql", "utf8");
-  const body = sql.slice(sql.indexOf("create function public.write_lesson("));
+  const sql = readFileSync("supabase/migrations/0243_producer_lessons.sql", "utf8");
+  const body = sql.slice(sql.indexOf("create or replace function public.write_lesson("));
   const looks = body.slice(0, body.indexOf("end $$;")).split(";").filter((statement) => /lesson_wines_(?:now|unseen)\(/.test(statement));
   expect(looks).toHaveLength(1);
   expect(looks[0].match(/lesson_wines_(?:now|unseen)\(/g)).toHaveLength(4);

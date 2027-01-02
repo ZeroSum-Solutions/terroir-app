@@ -654,7 +654,8 @@ functions, and the gate before a label photo is read.
 `is_party` of 0216, so they know lessons.
 
 - **Writing lessons starts switched off**, by the row `lesson` of `surface_switches`. Reading, finishing and removing need no switch.
-- **Only a moderator writes, and in the name of Terroir.** Any moderator can revise or remove any of these lessons.
+- **Only a moderator writes, and in the name of Terroir.** Any moderator can revise or remove any of these lessons. From 0243 on the team of a producer's page
+  writes lessons too, in the name of the page ("Migration 0243" below).
 - **A moderator who published a version of a lesson can't decide a report about it.** Two moderators are not enough by themselves: if
   one publishes a lesson and the other revises it, nobody is left to judge it. Each lesson needs a moderator who never published any
   version of it. Agree on one who doesn't write or revise lessons.
@@ -1043,12 +1044,31 @@ allowance `moderate`. It locks nothing.
 - **Before the undo, switch `comment`, `listing` and `listing_enquiry` off.** After it, comments that aren't shown give their real id again. The undo may stop with
   55P03 while somebody writes. Nothing has changed then, and it can be run again. Nothing that somebody wrote is lost. Somebody who was paging through comments just then may have to open the post again.
 
+### Migration 0243 on a database in use
+
+0243 lets the team of a producer's page write lessons as the page. It adds two columns to `lessons`, both empty, and three acts to `producer_history`. No stored
+row changes. It locks `lessons`, `producer_pages`, `producer_claims` and `producer_history` for a moment, and reads `lessons` and `producer_history` once for their new checks.
+
+- **Lessons for a page start at once where `lesson` and `producer_page` are both on.** To publish or revise one needs both. Either one off stops it, and `lesson`
+  stops Terroir's own too. Removing a lesson needs neither.
+- **Readers never learn who wrote for a page**, and the team learns it from its history alone. These columns hold it: `lesson_versions.published_by`,
+  `lessons.removed_by`, `producer_history.by_member`, `author_member_id` and `author_actor_id` of `content_reports`, and `member_internal.requests.actor_id`. Never give one out, a count by it, or a list that
+  goes by it. A moderator who opens a report doesn't see the name either, and can hide the lesson or dismiss the report.
+- **These lessons aren't in a wine's story yet**, and somebody who watches the wine isn't told of them.
+- **Nobody who is or was with the page can judge a report about its lessons**, a moderator included. The query of 0217 above finds these lessons too.
+- **Hiding a page hides its lessons**, from its own team as well. The team still finds their titles in the list of what it wrote, and can remove them. Ending a team over a false claim hides what that team wrote for good.
+  A team that just ends leaves its lessons, and nobody can change or remove them then: a moderator hides one that has to go.
+- **Switch `producer_page` and `lesson` off in a statement each.** Writing for a page holds both, so one statement for the two can end in a deadlock while people
+  write, and then it turned nothing off.
+- **The undo stops once there is such a lesson**, also a removed one, or a row about one in a team's history, with `PRODUCER_LESSONS_DOWN_REQUIRES_NO_ROWS`. From
+  then on, repair forward.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235`, `0236`, `0237`, `0238`, `0239`, `0240`, `0241` and `0242`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235`, `0236`, `0237`, `0238`, `0239`, `0240`, `0241`, `0242` and `0243`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] Public sign-up is off in Auth: `GET /auth/v1/settings` answers `"disable_signup": true`, also after the last change to Auth's settings.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
