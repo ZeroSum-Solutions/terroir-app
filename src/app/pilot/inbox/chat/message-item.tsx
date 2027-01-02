@@ -19,11 +19,11 @@ import { GONE_WORDS, nameOf, wineHref } from "../inbox-words";
 import { useInboxCommand } from "../use-inbox-command";
 import styles from "./chat.module.css";
 
-/** The other person, everybody in a club, everybody who runs a producer's page, or whoever ran it while a chat went on that is over. */
-export type Audience = "one" | "room" | "page" | "past";
+/** The other person, everybody in a club, everybody who runs a producer's page, those and the person who wrote to it, or whoever read a chat with a page that is over. */
+export type Audience = "one" | "room" | "page" | "team" | "past";
 export type MessageItemProps = {
   message: Message | RoomMessage | TeamMessage; /** When it was written. */ time: string; accountId: string; /** Who wrote it, in words, when it isn't the reader. */ name: string;
-  /** The same person, where their name stands above it: in a room, over the first of what they wrote in a row. */ writer?: Person | null; /** Who reads it beside the reader. */ audience?: Audience;
+  /** The same person, where their name stands above it: in a room and in the team of a page, over the first of what they wrote in a row. */ writer?: Person | null; /** Who reads it beside the reader. */ audience?: Audience;
   /** The other person has seen it, and none of the reader's own after it. */ isSeen: boolean;
   onDeleted: (messageId: string) => void; /** The reader blocked or muted who wrote it, or may have. */ onApart: () => void; /** The reader opened or closed a long one. */ onTurn: () => void;
 };
@@ -38,15 +38,17 @@ export const MessageItem = memo(function MessageItem({ message, time, accountId,
   // A small screen may not show what has just opened.
   useEffect(() => { if (open) about.current?.scrollIntoView({ block: "nearest" }); }, [open]);
   const { mine } = message;
-  const by = writer ? <Writer person={writer} /> : null;
+  const by = !writer ? null : mine ? <p className={styles.writer}>You</p> : <Writer person={writer} />;
   // Said once: a name above it is for everybody.
   const silentBy = by ? null : <span className="sr-only">{mine ? "You" : name}: </span>;
   if (message.state === "removed") {
-    return <>{by}<p className={styles.removed}>{silentBy}This message was removed <span className={styles.time}>{time}</span></p></>;
+    return <div className={styles.message}>{by}<p className={styles.removed}>{silentBy}This message was removed <span className={styles.time}>{time}</span></p></div>;
   }
   const { text, wine, photos } = message;
   // A chat of two has this above it. In a room their page may not show it: some people show that to nobody.
   const blocks = !mine && "by" in message && message.by && message.by.state !== "former" ? message.by.memberId : null;
+  // An answer of a colleague stands for the page. Whoever wrote it can delete it, and the person can report it.
+  const isOurs = audience === "team" && !mine && "by" in message && message.by !== null;
   return (
     <div className={styles.message}>
       {by}
@@ -59,10 +61,12 @@ export const MessageItem = memo(function MessageItem({ message, time, accountId,
       </div>
       <div className={styles.meta}>
         <span className={styles.time}>{time}{isSeen ? " · Seen" : ""}</span>
-        <button ref={more} type="button" className={`${styles.more} focus-ring`} aria-expanded={open === true} aria-controls={open ? id : undefined}
-          aria-label={`More about ${mine ? "your message" : `the message from ${name}`}, ${time}`} onClick={() => setOpen(!open)}>
-          <Ellipsis size={18} aria-hidden="true" />
-        </button>
+        {isOurs ? null : (
+          <button ref={more} type="button" className={`${styles.more} focus-ring`} aria-expanded={open === true} aria-controls={open ? id : undefined}
+            aria-label={`More about ${mine ? "your message" : `the message from ${name}`}, ${time}`} onClick={() => setOpen(!open)}>
+            <Ellipsis size={18} aria-hidden="true" />
+          </button>
+        )}
       </div>
       {/* What was typed in a report stays there also while this is closed. */}
       {open || (open === false && !mine) ? (
@@ -85,7 +89,7 @@ function Writer({ person }: { person: Person }) {
     ? <Link href={`/pilot/people?id=${person.memberId}`} prefetch={false} className={`${styles.writer} focus-ring`}><bdi>{person.displayName}</bdi></Link> : <p className={styles.writer}>{nameOf(person)}</p>;
 }
 
-const GOES_FOR = { one: "both of you", room: "everybody here", page: "you and everybody who runs the page", past: "everybody" } as const satisfies Record<Audience, string>;
+const GOES_FOR = { one: "both of you", room: "everybody here", page: "you and everybody who runs the page", team: "them and your whole team", past: "everybody" } as const satisfies Record<Audience, string>;
 function Delete({ messageId, audience, hasPhotos, accountId, onDeleted, onClose }: { messageId: string; audience: Audience; hasPhotos: boolean; accountId: string; onDeleted: (messageId: string) => void; onClose: () => void }) {
   const { send, busy, problem } = useInboxCommand(accountId);
   const question = useRef<HTMLDivElement>(null);
@@ -100,7 +104,7 @@ function Delete({ messageId, audience, hasPhotos, accountId, onDeleted, onClose 
   }
   return (
     <div ref={question} role="group" tabIndex={-1} aria-label="Delete this message?" className={`${styles.question} focus-ring`}>
-      <p>Delete this message? It goes for {GOES_FOR[audience]}{hasPhotos ? ", and its photos with it" : ""}. {audience === "past" ? "It may have been read." : `${audience === "one" ? "They" : "Some of them"} may have read it.`}</p>
+      <p>Delete this message? It goes for {GOES_FOR[audience]}{hasPhotos ? ", and its photos with it" : ""}. {audience === "past" ? "It may have been read." : `${audience === "one" || audience === "team" ? "They" : "Some of them"} may have read it.`}</p>
       {problem ? <SheetProblem>{problem.words}</SheetProblem> : null}
       <div className={styles.actions}>
         <PressButton tone="danger" busy={busy} onClick={() => void remove()}>{busy ? "Deleting…" : "Delete"}</PressButton>

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { sendInbox } from "../inbox-api";
-import type { HeldChat } from "./held-chat";
+import { answeredBy, type HeldChat } from "./held-chat";
 
 /**
  * Tells the server how far the reader has seen, once the newest message is on the screen of a tab that is shown. The answer is
@@ -20,7 +20,7 @@ export function useSeen(held: HeldChat | null, accountId: string): (isAtEnd: boo
   const now = useRef(false);
   const told = useRef<string | null>(null);
   const chatId = held?.chat.state === "request" ? undefined : held?.chat.chatId;
-  const newest = held?.messages.findLast(({ mine, state }) => !mine && state === "shown")?.messageId;
+  const newest = held?.messages.findLast((message) => !message.mine && message.state === "shown" && answeredBy(held, message) === null)?.messageId;
   useEffect(() => {
     if (!isAtEnd || !now.current || document.hidden || !chatId || !newest || told.current === newest) return;
     told.current = newest;

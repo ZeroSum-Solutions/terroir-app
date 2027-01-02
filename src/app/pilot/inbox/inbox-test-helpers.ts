@@ -105,3 +105,22 @@ export const statusText = () => document.querySelector('[role="status"]')?.textC
 export async function settle() {
   for (let i = 0; i < 4; i += 1) await act(async () => { await new Promise((done) => setTimeout(done)); });
 }
+
+/** Gives each tab a place as a screen would that has room for so many letters on a line, and none while the page is hidden. Each row of tabs starts on a line of its own. */
+export function drawTabs(letters: number) {
+  const placeOf = (tab: Element | null) => {
+    let [left, line] = [0, 0], row: Element | null = null;
+    if (tab?.closest("[hidden]")) return { left, line };
+    for (const one of document.querySelectorAll("nav a")) {
+      const width = one.textContent!.length;
+      if (left + width > letters || (row !== null && row !== one.parentElement)) [left, line] = [0, line + 1];
+      if (one === tab) break;
+      row = one.parentElement;
+      left += width;
+    }
+    return { left, line };
+  };
+  vi.spyOn(HTMLElement.prototype, "offsetLeft", "get").mockImplementation(function (this: HTMLElement) { return placeOf(this).left; });
+  vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) { return placeOf(this).line * 48; });
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) { return this.querySelector("nav") && !this.closest("[hidden]") ? (placeOf(null).line + 1) * 48 : 0; });
+}

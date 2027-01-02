@@ -22,14 +22,14 @@ import {
 } from "./chat-list-filters";
 import { GoneMessage, useWriters } from "./gone-message";
 import styles from "./inbox.module.css";
-import { chatHref, countWords, kindOf, lastLine, nameOf, standOf, when, type ChatRow } from "./inbox-words";
+import { chatHref, countWords, kindOf, lastLine, nameOf, standOf, when, type ChatRow, type TeamRow } from "./inbox-words";
 import { noticeWords, type NoticeRow } from "./notice-words";
 import { onceClosed } from "./once-closed";
 import { RequestCard } from "./request-card";
 import { stops, Stopped } from "./stopped";
 import { useFocusKept } from "./use-focus-kept";
 import { useWhileHere } from "./use-inbox-command";
-import { rowId, useInboxList, type ListView } from "./use-inbox-list";
+import { rowId, useInboxList, type ListView, type WhichList } from "./use-inbox-list";
 import { useNoticesSeen } from "./use-notices-seen";
 
 const WORDS = {
@@ -37,17 +37,20 @@ const WORDS = {
   requests: { title: "Requests", empty: "No requests. When somebody you don’t follow writes to you, their first message waits here.", older: "Show earlier requests" },
   notices: { title: "Notices", empty: "No notices. When somebody follows you, or comments on your post, it says so here.", older: "Show earlier notices" },
   received: { title: "Messages that are gone", empty: "No messages. When a chat is gone, what the other person wrote to you in the last 30 days is listed here.", older: "Show earlier messages" },
+  page_chats: { title: "Messages to this producer", empty: "No messages here. When somebody writes to this producer, it is here for the team.", older: "Show earlier chats" },
 } as const satisfies Record<ListView, { title: string; empty: string; older: string }>;
 
-/** The reader's chats, their requests with the answer beside each, their notices, or what they can still report. */
-export function ChatList({ view, accountId, check, onAnswered }: { view: ListView; accountId: string; check: unknown; /** Something here waits no more. */ onAnswered: () => void }) {
+export type ChatListProps = WhichList & { accountId: string; check: unknown; /** Something here waits no more. */ onAnswered: () => void };
+/** The reader's chats, their requests with the answer beside each, their notices, what they can still report, or what people wrote to a page that they run. */
+export function ChatList({ accountId, check, onAnswered, ...which }: ChatListProps) {
+  const { view } = which;
   const page = useRef<HTMLElement>(null);
   const items = useRef<HTMLUListElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const beforeOlder = useRef<ReadonlySet<string> | null>(null);
   const restoreFocus = useRef(false);
   const isHeld = () => items.current?.querySelector("dialog[open]") != null;
-  const { rows, more, task, problem, read, drop } = useInboxList(view, accountId, check, isHeld);
+  const { rows, isHidden, more, task, problem, read, drop } = useInboxList(which, accountId, check, isHeld);
   const writers = useWriters(rows);
   const router = useRouter();
   // Here and not in the card, which a read may take away while its answer is on the way.
@@ -66,8 +69,8 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
     ? loadedRows.map((row) => ("messageId" in row ? (writers(row) ?? "") : "")).join("\0")
     : "";
   const indexed = useMemo(
-    () => indexInboxRows(loadedRows, receivedWriterKey ? receivedWriterKey.split("\0") : null),
-    [loadedRows, receivedWriterKey],
+    () => indexInboxRows(loadedRows, receivedWriterKey ? receivedWriterKey.split("\0") : null, view === "page_chats"),
+    [loadedRows, receivedWriterKey, view],
   );
   const searchMatched = useMemo(() => matchInboxSearch(indexed, query), [indexed, query]);
   const hiddenNewNotice = view === "notices" && (query !== "" || category !== "all") && hasHiddenNewNotice(indexed, searchMatched, category);
@@ -118,14 +121,14 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
     () => categories.filter((choice) => (totalCategoryCounts[choice.id] ?? 0) > 0 || category === choice.id),
     [categories, totalCategoryCounts, category],
   );
-  const showCategory = showControls && categories.length > 0 && (presentCategories.length >= 2 || category !== "all");
+  const showCategory = showControls && categories.length > 0 && (presentCategories.length >= (view === "page_chats" ? 1 : 2) || category !== "all");
   const categoryOptions = useMemo(
     () => presentCategories.map((choice) => ({ id: choice.id, label: choice.label, count: matchedCategoryCounts[choice.id] ?? 0 })),
     [presentCategories, matchedCategoryCounts],
   );
 
   // A list that is read again by itself can put another chat under the finger, and so can a filter that hides one or comes up above them.
-  const settledPress = useSettledPress(`${rows && visibleRows.map(rowId)} ${showCategory} ${problem?.words} ${said} ${query} ${category}`);
+  const settledPress = useSettledPress(`${rows && visibleRows.map(rowId)} ${showCategory} ${isHidden} ${problem?.words} ${said} ${query} ${category}`);
   /** Where somebody goes on whose search field or filter went, or what they cleared. */
   const searchPlace = useCallback(() => searchRef.current ?? items.current?.querySelector<HTMLElement>("[data-row]") ?? none.current ?? status.current, []);
 
@@ -238,7 +241,7 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
 
   const filterPhrase = category === "all" ? "this search" : hasQuery ? "these filters" : "this filter";
   /** No words while there may be some after all: a page that could hold them is on its way, or the last read failed. */
-  const nothing = problem || (more && task === "all") ? "" : more ? "Nothing newer to show." : words.empty;
+  const nothing = problem || (more && task === "all") ? "" : more ? "Nothing newer to show." : isHidden ? "No messages here." : words.empty;
   const emptyFiltered = loadedRows.length === 0
     ? nothing
     : problem !== null
@@ -256,6 +259,7 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
   return (
     <section {...around} aria-label={words.title} onClickCapture={settledPress}>
       {view === "requests" && rows?.length ? <p className="mb-sm text-control text-ink-soft">These people wrote to you and wait for your yes. They can’t see if you have read it.</p> : null}
+      {view === "page_chats" && (isHidden || rows?.length) ? <p className="mb-sm text-control text-ink-soft">{isHidden ? `A moderator hid this page, so nobody can write to it or answer here now.${rows?.length ? " You can still read what was written." : ""}` : "These people wrote to the page, not to you alone. They never learn who of you answers."}</p> : null}
       {view === "received" ? <h2 tabIndex={-1} className="mb-xs text-control font-semibold focus-ring">{words.title}</h2> : null}
       {view === "received" && rows?.length ? <p className="mb-sm text-control text-ink-soft">Somebody wrote these to you, and no chat shows them now. Perhaps one of you isn’t in it any more, one of you blocked the other, or they have no profile any more.{rows.some((row) => "page" in row) ? " A producer’s answers also go when a moderator acts on their page." : ""} We can’t show the words here. A moderator who gets your report can read them.</p> : null}
       <p ref={status} role="status" tabIndex={-1} className="mb-sm text-control focus-ring empty:mb-0">{said || (rows === null && task !== null ? "Loading…" : "")}</p>
@@ -282,7 +286,7 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
         <ul ref={items} className={view === "requests" || view === "received" ? styles.requests : styles.chats}>
           {visibleRows.map((row) => (
             <li key={rowId(row)} data-row={rowId(row)} data-at={row.at} tabIndex={-1} className="focus-ring">
-              {"noticeId" in row ? <NoticeLink row={row} isNew={row.isNew || fresh.has(row.noticeId)} /> : "messageId" in row ? <GoneMessage row={row} writer={writers(row)} accountId={accountId} /> : view === "chats" || isRoom(row) || isPageChat(row) ? <ChatLink row={row} /> : <RequestCard row={row} accountId={accountId} onYes={() => whileHere(() => opened(row.chatId))}
+              {"noticeId" in row ? <NoticeLink row={row} isNew={row.isNew || fresh.has(row.noticeId)} /> : "messageId" in row ? <GoneMessage row={row} writer={writers(row)} accountId={accountId} /> : view === "chats" || view === "page_chats" || isRoom(row) || isPageChat(row) ? <ChatLink row={row} ofTeam={view === "page_chats"} /> : <RequestCard row={row} accountId={accountId} onYes={() => whileHere(() => opened(row.chatId))}
                 onUnsure={(answer) => setUnsure({ chatId: row.chatId, at: row.at, answer })} onGone={(why) => answered(row.chatId, why)}
                 onBlocked={() => answered(row.chatId, "They are blocked, and their message is out of your inbox.")}
                 onMuted={() => answered(row.chatId, "They are muted, and their request is out of your list.")} onMaybeOut={() => maybeOut(row)} />}
@@ -300,10 +304,10 @@ export function ChatList({ view, accountId, check, onAnswered }: { view: ListVie
   );
 }
 
-function ChatLink({ row }: { row: ChatRow }) {
+function ChatLink({ row, ofTeam }: { row: ChatRow | TeamRow; /** The reader is on the team of the page that it was written to. */ ofTeam: boolean }) {
   const { last } = row;
-  const stands = [kindOf(row), standOf(row)].filter(Boolean).join(" · ");
-  const by = last?.state !== "shown" ? null : last.mine ? "You: " : "by" in last ? <><bdi>{nameOf(last.by)}</bdi>: </> : null;
+  const stands = [kindOf(row), standOf(row, ofTeam)].filter(Boolean).join(" · ");
+  const by = last?.state !== "shown" ? null : last.mine ? "You: " : "by" in last && last.by !== null ? <><bdi>{nameOf(last.by)}</bdi>: </> : null;
   return (
     <Link href={chatHref(row.chatId)} prefetch={false} className={`${styles.chat} focus-ring`}>
       <span className={styles.chatHead}>

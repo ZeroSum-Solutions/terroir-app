@@ -1,8 +1,10 @@
-import { isPageChat, type InboxRead } from "@/domains/pilot/inbox/port";
+import { isPageChat, isTeamChat, type InboxRead } from "@/domains/pilot/inbox/port";
 
 export type ChatAnswer = InboxRead<"chat">;
 /** What an open page holds of a chat: an unbroken stretch of messages up to the newest one, oldest first. */
 export type HeldChat = { me: string; chat: ChatAnswer["chat"]; messages: ChatAnswer["messages"][number][]; next: string | null; seenByOther: string | null };
+/** Who on the team of a producer's page wrote this answer, the reader too. Null for anything else. */
+export const answeredBy = ({ chat }: Pick<HeldChat, "chat">, message: HeldChat["messages"][number]) => (isTeamChat(chat) && "by" in message ? message.by : null);
 
 /**
  * The stretch after the newest messages were read again. The answer replaces everything from its oldest message on, so what
@@ -13,7 +15,7 @@ export type HeldChat = { me: string; chat: ChatAnswer["chat"]; messages: ChatAns
  */
 export function withNewest(held: HeldChat | null, { me, chat, messages, next, seenByOther }: ChatAnswer): HeldChat {
   const fresh = { me, chat, messages, next, seenByOther };
-  if (held === null || next === null || (held.chat.state !== chat.state && !(isPageChat(chat) && held.chat.state === "waiting" && chat.state === "open")) || held.chat.other.state !== chat.other.state) return fresh;
+  if (held === null || next === null || (held.chat.state !== chat.state && !((isPageChat(chat) || isTeamChat(chat)) && held.chat.state === "waiting" && chat.state === "open")) || held.chat.other.state !== chat.other.state) return fresh;
   const known = new Set(held.messages.map(({ messageId }) => messageId));
   if (!messages.some(({ messageId }) => known.has(messageId))) return fresh;
   const older = held.messages.filter(({ at }) => at < messages[0].at);

@@ -18,7 +18,19 @@ export type AboutChatProps = {
   /** Keeps what waits here from going out. */ rest: () => Promise<void>; onLeft: () => void; onBlocked: () => void;
 };
 
-/** Who the chat is with, and the ways out of it. */
+/** Who the chat is with. */
+export function ChatHeading({ other }: { other: AboutChatProps["chat"]["other"] }) {
+  const name = nameOf(other);
+  return (
+    <h2 data-heading tabIndex={-1} className={`${styles.name} focus-ring`}>
+      {other.state === "member"
+        ? <Link href={`/pilot/people?id=${other.memberId}`} prefetch={false} className={`${styles.person} focus-ring`}><bdi>{name}</bdi> <span className={styles.handle}>@{other.handle}</span></Link>
+        : other.state === "page" ? <Link href={pageHref(other.pageId)} prefetch={false} className={`${styles.person} focus-ring`}><bdi>{name}</bdi></Link> : name}
+    </h2>
+  );
+}
+
+/** The same with the ways out of it. */
 export function AboutChat({ chat: { chatId, other, state }, accountId, gone, unsent, isTakenBack, hasAnswer, rest, onLeft, onBlocked }: AboutChatProps) {
   const [asked, setAsked] = useState(false);
   const { post, run, busy, problem, forget } = useInboxCommand(accountId);
@@ -30,7 +42,6 @@ export function AboutChat({ chat: { chatId, other, state }, accountId, gone, uns
     else if (wasAsked.current) way.current?.focus();
     wasAsked.current = asked;
   }, [asked]);
-  const name = nameOf(other);
   const toPage = other.state === "page" || other.state === "hidden_page";
 
   async function leave() {
@@ -44,11 +55,7 @@ export function AboutChat({ chat: { chatId, other, state }, accountId, gone, uns
 
   return (
     <section aria-label="About this chat" className={styles.head}>
-      <h2 data-heading tabIndex={-1} className={`${styles.name} focus-ring`}>
-        {other.state === "member"
-          ? <Link href={`/pilot/people?id=${other.memberId}`} prefetch={false} className={`${styles.person} focus-ring`}><bdi>{name}</bdi> <span className={styles.handle}>@{other.handle}</span></Link>
-          : other.state === "page" ? <Link href={pageHref(other.pageId)} prefetch={false} className={`${styles.person} focus-ring`}><bdi>{name}</bdi></Link> : name}
-      </h2>
+      <ChatHeading other={other} />
       {asked && !gone ? (
         <div key="question" ref={question} role="group" tabIndex={-1} aria-label="Leave this chat?" className={`${styles.question} focus-ring`}>
           <p>{toPage ? (isTakenBack ? "It leaves your inbox. If somebody has answered meanwhile, whoever runs this page can see that the chat has ended."

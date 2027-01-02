@@ -1,12 +1,14 @@
 /* The Inbox lane. The colours and the type are the tokens of DESIGN.md. */
 .views { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 16px; }
 .views a {
-  display: inline-flex; align-items: center; gap: 8px; min-width: 44px; min-height: 44px; padding: 8px 16px; border-radius: 999px;
+  display: inline-flex; align-items: center; gap: 8px; min-width: 44px; min-height: 44px; padding: 8px 16px; border-radius: 22px;
   color: var(--t-ink-soft); font-weight: 560; text-decoration: none;
 }
 /* All three fit on one line then: with one count at 320 px, with two at 360, and with three at 390. */
 @media (max-width: 393px) { .views a { padding-inline: 12px; } }
 @media (hover: hover) { .views a:hover { background: var(--t-surface-sunken); color: var(--t-ink); } }
+.views a { max-width: 100%; overflow-wrap: anywhere; }
+.viewsOf { display: inline-flex; align-items: center; min-height: 44px; margin-inline-end: 4px; color: var(--t-ink-soft); }
 .views a[aria-current="page"], .views a[aria-current="page"]:hover { background: var(--t-surface-inverse); color: var(--t-on-inverse); }
 @media (forced-colors: active) { .views a[aria-current="page"]:not(:focus-visible) { outline: 2px solid CanvasText; outline-offset: -3px; } }
 .count {

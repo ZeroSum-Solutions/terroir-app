@@ -60,6 +60,8 @@ export async function readInbox<Q extends InboxQuery>(query: Q, accountId: strin
     const response = await readFetch(`${INBOX_API}?${new URLSearchParams(given)}`, { cache: "no-store", signal });
     if (!response.ok) {
       const refused = refusedWith(response.status, await response.json().catch(() => null));
+      // Only what people wrote to a producer's page is kept from somebody who is suspended, and the shared words say that they can still read.
+      if (refused.code === "SAFETY_SUSPENDED") return { ...refused, words: "Your account is suspended, so you can’t read or answer what people write to a producer now." };
       // The shared words are also for what was sent. A read changes nothing, so it doesn't speak of that.
       return refused.code === "unknown" || refused.code === "refused" ? NOT_READ : { ...refused, words: refused.words.replace(/ Nothing was \w+\./, "") };
     }

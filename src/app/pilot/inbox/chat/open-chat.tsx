@@ -11,17 +11,19 @@ import { memberIdSchema } from "@/domains/pilot/people/port";
 import { SignedInOnly } from "../../safety/signed-in-only";
 import { GONE_HREF } from "../gone-message";
 import inbox from "../inbox.module.css";
-import { nameOf, writeHref, writeToPageHref } from "../inbox-words";
+import { nameOf, pageListHref, writeHref, writeToPageHref } from "../inbox-words";
 import { onceClosed } from "../once-closed";
 import { RequestAnswer } from "../request-answer";
 import { stops } from "../stopped";
 import { useWhileHere } from "../use-inbox-command";
 import { AboutChat } from "./about-chat";
 import { AboutRoom } from "./about-room";
+import { AboutTeamChat } from "./about-team-chat";
 import styles from "./chat.module.css";
 import { ClubRoom } from "./club-room";
 import { Composer } from "./composer";
 import { FirstMessage, NO_PAGE, type Goal } from "./first-message";
+import { answeredBy } from "./held-chat";
 import { MessageList } from "./message-list";
 import { isUnsent } from "./outbox";
 import { KeptHere, OutgoingList, showsUnsent, StoppedChat } from "./outgoing-list";
@@ -44,6 +46,8 @@ const CLUB_CLOSED = "This club is closed, so nobody can write here any more.";
 const ROOM_GONE = "You aren’t in this room any more, or it isn’t there now.";
 /** There may be no answers, and a reader who is on the page's team by now keeps them. */
 const pageHidden = (losesAnswers: boolean) => `A moderator hid this producer’s page, so you can’t ${losesAnswers ? "read its answers or " : ""}write to it now.`;
+const OWN_PAGE_HIDDEN = "A moderator hid this producer’s page, so nobody can answer here now. You can still read this.";
+const TEAM_CLOSED = "Nobody can answer here now. This chat has ended, or they can’t be written to. You can still read it.";
 
 /** One chat of the signed-in person, by the id in the address, or a first message to the person or the producer's page in the address, or the room of the club there. */
 export function ChatScreen() {
@@ -120,8 +124,8 @@ function Open({ chatId, accountId, check, isLed }: OpenProps) {
   const outgoing = { ...outbox, change: (key: string) => { outbox.change(key); goOn("field"); } };
 
   // Whoever takes back their first message before an answer may write another one.
-  const showsNone = held?.chat.state === "waiting" && held.next === null && held.messages.every((message) => !message.mine || message.state === "removed");
   const ofTwo = held === null || isRoom(held.chat) || isPageChat(held.chat) || isTeamChat(held.chat) ? null : held.chat;
+  const showsNone = held?.chat.state === "waiting" && held.next === null && held.messages.every((message) => !message.mine || message.state === "removed");
   const isOver = held?.chat.state === "closed" && !gone;
   const asksOf: Goal | null = ofTwo && showsNone && ofTwo.other.state !== "former" ? { kind: "member", id: ofTwo.other.memberId }
     : isOver && isPageChat(held.chat) && held.chat.other.state === "page" ? { kind: "page", id: held.chat.other.pageId } : null;
@@ -141,19 +145,20 @@ function Open({ chatId, accountId, check, isLed }: OpenProps) {
 
   const { chat } = held;
   const name = nameOf(chat.other);
-  const canWrite = !gone && (chat.state === "open" || (ofTwo !== null && askAgain.may));
+  const as = isTeamChat(chat) ? chat.as : null;
+  const canWrite = !gone && (chat.state === "open" || (as !== null && chat.state === "waiting") || (ofTwo !== null && askAgain.may));
   const canWriteToPage = isPageChat(chat) && chat.state === "waiting" && !gone;
-  const mode = canWriteToPage ? "to_page" : !canWrite ? null : chat.state === "open" ? "at_once" : entries.length > 0 ? null : "as_request";
+  const mode = canWriteToPage ? "to_page" : !canWrite ? null : chat.state === "open" || as !== null ? "at_once" : entries.length > 0 ? null : "as_request";
   /** Where the reader can write to them in another chat, once this one is over. */
   const next: Goal | null = !isOver ? null : ofTwo?.other.state === "member" ? { kind: "member", id: ofTwo.other.memberId } : askAgain.may ? asksOf : null;
   const canCarry = next !== null;
   const readsThem = held.messages.some(({ mine, state }) => !mine && state === "shown");
   const hasAnswer = isPageChat(chat) && chat.state !== "waiting" && chat.other.state === "page" && (held.next !== null || readsThem);
   // Another first message is on its way, and says itself how it stands.
-  const stays = held.messages.length === 0 ? "" : ` What you see stays until you close the page${held.messages.some(({ mine, state }) => !mine && state === "shown") ? ", so you can still report a message" : ""}.`;
+  const stays = held.messages.length === 0 ? "" : ` What you see stays until you close the page${held.messages.some((message) => !message.mine && message.state === "shown" && answeredBy(held, message) === null) ? ", so you can still report a message" : ""}.`;
   const stands = gone ? `${isRoom(chat) ? ROOM_GONE : "This chat isn’t there any more."}${stays}`
     : showsNone && entries.length > 0 ? null : showsNone && askAgain.code === "INBOX_NOT_FOUND" ? "You can’t write to them now."
-      : isRoom(chat) ? (chat.state === "closed" ? CLUB_CLOSED : null) : chat.other.state === "hidden_page" ? pageHidden(!readsThem && held.messages.some(({ mine, state }) => !mine && state === "removed")) : chat.state === "closed" && held.messages.length === 0 ? "You can’t write in this chat now." : `${STANDS[chat.state] ?? ""}${(isPageChat(chat) && askAgain.code && NO_PAGE[askAgain.code] && ` ${NO_PAGE[askAgain.code]}`) || ""}`;
+      : isRoom(chat) ? (chat.state === "closed" ? CLUB_CLOSED : null) : chat.other.state === "hidden_page" ? pageHidden(!readsThem && held.messages.some(({ mine, state }) => !mine && state === "removed")) : as !== null ? (chat.state === "closed" ? (as.hidden ? OWN_PAGE_HIDDEN : TEAM_CLOSED) : null) : chat.state === "closed" && held.messages.length === 0 ? "You can’t write in this chat now." : `${STANDS[chat.state] ?? ""}${(isPageChat(chat) && askAgain.code && NO_PAGE[askAgain.code] && ` ${NO_PAGE[askAgain.code]}`) || ""}`;
   const foot = (
     <>
       {failed}
@@ -168,10 +173,10 @@ function Open({ chatId, accountId, check, isLed }: OpenProps) {
   return (
     <div {...around} className={styles.chat} onClickCapture={settledPress}>
       {mode ? <button type="button" className="shell-skip focus-ring" onClick={() => page.current?.querySelector("textarea")?.focus()}>Go to the place to write</button> : null}
-      {isRoom(chat) ? <AboutRoom room={chat} gone={gone} /> : isTeamChat(chat) ? <h2 data-heading tabIndex={-1} className={`${styles.name} focus-ring`}>{name}</h2> : <AboutChat chat={chat} accountId={accountId} gone={gone} unsent={unsent} isTakenBack={showsNone} hasAnswer={hasAnswer} rest={outbox.rest} onLeft={() => answeredSo(LIST)} onBlocked={() => leaveTo(LIST)} />}
+      {isRoom(chat) ? <AboutRoom room={chat} gone={gone} /> : isTeamChat(chat) ? <AboutTeamChat chat={chat} accountId={accountId} gone={gone} onBlocked={() => leaveTo(pageListHref(chat.as.pageId))} /> : <AboutChat chat={chat} accountId={accountId} gone={gone} unsent={unsent} isTakenBack={showsNone} hasAnswer={hasAnswer} rest={outbox.rest} onLeft={() => answeredSo(LIST)} onBlocked={() => leaveTo(LIST)} />}
       <MessageList held={held} accountId={accountId} name={name} gone={gone} isReadingOlder={task === "older"} older={older} olderProblem={problem?.task === "older" ? problem.words : null}
         onDeleted={onDeleted} onApart={onApart} onEnd={onEnd} onTheirWay={entries.length}
-        foot={foot} dock={mode ? <Composer mode={mode} name={name} accountId={accountId} to={isRoom(chat) ? { kind: "room", chatId, from: held.me } : isTeamChat(chat) ? { kind: "as_page", chatId, from: held.me } : { kind: "chat", chatId }} draft={outbox.draft} write={outbox.write} wine={outbox.wine ?? null} choose={outbox.choose} post={(command) => { setSaid(""); outbox.post(command); }} /> : null}>
+        foot={foot} dock={mode ? <Composer mode={mode} as={as?.name} name={name} accountId={accountId} to={isRoom(chat) ? { kind: "room", chatId, from: held.me } : isTeamChat(chat) ? { kind: "as_page", chatId, from: held.me } : { kind: "chat", chatId }} draft={outbox.draft} write={outbox.write} wine={outbox.wine ?? null} choose={outbox.choose} post={(command) => { setSaid(""); outbox.post(command); }} /> : null}>
         <OutgoingList {...outgoing} canSend={canWrite || canWriteToPage || (chat.state === "request" && !gone)} canWrite={canWrite || canWriteToPage} takesPhotos={mode === "at_once"} canCarry={canCarry} canSettle={chat.state === "waiting" && !gone} />
       </MessageList>
     </div>

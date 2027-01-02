@@ -21,12 +21,13 @@ const PHOTOS_GO = "What you wrote stays here. Your photos don’t, so add them a
 
 export type ComposerProps = {
   /** A first message to somebody who has to say yes goes without photos, and so does all that a producer's page has not answered yet. */ mode: "at_once" | "as_request" | "to_page";
+  /** The name of the producer's page that the reader answers for. */ as?: string;
   name: string; accountId: string; to: SendCommand["to"];
   draft: string; write: (draft: string) => void; wine: ChosenWine | null; choose: (wine: ChosenWine | null) => void; post: (command: SendCommand) => void;
 };
 
 /** Where a message is written. What is typed stays until it is sent, also through a reload. */
-export function Composer({ mode, name, accountId, to, draft, write, wine, choose, post }: ComposerProps) {
+export function Composer({ mode, as, name, accountId, to, draft, write, wine, choose, post }: ComposerProps) {
   const [open, setOpen] = useState(false);
   /** Null while a photo is not ready. A new picker for each message. */
   const [photos, setPhotos] = useState<AttachedPhotos["photos"] | null>([]);
@@ -86,11 +87,11 @@ export function Composer({ mode, name, accountId, to, draft, write, wine, choose
 
   /** What goes for everything that is written here. The field names it, for somebody who comes to it without reading what is above. */
   const about = mode === "as_request" ? "This goes as a request: one message, without photos. You can write more once they say yes."
-    : mode === "to_page" ? "Everybody who runs this page can read this and answer. You can send photos once they have answered." : null;
+    : mode === "to_page" ? "Everybody who runs this page can read this and answer. You can send photos once they have answered." : as !== undefined ? <>You answer as <bdi>{as}</bdi>.</> : null;
   return (
     <div onClickCapture={settledPress}>
       <form ref={form} noValidate aria-label={`Write to ${name}`} className={styles.composer} data-tall={withPhotos || undefined} onSubmit={submit}>
-        {about ? <p id={`${id}-about`} className="text-control text-ink-soft">{about}</p> : null}
+        {about ? <p id={`${id}-about`} className={`${as === undefined ? "" : styles.as} text-control text-ink-soft`}>{about}</p> : null}
         {withPhotos ? (
           <div ref={picker} role="group" tabIndex={-1} aria-label="Photos for this message" className="focus-ring">
             <PhotoPicker key={round} accountId={accountId} opened={[]} most={MESSAGE_PHOTOS_MAX} onChange={(next) => { setPhotos(next?.photos ?? null); setFailed(null); }} />
