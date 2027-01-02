@@ -15,7 +15,7 @@ import { useSafetyCommand } from "./use-safety-command";
 
 /**
  * A note as it would be sent. `isUnsure`: a report is on its way or never got an answer, so one may have been saved, perhaps with other
- * words. Once the reader was told that an earlier report still waits, it means that these words may be the ones that wait.
+ * words. Once the reader was told that an earlier report still waits: a try with these very words got no answer, so they may be the ones.
  */
 export type UnsentReport = { words: string; isUnsure: boolean };
 export type ReportButtonProps = {

@@ -297,17 +297,22 @@ describe("the report button", () => {
     await mount(<ReportButton item={post} accountId={bo} onUnsent={onUnsent} />);
     await click(button("Report this"));
     await choose(REASONS.hate);
-    await type(note(), "Rude words");
-    server.next = ["saved but lost"];
+    await type(note(), " Rude words ");
+    server.next = ["saved but lost", "lost"];
     await send();
+    if (next === "another reason") {
+      await type(note(), "Other words");
+      await send();
+    }
     await click(button("Not now"));
     await click(button("Report this"));
     told();
     // Closing the sheet doesn't tell anybody what became of the first try.
-    await type(note(), "Other words");
+    await type(note(), "More words");
     await type(note(), "Rude words");
-    expect(told()).toEqual([{ words: "Other words", isUnsure: true }, { words: "Rude words", isUnsure: true }]);
+    expect(told()).toEqual([{ words: "More words", isUnsure: true }, { words: "Rude words", isUnsure: true }]);
     if (next === "another reason") await choose(REASONS.spam);
+    server.next = [];
     await send();
     expect([heading().textContent, told()]).toEqual(["You already reported this", []]);
     await click(button("Close"));
