@@ -15,21 +15,39 @@ import { startOf, storyOrder } from "./rules";
  * Story port, lane L15: what has been said and done about one wine over time, and the wines a person watches. The only things
  * stored here are a person's watches and how far each was read. Everything else is read from the tables it belongs to.
  *
- * WHAT IS CONNECTED: migration 0218 joins what links to a wine page today. That is the page itself and its vintages, each as a
- *   `wine_statement` whose source is "Added by a member", dated when it was added, and the lessons by Terroir that name the wine.
- * WHAT JOINS IT NEXT, as a request to lane S. Each source is read with the functions of its own lane, so its rules stand in one place.
- *   Reviews (0222): the rows of `reviews_now(page, null)`, which gives a person one review for each vintage also after a merge. `editedAt` is
+ * WHAT IT IS READ FROM, as a request to lane S, with the migration that connects each. Every source is read with the functions of its own
+ * lane, so its rules stand in one place. Until `story_tastings` (0244) is there, the tastings and the lessons by a producer's page are missing,
+ * and so is what stands below about origins, vintages from a catalog and the dates of a statement after a merge, and under "Cost" the
+ * answer of `can_see` for each key and the one walk of `watched`.
+ *   The wine page and its vintages (0218, 0244): each is a `wine_statement` with the origin that Wines gives it now. For the page that is its
+ *     `page_origin`: its catalog or "Added by a member", and `high` once a moderator checked it. For a vintage it is `member_origin`. `source` is its
+ *     `name` and `link` its `url`. Only the page that stands has statements. A vintage that it has from a catalog (`from_entry` of its own
+ *     row) has none, also when a merge brought it or a member had typed that year on the page that went: a catalog can list any number of
+ *     years, and nobody added them one by one. The page's own statement stands for them, so the story of one vintage can be empty.
+ *   Reviews (0234): the rows of `reviews_now(page, null)`, which gives a person one review for each vintage also after a merge. `editedAt` is
  *     `changed_at`, `byProducer` is `works_for`, and `own` is the audience when `member_id` is the reader's.
- *   Posts, once the migrations `post_wines` and `producer_posts` are there: those that `post_items` links to the page. `own` is the audience
- *     when `post_part` answers `writer`. A page's post has the page as its source, and no mute is asked for it.
- *   Tastings, with or after the migration `club_events`: exactly those that the read `wine_events` of Clubs gives this reader. So a
- *     cancelled one and a covered wine are never here. One entry for each tasting, however many of its pours are this wine.
- *   Lessons by a producer's page, with the migration that lets a page publish one: as the lessons of 0218, with the page as the source.
+ *   Posts (0234): those that `post_items` links to the page. `own` is the audience when `post_part` answers `writer`. A page's post has the page
+ *     as its source, and no mute is asked for it.
+ *   Lessons by Terroir (0218) that name the wine.
+ *   Tastings (0244): exactly those that the read `wine_events` of Clubs gives this reader, by the same rule and without calling it, because
+ *     one call for each of 200 wines takes too long. `wine_now` has the wine, a pour of it has `shown_at`, the tasting isn't cancelled, and
+ *     `can_see` says yes, which alone would let a cancelled one and a covered wine in. One entry for each tasting, however many of its pours are
+ *     this wine. When one of them is shown and another covered, the vintages, the arrival and the filter by `editionId` read the shown one
+ *     alone, for organisers too, whatever `blind` says. A tasting has no writer: nobody's mute is asked, and `changed_by` is never read.
+ *   Lessons by a producer's page (0244): as those by Terroir, with the page as the source, under the name it has now. `can_see` of the lesson
+ *     alone decides, the same for everybody: while a moderator hides the page, its own team doesn't see them either, unlike its posts.
  *   Nothing that was published elsewhere comes until there is a source with a licence.
- *   Cost: a wine can have thousands of reviews and posts, and `watched` asks for up to `WATCHES_MAX` stories at once. So no read may ask
- *   `can_see` about all of them. Leave out first, in plain SQL, what is out by its audience or muted, and ask about a writer or a team that is
- *   shut to the reader once, as `feed_rows` and `first_shown` of Feed do. Then go by date and stop one entry after a full page. `readTo` and
- *   `newCount` look only at what arrived after `seenUntil`, because nothing older changes them, and stop at the latest and at `NEW_COUNT_MAX`.
+ * Cost. A wine can have thousands of reviews, posts and lessons, and `watched` asks for up to `WATCHES_MAX` stories at once. So no read may ask
+ *   `can_see` about all of them. Leave out first, in plain SQL, what is deleted, cancelled, muted or out by its audience, and the tastings of clubs
+ *   that the reader can't open, as `wine_events` does. An entry that a moderator hid itself (`is_hidden`) is out for everybody, its writer too:
+ *   ask that for each entry. Of the others ask `can_see` once for each key. For one reader and within one read, its answer about one of them
+ *   holds for all with the same key. Never remember an answer about a hidden one, or it takes all others of its writer along. The key is who
+ *   stands behind it (the writer's member id; for a page the team, never the page; for a tasting the club; for Terroir one fixed value), the
+ *   kind, the audience, and whether it is the reader's own.
+ *   A page of the story goes by date and stops one entry after it is full. `watched` is one walk over all wines with one such memory, which
+ *   ends with the read. In it each wine goes by arrival, the latest first: `readTo` is the first entry that the reader may see, and counting
+ *   stops at `NEW_COUNT_MAX` entries that aren't their own. Both look only at what arrived after `seenUntil`, lessons too, because nothing
+ *   older changes them.
  *
  * `./rules` holds the decisions as plain functions. What the database must do beyond the types here:
  *
@@ -39,14 +57,18 @@ import { startOf, storyOrder } from "./rules";
  *   out what the reader may not see, then cut the page and count: no count, mark or cursor may tell that something was left
  *   out. There is no other kind of entry. A bottle's history, a listing, a comment, a message and a tasting note never come here.
  * Dates and arrival. `date` places an entry. `arrivedAt` says when it reached this wine's story, and only that makes it new.
- *     wine_statement  date: when it was said, as exactly as its source says  arrived: when it was added to Terroir (for a page or a vintage: both)
+ *     wine_statement  date: when it was said, as exactly as its source says  arrived: when it was added to Terroir
  *     wine_review     date: when it was first written                        arrived: the same
  *     post            date: when it was posted                               arrived: when it named this wine
  *     club_event      date: when it starts                                   arrived: when this wine was first shown there (`shownAt`)
  *     lesson          date: when it was first published                      arrived: when a published version first named this wine
+ *   For a wine page or a vintage both are the earliest `added_at` of the page, or of that year, on any page in `wine_ids`.
+ *   Match the year with `is not distinct from`, because it is null for a wine made without one. So a merge makes neither new to somebody
+ *   who watched one of the two. A vintage that only the other page had is new if it was added after `seenUntil`.
  *   Only what the item shows now is named. A post or a tasting has the earliest of the times that stand beside this wine in it now, over
  *   all vintages and merged pages. So its arrival can be later after a vintage was given, changed or taken off, or the wine was dropped
- *   and named again, and earlier after a merge. No other edit and no new version moves an arrival. When a block or a mute
+ *   and named again, and earlier after a merge. A lesson keeps the time of the first version that named the wine under any of its ids,
+ *   also when a later one dropped it and another named it again. No other edit and no new version moves an arrival. When a block or a mute
  *   ends, a follow gets its yes or a moderator restores something, the entry is back in its old place with its old arrival, so it is
  *   new only if that is later than `seenUntil`.
  * Merged pages. Ids that are asked for or stored go through `wine_now`, `wine_ids` and `wine_edition_ids` of Wines, so they stand for
@@ -103,9 +125,10 @@ const common = {
    */
   vintages: z.array(vintageSchema),
   /**
-   * Who may see it, for an item that is the reader's own. Null for anybody else's. What they wrote for a producer's page is their own
+   * Who may see it, for an item that is the reader's own. Null for anybody else's. A post that they wrote for a producer's page is their own
    * only while they are on the team that wrote it, as in Feed. After that it can be new to them. Media still gives them their own photo, and
-   * Safety still knows them as its writer, so a report of it is refused.
+   * Safety still knows them as its writer, so a report of it is refused. A tasting and a lesson are nobody's own: they are new to whoever made
+   * them like to anybody, and that person may report them, because both are in `SHARED_KINDS` of Safety.
    */
   own: audienceSchema.nullable(),
 };

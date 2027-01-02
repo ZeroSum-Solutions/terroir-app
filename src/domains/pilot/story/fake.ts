@@ -34,8 +34,8 @@ export type FakeItem = {
   source: Exclude<StorySource, Person> | null;
   /**
    * The only people its page or its club lets in, by member id, whatever the audience says. Null when it leaves that to the audience.
-   * A producer's page that a moderator hid: the team that runs it now, without who is suspended. What a team wrote that lost the page over a
-   * false claim: nobody. A tasting that isn't open to everyone: whoever `canSeeEvent` of Clubs lets in, which can be somebody who is invited.
+   * A post of a producer's page that a moderator hid: the team that runs it now, without who is suspended. A lesson of that page, and what a team
+   * wrote that lost the page over a false claim: nobody. A tasting that isn't open to everyone: whoever `canSeeEvent` of Clubs lets in, which can be somebody who is invited.
    */
   letsIn: string[] | null;
   audience: Audience; hidden: boolean;

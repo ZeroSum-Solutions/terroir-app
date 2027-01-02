@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 
+import { SHARED_KINDS } from "@/domains/pilot/safety/port";
+import { CATALOGS, confidenceSchema, MEMBER_ORIGIN } from "@/domains/pilot/wines/naming";
+
 import {
   inStory, isNewEntry, joinWatches, matchesStoryResult, startOf, STORY_REFUSALS, STORY_TEXT_MAX, STORY_VIEWS, storyDateSchema, storyEntrySchema,
   storyOrder, storyQuerySchema, storyRequestSchema, storyViewAnswerSchema, type StoryCommand, type StoryEntry,
@@ -62,6 +65,17 @@ describe("entries", () => {
   it("links only to an https address", () => {
     for (const link of ["http://journal.invalid", "javascript:alert(1)", "//journal.invalid", ""]) expect(accepts({ ...statement, source: { ...journal, link } })).toBe(false);
     expect(accepts({ ...statement, source: { ...journal, link: null } })).toBe(true);
+  });
+
+  it("takes every origin that Wines gives a page, checked or not", () => {
+    for (const { name, url } of [...Object.values(CATALOGS), MEMBER_ORIGIN]) {
+      for (const confidence of confidenceSchema.options) expect(accepts({ ...statement, source: { state: "outside", source: name, link: url, confidence } })).toBe(true);
+    }
+  });
+
+  it("makes nobody's own only what its maker may report", () => {
+    expect(SHARED_KINDS).toEqual(expect.arrayContaining([tasting.kind, lesson.kind]));
+    for (const kind of [review.kind, post.kind]) expect(SHARED_KINDS).not.toContain(kind);
   });
 
   it("takes a statement with words, a rating or both, and a review from one to five stars", () => {

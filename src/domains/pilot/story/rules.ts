@@ -22,8 +22,8 @@ export type StoryFacts = {
   /** The reader muted the person who wrote it. False for what readers see under a page's or a club's name: asking would tell who wrote it. */
   muted: boolean;
   /**
-   * Whether the item shows everyone who sees it that it is about this wine. False for a blind tasting until the organiser
-   * reveals the wine, for the organiser too: the story is asked for one wine, so an entry or a count would give it away.
+   * Whether the item shows everyone who sees it that it is about this wine. False for a tasting while every pour of this wine in it is
+   * covered, for the organiser too: the story is asked for one wine, so an entry or a count would give it away.
    */
   namesWine: boolean;
 };
