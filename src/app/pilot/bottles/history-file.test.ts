@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { finishCommands, type BottlesRead, type HistoryEntry } from "@/domains/pilot/bottles/port";
+import { finishCommands, type BottlesRead, type HistoryEntry, type OwnBottle } from "@/domains/pilot/bottles/port";
 
 import { actorOf, ana, CELLAR, GIFT, HOME, leave, pretendBottles, RACK, rowsOf, TINTO, uuid } from "./bottles-test-helpers";
-import { historyFile } from "./history-file";
+import { historyFile, type FileRow } from "./history-file";
 
 let server: ReturnType<typeof pretendBottles>;
 beforeEach(() => { server = pretendBottles(); });
@@ -19,6 +19,7 @@ function table(csv: string): Record<string, string>[] {
   const [head, ...lines] = csv.split(/(?<=")\r\n/).filter(Boolean).map((line) => [...line.matchAll(/"((?:[^"]|"")*)"(?:,|$)/g)].map(([, cell]) => cell.replaceAll('""', '"')));
   return lines.map((cells) => Object.fromEntries(cells.map((cell, index) => [head[index], cell]).filter(([, cell]) => cell !== "")));
 }
+const rowsIn = ({ bottleId, wine, capacityMl, gone, state: { status } }: OwnBottle, entries: readonly HistoryEntry[]): FileRow[] => entries.map((entry) => ({ bottleId, wine, capacityMl, gone, status, entry }));
 const run = (command: Parameters<typeof server.run>[1]) => server.run(ana, command);
 const [LEDGER, STORAGE, RECEIPT, OWNER] = ["Recorded by Terroir", "From your storage map", "Recorded when it was added", "What you said"].map((recorded_by) => ({ recorded_by }));
 
@@ -37,7 +38,7 @@ describe("the file of a history", () => {
     const { bottle: own, rows } = await look(bottle);
     // The fake has no way to measure a bottle.
     const all = rows.flatMap((entry): HistoryEntry[] => (entry.kind === "waste" ? [{ kind: "count", entryId: uuid(77), at: entry.at, version: 4, remainingMl: 750 }, entry] : [entry]));
-    const { csv, lines } = historyFile(own, all);
+    const { csv, lines } = historyFile(rowsIn(own, all));
     const about = { bottle_id: bottle, producer: "Casa Verde", wine: "Tinto", vintage_kind: "year", vintage_year: "2016", volume_ml: "750", status: "closed", in_collection: "no" };
     const at = (kind: string) => { const found = all.find((entry) => entry.kind === kind)!; return { line_id: found.entryId, recorded_utc: found.at }; };
     const rack = { storage_id: RACK.unitId, storage: "Hall rack", slot: "Row 2, column 4" };
@@ -68,7 +69,7 @@ describe("the file of a history", () => {
     const [now] = await rowsOf(server, bottle, "claim");
     await run({ kind: "take_back_claim", bottleId: bottle, entryId: now.entryId });
     const { bottle: own, rows } = await look(bottle);
-    const { csv, lines } = historyFile(own, rows), read = table(csv);
+    const { csv, lines } = historyFile(rowsIn(own, rows)), read = table(csv);
     // The correction stands on one row of the history and on two lines here.
     expect([lines, read.length]).toEqual([rows.length + 1, rows.length + 1]);
     const claim = { ...OWNER, how_you_know: "I was there" };
@@ -92,7 +93,7 @@ describe("the file of a history", () => {
     const now = await run({ kind: "correct_claim", bottleId: bottle, entryId: old.entryId, claim: { ...GIFT, when: "2020" } });
     const after = await look(bottle);
     // The undo came while the pages were read, so the page with the pour didn't know of it.
-    const read = table(historyFile(after.bottle, [...before.rows, ...after.rows.filter(({ kind }) => kind !== "pour")]).csv);
+    const read = table(historyFile([...rowsIn(before.bottle, before.rows), ...rowsIn(after.bottle, after.rows.filter(({ kind }) => kind !== "pour"))]).csv);
     expect(read.map(({ event }) => event).sort()).toEqual(["Added to your collection", "Bought", "Opened", "Poured", "Put back", "Received as a gift", "Received as a gift"]);
     expect(read.find(({ event }) => event === "Poured")).toMatchObject({ undone: "yes" });
     expect(read.find(({ event }) => event === "Bought")).toHaveProperty("taken_back_utc");
@@ -102,8 +103,25 @@ describe("the file of a history", () => {
   it("leaves a cell empty for a vintage that nobody knows, and keeps words that the ledger has", async () => {
     const [id] = server.bottles.add(actorOf(ana), { ...TINTO, wine: { ...TINTO.wine, vintageKind: "unknown", vintageYear: null } });
     const { bottle } = await look(id);
-    const [line] = table(historyFile(bottle, [{ kind: "waste", entryId: uuid(2), at: "2025-05-01T12:00:00.000000Z", version: 2, amountMl: 1, remainingMl: 2, operationKey: uuid(3), undone: false, reason: "Dropped it" }]).csv);
+    const [line] = table(historyFile(rowsIn(bottle, [{ kind: "waste", entryId: uuid(2), at: "2025-05-01T12:00:00.000000Z", version: 2, amountMl: 1, remainingMl: 2, operationKey: uuid(3), undone: false, reason: "Dropped it" }])).csv);
     expect(line).toMatchObject({ vintage_kind: "unknown", status: "sealed", in_collection: "yes", reason: "Dropped it" });
     expect(line).not.toHaveProperty("vintage_year");
+  });
+
+  it("has the lines of many bottles, each with its own, and no state that nobody read", async () => {
+    // Added together, so both have the same first line.
+    const [one, two] = server.bottles.add(actorOf(ana), { ...TINTO, count: 2 }).toSorted();
+    await run({ kind: "add_claim", bottleId: two, claim: GIFT });
+    const answer = await server.bottles.as(ana).read({ view: "records" });
+    if (!answer.ok) throw new Error(answer.refusal);
+    const { rows } = answer.value, [first] = rows;
+    expect(first.bottleId).toBe(one);
+    // It was taken out and its wine corrected while the pages were read.
+    const wine = { ...first.wine, vintageYear: 2017 };
+    const { csv, lines, bottles } = historyFile([...rows, { ...first, wine, gone: true }]), read = table(csv);
+    expect([lines, bottles, read.map(({ bottle_id, event, vintage_year, in_collection }) => [bottle_id, event, vintage_year, in_collection])]).toEqual([3, 2, [
+      [one, "Added to your collection", "2017", "no"], [two, "Received as a gift", "2016", "yes"], [two, "Added to your collection", "2016", "yes"],
+    ]]);
+    expect(csv.split("\r\n")[0]).not.toContain("status");
   });
 });
