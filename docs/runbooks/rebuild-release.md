@@ -983,12 +983,28 @@ table and changes no row, so it can go in while people work.
   waits behind it, and one that waits for more than 8 seconds fails. So run `set lock_timeout = '5s';` first, and try again later when the file stops with `55P03`. A
   read that starts in that moment can also stop once with a syntax error: ask again. Reading gets slower and nothing else changes.
 
+### Migration 0239 on a database in use
+
+0239 lets a member say that two pages are one wine, and a moderator join them or check a page. It adds three empty tables, four functions for signed-in people and one
+column of `wine_pages`, which is false on every page. It holds `wine_pages` and `member_profiles` for a moment while it does that.
+
+- **Nothing takes a merge back.** Every post, review, listing, link and note about the page that went is from then on about the page that stays. A wrong merge needs a
+  migration that says what belongs to which wine. `wine_merge_decisions` keeps who decided what and when.
+- **No row of another lane moves.** They keep the id they have, and `wine_now`, `wine_ids` and `wine_edition_ids` find them. So never delete a page or a vintage that was
+  merged, and never read `wine_id` or `edition_id` of a table without one of those.
+- **Something that must follow the page that stays belongs in `merge_wine_pages`.** A later migration replaces that function and adds it there.
+- **A newer X-Wines catalog doesn't change a page that was checked.** Its facts are what the moderator saw. The other pages follow the catalog as before.
+- **Load a newer catalog when no moderator works.** A merge and a load can wait for each other when both reach two pages that are one already. Postgres then stops one
+  of them with `40P01`, and nothing of it is done: do that one again.
+- **The names of the page that went find nothing yet**, and a member who types them adds a second page again. `merged_names` in the consumer plan is to change that.
+- **The undo stops once anybody suggested or checked something**, with `WINE_MERGES_DOWN_REQUIRES_NO_ROWS`. Its down file may stop with `55P03`: it has changed nothing then, run it again.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235`, `0236`, `0237` and `0238`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235`, `0236`, `0237`, `0238` and `0239`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] Public sign-up is off in Auth: `GET /auth/v1/settings` answers `"disable_signup": true`, also after the last change to Auth's settings.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
