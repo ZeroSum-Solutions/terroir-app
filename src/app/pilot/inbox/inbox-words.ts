@@ -1,4 +1,4 @@
-import type { InboxRead } from "@/domains/pilot/inbox/port";
+import { isPageChat, isRoom, type InboxRead } from "@/domains/pilot/inbox/port";
 import { FORMER_MEMBER, NAME_HIDDEN } from "@/domains/pilot/people/port";
 import { wineWords, type NamedWine } from "@/domains/pilot/wines/port";
 import { readingTime } from "@/domains/setup/reading-time";
@@ -11,6 +11,9 @@ export const chatHref = (chatId: string) => `/pilot/inbox/chat?id=${chatId}`;
 /** Where a first message to this person is written. It leads on to the chat when there is one. */
 export const writeHref = (memberId: string) => `/pilot/inbox/chat?with=${memberId}`;
 export const clubHref = (clubId: string) => `/pilot/clubs/club?id=${clubId}`;
+/** Where somebody writes to a producer, and that producer's page. */
+export const writeToPageHref = (pageId: string) => `/pilot/inbox/chat?page=${pageId}`;
+export const pageHref = (pageId: string) => `/pilot/producers?id=${pageId}`;
 /** A person, the club whose room it is, or a producer's page. */
 export function nameOf(other: ChatRow["other"]): string {
   switch (other.state) {
@@ -64,6 +67,15 @@ export function lastLine({ last, state }: Pick<ChatRow, "last" | "state">): stri
 export const STATE_WORDS: Record<ChatRow["state"], string | null> = {
   open: null, request: null, waiting: "Waiting for an answer", closed: "You can’t write here now",
 };
+
+/** Of a chat with a producer's page, where more than one message can wait, and some of them may be taken back. */
+export const NOT_ANSWERED = "Not answered yet";
+
+/** What a chat is when it isn't one between two people. */
+export const kindOf = (row: ChatRow) => (isRoom(row) ? "Club" : isPageChat(row) ? "Producer" : null);
+/** How the chat of a row stands. Nobody has anything to answer once the first message between two people was taken back. */
+export const standOf = (row: ChatRow): string | null =>
+  row.state !== "waiting" ? STATE_WORDS[row.state] : isPageChat(row) ? NOT_ANSWERED : row.last?.state === "removed" ? null : STATE_WORDS.waiting;
 
 /** 100 stands for 100 or more. */
 export const countWords = (count: number) => (count >= 100 ? "99+" : String(count));

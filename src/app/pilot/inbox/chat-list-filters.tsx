@@ -4,14 +4,14 @@ import { Search, X } from "lucide-react";
 import { useId, type RefObject } from "react";
 
 import { SelectField } from "@/components/terroir-ui/select-field";
-import { isRoom, type InboxRead } from "@/domains/pilot/inbox/port";
+import type { InboxRead } from "@/domains/pilot/inbox/port";
 import { wineWords } from "@/domains/pilot/wines/port";
 import { readingTime } from "@/domains/setup/reading-time";
 import { foldSearchText } from "@/lib/pilot/fold-search-text";
 import { cn } from "@/lib/utils";
 
 import { INPUT } from "../setup/setup-api";
-import { lastLine, nameOf, STATE_WORDS, when, type ChatRow } from "./inbox-words";
+import { kindOf, lastLine, nameOf, standOf, when, type ChatRow } from "./inbox-words";
 import { noticeWords, type NoticeRow } from "./notice-words";
 import { rowId, type ListView } from "./use-inbox-list";
 
@@ -47,7 +47,7 @@ type ViewCopy = {
 export const INBOX_FILTER_COPY: Record<ListView, ViewCopy> = {
   chats: {
     searchLabel: "Search loaded chats",
-    placeholder: "Person, club, message or wine",
+    placeholder: "Name, message or wine",
     clearSearchLabel: "Clear chats search",
     filterLabel: "Filter chats",
     allFilterLabel: "All chats",
@@ -72,7 +72,7 @@ export const INBOX_FILTER_COPY: Record<ListView, ViewCopy> = {
   },
   received: {
     searchLabel: "Search loaded messages",
-    placeholder: "Date or person number",
+    placeholder: "Date, person number or producer",
     clearSearchLabel: "Clear messages search",
     singular: "message",
     plural: "messages",
@@ -89,9 +89,7 @@ function chatSearchText(row: ChatRow): string {
         : ""
     : "";
   const attachedWine = row.last?.state === "shown" && row.last.wine ? wineWords(row.last.wine) : "";
-  const state = row.state === "waiting" && row.last?.state === "removed" ? "" : (STATE_WORDS[row.state] ?? "");
-  const roomTag = isRoom(row) ? "Club" : "";
-  return `${nameOf(row.other)} ${otherHandle} ${sender} ${lastLine(row)} ${attachedWine} ${roomTag} ${state} ${when(row.at)}`;
+  return `${nameOf(row.other)} ${otherHandle} ${sender} ${lastLine(row)} ${attachedWine} ${kindOf(row) ?? ""} ${standOf(row) ?? ""} ${when(row.at)}`;
 }
 
 function rowSearchText(row: InboxRow, writerLabel: string | null): string {
@@ -138,12 +136,13 @@ const isNoticeNew = (entry: IndexedInboxRow, fresh: ReadonlySet<string>) =>
 
 const CHAT_CATEGORIES: readonly CategoryDef[] = [
   { id: "unread", label: "Unread", match: ({ row }) => "chatId" in row && row.unread > 0 },
-  { id: "clubs", label: "Clubs", match: ({ row }) => "chatId" in row && isRoom(row) },
-  { id: "direct", label: "Direct", match: ({ row }) => "chatId" in row && !isRoom(row) },
+  { id: "clubs", label: "Clubs", match: ({ row }) => "chatId" in row && kindOf(row) === "Club" },
+  { id: "producers", label: "Producers", match: ({ row }) => "chatId" in row && kindOf(row) === "Producer" },
+  { id: "direct", label: "Direct", match: ({ row }) => "chatId" in row && kindOf(row) === null },
   {
     id: "waiting",
     label: "Waiting for an answer",
-    match: ({ row }) => "chatId" in row && row.state === "waiting" && row.last?.state !== "removed",
+    match: ({ row }) => "chatId" in row && row.state === "waiting" && standOf(row) !== null,
   },
 ];
 

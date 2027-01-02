@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { isPageChat } from "@/domains/pilot/inbox/port";
 import { wineWords, type WinesRead } from "@/domains/pilot/wines/port";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 
@@ -50,7 +51,7 @@ function Chats({ wineId, editionId, accountId, onClose }: { wineId: string; edit
   const older = useRef<HTMLButtonElement>(null);
   const again = useRef<HTMLButtonElement>(null);
   const page = useRef<HTMLDivElement>(null);
-  const chats = rows?.filter((row): row is ChatRow => "state" in row && row.state === "open") ?? [];
+  const chats = rows?.filter((row): row is ChatRow => "state" in row && (row.state === "open" || (row.state === "waiting" && isPageChat(row)))) ?? [];
   const count = chats.length;
   /** What the reader asked for is there, with how many chats there were before. */
   const [came, setCame] = useState<{ after: number } | null>(null);
@@ -102,7 +103,7 @@ function Chats({ wineId, editionId, accountId, onClose }: { wineId: string; edit
               <li key={chatId}>
                 <button type="button" data-row={chatId} className={`${styles.pick} focus-ring-inset`} onClick={() => take(chatId)}>
                   <bdi className="text-control font-medium">{nameOf(other)}</bdi>
-                  {other.state === "member" ? <span className="text-body-sm text-ink-soft">@{other.handle}</span> : other.state === "club" ? <span className="text-body-sm text-ink-soft">Club</span> : null}
+                  {other.state === "member" ? <span className="text-body-sm text-ink-soft">@{other.handle}</span> : other.state === "club" || other.state === "page" ? <span className="text-body-sm text-ink-soft">{other.state === "club" ? "Club" : "Producer"}</span> : null}
                 </button>
               </li>
             ))}

@@ -25,8 +25,10 @@ export type Outgoing = {
 };
 /** What a person is writing in one place, and what is on its way from there. */
 export type Outbox = { draft: string; /** The one that goes with the draft. */ wine?: ChosenWine; entries: Outgoing[] };
-/** A chat, or a person where there is no chat yet, as the address of the page has it. */
-export type Place = `id=${string}` | `with=${string}`;
+/** A chat, or a person or a producer's page where there is no chat yet, as the address of the page has it. */
+export type Place = `id=${string}` | `with=${string}` | `page=${string}`;
+/** What waits there is a first message. */
+export const isFirst = (place: string) => !place.startsWith("id=");
 export const EMPTY: Outbox = { draft: "", entries: [] };
 /** Something here would be lost with the tab. */
 export const isUnsent = ({ draft, wine, entries }: Outbox): boolean => draft !== "" || wine !== undefined || entries.some(({ sentAs }) => sentAs === null);
@@ -197,6 +199,6 @@ export type Unsettled = { place: string; how: "asks" | "untried" | "doubt"; /** 
 export const unsentPlaces = (accountId: string): Unsettled[] => Object.entries(readAll(accountId)).flatMap(([place, { entries }]) => {
   const waiting = entries.filter((entry) => ![...underway].some(({ operationKey }) => operationKey === entry.operationKey));
   if (waiting.length === 0) return [];
-  const how = place.startsWith("with=") || entries.some(({ refused }) => refused !== null) ? "asks" : waiting.some(({ tried }) => !tried) ? "untried" : "doubt";
+  const how = isFirst(place) || entries.some(({ refused }) => refused !== null) ? "asks" : waiting.some(({ tried }) => !tried) ? "untried" : "doubt";
   return [{ place, how, words: waiting[0].command.text ?? waiting[0].wineWords ?? null }];
 });

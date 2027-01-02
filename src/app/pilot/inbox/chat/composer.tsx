@@ -20,7 +20,7 @@ const WINE_WORDS = { list: "Wines that can go into a message", then: "Then you c
 const PHOTOS_GO = "What you wrote stays here. Your photos don’t, so add them again when you come back.";
 
 export type ComposerProps = {
-  /** A first message to somebody who has to say yes goes without photos. */ mode: "at_once" | "as_request";
+  /** A first message to somebody who has to say yes goes without photos, and so does all that a producer's page has not answered yet. */ mode: "at_once" | "as_request" | "to_page";
   name: string; accountId: string; to: SendCommand["to"];
   draft: string; write: (draft: string) => void; wine: ChosenWine | null; choose: (wine: ChosenWine | null) => void; post: (command: SendCommand) => void;
 };
@@ -84,10 +84,13 @@ export function Composer({ mode, name, accountId, to, draft, write, wine, choose
     else submit(event);
   }
 
+  /** What goes for everything that is written here. The field names it, for somebody who comes to it without reading what is above. */
+  const about = mode === "as_request" ? "This goes as a request: one message, without photos. You can write more once they say yes."
+    : mode === "to_page" ? "Everybody who runs this page can read this and answer. You can send photos once they have answered." : null;
   return (
     <div onClickCapture={settledPress}>
       <form ref={form} noValidate aria-label={`Write to ${name}`} className={styles.composer} data-tall={withPhotos || undefined} onSubmit={submit}>
-        {mode === "as_request" ? <p className="text-control text-ink-soft">This goes as a request: one message, without photos. You can write more once they say yes.</p> : null}
+        {about ? <p id={`${id}-about`} className="text-control text-ink-soft">{about}</p> : null}
         {withPhotos ? (
           <div ref={picker} role="group" tabIndex={-1} aria-label="Photos for this message" className="focus-ring">
             <PhotoPicker key={round} accountId={accountId} opened={[]} most={MESSAGE_PHOTOS_MAX} onChange={(next) => { setPhotos(next?.photos ?? null); setFailed(null); }} />
@@ -96,7 +99,7 @@ export function Composer({ mode, name, accountId, to, draft, write, wine, choose
         <label className={styles.field}>
           <span className="sr-only">Your message to {name}</span>
           <textarea ref={field} dir="auto" value={draft} rows={1} placeholder="Write a message" className="focus-ring" onKeyDown={keys}
-            aria-invalid={problem !== null || undefined} aria-describedby={problem !== null ? `${id}-problem` : undefined}
+            aria-invalid={problem !== null || undefined} aria-describedby={[about && `${id}-about`, problem !== null && `${id}-problem`].filter(Boolean).join(" ") || undefined}
             onChange={(event) => { write(event.target.value); setFailed(null); }} />
         </label>
         {problem !== null ? <p id={`${id}-problem`} role="alert" className={`${inbox.problem} text-control`}>{problem}</p> : null}
@@ -110,8 +113,9 @@ export function Composer({ mode, name, accountId, to, draft, write, wine, choose
         <p role="status" className="sr-only">{wine ? `${wine.words} goes with this message.` : ""}</p>
         <div className={styles.send}>
           <div className={styles.actions}>
-            {mode === "at_once" ? <PressButton onClick={() => { setOpen(!open); setPhotos([]); setRound(round + 1); setFailed(null); }}>{!open ? "Photos" : photos?.length === 0 ? "Close photos" : "Take out the photos"}</PressButton> : null}
             <PressButton ref={opener} aria-haspopup="dialog" onClick={() => setIsChoosing(true)}>Wine</PressButton>
+            {/* It comes with an answer to a request or from a page, so it stands last and moves nothing. */}
+            {mode === "at_once" ? <PressButton onClick={() => { setOpen(!open); setPhotos([]); setRound(round + 1); setFailed(null); }}>{!open ? "Photos" : photos?.length === 0 ? "Close photos" : "Take out the photos"}</PressButton> : null}
           </div>
           <PressButton type="submit" tone="primary">Send</PressButton>
         </div>

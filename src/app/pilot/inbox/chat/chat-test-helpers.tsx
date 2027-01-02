@@ -126,8 +126,8 @@ export async function follows(words: string, held: MouseEventInit = {}): Promise
   await cleanup();
   await open(link.getAttribute("href")!.split("?")[1]);
 }
-export async function openList(view: "chats" | "requests" = "chats") {
-  route.query = view === "requests" ? "view=requests" : "";
+export async function openList(view: "chats" | "requests" | "received" = "chats") {
+  route.query = view === "chats" ? "" : `view=${view}`;
   const page = await mount(<MyInbox />);
   await settle();
   return page;

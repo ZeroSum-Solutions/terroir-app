@@ -36,9 +36,9 @@ function lostByChange(entries: Outgoing[], entry: Outgoing, takesPhotos: boolean
 }
 
 /** The same when it goes along to a new chat. */
-const WITHOUT_WINE = "If you write to them again, this goes along without that wine: we can’t find it any more.";
+const WITHOUT_WINE = "If you write again, this goes along without that wine: we can’t find it any more.";
 const lostByCarrying = (entries: Outgoing[], entry: Outgoing) => inOne(
-  hasPhotos([entry]) && "If you write to them again, this goes along without its photos.",
+  hasPhotos([entry]) && "If you write again, this goes along without its photos.",
   entry.command.wine !== null && isGoneHere(entry.command.wine, entries) && WITHOUT_WINE,
 );
 

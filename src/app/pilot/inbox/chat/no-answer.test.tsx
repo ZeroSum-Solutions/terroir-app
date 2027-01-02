@@ -517,7 +517,7 @@ describe("a connection that drops", () => {
     await server.world.removePhoto(await addPhoto());
     await press("Send");
     expect(alertText()).toBe(INBOX_REFUSALS.MEDIA_NOT_FOUND.message);
-    expect(buttons().filter((words) => words !== "Leave chat" && words !== "Block or mute")).toEqual(["Throw it away", "Photos", "Wine", "Send"]);
+    expect(buttons().filter((words) => words !== "Leave chat" && words !== "Block or mute")).toEqual(["Throw it away", "Wine", "Photos", "Send"]);
   });
 
   it("keeps the words on the page when the chat has ended, and takes them along to the next one", async () => {
@@ -547,7 +547,7 @@ describe("a connection that drops", () => {
     await addPhoto();
     await run(server.world, server.ana, { kind: "leave", chatId, onlyRequest: false });
     await send("This one");
-    expect(page()).toContain("If you write to them again, this goes along without its photos.");
+    expect(page()).toContain("If you write again, this goes along without its photos.");
     await follows("Write to them again");
     expect(field()?.value).toBe("This one");
   });
@@ -562,7 +562,7 @@ describe("a connection that drops", () => {
     await press("Stop trying");
     await run(server.world, server.ana, { kind: "leave", chatId, onlyRequest: false });
     await again();
-    expect(page()).toContain("If you write to them again, this goes along without its photos.");
+    expect(page()).toContain("If you write again, this goes along without its photos.");
   });
 
   it("keeps the words on this page when the way to the next chat is opened in another tab", async () => {
