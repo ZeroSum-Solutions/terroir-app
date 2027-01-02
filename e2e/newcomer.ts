@@ -47,8 +47,8 @@ function waitFor(response: Response): number {
   return (Math.min(Number(response.headers()["retry-after"] ?? "60") || 60, 60) + 1) * 1000;
 }
 /** What the login page got for its sign-in. */
-async function tryLogin(page: Page, person: Newcomer): Promise<{ status: number; wait: number }> {
-  await page.goto("/login?next=/pilot/people/join");
+async function tryLogin(page: Page, person: Newcomer, address: string): Promise<{ status: number; wait: number }> {
+  await page.goto(address);
   await page.getByLabel(/^(?:Work email|Email)$/).fill(person.email); // Members sign in there too, so the field is about to lose "Work".
   await typePassword(page, "Password", person);
   const answer = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === LOGIN);
@@ -58,19 +58,22 @@ async function tryLogin(page: Page, person: Newcomer): Promise<{ status: number;
 }
 
 /**
- * Signs in on the login page and goes on to the join page, which welcomes a member by name. The other specs sign in from the
- * same address and the limit is five a minute, so this waits it out, as ./sign-in.ts does. The server finishes a new
- * account after it has answered, so the first sign-in may come too early and the welcome may take a reload.
+ * The other specs sign in from the same address and the limit is five a minute, so this waits it out, as ./sign-in.ts does.
+ * The server finishes a new account after it has answered, so the first sign-in may come too early.
  */
-export async function signIn(page: Page, person: Newcomer): Promise<void> {
-  let login = await tryLogin(page, person);
+async function logIn(page: Page, person: Newcomer, address: string): Promise<void> {
+  let login = await tryLogin(page, person, address);
   for (let again = 0; again < 2 && (login.status === 429 || login.status === 401); again += 1) {
     const wait = login.status === 429 ? login.wait : 3_000;
     test.info().setTimeout(test.info().timeout + wait);
     await page.waitForTimeout(wait);
-    login = await tryLogin(page, person);
+    login = await tryLogin(page, person, address);
   }
   expect(login.status).toBe(200);
+}
+/** Signs in on the login page and goes on to the join page, which welcomes a member by name. That may take a reload for a new account. */
+export async function signIn(page: Page, person: Newcomer): Promise<void> {
+  await logIn(page, person, "/login?next=/pilot/people/join");
   await page.waitForURL(({ pathname }) => pathname === "/pilot/people/join");
   await expect(async () => {
     await page.reload();
@@ -78,6 +81,12 @@ export async function signIn(page: Page, person: Newcomer): Promise<void> {
   }).toPass({ timeout: 30_000 });
   await expect(page.getByRole("heading", { name: `Welcome, ${person.name}` })).toBeVisible();
   await expect(page.getByText(`@${person.handle}`, { exact: true })).toBeVisible();
+}
+
+/** Signs in on the login page that somebody opened by itself, and lands where it leads. */
+export async function comeBack(page: Page, person: Newcomer, lands: string): Promise<void> {
+  await logIn(page, person, "/login");
+  await page.waitForURL(({ pathname }) => pathname === lands, { timeout: 30_000 });
 }
 
 export async function signOut(page: Page): Promise<void> {

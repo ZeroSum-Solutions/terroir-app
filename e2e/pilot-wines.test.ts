@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 import { assertNoSeriousA11yViolations } from "./a11y";
 import { newcomer, signIn, signUp } from "./newcomer";
 import { expectSoundPage } from "./sound-page";
+import { expectStory } from "./story-entries";
 import { expect } from "./two-people";
 // This `test` keeps no recordings: the journey types passwords.
 import { test } from "./wine-owners";
@@ -193,10 +194,13 @@ test("a member watches a wine, sees what is new in its story, and a visitor read
   await expect(member.getByRole("heading", { name: "Nothing new" })).toBeVisible();
 
   const { accountId } = await (await member.request.get("/api/pilot/people?view=me")).json() as { accountId: string };
-  const added = await member.request.post("/api/pilot/wines", { headers: originOf(member), data: {
-    version: 1, accountId, operationKey: crypto.randomUUID(), command: { kind: "add_vintage", wineId: id, vintage: 2016 },
-  } });
-  expect(added.status(), await added.text()).toBe(200);
+  const addVintage = async (vintage: number) => {
+    const added = await member.request.post("/api/pilot/wines", { headers: originOf(member), data: {
+      version: 1, accountId, operationKey: crypto.randomUUID(), command: { kind: "add_vintage", wineId: id, vintage },
+    } });
+    expect(added.status(), await added.text()).toBe(200);
+  };
+  await addVintage(2016);
   await member.reload();
   await expect(member.getByRole("heading", { name: "New about this wine" })).toBeVisible();
   await expect(member.getByRole("listitem").filter({ hasText: producer }).getByText("1 new", { exact: true })).toBeVisible();
@@ -205,6 +209,30 @@ test("a member watches a wine, sees what is new in its story, and a visitor read
   await member.waitForTimeout(500);
   await member.getByRole("link", { name: new RegExp(name) }).click();
   await expect(story.getByText("The 2016 vintage was added to Terroir.")).toBeVisible();
+  // From new to old, each with who says so, and only what came since is marked.
+  const first = { kind: "Wine record", by: "Added by a member" }, next = { ...first, kind: "Wine record, vintage 2019" }, last = { ...first, kind: "Wine record, vintage 2016" };
+  await expectStory(story, [{ ...last, isNew: true }, next, first]);
+  // That was a visit once its line has been on the screen for a second. So at the next one nothing is new, in the list and in the story.
+  const marked = story.getByText("New", { exact: true });
+  await expect(async () => {
+    await member.goto(`/pilot/wines?id=${id}`);
+    await expect(story.getByText("The 2016 vintage was added to Terroir.")).toBeVisible();
+    if (await marked.count() > 0) {
+      await marked.scrollIntoViewIfNeeded();
+      await member.waitForTimeout(2_000);
+    }
+    await member.goto("/pilot/story");
+    await expect(member.getByRole("heading", { name: "Nothing new" })).toBeVisible({ timeout: 5_000 });
+  }).toPass({ timeout: 60_000 });
+  await member.goto(`/pilot/wines?id=${id}`);
+  await expectStory(story, [last, next, first]);
+  await expect(story.getByText("Nothing is new since you last read its story.", { exact: false })).toBeVisible();
+  // All that comes after that visit is new again, and nothing older is.
+  const since = [2013, 2012].map((vintage) => ({ ...first, kind: `Wine record, vintage ${vintage}`, isNew: true }));
+  await addVintage(2012);
+  await addVintage(2013);
+  await member.reload();
+  await expectStory(story, [...since, last, next, first]);
 
   await sayAge(visitor, id);
   await expect(visitor.getByText("The 2016 vintage was added to Terroir.")).toBeVisible();

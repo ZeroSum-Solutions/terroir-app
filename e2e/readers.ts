@@ -2,6 +2,9 @@ import { loadFreshRuntimeEnv, ownerTargetFor } from "../src/test/fixtures/pilot-
 import { runOwnerQuery, runOwnerSql, sqlLiteral } from "../src/test/fixtures/pilot-fresh-sql";
 import { test as base } from "./moderator";
 
+/** Every route that changes something, for the spec to send to. */
+export { actionRows } from "../src/test/contracts/agent-action-map.data";
+
 const owner = () => ownerTargetFor(loadFreshRuntimeEnv());
 const actor = (accountId: string) => `(select id from public.actors where auth_user_id = ${sqlLiteral(accountId)})`;
 

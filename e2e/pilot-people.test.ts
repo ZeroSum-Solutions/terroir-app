@@ -1,8 +1,9 @@
 import type { Locator, Page } from "@playwright/test";
-import { find, newcomer, sheetSays, signIn, signOut, signUp } from "./newcomer";
-import { expectSoundPage } from "./sound-page";
+import { comeBack, find, newcomer, sheetSays, signIn, signOut, signUp } from "./newcomer";
 // This `test` keeps no recordings: the journey types passwords.
-import { expect, test } from "./two-people";
+import { test } from "./restaurants";
+import { expectSoundPage } from "./sound-page";
+import { expect } from "./two-people";
 
 /** The People lane's journeys. It adds to this file; `pnpm verify:phase e2e/pilot-people.test.ts` runs it. */
 test("a visitor can open the people, profile and join pages", async ({ page }) => {
@@ -31,6 +32,12 @@ async function whoAmI(page: Page): Promise<Me> {
   const response = await page.request.get("/api/pilot/people?view=me");
   expect(response.status()).toBe(200);
   return await response.json() as Me;
+}
+
+/** What the server gives this account to work in. */
+async function worksIn(page: Page): Promise<string[]> {
+  const { contexts } = await (await page.request.get("/api/pilot/workspaces")).json() as { contexts: { kind: string; tenantName: string }[] };
+  return contexts.map(({ kind, tenantName }) => `${kind}: ${tenantName}`);
 }
 
 type Sent = { status: number; body: { code?: string; photo?: { mediaId: string } } };
@@ -68,12 +75,20 @@ const SEEN: [number, string] = [200, "image/webp RIFFWEBP"], NOT_THERE: [number,
  * Two people, one after the other, on one shared tablet. Joining writes answers that nobody can delete, so each run leaves
  * its two invented members on the local stack (docs/runbooks/local-stack.md). It uses all five sign-in attempts of a minute.
  */
-test("someone joins, signs out and comes back as the same member, and the next person reaches nothing of theirs", async ({ page }) => {
+test("someone joins, signs out and comes back as the same member, and the next person reaches nothing of theirs", async ({ page, restaurants }) => {
   test.setTimeout(240_000);
   const ada = newcomer("Ada Example"), bea = newcomer("Bea Example"), renamed = { ...ada, name: "Ada of the Cellar" };
+  const were = restaurants();
 
   await signUp(page, ada);
+  await expect(page.getByRole("main").getByRole("link", { name: "Sign in", exact: true })).toHaveAttribute("href", "/login?next=%2Fpilot%2Fpeople%2Fjoin");
   await signIn(page, ada);
+  // From the welcome she lands in a cellar of her own, and nowhere else: joining made no restaurant.
+  await page.getByRole("link", { name: "Open Terroir", exact: true }).click();
+  await page.waitForURL(({ pathname }) => pathname === "/pilot");
+  const cellar = page.getByRole("heading", { level: 1, name: "My cellar", exact: true });
+  await expect(cellar).toBeVisible();
+  expect(await worksIn(page)).toEqual(["personal: My cellar"]);
   await expectSoundPage(page, "/pilot/people/me", "Your profile");
   await page.getByLabel("Name", { exact: true }).fill(renamed.name);
   await page.getByRole("radio", { name: /^Only me/ }).check();
@@ -113,10 +128,13 @@ test("someone joins, signs out and comes back as the same member, and the next p
   expect([notHers.status(), await notHers.json()]).toEqual([404, expect.objectContaining({ code: "MEDIA_NOT_FOUND" })]);
   // A member's account never becomes a restaurant's.
   const restaurant = await page.request.post("/api/pilot/setup", { headers, data: { requestKey: crypto.randomUUID(), businessName: "Example Bistro", venueName: "Example Bistro", places: ["Cellar"] } });
-  expect(restaurant.status()).toBe(403);
+  expect([restaurant.status(), await restaurant.json()]).toEqual([403, expect.objectContaining({ code: "SETUP_DENIED" })]);
+  expect(await worksIn(page)).toEqual(["personal: My cellar"]);
+  expect(restaurants(), "neither joining nor asking made one").toEqual(were);
   await signOut(page);
 
-  await signIn(page, renamed);
+  await comeBack(page, renamed, "/pilot");
+  await expect(cellar).toBeVisible();
   expect(await whoAmI(page)).toEqual(before);
   await page.goto("/pilot/people/me");
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue(renamed.name);

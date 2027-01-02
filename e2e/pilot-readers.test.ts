@@ -1,12 +1,13 @@
 import type { Page } from "@playwright/test";
 import { newcomer, signIn, signUp } from "./newcomer";
 // This `test` keeps no recordings: the journeys type passwords.
-import { test } from "./readers";
+import { actionRows, test } from "./readers";
+import { expectStory } from "./story-entries";
 import { expect } from "./two-people";
 
 /**
  * Who gets what, across the lanes: a visitor, a member, and a member who also works at a restaurant (items 4 and 5 of the
- * definition of done). `pnpm verify:phase e2e/pilot-readers.test.ts` runs it.
+ * definition of done, and for item 14 who stands behind an entry in a story). `pnpm verify:phase e2e/pilot-readers.test.ts` runs it.
  * A line marked TODAY says what isn't there yet. It fails once that is there, and whoever brings it writes here what each reader gets.
  */
 const originOf = (page: Page) => ({ origin: new URL(page.url()).origin });
@@ -41,9 +42,11 @@ async function sayAge(page: Page, address: string): Promise<void> {
   await page.getByRole("button", { name: "Yes, I'm 21 or older" }).click();
   await page.waitForURL(({ pathname, search }) => pathname + search === `/pilot/${address}`);
 }
+/** What somebody who isn't signed in may send: a sign-in, its end, and a forgotten password. They may also say their age, which the map of actions leaves out, and join, which goes to `people`, one of the lanes below. */
+const DOOR = ["session", "session/recovery", "session/recovery/password"];
 const titled = (page: Page, name: string) => page.getByRole("heading", { level: 1, name, exact: true });
 
-/** Each run leaves two invented members. One has a wine, a review, a post and its comment, a producer, a lesson, a club with a tasting, a bottle and a storage unit. */
+/** Each run leaves two invented members. One has a wine, a review, a post and its comment, a producer, a lesson, a club with a tasting, a bottle, a storage unit and an empty place. */
 test("a visitor reads what is public once they have said their age, and writes nothing", async ({ openSession, moderators }) => {
   test.setTimeout(300_000);
   const ada = newcomer("Ada Example"), bea = newcomer("Bea Example"), tag = ada.handle.slice(-8), writer = await openSession(), visitor = await openSession(), member = await openSession();
@@ -51,17 +54,28 @@ test("a visitor reads what is public once they have said their age, and writes n
   await signUp(writer, ada);
   await signIn(writer, ada);
   const me = await meOn(writer), producer = `Domaine Exemple ${tag}`, wine = `Cuvée Publique ${tag}`, lesson = `How to look at a glass ${tag}`, club = `Example Tasters ${tag}`, tasting = `An evening outside ${tag}`, door = "1 Example Street, the green door";
+  moderators.appoint(ada.handle); // Only a moderator publishes a lesson by Terroir.
+  const content = {
+    title: lesson, summary: "Hold it against something white.", sections: [{ heading: "Look", text: "Tip the glass and look at the edge." }],
+    sources: [{ title: "Invented notes", by: "Terroir", url: null }], wines: [] as object[],
+  };
+  const { lessonId } = await done<{ lessonId: string }>(writer, "learn", me, { kind: "publish", author: { kind: "terroir" }, content });
   const wineId = await addWine(writer, me, producer, wine);
   await done(writer, "reviews", me, { kind: "write_review", wineId, editionId: null, halfStars: 8, text: `Cherries. ${tag}`, audience: "everyone" });
-  const { postId } = await done<{ postId: string }>(writer, "feed", me, { kind: "create_post", asPage: null, audience: "everyone", text: `Opened one tonight. ${tag}`, wines: [], photos: null });
+  const { postId } = await done<{ postId: string }>(writer, "feed", me, { kind: "create_post", asPage: null, audience: "everyone", text: `Opened one tonight. ${tag}`, wines: [{ wineId, editionId: null }], photos: null });
   await done(writer, "feed", me, { kind: "add_comment", postId, replyTo: null, text: `And a second. ${tag}` });
   const { pageId } = await done<{ pageId: string }>(writer, "producers", me, { kind: "add_page", name: producer, country: "FR" });
-  moderators.appoint(ada.handle); // Only a moderator publishes a lesson by Terroir.
-  const { lessonId } = await done<{ lessonId: string }>(writer, "learn", me, { kind: "publish", author: { kind: "terroir" }, content: {
-    title: lesson, summary: "Hold it against something white.", sections: [{ heading: "Look", text: "Tip the glass and look at the edge." }],
-    sources: [{ title: "Invented notes", by: "Terroir", url: null }], wines: [{ wineId, editionId: null }],
-  } });
+  // The lesson names the wine last of all, and in the wine's story it still stands under the day it was published, before the wine was here.
+  await done(writer, "learn", me, { kind: "revise", lessonId, expectedVersion: 1, note: "It names a wine now.", content: { ...content, wines: [{ wineId, editionId: null }] } });
   moderators.dismiss(ada.handle);
+  const readsStory = async (page: Page) => {
+    await page.goto(`/pilot/wines?id=${wineId}`);
+    const by = `${ada.name}\\s+@${ada.handle}`, aMember = "Added by a member";
+    await expectStory(page.getByRole("region", { name: "Story", exact: true }), [
+      { kind: "Post", by }, { kind: "Review", by }, { kind: "Wine record, vintage 2019", by: aMember }, { kind: "Wine record", by: aMember }, { kind: "Lesson", by: "Terroir" },
+    ]);
+  };
+  await readsStory(writer);
   const { clubId } = await done<{ clubId: string }>(writer, "clubs", me, { kind: "start_club", name: club, about: null, area: null, access: "public" });
   const { eventId } = await done<{ eventId: string }>(writer, "clubs/events", me, {
     kind: "plan_event", clubId, title: tasting, about: null, audience: "everyone", blind: false, area: null, address: door, seats: null, minutes: 120, timeZone: "Asia/Tokyo",
@@ -111,6 +125,7 @@ test("a visitor reads what is public once they have said their age, and writes n
   };
   await signIn(member, bea);
   const guest = await meOn(member);
+  await readsStory(member); // The same names: who wrote it, not who reads it.
   expect([await isToldWhere(writer), await isToldWhere(visitor), await isToldWhere(member)]).toEqual([true, false, false]);
   await done(member, "clubs", guest, { kind: "join_club", clubId });
   expect(await isToldWhere(member), "not for everybody in the club").toBe(false);
@@ -137,7 +152,7 @@ test("a visitor reads what is public once they have said their age, and writes n
     return answers;
   };
   const kept = [
-    ...open, "story?view=watched", "learn?view=finished", "clubs?view=mine", "clubs/events?view=my_events&when=coming", `producers?view=directory&name=${encodeURIComponent(producer)}`, "inbox?view=chats",
+    ...open, "collection", "story?view=watched", "learn?view=finished", "clubs?view=mine", "clubs/events?view=my_events&when=coming", `producers?view=directory&name=${encodeURIComponent(producer)}`, "inbox?view=chats",
     `storage?view=units&tenantId=${me.tenantId}`, `bottles?view=bottle&id=${bottleId}`, "people?view=following", "safety?view=blocks",
   ];
   const asItIs = async () => {
@@ -147,15 +162,26 @@ test("a visitor reads what is public once they have said their age, and writes n
   };
   const before = await asItIs();
   expect(await sendAll(visitor)).toEqual(all(lanes, "401 SETUP_AUTH_REQUIRED"));
+  // Everything else that the map of actions names, and its own test fails when a route isn't in it. Each asks for the session first, or right
+  // after the shape of what it got, so a new one may need a whole command here, as `account/password` does. Anything but a 401 fails.
+  const sendTo = async (page: Page, method: string, route: string, data: object) => (await page.request.fetch(`/api/pilot/${route}`, { method, headers: originOf(page), data })).status();
+  const others = actionRows.map(({ handler, method }) => ({ method, route: /^src\/app\/api\/pilot\/(.+)\/route\.ts$/.exec(handler)![1].replace("[id]", id) }))
+    .filter(({ route }) => !lanes.includes(route) && !DOOR.includes(route));
+  expect(others.map(({ route }) => route)).toEqual(expect.arrayContaining(["collection", "collection/photo", "label", "receiving", "count", "service", "setup"]));
+  const shelf = { version: 1, ...await recovery(writer), operationKey: crypto.randomUUID(), command: { version: 1, kind: "location", name: "Not theirs", parentLocationId: null, locationKind: "personal_cellar" } };
+  const wanted = crypto.randomUUID(), whole: Record<string, object> = { collection: shelf, "account/password": { accountId: me.accountId, currentPassword: id, newPassword: wanted, confirmation: wanted } };
+  for (const { method, route } of others) expect(await sendTo(visitor, method, route, whole[route] ?? { ...shelf, accountId: me.accountId, requestKey: crypto.randomUUID() }), `${method} ${route}`).toBe(401);
   expect(await asItIs()).toEqual(before);
+  expect(await sendTo(writer, "POST", "collection", shelf)).toBe(200);
   // The member's own are taken, so only the missing session refused them, and it is asked for before anything they name.
   expect(await sendAll(writer)).toEqual({ ...all(lanes, "200"), market: "404 MARKET_NOT_FOUND", media: "404 MEDIA_NOT_FOUND" });
 });
 
 const PLACE = "Under the stairs", SAID = { sourceRef: "Read off the label at home", consent: true, consentVersion: "collection-v1" };
+/** Who sends a command to a collection, and to which one. */
+const recovery = async (page: Page) => await (await page.request.get("/api/pilot/collection?view=recovery-access")).json() as { actorUserId: string; scope: object };
 async function collect<T>(page: Page, command: object): Promise<T> {
-  const { actorUserId, scope } = await (await page.request.get("/api/pilot/collection?view=recovery-access")).json() as { actorUserId: string; scope: object };
-  const sent = await page.request.post("/api/pilot/collection", { headers: originOf(page), data: { version: 1, actorUserId, scope, operationKey: crypto.randomUUID(), command: { version: 1, ...command } } });
+  const sent = await page.request.post("/api/pilot/collection", { headers: originOf(page), data: { version: 1, ...await recovery(page), operationKey: crypto.randomUUID(), command: { version: 1, ...command } } });
   expect(sent.status(), await sent.text()).toBe(200);
   return (await sent.json() as { receipt: T }).receipt;
 }

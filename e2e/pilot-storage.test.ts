@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Download, Page } from "@playwright/test";
 import { assertNoSeriousA11yViolations } from "./a11y";
 import { newcomer, sheetSays, signIn, signUp } from "./newcomer";
 import { expectSoundPage } from "./sound-page";
@@ -43,6 +43,13 @@ async function onlyLit(page: Page, opening: string): Promise<void> {
   await expect(page.locator("[data-lit]")).toHaveCount(2);
   await expect(page.locator("[data-opening][data-lit]")).toHaveAttribute("data-opening", opening);
   await expect(page.locator("[data-spot][data-lit]")).toHaveAttribute("data-spot", opening);
+}
+/** The lines of a saved table, each with its cells by the name of their column. Every cell is in quotes, and none here has a quote or a line break in it. */
+async function readTable(file: Download): Promise<Record<string, string>[]> {
+  const parts: Uint8Array[] = [];
+  for await (const part of await file.createReadStream()) parts.push(part as Uint8Array);
+  const [names, ...lines] = Buffer.concat(parts).toString("utf8").replace("\uFEFF", "").trim().split("\r\n").map((line) => line.slice(1, -1).split('","'));
+  return lines.map((cells) => Object.fromEntries(cells.map((cell, index) => [names[index], cell])));
 }
 const fits = async (page: Page, width: number) => expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
 
@@ -147,6 +154,119 @@ test("a collector opens a bottle, pours from it, and finds that in its history a
   await linkOf(other).click();
   await page.waitForURL((url) => url.pathname === "/pilot/bottles" && url.searchParams.get("id") === other);
   await expect(page.getByText("Sealed, 750 ml", { exact: true })).toBeVisible();
+});
+
+/** Each run leaves two invented members, and the first has a rack, a finished bottle and a sealed one of the same wine. */
+test("a collector reads where one bottle has been, in order and with the source of each line, and takes a copy", async ({ openSession }) => {
+  test.setTimeout(300_000);
+  const page = await openSession(), other = await openSession(), dina = newcomer("Dina Example"), eli = newcomer("Eli Example");
+  for (const [one, person] of [[page, dina], [other, eli]] as const) {
+    one.setDefaultTimeout(30_000);
+    await one.setViewportSize({ width: 390, height: 844 });
+    await signUp(one, person);
+    await signIn(one, person);
+  }
+  const began = new Date().toISOString();
+  const [target, twin] = await stock(page, [{ wineName: "Vallée", vintageYear: 2020, bottles: 2 }]);
+  await collect(page, { kind: "location", name: "Hall", parentLocationId: null, locationKind: "personal_cellar" });
+  /** What a reader sees of each line, from the top of the page down: its title and where it comes from. */
+  const told = () => page.locator("[data-entry]").evaluateAll((all) => all.toSorted((one, next) => one.getBoundingClientRect().top - next.getBoundingClientRect().top)
+    .map((line) => ["h3", "[data-source]"].map((part) => {
+      const words = line.querySelector<HTMLElement>(part);
+      return words?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ? words.innerText : null;
+    })));
+
+  // Moved from the collection's page.
+  await page.goto("/pilot/collection");
+  await press(page, new RegExp(`^Move or add a photo, .*Vallée.*…${target.slice(-8)}$`));
+  await page.getByLabel("Move this sealed bottle to").selectOption({ label: "Hall" });
+  await press(page, "Record the move");
+  await expect(page.getByText("Recorded in your collection.", { exact: true })).toBeVisible();
+
+  // Placed on the storage page.
+  await page.goto("/pilot/storage");
+  await press(page, "Add a rack, fridge or bin");
+  await page.getByLabel("Name", { exact: true }).fill("Hall rack");
+  await page.getByLabel("Where it stands").selectOption({ label: "Hall" });
+  await page.getByLabel("Rows", { exact: true }).fill("2");
+  await page.getByLabel("Openings in a row", { exact: true }).fill("2");
+  await press(page, "Add it");
+  await expect(page.getByRole("heading", { level: 1, name: "Hall rack", exact: true })).toBeVisible();
+  await press(page, /^Row 1, column 2: /);
+  await sheetSays(page, "Row 1, column 2");
+  await press(page, /^Put 1 here: .*Vallée/);
+  await expect(page.getByText(/ is now in Row 1, column 2\.$/)).toBeVisible();
+
+  // Opened and finished on its own page, where its owner also says how they got it.
+  await page.goto(`/pilot/bottles?id=${target}`);
+  await expect(page.getByText("Hall: Hall rack, Row 1, column 2", { exact: true })).toBeVisible();
+  await press(page, "Open it");
+  await expect(page.getByRole("heading", { level: 2, name: "Open this bottle", exact: true })).toBeVisible();
+  await press(page, "Open it");
+  await expect(page.getByText("Opened.", { exact: true })).toBeVisible();
+  await press(page, "Finish it");
+  await page.getByLabel("What happened to the last 750 ml").selectOption({ label: "It was poured" });
+  await press(page, "Finish it");
+  await expect(page.getByText("Finished.", { exact: true })).toBeVisible();
+  await press(page, "Add what you know");
+  const choose = (name: string, label: string) => page.getByRole("combobox", { name, exact: true }).selectOption({ label });
+  await choose("What happened", "Bought");
+  await page.getByRole("textbox", { name: "Year", exact: true }).fill("2021");
+  await page.getByRole("textbox", { name: /^In your words/ }).fill("At an auction, in a box of six");
+  await choose("How you know", "I was there");
+  await choose("How sure you are", "Sure");
+  await press(page, "Save");
+  await expect(page.getByText("Saved as your own words.", { exact: true })).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByText("Finished, 750 ml", { exact: true })).toBeVisible();
+  const [BY_TERROIR, BY_THE_MAP] = ["Recorded by Terroir", "From your storage map"];
+  const expected = [
+    ["Bought", "What you said"], ["Added to your collection", "Recorded when it was added"], ["Moved to Hall", BY_TERROIR], ["Put in Hall rack", BY_THE_MAP],
+    ["Opened", BY_TERROIR], ["Left Hall rack", BY_THE_MAP], ["Poured 750 ml", BY_TERROIR], ["Finished", BY_TERROIR],
+  ];
+  expect(await told()).toEqual(expected);
+  // Each line that Terroir recorded is later than the one before it, all of them since this test began, and it shows its own time.
+  const clocks = await page.locator("[data-entry] time").evaluateAll((all) => all.map((one) => {
+    const at = one.getAttribute("datetime")!;
+    return { at, shown: (one as HTMLElement).innerText, clock: new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) };
+  }));
+  const times = clocks.map(({ at }) => at);
+  expect(times).toHaveLength(expected.length - 1);
+  expect(times).toEqual([...new Set([began, ...times, new Date().toISOString()])].sort().slice(1, -1));
+  // Yesterday, when midnight came in between.
+  for (const { shown, clock } of clocks) expect([`Today, ${clock}`, `Yesterday, ${clock}`]).toContain(shown);
+  const line = (title: string) => page.locator("[data-entry]").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+  for (const [title, ...details] of [
+    ["Bought", "2021", "At an auction, in a box of six", "How you know: I was there. How sure you are: Sure."], ["Added to your collection", "2 bottles were added together.", "Kept in Kitchen."],
+    ["Moved to Hall", "Before: Kitchen."], ["Put in Hall rack", "Row 1, column 2."], ["Left Hall rack", "Row 1, column 2.", "The bottle was opened."], ["Poured 750 ml", "0 ml were left."],
+  ]) for (const words of details) await expect(line(title).getByText(words, { exact: true })).toBeVisible();
+  await expectSoundPage(page, `/pilot/bottles?id=${target}`, "Vallée");
+
+  // The other bottle of the same wine has none of it, and another member finds nothing there.
+  await page.goto(`/pilot/bottles?id=${twin}`);
+  await expect(page.getByText("Sealed, 750 ml", { exact: true })).toBeVisible();
+  expect(await told()).toEqual([["Added to your collection", "Recorded when it was added"]]);
+  await other.goto(`/pilot/bottles?id=${target}`);
+  await expect(other.getByText("We can't find this bottle in your collection.")).toBeVisible();
+  await expect(other.getByText("Vallée")).toHaveCount(0);
+  expect((await other.request.get(`/api/pilot/bottles?view=bottle&id=${target}`)).status()).toBe(404);
+
+  // One file has both bottles, each with the same lines as its page, and what those say.
+  await page.goto("/pilot/collection");
+  const saving = page.waitForEvent("download");
+  await press(page, "Download all histories (CSV)");
+  const table = await readTable(await saving);
+  const copied = (id: string) => table.filter(({ bottle_id }) => bottle_id === id).map(({ event, recorded_by }) => [event, recorded_by]);
+  const slot = { storage: "Hall rack", slot: "Row 1, column 2" };
+  const EVENTS: Record<string, string> = { "Moved to Hall": "Moved", "Put in Hall rack": "Put in storage", "Left Hall rack": "Left storage", "Poured 750 ml": "Poured" };
+  expect(copied(target)).toEqual(expected.map(([title, source]) => [EVENTS[title] ?? title, source]));
+  expect(copied(twin)).toEqual([["Added to your collection", "Recorded when it was added"]]);
+  expect(table).toHaveLength(expected.length + 1);
+  const [bought, ...recorded] = table.filter(({ bottle_id }) => bottle_id === target);
+  expect(bought).toMatchObject({ date_you_gave: "2021", your_words: "At an auction, in a box of six" });
+  expect(recorded.map(({ recorded_utc }) => recorded_utc)).toEqual(times);
+  expect(recorded).toMatchObject([{ location: "Kitchen", bottles_added: "2" }, { from_location: "Kitchen", location: "Hall" }, slot, {}, slot, { amount_ml: "750", left_ml: "0" }, {}]);
 });
 
 /** Each run leaves one invented member with twelve bottles in a rack. */

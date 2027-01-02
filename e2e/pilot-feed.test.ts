@@ -17,14 +17,14 @@ async function press(page: Page, target: Locator): Promise<void> {
 const button = (page: Page | Locator, name: string | RegExp) => page.getByRole("button", { name, exact: true });
 
 /** One invented picture, drawn by the browser. */
-async function picture(page: Page): Promise<Buffer> {
-  const drawn = await page.evaluate(() => {
+async function picture(page: Page, color = "#7a2b3a"): Promise<Buffer> {
+  const drawn = await page.evaluate((color) => {
     const canvas = Object.assign(document.createElement("canvas"), { width: 600, height: 400 });
     const context = canvas.getContext("2d")!;
-    context.fillStyle = "#7a2b3a";
+    context.fillStyle = color;
     context.fillRect(0, 0, 600, 400);
     return canvas.toDataURL("image/jpeg").split(",")[1];
-  });
+  }, color);
   return Buffer.from(drawn, "base64");
 }
 
@@ -33,6 +33,17 @@ async function photoFor(page: Page, mediaId: string): Promise<number> {
   const response = await page.request.get(`/api/pilot/media?id=${mediaId}`);
   if (response.status() === 200) expect(response.headers()["cache-control"]).toContain("no-store");
   return response.status();
+}
+/** Sends one invented photo as the photo picker does, and returns its id. */
+async function photoOf(page: Page, accountId: string): Promise<string> {
+  const buffer = await picture(page, "#2b3a7a");
+  const sourceSha256 = await page.evaluate(async (bytes) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(bytes)))].map((byte) => byte.toString(16).padStart(2, "0")).join(""), [...buffer]);
+  const sent = await page.request.post("/api/pilot/media", { headers: { origin: new URL(page.url()).origin }, multipart: {
+    request: JSON.stringify({ version: 1, accountId, operationKey: crypto.randomUUID(), command: { kind: "upload", sourceSha256, sourceBytes: buffer.length, rights: "took_it", rightsVersion: "media-rights-test-1" } }),
+    photo: { name: "bottle.jpg", mimeType: "image/jpeg", buffer },
+  } });
+  expect(sent.status(), await sent.text()).toBe(200);
+  return (await sent.json() as { photo: { mediaId: string } }).photo.mediaId;
 }
 async function readsFor(page: Page, postId: string): Promise<{ status: number[]; text: string }> {
   const answers = [await page.request.get(`/api/pilot/feed?view=post&id=${postId}`), await page.request.get(`/api/pilot/feed?view=comments&id=${postId}`), await page.request.get("/api/pilot/feed?view=latest")];
@@ -76,7 +87,7 @@ test("a visitor can open the feed once they have said their age, and a broken li
 
 /**
  * Three people, each in a browser of their own. Members, reports and decisions can't be deleted, so each run leaves its three
- * invented members, one deleted post, its comments, two reports and four decisions on the local stack.
+ * invented members, one wine page, one post, a deleted one, its comments, three reports and six decisions on the local stack.
  */
 test("a post with a photo is read and answered, and a moderator, a block and its author each take it away, photo and all", async ({ openSession, moderators }) => {
   test.setTimeout(360_000);
@@ -179,8 +190,49 @@ test("a post with a photo is read and answered, and a moderator, a block and its
   for (const each of [said, answer]) await expect(comments(beaPage).filter({ hasText: each })).toHaveCount(1);
   await expect(comments(beaPage)).toHaveCount(2);
 
+  // One for everyone, with a wine and a photo, is gone from each place where readers find it: for who reported it, its writer, a member who moderates, and a visitor.
+  const everyone = [beaPage, adaPage, moPage, visitor], open = `An invented Dolcetto, ${tag}`;
+  const { accountId, profile: { memberId } } = await (await adaPage.request.get("/api/pilot/people?view=me")).json() as { accountId: string; profile: { memberId: string } };
+  const send = async <Answer>(lane: string, command: object) => {
+    const sent = await adaPage.request.post(`/api/pilot/${lane}`, { headers: { origin: new URL(adaPage.url()).origin }, data: { version: 1, accountId, operationKey: crypto.randomUUID(), command } });
+    expect(sent.status(), await sent.text()).toBe(200);
+    return await sent.json() as Answer;
+  };
+  const { result: { wine: { wineId } } } = await send<{ result: { wine: { wineId: string } } }>("wines", { kind: "add_wine", vintage: 2019, notThese: [],
+    wine: { producer: `Domaine Exemple ${tag}`, name: "Cuvée Cachée", style: "red", country: "France", region: null, grapes: ["Dolcetto"] } });
+  const openPhoto = await photoOf(adaPage, accountId);
+  const { postId: openId } = await send<{ postId: string }>("feed", { kind: "create_post", asPage: null, audience: "everyone", text: open, wines: [{ wineId, editionId: null }],
+    photos: { shown: [], photos: [{ mediaId: openPhoto, description: "A bottle on a shelf" }] } });
+  /** By its own address, and in the lists for readers: the newest posts, its writer's, its wine's, and the story of that wine. The writer's own copy of their data keeps it. */
+  const places = [`feed?view=post&id=${openId}`, "feed?view=latest", `feed?view=person&id=${memberId}`, `feed?view=wine&id=${wineId}`, `story?view=story&wineId=${wineId}`];
+  const findsIt = async (page: Page) => ({
+    photo: await photoFor(page, openPhoto),
+    found: await Promise.all(places.map(async (address) => {
+      const answer = await page.request.get(`/api/pilot/${address}`), text = await answer.text();
+      return [answer.status(), [open, openId, openPhoto].filter((trace) => text.includes(trace)).length];
+    })),
+  });
+  const allHaveIt = async () => { for (const page of everyone) expect(await findsIt(page)).toEqual({ photo: 200, found: places.map(() => [200, 3]) }); };
+  await allHaveIt();
+  await beaPage.goto(`/pilot/feed/post?id=${openId}`);
+  await press(beaPage, button(beaPage, "Report this post"));
+  await sheetSays(beaPage, "Report this post");
+  await beaPage.getByRole("radio", { name: "Spam or a scam" }).check();
+  await button(beaPage, "Send report").click();
+  await sheetSays(beaPage, "Report sent");
+  await decide(moPage, "post", openId, "Hide it", "Spam or a scam");
+  for (const page of everyone) {
+    // Only the one who took the photo and a moderator, for the desk, still get that file by its own address.
+    expect(await findsIt(page)).toEqual({ photo: page === adaPage || page === moPage ? 200 : 404, found: places.map((_, index) => [index === 0 ? 404 : 200, 0]) });
+    await page.goto(`/pilot/feed/post?id=${openId}`);
+    await expect(page.getByRole("heading", { name: "We can't find that post" })).toBeVisible();
+    await expect(page.getByText(open)).toHaveCount(0);
+  }
+  await decide(moPage, "post", openId, "Bring it back");
+  await allHaveIt();
+
   // Ada reports Bea's comment, and a moderator hides only that one and brings it back.
-  await adaPage.reload();
+  await adaPage.goto(`/pilot/feed/post?id=${postId}`);
   await press(adaPage, comments(adaPage).filter({ hasText: said }).getByRole("button", { name: "Report this comment" }));
   await sheetSays(adaPage, "Report this comment");
   await adaPage.getByRole("radio", { name: "Spam or a scam" }).check();
