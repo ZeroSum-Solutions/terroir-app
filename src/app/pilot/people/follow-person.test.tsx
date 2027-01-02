@@ -1,10 +1,10 @@
 import { act, createElement, type ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PEOPLE_REFUSALS, type Audience } from "@/domains/pilot/people/port";
 import { cleanup, click, mount } from "@/test/render";
 import PeoplePage from "./page";
-import { as, backToTab, button, installPeopleServer, later, member, said, server, visible, yes } from "./people.test-helper";
+import { as, backToTab, button, installPeopleServer, later, leaveTab, member, said, server, visible, yes } from "./people.test-helper";
 import { STILL_UNKNOWN } from "./use-command";
 
 // The button is tried on a person's page, as it is used. Only the parts of the other lanes are left out.
@@ -18,6 +18,9 @@ vi.mock("../shell/person-panels", () => ({ PersonPanels: () => <p>Shared with fo
 vi.mock("../inbox/person-panel", () => ({ PersonPanel: () => null }));
 
 installPeopleServer();
+/** In milliseconds. The buttons take no press for a moment after they change, so time passes before each press that is no double tap. */
+let clock = 0;
+beforeEach(() => { clock += 10_000; vi.spyOn(performance, "now").mockImplementation(() => clock); });
 afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const NO_ANSWER = "We didn't get an answer, so we don't know if this was saved. Check the connection and send it again. Nothing is saved twice.";
@@ -28,9 +31,16 @@ async function open(audience: Audience = "members") {
   const ada = await member("ada", "Ada Example"), bo = await member("bo_example", "Bo Example", audience);
   server.account = ada.account;
   const page = await mount(await PeoplePage({ searchParams: Promise.resolve({ id: bo.memberId }) }));
-  return { ada, bo, page, press: (name: string) => click(button(page, name)) };
+  return { ada, bo, page, press: (name: string) => { clock += 1_000; return click(button(page, name)); } };
 }
-const names = (page: Element) => [...page.querySelectorAll('[role="group"][aria-label="Follow"] button')].map((one) => one.textContent);
+/** A press so soon after the last change. `detail` is 1 for a finger or a mouse, and 0 for a key. */
+const quick = (page: Element, name: string, detail: 0 | 1) => act(async () => {
+  clock += 200;
+  button(page, name).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail }));
+});
+/** The whole part with the button. It has the focus when what had it is gone. */
+const part = (page: Element) => page.querySelector('[role="group"][aria-label="Follow"]');
+const names = (page: Element) => [...part(page)?.querySelectorAll("button") ?? []].map((one) => one.textContent);
 const sent = () => server.sent.map(({ kind }) => kind);
 const keys = () => new Set(server.sent.map((one) => "operationKey" in one ? one.operationKey : null)).size;
 const lost = async () => new Response("Bad gateway", { status: 502 });
@@ -55,7 +65,8 @@ describe("following from someone's page", () => {
     await press("Unfollow");
     await press("Yes, unfollow");
     expect([names(page), said(page), sent()]).toEqual([["Follow"], ["You don't follow them any more."], ["follow", "unfollow"]]);
-    expect(document.activeElement?.textContent).toBe("Follow");
+    // Not on "Follow": a second Enter would follow again.
+    expect(document.activeElement).toBe(part(page));
   });
 
   it("asks someone who is open to followers, takes that back, and shows more after a yes", async () => {
@@ -93,6 +104,28 @@ describe("following from someone's page", () => {
     expect([names(page), said(page)]).toEqual([["Unfollow"], [FOLLOWS]]);
   });
 
+  it("doesn't send a tap on one thing as another when the page changes under the finger", async () => {
+    const { bo, page, press } = await open("followers");
+    await press("Ask to follow");
+    await setAudience(bo.account, "members", 1);
+    await backToTab();
+    await quick(page, "Follow now", 1);
+    expect(sent()).toEqual(["follow"]);
+    await setAudience(bo.account, "followers", 2);
+    clock += 1_000;
+    await backToTab();
+    await quick(page, "Take back your request", 1);
+    expect(sent()).toEqual(["follow"]);
+  });
+
+  it("says that they haven't answered when the profile closed since it was read, also while it can't be read again", async () => {
+    const { bo, page, press } = await open();
+    await setAudience(bo.account, "followers", 2);
+    server.onSend = async (reply) => { server.onRead = lost; return reply(); };
+    await press("Follow");
+    expect([names(page), said(page).includes(ASKED)]).toEqual([["Take back your request"], true]);
+  });
+
   it("closes the question when the follow has ended elsewhere meanwhile, and doesn't open it again by itself", async () => {
     const { ada, bo, page, press } = await open();
     await press("Follow");
@@ -125,19 +158,31 @@ describe("a press", () => {
     expect([names(page), said(page).includes(FOLLOWS)]).toEqual([["Unfollow"], true]);
   });
 
-  it("takes a double tap as one, so that it doesn't take back what it just asked", async () => {
-    const { page } = await open("followers");
-    const tap = (name: string) => act(async () => { button(page, name).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })); });
-    const clock = vi.spyOn(performance, "now").mockReturnValue(10_000);
-    await backToTab();
-    clock.mockReturnValue(20_000);
-    await tap("Ask to follow");
-    clock.mockReturnValue(20_200);
-    await tap("Take back your request");
+  it.each([["tap", 1], ["Enter", 0]] as const)("takes a double %s as one, so that it doesn't take back what it just asked", async (_, detail) => {
+    const { page, press } = await open("followers");
+    await press("Ask to follow");
+    await quick(page, "Take back your request", detail);
     expect([names(page), sent()]).toEqual([["Take back your request"], ["follow"]]);
-    clock.mockReturnValue(21_000);
-    await tap("Take back your request");
+    await press("Take back your request");
     expect(sent()).toEqual(["follow", "unfollow"]);
+  });
+
+  it("doesn't take the second half of a double tap on the link that led here", async () => {
+    const { page } = await open();
+    await quick(page, "Follow", 1);
+    expect(sent()).toEqual([]);
+  });
+
+  it("leaves the focus where the reader went while it was saving", async () => {
+    const { page, press } = await open(), wait = later(), elsewhere = document.createElement("button");
+    page.append(elsewhere);
+    await press("Follow");
+    await press("Unfollow");
+    server.onSend = async (reply) => { await wait.wait; return reply(); };
+    await press("Yes, unfollow");
+    elsewhere.focus();
+    await wait.release();
+    expect([names(page), document.activeElement]).toEqual([["Follow"], elsewhere]);
   });
 });
 
@@ -179,21 +224,77 @@ describe("when a press doesn't work", () => {
     expect(said(page)).toEqual([NO_ANSWER]);
     server.onSend = passOn;
     await press("Yes, unfollow");
-    expect([names(page), said(page)]).toEqual([["Follow"], ["You don't follow them any more."]]);
+    expect([names(page), said(page), keys()]).toEqual([["Follow"], ["You don't follow them any more."], 2]);
   });
 
-  it("says why, with the way out, until the page is read again", async () => {
+  it("says that a lost answer isn't known, also when the page could not be read after the press before it", async () => {
+    const { page, press } = await open();
+    server.onSend = async (reply) => { server.onRead = lost; return reply(); };
+    await press("Follow");
+    await press("Unfollow");
+    server.onSend = lost;
+    await press("Yes, unfollow");
+    expect(said(page)).toContain(NO_ANSWER);
+    server.onRead = passOn;
+    await backToTab();
+    expect([names(page), said(page)]).toEqual([["Yes, unfollow", "Keep following"], [NO_ANSWER]]);
+    server.onSend = passOn;
+    await press("Yes, unfollow");
+    expect([names(page), keys()]).toEqual([["Follow"], 2]);
+  });
+
+  it("keeps the key of what is being sent when it is pressed twice", async () => {
+    const { ada, bo, page, press } = await open();
+    server.onSend = savedButLost;
+    await press("Follow");
+    await as(bo.account, { kind: "remove_follower", memberId: ada.memberId });
+    await backToTab();
+    // The first key is over. This press gets a new one, and its answer is lost too.
+    server.onSend = lost;
+    clock += 1_000;
+    await act(async () => { button(page, "Follow").click(); button(page, "Follow").click(); });
+    server.onSend = passOn;
+    await press("Follow");
+    expect([names(page), sent().length, keys()]).toEqual([["Unfollow"], 3, 2]);
+  });
+
+  it("brings the focus to why it didn't work when the button lost it", async () => {
+    const { page, press } = await open(), wait = later();
+    await press("Follow");
+    await press("Unfollow");
+    server.onSend = async () => { await wait.wait; return lost(); };
+    await press("Yes, unfollow");
+    // A browser takes the focus from a button that is switched off. Here something that goes away stands in for that.
+    const gone = page.appendChild(document.createElement("button"));
+    gone.focus();
+    gone.remove();
+    await wait.release();
+    expect([document.activeElement, document.activeElement?.textContent?.startsWith(NO_ANSWER)]).toEqual([part(page), true]);
+  });
+
+  it("says why, with the way out, until the reader has been elsewhere", async () => {
     const { ada, page, press } = await open();
     await as(ada.account, { kind: "set_consent", consent: { agreed: false, version: "membership-test-1" } });
     await press("Follow");
     expect([names(page), said(page)]).toEqual([["Follow"], [`${PEOPLE_REFUSALS.PEOPLE_CONSENT_NEEDED.message}Answer on Your profile`]]);
     await as(ada.account, { kind: "set_consent", consent: { agreed: true, version: "membership-test-1" } });
+    await leaveTab();
     await backToTab();
     expect(said(page)).toEqual([]);
     // Another lane's refusal comes with its own words.
     server.onSend = async () => Response.json({ code: "SAFETY_SUSPENDED", message: "Your account is suspended." }, { status: 403 });
     await press("Follow");
     expect(said(page)).toEqual(["Your account is suspended."]);
+  });
+
+  it("keeps saying why when the page was being read at that moment", async () => {
+    const { page, press } = await open(), slow = later();
+    server.onRead = async (reply) => { const answer = await reply(); if ((await answer.clone().json()).view !== "me") await slow.wait; return answer; };
+    await backToTab();
+    server.onSend = async () => Response.json({ code: "SAFETY_SUSPENDED", message: "Your account is suspended." }, { status: 403 });
+    await press("Follow");
+    await slow.release();
+    expect([names(page), said(page)]).toEqual([["Follow"], ["Your account is suspended."]]);
   });
 
   it("doesn't let a refusal deny an earlier press that may have been saved", async () => {
