@@ -67,6 +67,13 @@ test("a report reaches a moderator, who hides the profile and brings it back, an
   await expectSoundPage(moPage, "/pilot/safety", "Safety");
   await press(moPage, moPage.getByRole("link", { name: "Open the moderation desk" }));
   await expect(moPage.getByRole("heading", { name: "Open cases" })).toBeVisible();
+  // What is decided on a page of its own is one press away.
+  for (const [link, heading] of [["Producer claims", "Producer claims"], ["Wine pages", "Two pages, one wine?"]]) {
+    await press(moPage, moPage.getByRole("link", { name: link, exact: true }));
+    await expect(moPage.getByRole("heading", { level: 1, name: heading, exact: true })).toBeVisible({ timeout: 20_000 });
+    await expect(moPage.getByText("Only moderators can open this.")).toHaveCount(0);
+    await moPage.goto("/pilot/safety/desk");
+  }
   const theCase = moPage.getByRole("link", { name: new RegExp(`Profile of .*${bea.name}`) });
   const further = moPage.getByRole("button", { name: "Show later cases" });
   await expect(theCase.or(further).first()).toBeVisible();
