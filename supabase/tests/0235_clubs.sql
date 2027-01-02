@@ -766,6 +766,8 @@ select is(pg_temp.more($$select member_internal.lock_item('post',gen_random_uuid
 select is(pg_temp.more($$select member_internal.lock_notices(array(select gen_random_uuid() from generate_series(1,500)))$$,'ExclusiveLock'),500::bigint,'five hundred who are told are locked one by one');
 select is(pg_temp.more($$select member_internal.lock_notices(array(select gen_random_uuid() from generate_series(1,501)))$$),1::bigint,'and one more takes one lock for all');
 select is((select count(distinct l.mode)::integer from pg_locks l where l.pid=pg_backend_pid() and l.locktype='advisory' and l.objsubid=1 and (l.classid::bigint<<32)|l.objid::bigint=hashtextextended('member_notices',229)),2,'the one that the others share');
+select is(pg_temp.more($$select member_internal.notify((select member from s_crowd where n=1),null,'club_let_in',pg_temp.id('pg'),pg_temp.id('pg'))$$)+pg_temp.more($$select member_internal.forget_notice(gen_random_uuid(),null,'club_let_in',pg_temp.id('pg'))$$),0::bigint,'telling each of them takes no more');
+select is((select n.kind from public.notices n where n.to_id=(select member from s_crowd where n=1) and n.about_id=pg_temp.id('pg')),'club_let_in','and tells them');
 delete from public.clubs c where c.name like 'Lock %';
 create function pg_temp.source(p regprocedure) returns text language sql as $$ select f.prosrc from pg_proc f where f.oid=p $$;
 select is(pg_temp.source('public.write_club(uuid,jsonb)') ~ 'writer_profile.*replay.*hold_profile.*act_on_club.*' and pg_temp.source('public.write_club(uuid,jsonb)') ~ 'return member_internal\.remember','t','the account, the replay, one''s own profile, then the command');

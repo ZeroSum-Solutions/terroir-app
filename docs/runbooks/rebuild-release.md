@@ -935,8 +935,8 @@ functions of 0220 and 0232, two of 0229 and one of 0203. No stored row changes. 
 - **A moderator who is or was in the club in the last 30 days can't judge a report about it.** A club that is hidden stays with those who are in it, and
   they can only leave, say no or close it.
 - **A club is never deleted.** One that is closed is read by those who were in it then, and by nobody else. To take its words away, hide it.
-- **A club with very many people waiting closes slowly.** Each request and invite ends on its own. 5,000 took 2 seconds on a small machine, and so did
-  turning such a club private. Where a statement may take 8 seconds, about 15,000 is the most: put people out or let them in first. Every page of a club
+- **A club with very many people waiting closes slowly.** Each request and invite ends on its own. 5,000 took 2 to 4 seconds on a small machine, and so did
+  turning such a club private. Where a statement may take 8 seconds, about 10,000 is the most: put people out or let them in first. Every page of a club
   with 6,000 people in it, or of 50,000 clubs, took less than 0.2 seconds.
 - **Many clubs or many people can't fill the server's table of locks.** It has room for a few thousand, and a person can be in more clubs than that. So a
   club is locked by its row, and more than 500 people who are told at once take one lock: other notices wait for that moment.

@@ -33133,12 +33133,14 @@ begin
  return null;
 end $$;
 
--- 0229's. Many at once take the one lock that everybody else shares, and no lock for each. Nobody goes from the shared one to the whole one: what comes at
--- commit is never more than end_notices has locked.
+-- 0229's. Many at once take the one lock that everybody else shares, and no lock for each. notify and forget_notice ask again for each person, so the
+-- transaction keeps in mind that it has them all. Nobody goes from the shared lock to the whole one: what comes at commit is never more than end_notices has locked.
 create or replace function member_internal.lock_notices(p_members uuid[]) returns void language plpgsql volatile security definer set search_path='' as $$
 declare everyone constant bigint:=pg_catalog.hashtextextended('member_notices',229);m uuid;
 begin
- if (select count(distinct x) from unnest(p_members) x)>500 then perform pg_catalog.pg_advisory_xact_lock(everyone);return;end if;
+ if pg_catalog.current_setting('member_internal.every_notice_locked',true)='yes' then return;end if;
+ if (select count(distinct x) from unnest(p_members) x)>500 then
+  perform pg_catalog.pg_advisory_xact_lock(everyone);perform pg_catalog.set_config('member_internal.every_notice_locked','yes',true);return;end if;
  perform pg_catalog.pg_advisory_xact_lock_shared(everyone);
  for m in select distinct x from unnest(p_members) x order by x loop
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('member_notices:'||m,229));end loop;
