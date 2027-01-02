@@ -282,6 +282,34 @@ describe("the list of notices", () => {
       expect([wasHidden, await takers()]).toEqual([true, { list: true, tab: true }]);
     });
 
+    it.each([
+      ["a count that came is held back", false, { list: true, tab: false }],
+      ["a turn of the phone is not", true, { list: true, tab: true }],
+    ])("knows what has changed while the page was hidden: %s", async (_what, isTurned, taken) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+      drawTabs(60);
+      await mount(<MyInbox />);
+      await wait(100);
+      aSecondLater();
+      const answers = vi.mocked(fetch).getMockImplementation()!;
+      let answer = () => {};
+      vi.mocked(fetch).mockImplementation(async (url, init) => {
+        if (url === "/api/pilot/account") await new Promise<void>((done) => { answer = done; });
+        return answers(url, init);
+      });
+      await act(async () => requestPilotVisibilityCheck());
+      if (isTurned) {
+        drawTabs(15);
+        await act(async () => { window.dispatchEvent(new Event("resize")); });
+      } else for (let n = 0; n < 10; n += 1) await write(server.world, await server.world.join(), server.bo, "Hello");
+      await wait(11_000);
+      expect([document.querySelector("nav")!.closest("[hidden]") !== null, tabs()[1]]).toEqual([true, isTurned ? "Requests" : "Requests10 waiting for you"]);
+      answer();
+      await wait(100);
+      expect([document.querySelector("nav")!.closest("[hidden]"), await takers()]).toEqual([null, taken]);
+    });
+
     it("knows where they stand after the phone was turned", async () => {
       drawTabs(60);
       await open();

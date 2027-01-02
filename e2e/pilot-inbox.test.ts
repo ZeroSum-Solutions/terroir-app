@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { assertNoSeriousA11yViolations } from "./a11y";
-import { find, newcomer, signIn, signUp, type Newcomer } from "./newcomer";
+import { find, newcomer, sheetSays, signIn, signUp, type Newcomer } from "./newcomer";
 // This `test` keeps no recordings: a journey types passwords.
 import { test } from "./open-inbox";
 import { expectSoundPage } from "./sound-page";
@@ -140,4 +140,77 @@ test("two people chat, one shares a wine, and after one has left nobody can writ
   await expectSoundWith(adaPage, messages(adaPage).getByRole("link", { name: wine }), "the closed chat");
   expect(await chatFor(adaPage, chatId)).toEqual([200, "closed"]);
   expect([await writeAnyway(adaPage, chatId), await writeAnyway(boPage, chatId)]).toEqual([[409, "INBOX_CLOSED"], [404, "INBOX_NOT_FOUND"]]);
+});
+
+/** What the server itself has to tell this reader, by its kind and who did it, and how many of them are new. */
+async function noticesFor(page: Page): Promise<[string[], number]> {
+  const [list, counts] = await Promise.all(["notices", "counts"].map(async (view) => (await page.request.get(`/api/pilot/inbox?view=${view}`)).json()));
+  return [(list as { rows: { kind: string; by: { displayName: string } | null }[] }).rows.map(({ kind, by }) => `${kind} ${by?.displayName}`), (counts as { notices: number }).notices];
+}
+
+/**
+ * No page has a button to follow somebody yet, so Ada asks past it. Each run leaves its two invented members, a block between
+ * them and two notices that were taken back on the local stack.
+ */
+test("somebody asks to follow another, each is told of what the other did, and a block takes that back", async ({ openSession }) => {
+  test.setTimeout(300_000);
+  const ada = newcomer("Ada Example"), bo = newcomer("Bo Example");
+  const adaPage = await openSession(), boPage = await openSession();
+  for (const [page, person] of [[adaPage, ada], [boPage, bo]] as const) {
+    await signUp(page, person);
+    await signIn(page, person);
+    await page.setViewportSize({ width: 390, height: 844 });
+  }
+  const tab = (page: Page) => page.getByRole("navigation", { name: "Inbox" }).getByRole("link", { name: /^Notices/ });
+  const notice = (page: Page) => page.getByRole("region", { name: "Notices" }).getByRole("listitem");
+  const none = (page: Page) => page.getByText("No notices. When somebody follows you");
+
+  // Bo has the chats open, and the count comes by itself.
+  await boPage.goto("/pilot/inbox");
+  await expect(tab(boPage)).toHaveText("Notices");
+  await find(adaPage, bo.handle);
+  await adaPage.getByRole("list", { name: "People found" }).getByRole("link", { name: new RegExp(bo.name) }).click();
+  await adaPage.waitForURL(({ searchParams }) => searchParams.has("id"));
+  const boId = new URL(adaPage.url()).searchParams.get("id")!, { accountId } = await (await adaPage.request.get("/api/pilot/people?view=me")).json() as { accountId: string };
+  const asked = await adaPage.request.post("/api/pilot/people", { headers: { origin: new URL(adaPage.url()).origin }, data: { version: 1, kind: "follow", accountId, operationKey: crypto.randomUUID(), memberId: boId } });
+  expect([asked.status(), await asked.json()]).toEqual([200, expect.objectContaining({ relation: { iFollow: "requested", followsMe: "no" } })]);
+  await expect(tab(boPage)).toHaveText("Notices1 new", SOON);
+
+  // To look at them is enough, and the next visit shows none of them as new.
+  await press(boPage, tab(boPage));
+  await expect(notice(boPage)).toContainText([`New: ${ada.name} asks to follow you`]);
+  await expect(tab(boPage)).toHaveText("Notices");
+  await expectSoundWith(boPage, notice(boPage), "the notices");
+  expect(await noticesFor(boPage)).toEqual([[`follow_asked ${ada.name}`], 0]);
+  await boPage.reload();
+  await expect(notice(boPage)).toContainText([`${ada.name} asks to follow you`]);
+  await expect(notice(boPage)).not.toContainText("New:");
+
+  // It leads to where the yes is. Ada hears of that on the page that is open, and Bo's is settled.
+  await adaPage.goto("/pilot/inbox?view=notices");
+  await expect(none(adaPage)).toBeVisible();
+  await press(boPage, notice(boPage).getByRole("link"));
+  await boPage.waitForURL(({ pathname }) => pathname === "/pilot/people");
+  await press(boPage, boPage.getByRole("button", { name: new RegExp(`^Let them follow: .*${ada.name}`) }));
+  await expect(notice(adaPage)).toContainText([`New: ${bo.name} said yes, so you follow them now`], SOON);
+  await expect.poll(() => noticesFor(adaPage)).toEqual([[`follow_accepted ${bo.name}`], 0]);
+  expect(await noticesFor(boPage)).toEqual([[], 0]);
+  await boPage.goto("/pilot/inbox?view=notices");
+  await expect(none(boPage)).toBeVisible();
+
+  // Bo blocks Ada, who is on that notice with the keyboard. It goes, and the keyboard goes on at what the page says then.
+  const link = notice(adaPage).getByRole("link");
+  await expect(link).toHaveAttribute("href", `/pilot/people?id=${boId}`);
+  await link.focus();
+  // A page that nobody touches asks less often.
+  await adaPage.keyboard.press("Shift");
+  await find(boPage, ada.handle);
+  await boPage.getByRole("list", { name: "People found" }).getByRole("link", { name: new RegExp(ada.name) }).click();
+  await press(boPage, button(boPage, "Block or mute"));
+  await sheetSays(boPage, "Block this person?");
+  await button(boPage, "Block").click();
+  await sheetSays(boPage, "Blocked");
+  await expect(none(adaPage)).toBeFocused(SOON);
+  await expect(notice(adaPage)).toHaveCount(0);
+  expect(await noticesFor(adaPage)).toEqual([[], 0]);
 });
