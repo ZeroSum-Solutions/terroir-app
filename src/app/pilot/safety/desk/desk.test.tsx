@@ -239,6 +239,8 @@ describe("a case", () => {
     const page = await open(caseOf(post));
     expect(document.activeElement?.textContent).toBe("Post by \u2068ana_test\u2069");
     expect([...page.querySelectorAll("blockquote")].map((copy) => copy.textContent)).toEqual(["Changed words", "First words"]);
+    // Each line is a block of its own, so that the part of a long one that wraps can't pass for another line.
+    expect([...page.querySelectorAll("blockquote [dir=auto].block")].map((line) => line.textContent)).toEqual(["Changed words", "First words"]);
     // Nothing of a photo is asked for before somebody wants to see it, and it stays once it is there.
     expect([page.querySelector("details")?.open, page.querySelectorAll("img").length]).toEqual([false, 0]);
     await unfold(true);

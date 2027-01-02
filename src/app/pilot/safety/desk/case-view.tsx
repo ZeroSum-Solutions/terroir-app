@@ -169,8 +169,8 @@ function Copies({ copies }: Pick<Case, "copies">) {
         {copies.toReversed().map(({ at, text, photoIds }) => (
           <li key={JSON.stringify([text, photoIds])} className="mt-sm border-t border-rule pt-sm text-control">
             <p className="text-ink-soft">As it was when it was reported {when(at)}</p>
-            {/* A tasting note can be stars alone, and a post a photo. */}
-            {text === "" ? <p className="mt-xs">It had no words.</p> : <blockquote className="mt-xs"><WrittenText text={text} className={styles.written} /></blockquote>}
+            {/* A tasting note can be stars alone, and a post a photo. In some copies a line starts with what it is, such as "Note:", so a long line must not look like two. */}
+            {text === "" ? <p className="mt-xs">It had no words.</p> : <blockquote className="mt-xs"><WrittenText text={text} className={styles.written} isByLine /></blockquote>}
             {photoIds.length === 0 ? null : <Photos ids={photoIds} />}
           </li>
         ))}
