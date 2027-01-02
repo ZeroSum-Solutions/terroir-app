@@ -840,6 +840,205 @@ export type Database = {
           },
         ]
       }
+      club_endings: {
+        Row: {
+          actor_id: string
+          came_back: boolean
+          club_id: string
+          ended_at: string
+          ended_by: string
+          ending_id: number
+          member_id: string
+          place: string
+          since: string
+        }
+        Insert: {
+          actor_id: string
+          came_back?: boolean
+          club_id: string
+          ended_at?: string
+          ended_by: string
+          ending_id?: never
+          member_id: string
+          place: string
+          since: string
+        }
+        Update: {
+          actor_id?: string
+          came_back?: boolean
+          club_id?: string
+          ended_at?: string
+          ended_by?: string
+          ending_id?: never
+          member_id?: string
+          place?: string
+          since?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "club_endings_actor_id_fkey"
+            columns: ["actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "club_endings_club_id_fkey"
+            columns: ["club_id"]
+            referencedRelation: "clubs"
+            referencedColumns: ["club_id"]
+          },
+          {
+            foreignKeyName: "club_endings_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
+      club_members: {
+        Row: {
+          actor_id: string
+          club_id: string
+          member_id: string
+          offered: boolean
+          organiser_since: string | null
+          place: string
+          said_no_at: string | null
+          since: string
+        }
+        Insert: {
+          actor_id: string
+          club_id: string
+          member_id: string
+          offered?: boolean
+          organiser_since?: string | null
+          place: string
+          said_no_at?: string | null
+          since: string
+        }
+        Update: {
+          actor_id?: string
+          club_id?: string
+          member_id?: string
+          offered?: boolean
+          organiser_since?: string | null
+          place?: string
+          said_no_at?: string | null
+          since?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "club_members_actor_id_fkey"
+            columns: ["actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "club_members_club_id_fkey"
+            columns: ["club_id"]
+            referencedRelation: "clubs"
+            referencedColumns: ["club_id"]
+          },
+          {
+            foreignKeyName: "club_members_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
+      club_removals: {
+        Row: {
+          actor_id: string
+          club_id: string
+          late: boolean
+          member_id: string
+          since: string
+        }
+        Insert: {
+          actor_id: string
+          club_id: string
+          late: boolean
+          member_id: string
+          since: string
+        }
+        Update: {
+          actor_id?: string
+          club_id?: string
+          late?: boolean
+          member_id?: string
+          since?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "club_removals_actor_id_fkey"
+            columns: ["actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "club_removals_club_id_fkey"
+            columns: ["club_id"]
+            referencedRelation: "clubs"
+            referencedColumns: ["club_id"]
+          },
+          {
+            foreignKeyName: "club_removals_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
+      clubs: {
+        Row: {
+          about: string | null
+          access: string
+          area: string | null
+          changed_by: string
+          closed_at: string | null
+          club_id: string
+          name: string
+          private_since: string | null
+          search_words: string
+          started_at: string
+          version: number
+        }
+        Insert: {
+          about?: string | null
+          access: string
+          area?: string | null
+          changed_by: string
+          closed_at?: string | null
+          club_id?: string
+          name: string
+          private_since?: string | null
+          search_words?: string
+          started_at?: string
+          version?: number
+        }
+        Update: {
+          about?: string | null
+          access?: string
+          area?: string | null
+          changed_by?: string
+          closed_at?: string | null
+          club_id?: string
+          name?: string
+          private_since?: string | null
+          search_words?: string
+          started_at?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "clubs_changed_by_fkey"
+            columns: ["changed_by"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
       collection_consents: {
         Row: {
           actor_ref: string
@@ -9091,6 +9290,7 @@ export type Database = {
         }
         Returns: Json
       }
+      public_clubs: { Args: { p_query: Json }; Returns: Json }
       public_comments: {
         Args: { p_after: string; p_post_id: string }
         Returns: Json
@@ -9130,6 +9330,7 @@ export type Database = {
         Returns: Json
       }
       read_chat_with: { Args: { p_member_id: string }; Returns: Json }
+      read_clubs: { Args: { p_query: Json }; Returns: Json }
       read_comments: {
         Args: { p_after: string; p_post_id: string }
         Returns: Json
@@ -9443,6 +9644,10 @@ export type Database = {
         Returns: {
           slug: string
         }[]
+      }
+      write_club: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
       }
       write_lesson: {
         Args: { p_command: Json; p_operation_key: string }
