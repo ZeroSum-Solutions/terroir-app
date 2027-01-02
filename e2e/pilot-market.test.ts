@@ -64,6 +64,8 @@ async function press(page: Page, name: string, role: "button" | "link" = "button
   await page.waitForTimeout(500);
   await button.click();
 }
+/** Every field on the page, by its label, or by what it is where it has none. A card, an account or an address to send to would be one more. */
+const fieldsOn = (page: Page) => page.locator("input, select, textarea, iframe, [contenteditable], [role=textbox], [role=combobox], [role=spinbutton]").evaluateAll((all) => (all as HTMLInputElement[]).map((one) => one.labels?.[0]?.textContent?.trim() ?? `${one.localName} ${one.name}`));
 const fits = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 
 /**
@@ -95,6 +97,7 @@ test("a member lists a bottle, another asks and offers, and the yes leaves the r
   await seller.getByLabel("Your note", { exact: true }).fill("Bought on release.");
   const listed = new URL(seller.url()).searchParams.get("bottle") as string, kept = bottles.find((id) => id !== listed) as string;
   expect(bottles).toContain(listed);
+  expect(await fieldsOn(seller)).toEqual(["Amount", "Currency", "Your note"]);
   await assertNoSeriousA11yViolations(seller, "the form for a listing");
   await fits(seller);
   await press(seller, "List this bottle");
@@ -123,14 +126,19 @@ test("a member lists a bottle, another asks and offers, and the yes leaves the r
 
   // They ask, and offer.
   await buyer.getByRole("textbox", { name: "Ask the seller", exact: true }).fill("How did you keep it?");
+  expect(await fieldsOn(buyer)).toEqual(["Ask the seller"]);
   await press(buyer, "Send");
   await expect(buyer.getByRole("heading", { name: "Your question", exact: true })).toBeVisible();
+  await expect(buyer.getByText("You haven’t made one.", { exact: true })).toBeVisible();
+  expect(await fieldsOn(buyer)).toEqual([]);
   await press(buyer, "Make an offer");
   await buyer.getByLabel("Amount", { exact: true }).fill("150");
+  expect(await fieldsOn(buyer)).toEqual(["Amount"]);
   await assertNoSeriousA11yViolations(buyer, "the form for an offer");
   await fits(buyer);
   await press(buyer, "Send offer");
   await expect(buyer.getByText(/^Sent\. You offered EUR 150\.00 /)).toBeVisible();
+  expect(await fieldsOn(buyer)).toEqual([]);
 
   // The seller hears of both, without a name, and a notice leads to the listing. They read both and say yes.
   expect(await toldOf(seller, listingId)).toEqual(["offer_received", "enquiry_received"]);
@@ -142,6 +150,7 @@ test("a member lists a bottle, another asks and offers, and the yes leaves the r
   await expect(seller.getByText("Offers EUR 150.00", { exact: true })).toBeVisible();
   await press(seller, `Accept, ${bea.name}`);
   await sheetSays(seller, "Accept this offer of EUR 150.00?");
+  expect(await fieldsOn(seller)).toEqual([]);
   await assertNoSeriousA11yViolations(seller, "the question before a yes");
   await seller.getByRole("dialog").getByRole("button", { name: "Accept", exact: true }).click();
   await expect(seller.getByText("You accepted EUR 150.00.", { exact: true })).toBeVisible();
@@ -150,21 +159,32 @@ test("a member lists a bottle, another asks and offers, and the yes leaves the r
   await expect(buyer.getByText("The seller accepted your offer of EUR 150.00.", { exact: true })).toBeVisible();
   expect(await toldOf(buyer, listingId)).toEqual(["offer_accepted"]);
   for (const page of [seller, buyer]) {
+    await expect(page.getByText("The seller handles the sale.", { exact: false })).toBeVisible();
     await expect(page.getByText(outside, { exact: true })).toBeVisible();
     await expect(page.getByText("finish the sale outside Terroir", { exact: false }).first()).toBeVisible();
     await expectSoundPage(page, address, "Listing");
     await page.setViewportSize({ width: 390, height: 844 });
+    // The page was opened anew, and this comes after its rows.
+    await expect(page.getByText(outside, { exact: true })).toBeVisible();
+    expect(await fieldsOn(page), "nothing to pay with, and nowhere to send it").toEqual([]);
+    await expect(page.getByRole("link").or(page.getByRole("button")).filter({ hasText: /\b(pay|card|checkout|ship|deliver|address)/i })).toHaveCount(0);
   }
   // The yes opened a chat for the two.
   await buyer.getByRole("link", { name: "Open the chat", exact: true }).click();
   await buyer.waitForURL(({ pathname }) => pathname === "/pilot/inbox/chat");
   await expect(buyer.getByText(ada.name).first()).toBeVisible();
+  await expect(buyer.getByRole("textbox", { name: `Your message to ${ada.name}`, exact: true })).toBeVisible();
+  expect(await fieldsOn(buyer)).toEqual([`Your message to ${ada.name}`]);
   // All of this left the stock as it was, and so does the end of the sale. The seller takes the bottle out on its own page.
   await press(seller, "The sale is done");
   await sheetSays(seller, "Is the sale done?");
+  expect(await fieldsOn(seller)).toEqual([]);
   await seller.getByRole("dialog").getByRole("button", { name: "The sale is done", exact: true }).click();
   await expect(seller.getByText("You said that the sale is done.", { exact: true })).toBeVisible();
   await expect(seller.getByText("Ending the listing took nothing out of your collection.", { exact: false })).toBeVisible();
+  await buyer.goto(`/pilot/market/listing?id=${listingId}`);
+  await expect(buyer.getByText("The seller accepted your offer of EUR 150.00, and says that the sale is done.", { exact: true })).toBeVisible();
+  for (const page of [seller, buyer]) expect(await fieldsOn(page)).toEqual([]);
   await assertNoSeriousA11yViolations(seller, "a listing after its sale");
   await fits(seller);
   expect(await stockOf(seller)).toBe(untouched);

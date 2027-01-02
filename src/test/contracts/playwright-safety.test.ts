@@ -77,7 +77,7 @@ describe("Playwright safety contract", () => {
     // Requests a spec makes from Node (page.request) do not pass through the browser's proxy flags.
     // A second session is opened in one place, with no options: options could name another proxy, and so another address.
     const session = "await browser.newContext();";
-    for (const file of [...BROWSER_SPECS, "e2e/sign-in.ts", "e2e/a11y.ts", "e2e/sound-page.ts", "e2e/two-people.ts", "e2e/newcomer.ts", "e2e/moderator.ts", "e2e/wine-owners.ts", "e2e/open-feed.ts", "e2e/open-market.ts", "e2e/open-inbox.ts", "e2e/readers.ts", "e2e/open-learn.ts", "e2e/open-clubs.ts"]) {
+    for (const file of [...BROWSER_SPECS, "e2e/sign-in.ts", "e2e/a11y.ts", "e2e/sound-page.ts", "e2e/two-people.ts", "e2e/newcomer.ts", "e2e/moderator.ts", "e2e/wine-owners.ts", "e2e/open-feed.ts", "e2e/open-market.ts", "e2e/open-inbox.ts", "e2e/readers.ts", "e2e/open-learn.ts", "e2e/open-clubs.ts", "e2e/restaurants.ts", "e2e/story-entries.ts"]) {
       const written = codeOnly(file, readFileSync(path.join(repoRoot, file), "utf8"));
       const code = file === "e2e/two-people.ts" ? written.replace(session, "") : written;
       expect(written.includes(session), file).toBe(file === "e2e/two-people.ts");
@@ -119,7 +119,7 @@ describe("Playwright safety contract", () => {
   const outsideTheLane = (text: string, ownHelpers: readonly string[] = []) => {
     const { names, code } = namesAndCode(text);
     // Not ./sign-in: ./two-people signs people in with the recordings off, which a spec's own `test` would leave on.
-    const shared = new Set(["@playwright/test", "./two-people", "./newcomer", "./sound-page", "./a11y", ...ownHelpers]);
+    const shared = new Set(["@playwright/test", "./two-people", "./newcomer", "./sound-page", "./story-entries", "./a11y", ...ownHelpers]);
     return [
       ...names.filter((name) => !shared.has(name)),
       ...[...code.matchAll(/\bprocess\b|(?<!\.)\bfetch\(|\.browser\(|[{,]\s*(?:browser|playwright|accounts|fixture|newMembers)\b|\.tracing\b|\.(?:launch|connect)\w*\(|\b(?:channel|trace|video|screenshot)["']?\s*:/gu)].map(([found]) => found),
@@ -128,10 +128,13 @@ describe("Playwright safety contract", () => {
     ];
   };
   test("a lane's own spec uses the shared helpers, and reaches the app by addresses it writes out", () => {
-    const specs = ["people", "storage"].map((lane) => `e2e/pilot-${lane}.test.ts`);
-    expect(BROWSER_SPECS).toEqual(expect.arrayContaining(specs));
-    for (const file of specs) expect(outsideTheLane(readFileSync(path.join(repoRoot, file), "utf8")), file).toEqual([]);
-    // Making a moderator takes the owner of the database, so that helper is for one lane.
+    expect(BROWSER_SPECS).toEqual(expect.arrayContaining(["e2e/pilot-people.test.ts", "e2e/pilot-storage.test.ts"]));
+    expect(outsideTheLane(readFileSync(path.join(repoRoot, "e2e/pilot-storage.test.ts"), "utf8"))).toEqual([]);
+    // Counting every restaurant takes the owner of the database, so that helper is for one lane.
+    const people = readFileSync(path.join(repoRoot, "e2e/pilot-people.test.ts"), "utf8");
+    expect(outsideTheLane(people, ["./restaurants"])).toEqual([]);
+    expect(outsideTheLane(people)).toEqual(["./restaurants"]);
+    // The same for making a moderator.
     const safety = readFileSync(path.join(repoRoot, "e2e/pilot-safety.test.ts"), "utf8");
     expect(outsideTheLane(safety, ["./moderator"])).toEqual([]);
     expect(outsideTheLane(safety)).toEqual(["./moderator"]);
