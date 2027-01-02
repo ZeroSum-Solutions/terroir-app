@@ -30,7 +30,7 @@ export const claimsHref = (state: ClaimsState, pageId: string | null) => `${MANA
 
 export const ROLE_WORDS: Record<ProducerRole, { a: string; does: string }> = {
   manager: { a: "a manager", does: "A manager changes the page and runs the team." },
-  writer: { a: "a writer", does: "A writer posts for the page, and sees the team and what was done. Only a manager changes the page and the team." },
+  writer: { a: "a writer", does: "A writer posts and writes lessons for the page, and sees the team and what was done. Only a manager changes the page and the team." },
 };
 export const CLAIM_WORDS: Record<ClaimState, string> = {
   waiting: "Waiting for a moderator.",

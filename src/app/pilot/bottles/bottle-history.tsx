@@ -10,6 +10,7 @@ import { PILOT_UUID } from "@/lib/pilot/scope-context";
 import { useLeaveGuard, useLeaveGuardWithWords, useOnClear } from "../setup/setup-api";
 import { BottleLinks } from "./bottle-links";
 import { bottlesAddress } from "./bottles-address";
+import type { ClaimEntry } from "./claim-check";
 import { leaveWords, RISK } from "./form-parts";
 import { HistoryDownload } from "./history-download";
 import {
@@ -64,7 +65,7 @@ const Elsewhere = ({ words }: { words: string }) => (
 function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: { accountId: string; bottleId: string; check: number; isHeld: boolean; cleared: number; onOpen: (isOpen: boolean) => void; from: string | null }) {
   const { held, task, problem, read, begun } = useBottlePages({ view: "bottle", id: bottleId }, accountId, check);
   const heading = useRef<HTMLHeadingElement>(null), list = useRef<HTMLOListElement>(null), retry = useRef<HTMLButtonElement>(null), searchRef = useRef<HTMLInputElement>(null);
-  const acting = useRef<HTMLButtonElement>(null), refused = useRef<HTMLParagraphElement>(null), unsure = useRef<HTMLParagraphElement>(null), told = useRef<HTMLParagraphElement>(null);
+  const acting = useRef<HTMLButtonElement>(null), adding = useRef<HTMLButtonElement>(null), refused = useRef<HTMLParagraphElement>(null), unsure = useRef<HTMLParagraphElement>(null), told = useRef<HTMLParagraphElement>(null);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<HistoryCategoryFilter>("all");
   const [order, setOrder] = useState<HistoryOrder>("oldest");
@@ -81,6 +82,8 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
   const take = useBottleCommand(accountId), back = useBottleCommand(accountId);
   /** The vintage as the last receipt had it, until a read that began after it or has its line. */
   const [corrected, setCorrected] = useState<{ turn: number; entryId: string; now: BottleVintage } | null>(null);
+  /** The lines that this person changed or took back here. The list can still have them as they were. */
+  const [spent, setSpent] = useState<readonly string[]>([]);
   const isUnsure = back.problem?.code === "unknown";
   // Its key is only here. The dialog covers the links, so only leaving the page itself has to be held. While the page is hidden the
   // question can't be closed, so then an answer that never came holds nobody: the history says what was saved.
@@ -188,7 +191,7 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
     setTimeout(() => {
       // A dialog that was away for an account check gives the focus to what is around the list.
       if (document.activeElement !== document.body && !focusIsFree(list.current, null)) return;
-      const place = from === null ? null : "action" in from ? acting.current?.parentElement?.querySelector<HTMLElement>(`[data-action="${from.action}"]`) : lineOf(list.current, from.entryId);
+      const place = from === null ? null : "entry" in from ? (from.entry && lineOf(list.current, nowOf(rows, from.entry.entryId)?.entryId)) ?? adding.current : "action" in from ? acting.current?.parentElement?.querySelector<HTMLElement>(`[data-action="${from.action}"]`) : lineOf(list.current, from.entryId);
       (place ?? acting.current ?? heading.current)?.focus();
     });
   }
@@ -207,10 +210,15 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
     back.reset();
     goBackTo(entry);
   }
-  async function answer({ command, done, goOnAt }: LineQuestion) {
+  const settle = (entryId: string) => setSpent((now) => [...now, entryId]);
+  async function answer({ entry, command, done, goOnAt }: LineQuestion) {
     const receipt = await back.send(command);
     if (receipt === undefined) return;
     if (receipt) setSaid({ words: done, entryId: goOnAt(receipt) });
+    if (receipt && entry.kind === "claim") {
+      settle(entry.entryId);
+      take.forgetClaim([entry, ...entry.earlier]);
+    }
     if (receipt || back.last()?.code !== "unknown") setQuestion(null);
     heed(back.heard());
     void read("all");
@@ -262,17 +270,22 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
     ? "The newest line comes first, before any line without a date."
     : "The oldest line comes first, after any line without a date.";
 
+  // While the list is behind, a line can look as if it could still be changed.
+  const isSettled = !isOpen && !take.busy && !take.isUnseen && !isBehind;
+  const tell = (entry: ClaimEntry | null) => ask({ stock: { action: "claim", bottle, entry } });
+
   return (
     <>
       {head}
       <StockPanel
-        bottle={bottle} sameWine={held.last.sameWine} asked={stock} isPart={isPart} isTold={back.problem?.code === "BOTTLES_SERVICE_OFF"} isBehind={isBehind} isRead={task === null && problem === null} hasMore={held.last.next !== null} staying={staying} command={take} first={acting}
+        bottle={bottle} sameWine={held.last.sameWine} lineNow={stock?.action === "claim" && stock.entry ? nowOf(rows, stock.entry.entryId) : null} asked={stock} isPart={isPart} isTold={back.problem?.code === "BOTTLES_SERVICE_OFF"} isBehind={isBehind} isRead={task === null && problem === null} hasMore={held.last.next !== null} staying={staying} command={take} first={acting}
         onAsk={(asked) => ask({ stock: asked })} onClose={() => end(true)}
         onDone={(words, { command, entryId, replayed }) => {
           setStock(null);
           setSaid({ words, entryId });
           // The answer to an older try can be older than the page.
           if (command.kind === "correct_year" && !replayed) setCorrected({ turn: begun(), entryId, now: { vintageKind: command.vintageKind, vintageYear: command.vintageYear } });
+          if (command.kind === "correct_claim") settle(command.entryId);
           void read("all");
         }}
         onRefused={(isOver, isLater) => {
@@ -288,6 +301,7 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
       >
         <h2 id="history" className="font-serif text-subheading font-bold">Where it has been</h2>
         <p className="mt-xs text-control text-ink-soft">{orderSubtitle}</p>
+        {isSettled ? <PressButton ref={adding} className="mt-sm" onClick={() => tell(null)}>Add what you know</PressButton> : null}
         <p aria-live="polite" aria-atomic="true" className="sr-only">{liveFilterStatus}</p>
         <div className="my-md grid justify-items-start gap-sm">
           <p ref={told} tabIndex={-1} role="status" className="text-control focus-ring empty:sr-only">{said?.words}</p>
@@ -314,9 +328,9 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
         {visibleRows.length > 0 ? (
           <ol ref={list} className="grid gap-sm">
             {visibleRows.map((entry) => {
-              // While the list is behind, a line can look as if it wasn't undone yet. Undo always checks the full chronological list.
-              const undo = isOpen || take.busy || take.isUnseen || isBehind || bottle.state.version !== held.last.bottle.state.version ? null : undoOf(entry, bottle, rows, held.last.next === null);
-              return <HistoryLine key={entry.entryId} entry={entry} onUndo={undo && (() => ask({ question: undoQuestion(entry, undo, bottle) }))} />;
+              // Undo always checks the full chronological list.
+              const isSpent = spent.includes(entry.entryId), undo = !isSettled || isSpent || bottle.state.version !== held.last.bottle.state.version ? null : undoOf(entry, bottle, rows, held.last.next === null);
+              return <HistoryLine key={entry.entryId} entry={entry} onUndo={undo && (() => ask({ question: undoQuestion(entry, undo, bottle) }))} onChange={isSettled && !isSpent && entry.kind === "claim" && entry.takenBackAt === null ? () => tell(entry) : null} />;
             })}
           </ol>
         ) : hasFilters ? (
@@ -350,7 +364,10 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
 const newestOf = (read: OwnBottle, receipts: readonly (BottleAfter | null)[]) => receipts.reduce<OwnBottle>((now, after) =>
   (after !== null && after.state.version > now.state.version ? { ...now, ...after, slot: null } : now), read);
 
-const lineOf = (list: HTMLElement | null, entryId: string) => list?.querySelector<HTMLElement>(`[data-entry="${entryId}"]`) ?? null;
+/** What the owner said, as the page has it now, whatever it said when `entryId` was read. */
+const nowOf = (rows: readonly HistoryEntry[], entryId: string) =>
+  rows.findLast((entry): entry is ClaimEntry => entry.kind === "claim" && (entry.entryId === entryId || entry.earlier.some((before) => before.entryId === entryId))) ?? null;
+const lineOf = (list: HTMLElement | null, entryId: string | undefined) => list?.querySelector<HTMLElement>(`[data-entry="${entryId}"]`) ?? null;
 
 function Facts({ bottle, from }: { bottle: OwnBottle; from: string | null }) {
   const { bottleId, wine, place, slot, gone } = bottle;

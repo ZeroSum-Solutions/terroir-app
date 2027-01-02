@@ -46,6 +46,13 @@ describe("asking about a listing", () => {
     expect(named(page, "Open the chat").getAttribute("href")).toBe(`/pilot/inbox/chat?id=${chatId}`);
   });
 
+  it("promises no answer, which not every seller can give", async () => {
+    const server = await pretendMarket(bea);
+    const page = await show(<OneListing listingId={(await listed(server, null)).listingId} />);
+    const hint = document.getElementById(page.querySelector("textarea")!.getAttribute("aria-describedby")!)!;
+    expect(hint.textContent).toContain("An answer comes in a chat with them, but not every seller answers.");
+  });
+
   it("says what is missing, and sends nothing", async () => {
     const server = await pretendMarket(bea);
     const page = await show(<OneListing listingId={(await listed(server, null)).listingId} />);

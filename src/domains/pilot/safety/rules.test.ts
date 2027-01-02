@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { actRefusal, availableActions, canContact, canReport, canSee, reviewRefusal, type Audience, type SeeFacts } from "./port";
+import { actRefusal, availableActions, canContact, canReport, canSee, isUnsigned, REPORTABLE_KINDS, reviewRefusal, SHARED_KINDS, type Audience, type SeeFacts } from "./port";
 
 const AUDIENCES: Audience[] = ["everyone", "members", "followers", "only_me"];
 const see = (facts: Partial<SeeFacts>): SeeFacts =>
@@ -117,4 +117,11 @@ describe("what a moderator can do to a case", () => {
     expect(availableActions({ ...facts, itemState: "deleted" })).toEqual(["dismiss", "warn", "suspend"]);
     expect(availableActions({ ...facts, itemState: "deleted", hasPerson: false, personSuspended: true })).toEqual(["dismiss"]);
   });
+});
+
+it("knows what readers see without learning who wrote it", () => {
+  const ofPersons = REPORTABLE_KINDS.filter((kind) => !(SHARED_KINDS as readonly string[]).includes(kind));
+  expect(ofPersons.filter((kind) => isUnsigned({ kind, asPage: false, former: false }))).toEqual(["wine_price"]);
+  expect(isUnsigned({ kind: "post", asPage: true, former: false })).toBe(true);
+  expect(ofPersons.every((kind) => isUnsigned({ kind, asPage: false, former: true }))).toBe(true);
 });

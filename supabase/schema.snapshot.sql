@@ -34632,3 +34632,799 @@ revoke all on all functions in schema member_internal from public,anon,authentic
 revoke all on function public.suggest_wine_merge(uuid,jsonb),public.decide_wine_merge(uuid,jsonb),public.check_wine_page(uuid,jsonb),public.read_wine_merges(text) from public,anon,authenticated,service_role;
 grant execute on function public.suggest_wine_merge(uuid,jsonb),public.decide_wine_merge(uuid,jsonb),public.check_wine_page(uuid,jsonb),public.read_wine_merges(text) to authenticated;
 notify pgrst,'reload schema';
+
+-- === 0240_member_records.sql ===
+-- 0240: a member's own words and bottles, for a copy of their data. The contracts are the view "records" of src/domains/pilot/feed/port.ts,
+-- of reviews/port.ts and of bottles/port.ts. Three functions that read. No table, no row, no right of anybody else. Additive. Requires 0239.
+--
+-- read_feed_records: every post, every comment and every wine that the member follows (0218), newest first, fifty a page. A post that they
+-- wrote for a producer's page is theirs here too, also after they left the team, and after they left Terroir and joined again: it is the one
+-- thing here that stays when its writer's profile closes. Likes and follows of a producer's page have no table yet: the migrations that make
+-- those tables add their lines here.
+--
+-- read_wine_review_records: every review, each earlier version of it, and every price, newest first by when the review was first written or the
+-- price was added, twenty a page. The versions of a review stand behind it, newest first. So `next` names a version too: a review that is changed
+-- between two pages leaves no gap and comes once.
+--
+-- Both leave out what was deleted, and only that: a manager can delete a page's post that somebody else wrote. What a moderator hid is in, and
+-- says so, and so is what a merge set aside, what only they can read, and what stands below a post that they can't open any more. Ids are as they
+-- were stored. They ask for an open profile and nothing else: no age, consent or switch, and a suspension closes nothing.
+--
+-- read_my_bottle_records: every line of every bottle, those that are gone too, by bottle and then in the order of its history, a hundred a page.
+-- It asks read_personal_bottle_history (0237) for each bottle, so a line, its place and who may read it are what the bottle's own page has, and a
+-- history that isn't whole is a fault here as there. It asks for no profile: an account that never had a collection gets an empty list.
+--
+-- Refusals:
+--   42501 SETUP_AUTH_REQUIRED, SETUP_ACTOR_DISABLED, and for the first two PEOPLE_NOT_JOINED. Always before the others.
+--   22023 FEED_REQUEST_INVALID, REVIEWS_REQUEST_INVALID   a place for the next page that isn't a moment and an id, and for reviews a version
+--   22023 BOTTLES_REQUEST_INVALID   a place that isn't a line on a bottle of this person, also when its collection was closed since
+--   XX000 BOTTLE_HISTORY_INCOMPLETE   a fault in stored data: no page of the copy that reaches this bottle
+do $$begin
+ if to_regprocedure('public.read_wine_merges(text)') is null then
+  raise exception using errcode='55000',message='MEMBER_RECORDS_REQUIRES_0239';end if;
+end $$;
+
+create function public.read_feed_records(p_after text default null) returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype:=member_internal.reader_profile();me uuid:=mine.member_id;every uuid[];most constant integer:=50;mark record;answer jsonb;
+begin
+ mark:=member_internal.page_after('FEED',p_after);
+ every:=array(select p.member_id from public.member_profiles p where p.actor_id=mine.actor_id);
+ with found as materialized (
+  select x.*,row_number() over(order by x.at desc,x.id desc) n from (
+   (select 'post' kind,p.post_id id,p.posted_at at from public.posts p where p.author_member_id=any(every) and p.deleted_at is null and (p.posted_at,p.post_id)<(mark.at,mark.id)
+    order by p.posted_at desc,p.post_id desc limit most+1)
+   union all
+   (select 'comment',c.comment_id,c.written_at from public.comments c where c.author_member_id=me and c.deleted_at is null and (c.written_at,c.comment_id)<(mark.at,mark.id)
+    order by c.written_at desc,c.comment_id desc limit most+1)
+   union all
+   (select 'follow',w.wine_id,w.since from public.wine_watches w where w.member_id=me and (w.since,w.wine_id)<(mark.at,mark.id) order by w.since desc,w.wine_id desc limit most+1)) x
+  order by x.at desc,x.id desc limit most+1)
+ select jsonb_build_object('rows',coalesce(jsonb_agg(jsonb_build_object('kind',f.kind,'at',member_internal.moment(f.at))||case f.kind
+   when 'post' then (select jsonb_build_object('postId',p.post_id,'asPage',p.page_id,'audience',p.audience,'text',p.text,'changedAt',member_internal.moment(p.changed_at),'hidden',member_internal.is_hidden('post',p.post_id),
+     'photos',(select coalesce(jsonb_agg(jsonb_build_object('mediaId',u.media_id,'description',u.description) order by u.position,u.media_id),'[]') from public.member_media_uses u where u.kind='post' and u.item_id=p.post_id),
+     'wines',(select coalesce(jsonb_agg(jsonb_build_object('wineId',i.wine_id,'editionId',i.edition_id) order by i.position),'[]') from public.post_items i where i.post_id=p.post_id)) from public.posts p where p.post_id=f.id)
+   when 'comment' then (select jsonb_build_object('commentId',c.comment_id,'postId',c.post_id,'replyTo',c.reply_to,'text',c.text,'hidden',member_internal.is_hidden('comment',c.comment_id)) from public.comments c where c.comment_id=f.id)
+   else jsonb_build_object('target',jsonb_build_object('kind','wine_page','id',f.id)) end order by f.n) filter(where f.n<=most),'[]'),
+  'next',case when count(*)>most then max(member_internal.page_mark(f.at,f.id)) filter(where f.n=most) end) into answer from found f;
+ return member_internal.safety_answer('records',answer);
+end $$;
+
+create function public.read_wine_review_records(p_after text default null) returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare me uuid:=(member_internal.reader_profile()).member_id;most constant integer:=20;mark record;before integer:=0;answer jsonb;
+begin
+ if p_after !~ '_[1-9][0-9]{0,8}$' then raise exception using errcode='22023',message='REVIEWS_REQUEST_INVALID';end if;
+ mark:=member_internal.page_after('REVIEWS',regexp_replace(p_after,'_[0-9]+$',''));
+ if p_after is not null then before:=split_part(p_after,'_',3)::integer;end if;
+ -- Each review gives a line of its own, only the one that the page before ended on may have none left. So no more of them than this can be on a page.
+ with mine as materialized (select * from public.wine_reviews r where r.member_id=me and r.deleted_at is null and (r.written_at,r.review_id)<=(mark.at,mark.id) order by r.written_at desc,r.review_id desc limit most+2),
+ found as materialized (
+  select x.*,row_number() over(order by x.at desc,x.id desc,x.version desc) n from (
+   select 'review' kind,r.review_id id,r.written_at at,r.version from mine r
+   union all
+   select 'earlier_version',r.review_id,r.written_at,v.version from mine r join public.wine_review_versions v on v.review_id=r.review_id
+   union all
+   select 'price',c.price_id,c.added_at,1 from public.wine_prices c where c.member_id=me and c.deleted_at is null) x
+  where (x.at,x.id,x.version)<(mark.at,mark.id,before) order by x.at desc,x.id desc,x.version desc limit most+1)
+ -- `current`: of two reviews that stand for one vintage since a merge, the one that the others see.
+ select jsonb_build_object('rows',coalesce(jsonb_agg(jsonb_build_object('kind',f.kind)||case f.kind
+   when 'review' then (select jsonb_build_object('reviewId',r.review_id,'wineId',r.wine_id,'editionId',r.edition_id,'wine',member_internal.name_wine(r.wine_id,r.edition_id),'hidden',member_internal.is_hidden('wine_review',r.review_id),
+     'halfStars',r.half_stars,'text',r.text,'audience',r.audience,'writtenAt',member_internal.moment(r.written_at),'changedAt',member_internal.moment(r.changed_at),'current',exists(select 1 from member_internal.reviews_now(r.wine_id,me) s where (s.r).review_id=r.review_id)) from public.wine_reviews r where r.review_id=f.id)
+   when 'earlier_version' then (select jsonb_build_object('reviewId',v.review_id,'halfStars',v.half_stars,'text',v.text,'at',member_internal.moment(v.written_at)) from public.wine_review_versions v where v.review_id=f.id and v.version=f.version)
+   else (select jsonb_build_object('priceId',c.price_id,'wineId',c.wine_id,'editionId',c.edition_id,'wine',member_internal.name_wine(c.wine_id,c.edition_id),'hidden',member_internal.is_hidden('wine_price',c.price_id),
+     'price',member_internal.market_price(c.amount_minor,c.currency),'shop',c.shop,'seenOn',c.seen_on,'addedAt',member_internal.moment(c.added_at)) from public.wine_prices c where c.price_id=f.id) end order by f.n) filter(where f.n<=most),'[]'),
+  'next',case when count(*)>most then max(member_internal.page_mark(f.at,f.id)||'_'||f.version) filter(where f.n=most) end) into answer from found f;
+ return member_internal.safety_answer('records',answer);
+end $$;
+
+create function public.read_my_bottle_records(p_after text default null) returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare a uuid:=member_internal.own_actor();most constant integer:=100;from_bottle uuid;from_entry text;bottle uuid;part jsonb;lines jsonb[]:='{}';more boolean:=false;
+begin
+ -- A bottle and the line after which to go on. The bottle's own read refuses a line that isn't on it.
+ if p_after is not null then
+  from_entry:=split_part(p_after,'/',2);
+  if p_after ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' then from_bottle:=split_part(p_after,'/',1)::uuid;end if;
+  if not exists(select 1 from member_internal.own_bottle(a,from_bottle)) then raise exception using errcode='22023',message='BOTTLES_REQUEST_INVALID';end if;
+ end if;
+ for bottle in select b.id from public.personal_contexts c join public.tenants t on t.id=c.id and t.archived_at is null
+   join public.scope_grants g on g.tenant_id=c.id and g.actor_id=c.owner_actor_id and g.scope_kind='personal' and g.can_manage_collection and g.revoked_at is null
+   join public.stock_lots s on s.owner_tenant_id=c.id join public.physical_bottles b on b.lot_id=s.id
+  where c.owner_actor_id=a and (from_bottle is null or b.id>=from_bottle) order by b.id loop
+  part:=public.read_personal_bottle_history(bottle,case when bottle=from_bottle then from_entry end);
+  lines:=lines||array(select jsonb_build_object('bottleId',bottle,'wine',part#>'{bottle,wine}','capacityMl',part#>'{bottle,capacityMl}','gone',part#>'{bottle,gone}','entry',x.entry) from jsonb_array_elements(part->'rows') with ordinality x(entry,n) order by x.n);
+  more:=part->>'next' is not null or cardinality(lines)>most;exit when more;
+ end loop;
+ return jsonb_build_object('rows',to_jsonb(lines[1:most]),'next',case when more then (lines[most]->>'bottleId')||'/'||(lines[most]#>>'{entry,entryId}') end);
+end $$;
+
+revoke all on function public.read_feed_records(text),public.read_wine_review_records(text),public.read_my_bottle_records(text) from public,anon,authenticated,service_role;
+grant execute on function public.read_feed_records(text),public.read_wine_review_records(text),public.read_my_bottle_records(text) to authenticated;
+notify pgrst,'reload schema';
+
+-- === 0241_unsigned_items.sql ===
+-- 0241: readers don't notice a suspension that was decided on something without its writer's name. It is Safety's rule for what src/domains/pilot/safety/port.ts
+-- and src/domains/pilot/market/rules.ts show. Two functions, and two that ask them: report_outcome of 0232 and listing_state of 0238. No table and no row.
+-- Additive. Requires 0240.
+--
+-- NO NAME. Readers never learn who wrote a page's post or added a price, nor which profile a former member has now. Whoever reported such an item reads
+-- `acted` and when. Until now every suspension paused the person's listings, which carry their name, at that very moment. Its lift opened them again and
+-- turned the report to `reversed` in the same moment.
+-- NOW. A suspension that was decided on such an item leaves the listings open, and its lift turns no report: 0232 said so for a page's post, and here it
+-- holds for all of them. Buyers can ask and offer. The seller can decline an offer and end the listing, as market/port.ts has it, and nothing else until it
+-- ends. One that was decided on something with the name on it pauses the listings as before. Of two that run at once, that one decides.
+-- Whether the writer has left is asked at each read and not at the decision. That is safe: nobody can join again while they are suspended. For a lift it is
+-- asked as of that lift, so what was told before they left stays told.
+-- STAYS. Photos on posts don't change with a suspension at all. And a block by a suspended organiser of a club ends their own place where another one could
+-- run the club (0235), on purpose: that can hint at a suspension after an act of their own, and not at the moment of the decision.
+-- A migration that lets readers notice a suspension in another place asks suspended_by_name, and one whose readers don't see who wrote an item adds that
+-- to is_unsigned.
+do $$begin
+ if to_regprocedure('public.read_my_bottle_records(text)') is null then
+  raise exception using errcode='55000',message='UNSIGNED_ITEMS_REQUIRES_0240';end if;
+end $$;
+
+-- Whether readers saw this item at a moment without the name of whoever wrote it, and a moderator can still suspend that person over it. 'infinity' is now. A
+-- report keeps who wrote an item that is gone. Somebody who has left is "Former member", also on what they wrote before.
+create function member_internal.is_unsigned(p_kind text,p_item uuid,p_at timestamptz) returns boolean
+language plpgsql stable security definer set search_path='' as $$
+begin
+ return p_kind='wine_price' or (p_kind='post' and exists(select 1 from public.posts t where t.post_id=p_item and t.page_id is not null))
+  or exists(select 1 from public.content_reports r join public.member_profiles w on w.member_id=r.author_member_id where r.kind=p_kind and r.item_id=p_item and w.closed_at<=p_at);
+end $$;
+-- Whether others may notice now that this person is suspended.
+create function member_internal.suspended_by_name(p_actor uuid) returns boolean
+language plpgsql stable security definer set search_path='' as $$
+begin
+ return exists(select 1 from member_internal.suspensions(p_actor) s where not member_internal.is_unsigned(s.kind,s.item_id,'infinity'));
+end $$;
+
+-- 0232's. A lift takes nothing back for what has no name on it: two things that turn at one moment would name its writer.
+create or replace function member_internal.report_outcome(r public.content_reports,out outcome text,out decided_at timestamptz)
+language plpgsql stable security definer set search_path='' as $$
+declare c public.moderation_actions%rowtype;taken_back boolean;
+begin
+ select * into c from public.moderation_actions m where m.kind=r.kind and m.item_id=r.item_id and m.action in ('dismiss','hide','warn','suspend') and m.reports_seen>=r.number
+  order by m.number limit 1;
+ if not found then outcome:='waiting';return;end if;
+ decided_at:=c.created_at;
+ taken_back:=case c.action
+  when 'hide' then exists(select 1 from public.moderation_actions m where m.kind=r.kind and m.item_id=r.item_id and m.number>c.number and m.action='restore')
+  when 'suspend' then exists(select 1 from public.moderation_actions m where m.author_actor_id=c.author_actor_id and m.id>c.id and m.action='lift' and (c.until is null or m.created_at<c.until)
+   and not member_internal.is_unsigned(r.kind,r.item_id,m.created_at))
+  else false end;
+ outcome:=case when member_internal.is_hidden(r.kind,r.item_id) or (c.action<>'dismiss' and not taken_back) then 'acted' when taken_back then 'reversed' else 'not_acted' end;
+end $$;
+
+-- 0238's. Somebody whose account is turned off is away too.
+create or replace function member_internal.listing_state(l public.listings) returns text
+language plpgsql stable security definer set search_path='' as $$ begin return (
+ select member_internal.listing_state_of(l.outcome is not null,exists(select 1 from public.listing_offers o where o.listing_id=l.listing_id and o.state='accepted'),l.bottle_gone,
+  (select member_internal.suspended_by_name(p.actor_id) or not (member_internal.standing(p.member_id)).joined from public.member_profiles p where p.member_id=l.seller_id),l.expires_at<=clock_timestamp())
+);end $$;
+
+revoke all on function member_internal.is_unsigned(text,uuid,timestamptz),member_internal.suspended_by_name(uuid) from public,anon,authenticated,service_role;
+notify pgrst,'reload schema';
+
+-- === 0242_person_posts.sql ===
+-- 0242: what moderation needs before posts and comments are switched on. The contracts are src/domains/pilot/feed/port.ts and safety/port.ts. Two
+-- functions, and five that are replaced: three of 0232, comments_answer of 0231 and report_content of 0213. One row in write_allowances. Additive.
+-- Requires 0241.
+--
+-- ONE PERSON'S POSTS. read_feed and public_feed know the view `person`: what somebody posted under their own name, newest first, twenty a page, each
+-- asked through can_see. Never a post by a producer's page, for its writer and a moderator neither: the list would say who wrote it. It doesn't ask
+-- whether the profile opens, because open posts of a closed profile stand in `latest` too. Mutes don't count: the reader named the person. An id that
+-- nobody has answers like one with nothing to see. The reader's own list asks for no age.
+-- ONE PERSON'S COMMENTS. read_person_comments, for moderators alone: each comment can be read below its post, but all of them in one list is
+-- something new. Everybody else gets FEED_NOT_FOUND, whatever the id. Comments below a page's post and below a deleted one are in it, as they stay readable there.
+-- WHAT BOTH LEAVE OUT. What the moderator can't open: posts for the followers of somebody whom they don't follow, and everything when one blocked the other.
+-- A MODERATOR'S REPORTS count under `moderate`, 120 an hour, and not under `report`: to hide something that nobody reported, they report it first, and
+-- somebody can post 30 times an hour and comment 120 times.
+-- WHAT ISN'T SHOWN HAS NO ID. Below a post, a comment that is closed to the reader and has answers is a row `gone`. Its real id could be reported, because a
+-- report looks past the block that closed it, and whoever reported it then saw whose things went. So the row, the `replyTo` of its answers and `next` give
+-- a stand-in: the same at every read, and an id that nobody has. Whoever saw the comment before has its real id and can still
+-- report it, and whoever answered it finds that id in their own records (0240). A place whose comment went and has no answer is refused, as since 0214.
+do $$begin
+ if to_regprocedure('member_internal.suspended_by_name(uuid)') is null then
+  raise exception using errcode='55000',message='PERSON_POSTS_REQUIRES_0241';end if;
+end $$;
+insert into public.write_allowances(action,hourly) values('moderate',120);
+
+-- 0232's, with the view `person`.
+create or replace function member_internal.feed_query_ok(p jsonb) returns boolean language sql immutable set search_path='' as $$
+ select coalesce(case when jsonb_typeof(p)='object' then p->'view' in ('"latest"','"following"','"person"','"producer"','"wine"') and p-array['view','after','fromYear','toYear','id','editionId']='{}'
+  and coalesce(jsonb_typeof(p->'after')='string',true) and (p->'view'<>'"wine"' or not p ?| array['fromYear','toYear'] and (p->'id')::text ~ '^"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"$'
+   and coalesce((p->'editionId')::text ~ '^"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"$',true)) and (p->'view' not in ('"producer"','"person"') or p-array['view','id','after']='{}' and member_internal.uuid_ok(p->'id')) end,false) $$;
+create or replace function member_internal.feed_rows(mine public.member_profiles,p_query jsonb,p_at timestamptz,p_id uuid,p_most integer) returns setof public.posts
+language plpgsql stable security definer set search_path='' as $$
+declare wines uuid[];editions uuid[];newest refcursor;own refcursor;followed refcursor;
+begin
+ if p_query->>'view'='wine' then
+  select member_internal.wine_ids(n.wine_id),case when n.edition_id is not null then member_internal.wine_edition_ids(n.edition_id) end into wines,editions
+   from member_internal.wine_now((p_query->>'id')::uuid,(p_query->>'editionId')::uuid) n;
+  open newest for select p.* from public.posts p join public.member_profiles a on a.member_id=p.author_member_id
+   where p.post_id in (select i.post_id from public.post_items i where i.wine_id=any(wines) and (editions is null or i.edition_id=any(editions)))
+    and p.deleted_at is null and (p.posted_at,p.post_id)<(p_at,p_id)
+    and (p.audience='everyone' or (p.audience='members' and mine.member_id is not null) or p.author_member_id=mine.member_id
+     or (p.audience='followers' and exists(select 1 from public.member_follows f where f.follower_id=mine.member_id and f.followed_id=p.author_member_id and f.state='yes')))
+    and (p.page_id is not null or not exists(select 1 from public.member_mutes m where m.muter_actor_id=mine.actor_id and m.muted_actor_id=a.actor_id))
+   order by p.posted_at desc,p.post_id desc;
+ elsif p_query->>'view'='producer' then
+  open newest for select p.* from public.posts p where p.page_id=(p_query->>'id')::uuid and p.deleted_at is null and (p.posted_at,p.post_id)<(p_at,p_id) and (p.audience='everyone' or mine.member_id is not null)
+   order by p.posted_at desc,p.post_id desc;
+ elsif p_query->>'view'='person' then
+  open newest for select p.* from public.posts p where p.author_member_id=(p_query->>'id')::uuid and p.page_id is null and p.deleted_at is null and (p.posted_at,p.post_id)<(p_at,p_id)
+    and (p.audience='everyone' or (p.audience='members' and mine.member_id is not null) or p.author_member_id=mine.member_id
+     or (p.audience='followers' and exists(select 1 from public.member_follows f where f.follower_id=mine.member_id and f.followed_id=p.author_member_id and f.state='yes')))
+   order by p.posted_at desc,p.post_id desc;
+ elsif mine.member_id is null then
+  open newest for select p.* from public.posts p where p.deleted_at is null and p.audience='everyone' and (p.posted_at,p.post_id)<(p_at,p_id) order by p.posted_at desc,p.post_id desc;
+ else
+  -- 0213's three places, so that it never walks through what is for the followers of people that the reader doesn't follow.
+  open newest for select p.* from public.posts p join public.member_profiles a on a.member_id=p.author_member_id where p.deleted_at is null and p.audience in ('everyone','members')
+    and (p.page_id is not null or not exists(select 1 from public.member_mutes m where m.muter_actor_id=mine.actor_id and m.muted_actor_id=a.actor_id)) and (p.posted_at,p.post_id)<(p_at,p_id)
+   order by p.posted_at desc,p.post_id desc;
+  open own for select p.* from public.posts p where p.deleted_at is null and p.audience in ('followers','only_me') and p.author_member_id=mine.member_id and (p.posted_at,p.post_id)<(p_at,p_id)
+   order by p.posted_at desc,p.post_id desc;
+  open followed for select p.* from public.member_follows f join public.member_profiles a on a.member_id=f.followed_id join public.posts p on p.author_member_id=f.followed_id
+   where f.follower_id=mine.member_id and f.state='yes' and p.deleted_at is null and p.audience='followers' and (p.posted_at,p.post_id)<(p_at,p_id)
+    and not exists(select 1 from public.member_mutes m where m.muter_actor_id=mine.actor_id and m.muted_actor_id=a.actor_id)
+   order by p.posted_at desc,p.post_id desc;
+  return query select * from (select * from member_internal.first_shown(mine.actor_id,newest,p_most) union all select * from member_internal.first_shown(mine.actor_id,own,p_most)
+    union all select * from member_internal.first_shown(mine.actor_id,followed,p_most)) c order by c.posted_at desc,c.post_id desc limit p_most;
+  return;
+ end if;
+ return query select * from member_internal.first_shown(mine.actor_id,newest,p_most);
+end $$;
+create or replace function member_internal.feed_view(mine public.member_profiles,p_query jsonb) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare mark record;most constant integer:=20;answer jsonb;
+begin
+ if p_query->>'view' not in ('latest','wine','producer','person') or p_query ?| array['fromYear','toYear'] or (p_query->>'view'='latest' and p_query ?| array['id','editionId']) then
+  raise exception using errcode='42501',message='SAFETY_NOT_OPEN';end if;
+ if mine.member_id is not null and not (p_query->>'view'='person' and (p_query->>'id')::uuid=mine.member_id) and not (member_internal.standing(mine.member_id)).age_confirmed then raise exception using errcode='42501',message='PEOPLE_AGE_NEEDED';end if;
+ mark:=member_internal.page_after('FEED',p_query->>'after');
+ with found as materialized (select * from member_internal.feed_rows(mine,p_query,mark.at,mark.id,most+1)),
+  page as (select * from found f order by f.posted_at desc,f.post_id desc limit most)
+ select jsonb_build_object('rows',(select coalesce(jsonb_agg(member_internal.post_view(mine.actor_id,g::public.posts) order by g.posted_at desc,g.post_id desc),'[]') from page g),
+  'next',case when (select count(*) from found)>most then (select member_internal.page_mark(g.posted_at,g.post_id) from page g order by g.posted_at,g.post_id limit 1) end) into answer;
+ return member_internal.safety_answer(p_query->>'view',answer);
+end $$;
+
+-- The id that stands in for a comment that isn't shown. Comment ids are random, so nobody finds the real one from it.
+create function member_internal.stand_in(p_id uuid) returns uuid language sql immutable strict set search_path='' as $$
+ select overlay(overlay(left(encode(sha256(uuid_send(p_id)),'hex'),32) placing '4' from 13) placing 'a' from 17)::uuid $$;
+-- 0231's.
+create or replace function member_internal.comments_answer(mine public.member_profiles,p_post_id uuid,p_after text) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare most constant integer:=50;answer jsonb;
+begin
+ if p_post_id is null or p_after !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' then raise exception using errcode='22023',message='FEED_REQUEST_INVALID';end if;
+ if not member_internal.post_opens(mine.actor_id,p_post_id,false) or (not member_internal.can_see(mine.actor_id,'post',p_post_id)
+  and not exists(select 1 from member_internal.comments_for(mine.actor_id,p_post_id))) then raise exception using errcode='42501',message='FEED_NOT_FOUND';end if;
+ with mine_to_read as materialized (select * from member_internal.comments_for(mine.actor_id,p_post_id)),
+  places as (select r.*,true shown,r.comment_id told from mine_to_read r union all
+   select c.*,false,member_internal.stand_in(c.comment_id) from public.comments c where c.comment_id in (select r.reply_to from mine_to_read r) and not exists(select 1 from mine_to_read r where r.comment_id=c.comment_id)),
+  start as (select l.written_at,l.comment_id from places l where p_after::uuid in (l.comment_id,member_internal.stand_in(l.comment_id))),
+  found as (select * from places l where p_after is null or (l.written_at,l.comment_id)>(select s.written_at,s.comment_id from start s) order by l.written_at,l.comment_id limit most+1),
+  page as (select * from found f order by f.written_at,f.comment_id limit most)
+ select case when p_after is null or exists(select 1 from start) then jsonb_build_object('postId',p_post_id,'rows',(select coalesce(jsonb_agg(case when g.shown then jsonb_build_object('state','shown','commentId',g.comment_id,'author',member_internal.person(g.author_member_id),
+    'isMine',coalesce(g.author_member_id=mine.member_id,false),'text',g.text,'replyTo',(select t.told from places t where t.comment_id=g.reply_to),'at',member_internal.moment(g.written_at),'likes','{"count":0,"mine":false}'::jsonb)
+   else jsonb_build_object('state','gone','commentId',g.told) end order by g.written_at,g.comment_id),'[]') from page g),
+  'next',case when (select count(*) from found)>most then (select g.told from page g order by g.written_at desc,g.comment_id desc limit 1) end) end into answer;
+ if answer is null then raise exception using errcode='22023',message='FEED_REQUEST_INVALID';end if;
+ return member_internal.safety_answer('comments',answer);
+end $$;
+
+create function public.read_person_comments(p_member_id uuid,p_after text default null) returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype:=member_internal.reader_profile();most constant integer:=50;mark record;c public.comments%rowtype;shut uuid[]:='{}';n integer:=0;list jsonb:='[]';last_mark text;next_mark text;
+begin
+ if not (member_internal.standing(mine.member_id)).age_confirmed then raise exception using errcode='42501',message='PEOPLE_AGE_NEEDED';end if;
+ if member_internal.moderator_refusal(mine.actor_id) is not null then raise exception using errcode='42501',message='FEED_NOT_FOUND';end if;
+ if p_member_id is null then raise exception using errcode='22023',message='FEED_REQUEST_INVALID';end if;
+ mark:=member_internal.page_after('FEED',p_after);
+ -- A block closes every comment of this person, so it is asked once. So is a post that doesn't open. Below one that was deleted comments stay readable.
+ if not coalesce((select member_internal.blocked_between(mine.actor_id,a.actor_id) from public.member_profiles a where a.member_id=p_member_id),true) then
+  for c in select x.* from public.comments x where x.author_member_id=p_member_id and x.deleted_at is null and (x.written_at,x.comment_id)<(mark.at,mark.id) order by x.written_at desc,x.comment_id desc loop
+   continue when c.post_id=any(shut);
+   if member_internal.can_see(mine.actor_id,'comment',c.comment_id) then
+    if n=most then next_mark:=last_mark;exit;end if;
+    n:=n+1;last_mark:=member_internal.page_mark(c.written_at,c.comment_id);list:=list||jsonb_build_object('commentId',c.comment_id,'postId',c.post_id,'text',c.text,'at',member_internal.moment(c.written_at));
+   elsif not member_internal.post_opens(mine.actor_id,c.post_id,false) then shut:=shut||c.post_id;end if;
+  end loop;
+ end if;
+ return member_internal.safety_answer('person_comments',jsonb_build_object('memberId',p_member_id,'rows',list,'next',next_mark));
+end $$;
+
+-- 0213's.
+create or replace function public.report_content(p_operation_key uuid,p_kind text,p_item uuid,p_reason text,p_note text) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype;req jsonb;prior jsonb;f record;made public.content_reports%rowtype;same boolean;waiting integer;version_digest text;refusal text;outcome text:='unchanged';
+begin
+ if p_operation_key is null or p_item is null or coalesce(p_kind !~ '^[a-z][a-z_]{2,40}$',true) or (p_note is not null and not member_internal.words_ok(p_note,1000))
+ or coalesce(p_reason not in ('spam','harassment','hate','threat','sexual','minor','private_details','impersonation','false_wine','other'),true)
+ or (p_reason='other' and p_note is null) then raise exception using errcode='22023',message='SAFETY_REQUEST_INVALID';end if;
+ mine:=member_internal.writer_profile();
+ req:=jsonb_build_array(p_kind,p_item,p_reason,p_note);
+ prior:=member_internal.replay('SAFETY',mine.actor_id,'report',p_operation_key,req);
+ if prior is not null then return prior;end if;
+ if not (member_internal.standing(mine.member_id)).age_confirmed then raise exception using errcode='42501',message='PEOPLE_AGE_NEEDED';end if;
+ if not exists(select 1 from public.surface_switches w where w.kind=p_kind) then raise exception using errcode='42501',message='SAFETY_NOT_OPEN';end if;
+ refusal:=member_internal.report_refusal(mine.actor_id,p_kind,p_item);
+ if refusal is null then
+  perform member_internal.lock_case(mine.actor_id,p_kind,p_item);
+  refusal:=member_internal.report_refusal(mine.actor_id,p_kind,p_item);
+ end if;
+ if refusal is not null then raise exception using errcode=case refusal when 'SAFETY_SELF' then '22023' else '42501' end,message=refusal;end if;
+ select * into f from member_internal.item_facts(p_kind,p_item);
+ version_digest:=member_internal.request_digest(jsonb_build_array(f.words,f.photos));
+ select count(*),coalesce(bool_or(r.digest=version_digest),false) into waiting,same from public.content_reports r
+  where r.kind=p_kind and r.item_id=p_item and r.reporter_actor_id=mine.actor_id and r.number>member_internal.reports_closed(p_kind,p_item);
+ if same or waiting>=3 then
+  select * into made from public.content_reports r where r.kind=p_kind and r.item_id=p_item and r.reporter_actor_id=mine.actor_id order by r.number desc limit 1;
+ else
+  perform member_internal.use_allowance(mine.actor_id,case when member_internal.moderator_refusal(mine.actor_id) is null then 'moderate' else 'report' end);
+  insert into public.content_reports(kind,item_id,number,reporter_actor_id,author_actor_id,author_member_id,shared,reason,note,item_text,photos,photo_ids,digest)
+   values(p_kind,p_item,1+(select count(*) from public.content_reports r where r.kind=p_kind and r.item_id=p_item),mine.actor_id,f.author_actor_id,f.author_member_id,f.shared,
+    p_reason,p_note,f.words,f.photos,array(select (x->>'mediaId')::uuid from jsonb_array_elements(f.photos) x),version_digest) returning * into made;
+  outcome:='done';
+ end if;
+ return member_internal.remember(mine.actor_id,'report',p_operation_key,req,jsonb_build_object('version',1,'operationKey',p_operation_key,'kind','report',
+  'item',jsonb_build_object('kind',p_kind,'id',p_item),'reportId',made.report_id,'outcome',outcome));
+end $$;
+
+revoke all on function member_internal.stand_in(uuid),public.read_person_comments(uuid,text) from public,anon,authenticated,service_role;
+grant execute on function public.read_person_comments(uuid,text) to authenticated;
+notify pgrst,'reload schema';
+
+-- === 0243_producer_lessons.sql ===
+-- 0243: lessons by a producer's page. The contract is src/domains/pilot/learn/port.ts. Additive: two columns on lessons, three acts in producer_history.
+-- Requires 0242. Replaces lesson_words, lesson_head, write_lesson, lessons_view and read_my_lessons of 0217, read_case of 0232, can_see of 0236 and
+-- is_party of 0239.
+--
+-- WHO WRITES. Anybody on the team that runs the page now, for that page. Who wrote version 1 may change it and remove it while they are on that team, and so
+-- may every manager of it. A later team never may. Whoever may not gets LEARN_NOT_AUTHOR for every id, real or not, and waits for nothing.
+-- WHO READS. Everyone, as with Terroir's. Not while a moderator hides the page, its own team neither, and never again once the team's claim was false.
+-- WHO WROTE IT. No answer says so but the team's history. Readers see the page's name. Lessons are shared, so a case names no writer either.
+-- SWITCHES. To publish or revise for a page both `lesson` and `producer_page` have to be on. Removing asks neither.
+-- A SUSPENDED PERSON removes what they wrote for a page themselves, and nothing that a colleague or Terroir wrote.
+-- LOCKS: one's own profile, the moderator's grant or safety_item:producer_page:<page>, the lesson, the switch of pages, the person, the switch of lessons. A report and a
+-- decision take the lesson and never a page after it. Who may is asked before the first wait, and again once the page and the lesson are held.
+-- NOT YET: such a lesson isn't in a wine's story. story_entries of 0218 takes Terroir's alone.
+do $$begin
+ if to_regprocedure('public.read_person_comments(uuid,text)') is null then
+  raise exception using errcode='55000',message='PRODUCER_LESSONS_REQUIRES_0242';end if;
+end $$;
+
+-- The page, and the team that published it: the accepted claim at that moment. Nothing changes them.
+alter table public.lessons add column page_id uuid references public.producer_pages(page_id) on delete restrict,add column team_id uuid references public.producer_claims(claim_id) on delete restrict,
+ drop constraint lessons_author_check,add constraint lessons_author_check check(author=case when page_id is null then 'terroir' else 'producer' end and (page_id is null)=(team_id is null));
+create index lessons_page_idx on public.lessons(page_id,published_at desc,lesson_id) where page_id is not null;
+create index lessons_team_idx on public.lessons(team_id) where team_id is not null;
+-- item_id: the post or the lesson.
+alter table public.producer_history drop constraint producer_history_act_check,
+ add constraint producer_history_act_check check(act in ('team_started','page_saved','invited','invite_withdrawn','joined','role_changed','removed','left','post_written','post_deleted','lesson_written','lesson_changed','lesson_deleted')
+  and (item_id is not null)=(act in ('post_written','post_deleted','lesson_written','lesson_changed','lesson_deleted')));
+
+-- What a person is to a lesson now: a `moderator` to Terroir's, and to a page's its `writer`, a `manager`, or null. Of one that isn't written yet, their role.
+create function member_internal.lesson_part(mine public.member_profiles,l public.lessons) returns text language sql stable security definer set search_path='' as $$
+ select case when l.page_id is null then case when member_internal.writes_for_terroir(mine.actor_id) then 'moderator' end
+  when l.team_id=member_internal.page_team(l.page_id) then (select case when x.place is null or l.lesson_id is null then x.place
+    when exists(select 1 from public.lesson_versions v where v.lesson_id=l.lesson_id and v.version=1 and v.published_by=mine.member_id) then 'writer' when x.place='manager' then 'manager' end
+   from (select member_internal.page_role(mine.member_id,l.page_id) place) x) end $$;
+-- For every reader. Whoever may see the lesson of a hidden page is on its team, so they get the name.
+create function member_internal.lesson_author(l public.lessons) returns jsonb language sql stable security definer set search_path='' as $$
+ select case when l.page_id is null then '{"kind":"terroir"}'::jsonb else (select jsonb_build_object('kind','producer','pageId',g.page_id,'name',g.name) from public.producer_pages g where g.page_id=l.page_id) end $$;
+-- The page that readers see on an item in place of a person.
+create function member_internal.written_as(p_kind text,p_item uuid) returns jsonb language sql stable security definer set search_path='' as $$
+ select jsonb_build_object('pageId',g.page_id,'name',g.name) from public.producer_pages g where g.page_id=case p_kind
+  when 'post' then (select t.page_id from public.posts t where t.post_id=p_item) when 'lesson' then (select l.page_id from public.lessons l where l.lesson_id=p_item) end $$;
+
+-- 0217's, with the page's name in place of Terroir's.
+create or replace function member_internal.lesson_words(v public.lesson_versions) returns text
+language sql stable security definer set search_path='' as $$
+ select case when v.content is null then '' else concat_ws(E'\n',coalesce((select g.name from public.lessons l join public.producer_pages g on g.page_id=l.page_id where l.lesson_id=v.lesson_id),'Terroir'),v.content->>'title',v.content->>'summary',
+  (select string_agg((s->>'heading')||E'\n'||(s->>'text'),E'\n' order by i) from jsonb_array_elements(v.content->'sections') with ordinality x(s,i)),
+  (select string_agg('Source: '||concat_ws(', ',s->>'title',s->>'by',s->>'url'),E'\n' order by i) from jsonb_array_elements(v.content->'sources') with ordinality x(s,i)),
+  (select string_agg('Wine: '||concat_ws(', ',w->>'producer',w->>'name',replace(w->>'vintage','non_vintage','non-vintage')),E'\n' order by i)
+   from jsonb_array_elements(member_internal.lesson_wine_names(v.content->'wines')) with ordinality x(w,i)),
+  (select string_agg('Change: '||(c->>'note'),E'\n' order by i) from jsonb_array_elements(member_internal.lesson_changes(v.lesson_id)) with ordinality x(c,i))) end $$;
+-- 0217's.
+create or replace function member_internal.lesson_head(l public.lessons,v public.lesson_versions) returns jsonb language sql stable set search_path='' as $$
+ select jsonb_build_object('lessonId',l.lesson_id,'author',member_internal.lesson_author(l),'version',v.version,
+  'publishedAt',member_internal.moment(l.published_at),'changedAt',member_internal.moment(v.published_at)) $$;
+-- 0236's.
+create or replace function member_internal.can_see(p_viewer uuid,p_kind text,p_item uuid) returns boolean
+language plpgsql stable security definer set search_path='' as $$
+begin
+ -- Everyone. While a moderator hides it, the team that runs it alone, without those who are suspended.
+ if p_kind='producer_page' then return exists(select 1 from public.producer_pages g where g.page_id=p_item)
+  and (not member_internal.is_hidden('producer_page',p_item) or exists(select 1 from public.member_profiles p where p.actor_id=p_viewer and p.closed_at is null and member_internal.page_role(p.member_id,p_item) is not null and not member_internal.is_suspended(p_viewer)));end if;
+ if p_kind='club' then return coalesce((select member_internal.club_opens(p_viewer,c) from public.clubs c where c.club_id=p_item),false);end if;
+ if p_kind='club_event' then return coalesce((select (member_internal.event_standing(e,p_viewer)).opens from public.club_events e where e.event_id=p_item),false);end if;
+ if p_kind='event_note' then return not member_internal.is_hidden('event_note',p_item) and coalesce((select member_internal.note_opens(p_viewer,n,false) from public.event_notes n where n.note_id=p_item),false);end if;
+ -- For everybody the same: while the page is hidden, its own team doesn't read its lessons either.
+ if p_kind='lesson' and exists(select 1 from public.lessons l where l.lesson_id=p_item and l.page_id is not null and not member_internal.page_shows(null,l.page_id,l.team_id)) then return false;end if;
+ return member_internal.can_see_but_pages(p_viewer,p_kind,p_item);
+end $$;
+-- 0239's. Of a page's lesson, everybody who is or was with the page.
+create or replace function member_internal.is_party(p_actor uuid,p_kind text,p_item uuid) returns boolean
+language plpgsql stable security definer set search_path='' as $$
+declare club uuid;
+begin
+ if p_kind='producer_page' then return member_internal.page_party(p_actor,p_item)
+  or exists(select 1 from public.producer_pages g join public.member_profiles a on a.member_id=g.added_by where g.page_id=p_item and a.actor_id=p_actor)
+  or exists(select 1 from member_internal.item_facts(p_kind,p_item) f where f.author_actor_id=p_actor)
+  or exists(select 1 from public.content_reports r where r.kind=p_kind and r.item_id=p_item and r.author_actor_id=p_actor);end if;
+ -- Whoever is in the club or was in it in the last 30 days.
+ if p_kind in ('club','club_event','event_note') then
+  club:=case p_kind when 'club' then p_item else (select e.club_id from public.club_events e where e.event_id=case p_kind when 'club_event' then p_item else (select n.event_id from public.event_notes n where n.note_id=p_item) end) end;
+  return exists(select 1 from public.club_members m where m.club_id=club and m.actor_id=p_actor and m.place in ('member','organiser'))
+   or exists(select 1 from public.club_endings e where e.club_id=club and e.actor_id=p_actor and e.place in ('member','organiser') and not e.came_back and e.ended_at>now()-interval '30 days')
+   or exists(select 1 from member_internal.item_facts(p_kind,p_item) f where f.author_actor_id=p_actor)
+   or exists(select 1 from public.content_reports r where r.kind=p_kind and r.item_id=p_item and r.author_actor_id=p_actor);end if;
+ if p_kind='wine_page' and exists(select 1 from public.wine_page_checks c join public.member_profiles a on a.member_id=c.checked_by where c.wine_id=p_item and a.actor_id=p_actor) then return true;end if;
+ if p_kind='post' and exists(select 1 from public.posts t where t.post_id=p_item and member_internal.page_party(p_actor,t.page_id)) then return true;end if;
+ if p_kind='lesson' and exists(select 1 from public.lessons l where l.lesson_id=p_item and member_internal.page_party(p_actor,l.page_id)) then return true;end if;
+ return member_internal.is_party_but_pages(p_actor,p_kind,p_item);
+end $$;
+-- 0217's, also for a page. Whoever may not write waits for nothing, and gets one answer for every id.
+create or replace function public.write_lesson(p_operation_key uuid,p_command jsonb) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare what text:=p_command->>'kind';answer text:='lesson_'||what;mine public.member_profiles%rowtype;prior jsonb;lesson uuid;it public.lessons%rowtype;part text;
+ now_is public.lesson_versions%rowtype;body jsonb:=p_command->'content';missing jsonb;sent jsonb;unseen jsonb;kept jsonb;did boolean:=true;result jsonb;
+begin
+ if p_operation_key is null or answer not in ('lesson_publish','lesson_revise','lesson_remove') or not coalesce(case what
+   when 'publish' then member_internal.keys_are(p_command,array['kind','author','content']) and member_internal.lesson_content_ok(body)
+    and (p_command->'author'='{"kind":"terroir"}' or (member_internal.keys_are(p_command->'author',array['kind','pageId'])
+     and p_command->'author'->'kind'='"producer"' and member_internal.uuid_ok(p_command->'author'->'pageId')))
+   when 'revise' then member_internal.keys_are(p_command,array['kind','lessonId','expectedVersion','note','content']) and member_internal.uuid_ok(p_command->'lessonId')
+    and member_internal.version_ok(p_command->'expectedVersion') and member_internal.lesson_text_ok(p_command->'note',300,true) and member_internal.lesson_content_ok(body)
+   when 'remove' then member_internal.keys_are(p_command,array['kind','lessonId']) and member_internal.uuid_ok(p_command->'lessonId') end,false) then
+  raise exception using errcode='22023',message='LEARN_REQUEST_INVALID';end if;
+ mine:=member_internal.writer_profile();
+ prior:=member_internal.replay('LEARN',mine.actor_id,answer,p_operation_key,p_command);
+ if prior is not null then return prior;end if;
+ perform 1 from public.member_profiles p where p.member_id=mine.member_id and p.closed_at is null for share;
+ if not found then raise exception using errcode='42501',message='PEOPLE_NOT_JOINED';end if;
+ lesson:=(p_command->>'lessonId')::uuid;
+ -- Once before the locks and once with them.
+ for look in 1..2 loop
+  if what='publish' then
+   it.page_id:=(p_command#>>'{author,pageId}')::uuid;it.team_id:=member_internal.page_team(it.page_id);
+  else select * into it from public.lessons l where l.lesson_id=lesson;end if;
+  part:=case when what='publish' or it.lesson_id is not null then member_internal.lesson_part(mine,it) end;
+  if part is null then raise exception using errcode='42501',message='LEARN_NOT_AUTHOR';end if;
+  exit when look=2;
+  if it.page_id is null then perform 1 from public.moderator_grants g where g.actor_id=mine.actor_id and g.revoked_at is null for share;
+  else perform member_internal.lock_item('producer_page',it.page_id);end if;
+  if what<>'publish' then perform member_internal.lock_item('lesson',lesson);end if;
+ end loop;
+ if what<>'publish' then select * into now_is from member_internal.lesson_newest(lesson);end if;
+ if what='remove' then
+  -- Held as a decision about the person holds it, so that a suspension which came meanwhile counts.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('safety_person:'||mine.actor_id,202));
+  if part<>'writer' and member_internal.is_suspended(mine.actor_id) then raise exception using errcode='42501',message='SAFETY_SUSPENDED';end if;
+  did:=it.removed_at is null;
+  if did then
+   update public.lessons l set removed_at=clock_timestamp(),removed_by=mine.member_id where l.lesson_id=lesson;
+   update public.lesson_versions v set content=null,note=null where v.lesson_id=lesson;
+  end if;
+ else
+  if it.page_id is not null then
+   begin perform member_internal.assert_page_act(mine.member_id,it.page_id,'teach');
+   exception when insufficient_privilege then raise exception using errcode='42501',message=case sqlerrm when 'SAFETY_NOT_OPEN' then sqlerrm else 'LEARN_NOT_AUTHOR' end;end;
+  end if;
+  perform member_internal.assert_can_act(mine.actor_id,'write_lesson','lesson');
+  if what='revise' then
+   if not member_internal.can_see(mine.actor_id,'lesson',lesson) then raise exception using errcode='42501',message='LEARN_NOT_FOUND';end if;
+   if now_is.version<>(p_command->>'expectedVersion')::integer then raise exception using errcode='PT409',message='LEARN_LESSON_CHANGED';end if;
+  end if;
+  if jsonb_array_length(body->'sources')=0 then raise exception using errcode='PT422',message='LEARN_SOURCE_NEEDED';end if;
+  -- One statement, so that a wine hidden meanwhile is refused or kept, and never dropped between two looks.
+  select member_internal.lesson_wines_unseen(body->'wines'),member_internal.lesson_wines_now(body->'wines'),
+   member_internal.lesson_wines_unseen(now_is.content->'wines'),member_internal.lesson_wines_now(now_is.content->'wines') into missing,sent,unseen,kept;
+  if missing<>'[]' then raise exception using errcode='PT422',message='LEARN_WINE_NOT_FOUND';end if;
+  body:=jsonb_set(body,'{wines}',sent);
+  if what='publish' then
+   insert into public.lessons(author,page_id,team_id) values(case when it.page_id is null then 'terroir' else 'producer' end,it.page_id,it.team_id) returning lesson_id into lesson;
+   insert into public.lesson_versions(lesson_id,version,content,published_at,published_by)
+    select l.lesson_id,1,body,l.published_at,mine.member_id from public.lessons l where l.lesson_id=lesson returning * into now_is;
+  else
+   -- The author was never shown a wine that is hidden now, so it stays, after those that were sent.
+   body:=jsonb_set(body,'{wines}',jsonb_path_query_array(sent||unseen,'$[0 to 11]'));
+   did:=body<>jsonb_set(now_is.content,'{wines}',kept||unseen);
+   if did then insert into public.lesson_versions(lesson_id,version,content,note,published_by)
+    values(lesson,now_is.version+1,body,p_command->>'note',mine.member_id) returning * into now_is;end if;
+  end if;
+ end if;
+ if did and it.page_id is not null then
+  perform member_internal.note_page_act(it.team_id,case what when 'publish' then 'lesson_written' when 'revise' then 'lesson_changed' else 'lesson_deleted' end,mine.member_id,lesson);end if;
+ result:=jsonb_build_object('version',1,'operationKey',p_operation_key,'kind',what,'lessonId',lesson,'outcome',case when did then 'done' else 'unchanged' end);
+ if what<>'remove' then result:=result||jsonb_build_object('published',member_internal.version_at(now_is.version,now_is.published_at));end if;
+ return member_internal.remember(mine.actor_id,answer,p_operation_key,p_command,result);
+end $$;
+-- 0217's, and the lessons of one wine without a walk through all of them.
+create or replace function member_internal.lessons_view(p_reader public.member_profiles,p_query jsonb) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare most constant integer:=50;mark record;wine uuid;vintage uuid;ids uuid[];answer jsonb;
+begin
+ -- First, because taking keys from a number, a string or a boolean is an error of its own.
+ if jsonb_typeof(p_query) is distinct from 'object' then raise exception using errcode='22023',message='LEARN_REQUEST_INVALID';end if;
+ if p_query->'view'='"lesson"' and member_internal.keys_are(p_query,array['view','id']) and member_internal.uuid_ok(p_query->'id') then
+  select member_internal.lesson_head(l,v)||(v.content-'wines')||jsonb_build_object('wines',member_internal.lesson_wine_names(v.content->'wines'),'changes',member_internal.lesson_changes(l.lesson_id),
+    'mine',case when p_reader.member_id is not null then jsonb_build_object('finished',member_internal.version_at(g.version,g.finished_at),'canChange',member_internal.lesson_part(p_reader,l) is not null) end)
+   into answer from public.lessons l cross join lateral member_internal.lesson_newest(l.lesson_id) v
+    left join public.lesson_progress g on g.lesson_id=l.lesson_id and g.member_id=p_reader.member_id
+   where l.lesson_id=(p_query->>'id')::uuid and member_internal.can_see(null,'lesson',l.lesson_id);
+  if answer is null then raise exception using errcode='42501',message='LEARN_NOT_FOUND';end if;
+  return member_internal.safety_answer('lesson',answer);
+ end if;
+ if not coalesce(p_query->'view'='"lessons"' and p_query-array['view','wineId','editionId','after']='{}' and (not p_query ? 'after' or jsonb_typeof(p_query->'after')='string')
+  and (not p_query ? 'wineId' or member_internal.uuid_ok(p_query->'wineId')) and (not p_query ? 'editionId' or (p_query ? 'wineId' and member_internal.uuid_ok(p_query->'editionId'))),false) then
+  raise exception using errcode='22023',message='LEARN_REQUEST_INVALID';end if;
+ mark:=member_internal.page_after('LEARN',p_query->>'after');
+ -- Every id that a lesson can name this wine by. None when the page or the vintage is hidden or not there.
+ if p_query ? 'wineId' then
+  select n.wine_id,n.edition_id into wine,vintage from member_internal.wine_now((p_query->>'wineId')::uuid,(p_query->>'editionId')::uuid) n;
+  ids:=member_internal.wine_ids(wine);
+ end if;
+ with found as (select l,v,l.published_at,l.lesson_id from public.lessons l cross join lateral member_internal.lesson_newest(l.lesson_id) v
+   where l.removed_at is null and l.published_at<=mark.at and (l.published_at<mark.at or l.lesson_id>mark.id)
+    -- Only lessons that ever named it are looked at, by the index of 0218.
+    and (ids is null or l.lesson_id in (select x.lesson_id from unnest(ids) i join public.lesson_versions x on x.content->'wines' @> jsonb_build_array(jsonb_build_object('wineId',i))))
+    and member_internal.can_see(null,'lesson',l.lesson_id)
+    and (ids is null or exists(select 1 from jsonb_array_elements(v.content->'wines') w cross join lateral member_internal.wine_now((w->>'wineId')::uuid,(w->>'editionId')::uuid) n
+     where (w->>'wineId')::uuid=any(ids) and (vintage is null or n.edition_id is null or n.edition_id=vintage)))
+   order by l.published_at desc,l.lesson_id limit most+1),
+  page as (select * from found f order by f.published_at desc,f.lesson_id limit most)
+ select jsonb_build_object('rows',(select coalesce(jsonb_agg(member_internal.lesson_head(p.l,p.v)||jsonb_build_object('title',(p.v).content->'title','summary',(p.v).content->'summary',
+    'finished',member_internal.version_at(g.version,g.finished_at)) order by p.published_at desc,p.lesson_id),'[]')
+    from page p left join public.lesson_progress g on g.lesson_id=p.lesson_id and g.member_id=p_reader.member_id),
+  'next',case when (select count(*) from found)>most then (select member_internal.page_mark(p.published_at,p.lesson_id) from page p order by p.published_at,p.lesson_id desc limit 1) end) into answer;
+ return member_internal.safety_answer('lessons',answer);
+end $$;
+-- 0217's. Who writes for a page finds its lessons here while the page is hidden too, and can still remove them. The title is missing when a moderator hid the lesson itself.
+create or replace function public.read_my_lessons(p_query jsonb) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare most constant integer:=50;mine public.member_profiles%rowtype:=member_internal.reader_profile();mark record;writes boolean;pages uuid[];answer jsonb;
+begin
+ if jsonb_typeof(p_query) is distinct from 'object' then raise exception using errcode='22023',message='LEARN_REQUEST_INVALID';end if;
+ if not coalesce(p_query->'view' in ('"finished"','"authoring"') and p_query-array['view','after']='{}' and (not p_query ? 'after' or jsonb_typeof(p_query->'after')='string'),false) then
+  raise exception using errcode='22023',message='LEARN_REQUEST_INVALID';end if;
+ mark:=member_internal.page_after('LEARN',p_query->>'after');
+ if p_query->>'view'='finished' then
+  with found as (select g.* from public.lesson_progress g where g.member_id=mine.member_id and g.finished_at<=mark.at and (g.finished_at<mark.at or g.lesson_id>mark.id)
+    order by g.finished_at desc,g.lesson_id limit most+1),
+   page as (select * from found f order by f.finished_at desc,f.lesson_id limit most)
+  select jsonb_build_object('rows',(select coalesce(jsonb_agg(jsonb_build_object('lessonId',p.lesson_id,'finished',member_internal.version_at(p.version,p.finished_at),
+     'lesson',(select jsonb_build_object('author',member_internal.lesson_author(l),'title',v.content->'title','version',v.version)
+      from public.lessons l cross join lateral member_internal.lesson_newest(l.lesson_id) v where l.lesson_id=p.lesson_id and member_internal.can_see(mine.actor_id,'lesson',l.lesson_id)))
+     order by p.finished_at desc,p.lesson_id),'[]') from page p),
+   'next',case when (select count(*) from found)>most then (select member_internal.page_mark(p.finished_at,p.lesson_id) from page p order by p.finished_at,p.lesson_id desc limit 1) end) into answer;
+  return member_internal.safety_answer('finished',answer);
+ end if;
+ writes:=member_internal.writes_for_terroir(mine.actor_id);
+ pages:=array(select c.page_id from public.producer_places s join public.producer_claims c on c.claim_id=s.team_id and c.state='accepted' where s.member_id=mine.member_id and s.until is null);
+ with found as (select l,v,l.published_at,l.lesson_id from public.lessons l cross join lateral member_internal.lesson_newest(l.lesson_id) v
+   where ((writes and l.page_id is null) or l.page_id=any(pages)) and l.removed_at is null and l.published_at<=mark.at and (l.published_at<mark.at or l.lesson_id>mark.id) and member_internal.lesson_part(mine,l) is not null order by l.published_at desc,l.lesson_id limit most+1),
+  page as (select * from found f order by f.published_at desc,f.lesson_id limit most)
+ select jsonb_build_object('authors',case when writes then '[{"kind":"terroir"}]'::jsonb else '[]' end||(select coalesce(jsonb_agg(jsonb_build_object('kind','producer','pageId',g.page_id,'name',g.name) order by g.name_key collate "C",g.page_id),'[]')
+   from public.producer_pages g where g.page_id=any(pages) and not member_internal.is_hidden('producer_page',g.page_id)),
+  'rows',(select coalesce(jsonb_agg(member_internal.lesson_head(p.l,p.v)||jsonb_build_object('title',case when not member_internal.is_hidden('lesson',p.lesson_id) then (p.v).content->'title' end)
+    order by p.published_at desc,p.lesson_id),'[]') from page p),
+  'next',case when (select count(*) from found)>most then (select member_internal.page_mark(p.published_at,p.lesson_id) from page p order by p.published_at,p.lesson_id desc limit 1) end) into answer;
+ return member_internal.safety_answer('authoring',answer);
+end $$;
+-- 0232's. The name also stands in the words of a lesson, but anybody can call a page Terroir.
+create or replace function public.read_case(p_kind text,p_item uuid,p_after text) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype:=member_internal.reader_profile();refusal text;c record;after_number integer:=0;body jsonb;
+begin
+ if p_item is null or coalesce(p_kind !~ '^[a-z][a-z_]{2,40}$',true) or (p_after is not null and p_after !~ '^[1-9][0-9]{0,8}$') then
+  raise exception using errcode='22023',message='SAFETY_REQUEST_INVALID';end if;
+ refusal:=member_internal.review_refusal(mine.actor_id,p_kind,p_item);
+ if refusal is not null then raise exception using errcode='42501',message=refusal;end if;
+ if p_after is not null then after_number:=p_after::integer;end if;
+ select * into c from member_internal.case_facts(p_kind,p_item);
+ body:=member_internal.case_row(p_kind,p_item)||jsonb_build_object('writtenAs',member_internal.written_as(p_kind,p_item),
+  'seen',jsonb_build_object('reports',c.reports,'decisions',c.decisions,'suspensions',c.suspensions),
+  'actions',to_jsonb(c.actions),'suspensions',(select coalesce(jsonb_agg(member_internal.suspension_view(s) order by s.id),'[]') from member_internal.suspensions(c.author_actor_id) s),
+  'copies',(select jsonb_agg(jsonb_build_object('at',member_internal.moment(v.created_at),'text',v.item_text||coalesce(
+     (select string_agg(E'\nPhoto '||p.n||': '||(p.x->>'description'),'' order by p.n) from jsonb_array_elements(v.photos) with ordinality p(x,n) where p.x->>'description' is not null),''),
+    'photoIds',to_jsonb(v.photo_ids)) order by v.number) from (select l.* from (select distinct on (r.digest) r.* from public.content_reports r
+     where r.kind=p_kind and r.item_id=p_item order by r.digest,r.number desc) l order by l.number desc limit 20) v),
+  'decisions',(select coalesce(jsonb_agg(jsonb_build_object('decisionId',d.decision_id,'action',d.action,'rule',d.rule,'until',member_internal.moment(d.until),'note',d.note,
+     'at',member_internal.moment(d.created_at),'by',member_internal.case_name(d.moderator_member_id)) order by d.number),'[]')
+    from (select m.* from public.moderation_actions m where m.kind=p_kind and m.item_id=p_item order by m.number desc limit 200) d),
+  'reports',(select jsonb_build_object('rows',coalesce(jsonb_agg(jsonb_build_object('reportId',r.report_id,'reason',r.reason,'note',r.note,'at',member_internal.moment(r.created_at),
+      'open',r.number>c.reports-c.open_reports) order by r.number) filter(where r.number<=after_number+50),'[]'),
+     'next',case when count(*)>50 then (after_number+50)::text end)
+    from public.content_reports r where r.kind=p_kind and r.item_id=p_item and r.number>after_number and r.number<=after_number+51));
+ return member_internal.safety_answer('case',body);
+end $$;
+
+revoke all on function member_internal.lesson_part(public.member_profiles,public.lessons),member_internal.lesson_author(public.lessons),member_internal.written_as(text,uuid)
+ from public,anon,authenticated,service_role;
+notify pgrst,'reload schema';
+
+-- === 0244_story_tastings.sql ===
+-- 0244: tastings and lessons by a producer's page in a wine's story, and one walk for all the wines that somebody watches. The contract is
+-- src/domains/pilot/story/port.ts. Additive: no table, no column, no index. Requires 0243. Replaces story_shows and story_view of 0234 and read_watched_wines of
+-- 0218. story_entries of 0218 and story_written of 0234 become one function, and watch_view of 0234 takes many wines. The functions for the app stay as they are.
+--
+-- TASTINGS are those that `wine_events` of 0236 gives this reader: none that was cancelled, and none by a wine that is still covered, for organisers neither. One
+-- entry for each, however many pours are this wine. It stands at its start and arrives when this wine was first shown there. Its source is the club.
+-- LESSONS BY A PAGE stand beside those of Terroir, under the page's name, by the same rules. While a moderator hides the page its team doesn't find them either.
+-- NO ANSWER says who planned a tasting, who wrote a lesson, where a tasting is or who comes. club_events.changed_by is never read.
+-- THE PAGE ITSELF has the origin that Wines gives it since 0223 and 0239, as on its own page, and no longer `Added by a member` whatever it is. A vintage that came with a
+-- catalog has no entry: nobody added it, and the page's own stands for all of them. After a merge the page and each year stand under the earliest day that either page
+-- has for them, so a merge announces nothing that was there.
+-- COST. read_watched_wines asks for up to 200 wines, each with up to a hundred new entries. can_see alone holds the rules. What it says about one entry is so for every
+-- other of that kind by the same writer, team or club and for the same audience, but for those that a moderator hid. So each is asked whether it is hidden, and can_see
+-- once for all of them, in all the wines. A kind that joins later has to be like that too. Which of two reviews stands is asked only for who wrote two.
+-- LOCKS: none. NO NEW REFUSAL.
+do $$begin
+ if to_regprocedure('member_internal.written_as(text,uuid)') is null then
+  raise exception using errcode='55000',message='STORY_TASTINGS_REQUIRES_0243';end if;
+end $$;
+drop function member_internal.watch_view(uuid,uuid,timestamptz,timestamptz);
+drop function member_internal.story_written(uuid,uuid,uuid,text,timestamptz,text[],integer);
+drop function member_internal.story_entries(uuid,uuid,timestamptz);
+
+-- The entries of these wines that this reader may see, at most p_most of each. Null reads as a visitor. No row for a hidden page.
+-- p_for 'page': in the order of the story, after p_mark. 'new': the same, without one's own. 'watch': by arrival, the latest first. There one's own counts
+-- for nothing but how far the story was read, so it is told only when it is the latest of all. p_since: for each wine, only what arrived after it.
+create function member_internal.story_entries(p_actor uuid,p_wines uuid[],p_since timestamptz[],p_edition_id uuid,p_for text,p_mark text[],p_most integer)
+returns table(wine_id uuid,said timestamptz,arrived timestamptz,kind text,id uuid,own text)
+language plpgsql stable security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype;page record;ids uuid[];editions uuid[];since timestamptz;r record;who text;sees boolean;told boolean;n integer;b integer;
+ -- What was answered, in 256 parts: one list gets slow with thousands of writers.
+ known text[]:=array_fill(''::text,array[256]);
+begin
+ select m.* into mine from public.member_profiles m where m.actor_id=p_actor and m.closed_at is null;
+ for i in 1..cardinality(p_wines) loop
+  select w.* into page from member_internal.wine_now(p_wines[i],p_edition_id) w;
+  continue when not found;
+  wine_id:=p_wines[i];since:=p_since[i];told:=false;n:=0;ids:=member_internal.wine_ids(page.wine_id);
+  editions:=case when page.edition_id is not null then member_internal.wine_edition_ids(page.edition_id) end;
+  for r in select c.* from (
+    select min(p.added_at) said,min(p.added_at) arrived,'wine_statement' kind,page.wine_id id,null::uuid writer,null::uuid page_id,null::uuid team_id,'everyone' audience,null::text own
+     from public.wine_pages p where p.wine_id=any(ids) and editions is null having count(*)>0
+    union all
+    select t.at,t.at,'wine_statement',e.edition_id,null,null,null,'everyone',null
+     from public.wine_page_editions e join (select x.year,min(x.added_at) at from public.wine_page_editions x where x.wine_id=any(ids) group by x.year) t on t.year is not distinct from e.year
+     where e.wine_id=page.wine_id and not e.from_entry and (editions is null or e.edition_id=page.edition_id)
+    union all
+    select v.written_at,v.written_at,'wine_review',v.review_id,v.member_id,null,null,v.audience,case when v.member_id=mine.member_id then v.audience end
+     from public.wine_reviews v where v.wine_id=any(ids) and v.deleted_at is null and v.written_at>since and (editions is null or v.edition_id=any(editions))
+    union all
+    select p.posted_at,i.arrived,'post',p.post_id,p.author_member_id,p.page_id,p.team_id,p.audience,case when p.author_member_id=mine.member_id and member_internal.post_part(mine.member_id,p)='writer' then p.audience end
+     from (select x.post_id,min(x.named_at) arrived from public.post_items x where x.wine_id=any(ids) and x.named_at>since group by x.post_id having editions is null or bool_or(x.edition_id=any(editions))) i
+      join public.posts p on p.post_id=i.post_id
+     where p.deleted_at is null and not exists(select 1 from public.post_items y where y.post_id=i.post_id and y.wine_id=any(ids) and y.named_at<=since)
+    union all
+    -- team_id: the club. The clubs are looked at only to pass over the many that this reader can't open.
+    select t.starts_at,i.arrived,'club_event',t.event_id,null,null,t.club_id,t.audience,null
+     from (select x.event_id,min(x.shown_at) arrived from public.event_wines x where x.wine_id=any(ids) and x.shown_at>since group by x.event_id having editions is null or bool_or(x.edition_id=any(editions))) i
+      join public.club_events t on t.event_id=i.event_id join public.clubs k on k.club_id=t.club_id
+     where t.cancelled_at is null and not exists(select 1 from public.event_wines y where y.event_id=i.event_id and y.wine_id=any(ids) and y.shown_at<=since)
+      and ((t.audience='everyone' and k.access<>'private' and k.closed_at is null) or exists(select 1 from public.club_members m where m.club_id=k.club_id and m.actor_id=mine.actor_id))
+    union all
+    -- One lookup per id, because the index of 0218 can't answer for an array. It arrived when a version first named the wine.
+    select l.published_at,f.arrived,'lesson',l.lesson_id,null,l.page_id,l.team_id,'everyone',null
+     from (select x.lesson_id,min(x.published_at) arrived from unnest(ids) o(id) join public.lesson_versions x on x.content->'wines' @> jsonb_build_array(jsonb_build_object('wineId',o.id)) group by x.lesson_id) f
+      join public.lessons l on l.lesson_id=f.lesson_id where l.removed_at is null) c
+   left join public.member_profiles a on a.member_id=c.writer
+   where c.arrived>since and (c.audience in ('everyone','club') or (c.audience='members' and mine.member_id is not null) or c.writer=mine.member_id
+     or (c.audience='followers' and exists(select 1 from public.member_follows f where f.follower_id=mine.member_id and f.followed_id=c.writer and f.state='yes')))
+    and (c.page_id is not null or not exists(select 1 from public.member_mutes m where m.muter_actor_id=mine.actor_id and m.muted_actor_id=a.actor_id))
+    and (p_for<>'new' or c.own is null)
+    and (p_mark is null or (member_internal.moment(c.said) collate "C",member_internal.moment(c.arrived) collate "C",c.kind collate "C",c.id::text collate "C")<(p_mark[1],p_mark[2],p_mark[3],p_mark[4]))
+   order by case when p_for='watch' then c.arrived else c.said end desc,c.arrived desc,c.kind collate "C" desc,c.id desc
+  loop
+   exit when n>=p_most;
+   continue when p_for='watch' and r.own is not null and told;
+   who:=concat_ws(' ',r.kind,r.audience,case when r.own is not null then 'own' end,coalesce(r.team_id,r.writer))||';';b:=1+(hashtextextended(who,0)&255)::integer;
+   continue when strpos(known[b],'no '||who)>0;
+   -- First, so that a no is never about this entry alone.
+   continue when member_internal.is_hidden(r.kind,r.id);
+   if strpos(known[b],'yes '||who)=0 then
+    sees:=r.kind='wine_statement' or member_internal.can_see(p_actor,r.kind,r.id);
+    known[b]:=known[b]||case when sees then 'yes ' else 'no ' end||who;
+    continue when not sees;
+   end if;
+   -- Once pages were merged, somebody can have two reviews of one vintage, and only one of them stands. A lesson is here only while its newest version names the wine.
+   continue when r.kind='wine_review' and cardinality(ids)>1 and exists(select 1 from public.wine_reviews o where o.member_id=r.writer and o.wine_id=any(ids) and o.review_id<>r.id and o.deleted_at is null)
+     and not exists(select 1 from member_internal.reviews_now(page.wine_id,r.writer) w where (w.r).review_id=r.id);
+   continue when r.kind='lesson' and not exists(select 1 from member_internal.lesson_newest(r.id) v cross join jsonb_array_elements(v.content->'wines') y(j)
+     where (y.j->>'wineId')::uuid=any(ids) and (editions is null or (y.j->>'editionId')::uuid=any(editions)));
+   said:=r.said;arrived:=r.arrived;kind:=r.kind;id:=r.id;own:=r.own;told:=true;
+   n:=n+case when p_for='watch' and own is not null then 0 else 1 end;
+   return next;
+  end loop;
+ end loop;
+end $$;
+
+-- These vintages as they are on the page that stands, from old to new, each once. Those of other wines are left out.
+create function member_internal.story_vintages(p_wine_id uuid,p_editions uuid[]) returns jsonb
+language sql stable security definer set search_path='' as $$
+ select coalesce(jsonb_agg(jsonb_build_object('editionId',e.edition_id,'vintage',member_internal.wine_vintage(e)) order by e.year nulls last),'[]') from public.wine_page_editions e
+  where e.wine_id=p_wine_id and exists(select 1 from public.wine_page_editions b where b.edition_id=any(p_editions) and b.wine_id=any(member_internal.wine_ids(p_wine_id)) and b.year is not distinct from e.year) $$;
+
+-- What one of them shows, and the vintages of this wine that it names. The caller has asked story_entries, and p_wine_id is the page that stands.
+create or replace function member_internal.story_shows(p_actor uuid,p_wine_id uuid,p_kind text,p_id uuid) returns jsonb
+language sql stable security definer set search_path='' as $$
+ select jsonb_build_object('vintages',member_internal.story_vintages(p_wine_id,array[v.edition_id]),'source',member_internal.person(v.member_id),'halfStars',v.half_stars,
+   'text',left(v.text,400),'cut',coalesce(char_length(v.text)>400,false),'editedAt',member_internal.moment(v.changed_at),'byProducer',member_internal.works_for(v.member_id,p_wine_id))
+  from public.wine_reviews v where p_kind='wine_review' and v.review_id=p_id
+ union all
+ select jsonb_build_object('vintages',member_internal.story_vintages(p_wine_id,array(select i.edition_id from public.post_items i where i.post_id=p_id)),
+   'source',case when p.page_id is null then member_internal.person(p.author_member_id) else '{"state":"page"}'::jsonb||member_internal.written_as('post',p_id) end,
+   'text',left(p.text,400),'cut',coalesce(char_length(p.text)>400,false),'photo',member_internal.item_photos(p_actor,'post',p_id)->0)
+  from public.posts p where p_kind='post' and p.post_id=p_id
+ union all
+ -- A pour that is still covered isn't told, also beside one that is shown.
+ select jsonb_build_object('vintages',member_internal.story_vintages(p_wine_id,array(select i.edition_id from public.event_wines i where i.event_id=p_id and i.shown_at is not null)),
+   'source',jsonb_build_object('state','club','clubId',c.club_id,'name',c.name),'title',t.title,'time',member_internal.event_time(t))
+  from public.club_events t join public.clubs c on c.club_id=t.club_id where p_kind='club_event' and t.event_id=p_id
+ union all
+ select jsonb_build_object('vintages',member_internal.story_vintages(p_wine_id,array(select (w->>'editionId')::uuid from jsonb_array_elements(v.content->'wines') w)),
+   'source',coalesce('{"state":"page"}'::jsonb||member_internal.written_as('lesson',p_id),'{"state":"terroir"}'),'title',v.content->'title','summary',v.content->'summary')
+  from member_internal.lesson_newest(p_id) v where p_kind='lesson'
+ union all
+ select jsonb_build_object('vintages',member_internal.story_vintages(p_wine_id,array[p_id]),'source',jsonb_build_object('state','outside','source',o.x->'name','link',o.x->'url','confidence',o.x->'confidence'),
+   'text',case when p_id=p_wine_id then 'This wine was added to Terroir.' else (select case when e.year is null then 'The non-vintage wine' else 'The '||e.year||' vintage' end from public.wine_page_editions e where e.edition_id=p_id)||' was added to Terroir.' end,
+   'cut',false,'rating',null)
+  from public.wine_pages p cross join lateral (select case when p_id=p_wine_id then member_internal.page_origin(p) else member_internal.member_origin() end x) o where p_kind='wine_statement' and p.wine_id=p_wine_id $$;
+
+-- Watches as the port shows them. The caller has joined two watches of pages that are one now. Nothing older than the mark changes how far to read, or the count.
+create function member_internal.watch_view(p_actor uuid,p_wines uuid[],p_since timestamptz[],p_seen_until timestamptz[]) returns table(wine_id uuid,watch jsonb)
+language sql stable security definer set search_path='' as $$
+ select w.wine_id,jsonb_build_object('since',member_internal.moment(w.since),'seenUntil',member_internal.moment(w.seen),'readTo',member_internal.moment(greatest(w.seen,e.latest)),'newCount',coalesce(e.new,0))
+ from unnest(p_wines,p_since,p_seen_until) w(wine_id,since,seen)
+  left join (select s.wine_id,max(s.arrived) latest,count(*) filter(where s.own is null) new from member_internal.story_entries(p_actor,p_wines,p_seen_until,null,'watch',null,100) s group by 1) e on e.wine_id=w.wine_id $$;
+
+-- 0234's, from the one walk. What an entry shows is read only once the page is cut.
+create or replace function member_internal.story_view(p_reader public.member_profiles,p_wine_id uuid,p_edition_id uuid,p_only text,p_after text) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare most constant integer:=20;mark text[];now_at record;held record;answer jsonb;
+begin
+ if p_wine_id is null or p_only<>'new' then raise exception using errcode='22023',message='STORY_REQUEST_INVALID';end if;
+ if p_after is not null then
+  mark:=regexp_match(p_after,'^([0-9TZ:.-]{0,27}) (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z) ([a-z_]{1,20}) ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$');
+  if mark is null then raise exception using errcode='22023',message='STORY_REQUEST_INVALID';end if;
+ end if;
+ select n.wine_id,n.edition_id into now_at from member_internal.wine_now(p_wine_id,p_edition_id) n;
+ if not found then raise exception using errcode='42501',message='STORY_NOT_FOUND';end if;
+ select min(w.since) since,min(w.seen_until) seen_until into held from public.wine_watches w
+  where w.member_id=p_reader.member_id and w.wine_id=any(member_internal.wine_ids(now_at.wine_id));
+ with found as (select e.kind,e.id,e.own,member_internal.moment(e.said) said,member_internal.moment(e.arrived) arrived,
+   -- Nothing is new to somebody who doesn't watch the wine.
+   coalesce(e.own is null and e.arrived>held.seen_until,false) is_new,row_number() over(order by e.said desc,e.arrived desc,e.kind collate "C" desc,e.id desc) n
+   from member_internal.story_entries(p_reader.actor_id,array[now_at.wine_id],array[case when p_only='new' then coalesce(held.seen_until,'infinity') else '-infinity' end],
+    now_at.edition_id,coalesce(p_only,'page'),mark,most+1) e)
+ select jsonb_build_object('wineId',now_at.wine_id,'editionId',now_at.edition_id,
+  'watch',(select w.watch from member_internal.watch_view(p_reader.actor_id,array[now_at.wine_id],array[held.since],array[held.seen_until]) w where held.since is not null),
+  'rows',coalesce(jsonb_agg(member_internal.story_shows(p_reader.actor_id,now_at.wine_id,f.kind,f.id)
+    ||jsonb_build_object('kind',f.kind,'id',f.id,'date',f.said,'arrivedAt',f.arrived,'isNew',f.is_new,'own',f.own) order by f.n) filter(where f.n<=most),'[]'),
+  'next',case when count(*)>most then max(concat_ws(' ',f.said,f.arrived,f.kind,f.id)) filter(where f.n=most) end) into answer from found f;
+ return member_internal.safety_answer('story',answer);
+end $$;
+
+-- 0218's, with one walk over all of them. A hidden page keeps its place in the list, without its name and with nothing new.
+create or replace function public.read_watched_wines() returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare mine public.member_profiles%rowtype:=member_internal.reader_profile();held record;answer jsonb;
+begin
+ if not (member_internal.standing(mine.member_id)).age_confirmed then raise exception using errcode='42501',message='PEOPLE_AGE_NEEDED';end if;
+ select coalesce(array_agg(h.wine_id),'{}') wines,coalesce(array_agg(h.since),'{}') since,coalesce(array_agg(h.seen_until),'{}') seen_until into held
+ from (select coalesce(p.merged_into,p.wine_id) wine_id,min(w.since) since,min(w.seen_until) seen_until
+   from public.wine_watches w join public.wine_pages p on p.wine_id=w.wine_id where w.member_id=mine.member_id group by 1) h;
+ select jsonb_build_object('rows',coalesce(jsonb_agg(jsonb_build_object('wineId',h.wine_id,
+   'wine',(select jsonb_build_object('producer',p.producer,'name',p.name) from member_internal.wine_now(h.wine_id,null) n join public.wine_pages p on p.wine_id=n.wine_id),
+   'watch',h.watch) order by h.watch->>'since' collate "C" desc,h.wine_id),'[]')) into answer
+ from member_internal.watch_view(mine.actor_id,held.wines,held.since,held.seen_until) h;
+ return member_internal.safety_answer('watched',answer);
+end $$;
+
+revoke all on function member_internal.story_vintages(uuid,uuid[]),member_internal.story_entries(uuid,uuid[],timestamptz[],uuid,text,text[],integer),member_internal.watch_view(uuid,uuid[],timestamptz[],timestamptz[]) from public,anon,authenticated,service_role;
+notify pgrst,'reload schema';

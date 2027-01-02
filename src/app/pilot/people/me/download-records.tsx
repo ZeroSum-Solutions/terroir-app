@@ -31,7 +31,7 @@ function save({ name, text }: { name: string; text: string }, kept: Map<string, 
 
 type Mine = Awaited<ReturnType<typeof readMyData>>;
 
-/** One file with what this lane holds about the reader, their messages and their listings. It is theirs to have also without a profile, and without their agreement. */
+/** One file with what this lane holds about the reader, and what they wrote and listed elsewhere here. It is theirs to have also without a profile, and without their agreement. */
 export function DownloadRecords({ me, held, onBusy }: { me: MyMembership; /** It is being checked whether they are still here. */ held: boolean; onBusy: (busy: boolean) => void }) {
   /**
    * The last try, with what was read. It is `done` once it is known that they are still here: when someone else is, this part
@@ -79,9 +79,11 @@ export function DownloadRecords({ me, held, onBusy }: { me: MyMembership; /** It
     <section aria-labelledby="my-data" tabIndex={-1} className={`${CARD} grid gap-sm text-control outline-none`}>
       <h2 id="my-data" className="font-serif text-subheading">Get a copy of your data</h2>
       <p>One file with {me.state === "joined"
-        ? "your profile, your followers, who you follow and who asked to follow you, messages you sent, your listings, what you asked sellers with your latest offer, " : "messages you sent, "}your age answers with your country, each time you agreed to the member terms or took that back, and the handle of each profile you closed.</p>
-      <p>It doesn&apos;t hold your email address, your bottles{me.state === "joined" ? ", requests you sent that still wait" : ""}, or anything else you did here, such as posts, comments, reviews and photos.{me.state === "joined"
-        ? " If you can't see a part of a listing now, such as words a moderator hid, the file names it as left out." : ""}</p>
+        ? "your profile, your followers, who you follow and who asked to follow you. It has what you wrote: posts, comments, messages, reviews with their earlier versions, prices, notes from club tastings, your listings, and what you asked sellers with your latest offer. It also has the wines you watch, "
+        : "messages you sent, "}your age answers with your country, each time you agreed to the member terms or took that back, and the handle of each profile you closed.</p>
+      <p>It doesn&apos;t hold your email address, your bottles{me.state === "joined"
+        ? ", requests you sent that still wait, or anything else you did here, such as your photos and clubs. If you can't see a part of something now, such as words a moderator hid in a listing, the file names it as left out."
+        : ", or anything else you did here, such as posts, comments, reviews, photos and notes from club tastings. If you wrote such notes, join again to copy or delete them."}</p>
       {notice ? <p role={notice.ok ? "status" : "alert"} className={notice.ok ? OK_NOTICE : RISK_NOTICE}>{notice.text}</p> : null}
       <PressButton ref={button} busy={busy} className="justify-self-start" onClick={() => void download()}>{busy ? "Getting your data…" : "Download my data"}</PressButton>
       {bottles ? <Link href={bottles} onClick={guarded(bottles)} className="inline-flex min-h-11 items-center justify-self-start font-medium underline focus-ring">Download your bottles from your collection</Link> : null}

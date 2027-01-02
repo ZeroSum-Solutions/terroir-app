@@ -83,7 +83,7 @@ export class FakeReviews {
 
   /**
    * What one signed-in person can do and read; null is a visitor who has passed the age screen. An account that has not joined
-   * gets PEOPLE_NOT_JOINED here: for a read the route then asks as for a visitor.
+   * gets PEOPLE_NOT_JOINED here: for a read the route then asks as for a visitor, but never for `records`, which are nobody's but a member's.
    */
   as(accountId: string | null): ReviewsPort {
     return {

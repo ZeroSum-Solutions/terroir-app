@@ -3,7 +3,7 @@ import type { PeopleResult } from "@/domains/pilot/people/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { callMember, type MemberRpc } from "@/lib/pilot/member-rpc";
 
-/** The function of each command: migration 0217. `write_lesson` itself refuses a producer's lesson, which comes later. */
+/** The function of each command: migration 0217. `write_lesson` itself refuses a lesson by a producer's page until 0243. */
 export const LEARN_FUNCTIONS = {
   finish: "save_lesson_progress", unfinish: "save_lesson_progress", publish: "write_lesson", revise: "write_lesson", remove: "write_lesson",
 } as const satisfies Record<LearnCommand["kind"], string>;

@@ -23,7 +23,7 @@ const COMMANDS = [
   { kind: "delete_comment", commentId: id(2) },
   { kind: "like", item: { kind: "post", id: id(1) } },
   { kind: "unlike", item: { kind: "comment", id: id(2) } },
-  { kind: "follow", target: { kind: "wine_page", id: id(20) } },
+  { kind: "follow", target: { kind: "producer_page", id: id(20) } },
   { kind: "unfollow", target: { kind: "producer_page", id: id(21) } },
 ] as Record<string, unknown>[] as (FeedCommand & Record<string, unknown>)[];
 const answered = { version: 1, operationKey: id(9), replayed: false } as const;
@@ -36,7 +36,7 @@ const RECEIPTS: FeedReceipt[] = [
   { ...answered, kind: "delete_comment", commentId: id(2) },
   { ...answered, kind: "like", item: { kind: "post", id: id(1) } },
   { ...answered, kind: "unlike", item: { kind: "comment", id: id(2) } },
-  { ...answered, kind: "follow", target: { kind: "wine_page", id: id(20) } },
+  { ...answered, kind: "follow", target: { kind: "producer_page", id: id(20) } },
   { ...answered, kind: "unfollow", target: { kind: "producer_page", id: id(21) } },
 ];
 const requestFor = (command: FeedCommand): FeedRequest => ({ version: 1, accountId: id(8), operationKey: id(9), command });
@@ -109,7 +109,7 @@ describe("feed commands", () => {
     for (const postId of ["1", id(1).toUpperCase().replace("8", "A"), `${id(1)}0`, null]) expect(takes({ kind: "delete_post", postId }), String(postId)).toBe(false);
     for (const expectedVersion of [0, 1.5, 2 ** 53]) expect(takes({ ...COMMANDS[2], expectedVersion }), String(expectedVersion)).toBe(false);
     for (const item of [{ kind: "photo", id: id(1) }, { kind: "post", id: id(1), by: id(5) }]) expect(takes({ kind: "like", item })).toBe(false);
-    for (const target of [{ kind: "member_profile", id: id(1) }, { kind: "wine_page", id: id(1), by: id(5) }]) expect(takes({ kind: "follow", target })).toBe(false);
+    for (const target of [{ kind: "member_profile", id: id(1) }, { kind: "wine_page", id: id(1) }, { kind: "producer_page", id: id(1), by: id(5) }]) expect(takes({ kind: "follow", target })).toBe(false);
     expect(feedRequestSchema.safeParse({ ...requestFor(COMMANDS[0]), version: 2 }).success).toBe(false);
   });
 
@@ -143,9 +143,7 @@ describe("a receipt", () => {
     for (const item of [{ kind: "comment", id: id(1) }, { kind: "post", id: id(98) }] as const) {
       expect(matchesFeedReceipt(requestFor(COMMANDS[6]), { ...answered, kind: "like", item })).toBe(false);
     }
-    for (const target of [{ kind: "producer_page", id: id(20) }, { kind: "wine_page", id: id(98) }] as const) {
-      expect(matchesFeedReceipt(requestFor(COMMANDS[8]), { ...answered, kind: "follow", target })).toBe(false);
-    }
+    expect(matchesFeedReceipt(requestFor(COMMANDS[8]), { ...answered, kind: "follow", target: { kind: "producer_page", id: id(98) } })).toBe(false);
   });
 
   it.each(["change_post", "change_audience"] as const)("proves a %s only with the version it was for or the next", (kind) => {
@@ -156,7 +154,7 @@ describe("a receipt", () => {
 
   it("proves it in whatever order an item or a target names its parts", () => {
     expect(matchesFeedReceipt(requestFor({ kind: "like", item: { id: id(1), kind: "post" } }), RECEIPTS[6])).toBe(true);
-    expect(matchesFeedReceipt(requestFor({ kind: "follow", target: { id: id(20), kind: "wine_page" } }), RECEIPTS[8])).toBe(true);
+    expect(matchesFeedReceipt(requestFor({ kind: "follow", target: { id: id(20), kind: "producer_page" } }), RECEIPTS[8])).toBe(true);
   });
 
   it("holds nobody's words, wines or photos, so it can't outlive a deleted post", () => {
@@ -238,7 +236,8 @@ describe("what a reader gets", () => {
         expect(says("post", accountId, { state: "shown", post: one }), `post ${audience}`).toBe(fits);
       }
     }
-    for (const view of ["following", "follows", "records"] as const) expect([says(view, null, { rows: [], next: null }), says(view, id(8), { rows: [], next: null })], view).toEqual([false, true]);
+    for (const view of ["following", "person_comments", "follows", "records"] as const) expect([says(view, null, { rows: [], next: null }), says(view, id(8), { rows: [], next: null })], view).toEqual([false, true]);
+    for (const accountId of [null, id(8)]) expect(says("latest", accountId, { rows: [{ ...post, audience: "everyone", likes: { count: 1, mine: true } }], next: null })).toBe(accountId !== null);
     expect(says("comments", null, { rows: [], next: null })).toBe(true);
     expect(says("post", null, { state: "deleted", postId: id(1) })).toBe(true);
   });
@@ -246,8 +245,8 @@ describe("what a reader gets", () => {
 
 describe("feed queries", () => {
   const QUERIES: Record<FeedView, Record<string, string>> = {
-    latest: {}, following: {}, person: { id: id(5) }, producer: { id: id(40) }, wine: { id: id(20) }, post: { id: id(1) }, comments: { id: id(1) },
-    follow: { kind: "wine_page", id: id(20) }, follows: {}, records: {},
+    latest: {}, following: {}, person: { id: id(5) }, producer: { id: id(40) }, wine: { id: id(20) }, post: { id: id(1) }, comments: { id: id(1) }, person_comments: { id: id(5) },
+    follow: { kind: "producer_page", id: id(20) }, follows: {}, records: {},
   };
   const reads = (query: Record<string, unknown>) => feedQuerySchema.safeParse(query).success;
 
@@ -262,7 +261,7 @@ describe("feed queries", () => {
   });
 
   it("keeps the views of one person from a visitor", () => {
-    expect(Object.keys(FEED_VIEWS).filter((view) => !(SIGNED_OUT_VIEWS as readonly string[]).includes(view))).toEqual(["following", "follow", "follows", "records"]);
+    expect(Object.keys(FEED_VIEWS).filter((view) => !(SIGNED_OUT_VIEWS as readonly string[]).includes(view))).toEqual(["following", "person_comments", "follow", "follows", "records"]);
   });
 
   it("takes years as an address holds them, in order and within what a vintage can be", () => {

@@ -518,8 +518,10 @@ describe("reading", () => {
     expect((await open(mia, ours)).mine).toMatchObject({ canChange: true });
     learn.producers.get(estate)!.hidden = true;
     expect([await authoring(pat), await authoring(wes), await authoring(ana)]).toEqual([[[], [byManager, byWriter]], [[], [byWriter]], [[], []]]);
-    const row = { author: { ...asEstate, name: "Example Estate" }, title: null };
-    expect((await read(pat, { view: "authoring" })).rows).toMatchObject([row, row]);
+    // Its team still sees which is which. Only the title of a lesson that was hidden itself is gone.
+    const titles = async (who: string) => (await read(who, { view: "authoring" })).rows.map(({ author, title }) => [author.kind === "producer" && author.name, title]);
+    learn.hidden.add(byManager);
+    expect([await titles(pat), await titles(wes)]).toEqual([[["Example Estate", null], ["Example Estate", "Why old vines matter"]], [["Example Estate", "Why old vines matter"]]]);
   });
 
   it("hands out copies", async () => {

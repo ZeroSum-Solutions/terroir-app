@@ -99,7 +99,7 @@ describe("posts on a wine's page", () => {
     const writer = await bo();
     feed.page = 4;
     for (const text of ["one", "two", "three", "four", "five"]) addPost(writer, text, { audience: "everyone", wines: [wine()] });
-    const page = await open(), row = (n: number) => page.querySelectorAll("section > ul > li")[n];
+    const page = await open(), row = (n: number) => page.querySelectorAll("section ul > li")[n];
     expect(cards(page)).toHaveLength(3);
     await click(button(page, MORE));
     expect(cards(page)).toHaveLength(4);

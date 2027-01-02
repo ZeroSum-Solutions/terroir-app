@@ -1,5 +1,5 @@
 import {
-  CLOSING_ACTIONS, ITEM_KINDS, REASONS, SHARED_KINDS, type DecisionAction, type ItemKind, type ReportedItem, type SafetyRead,
+  CLOSING_ACTIONS, ITEM_KINDS, REASONS, SHARED_KINDS, isUnsigned, type DecisionAction, type ItemKind, type ReportedItem, type SafetyRead,
 } from "@/domains/pilot/safety/port";
 
 import { capital, when } from "../safety-words";
@@ -59,13 +59,12 @@ export function rulingWords({ action, until }: Pick<Ruling, "action" | "until">)
 export const ACTION_LABELS: Record<DecisionAction, string> = {
   dismiss: "Take no action", hide: "Hide it", restore: "Bring it back", warn: "Warn the person", suspend: "Suspend the person", lift: "End the suspension",
 };
-const EFFECTS: Record<DecisionAction, string> = {
+const EFFECTS: Record<Exclude<DecisionAction, "suspend">, string> = {
   dismiss: "What others see stays as it is.",
   hide: "Nobody can see it until a moderator brings it back.",
   restore: "It is no longer hidden.",
   warn: "It changes nothing that others can see.",
-  suspend: "They can’t post, write or follow until it ends. They can still read, export their data and leave.",
-  lift: "This ends every suspension of this person, from other cases too.",
+  lift: "This ends every suspension of this person, from other cases too. If it took down their open listings, others can see them again.",
 };
 /** Their lanes still show these to the one person they belong to. A listing isn't among them: its seller reads that it is hidden, and not what it says. */
 const KEPT: readonly ItemKind[] = ["member_profile", "wine_review", "event_note"];
@@ -74,9 +73,15 @@ const KEPT: readonly ItemKind[] = ["member_profile", "wine_review", "event_note"
  * profile's case has the name as it is now. Any other kind can be changed after a report, and some also while they are hidden.
  */
 const KNOWN: readonly ItemKind[] = ["member_profile", "post", "comment", "message", "listing_enquiry", "wine_price", "wine_page"];
+/** Of a suspension on what readers see without learning who wrote it. Another one may have taken them down. */
+const leaves = (telling: string) => `This doesn’t take down their open listings, because that could tell ${telling}.`;
 type Told = Pick<SafetyRead<"case">, "item" | "about">;
-export function effectOf(action: DecisionAction, { item, about }: Told): string {
-  if (action === "suspend" && about === null) return "They can’t join again until it ends. If they already have, they can’t post, write or follow.";
+export function effectOf(action: DecisionAction, { item, about, writtenAs }: Told & Pick<SafetyRead<"case">, "writtenAs">): string {
+  if (action === "suspend" && about === null) return `They can’t join again until it ends. If they already have, they can’t post, write or follow. ${leaves("who the person is now")}`;
+  if (action === "suspend") {
+    const shown = isUnsigned({ kind: item.kind, asPage: writtenAs !== null, former: false }) ? leaves("who wrote this") : "Others don’t see their open listings until then.";
+    return `They can’t post, write or follow until it ends. ${shown} They can still read, export their data and leave.`;
+  }
   if (action === "hide" && item.kind === "producer_page") return "Nobody but its team can see the page and its posts until a moderator brings it back.";
   if (action === "hide" && item.kind === "club") return "Nobody can see the club or its tastings until a moderator brings it back.";
   if (action === "hide" && item.kind === "listing") return "Nobody can open it until a moderator brings it back. Its seller is told that it is hidden.";

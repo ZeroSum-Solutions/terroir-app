@@ -56,6 +56,16 @@ describe("lessons you finished", () => {
     expect(page.textContent).not.toContain("Taken off your list.");
   });
 
+  it("goes on at the words, and not at the button, when a lesson was taken down while they were away", async () => {
+    const id = await publish(server.learn);
+    await finish(id);
+    const list = await openFinished();
+    list.querySelector<HTMLElement>("li a")!.focus();
+    server.learn.hidden.add(id);
+    await comeBack();
+    expect(document.activeElement?.textContent).toBe("A lesson that was taken down");
+  });
+
   it("lists them latest first, with the ones that changed or are gone", async () => {
     let day = 1;
     Object.assign(server.learn, { clock: () => Date.parse(`2027-01-0${day}T12:00:00Z`) });

@@ -73,6 +73,11 @@ async function read(url: URL): Promise<Response> {
     return answer(paged(named.map(viewOf), (post) => post.postId, query.after));
   }
   if (query.view === "producer") return answer(paged(open.filter((post) => !post.deleted && post.page?.pageId === query.id).map(viewOf), (post) => post.postId, query.after));
+  if (query.view === "person") return answer(paged(open.filter((post) => !post.deleted && post.page === null && post.writer.memberId === query.id).map(viewOf), (post) => post.postId, query.after));
+  if (query.view === "person_comments") {
+    const theirs = feed.comments.filter((one) => one.state === "shown" && one.writer.memberId === query.id).reverse();
+    return answer(paged(theirs.map(({ id, postId, text }) => ({ commentId: id, postId, text, at: AT })), (row) => row.commentId, query.after));
+  }
   if (query.view !== "post" && query.view !== "comments") throw new Error(`Not read by these screens: ${query.view}`);
   const post = open.find((one) => one.id === query.id), below = feed.comments.filter((one) => one.postId === query.id);
   if (!post || (post.deleted && below.length === 0)) return refusal("FEED_NOT_FOUND");

@@ -2404,30 +2404,48 @@ export type Database = {
         Row: {
           author: string
           lesson_id: string
+          page_id: string | null
           published_at: string
           removed_at: string | null
           removed_by: string | null
+          team_id: string | null
         }
         Insert: {
           author?: string
           lesson_id?: string
+          page_id?: string | null
           published_at?: string
           removed_at?: string | null
           removed_by?: string | null
+          team_id?: string | null
         }
         Update: {
           author?: string
           lesson_id?: string
+          page_id?: string | null
           published_at?: string
           removed_at?: string | null
           removed_by?: string | null
+          team_id?: string | null
         }
         Relationships: [
+          {
+            foreignKeyName: "lessons_page_id_fkey"
+            columns: ["page_id"]
+            referencedRelation: "producer_pages"
+            referencedColumns: ["page_id"]
+          },
           {
             foreignKeyName: "lessons_removed_by_fkey"
             columns: ["removed_by"]
             referencedRelation: "member_profiles"
             referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "lessons_team_id_fkey"
+            columns: ["team_id"]
+            referencedRelation: "producer_claims"
+            referencedColumns: ["claim_id"]
           },
         ]
       }
@@ -9773,6 +9791,7 @@ export type Database = {
       }
       read_enquiry: { Args: { p_enquiry: string }; Returns: Json }
       read_feed: { Args: { p_query: Json }; Returns: Json }
+      read_feed_records: { Args: { p_after?: string }; Returns: Json }
       read_held_members: {
         Args: { p_after: string; p_view: string }
         Returns: Json
@@ -9789,6 +9808,7 @@ export type Database = {
       read_member_contact: { Args: { p_member_id: string }; Returns: Json }
       read_member_profile: { Args: { p_member_id: string }; Returns: Json }
       read_member_records: { Args: never; Returns: Json }
+      read_my_bottle_records: { Args: { p_after?: string }; Returns: Json }
       read_my_bottles_of_wine: {
         Args: { p_after?: string; p_edition_id?: string; p_wine_id: string }
         Returns: Json
@@ -9809,6 +9829,10 @@ export type Database = {
       read_my_requests: { Args: { p_after: string }; Returns: Json }
       read_my_standing: { Args: never; Returns: Json }
       read_my_wines: { Args: { p_query: Json }; Returns: Json }
+      read_person_comments: {
+        Args: { p_after?: string; p_member_id: string }
+        Returns: Json
+      }
       read_personal_bottle_history: {
         Args: { p_after?: string; p_bottle_id: string }
         Returns: Json
@@ -9822,6 +9846,7 @@ export type Database = {
       }
       read_watched_wines: { Args: never; Returns: Json }
       read_wine_merges: { Args: { p_cursor: string }; Returns: Json }
+      read_wine_review_records: { Args: { p_after?: string }; Returns: Json }
       read_wine_reviews: { Args: { p_query: Json }; Returns: Json }
       read_wine_story: {
         Args: {

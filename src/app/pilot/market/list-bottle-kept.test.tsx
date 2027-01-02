@@ -124,7 +124,7 @@ describe("what the form for a bottle keeps and says after a send, a lost answer 
     await send(page, "Send again");
     expect(server.sent[1]).toEqual(server.sent[0]);
     expect(page.textContent).not.toContain("Your bottle is listed");
-    expect(focused()).toBe("You listed this bottle here, and that listing has ended. You can list it again.");
+    expect(focused()).toBe("You listed this bottle here, and that listing has ended. To sell it here, you need a new one.");
     expect(named(page, "See that listing").getAttribute("href")).toMatch(/^\/pilot\/market\/listing\?id=/);
     expect(note(page)?.value).toBe("Kept cool");
     await send(page);

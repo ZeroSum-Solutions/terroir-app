@@ -301,7 +301,8 @@ test("a post names a wine, and a visitor reads it in the feed, on its own page a
 /** Each run leaves three invented members, one producer with its team, one wine, two posts and a comment. */
 test("a team writes as its producer's page, everybody reads it there, and only the team learns who wrote it", async ({ openSession, moderators }) => {
   test.setTimeout(360_000);
-  const ada = newcomer("Ada Manager"), bea = newcomer("Bea Writer"), mo = newcomer("Mo Reader"), tag = ada.handle.slice(-8);
+  // Names of this run alone: the feed still has what other runs wrote, and no answer to others than the team may name these two.
+  const tag = crypto.randomUUID().slice(0, 8), ada = newcomer(`Ada Manager ${tag}`), bea = newcomer(`Bea Writer ${tag}`), mo = newcomer("Mo Reader");
   const adaPage = await openSession(), beaPage = await openSession(), moPage = await openSession(), visitor = await openSession();
   for (const [page, person] of [[adaPage, ada], [beaPage, bea], [moPage, mo]] as const) {
     await signUp(page, person);
@@ -392,6 +393,11 @@ test("a team writes as its producer's page, everybody reads it there, and only t
     expect(all).toContain(`I will come and look. ${tag}`);
     for (const person of [ada, bea]) for (const trace of [person.name, person.handle]) expect(all).not.toContain(trace);
   }
+  // No list of what Bea posted has it, not even her own: such a list would say who wrote it.
+  for (const reader of [visitor, beaPage]) {
+    const hers = await reader.request.get(`/api/pilot/feed?view=person&id=${memberId}`);
+    expect([hers.status(), (await hers.json() as { body: { rows: unknown[] } }).body.rows]).toEqual([200, []]);
+  }
 
   // The team sees who acted, and its manager deletes what Bea wrote.
   await adaPage.goto(`/pilot/producers/manage?id=${pageId}`);
@@ -415,4 +421,105 @@ test("a team writes as its producer's page, everybody reads it there, and only t
   await expect(byBea.getByRole("link")).toHaveCount(0);
   expect((await readsFor(moPage, second)).text).toContain(`For members. ${tag}`);
   moderators.dismiss(mo.handle);
+});
+
+type Me = { accountId: string; profile: { memberId: string; profileVersion: number } };
+/** Each run leaves four invented members, nine posts, three comments and two blocks. */
+test("one person's posts stand on their page, and only a moderator gets their comments in one list", async ({ openSession, moderators }) => {
+  test.setTimeout(360_000);
+  const tag = crypto.randomUUID().slice(0, 8), ada = newcomer(`Ada Host ${tag}`), bea = newcomer(`Bea Poster ${tag}`), cleo = newcomer(`Cleo Guest ${tag}`), mo = newcomer(`Mo Moderator ${tag}`);
+  const adaPage = await openSession(), beaPage = await openSession(), cleoPage = await openSession(), moPage = await openSession(), visitor = await openSession();
+  const ids = new Map<Page, Me>();
+  for (const [page, person] of [[adaPage, ada], [beaPage, bea], [cleoPage, cleo], [moPage, mo]] as const) {
+    await signUp(page, person);
+    await signIn(page, person);
+    ids.set(page, await (await page.request.get("/api/pilot/people?view=me")).json() as Me);
+  }
+  const ask = async (page: Page, lane: string, command: object) => {
+    const sent = await page.request.post(`/api/pilot/${lane}`, { headers: { origin: new URL(page.url()).origin }, data: {
+      // The people lane takes a command's own fields beside these.
+      version: 1, accountId: ids.get(page)!.accountId, operationKey: crypto.randomUUID(), ...(lane === "people" ? command : { command }),
+    } });
+    return { status: sent.status(), answer: await sent.json() as { code?: string; postId: string; commentId: string } };
+  };
+  const tell = async (page: Page, lane: string, command: object) => {
+    const { status, answer } = await ask(page, lane, command);
+    expect(status, JSON.stringify(answer)).toBe(200);
+    return answer;
+  };
+  type Row = { postId: string; text: string; commentId: string; state?: string; replyTo?: string | null; kind?: string };
+  const list = async (page: Page, query: string) => {
+    const answer = await page.request.get(`/api/pilot/feed?${query}`);
+    const { code, body } = await answer.json() as { code?: string; body?: { rows: Row[] } };
+    return { status: answer.status(), code, rows: body?.rows ?? [] };
+  };
+  const write = (page: Page, text: string, audience = "everyone") => tell(page, "feed", { kind: "create_post", asPage: null, audience, text: `${text}. ${tag}`, wines: [], photos: null });
+  const say = (page: Page, postId: string, text: string, replyTo: string | null = null) => tell(page, "feed", { kind: "add_comment", postId, replyTo, text: `${text}. ${tag}` });
+  const { memberId, profileVersion } = ids.get(beaPage)!.profile, posts = `view=person&id=${memberId}`, comments = `view=person_comments&id=${memberId}`;
+  const texts = ({ rows }: { rows: Row[] }) => rows.map(({ text }) => text.replace(`. ${tag}`, ""));
+
+  // A new profile is for followers, and then so is what stands on its page.
+  await tell(beaPage, "people", { kind: "save_profile", expectedVersion: profileVersion, displayName: bea.name, audience: "everyone" });
+  for (const text of ["First", "Second", "Third", "Fourth"]) await write(beaPage, text);
+  await write(beaPage, "For members", "members");
+  await write(beaPage, "For followers", "followers"); // Nobody here follows her.
+  await write(beaPage, "For nobody else", "only_me");
+  const forEveryone = ["Fourth", "Third", "Second", "First"];
+  const open = await write(adaPage, "By Ada"), other = await write(cleoPage, "By Cleo");
+  const shut = await say(beaPage, open.postId, "Below the post of Ada");
+  const answer = await say(cleoPage, open.postId, "An answer to Bea", shut.commentId);
+  await say(beaPage, other.postId, "Below the post of Cleo");
+
+  // Bea's page shows three of them to Ada, and then the rest. Ada can't report from there.
+  await expectSoundPage(adaPage, `/pilot/people?id=${memberId}`, bea.name);
+  const part = adaPage.getByRole("region", { name: "Posts", exact: true }), cards = part.getByRole("article");
+  await expect(cards).toHaveText([/For members/, /Fourth/, /Third/]);
+  await press(adaPage, button(part, "Show more posts"));
+  await expect(cards).toHaveText([/For members/, /Fourth/, /Third/, /Second/, /First/]);
+  await expect(button(part, "Report this post")).toHaveCount(0);
+  expect(texts(await list(beaPage, posts))).toEqual(["For nobody else", "For followers", "For members", ...forEveryone]);
+  // A visitor gets what is for everyone, once they have said their age.
+  expect(await list(visitor, posts)).toMatchObject({ status: 403, code: "age_needed" });
+  await sayAge(visitor);
+  expect(texts(await list(visitor, posts))).toEqual(forEveryone);
+  await visitor.goto(`/pilot/people?id=${memberId}`);
+  await expect(visitor.getByRole("region", { name: "Posts", exact: true }).getByRole("article")).toHaveText([/Fourth/, /Third/, /Second/]);
+
+  // Her comments in one list are for a moderator alone: not for a visitor, another member or herself.
+  expect((await list(visitor, comments)).status).toBe(401);
+  for (const page of [adaPage, beaPage, moPage]) expect(await list(page, comments)).toMatchObject({ status: 404, code: "FEED_NOT_FOUND" });
+  moderators.appoint(mo.handle);
+  expect(texts(await list(moPage, posts))).toEqual(["For members", ...forEveryone]);
+  const found = await list(moPage, comments);
+  expect(texts(found)).toEqual(["Below the post of Cleo", "Below the post of Ada"]);
+  expect(found.rows.map(({ postId }) => postId)).toEqual([other.postId, open.postId]);
+
+  // Ada blocks Bea and has nothing of hers any more. What Bea wrote below Ada's post closes for everybody.
+  await tell(adaPage, "safety", { kind: "block", memberId });
+  expect(await list(adaPage, posts)).toMatchObject({ status: 200, rows: [] });
+  for (const page of [adaPage, cleoPage, moPage, visitor]) {
+    const below = await list(page, `view=comments&id=${open.postId}`);
+    expect(below.rows.map(({ state }) => state)).toEqual(["gone", "shown"]);
+    expect(below.rows[1]).toMatchObject({ commentId: answer.commentId, replyTo: below.rows[0].commentId });
+    expect(below.rows[0].commentId).not.toBe(shut.commentId);
+    // The id in its place is no comment's: it takes no answer and no report.
+    if (page === visitor) continue;
+    const { commentId } = below.rows[0];
+    expect(await ask(page, "feed", { kind: "add_comment", postId: open.postId, replyTo: commentId, text: "To nobody." })).toMatchObject({ status: 404, answer: { code: "FEED_NOT_FOUND" } });
+    expect(await ask(page, "safety", { kind: "report", item: { kind: "comment", id: commentId }, reason: "spam", note: null })).toMatchObject({ status: 404, answer: { code: "SAFETY_NOT_FOUND" } });
+  }
+  await cleoPage.goto(`/pilot/feed/post?id=${open.postId}`);
+  await expect(cleoPage.getByText("This comment isn't shown.")).toBeVisible();
+  await expect(cleoPage.getByText("Replying to a comment that isn't shown")).toBeVisible();
+  expect(texts(await list(moPage, comments))).toEqual(["Below the post of Cleo"]);
+  // Her own copy still has it, under its own id.
+  const mine = await list(beaPage, "view=records");
+  expect(mine.rows.filter(({ kind }) => kind === "comment").map(({ commentId }) => commentId)).toContain(shut.commentId);
+  expect(mine.rows.filter(({ kind }) => kind === "post")).toHaveLength(7);
+
+  // Whom she blocks finds nothing in either list, a moderator too.
+  await tell(beaPage, "safety", { kind: "block", memberId: ids.get(moPage)!.profile.memberId });
+  for (const query of [posts, comments]) expect(await list(moPage, query)).toMatchObject({ status: 200, rows: [] });
+  moderators.dismiss(mo.handle);
+  expect((await list(moPage, comments)).status).toBe(404);
 });

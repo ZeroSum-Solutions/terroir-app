@@ -2,6 +2,8 @@ import {
   claimIsAhead, CLAIM_WORDS_MAX, finishCommands, OUT_REASONS, preservationSchema, WASTE_REASONS, yearCommandSchema, type OutReason, type OwnBottle, type StockCommand, type WasteReason, type YearCommand,
 } from "@/domains/pilot/bottles/port";
 
+import { tidy } from "./claim-check";
+
 /** A corrected year changes no stock. It is here because it is recorded in the same way, one thing at a time. */
 export type StockAction = "open" | "draw" | "finish" | "out" | "year";
 export type StockField = "fate" | "reason" | "note" | "amount" | "vintageKind" | "vintageYear";
@@ -18,8 +20,6 @@ export function stockActions({ state, gone, canService }: Pick<OwnBottle, "state
 
 const isReason = (reason: string): reason is WasteReason => Object.hasOwn(WASTE_REASONS, reason);
 const isOutReason = (reason: string): reason is OutReason => Object.hasOwn(OUT_REASONS, reason);
-/** A tab and the breaks that some programs paste are a space. Other control characters than a new line go, and half letters. Null when nothing is left. */
-const tidy = (typed: string) => typed.replace(/[\t\v\f\u0085]/g, " ").replace(/(?!\n)[\p{Cc}\p{Cs}]/gu, "").trim() || null;
 function amountProblem(typed: string, remainingMl: number): string | null {
   const amount = Number(typed);
   if (!/^\d{1,6}$/.test(typed) || amount === 0) return "Write how many millilitres, like 150.";

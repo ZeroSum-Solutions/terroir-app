@@ -134,7 +134,7 @@ function Notes({ eventId, pour: { pourId, shownAt }, number, accountId, check, m
       <p ref={line} role="status" tabIndex={-1} className="text-control font-medium empty:hidden focus-ring">{said || (value === null && busy ? "Loading…" : "")}</p>
       {problem && !problem.ofMore && !isTwice ? <ClubsProblem problem={problem} of={`notes about ${about}`} onRetry={reread} /> : null}
       {sender.problem && !form && (own === null || ownHidden) ? <ClubsProblem problem={sender.problem} pressed={!filterFocused} /> : null}
-      {isReady && value.rows.length === 0 && !form && !hasFilter ? <p className="text-control text-ink-soft">{isShown ? "There are no notes yet." : mayWrite ? "You can write a note now. Others read it once this wine is shown." : "Notes show once this wine is shown."}</p> : null}
+      {isReady && value.rows.length === 0 && !form && !hasFilter ? <p className="text-control text-ink-soft">{isShown ? "There are no notes to read yet." : mayWrite ? "You can write a note now. Others read it once this wine is shown." : "Notes show once this wine is shown."}</p> : null}
       <ClubList list={notes} keyOf={({ noteId }) => noteId} more="Show more notes" filter={filter}>
         {(note) => (
           <div className="grid justify-items-start gap-xs py-xs">

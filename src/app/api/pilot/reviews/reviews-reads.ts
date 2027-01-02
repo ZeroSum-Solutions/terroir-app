@@ -1,9 +1,9 @@
 import type { z } from "zod";
 
 import { REVIEWS_REFUSALS, reviewsQuerySchema, reviewsViewAnswerSchema, type ReviewsQuery } from "@/domains/pilot/reviews/port";
-import { openConsumerReader } from "@/lib/pilot/public-read";
+import { openAccountReader, openConsumerReader } from "@/lib/pilot/public-read";
 import { NO_STORE } from "@/lib/pilot/scope-context";
-import { refuse, words } from "./reviews-answers";
+import { words } from "./reviews-answers";
 
 type Answer = z.infer<ReturnType<typeof reviewsViewAnswerSchema>>;
 type Read = { value: Answer } | Response;
@@ -21,7 +21,14 @@ function answerFor(query: ReviewsQuery, accountId: string | null): z.ZodType<Ans
   return reviewsViewAnswerSchema(query.view).refine((answer) => answer.accountId === accountId);
 }
 
-async function read(request: Request, query: ReviewsQuery): Promise<Read> {
+/** All that this person wrote, for a copy of their data. It is their own, so nobody asks their age, and there is nothing here for a visitor. */
+async function readRecords(query: Extract<ReviewsQuery, { view: "records" }>): Promise<Read> {
+  const account = await openAccountReader();
+  return account instanceof Response ? account
+    : account.read<Answer>("read_wine_review_records", { p_after: query.after ?? null }, answerFor(query, account.accountId), REFUSALS);
+}
+
+async function read(request: Request, query: Exclude<ReviewsQuery, { view: "records" }>): Promise<Read> {
   const args = { p_query: query }, reader = await openConsumerReader(request);
   if (reader instanceof Response) return reader;
   if (reader.member) return reader.member.read<Answer>("read_wine_reviews", args, answerFor(query, reader.member.accountId), REFUSALS);
@@ -35,8 +42,6 @@ export async function readReviews(request: Request): Promise<Response> {
   const asked = new URL(request.url).searchParams;
   const { data: query } = reviewsQuerySchema.safeParse(Object.fromEntries(asked));
   if (!query || asked.size !== Object.values(query).filter((value) => value !== undefined).length) return words("REVIEWS_REQUEST_INVALID", INVALID.message, INVALID.status);
-  // The copy of somebody's data has no function in the database yet.
-  if (query.view === "records") return refuse("SAFETY_NOT_OPEN");
-  const answer = await read(request, query);
+  const answer = await (query.view === "records" ? readRecords(query) : read(request, query));
   return answer instanceof Response ? answer : Response.json(answer.value, { headers: NO_STORE });
 }

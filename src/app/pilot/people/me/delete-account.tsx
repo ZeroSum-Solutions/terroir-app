@@ -11,31 +11,33 @@ import { SignedInAs, useWhose } from "../signed-in-as";
 import type { Leave } from "./use-leave";
 
 type Words = { title: string; what: string; stays: string; first: string; opener: string; last: string; keep: string; busy: string };
-const SHOWN = "Messages you sent stay with the people you wrote to, under the name “Former member”.", HIDDEN = "Messages you sent stay hidden from the people you wrote to.";
-const KEPT = "Wine and producer pages you added stay, and so do the amounts you offered sellers, without your name. Moderators keep a copy of anything that was reported, such as a post or your name. Your handle stays, so that nobody else gets it.";
+const SHOWN = "Messages you sent and your notes from club tastings stay with the people who could read them, under the name “Former member”.";
+/** Each profile has its own agreement, so this says nothing of an earlier one. */
+const HIDDEN = "Messages and tasting notes from this profile stay hidden from the people who could read them.";
+const KEPT = "Wine and producer pages you added stay, and so do posts you wrote for a producer's page, what you wrote about a club and its tastings, and the amounts you offered sellers, without your name. Moderators keep a copy of anything that was reported, such as a post or your name. Your handle stays, so that nobody else gets it.";
 /** Every lane deletes or ends its own part in the step that closes the profile. */
-const ENDS = "You leave your chats and producer teams, and a team without another manager ends.";
+const ENDS = "You leave your chats, clubs and producer teams. A club without another organiser closes, and a team without another manager ends.";
 const HOW_LONG = "We haven't decided yet how long we keep these.";
 const DELETE = { last: "Delete my account for good", keep: "Keep my account", busy: "Deleting…" };
 /** An account that joining made is deleted. One that was here before stays, and only the profile closes. */
 const WORDS: Record<"account" | "unfinished" | "profile", Words> = {
   account: {
     ...DELETE, title: "Delete your account", opener: "Delete my account",
-    first: "First download your data, copy any posts and reviews you want to keep, and delete messages that you don't want to stay. You can't do any of this afterwards.",
-    what: `You can't sign in again, and you can't undo this. Your name goes from your profile, and your follows end. Your posts, comments, reviews, listings, photos, watched wines and lesson progress are deleted. ${ENDS}`,
+    first: "First download your data, save any photos you want to keep, take your address off tastings you planned, and delete messages and tasting notes that you don't want to stay. You can't do any of this afterwards.",
+    what: `You can't sign in again, and you can't undo this. Your name goes from your profile, and your follows end. Your posts, comments, reviews, prices, listings, photos, watched wines and lesson progress are deleted. ${ENDS}`,
     stays: `${KEPT} Your bottles, age answers and agreements stay, and no other member can read them. Our sign-in log keeps your email address. ${HOW_LONG}`,
   },
   // It never had a profile, or the profile is closed and the account is still there. This page can't tell which.
   unfinished: {
     ...DELETE, title: "Delete this account", opener: "Delete this account",
-    first: "Download your data first. You can't do it afterwards.",
+    first: "Download your data first. If this account had a profile, join again to copy or delete your notes from club tastings. You can't do any of this afterwards.",
     what: "You can't sign in with it again, and its photos are deleted. You can't undo this.",
-    stays: `If it had a profile, messages sent from it stay, and you can't delete them afterwards. Its handle, age answers, agreements and bottles stay too, and no other member can read them. Our sign-in log keeps your email address. ${HOW_LONG}`,
+    stays: `If it had a profile, messages and tasting notes from it stay, and you can't delete them afterwards. Posts for a producer's page, words about clubs and amounts offered to sellers stay without a name. Its handle, age answers, agreements and bottles stay too, and no other member can read them. Our sign-in log keeps your email address. ${HOW_LONG}`,
   },
   profile: {
     title: "Close your profile", opener: "Close my profile", last: "Close my profile for good", keep: "Keep my profile", busy: "Closing…",
-    first: "First download your data, because your name, your lists, your listings and what you asked sellers go. Copy any posts and reviews you want to keep, and delete messages that you don't want to stay. You can't open them here afterwards.",
-    what: `You can't undo this. Your name goes, and your follows end. Your posts, comments, reviews, listings, watched wines and lesson progress are deleted, and so are photos you used only there. ${ENDS} Your sign-in, your bottles and any restaurant you work in stay as they are. You can join again, but with another handle.`,
+    first: "First download your data, because your name, your lists and most of what you wrote go. Save any photos you want to keep, take your address off tastings you planned, and delete messages and tasting notes that you don't want to stay. You can't open your messages here afterwards, and your notes only if you join again.",
+    what: `You can't undo this. Your name goes, and your follows end. Your posts, comments, reviews, prices, listings, watched wines and lesson progress are deleted, and so are photos you used only there. ${ENDS} Your sign-in, your bottles and any restaurant you work in stay as they are. You can join again, but with another handle.`,
     stays: `${KEPT} Your age answers and agreements stay, and no other member can read them. ${HOW_LONG}`,
   },
 };
@@ -70,7 +72,7 @@ function Leaving({ words, shared, accountId, cleared, leave, copying }: { words:
       <p>{shared} {words.stays}</p>
       <h3 className="mt-xs font-medium">Before you go</h3>
       <p>{words.first}</p>
-      {shared === SHOWN ? <p>To hide all your messages, take back your agreement first.</p> : null}
+      {shared === SHOWN ? <p>To hide all messages and tasting notes from this profile, take back your agreement first.</p> : null}
       {guard}
       {asking ? <Password words={words} accountId={accountId} leave={leave} why={why} copying={copying} onKeep={fold} /> : (
         <>

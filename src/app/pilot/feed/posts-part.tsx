@@ -1,53 +1,17 @@
 "use client";
 
-import { useId, useState, type ReactNode } from "react";
-import { flushSync } from "react-dom";
+import type { ReactNode } from "react";
 
-import { PressButton } from "@/components/terroir-ui/press-button";
-import { RISK_NOTICE } from "../people/form-parts";
-import { useFocusTrail } from "../people/use-focus-trail";
+import type { Post } from "@/domains/pilot/feed/port";
+import { ListPart, type ListPartProps } from "./list-part";
 import { PostCard } from "./post-card";
-import { useFirstNew, useRows, type ReadPosts } from "./use-rows";
-import { asItIs, isQuiet, useReader } from "./use-visitor";
 
-/** How many are there at first, so the rest of the page isn't far below. */
+/** So few at first that the rest of the page isn't far below. */
 const FIRST = 3;
 
-/**
- * Posts below something they are about, such as a wine, for a visitor too. It takes no room while there are none. Once somebody is
- * in it or was told of a failure, it stays, and then `empty` says that there is nothing to read. `read` stays the same between two draws.
- * `head` goes above the posts, once Terroir has opened them, and stays from then on. Another `turn` reads them again.
- */
-export function PostsPart({ read, accountId, empty, head = null, turn }: { read: ReadPosts; accountId: string | null; empty: string; head?: ReactNode; turn?: number }) {
-  const id = useId();
-  const { shown, refused, readAgain, growing, showMore } = useRows(read, useReader(accountId, turn), { about: asItIs });
-  const [isOpen, setOpen] = useState(false), [isKept, setKept] = useState(false), [hasOpened, setHasOpened] = useState(false);
-  const all = shown?.rows ?? [], rows = isOpen ? all : all.slice(0, FIRST);
-  const list = useFirstNew(rows.length, growing), trail = useFocusTrail();
-  const isLost = refused !== null && !isQuiet(refused);
-  if (isLost && !isKept) setKept(true);
-  if (shown && !hasOpened) setHasOpened(true);
-  const top = hasOpened ? head : null;
-  if (all.length === 0 && !isKept && top === null) return null;
+type Props = Omit<ListPartProps<Post>, "title" | "more" | "idOf" | "children" | "first"> & { first?: number; /** What goes beside the link to one post. */ children?: (post: Post) => ReactNode };
 
-  function more() {
-    if (rows.length === all.length) showMore();
-    // Those that are here already need no wait, so the focus goes to the first of them at once.
-    flushSync(() => setOpen(true));
-    if (rows.length < all.length) (list.current?.children[rows.length] as HTMLElement | undefined)?.focus({ preventScroll: true });
-  }
-  return (
-    <section aria-labelledby={id} tabIndex={-1} {...trail} onFocus={(event) => { trail.onFocus(event); setKept(true); }} className="grid gap-md outline-none">
-      <h2 id={id} className="font-serif text-heading-sm font-bold">Posts</h2>
-      {top}
-      {all.length > 0 || isLost ? null : <p role={shown || refused ? undefined : "status"} className="text-control text-ink-soft">{refused ? refused.message : shown ? empty : "Loading…"}</p>}
-      {rows.length > 0 ? <ul ref={list} tabIndex={-1} aria-labelledby={id} className="grid gap-md outline-none">{rows.map((post) => <li key={post.postId} tabIndex={-1} className="outline-none"><PostCard post={post} /></li>)}</ul> : null}
-      {isLost ? (
-        <div className="grid justify-items-start gap-sm">
-          <p role="alert" className={RISK_NOTICE}>{refused.message}</p>
-          <PressButton onClick={readAgain}>Try again</PressButton>
-        </div>
-      ) : rows.length < all.length || shown?.next ? <PressButton busy={growing} disabled={growing} className="justify-self-start" onClick={more}>{growing ? "Loading…" : "Show more posts"}</PressButton> : null}
-    </section>
-  );
+/** Posts below something that they are about, such as a wine. */
+export function PostsPart({ children, first = FIRST, ...rest }: Props) {
+  return <ListPart title="Posts" more="Show more posts" idOf={({ postId }) => postId} first={first} {...rest}>{(post) => <PostCard post={post}>{children?.(post)}</PostCard>}</ListPart>;
 }

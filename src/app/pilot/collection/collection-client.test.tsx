@@ -29,6 +29,56 @@ describe("private collection transitions", () => {
    expect([...container.querySelectorAll("a")].filter(link => link.textContent === "Bottles that left").map(link => link.getAttribute("href"))).toEqual([`/pilot/bottles?tenantId=${id(3)}`]);
   }
  });
+ it("gives a file of every history, for the person whose collection it is, also when no bottle is in it any more", async () => {
+  for (const actorUserId of [data.actorUserId, id(99)]) {
+   const saved = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+   vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL: () => "blob:histories", revokeObjectURL: () => {} }));
+   const rows = [{ bottleId: id(5), wine: { producerName: "Private Grower", wineName: "Private Cuvée", vintageKind: "year", vintageYear: 2021 }, capacityMl: 750, gone: true, entry: { kind: "close", entryId: id(30), at: "2026-10-10T12:00:00.000000Z", version: 3 } }];
+   const transport = vi.fn(async (url: string) => Response.json(url.startsWith("/api/pilot/bottles") ? { version: 1, accountId: actorUserId, view: "records", body: { rows, next: null } } : { ...data, bottles: [], photos: [] })); vi.stubGlobal("fetch", transport);
+   const { container } = await mount();
+   await act(async () => button(container, "Download all histories (CSV)").click()); await act(async () => { await new Promise(done => setTimeout(done)); });
+   expect(transport.mock.calls.map(([url]) => url)).toContain("/api/pilot/bottles?view=records");
+   expect(saved).toHaveBeenCalledTimes(actorUserId === data.actorUserId ? 1 : 0); saved.mockRestore();
+  }
+ });
+ describe("while that file is being read", () => {
+  const ALL = "Download all histories (CSV)", turn = () => act(async () => { await new Promise(done => setTimeout(done)); });
+  async function start() {
+   const saved = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {}), scrolled = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+   vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL: () => "blob:histories", revokeObjectURL: () => {} })); vi.stubGlobal("scrollY", 900);
+   const waiting: ((answer: Response) => void)[] = []; let checking = false;
+   vi.stubGlobal("fetch", vi.fn((url: string) => checking || url.startsWith("/api/pilot/bottles") ? new Promise<Response>(done => { waiting.unshift(done); }) : Promise.resolve(Response.json(data))));
+   const { container } = await mount();
+   await act(async () => { button(container, ALL).focus(); button(container, ALL).click(); });
+   const rows = [{ bottleId: id(5), wine: { producerName: "Private Grower", wineName: "Private Cuvée", vintageKind: "year", vintageYear: 2021 }, capacityMl: 750, gone: true, entry: { kind: "close", entryId: id(30), at: "2026-10-10T12:00:00.000000Z", version: 3 } }];
+   checking = true; const [file] = waiting;
+   return { container, saved, scrolled, file: async () => { file(Response.json({ version: 1, accountId: data.actorUserId, view: "records", body: { rows, next: null } })); await turn(); }, check: async (answer: Response) => { waiting[0](answer); await turn(); } };
+  }
+  it.each(["before", "after"])("a check of who is here that ends %s the file stops nothing, and puts the page back where it was", async when => {
+   const { container, saved, scrolled, file, check } = await start(), pressed = button(container, ALL);
+   await act(async () => collectionVisible()); vi.stubGlobal("scrollY", 0); expect(pressed.closest("[hidden][inert]")).not.toBeNull();
+   // Another return to the tab meanwhile finds the page hidden, and keeps the place from before.
+   await act(async () => collectionVisible()); if (when === "after") await file(); expect(scrolled).not.toHaveBeenCalled();
+   await check(Response.json(data)); if (when === "before") await file();
+   expect(button(container, ALL)).toBe(pressed); expect(pressed.closest("[hidden]")).toBeNull(); expect(saved).toHaveBeenCalledOnce(); expect(scrolled.mock.calls).toEqual([[0, 900]]);
+   expect(container.textContent).toContain("The download has started: 1 line about 1 bottle."); expect(document.activeElement).toBe(pressed);
+  });
+  it("saves nothing once the session changed, and the next page starts at its top", async () => {
+   const { container, saved, scrolled, file, check } = await start();
+   await act(async () => window.dispatchEvent(new Event("terroir:session-changed"))); await file(); await check(Response.json(data));
+   expect(saved).not.toHaveBeenCalled(); expect(container.textContent).not.toContain("The download has started"); expect(button(container, ALL).disabled).toBe(false); expect(scrolled).not.toHaveBeenCalled();
+  });
+  it.each(["account", "collection"])("keeps no place for another %s that a check finds", async kind => {
+   const { container, scrolled, check } = await start(); await act(async () => collectionVisible());
+   await check(Response.json(kind === "account" ? { ...data, actorUserId: id(90) } : { ...data, scope: { ...data.scope, tenantId: id(91) } }));
+   expect(container.querySelector("article")?.closest("[hidden]")).toBeNull(); expect(scrolled).not.toHaveBeenCalled();
+  });
+  it.each([401, 403])("keeps no place for whoever is here after a check said %i", async status => {
+   const { container, scrolled, check } = await start();
+   await act(async () => collectionVisible()); await check(Response.json({ error: "no" }, { status })); expect(container.querySelector("article")).toBeNull();
+   await act(async () => status === 403 ? button(container, "Try again").click() : void window.dispatchEvent(new Event("terroir:session-changed"))); await check(Response.json(data)); expect(container.querySelector("article")).not.toBeNull(); expect(scrolled).not.toHaveBeenCalled();
+  });
+ });
  it("persists selection of a contract-valid fixture bottle without trapping navigation", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json(data))); const { container } = await mount();
   await act(async () => button(container, "Move or add a photo").click());
@@ -253,6 +303,15 @@ async function pendingCollectionLocation() {
  expect(typeof settle).toBe("function");await act(async()=>view.root.unmount());roots.splice(roots.indexOf(view.root),1);
  return {settle,request};
 }
+it("keeps the person's place while a saved change is read again, also once there was a return to the tab",async()=>{
+ const scrolled=vi.spyOn(window,"scrollTo").mockImplementation(()=>{});let read:((response:Response)=>void)|undefined,waits=false;
+ vi.stubGlobal("fetch",vi.fn(async(_url:string,init?:RequestInit)=>init?.method==="POST"?Response.json(collectionLocationAck(collectionRequestSchema.parse(JSON.parse(String(init.body))))):waits?new Promise<Response>(done=>{read=done;}):Response.json(data)));
+ const {container}=await mount();await act(async()=>collectionVisible());
+ await act(async()=>button(container,"Grow your collection").click());await collectionFill(collectionField(container,"Place name"),"North wall");
+ waits=true;vi.stubGlobal("scrollY",700);await act(async()=>button(container,"Add this place").click());await collectionUntil(()=>read!==undefined);
+ expect(container.querySelector("article")!.closest("[hidden][inert]")).not.toBeNull();vi.stubGlobal("scrollY",0);
+ await act(async()=>read!(Response.json(data)));expect(container.querySelector("article")!.closest("[hidden]")).toBeNull();expect(scrolled.mock.calls).toEqual([[0,700]]);
+});
 it("settles an exact dispatched collection ACK after an ordinary provider route unmount",async()=>{
  const {settle,request}=await pendingCollectionLocation();expect(JSON.parse(localStorage.getItem(collectionStorageKey(data.actorUserId,data.scope.tenantId,data.scope.actorId))!).status).toBe("prepared");
  await act(async()=>settle(Response.json(collectionLocationAck(request))));

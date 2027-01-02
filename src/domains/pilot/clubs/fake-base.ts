@@ -67,6 +67,8 @@ export class FakeBase {
   /** The switches in `surface_switches`. */
   readonly switches = { club: true, club_event: true, event_note: true };
   protected readonly blocks = new Set<string>();
+  /** Key: the account that muted, then the other account. */
+  readonly mutes = new Set<string>();
   private readonly uses: { accountId: string; action: string; micros: number }[] = [];
   private readonly answers = new Map<string, { command: string; result: object }>();
   private last = 0;
@@ -100,6 +102,10 @@ export class FakeBase {
   }
   protected blocked(one: string, other: string): boolean {
     return this.blocks.has(`${one} ${other}`) || this.blocks.has(`${other} ${one}`);
+  }
+  /** Whether a mute takes what this person wrote out of a list. It never does once they show as a "Former member". */
+  protected muted(accountId: string, writer: FakeMember): boolean {
+    return this.mutes.has(`${accountId} ${writer.accountId}`) && this.personOf(writer.memberId).state !== "former";
   }
   protected joined(accountId: string): FakeMember {
     return this.isOff(accountId) ? refuse("SETUP_ACTOR_DISABLED") : this.openProfile(accountId) ?? refuse("PEOPLE_NOT_JOINED");

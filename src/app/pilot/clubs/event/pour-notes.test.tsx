@@ -118,7 +118,7 @@ describe("notes about a wine", () => {
     await pressOn(opener(1));
     expect([notes(1)[0].endsWith("Mine.Delete it"), button("Change it")]).toEqual([true, undefined]);
     await pressOn(opener(2));
-    expect([wine(2).includes("There are no notes yet."), button("Write a note")]).toEqual([true, undefined]);
+    expect([wine(2).includes("There are no notes to read yet."), button("Write a note")]).toEqual([true, undefined]);
   });
 
   it("keep what is typed while they are closed, and hold the way out of the page", async () => {

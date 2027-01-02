@@ -601,22 +601,32 @@ Two things are not there yet, so promise neither:
   gone then. `read_received_messages` still lists the message for 30 days, but no screen shows that list. A chat that was open on
   the page stays there to be reported.
 
-### Opening the Feed: posts and comments
+### Opening the Feed: posts first, then comments
 
 The Feed's pages and its place in the menu (Home) come with the code. Writing stays off until the owner of the database switches it
 on, once per environment. No migration does this.
 
-1. The database is at 0214 or later, and the code that runs has `/pilot/feed` and `/pilot/safety/desk`.
+1. The database is at 0242 or later, and the code that runs has `/pilot/feed` and `/pilot/safety/desk`.
 2. `e2e/pilot-feed.test.ts` passed for this commit on a local stack. There a post and a comment are each
    reported and hidden, and the photo is asked for again after hiding, blocking and deleting.
-3. Somebody is a moderator and looks at the desk. 0204 above says how to make one.
-4. As `postgres`:
-   `update public.surface_switches set is_on = true, changed_at = clock_timestamp() where kind in ('post', 'comment') and exists (select 1 from public.moderator_grants g where g.revoked_at is null and member_internal.moderator_refusal(g.actor_id) is null);`
-   It must say `UPDATE 2`. `UPDATE 0` means that nobody can work at the desk: no moderator, or only one who closed their
+3. On a local stack a moderator opened a suspended person's other posts from the case, reported one and hid it, for this commit.
+   Nothing by a producer's page was in that list. Two things can be missing. When one of the two blocked the other, the list is
+   empty, and another moderator has to look. And posts for followers only are in it only for a moderator who follows that person.
+4. Somebody is a moderator and looks at the desk. 0204 above says how to make one. They know these two:
+   - **A suspension takes nothing down.** The person can't post or send any more, and what they posted stays, with its photos, and so
+     does a photo that they put on a club. Hide each item that has to go.
+   - **A block takes no photo off a club.** Somebody who blocked the organiser who added it still sees it, as a visitor does. No page
+     says who added it, and a photo that went at that moment would.
+5. Posts, as `postgres`:
+   `update public.surface_switches set is_on = true, changed_at = clock_timestamp() where kind = 'post' and exists (select 1 from public.moderator_grants g where g.revoked_at is null and member_internal.moderator_refusal(g.actor_id) is null);`
+   It must say `UPDATE 1`. `UPDATE 0` means that nobody can work at the desk: no moderator, or only one who closed their
    profile, is suspended or has no age answer.
+6. Comments later, by a second statement. First a moderator did step 3 with a suspended person's comments, for this commit:
+   opened the list of them from the case (`read_person_comments`), reported one and hid it. Then the same `update` with
+   `kind = 'comment'`. It must say `UPDATE 1` too.
 
 To stop new posts and comments at once: `update public.surface_switches set is_on = false, changed_at = clock_timestamp() where kind in ('post', 'comment');`
-What was written stays readable. Deleting, sharing a post with fewer people, reporting and blocking go on. Until step 4 the page
+What was written stays readable. Deleting, sharing a post with fewer people, reporting and blocking go on. Until step 5 the page
 opens, and a post is refused with a reason in words.
 
 ### Migration 0215 on a database in use
@@ -644,7 +654,8 @@ functions, and the gate before a label photo is read.
 `is_party` of 0216, so they know lessons.
 
 - **Writing lessons starts switched off**, by the row `lesson` of `surface_switches`. Reading, finishing and removing need no switch.
-- **Only a moderator writes, and in the name of Terroir.** Any moderator can revise or remove any of these lessons.
+- **Only a moderator writes, and in the name of Terroir.** Any moderator can revise or remove any of these lessons. From 0243 on the team of a producer's page
+  writes lessons too, in the name of the page ("Migration 0243" below).
 - **A moderator who published a version of a lesson can't decide a report about it.** Two moderators are not enough by themselves: if
   one publishes a lesson and the other revises it, nobody is left to judge it. Each lesson needs a moderator who never published any
   version of it. Agree on one who doesn't write or revise lessons.
@@ -672,8 +683,9 @@ What was published stays readable, and can still be finished, reported, hidden a
 `member_profiles`. It replaces no function.
 
 - **It has no switch.** A watch is private and publishes nothing. A story shows only what is already open to everyone.
-- **A story holds what Terroir has today**: when the wine and each of its vintages were added, and each lesson by Terroir that names
-  the wine. What is hidden, removed or replaced leaves every story at once, and comes back when it is shown again.
+- **A story holds what Terroir has today**: when the wine was added, when a member added a vintage of it, and each lesson by Terroir that names
+  the wine. What is hidden, removed or replaced leaves every story at once, and comes back when it is shown again. Reviews and posts joined with 0234,
+  tastings and lessons by a producer's page with 0244.
 - **Only the watcher can see a watch.** It isn't in a report, and a moderator can't read it.
 - **What a member adds to a wine they watch is new to them too.** Nothing in the database says to a story who added it.
 - **A profile that closes loses its watches**, in the same transaction.
@@ -697,7 +709,7 @@ them, so they know listings and enquiries.
 - **The undo stops once a listing exists**, also one that ended, or a report or a decision about one, with
   `MARKET_LISTINGS_DOWN_REQUIRES_NO_ROWS`. From then on, repair forward.
 
-To open Market, once per environment. The database is at 0219 or later, the code that runs has `/pilot/market` and
+To open Market, once per environment. The database is at 0242 or later (before it, the id of a comment that isn't shown told whose listing closed), the code that runs has `/pilot/market` and
 `/pilot/safety/desk`, messages are switched on ("Opening the Inbox" above), and somebody is a moderator and looks at the desk. As `postgres`:
 `update public.surface_switches set is_on = true, changed_at = clock_timestamp() where kind in ('listing', 'listing_enquiry') and exists (select 1 from public.moderator_grants g where g.revoked_at is null and member_internal.moderator_refusal(g.actor_id) is null);`
 It must say `UPDATE 2`. `UPDATE 0` means that nobody can work at the desk.
@@ -918,7 +930,8 @@ changes. Nobody can save a review or a post while the indexes are built: 0.15 se
 - **People see what is there already.** Whoever watches a wine finds each review and post since their last look as new, also from before this migration.
 - **One limit, far off.** The list of watched wines takes about a millisecond for each new entry that it counts, and it counts at most a hundred for a
   wine. A call of the app is stopped after 8 seconds: some 7,000 new entries in one person's list. Each wine's own page still opens then, and
-  marking it as read there takes its entries out of the count. Reviews of a wine whose pages were merged take longer, but nothing merges pages yet.
+  marking it as read there takes its entries out of the count. Reviews of a wine whose pages were merged take longer. 0238 and 0244 moved this limit
+  much further off ("Migration 0244" below).
 - **The undo loses nothing and refuses nothing.** Reviews and posts stay where they were written and are gone from the stories. It waits for
   `wine_reviews` only. When somebody is saving or reading posts at that moment, it stops with `55P03` and has changed nothing: run it again.
 
@@ -999,12 +1012,81 @@ column of `wine_pages`, which is false on every page. It holds `wine_pages` and 
 - **The names of the page that went find nothing yet**, and a member who types them adds a second page again. `merged_names` in the consumer plan is to change that.
 - **The undo stops once anybody suggested or checked something**, with `WINE_MERGES_DOWN_REQUIRES_NO_ROWS`. Its down file may stop with `55P03`: it has changed nothing then, run it again.
 
+### Migration 0240 on a database in use
+
+0240 adds three functions that read: one's own posts, comments and followed wines, one's own reviews and prices, and every line of one's own bottles. It changes no
+table and no row, locks nothing, and its undo never stops. Code that asks for them goes live after the database.
+
+- **One bottle whose stored history has a gap stops the whole file of bottles**, with `BOTTLE_HISTORY_INCOMPLETE`, as it stops the page of that bottle. Mend that history; the file never leaves
+  it out in silence.
+- **A file of bottles that was begun before one of the person's collections closed can stop** with `BOTTLES_REQUEST_INVALID`. Begun again, it has the bottles of the others.
+
+### Migration 0241 on a database in use
+
+0241 changes what readers can notice of a suspension that was decided on something without its writer's name: a post by a producer's page, a price, or anything by
+a "Former member". It changes no table and no row, locks nothing, and its undo never stops. Nothing in the app has to change with it.
+
+- **Listings of somebody who is suspended over such an item alone are open again at once.** Buyers can ask and offer there, and until the suspension ends the seller
+  can only decline an offer or end the listing. A suspension over something with their name on it pauses them as before.
+- **A report about a price reads `acted`** where it read `reversed`, when the suspension over it was lifted early. So does one about somebody who had left before
+  the lift.
+- **The undo turns both back at once.**
+
+### Migration 0242 on a database in use
+
+0242 adds the lists that moderation needs before posts and comments are switched on ("Opening the Feed" above). It changes no table and adds one row, the
+allowance `moderate`. It locks nothing.
+
+- **Everybody can open one person's posts as a list**, visitors too. It shows what they could open one by one. Posts by a producer's page are left out for
+  everybody, and nothing says so.
+- **Only a moderator can open one person's comments as a list.** Somebody with very many comments below posts that the moderator can't open takes longest: 18,000 of
+  them, below 5,000 such posts, took 1.5 seconds on a test machine.
+- **A moderator's reports count under `moderate`, 120 an hour.** The other twenty are for members, and for them nothing changes.
+- **The id of a comment that isn't shown changes once.** A page that somebody had open still finds its place with the real one.
+- **Before the undo, switch `comment`, `listing` and `listing_enquiry` off.** After it, comments that aren't shown give their real id again. The undo may stop with
+  55P03 while somebody writes. Nothing has changed then, and it can be run again. Nothing that somebody wrote is lost. Somebody who was paging through comments just then may have to open the post again.
+
+### Migration 0243 on a database in use
+
+0243 lets the team of a producer's page write lessons as the page. It adds two columns to `lessons`, both empty, and three acts to `producer_history`. No stored
+row changes. It locks `lessons`, `producer_pages`, `producer_claims` and `producer_history` for a moment, and reads `lessons` and `producer_history` once for their new checks.
+
+- **Lessons for a page start at once where `lesson` and `producer_page` are both on.** To publish or revise one needs both. Either one off stops it, and `lesson`
+  stops Terroir's own too. Removing a lesson needs neither.
+- **Readers never learn who wrote for a page**, and the team learns it from its history alone. These columns hold it: `lesson_versions.published_by`,
+  `lessons.removed_by`, `producer_history.by_member`, `author_member_id` and `author_actor_id` of `content_reports`, and `member_internal.requests.actor_id`. Never give one out, a count by it, or a list that
+  goes by it. A moderator who opens a report doesn't see the name either, and can hide the lesson or dismiss the report.
+- **These lessons aren't in a wine's story before 0244**, and somebody who watches the wine isn't told of them.
+- **Nobody who is or was with the page can judge a report about its lessons**, a moderator included. The query of 0217 above finds these lessons too.
+- **Hiding a page hides its lessons**, from its own team as well. The team still finds their titles in the list of what it wrote, and can remove them. Ending a team over a false claim hides what that team wrote for good.
+  A team that just ends leaves its lessons, and nobody can change or remove them then: a moderator hides one that has to go.
+- **Switch `producer_page` and `lesson` off in a statement each.** Writing for a page holds both, so one statement for the two can end in a deadlock while people
+  write, and then it turned nothing off.
+- **The undo stops once there is such a lesson**, also a removed one, or a row about one in a team's history, with `PRODUCER_LESSONS_DOWN_REQUIRES_NO_ROWS`. From
+  then on, repair forward.
+
+### Migration 0244 on a database in use
+
+0244 puts tastings and lessons by a producer's page into the story of a wine, and makes the list of watched wines faster. It adds and changes no table, no index
+and no row, and it locks none. Three inner functions go and others take their place, so somebody who reads a story in that very moment may see an error once.
+
+- **People see what is there already.** Whoever watches a wine finds each tasting and each page's lesson since their last look as new, also from before this migration.
+- **A tasting is in the story for those who find it among the tastings of the wine**, and for nobody else. One for the club alone is there for its members. A
+  wine that is still covered is in nobody's story, for the organisers neither, until it is shown. A tasting that is cancelled leaves every story.
+- **What a wine's page says of itself is now what its own page says.** A page from the catalog is no longer "Added by a member", and its vintages from the catalog have no entry of
+  their own. So some stories get shorter, and that of one such vintage can be empty. After two pages were merged, the page and each year stand under the earliest day.
+- **The list of watched wines asks who may read once for each writer, page and club.** With 20,000 new entries by 2,000 people in 200 wines, the most that it counts, it took
+  1.7 seconds here instead of 3.9. By 20,000 different people it would still take about 4. With 20,000 new reviews of wines whose pages were merged it took 2 seconds
+  instead of 16. Only somebody who reviewed both pages still costs a question for each review, and some 10,000 of those in one list would reach the 8 seconds after
+  which a call is stopped. What a moderator hides leaves the list at once, as before.
+- **The undo loses nothing and refuses nothing.** Tastings and lessons stay where they were written and are gone from the stories.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235`, `0236`, `0237`, `0238` and `0239`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235`, `0236`, `0237`, `0238`, `0239`, `0240`, `0241`, `0242`, `0243` and `0244`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] Public sign-up is off in Auth: `GET /auth/v1/settings` answers `"disable_signup": true`, also after the last change to Auth's settings.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.

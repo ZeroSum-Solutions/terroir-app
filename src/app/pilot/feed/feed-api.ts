@@ -33,9 +33,14 @@ export const readWinePosts = ({ wineId, editionId }: PickedWine, after: string |
   read("wine", { id: wineId, ...(editionId === null ? {} : { editionId }), ...from(after) }, signal);
 /** And for the posts that one producer's page wrote. */
 export const readPagePosts = (pageId: string, after: string | null, signal?: AbortSignal) => read("producer", { id: pageId, ...from(after) }, signal);
+/** And for what one person wrote under their own name. */
+export const readPersonPosts = (memberId: string, after: string | null, signal?: AbortSignal) => read("person", { id: memberId, ...from(after) }, signal);
 export const readPost = (id: string, signal?: AbortSignal) => read("post", { id }, signal);
 /** One page of what the reader may see below a post, oldest first. */
 export const readComments = (id: string, after: string | null, signal?: AbortSignal) => read("comments", { id, ...from(after) }, signal);
+
+/** One page of what one person wrote below posts, newest first. For moderators. */
+export const readPersonComments = (memberId: string, after: string | null, signal?: AbortSignal) => read("person_comments", { id: memberId, ...from(after) }, signal);
 
 /**
  * Sends one command, once, and never throws. A refusal keeps the server's own words. No answer, or one that doesn't prove that

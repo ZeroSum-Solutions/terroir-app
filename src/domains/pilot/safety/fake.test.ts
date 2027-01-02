@@ -405,6 +405,20 @@ describe("decisions", () => {
     expect((await read(bo, { view: "reports" })).rows).toMatchObject([{ kind: "comment", outcome: "waiting" }, { kind: "post", outcome: "reversed" }]);
   });
 
+  it("never tells of a lift to whoever reported something that readers see without its writer's name", async () => {
+    const price = { kind: "wine_price" as const, id: uuid(732) }, pages = { kind: "post" as const, id: uuid(733) };
+    safety.put({ ...price, writer: member(ana), text: "EUR 12" });
+    safety.put({ ...pages, writer: member(ana), text: "Ours", asPage: { pageId: uuid(734), name: "Example Estate" } });
+    for (const item of [post, price, pages]) {
+      await send(bo, reporting(item));
+      await decide(mod, { action: "suspend", rule: "spam", days: null }, item);
+    }
+    await decide(mod, { action: "lift" });
+    const { rows } = await read(bo, { view: "reports" });
+    expect(rows.map(({ outcome }) => outcome).sort()).toEqual(["acted", "acted", "reversed"]);
+    expect(rows.find(({ kind }) => kind === "wine_price")?.outcome).toBe("acted");
+  });
+
   it("ends a suspension when its time has passed, and still counts it as acted on", async () => {
     await decide(mod, { action: "suspend", rule: "spam", days: 7 });
     expect(await read(ana, { view: "standing" })).toMatchObject({ suspension: { rule: "spam" } });
@@ -425,6 +439,28 @@ describe("decisions", () => {
     const found = await read(mod, { view: "case", item: post });
     expect(found.about).toBeNull();
     expect(JSON.stringify(found)).not.toContain(uuid(901));
+  });
+
+  it("never tells of a lift to whoever reported what is left of a closed profile, because that would say who it is now", async () => {
+    const note = { kind: "event_note" as const, id: uuid(735) }, now = { kind: "member_profile" as const, id: uuid(901) };
+    safety.put({ ...note, writer: member(ana), text: "Plums", insiders: [bo] });
+    safety.profiles.get(member(ana))!.closed = true;
+    safety.join({ accountId: ana, memberId: uuid(901), handle: "back", displayName: "Back" });
+    for (const item of [note, now]) {
+      await send(bo, reporting(item));
+      await decide(mod, { action: "suspend", rule: "spam", days: null }, item);
+    }
+    await decide(mod, { action: "lift" }, now);
+    const { rows } = await read(bo, { view: "reports" });
+    expect(Object.fromEntries(rows.map(({ kind, outcome }) => [kind, outcome]))).toMatchObject({ event_note: "acted", member_profile: "reversed" });
+  });
+
+  it("still tells of a lift from before the writer left", async () => {
+    await send(bo, reporting());
+    await decide(mod, { action: "suspend", rule: "spam", days: null });
+    await decide(mod, { action: "lift" });
+    Object.assign(safety.profiles.get(member(ana))!, { closed: true, closedAt: "2030-01-01T00:00:00.000000Z" });
+    expect((await read(bo, { view: "reports" })).rows).toMatchObject([{ outcome: "reversed" }]);
   });
 
   it("names the moderator as they were then, and nobody once that profile is closed", async () => {

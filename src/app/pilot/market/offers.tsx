@@ -32,7 +32,7 @@ export function WhatNow({ side, listing: { bottleGone, state }, wineChanged }: {
   const next = [
     isOver ? null : "Settle payment and handover between the two of you, in your chat. Terroir takes no part in either.",
     isBuyer ? "When you have the bottle, add it to your collection yourself. Nothing moves it there." : null,
-    isBuyer || isOver ? null : `When it’s done, say so at “Your listing”. If it falls through, ${bottleGone ? "take the listing down" : "show the listing again"} there.`,
+    isBuyer || isOver ? null : `When it’s done, say so at “Your listing”. If it falls through, ${bottleGone ? "take the listing down there" : "show the listing again there, or take it down"}.`,
     isBuyer || bottleGone ? null : // An ended listing no longer follows its bottle, so these words are true before and after it is taken out.
       isOver ? "Ending the listing took nothing out of your collection. If the bottle is still there and sealed, you can take it out on its page." : "The bottle stays in your collection until you take it out. Do that after you’ve said that the sale is done.",
   ].filter((words) => words !== null);
@@ -237,7 +237,7 @@ export function TheirOffer({ listing, enquiry, offer, ...rest }: {
     <>
       <p className="text-body-lg font-semibold">{theirOfferWords(offer)}</p>
       {offer.state === "accepted" ? <WhatNow side="selling" listing={listing} wineChanged={offer.wineChanged} /> : null}
-      {waits && !canAccept && listing.state === "expired" ? <p className="text-control">List the bottle again before you accept this.</p> : null}
+      {waits && !canAccept && listing.state === "expired" ? <p className="text-control">You can accept this only once the bottle is on show again.</p> : null}
       {waits && listing.wine === null && listing.state === "open" ? <p className="text-control">You can’t accept this while the wine’s page can’t be shown.</p> : null}
       <AskedSteps {...rest} of={enquiry} state={stateOf(offer)} about={personWords(enquiry.buyer)} steps={steps} />
     </>

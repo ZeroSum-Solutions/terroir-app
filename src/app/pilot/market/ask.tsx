@@ -76,7 +76,7 @@ function AskForm({ listingId, command: { send, busy, problem, doubt }, isLate, t
     <form noValidate aria-labelledby={`${id}-title`} onSubmit={(event) => void submit(event)} className="grid justify-items-start gap-sm">
       <div>
         <h2 id={`${id}-title`} className="font-serif text-subheading font-bold"><label htmlFor={id}>Ask the seller</label></h2>
-        <p id={`${id}-hint`} className="text-control text-ink-soft">The seller reads this and can open a chat with you to answer. You can ask once about each listing, and make an offer after that.</p>
+        <p id={`${id}-hint`} className="text-control text-ink-soft">The seller can read this. An answer comes in a chat with them, but not every seller answers. You can ask once about each listing, and make an offer after that.</p>
       </div>
       <textarea
         id={id} ref={field} name="words" rows={3} disabled={busy} value={typed} onChange={({ target }) => { onType(target.value); setWrong(null); }}

@@ -37,7 +37,7 @@ describe("one's own listings", () => {
     const page = await show(<MyListings />);
     const [open, over, down] = rows(page).map(({ textContent }) => textContent);
     expect(open).toContain("On show until January 25, 2027.1 question, 1 offer waits");
-    expect(over).toContain("Its days are over, so it’s off show.");
+    expect(over).toContain("Its days are over, so it’s off show until you save it again.");
     expect(down).toContain("You took this down.");
     expect(over).not.toMatch(/question|offer waits/);
     await server.world.addMember("Carl Sample", uuid(3));

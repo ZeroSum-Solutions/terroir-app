@@ -213,7 +213,7 @@ export function createMarketWorld(clock: () => number = () => Date.now()): Marke
     const act = MARKET_ACTS[kind];
     uses = uses.filter((use) => now() - use.at < HOUR);
     const refusal = actRefusal({
-      signedIn: true, joined: me.joined, ageConfirmed: me.ageConfirmed, consented: me.consent === "given", suspended: me.suspended,
+      signedIn: true, joined: me.joined, ageConfirmed: me.ageConfirmed, consented: me.consent === "given", suspended: me.suspended !== false,
       switchedOn: !off.has(act.kind),
       underAllowance: uses.filter((use) => use.by === me && use.action === act.action).length < MARKET_HOURLY_ALLOWANCES[act.action],
     });

@@ -122,8 +122,7 @@ insert into public.messages(chat_id,writer_id,text,wine_id,edition_id,written_at
 insert into public.wine_page_links(owner_tenant_id,release_id,wine_id,linked_by) values(pg_temp.key(501),pg_temp.key(502),pg_temp.wine('bare'),pg_temp.actor(1));
 set local session_replication_role=origin;
 select is(pg_temp.short(pg_temp.story(1,pg_temp.wine('bare')))||' / '||pg_temp.short(pg_temp.story(2,pg_temp.wine('bare')))||' / '||pg_temp.short(pg_temp.visit(pg_temp.wine('bare'))),'page / page / page','a message and a link stay out of the story, for everyone');
-select is((select string_agg(distinct m[1],' ' order by m[1]) from pg_proc p cross join lateral regexp_matches(p.prosrc,'public\.([a-z_]+)','g') m where p.proname in ('story_entries','watch_view','story_view')),
- 'lesson_versions lessons wine_page_editions wine_pages wine_watches','a story reads these tables, and none of bottles, messages, links or collections');
+-- Which tables a story reads stands in 0244_story_tastings.sql, for all of its functions.
 
 -- Watching.
 select is(pg_temp.set(1,100,'watch',pg_temp.wine('hill')),jsonb_build_object('version',1,'operationKey',pg_temp.key(100),'replayed',false,'kind','watch','wineId',pg_temp.wine('hill'),'outcome','done'),'watched');

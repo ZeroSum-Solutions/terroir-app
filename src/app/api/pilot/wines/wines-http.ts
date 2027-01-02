@@ -15,7 +15,7 @@ const BODY_LIMIT = 32768;
 const NOTHING_SAVED = "Terroir can't answer right now, and this try saved nothing. Try again in a moment.";
 const MAYBE_SAVED = "We don't know if this was saved. Look at the wine again before you send another request.";
 
-/** The app may reach a server before the migration that brings the function (0208 and 0209). Then nothing ran. */
+/** The app may reach a server before the migration that brings the function (0208, 0209 or 0239). Then nothing ran. */
 const isMissing = (error: unknown): boolean => error instanceof MemberCallFailed && (error.cause as { code?: unknown } | undefined)?.code === "PGRST202";
 
 /** POST /api/pilot/wines. The body never says who is asking: that is the owner of the session, as Auth names them now. */

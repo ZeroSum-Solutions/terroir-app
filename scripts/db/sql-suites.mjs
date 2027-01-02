@@ -65,6 +65,11 @@ const MEMBER_MIGRATIONS = [
   "0237_bottle_claims",
   "0238_member_check_plans",
   "0239_wine_merges",
+  "0240_member_records",
+  "0241_unsigned_items",
+  "0242_person_posts",
+  "0243_producer_lessons",
+  "0244_story_tastings",
 ];
 /** Down files of member migrations that build on the stock functions of 0197, and of 0237, which replaces one of theirs; the last one first. */
 const STOCK_AFTER_0197 = ["supabase/migrations/down/0237_bottle_claims.down.sql", "supabase/migrations/down/0228_personal_wine_year.down.sql", "supabase/migrations/down/0227_personal_bottle_out.down.sql"];
@@ -88,6 +93,11 @@ const REFUSALS = {
   "0236_club_events": { error: "CLUB_EVENTS_DOWN_REQUIRES_NO_ROWS", rows: {
     "a tasting": "insert into public.club_events(club_id,title,audience,blind,starts_local,time_zone,minutes,starts_at,ends_at,changed_by) values(gen_random_uuid(),'x','club',false,now()::timestamp,'Europe/Lisbon',60,now(),now()+interval '1 hour',gen_random_uuid());",
     "a cancelled tasting": "insert into public.club_events(club_id,title,audience,blind,starts_local,time_zone,minutes,starts_at,ends_at,changed_by,cancelled_at) values(gen_random_uuid(),'x','club',false,now()::timestamp,'Europe/Lisbon',60,now(),now()+interval '1 hour',gen_random_uuid(),now());",
+  } },
+  "0243_producer_lessons": { error: "PRODUCER_LESSONS_DOWN_REQUIRES_NO_ROWS", rows: {
+    "a page's lesson": "insert into public.lessons(author,page_id,team_id) values('producer',gen_random_uuid(),gen_random_uuid());",
+    "a page's lesson that is removed": "insert into public.lessons(author,page_id,team_id,removed_at,removed_by) values('producer',gen_random_uuid(),gen_random_uuid(),clock_timestamp(),gen_random_uuid());",
+    "a team's history of one": "insert into public.producer_history(team_id,act,by_member,item_id) values(gen_random_uuid(),'lesson_deleted',gen_random_uuid(),gen_random_uuid());",
   } },
   "0239_wine_merges": { error: "WINE_MERGES_DOWN_REQUIRES_NO_ROWS", rows: {
     "a suggestion": "insert into public.wine_merges(goes_id,stays_id,suggested_by) values(gen_random_uuid(),gen_random_uuid(),gen_random_uuid());",

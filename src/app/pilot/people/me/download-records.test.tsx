@@ -75,8 +75,8 @@ describe("a copy of one's own data", () => {
     const { page } = await open();
     await download(page);
     expect(files[0].name).not.toMatch(/ada/iu);
-    expect(visible(page)).toContain("One file with your profile, your followers, who you follow and who asked to follow you, messages you sent, your listings, what you asked sellers with your latest offer, your age answers");
-    expect(visible(page)).toContain("It doesn't hold your email address, your bottles, requests you sent that still wait, or anything else you did here, such as posts, comments, reviews and photos. If you can't see a part of a listing now, such as words a moderator hid, the file names it as left out.");
+    expect(visible(page)).toContain("One file with your profile, your followers, who you follow and who asked to follow you. It has what you wrote: posts, comments, messages, reviews with their earlier versions, prices, notes from club tastings, your listings, and what you asked sellers with your latest offer. It also has the wines you watch, your age answers");
+    expect(visible(page)).toContain("It doesn't hold your email address, your bottles, requests you sent that still wait, or anything else you did here, such as your photos and clubs. If you can't see a part of something now, such as words a moderator hid in a listing, the file names it as left out.");
     const { workspaceId } = await contents();
     expect([...page.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toContain(`/pilot/collection?tenantId=${workspaceId}`);
   });
@@ -86,7 +86,7 @@ describe("a copy of one's own data", () => {
     await as(account, { kind: "delete_account", currentPassword: "an invented password" });
     const { page } = await open(account);
     expect(visible(page)).toContain("You don't have a profile");
-    expect(visible(page)).toContain("One file with messages you sent, your age answers with your country, each time you agreed to the member terms or took that back, and the handle of each profile you closed.It doesn't hold your email address, your bottles, or anything else you did here, such as posts, comments, reviews and photos.");
+    expect(visible(page)).toContain("One file with messages you sent, your age answers with your country, each time you agreed to the member terms or took that back, and the handle of each profile you closed.It doesn't hold your email address, your bottles, or anything else you did here, such as posts, comments, reviews, photos and notes from club tastings. If you wrote such notes, join again to copy or delete them.");
     await download(page);
     expect(await contents()).toMatchObject({ joined: false, closedProfiles: [{ handle: "ada" }], consents: [{ agreed: true }] });
     expect(await contents()).not.toHaveProperty("followers");
@@ -125,14 +125,31 @@ describe("what they wrote to others", () => {
   // Its wine's page is hidden, and the listing opens.
   const unnamed = { ...asked, enquiryId: crypto.randomUUID(), listing: { ...asked.listing, wine: null } };
   const unseen = { ...asked, enquiryId: crypto.randomUUID(), hidden: true, words: null, offer: null, listing: null };
+  const [postId, commentId, mediaId, reviewId, noteId, eventId, pageId] = Array.from({ length: 7 }, () => crypto.randomUUID());
+  const post = { kind: "post", postId, asPage: null, audience: "everyone", text: "Opened tonight.", photos: [{ mediaId, description: "A glass" }], wines: [{ wineId, editionId }], at, changedAt: null, hidden: false };
+  const feed = [
+    [post, { kind: "comment", commentId, postId, replyTo: null, text: "Still young.", at, hidden: true }],
+    [{ ...post, postId: pageId, asPage: pageId, photos: [], wines: [] }, { kind: "like", item: { kind: "post", id: postId }, at }, { kind: "follow", target: { kind: "wine_page", id: wineId }, at }],
+  ];
+  const about = { wineId, editionId, wine, hidden: false }, review = { kind: "review", reviewId, ...about, halfStars: 9, text: "Better with air.", audience: "only_me", writtenAt: at, changedAt: at, current: true };
+  const other = { ...review, reviewId: crypto.randomUUID(), wine: null, hidden: true, text: null, changedAt: null, current: false }, earlier = { kind: "earlier_version", reviewId, halfStars: 6, text: "Closed.", at };
+  const seen = { kind: "price", priceId: crypto.randomUUID(), ...about, price, shop: "Bodega Ejemplo", seenOn: "2026-12-29", addedAt: at };
+  // The earlier version is on the page after its review.
+  const reviews = [[other, review], [earlier, seen, { ...seen, wine: null, hidden: true }]];
+  const time = { startsAt: at, startsLocal: "2026-12-30T11:00", timeZone: "Europe/Madrid", endsAt: at, endsLocal: "2026-12-30T12:00" };
+  const note = { noteId, eventId, pourId: crypto.randomUUID(), title: "Six from one hill", time, wine, words: "Plums", halfStars: 7, writtenAt: at }, covered = { ...note, title: null, wine: null, halfStars: null };
   /** Two pages of each list. Another cursor than the one it gave answers nothing. */
-  const answer = (query: URLSearchParams): object => {
-    const view = query.get("view"), after = query.get("after"), cursor = `${view}-${next}`;
-    const page = <T,>(one: T, two: T) => ({ rows: after === null ? [one] : after === cursor ? [two] : [], next: after === null ? cursor : null });
+  const answer = (query: URLSearchParams, lane: string): object => {
+    const view = query.get("view"), after = query.get("after"), cursor = `${lane}-${view}-${next}`;
+    const pages = ([one, two]: object[][]) => ({ rows: after === null ? one : after === cursor ? two : [], next: after === null ? cursor : null });
+    const page = (one: object, two: object) => pages([[one], [two]]);
+    if (lane === "feed") return { body: pages(feed) };
+    if (lane === "reviews") return { body: pages(reviews) };
     switch (view) {
       case "records": { const { rows, next: more } = page(first, second); return { messages: rows, next: more }; }
-      case "mine": return { body: page<object>(shown, hidden) };
-      case "enquiries": return { body: query.get("side") === "buying" ? { rows: after === null ? [asked, unnamed] : page<object>({}, unseen).rows, next: page({}, {}).next } : page({}, {}) };
+      case "my_notes": return { body: page(note, covered) };
+      case "mine": return { body: page(shown, hidden) };
+      case "enquiries": return { body: query.get("side") === "buying" ? pages([[asked, unnamed], [unseen]]) : page({}, {}) };
       default: return { body: { ...shown, listingId: query.get("id"), listingVersion: 1, note: "Kept lying down.", history: [], own: { ...shown.own, historyIds: [] }, enquiryId: null } };
     }
   };
@@ -150,24 +167,57 @@ describe("what they wrote to others", () => {
     expect(said(page)).toEqual([STARTED]);
   });
 
-  it("holds the messages of a profile that is closed, and doesn't ask for listings then", async () => {
+  it("has posts, comments, likes and what they follow, each with its own words", async () => {
+    const { page } = await open();
+    server.lane = answer;
+    await download(page);
+    const { posts, comments, likes, followedPages } = await contents();
+    const held = { postId, forProducerPage: null, audience: "everyone", text: "Opened tonight.", photos: [{ mediaId, description: "A glass" }], wines: [{ wineId, editionId }], postedAt: at, changedAt: null, hiddenByModerator: false };
+    expect({ posts, comments, likes, followedPages }).toEqual({
+      posts: [held, { ...held, postId: pageId, forProducerPage: pageId, photos: [], wines: [] }],
+      comments: [{ commentId, postId, replyTo: null, text: "Still young.", writtenAt: at, hiddenByModerator: true }],
+      likes: [{ kind: "post", id: postId, likedAt: at }], followedPages: [{ kind: "wine_page", id: wineId, since: at }],
+    });
+  });
+
+  it("has reviews in stars with what each said before, prices, and notes from tastings", async () => {
+    const { page } = await open();
+    server.lane = answer;
+    await download(page);
+    const { reviews: written, prices, tastingNotes } = await contents();
+    const mine = { reviewId, wineId, editionId, wine, stars: 4.5, text: "Better with air.", audience: "only_me", writtenAt: at, changedAt: at, hiddenByModerator: false, replacedByLaterReview: false, leftOut: [] };
+    const bought = { priceId: seen.priceId, wineId, editionId, wine, price, shop: "Bodega Ejemplo", seenOn: "2026-12-29", addedAt: at, hiddenByModerator: false, leftOut: [] };
+    const noted = { noteId, eventId, pourId: note.pourId, tasting: "Six from one hill", time, wine, stars: 3.5, words: "Plums", writtenAt: at, leftOut: [] };
+    expect({ written, prices, tastingNotes }).toEqual({
+      written: [
+        { ...mine, reviewId: other.reviewId, wine: null, text: null, changedAt: null, hiddenByModerator: true, replacedByLaterReview: true, earlierVersions: [], leftOut: ["wine"] },
+        { ...mine, earlierVersions: [{ stars: 3, text: "Closed.", writtenAt: at }] },
+      ],
+      prices: [bought, { ...bought, wine: null, hiddenByModerator: true, leftOut: ["wine"] }],
+      tastingNotes: [noted, { ...noted, tasting: null, wine: null, stars: null, leftOut: ["tasting", "wine"] }],
+    });
+  });
+
+  it("holds the messages of a profile that is closed, and asks for nothing else then", async () => {
     const { page } = await open(await server.world.addAccount());
     server.lane = answer;
     await download(page);
     expect(await contents()).toMatchObject({ joined: false, messages: [first, second] });
-    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/market"))).toBe(false);
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => /pilot\/(market|feed|reviews|clubs)/.test(String(url)))).toBe(false);
   });
 
-  it.each(["records", "mine", "listing", "enquiries"])("asks no further for someone who signs out while the %s are read", async (view) => {
+  const READS = ["inbox records", "market mine", "market listing", "market enquiries", "feed records", "reviews records", "clubs/events my_notes"];
+  const nameOf = (query: URLSearchParams, lane: string) => `${lane} ${query.get("view")}`;
+  it.each(READS)("asks no further for someone who signs out while %s is read", async (read) => {
     const { page } = await open(), slow = later();
-    server.lane = answer;
-    let isThere = false;
+    let asked = "", isThere = false;
+    server.lane = (query, lane) => { asked = nameOf(query, lane); return answer(query, lane); };
     server.onRead = async (reply) => {
-      const given = await reply(), body = await given.clone().json() as Record<string, unknown>;
-      if (body.view === view && !("membership" in body)) { isThere = true; await slow.wait; }
+      const given = await reply();
+      if (asked === read) { isThere = true; await slow.wait; }
       return given;
     };
-    const asks = () => vi.mocked(fetch).mock.calls.filter(([url]) => /pilot\/(inbox|market)/.test(String(url))).length;
+    const asks = () => vi.mocked(fetch).mock.calls.filter(([url]) => /pilot\/(inbox|market|feed|reviews|clubs)/.test(String(url))).length;
     await click(button(page, NAME));
     await act(async () => { await vi.waitFor(() => expect(isThere).toBe(true)); });
     server.account = null;
@@ -180,15 +230,15 @@ describe("what they wrote to others", () => {
 
   it("stops when a page leads back to itself", async () => {
     const { page } = await open();
-    server.lane = (query) => query.get("view") === "records" ? { messages: [first], next } : answer(query);
+    server.lane = (query, lane) => lane === "inbox" ? { messages: [first], next } : answer(query, lane);
     await download(page);
     expect([files, said(page)]).toEqual([[], [FAILED]]);
   });
 
-  it.each(["records", "mine", "listing", "enquiries"])("makes no file when the %s can't be read, or are about someone else", async (view) => {
+  it.each(READS)("makes no file when %s can't be read, or is about someone else", async (read) => {
     const { page } = await open();
     for (const spoiled of [{ accountId: crypto.randomUUID() }, { view: "other" }]) {
-      server.lane = (query) => ({ ...answer(query), ...(query.get("view") === view ? spoiled : {}) });
+      server.lane = (query, lane) => ({ ...answer(query, lane), ...(nameOf(query, lane) === read ? spoiled : {}) });
       await download(page);
       expect([files, said(page)]).toEqual([[], [FAILED]]);
     }
