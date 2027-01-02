@@ -216,6 +216,17 @@ describe("reading producers", () => {
     expect(await get(`?view=page&id=${pageId}`)).toEqual({ status: 200, ...whole("page", mine) });
   });
 
+  // The database gives it to everybody until 0249, and from then on to the managers of the page alone.
+  it.each([4, null])("takes a page that gives somebody who can't save it the version %s", async (pageVersion) => {
+    const page = { ...bodies.page.page, pageVersion };
+    replies.set(PUBLIC, says(whole("page", { accountId: null, body: { page, me: null } })));
+    expect(await get(`?view=page&id=${pageId}`, saidYes())).toMatchObject({ status: 200, body: { page: { pageVersion } } });
+    await signIn();
+    joined(true);
+    replies.set(READ, says(whole("page", { body: { page, me: { ...me, role: "writer" } } })));
+    expect(await get(`?view=page&id=${pageId}`)).toMatchObject({ status: 200, body: { page: { pageVersion } } });
+  });
+
   it("doesn't take one page or team for another", async () => {
     const other = { ...card, pageId: third };
     replies.set(PUBLIC, says(whole("page", { accountId: null, body: { ...bodies.page, page: { ...bodies.page.page, pageId: third } } })));
