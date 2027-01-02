@@ -37,7 +37,7 @@ schema lane in that plan.
 
 In the app, each behind its switch in `surface_switches`: members, posts and comments, wine pages, Inbox,
 Learn, Story, Market (0219), Producers (0220), and reviews and prices on a wine page (0222). Clubs has its
-screens, but keeps nothing yet: its tables and its two addresses are still to be connected.
+screens, but keeps nothing yet: its tables are still to be built, and its two addresses to be connected.
 
 - A wine page says how such a wine usually tastes, what goes with it, how to serve it, and tells of its region, vintage and grapes. That is
   worked out from the page's facts by `src/domains/pilot/wines/guide/`. Its texts are general notes that nobody in the trade has checked yet.
