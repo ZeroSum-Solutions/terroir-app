@@ -156,7 +156,8 @@ export function matchesLearnResult({ operationKey, command }: LearnRequest, resu
 
 /* ---------------------------------------------------------------- Reads: the query of GET /api/pilot/learn */
 
-const after = z.string().min(1).max(200).optional();
+/** What `next` said. The database takes no NUL. */
+const after = z.string().min(1).max(200).refine((mark) => !mark.includes("\u0000")).optional();
 export const learnQuerySchema = z.discriminatedUnion("view", [
   /**
    * Every lesson, or those that name one wine. With an edition: those about the wine whatever the vintage, and about that one.

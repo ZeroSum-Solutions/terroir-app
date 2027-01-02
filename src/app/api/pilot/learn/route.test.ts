@@ -252,7 +252,7 @@ describe("reading lessons", () => {
     expect(await get(`?view=lesson&id=${lessonId}`, saidYes())).toEqual({ status: 404, code: "LEARN_NOT_FOUND", message: LEARN_REFUSALS.LEARN_NOT_FOUND.message });
   });
 
-  it.each(["", "?view=toString", "?view=lesson", "?view=lesson&id=1", `?view=lesson&id=${lessonId}&id=${third}`, "?view=lessons&accountId=1", "?view=lessons&after=", `?view=lessons&editionId=${editionId}`, "?view=finished&after=a&after=b"])(
+  it.each(["", "?view=toString", "?view=lesson", "?view=lesson&id=1", `?view=lesson&id=${lessonId}&id=${third}`, "?view=lessons&accountId=1", "?view=lessons&after=", "?view=lessons&after=next%00", "?view=finished&after=%00", "?view=authoring&after=%00", `?view=lessons&editionId=${editionId}`, "?view=finished&after=a&after=b"])(
     "is refused when no screen asks it: %s", async (query) => {
       await signIn();
       expect(await get(query, saidYes())).toEqual({ status: 400, code: "LEARN_REQUEST_INVALID", message: "Something in this request isn't right." });
