@@ -171,6 +171,30 @@ describe("Inbox ChatList search and quick filters", () => {
     });
   });
 
+  it("tells a producer's page from a club and from a person, and finds both by what stands on the row", async () => {
+    const [page, other] = [await server.world.addPage("Bodega Uno"), await server.world.addPage("Quinta Dos")];
+    await server.world.joinTeam(page, server.ana);
+    await server.world.joinTeam(other, server.ana);
+    for (const pageId of [page, other]) {
+      const { messageId, chatId } = await run(server.world, server.bo, { kind: "send", to: { kind: "page", pageId, from: server.bo.memberId }, text: "Do you ship?", wine: null, photos: [] });
+      // A page that hasn't answered still waits when the message was taken back, and a person doesn't.
+      if (pageId === page) await run(server.world, server.bo, { kind: "delete", messageId });
+      else await run(server.world, server.ana, { kind: "send", to: { kind: "as_page", chatId, from: server.ana.memberId }, text: "We do", wine: null, photos: [] });
+    }
+    await server.world.openChat(server.ana, server.bo);
+    await openInbox("chats");
+    expect([...filterSelect()!.querySelectorAll("option")].map((option) => option.textContent)).toEqual(["All chats (3)", "Unread (1)", "Producers (2)", "Direct (1)", "Waiting for an answer (1)"]);
+    await chooseFilter("producers");
+    expect(rows()).toEqual([expect.stringContaining("Quinta Dos"), expect.stringContaining("Bodega Uno")]);
+    await chooseFilter("waiting");
+    expect(rows()).toEqual([expect.stringContaining("Bodega Uno")]);
+    await chooseFilter("direct");
+    expect(rows()).toEqual([expect.stringContaining("Ana")]);
+    await chooseFilter("all");
+    await typeSearch("producer not answered");
+    expect(rows()).toEqual([expect.stringContaining("Bodega Uno")]);
+  });
+
   it("indexes attached wines alongside message text so wine queries match", async () => {
     await server.world.follow(server.ana, server.bo);
     await server.world.follow(server.bo, server.ana);

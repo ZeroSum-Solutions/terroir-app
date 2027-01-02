@@ -4,7 +4,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, ty
 import { flushSync } from "react-dom";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { isRoom } from "@/domains/pilot/inbox/port";
+import { isPageChat, isRoom } from "@/domains/pilot/inbox/port";
 import type { Person } from "@/domains/pilot/people/port";
 
 import { focusIsFree } from "../../safety/free-focus";
@@ -184,7 +184,7 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
             <Fragment key={message.messageId}>
               {isNewDay ? <li className={styles.day}>{day}</li> : null}
               <li data-message={message.messageId} data-mine={message.mine || undefined} tabIndex={-1} className="focus-ring">
-                <MessageItem message={message} time={time} accountId={accountId} name={by ? nameOf(by) : name} writer={isNamed ? by : null} inRoom={inRoom} isSeen={message.messageId === seenByOther} onDeleted={onDeleted} onApart={onApart} onTurn={onTurn} />
+                <MessageItem message={message} time={time} accountId={accountId} name={by ? nameOf(by) : name} writer={isNamed ? by : null} audience={inRoom ? "room" : isPageChat(chat) ? (chat.state === "closed" ? "past" : "page") : "one"} isSeen={message.messageId === seenByOther} onDeleted={onDeleted} onApart={onApart} onTurn={onTurn} />
               </li>
             </Fragment>
           );

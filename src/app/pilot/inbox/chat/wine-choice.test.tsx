@@ -445,7 +445,7 @@ describe("a message with a wine that waits for the person", () => {
     await addPhoto();
     await run(server.world, server.ana, { kind: "leave", chatId, onlyRequest: false });
     await press("Send");
-    expect(page()).toContain("If you write to them again, this goes along without its photos.");
+    expect(page()).toContain("If you write again, this goes along without its photos.");
     await follows("Write to them again");
     await press("Send");
     expect(sentWines().at(-1)).toEqual(wine);

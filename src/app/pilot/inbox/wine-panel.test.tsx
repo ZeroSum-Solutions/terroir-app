@@ -116,6 +116,20 @@ describe("sending a wine from its page", () => {
     expect(kept(chatId).wine).toMatchObject({ wineId, editionId: young });
   });
 
+  it("goes to a producer too, also before anybody has answered there", async () => {
+    const { world, ana, bo } = server, pageId = await world.addPage("Bodega Uno");
+    await world.joinTeam(pageId, ana);
+    const { chatId } = await run(world, bo, { kind: "send", to: { kind: "page", pageId, from: bo.memberId }, text: "Hello", wine: null, photos: [] });
+    await open();
+    expect(chats()).toEqual(["Bodega UnoProducer"]);
+    await press("Bodega Uno");
+    expect(went.push.mock.calls).toEqual([[chatHref(chatId)]]);
+    await cleanup();
+    await world.leaveTeam(pageId, ana);
+    await open();
+    expect(chats()).toEqual([]);
+  });
+
   it("offers only chats that one can write in, and says how to write to somebody new", async () => {
     await write(server.world, server.bo, server.ana, "Hello");
     await open();

@@ -10,7 +10,7 @@ import { sendInbox, type ResultOf } from "../inbox-api";
 import { isOver, keepAgain, onKeptAgain } from "../signed-in";
 import { useRecheckOnce } from "../use-inbox-list";
 import {
-  answered, asked, carryWords, doubt, EMPTY, emptyPlace, keepOutbox, moveOutbox, onUnsentChange, openOutbox, outcomeOf, setOff, settled, toChange, withOutcome, type ChosenWine, type Outbox,
+  answered, asked, carryWords, doubt, EMPTY, emptyPlace, isFirst, keepOutbox, moveOutbox, onUnsentChange, openOutbox, outcomeOf, setOff, settled, toChange, withOutcome, type ChosenWine, type Outbox,
   type Outgoing, type Place, type SendCommand,
 } from "./outbox";
 
@@ -43,7 +43,7 @@ export const useKeptFromLoss = (waits: boolean) => useLeaveGuard(waits, staysInT
 /** A first message that was left here without an answer is not sent by itself: the person may think otherwise by now. */
 function reopen(accountId: string, place: Place): Outbox {
   const box = openOutbox(accountId, place);
-  return place.startsWith("with=") ? asked(box) : box;
+  return isFirst(place) ? asked(box) : box;
 }
 
 /**
@@ -139,7 +139,9 @@ export function useOutbox(accountId: string, place: Place, onSettled: (sent: Res
     const { operationKey, command, sent, outcome } = answer;
     const isKept = current.current.entries.some((entry) => entry.operationKey === operationKey);
     // One that the person has taken out since has arrived all the same, and the page has to show it.
-    const isFromHere = sent.ok && (where.current === `id=${sent.value.chatId}` || (command.to.kind === "member" && where.current === `with=${command.to.memberId}`));
+    const { to } = command;
+    const first = to.kind === "member" ? `with=${to.memberId}` : to.kind === "page" ? `page=${to.pageId}` : null;
+    const isFromHere = sent.ok && (where.current === `id=${sent.value.chatId}` || where.current === first);
     if (outcome !== null && isKept) mark(operationKey, outcome);
     if (outcome !== null && (isKept || isFromHere)) told.current(sent.ok ? sent.value : null);
     // What waits behind it can go now.

@@ -19,15 +19,17 @@ import { GONE_WORDS, nameOf, wineHref } from "../inbox-words";
 import { useInboxCommand } from "../use-inbox-command";
 import styles from "./chat.module.css";
 
+/** The other person, everybody in a club, everybody who runs a producer's page, or whoever ran it while a chat went on that is over. */
+export type Audience = "one" | "room" | "page" | "past";
 export type MessageItemProps = {
   message: Message | RoomMessage | TeamMessage; /** When it was written. */ time: string; accountId: string; /** Who wrote it, in words, when it isn't the reader. */ name: string;
-  /** The same person, where their name stands above it: in a room, over the first of what they wrote in a row. */ writer?: Person | null; /** It is in the room of a club. */ inRoom?: boolean;
+  /** The same person, where their name stands above it: in a room, over the first of what they wrote in a row. */ writer?: Person | null; /** Who reads it beside the reader. */ audience?: Audience;
   /** The other person has seen it, and none of the reader's own after it. */ isSeen: boolean;
   onDeleted: (messageId: string) => void; /** The reader blocked or muted who wrote it, or may have. */ onApart: () => void; /** The reader opened or closed a long one. */ onTurn: () => void;
 };
 
 /** One message, with what can be done about it behind a button of its own. A letter that is typed below them doesn't draw them all again. */
-export const MessageItem = memo(function MessageItem({ message, time, accountId, name, writer = null, inRoom = false, isSeen, onDeleted, onApart, onTurn }: MessageItemProps) {
+export const MessageItem = memo(function MessageItem({ message, time, accountId, name, writer = null, audience = "one", isSeen, onDeleted, onApart, onTurn }: MessageItemProps) {
   /** Null before it was ever open. */
   const [open, setOpen] = useState<boolean | null>(null);
   const more = useRef<HTMLButtonElement>(null);
@@ -65,7 +67,7 @@ export const MessageItem = memo(function MessageItem({ message, time, accountId,
       {/* What was typed in a report stays there also while this is closed. */}
       {open || (open === false && !mine) ? (
         <div ref={about} id={id} hidden={!open} className={styles.about}>
-          {mine ? <Delete messageId={message.messageId} inRoom={inRoom} hasPhotos={photos.length > 0} accountId={accountId} onDeleted={onDeleted} onClose={() => { setOpen(false); more.current?.focus(); }} />
+          {mine ? <Delete messageId={message.messageId} audience={audience} hasPhotos={photos.length > 0} accountId={accountId} onDeleted={onDeleted} onClose={() => { setOpen(false); more.current?.focus(); }} />
             : (
               <div className={styles.ways}>
                 <ReportButton item={{ kind: "message", id: message.messageId }} accountId={accountId} />
@@ -83,7 +85,8 @@ function Writer({ person }: { person: Person }) {
     ? <Link href={`/pilot/people?id=${person.memberId}`} prefetch={false} className={`${styles.writer} focus-ring`}><bdi>{person.displayName}</bdi></Link> : <p className={styles.writer}>{nameOf(person)}</p>;
 }
 
-function Delete({ messageId, inRoom, hasPhotos, accountId, onDeleted, onClose }: { messageId: string; inRoom: boolean; hasPhotos: boolean; accountId: string; onDeleted: (messageId: string) => void; onClose: () => void }) {
+const GOES_FOR = { one: "both of you", room: "everybody here", page: "you and everybody who runs the page", past: "everybody" } as const satisfies Record<Audience, string>;
+function Delete({ messageId, audience, hasPhotos, accountId, onDeleted, onClose }: { messageId: string; audience: Audience; hasPhotos: boolean; accountId: string; onDeleted: (messageId: string) => void; onClose: () => void }) {
   const { send, busy, problem } = useInboxCommand(accountId);
   const question = useRef<HTMLDivElement>(null);
   useEffect(() => { question.current?.focus(); }, []);
@@ -97,7 +100,7 @@ function Delete({ messageId, inRoom, hasPhotos, accountId, onDeleted, onClose }:
   }
   return (
     <div ref={question} role="group" tabIndex={-1} aria-label="Delete this message?" className={`${styles.question} focus-ring`}>
-      <p>Delete this message? It goes for {inRoom ? "everybody here" : "both of you"}{hasPhotos ? ", and its photos with it" : ""}. {inRoom ? "Some of them" : "They"} may have read it.</p>
+      <p>Delete this message? It goes for {GOES_FOR[audience]}{hasPhotos ? ", and its photos with it" : ""}. {audience === "past" ? "It may have been read." : `${audience === "one" ? "They" : "Some of them"} may have read it.`}</p>
       {problem ? <SheetProblem>{problem.words}</SheetProblem> : null}
       <div className={styles.actions}>
         <PressButton tone="danger" busy={busy} onClick={() => void remove()}>{busy ? "Deleting…" : "Delete"}</PressButton>

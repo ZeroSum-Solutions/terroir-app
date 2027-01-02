@@ -41,6 +41,14 @@ describe("what an open page holds of a chat", () => {
     expect(ids(withNewest(deep, answer([], null)))).toBe("");
   });
 
+  it("goes on when somebody gives the first answer for a producer's page, to whom much may have been written by then", () => {
+    const toPage = (state: "waiting" | "open" | "closed") => ({ chatId: "c", other: { state: "page", pageId: "b", name: "Bodega Uno" }, state, at: at(59), unread: 0 }) as const;
+    const waiting = { ...deep, chat: toPage("waiting") };
+    expect(ids(withNewest(waiting, { ...answer([5, 6, 7], "before 5"), chat: toPage("open"), seenByOther: null }))).toBe("m1 m2 m3 m4 m5 m6 m7");
+    expect(ids(withNewest(waiting, { ...answer([5, 6], "before 5"), chat: toPage("closed"), seenByOther: null }))).toBe("m5 m6");
+    expect(ids(withNewest({ ...deep, chat: { ...deep.chat, state: "waiting" } as typeof deep.chat }, answer([5, 6], "before 5")))).toBe("m5 m6");
+  });
+
   it("is the answer alone when nothing lies before that, so that whoever left no other sign goes", () => {
     const all = withNewest(null, answer([1, 2, 3], null));
     expect(ids(withNewest(all, answer([2, 3, 4], null)))).toBe("m2 m3 m4");

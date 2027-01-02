@@ -1,4 +1,4 @@
-import type { InboxRead } from "@/domains/pilot/inbox/port";
+import { isPageChat, type InboxRead } from "@/domains/pilot/inbox/port";
 
 export type ChatAnswer = InboxRead<"chat">;
 /** What an open page holds of a chat: an unbroken stretch of messages up to the newest one, oldest first. */
@@ -8,11 +8,12 @@ export type HeldChat = { me: string; chat: ChatAnswer["chat"]; messages: ChatAns
  * The stretch after the newest messages were read again. The answer replaces everything from its oldest message on, so what
  * was deleted leaves the page. The page starts over from the answer when nothing lies before it, because then it is all there is:
  * in a room, somebody whose messages the reader doesn't find any more leaves no other sign. Also when nothing it held is in there,
- * because then something is missing in between, and when the chat or the other person is not what they were.
+ * because then something is missing in between, and when the chat or the other person is not what they were. The first answer to what
+ * waits at a producer's page changes nothing that was read before, and there can be much of that.
  */
 export function withNewest(held: HeldChat | null, { me, chat, messages, next, seenByOther }: ChatAnswer): HeldChat {
   const fresh = { me, chat, messages, next, seenByOther };
-  if (held === null || next === null || held.chat.state !== chat.state || held.chat.other.state !== chat.other.state) return fresh;
+  if (held === null || next === null || (held.chat.state !== chat.state && !(isPageChat(chat) && held.chat.state === "waiting" && chat.state === "open")) || held.chat.other.state !== chat.other.state) return fresh;
   const known = new Set(held.messages.map(({ messageId }) => messageId));
   if (!messages.some(({ messageId }) => known.has(messageId))) return fresh;
   const older = held.messages.filter(({ at }) => at < messages[0].at);
