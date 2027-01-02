@@ -6,7 +6,7 @@ import { cleanup } from "@/test/render";
 
 import ProducersPage from "./page";
 import { ProducerPage } from "./producer-page";
-import { accept, alertText, button, comeBack, dialog, endTest, lost, press, pretendProducers, refusal, run, settle, show, text, type, type Who } from "./producers-test-helpers";
+import { accept, alertText, button, comeBack, dialog, endTest, holdAnswers, leaves, lost, postBy, press, pretendProducers, refusal, run, settle, show, text, type, type Who } from "./producers-test-helpers";
 import { WinePanel } from "./wine-panel";
 
 const router = vi.hoisted(() => ({ replace: vi.fn() }));
@@ -40,6 +40,16 @@ describe("a producer's page", () => {
     expect(page.textContent).toContain("Nobody from this producer runs this page now.");
     expect(page.querySelector("li a")?.getAttribute("href")).toBe(`/pilot/wines?id=${wineId}`);
     expect(document.querySelectorAll("button")).toHaveLength(0);
+  });
+
+  it("goes on at the name of the wines when a second try brings none", async () => {
+    const pageId = await add("Bodega Ejemplo");
+    // The page is read first, then its wines.
+    server.nextRead = [undefined, lost()];
+    await open(<ProducerPage id={pageId} />);
+    button("Try again")!.focus();
+    await press("Try again");
+    expect([button("Try again"), text().includes("No wine names it yet."), document.activeElement?.textContent]).toEqual([undefined, true, "Wines"]);
   });
 
   it("shows the team's words and photos, that it is a test, and nobody of the team", async () => {
@@ -281,6 +291,148 @@ describe("a producer's page", () => {
     await open(<ProducerPage id={pageId} />, ana);
     expect(document.querySelector("a")?.getAttribute("href")).toBe("/pilot/people/me");
     expect(router.replace).not.toHaveBeenCalled();
+  });
+});
+
+describe("the posts of the page", () => {
+  const WRITE = "Write as Bodega Ejemplo", KEEP = "Close, and keep what you wrote here", WORDS = "We start picking on Monday.";
+  const words = () => document.querySelector("textarea");
+  let pageId: string;
+  beforeEach(async () => {
+    pageId = await add("Bodega Ejemplo");
+    await accept(server.world, ana.accountId, pageId);
+    server.posts = [postBy(pageId, "The harvest is in.")];
+  });
+  async function typed() {
+    await open(<ProducerPage id={pageId} />, ana);
+    await press(WRITE);
+    await type(words()!, WORDS);
+  }
+
+  it("stand above the wines for everyone, and say only that somebody on the team wrote them", async () => {
+    const bo = await server.world.join("bo_test");
+    for (const who of [null, bo]) {
+      const page = await open(<ProducerPage id={pageId} />, who);
+      expect([...page.querySelectorAll("h2")].map((title) => title.textContent).filter((title) => title === "Posts" || title === "Wines")).toEqual(["Posts", "Wines"]);
+      expect(page.querySelector("article article")?.textContent).toMatch(/^Bodega EjemploPosted by a team member.*The harvest is in\./);
+      expect([button(WRITE), page.innerHTML.includes(ana.memberId)]).toEqual([undefined, false]);
+      await cleanup();
+    }
+  });
+
+  it("take no room before the database has them, also for the team", async () => {
+    server.posts = null;
+    await open(<ProducerPage id={pageId} />, ana);
+    expect([text().includes("Posts"), button(WRITE)]).toEqual([false, undefined]);
+  });
+
+  it("are written by a manager and by a writer, and show at once", async () => {
+    const bo = await server.world.join("bo_test");
+    await run(server.world, ana.accountId, { kind: "invite", pageId, memberId: bo.memberId, role: "writer" });
+    await run(server.world, bo.accountId, { kind: "answer_invite", pageId, accept: true });
+    for (const who of [ana, bo]) {
+      await open(<ProducerPage id={pageId} />, who);
+      await press(WRITE);
+      await type(words()!, WORDS);
+      await act(async () => document.querySelector<HTMLInputElement>('input[value="everyone"]')!.click());
+      await press("Post");
+      expect([dialog(), text().split(WORDS).length - 1, text().includes("The post is shared.")]).toEqual([null, who === ana ? 1 : 2, true]);
+      await cleanup();
+    }
+  });
+
+  it("keep unsent words for somebody who can't write for the page any more, when they left its team and when a moderator hid it", async () => {
+    const bo = await server.world.join("bo_test");
+    await run(server.world, ana.accountId, { kind: "invite", pageId, memberId: bo.memberId, role: "manager" });
+    await run(server.world, bo.accountId, { kind: "answer_invite", pageId, accept: true });
+    for (const end of [() => server.world.setHidden(pageId, true), () => run(server.world, bo.accountId, { kind: "remove_member", pageId, memberId: ana.memberId })]) {
+      await server.world.setHidden(pageId, false);
+      await typed();
+      await end();
+      await comeBack();
+      // The sheet stays as it is, and so does what it promises.
+      expect([dialog()?.open, words()?.value]).toEqual([true, WORDS]);
+      await press(KEEP);
+      expect([dialog(), words()?.value, words()?.readOnly, button(WRITE), await leaves()]).toEqual([null, WORDS, true, undefined, false]);
+      await press("Remove them");
+      expect([words(), await leaves()]).toEqual([null, true]);
+      await cleanup();
+    }
+  });
+
+  it("offer nothing to write with on a hidden page, whose team still reads them", async () => {
+    await server.world.setHidden(pageId, true);
+    await open(<ProducerPage id={pageId} />, ana);
+    expect([text().includes("A moderator hid this page."), text().includes("The harvest is in."), button(WRITE)]).toEqual([true, true, undefined]);
+  });
+
+  it("go with the session they were read in, until the page knows who is here", async () => {
+    await open(<ProducerPage id={pageId} />, ana);
+    const answer = holdNextRead();
+    await act(async () => { window.dispatchEvent(new Event("terroir:session-changed")); });
+    await settle();
+    expect(document.body.innerHTML).not.toContain("The harvest is in.");
+    await answer();
+    expect(text()).toContain("The harvest is in.");
+  });
+
+  it("let somebody drop their words and leave while nobody can say who is here", async () => {
+    await typed();
+    await press(KEEP);
+    server.nextRead = [lost()];
+    await comeBack();
+    expect([await leaves(), words()?.closest("[hidden]")]).toEqual([false, undefined]);
+    await press("Clear what I typed");
+    expect(await leaves()).toBe(true);
+    await press("Try again");
+    await press(WRITE);
+    expect(words()!.value).toBe("");
+  });
+
+  it("still tell somebody who dropped their words what became of a post that was on its way", async () => {
+    await typed();
+    await act(async () => document.querySelector<HTMLInputElement>('input[value="everyone"]')!.click());
+    const go = holdAnswers();
+    await press("Post");
+    server.nextRead = [lost()];
+    await comeBack();
+    await press("Clear what I typed");
+    expect(await leaves()).toBe(false);
+    // The answer to the post also asks again who is here.
+    await go();
+    expect([dialog(), text().split(WORDS).length - 1, text().includes("The post is shared."), await leaves()]).toEqual([null, 1, true, true]);
+    await press(WRITE);
+    expect(words()!.value).toBe("");
+  });
+
+  it("aren't the only words that go then: so does the note of a report", async () => {
+    await typed();
+    await press(KEEP);
+    await press("Report");
+    await type(words()!, "A private note.");
+    server.nextRead = [lost()];
+    await comeBack();
+    await press("Clear what I typed");
+    await press("Try again");
+    expect([dialog(), words(), button("Report")]).toEqual([null, null, expect.anything()]);
+  });
+
+  it("go together with the words of a claim, when the team ended and somebody claims the page again", async () => {
+    await typed();
+    await press(KEEP);
+    await run(server.world, ana.accountId, { kind: "leave", pageId, endTeam: true });
+    await comeBack();
+    const statement = () => dialog()?.querySelector("textarea");
+    await press("Claim this page");
+    await type(statement()!, "I make the wine.");
+    await press("Not now");
+    server.nextRead = [lost()];
+    await comeBack();
+    await press("Clear what I typed");
+    await press("Try again");
+    expect(words()).toBeNull();
+    await press("Claim this page");
+    expect(statement()?.value).toBe("");
   });
 });
 
