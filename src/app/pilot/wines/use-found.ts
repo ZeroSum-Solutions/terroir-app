@@ -20,9 +20,10 @@ type Place = { stamp: string; cursor: string | null; again: number };
 
 /**
  * The wines that `asked` finds, part by part. They are the same for everyone, so a return to the tab doesn't ask again: nobody
- * loses the parts they opened. Another sign-in does, because the age answer behind the list may be another.
+ * loses the parts they opened. Another sign-in does, because the age answer behind the list may be another. `pagesOnly` leaves out
+ * the wines that only a catalog lists.
  */
-export function useFound(asked: Asked) {
+export function useFound(asked: Asked, pagesOnly = false) {
   const { changes } = useSessionRevision();
   const router = useRouter();
   const stamp = `${changes} ${findAddress(asked)}`;
@@ -34,7 +35,7 @@ export function useFound(asked: Asked) {
 
   const load = useEffectEvent((signal: AbortSignal) => {
     const started = sessionCount();
-    void readFound(asked, cursor, signal).then((sent) => {
+    void readFound(pagesOnly ? { ...asked, from: "page" } : asked, cursor, signal).then((sent) => {
       if (signal.aborted || started !== sessionCount()) return;
       if (!sent.ok) {
         if (!askForAge(sent.code, router)) setFailed({ place: { stamp, cursor, again }, refused: sent });

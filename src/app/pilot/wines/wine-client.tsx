@@ -19,6 +19,7 @@ import { useRetryOnReconnect } from "../shell/connection-notice";
 import { WinePanels } from "../shell/wine-panels";
 import { AddVintage } from "./add-vintage";
 import { OwnWines } from "./own-wines";
+import { SameWine } from "./same-wine";
 import { Facts, Source, Vintages } from "./wine-facts";
 import { WineBackground, WineTaste } from "./wine-guide";
 import { StyleBottle } from "./wine-photo";
@@ -125,6 +126,7 @@ export function WineClient({ id, edition, brokenEdition = false }: { id: string 
                 )
                 : <OwnWines key={`${page.wineId} ${accountId}`} wineId={page.wineId} accountId={accountId} check={shown.check} />}
               <WinePanels wineId={page.wineId} editionId={chosen?.editionId ?? null} accountId={accountId} />
+              {accountId === null ? null : <SameWine key={`same ${page.wineId} ${accountId}`} wine={page} accountId={accountId} page={address} />}
               <div className="flex flex-wrap gap-sm empty:hidden"><ReportButton item={{ kind: "wine_page", id: page.wineId }} accountId={accountId} /></div>
             </div>
           )}
