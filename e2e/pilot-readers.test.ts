@@ -43,14 +43,14 @@ async function sayAge(page: Page, address: string): Promise<void> {
 }
 const titled = (page: Page, name: string) => page.getByRole("heading", { level: 1, name, exact: true });
 
-/** Each run leaves two invented members. One has a wine, a review, a post and its comment, a producer, a lesson, a club, a bottle and a storage unit. */
+/** Each run leaves two invented members. One has a wine, a review, a post and its comment, a producer, a lesson, a club with a tasting, a bottle and a storage unit. */
 test("a visitor reads what is public once they have said their age, and writes nothing", async ({ openSession, moderators }) => {
   test.setTimeout(300_000);
-  const ada = newcomer("Ada Example"), bea = newcomer("Bea Example"), tag = ada.handle.slice(-8), writer = await openSession(), visitor = await openSession();
-  await signUp(await openSession(), bea);
+  const ada = newcomer("Ada Example"), bea = newcomer("Bea Example"), tag = ada.handle.slice(-8), writer = await openSession(), visitor = await openSession(), member = await openSession();
+  await signUp(member, bea);
   await signUp(writer, ada);
   await signIn(writer, ada);
-  const me = await meOn(writer), producer = `Domaine Exemple ${tag}`, wine = `Cuvée Publique ${tag}`, lesson = `How to look at a glass ${tag}`, club = `Example Tasters ${tag}`;
+  const me = await meOn(writer), producer = `Domaine Exemple ${tag}`, wine = `Cuvée Publique ${tag}`, lesson = `How to look at a glass ${tag}`, club = `Example Tasters ${tag}`, tasting = `An evening outside ${tag}`, door = "1 Example Street, the green door";
   const wineId = await addWine(writer, me, producer, wine);
   await done(writer, "reviews", me, { kind: "write_review", wineId, editionId: null, halfStars: 8, text: `Cherries. ${tag}`, audience: "everyone" });
   const { postId } = await done<{ postId: string }>(writer, "feed", me, { kind: "create_post", asPage: null, audience: "everyone", text: `Opened one tonight. ${tag}`, wines: [], photos: null });
@@ -63,14 +63,19 @@ test("a visitor reads what is public once they have said their age, and writes n
   } });
   moderators.dismiss(ada.handle);
   const { clubId } = await done<{ clubId: string }>(writer, "clubs", me, { kind: "start_club", name: club, about: null, area: null, access: "public" });
+  const { eventId } = await done<{ eventId: string }>(writer, "clubs/events", me, {
+    kind: "plan_event", clubId, title: tasting, about: null, audience: "everyone", blind: false, area: null, address: door, seats: null, minutes: 120, timeZone: "Asia/Tokyo",
+    startsLocal: new Date(Date.now() + 2 * 24 * 60 * 60_000).toISOString().slice(0, 16),
+  });
 
   const open = [
     `wines?view=wine&id=${wineId}`, `wines?view=find&text=${tag}`, `reviews?view=reviews&wineId=${wineId}`, `story?view=story&wineId=${wineId}`,
     `producers?view=page&id=${pageId}`, `producers?view=of_wine&id=${wineId}`, `learn?view=lesson&id=${lessonId}`, `learn?view=lessons&wineId=${wineId}`,
     `feed?view=post&id=${postId}`, `feed?view=comments&id=${postId}`, `clubs?view=club&clubId=${clubId}`, `clubs?view=clubs&text=${tag}`,
+    `clubs/events?view=event&eventId=${eventId}`, `clubs/events?view=club_events&clubId=${clubId}&when=coming`,
   ];
-  const ofMembers = ["market?view=browse", "inbox?view=chats", "story?view=watched", `wines?view=mine&id=${wineId}`, "producers?view=mine", "learn?view=finished", "clubs?view=mine", `bottles?view=bottle&id=${wineId}`];
-  const pages = [[`wines?id=${wineId}`, wine], [`producers?id=${pageId}`, producer], [`learn/lesson?id=${lessonId}`, lesson], [`clubs/club?id=${clubId}`, club], [`feed/post?id=${postId}`, "Post"]];
+  const ofMembers = ["market?view=browse", "inbox?view=chats", "story?view=watched", `wines?view=mine&id=${wineId}`, "producers?view=mine", "learn?view=finished", "clubs?view=mine", "clubs/events?view=my_events&when=coming", `bottles?view=bottle&id=${wineId}`];
+  const pages = [[`wines?id=${wineId}`, wine], [`producers?id=${pageId}`, producer], [`learn/lesson?id=${lessonId}`, lesson], [`clubs/club?id=${clubId}`, club], [`clubs/event?id=${eventId}`, tasting], [`feed/post?id=${postId}`, "Post"]];
   /** Every one of these has the tag of this run in it. So where it is missing, the reader got nothing. */
   const readBy = async (page: Page, addresses: string[]) => Object.fromEntries(await Promise.all(addresses.map(async (address) => {
     const { answer, words } = await read(page, address);
@@ -98,7 +103,19 @@ test("a visitor reads what is public once they have said their age, and writes n
   await expect(visitor.getByText(`Opened one tonight. ${tag}`)).toBeVisible();
   for (const address of ofMembers) expect((await read(visitor, address)).answer, address).toMatch(/^401/);
   expect((await read(visitor, `clubs?view=club&clubId=${clubId}`)).words, "who runs a club is for members").not.toContain(ada.handle);
-  expect((await read(visitor, `clubs/events?view=club_events&clubId=${clubId}&when=coming`)).answer).toBe("503 not_ready"); // TODAY
+  // Where a tasting is, exactly, is for who runs it and who comes.
+  const isToldWhere = async (page: Page) => {
+    const { words } = await read(page, `clubs/events?view=event&eventId=${eventId}`);
+    expect(words).toContain(tasting);
+    return words.includes(door);
+  };
+  await signIn(member, bea);
+  const guest = await meOn(member);
+  expect([await isToldWhere(writer), await isToldWhere(visitor), await isToldWhere(member)]).toEqual([true, false, false]);
+  await done(member, "clubs", guest, { kind: "join_club", clubId });
+  expect(await isToldWhere(member), "not for everybody in the club").toBe(false);
+  await done(member, "clubs/events", guest, { kind: "answer_event", eventId, coming: true });
+  expect(await isToldWhere(member)).toBe(true);
 
   // One command to each lane, in the name of the member, aimed at the other one where it needs somebody. Nothing changes.
   const { people: [{ memberId }] } = await (await writer.request.get(`/api/pilot/people?view=find&handle=${bea.handle}`)).json() as { people: { memberId: string }[] };
@@ -110,7 +127,7 @@ test("a visitor reads what is public once they have said their age, and writes n
     learn: { kind: "finish", lessonId, version: 1 }, inbox: { kind: "send", to: { kind: "member", memberId, from: me.profile.memberId }, text, wine: null, photos: [] },
     storage: { kind: "create_unit", name: "Rack by the door", look: "rack", placeId, photo: null, rows: [{ columns: 6, holds: 1, pile: false, missing: [], height: 10 }] },
     people: { kind: "follow", memberId }, safety: { kind: "block", memberId },
-    bottles: { kind: "open", bottleId, expectedVersion: 0, preservation: "none" }, clubs: { kind: "close_club", clubId },
+    bottles: { kind: "open", bottleId, expectedVersion: 0, preservation: "none" }, "clubs/events": { kind: "answer_event", eventId, coming: true }, clubs: { kind: "close_club", clubId },
     // These two name something that isn't there.
     market: { kind: "enquire", listingId: id, words: text }, media: { kind: "delete", mediaId: id },
   };
@@ -120,7 +137,7 @@ test("a visitor reads what is public once they have said their age, and writes n
     return answers;
   };
   const kept = [
-    ...open, "story?view=watched", "learn?view=finished", "clubs?view=mine", `producers?view=directory&name=${encodeURIComponent(producer)}`, "inbox?view=chats",
+    ...open, "story?view=watched", "learn?view=finished", "clubs?view=mine", "clubs/events?view=my_events&when=coming", `producers?view=directory&name=${encodeURIComponent(producer)}`, "inbox?view=chats",
     `storage?view=units&tenantId=${me.tenantId}`, `bottles?view=bottle&id=${bottleId}`, "people?view=following", "safety?view=blocks",
   ];
   const asItIs = async () => {
