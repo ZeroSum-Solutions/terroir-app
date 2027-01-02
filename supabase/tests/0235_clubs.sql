@@ -717,7 +717,7 @@ select pg_temp.run('ana',jsonb_build_object('kind','set_role','clubId',pg_temp.i
 select is((select string_agg(pg_temp.name(m.member_id)||' '||member_internal.moment(m.since),', ' order by m.since) from public.club_members m where m.club_id=pg_temp.id('ck') and m.place='member'),'cy 2040-01-01T00:00:00.000005Z, eve 2040-01-01T00:00:00.000006Z','each place a microsecond later');
 select is((select member_internal.moment(m.organiser_since) from public.club_members m where m.club_id=pg_temp.id('ck') and m.member_id=pg_temp.id('bo')),'2040-01-01T00:00:00.000007Z','and the role later than every place');
 select pg_temp.run('ana',jsonb_build_object('kind','remove_person','clubId',pg_temp.id('ck'),'memberId',pg_temp.id('eve'),'from','member'));
-select is((select member_internal.moment(r.since) from public.club_removals r where r.club_id=pg_temp.id('ck')),'2040-01-01T00:00:00.000008Z','a removal is later than the place it ended');
+select is((select member_internal.moment(r.since) from public.club_removals r where r.club_id=pg_temp.id('ck')),'2040-01-01T00:00:00.000009Z','a removal is later than the place it ended, and than its end');
 select pg_temp.run('ana',jsonb_build_object('kind','admit_person','clubId',pg_temp.id('ck'),'memberId',pg_temp.id('p3'),'from','none')),pg_temp.run('p3',jsonb_build_object('kind','join_club','clubId',pg_temp.id('ck')));
 select pg_temp.run('ana',jsonb_build_object('kind','remove_person','clubId',pg_temp.id('ck'),'memberId',pg_temp.id('p3'),'from','member'));
 select is((select string_agg(pg_temp.name(e.member_id)||' '||(r.since>e.since),', ' order by e.ending_id) from public.club_removals r join public.club_endings e using(club_id,actor_id) where r.club_id=pg_temp.id('ck')),'eve true, p3 true','also of the one who came in last');
@@ -768,6 +768,7 @@ select is(pg_temp.more($$select member_internal.lock_notices(array(select gen_ra
 select is((select count(distinct l.mode)::integer from pg_locks l where l.pid=pg_backend_pid() and l.locktype='advisory' and l.objsubid=1 and (l.classid::bigint<<32)|l.objid::bigint=hashtextextended('member_notices',229)),2,'the one that the others share');
 select is(pg_temp.more($$select member_internal.notify((select member from s_crowd where n=1),null,'club_let_in',pg_temp.id('pg'),pg_temp.id('pg'))$$)+pg_temp.more($$select member_internal.forget_notice(gen_random_uuid(),null,'club_let_in',pg_temp.id('pg'))$$),0::bigint,'telling each of them takes no more');
 select is((select n.kind from public.notices n where n.to_id=(select member from s_crowd where n=1) and n.about_id=pg_temp.id('pg')),'club_let_in','and tells them');
+delete from public.club_rooms r using public.clubs c where c.club_id=r.club_id and c.name like 'Lock %';
 delete from public.clubs c where c.name like 'Lock %';
 create function pg_temp.source(p regprocedure) returns text language sql as $$ select f.prosrc from pg_proc f where f.oid=p $$;
 select is(pg_temp.source('public.write_club(uuid,jsonb)') ~ 'writer_profile.*replay.*hold_profile.*act_on_club.*' and pg_temp.source('public.write_club(uuid,jsonb)') ~ 'return member_internal\.remember','t','the account, the replay, one''s own profile, then the command');

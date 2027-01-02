@@ -1167,6 +1167,34 @@ export type Database = {
           },
         ]
       }
+      club_rooms: {
+        Row: {
+          chat_id: string
+          club_id: string
+        }
+        Insert: {
+          chat_id: string
+          club_id: string
+        }
+        Update: {
+          chat_id?: string
+          club_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "club_rooms_chat_id_fkey"
+            columns: ["chat_id"]
+            referencedRelation: "conversations"
+            referencedColumns: ["chat_id"]
+          },
+          {
+            foreignKeyName: "club_rooms_club_id_fkey"
+            columns: ["club_id"]
+            referencedRelation: "clubs"
+            referencedColumns: ["club_id"]
+          },
+        ]
+      }
       clubs: {
         Row: {
           about: string | null
@@ -6571,6 +6599,37 @@ export type Database = {
         }
         Relationships: []
       }
+      room_marks: {
+        Row: {
+          chat_id: string
+          member_id: string
+          seen_at: string
+        }
+        Insert: {
+          chat_id: string
+          member_id: string
+          seen_at: string
+        }
+        Update: {
+          chat_id?: string
+          member_id?: string
+          seen_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "room_marks_chat_id_fkey"
+            columns: ["chat_id"]
+            referencedRelation: "club_rooms"
+            referencedColumns: ["chat_id"]
+          },
+          {
+            foreignKeyName: "room_marks_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
       scan_idempotency: {
         Row: {
           created_at: string
@@ -9977,6 +10036,7 @@ export type Database = {
       read_post: { Args: { p_post_id: string }; Returns: Json }
       read_producers: { Args: { p_query: Json }; Returns: Json }
       read_received_messages: { Args: { p_after: string }; Returns: Json }
+      read_room: { Args: { p_club_id: string }; Returns: Json }
       read_storage: {
         Args: { p_query: Json; p_tenant_id: string }
         Returns: Json
