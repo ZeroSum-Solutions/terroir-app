@@ -43,14 +43,14 @@ async function sayAge(page: Page, address: string): Promise<void> {
 }
 const titled = (page: Page, name: string) => page.getByRole("heading", { level: 1, name, exact: true });
 
-/** Each run leaves two invented members. One has a wine, a review, a post and its comment, a producer, a lesson, a bottle and a storage unit. */
+/** Each run leaves two invented members. One has a wine, a review, a post and its comment, a producer, a lesson, a club, a bottle and a storage unit. */
 test("a visitor reads what is public once they have said their age, and writes nothing", async ({ openSession, moderators }) => {
   test.setTimeout(300_000);
   const ada = newcomer("Ada Example"), bea = newcomer("Bea Example"), tag = ada.handle.slice(-8), writer = await openSession(), visitor = await openSession();
   await signUp(await openSession(), bea);
   await signUp(writer, ada);
   await signIn(writer, ada);
-  const me = await meOn(writer), producer = `Domaine Exemple ${tag}`, wine = `Cuvée Publique ${tag}`, lesson = `How to look at a glass ${tag}`;
+  const me = await meOn(writer), producer = `Domaine Exemple ${tag}`, wine = `Cuvée Publique ${tag}`, lesson = `How to look at a glass ${tag}`, club = `Example Tasters ${tag}`;
   const wineId = await addWine(writer, me, producer, wine);
   await done(writer, "reviews", me, { kind: "write_review", wineId, editionId: null, halfStars: 8, text: `Cherries. ${tag}`, audience: "everyone" });
   const { postId } = await done<{ postId: string }>(writer, "feed", me, { kind: "create_post", asPage: null, audience: "everyone", text: `Opened one tonight. ${tag}`, wines: [], photos: null });
@@ -62,14 +62,15 @@ test("a visitor reads what is public once they have said their age, and writes n
     sources: [{ title: "Invented notes", by: "Terroir", url: null }], wines: [{ wineId, editionId: null }],
   } });
   moderators.dismiss(ada.handle);
+  const { clubId } = await done<{ clubId: string }>(writer, "clubs", me, { kind: "start_club", name: club, about: null, area: null, access: "public" });
 
   const open = [
     `wines?view=wine&id=${wineId}`, `wines?view=find&text=${tag}`, `reviews?view=reviews&wineId=${wineId}`, `story?view=story&wineId=${wineId}`,
     `producers?view=page&id=${pageId}`, `producers?view=of_wine&id=${wineId}`, `learn?view=lesson&id=${lessonId}`, `learn?view=lessons&wineId=${wineId}`,
-    `feed?view=post&id=${postId}`, `feed?view=comments&id=${postId}`,
+    `feed?view=post&id=${postId}`, `feed?view=comments&id=${postId}`, `clubs?view=club&clubId=${clubId}`, `clubs?view=clubs&text=${tag}`,
   ];
-  const ofMembers = ["market?view=browse", "inbox?view=chats", "story?view=watched", `wines?view=mine&id=${wineId}`, "producers?view=mine", "learn?view=finished", `bottles?view=bottle&id=${wineId}`];
-  const pages = [[`wines?id=${wineId}`, wine], [`producers?id=${pageId}`, producer], [`learn/lesson?id=${lessonId}`, lesson], [`feed/post?id=${postId}`, "Post"]];
+  const ofMembers = ["market?view=browse", "inbox?view=chats", "story?view=watched", `wines?view=mine&id=${wineId}`, "producers?view=mine", "learn?view=finished", "clubs?view=mine", `bottles?view=bottle&id=${wineId}`];
+  const pages = [[`wines?id=${wineId}`, wine], [`producers?id=${pageId}`, producer], [`learn/lesson?id=${lessonId}`, lesson], [`clubs/club?id=${clubId}`, club], [`feed/post?id=${postId}`, "Post"]];
   /** Every one of these has the tag of this run in it. So where it is missing, the reader got nothing. */
   const readBy = async (page: Page, addresses: string[]) => Object.fromEntries(await Promise.all(addresses.map(async (address) => {
     const { answer, words } = await read(page, address);
@@ -96,8 +97,8 @@ test("a visitor reads what is public once they have said their age, and writes n
   // The last of them is the post, and its heading is there without its words.
   await expect(visitor.getByText(`Opened one tonight. ${tag}`)).toBeVisible();
   for (const address of ofMembers) expect((await read(visitor, address)).answer, address).toMatch(/^401/);
-  // TODAY: without clubs there are no events.
-  expect(await readBy(visitor, ["clubs?view=clubs"])).toEqual({ "clubs?view=clubs": "503 not_ready" });
+  expect((await read(visitor, `clubs?view=club&clubId=${clubId}`)).words, "who runs a club is for members").not.toContain(ada.handle);
+  expect((await read(visitor, `clubs/events?view=club_events&clubId=${clubId}&when=coming`)).answer).toBe("503 not_ready"); // TODAY
 
   // One command to each lane, in the name of the member, aimed at the other one where it needs somebody. Nothing changes.
   const { people: [{ memberId }] } = await (await writer.request.get(`/api/pilot/people?view=find&handle=${bea.handle}`)).json() as { people: { memberId: string }[] };
@@ -109,7 +110,7 @@ test("a visitor reads what is public once they have said their age, and writes n
     learn: { kind: "finish", lessonId, version: 1 }, inbox: { kind: "send", to: { kind: "member", memberId, from: me.profile.memberId }, text, wine: null, photos: [] },
     storage: { kind: "create_unit", name: "Rack by the door", look: "rack", placeId, photo: null, rows: [{ columns: 6, holds: 1, pile: false, missing: [], height: 10 }] },
     people: { kind: "follow", memberId }, safety: { kind: "block", memberId },
-    bottles: { kind: "open", bottleId, expectedVersion: 0, preservation: "none" },
+    bottles: { kind: "open", bottleId, expectedVersion: 0, preservation: "none" }, clubs: { kind: "close_club", clubId },
     // These two name something that isn't there.
     market: { kind: "enquire", listingId: id, words: text }, media: { kind: "delete", mediaId: id },
   };
@@ -119,7 +120,7 @@ test("a visitor reads what is public once they have said their age, and writes n
     return answers;
   };
   const kept = [
-    ...open, "story?view=watched", "learn?view=finished", `producers?view=directory&name=${encodeURIComponent(producer)}`, "inbox?view=chats",
+    ...open, "story?view=watched", "learn?view=finished", "clubs?view=mine", `producers?view=directory&name=${encodeURIComponent(producer)}`, "inbox?view=chats",
     `storage?view=units&tenantId=${me.tenantId}`, `bottles?view=bottle&id=${bottleId}`, "people?view=following", "safety?view=blocks",
   ];
   const asItIs = async () => {
@@ -129,7 +130,6 @@ test("a visitor reads what is public once they have said their age, and writes n
   };
   const before = await asItIs();
   expect(await sendAll(visitor)).toEqual(all(lanes, "401 SETUP_AUTH_REQUIRED"));
-  expect((await tell(visitor, "clubs", me, { kind: "join_club", clubId: id })).answer).toBe("503 not_ready"); // TODAY
   expect(await asItIs()).toEqual(before);
   // The member's own are taken, so only the missing session refused them, and it is asked for before anything they name.
   expect(await sendAll(writer)).toEqual({ ...all(lanes, "200"), market: "404 MARKET_NOT_FOUND", media: "404 MEDIA_NOT_FOUND" });

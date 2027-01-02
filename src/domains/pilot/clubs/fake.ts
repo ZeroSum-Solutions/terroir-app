@@ -86,7 +86,7 @@ export class FakeClubs extends FakeBase {
   }
 
   protected viewer(accountId: string | null) {
-    return accountId === null ? "signed_out" : this.openProfile(accountId)?.ageConfirmed ? "member" : "not_joined";
+    return accountId === null ? "signed_out" : this.openProfile(accountId)?.ageConfirmed && !this.isOff(accountId) ? "member" : "not_joined";
   }
 
   /** Longest in the role first, without those whose account is turned off. */
@@ -372,7 +372,7 @@ export class FakeClubs extends FakeBase {
     if (list !== "removed") {
       return club.rows.filter((row) => (list === "members" ? isIn(row.place) : row.place === list) && !this.blocked(row.accountId, me.accountId) && !this.isOff(row.accountId));
     }
-    return [...club.removals].filter(([accountId, { memberId, late }]) => !club.rows.some((row) => row.accountId === accountId) && this.opens(me, this.members.get(memberId)!, { also: !late }))
+    return [...club.removals].filter(([accountId, { memberId, late }]) => !late && !club.rows.some((row) => row.accountId === accountId) && this.opens(me, this.members.get(memberId)!, { also: true }))
       .map(([accountId, { memberId, since }]) => ({ accountId, memberId, since, place: "removed" as const, organiserSince: null, offered: false }));
   }
 

@@ -375,7 +375,7 @@ describe("removals, also from a list that is out of date", () => {
     expect(await people("members")).toMatchObject([{}, { displayName: "A new name" }]);
   });
 
-  it.each([["left", (clubId: string) => send(cy, leave(clubId))], ["was put out by a block", async () => { clubs.block(ana, cy); clubs.unblock(ana, cy); }]])("gives no way to somebody who %s before the removal and closed their page", async (_, end) => {
+  it.each([["left", (clubId: string) => send(cy, leave(clubId))], ["was put out by a block", async () => { clubs.block(ana, cy); clubs.unblock(ana, cy); }]])("lists nobody who %s before the removal, and gives no way to them while their page is closed", async (_, end) => {
     const clubId = await crowd("private"), page = profile(cy), { audience } = page;
     await end(clubId);
     page.audience = "only_me";
@@ -385,7 +385,7 @@ describe("removals, also from a list that is out of date", () => {
     expect(clubs.notices).toEqual([]);
     // Once the page is open again, so is the way back in.
     page.audience = audience;
-    expect(await listed(ana, clubId, "removed")).toEqual([member(cy)]);
+    expect((await read(ana, { view: "people", clubId, list: "removed", memberId: member(cy) })).rows).toEqual([]);
     expect(await send(ana, admit(clubId, cy))).toMatchObject({ outcome: "done", place: "invited" });
   });
 
@@ -576,9 +576,9 @@ describe("who is asking, and lists", () => {
       const before = { ...profile(cy) };
       Object.assign(profile(cy), change);
       expect(await send(cy, join(other))).toBe(refusal);
-      // An account that hasn't joined or is turned off reads what a visitor reads.
+      // An account that hasn't joined or is turned off reads what a visitor reads, and reports nothing. Nor does one whose age isn't known.
       if ("disabled" in change || "closed" in change) for (const query of [{ view: "club", clubId }, { view: "clubs" }] as const) expect(await read(cy, query)).toEqual(await read(null, query));
-      Object.assign(profile(cy), before);
+      expect(clubs.mayReport(cy, clubId)).toBe(!["disabled", "closed", "ageConfirmed"].includes(Object.keys(change)[0])); Object.assign(profile(cy), before);
     }
     clubs.switches.club = false;
     expect(await send(cy, join(other))).toBe("SAFETY_NOT_OPEN");

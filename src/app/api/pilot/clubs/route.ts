@@ -1,10 +1,11 @@
-import { notReady } from "@/lib/pilot/not-ready";
+import { commandClubs } from "./clubs-http";
+import { readClubs } from "./clubs-reads";
 
-/** Clubs: clubs, tastings and shared notes. Not connected yet. */
-export async function GET(): Promise<Response> {
-  return notReady();
+/** Clubs, and who is in them. Their tastings have a route of their own below this one. */
+export async function GET(request: Request): Promise<Response> {
+  return readClubs(request);
 }
 
-export async function POST(): Promise<Response> {
-  return notReady();
+export async function POST(request: Request): Promise<Response> {
+  return commandClubs(request);
 }

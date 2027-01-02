@@ -56,8 +56,10 @@ import { at, clubPlaceSchema, CLUBS_NOT_FOUND, count, id, line, pageAfter, pageO
  *   club, so never for somebody who asked or was invited, nor while a moderator hides the club. What can be read and written
  *   there, also in a closed club, is for Inbox's port.
  * Leaving Terroir. Whenever a profile closes, on whatever path, all places of that person end and their removals stay. A club
- *   that loses its last organiser that way closes. One whose account is turned off still counts for this, because closing can't
- *   be undone. Withdrawn consent and a suspension change no place.
+ *   that loses its last organiser that way closes, and does so before that place ends, as in `close_club`: an invite that did
+ *   nothing because of a block with them still isn't kept, and nobody gets their seat in a tasting that is cancelled with it.
+ *   An organiser whose account is turned off still counts for this, because closing can't be undone. Withdrawn consent and a
+ *   suspension change no place.
  * An account that is turned off keeps its places, and they count again once it is turned on. Until then `people` and
  *   `organisers` leave the person out, and they are no organiser for CLUBS_LAST_ORGANISER or for who may close the club, and
  *   nobody can let them in or offer them the role: those commands answer as if they had no place.
@@ -285,10 +287,12 @@ export const CLUBS_VIEWS = {
   /**
    * Leaves out anyone who is blocked either way. `removed` leaves out those who are invited again too, whose account is turned
    * off or closed, or who withdrew consent, and `place` is `none` there. In `invited` and `removed` somebody whose page the
-   * reader can't open now is `hidden`: a list that an organiser fills shows nothing that the person closed since. Such a person
-   * isn't in `removed` at all if their place had already ended before the removal. `can` is `personActions`, and empty for a
-   * reader who isn't an organiser. A yes in it can still be refused: CLUBS_ORGANISERS_FULL, or CLUBS_UNAVAILABLE for somebody
-   * who withdrew consent. `offered`: this member was offered the role. Always false for a reader who isn't an organiser.
+   * reader can't open now is `hidden`: a list that an organiser fills shows nothing that the person closed since. Nobody is in
+   * `removed` whose place had already ended before the removal: `remove_person` takes any member id and answers `unchanged`, so
+   * the list would tell that this person had asked or was in, also before the reader ran the club. `can` is
+   * `personActions`, and empty for a reader who isn't an organiser. A yes in it can still be refused: CLUBS_ORGANISERS_FULL, or
+   * CLUBS_UNAVAILABLE for somebody who withdrew consent. `offered`: this member was offered the role. Always false for a reader
+   * who isn't an organiser.
    */
   people: pageOf(z.strictObject({ person: personSchema, place: clubPlaceSchema, since: at, offered: z.boolean(), can: z.array(personActionSchema) })),
 } as const;
