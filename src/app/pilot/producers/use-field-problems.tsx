@@ -10,7 +10,10 @@ import type { Problems } from "../people/form-parts";
  * it names its problem. That says nothing to somebody who is in that field already, so the line does. A new `start` is a form
  * that starts over, with nothing wrong.
  */
-export function useFieldProblems(start = 0): { problems: Problems; line: ReactNode; /** Answers whether anything is wrong. */ refuse: (form: HTMLFormElement, found: Problems) => boolean } {
+export function useFieldProblems(start = 0): {
+  problems: Problems; line: ReactNode; /** Answers whether anything is wrong. */ refuse: (form: HTMLFormElement, found: Problems) => boolean;
+  /** For a field that is right again before the next press. */ mend: (name: string) => void;
+} {
   const [wrong, setWrong] = useState<{ start: number; problems: Problems; said: boolean }>({ start, problems: {}, said: false });
   const { problems, said } = wrong.start === start ? wrong : { problems: {}, said: false };
   function refuse(form: HTMLFormElement, found: Problems) {
@@ -21,5 +24,12 @@ export function useFieldProblems(start = 0): { problems: Problems; line: ReactNo
     if (first) (form.elements.namedItem(first) as HTMLElement).focus();
     return first !== undefined;
   }
-  return { problems, refuse, line: said ? <p role="alert" className="text-control text-risk-ink">Nothing was sent. Check what is marked above.</p> : null };
+  function mend(name: string) {
+    setWrong((before) => {
+      if (!before.problems[name]) return before;
+      const problems = { ...before.problems, [name]: null };
+      return { ...before, problems, said: before.said && Object.values(problems).some(Boolean) };
+    });
+  }
+  return { problems, refuse, mend, line: said ? <p role="alert" className="text-control text-risk-ink">Nothing was sent. Check what is marked above.</p> : null };
 }

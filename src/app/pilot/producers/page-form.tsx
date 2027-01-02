@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type ComponentProps, type FormEvent } from "react";
 
 import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
+import { MEDIA_MAX_PER_ITEM } from "@/domains/pilot/media/port";
 import {
-  mayAct, PRODUCER_NAME_MAX, PRODUCER_REFUSALS, PRODUCER_REGION_MAX, PRODUCER_WORDS_MAX, producerNameKey, regionSchema, type ProducerRead,
+  mayAct, PRODUCER_NAME_MAX, PRODUCER_REFUSALS, PRODUCER_REGION_MAX, PRODUCER_WORDS_MAX, producerNameKey, regionSchema, type ProducerCommand, type ProducerRead,
 } from "@/domains/pilot/producers/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { RISK_NOTICE, TextField } from "../people/form-parts";
@@ -14,7 +15,7 @@ import { SheetProblem } from "../safety/safety-sheet";
 import { INPUT, useLeaveGuardWithWords } from "../setup/setup-api";
 import { nameProblem, tidyName } from "./name-problem";
 import { OwnProblem } from "./own-problem";
-import { hasOtherPhotos, PagePhotos, samePhotos, type Picked } from "./page-photos";
+import { hasOtherPhotos, missingFrom, PagePhotos, samePhotos, type Picked } from "./page-photos";
 import { MANAGE, manageHref } from "./producer-words";
 import { tidyWords, type Refused } from "./producers-api";
 import { useFieldProblems } from "./use-field-problems";
@@ -27,6 +28,12 @@ import { WhileSignedIn } from "./while-signed-in";
 type Page = ProducerRead<"page">["page"];
 const FIELDS = ["name", "region", "about"] as const;
 type Typed = Partial<Record<(typeof FIELDS)[number], string>>;
+type Save = Extract<ProducerCommand, { kind: "save_page" }>;
+/** This page's own words for two refusals that Media words for any item. */
+const PHOTO_WORDS: Partial<Record<Refused["code"], string>> = {
+  MEDIA_NOT_FOUND: "One of the photos isn’t available now, so nothing was saved.",
+  MEDIA_ITEM_FULL: `This page has more photos than you see here, and it can have ${MEDIA_MAX_PER_ITEM} at most. Nothing was saved. Remove one, then save.`,
+};
 const NOT_A_MANAGER: Refused = { ok: false, code: "PRODUCER_MANAGERS_ONLY", words: PRODUCER_REFUSALS.PRODUCER_MANAGERS_ONLY.message };
 
 /** A manager changes the page's own words and photos. */
@@ -46,6 +53,9 @@ function Own({ id, accountId, check }: { id: string; accountId: string; check: n
   const [form, setForm] = useState<{ page: Page; /** The stay on the team that it was opened in. */ placeId: string | null; start: number; /** Grows when the photos start over. */ album: number } | null>(null);
   const [typed, setTyped] = useState<Typed>({});
   const [picked, setPicked] = useState<Picked>();
+  const [atPhotos, setAtPhotos] = useState(false);
+  /** The last save that was refused for a photo, what was known of the page then, and every photo that such saves listed. */
+  const [asked, setAsked] = useState<{ save: Save | null; before: Page | null; ids: string[] }>({ save: null, before: null, ids: [] });
   /** The form starts over with a read that comes after this one and has this version at least. */
   const [awaited, setAwaited] = useState<{ after: Page | null; least: number; words?: string } | null>(null);
 
@@ -60,16 +70,17 @@ function Own({ id, accountId, check }: { id: string; accountId: string; check: n
   const unsure = problem?.code === "unknown";
   // Nobody loses what they typed to somebody else's save, and nobody starts to type on an old page.
   const follows = awaited ? newest !== awaited.after && (newest?.pageVersion ?? 0) >= awaited.least : !unsaved && busy === null && !unsure;
-  if (newest && newest !== form?.page && (form === null || follows)) {
-    const startsOver = form === null || awaited !== null;
-    // A photo can go without a new version, with whoever added it. The picker stays as it is while the photos are the same.
-    const isOtherAlbum = startsOver || !samePhotos(newest.photos, form.page.photos);
+  const startsOver = form === null || awaited !== null;
+  // A photo can go without a new version, with whoever added it. The picker stays as it is while the photos are the same, and
+  // while the person is in it, or they would lose their place.
+  const isOtherAlbum = newest !== null && (startsOver || !samePhotos(newest.photos, form.page.photos));
+  if (newest && newest !== form?.page && (form === null || follows) && (startsOver || !isOtherAlbum || !atPhotos)) {
     setForm({
-      page: newest, placeId: value?.me?.placeId ?? null, start: (form?.start ?? 0) + Number(startsOver || newest.pageVersion !== form.page.pageVersion),
+      page: newest, placeId: value?.me?.placeId ?? null, start: (form?.start ?? 0) + Number(isOtherAlbum || newest.pageVersion !== form?.page.pageVersion),
       album: (form?.album ?? 0) + Number(isOtherAlbum),
     });
     setTyped({});
-    if (isOtherAlbum) setPicked(undefined);
+    if (isOtherAlbum) { setPicked(undefined); setAsked({ save: null, before: null, ids: [] }); }
     setAwaited(null);
     if (awaited?.words) say(awaited.words);
   }
@@ -79,8 +90,15 @@ function Own({ id, accountId, check }: { id: string; accountId: string; check: n
   }
 
   // One of the photos went while the form was open. What is there now tells which.
-  const lostPhoto = problem?.code === "MEDIA_NOT_FOUND";
-  useEffect(() => { if (lostPhoto) refresh(); }, [lostPhoto, refresh]);
+  const refusedFor = problem?.code === "MEDIA_NOT_FOUND" && problem.command.kind === "save_page" ? problem.command : null;
+  if (refusedFor && refusedFor !== asked.save) setAsked({ save: refusedFor, before: newest, ids: [...asked.ids, ...missingFrom([], refusedFor.photos?.photos ?? [])] });
+  useEffect(() => { if (refusedFor) refresh(); }, [refusedFor, refresh]);
+  // Nobody is told whether a photo was deleted or is only hidden. So one that the form asks to remove isn't sent as shown: when
+  // it is hidden, it stays on the page. One that the person took away by themselves goes.
+  const lost = form && newest ? missingFrom(newest.photos, form.page.photos).filter((mediaId) => asked.ids.includes(mediaId)) : [];
+  const sentPhotos = refusedFor?.photos?.photos ?? [];
+  // When all of the opened ones are still there, it was one of the new ones: nobody keeps those that no page uses.
+  const spent = form && newest !== asked.before && !sentPhotos.some(({ mediaId }) => lost.includes(mediaId)) ? missingFrom(form.page.photos, sentPhotos) : [];
 
   const refusal = refused ?? (value && !manages ? NOT_A_MANAGER : null);
   // Nobody else can open the team page.
@@ -98,15 +116,18 @@ function Own({ id, accountId, check }: { id: string; accountId: string; check: n
       <SaidLine said={said} />
       <Form
         page={page} may={manages} start={start} typed={typed} unsaved={unsaved} waiting={awaited !== null} busy={busy !== null} problem={problem} back={back}
-        photos={{ accountId, album, picked, newest: lostPhoto ? newest?.photos ?? null : null }}
+        photos={{ accountId, picked, lost, spent, onInside: setAtPhotos, onPutBack: () => { setForm({ ...form, album: album + 1 }); setPicked(undefined); } }} album={album}
         onType={(field, text) => { setTyped({ ...typed, [field]: text }); unsay(); }}
         onPick={(photos) => { setPicked(photos); if (hasOtherPhotos(photos, page.photos)) unsay(); }}
         onSave={async (words) => {
           // Only a manager gets a version, and nobody else can save.
           if (placeId === null || page.pageVersion === null) return;
           setSentFrom(start);
+          unsay();
           // Photos that nobody touched are left out, so that the save changes nothing about them.
-          const result = await send({ kind: "save_page", pageId: id, placeId, expectedVersion: page.pageVersion, ...words, ...(picked && otherPhotos ? { photos: picked } : {}) });
+          const photos = picked && otherPhotos ? { photos: { ...picked, shown: picked.shown.filter((mediaId) => !lost.includes(mediaId)) } } : {};
+          // While nobody knows what became of a save, the same one goes out again.
+          const result = await send(unsure && problem ? problem.command : { kind: "save_page", pageId: id, placeId, expectedVersion: page.pageVersion, ...words, ...photos });
           if (!result) return;
           say("The page is saved.");
           startOver(result.pageVersion ?? page.pageVersion + 1);
@@ -122,13 +143,13 @@ function Own({ id, accountId, check }: { id: string; accountId: string; check: n
 
 type Words = { name: string; region: string | null; about: string | null };
 
-function Form({ page, may, start, typed, photos, unsaved, waiting, busy, problem, back, onType, onPick, onSave, onDrop }: {
+function Form({ page, may, start, typed, photos, album, unsaved, waiting, busy, problem, back, onType, onPick, onSave, onDrop }: {
   page: Page; /** Whether this person can still save. Who can’t may copy what they typed. */ may: boolean; start: number; typed: Typed; unsaved: boolean; /** What is there now is being read. */ waiting: boolean;
-  photos: { accountId: string; album: number; picked: Picked; newest: Page["photos"] | null };
+  photos: Pick<ComponentProps<typeof PagePhotos>, "accountId" | "picked" | "lost" | "spent" | "onInside" | "onPutBack">; album: number;
   busy: boolean; problem: Refused | null; back: [string, string]; onType: (field: keyof Typed, text: string) => void; onPick: (photos: Exclude<Picked, undefined>) => void;
   onSave: (words: Words) => void; /** Drops what was typed and starts from what is there now. */ onDrop: () => void;
 }) {
-  const { problems, refuse, line } = useFieldProblems(start);
+  const { problems, refuse, mend, line } = useFieldProblems(start);
   const unsure = problem?.code === "unknown";
   // While nobody knows if it was saved, the same words can go out again, and only those: others would meet the first ones.
   const locked = busy || waiting || unsure || !may;
@@ -146,7 +167,7 @@ function Form({ page, may, start, typed, photos, unsaved, waiting, busy, problem
     const wrong = producerNameKey(name) === producerNameKey(page.name) ? nameProblem(name) : `Keep the name “${page.name}”. You can change its capitals, accents and signs, but not its words.`;
     const region = tidyWords(now("region"))?.replace(/\s+/g, " ") ?? null;
     const unfit = region === null || regionSchema.safeParse(region).success ? null : "That region can’t be used. It has a sign in it that may not show. Type it again instead of pasting it.";
-    if (refuse(event.currentTarget, { name: wrong, region: unfit, photos: photos.picked === null ? "A photo isn’t ready yet. Wait for it, or remove it." : null })) return;
+    if (refuse(event.currentTarget, { name: wrong, region: unfit, photos: photos.picked === null ? "The photos can’t be saved yet. Look at what each of them says." : null })) return;
     onSave({ name, region, about: tidyWords(now("about")) });
   }
 
@@ -158,10 +179,13 @@ function Form({ page, may, start, typed, photos, unsaved, waiting, busy, problem
         <label htmlFor="page-about" className="text-control">About (optional)</label>
         <textarea id="page-about" name="about" rows={8} value={now("about")} onChange={(event) => onType("about", event.target.value)} maxLength={PRODUCER_WORDS_MAX} readOnly={locked} className={`${INPUT} py-sm`} />
       </div>
-      <PagePhotos key={photos.album} {...photos} opened={page.photos} problem={problems.photos} disabled={locked} onChange={onPick} />
+      <PagePhotos
+        key={album} {...photos} opened={page.photos} problem={problems.photos} disabled={locked}
+        onChange={(listed) => { if (listed !== null) mend("photos"); onPick(listed); }}
+      />
       {problem ? (
         <div className="grid justify-items-start gap-sm">
-          <SheetProblem>{problem.code === "MEDIA_NOT_FOUND" ? "One of the photos can’t be used any more, so nothing was saved." : problem.words}</SheetProblem>
+          <SheetProblem>{PHOTO_WORDS[problem.code] ?? problem.words}</SheetProblem>
           {unsure ? <p className="text-control text-ink-soft">Until that is clear, you can’t change anything here.</p> : <WayOn code={problem.code} />}
         </div>
       ) : null}

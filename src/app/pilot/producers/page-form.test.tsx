@@ -136,6 +136,16 @@ describe("changing the page", () => {
     expect(text()).not.toMatch(/is not saved|are not saved/);
   });
 
+  it("takes back that the page is saved when the next save is refused", async () => {
+    await open(<PageForm id={pageId} />);
+    await type(field("region"), "Valle");
+    await submit();
+    expect(status()).toEqual(["The page is saved."]);
+    server.nextSend = [refusal("SAFETY_SUSPENDED", 403, "You can’t post now.")];
+    await submit();
+    expect([status(), alertText()]).toEqual([[], "You can’t post now."]);
+  });
+
   it("leaves no refusal over a form that follows a newer page", async () => {
     await open(<PageForm id={pageId} />);
     await type(field("region"), "Mine");
