@@ -1,5 +1,5 @@
 import { act } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { mount } from "@/test/render";
 
@@ -7,6 +7,7 @@ import {
   alertText, ana, bo, button, buttons, comeBack, cy, eachTest, focused, goTo, holdBack, isCommand, isRead, link, loseAccount, member, noAnswer, press, refusal, router, said, section,
   settle, signIn, stopClock, uuid,
 } from "../clubs-test-helpers";
+import { chats } from "../clubs-words";
 import { ClubScreen } from "./club-screen";
 
 vi.mock("next/navigation", async () => (await import("../clubs-test-helpers")).navigation);
@@ -203,6 +204,9 @@ describe("getting in and out", () => {
 
   it("leads those who are in the club to its room, also once it is closed, and nobody else", async () => {
     const { server } = here, clubId = await server.start("request"), room = () => link("Open the club’s chat")?.getAttribute("href") ?? null, its = `/pilot/inbox/chat?club=${clubId}`;
+    const before = chats.ready;
+    onTestFinished(() => { chats.ready = before; });
+    chats.ready = true;
     await open(clubId);
     expect(room()).toBeNull();
     await press("Ask to join");
@@ -220,6 +224,10 @@ describe("getting in and out", () => {
     await server.run(ana, { kind: "close_club", clubId });
     await signIn(server, bo);
     expect([place(), room()]).toEqual([expect.stringMatching(/^You’re a member/), its]);
+    // Before clubs have chats, nothing leads to one.
+    chats.ready = false;
+    await comeBack();
+    expect([place(), room()]).toEqual([expect.stringMatching(/^You’re a member/), null]);
   });
 
   it("says who decides, asks where an organiser says yes, and takes the request back", async () => {
@@ -328,7 +336,7 @@ describe("getting in and out", () => {
     await press("Join this club");
     expect([said(), place(), buttons()]).toEqual(["You’re in.", "You’re a member", ["Report"]]);
     await release();
-    expect(place()).toBe("You’re a memberOpen the club’s chatMembersLeave the club");
+    expect(place()).toBe("You’re a memberMembersLeave the club");
     await press("Leave the club");
     here.server.nextRead = [noAnswer()];
     await press("Leave");
@@ -356,7 +364,7 @@ describe("getting in and out", () => {
     await comeBack();
     await release();
     // The card says already where they are, and it took the focus of the button that went.
-    expect([said(), place(), focused()]).toEqual(["You’re in.", "You’re a memberOpen the club’s chatMembersLeave the club", place()]);
+    expect([said(), place(), focused()]).toEqual(["You’re in.", "You’re a memberMembersLeave the club", place()]);
   });
 
   it("says no more what was done when the club says otherwise", async () => {
@@ -490,7 +498,7 @@ describe("the offer to run a club", () => {
     await press("Close it for good");
     expect(place()).toBe("You run this club");
     await release();
-    expect([said(), page.textContent?.includes("Porto · Closed · 1 member"), place()]).toEqual(["The club is closed.", true, "You run this clubOpen the club’s chatMembersLeave the club"]);
+    expect([said(), page.textContent?.includes("Porto · Closed · 1 member"), place()]).toEqual(["The club is closed.", true, "You run this clubMembersLeave the club"]);
     await press("Leave the club");
     expect(focused()).toBe("Leave the club? You won’t run it any more. This club is closed. If you leave, you can’t read it any more.");
   });
@@ -504,7 +512,7 @@ describe("when something goes wrong", () => {
     await press("Join this club");
     expect([alertText()?.includes("we don’t know if this was saved"), focused()]).toEqual([true, alertText()]);
     await release();
-    expect([alertText(), place()]).toEqual(["We didn’t get a clear answer, so we looked again. This page shows how it is now.", `You’re a member${alertText()}Open the club’s chatMembersLeave the club`]);
+    expect([alertText(), place()]).toEqual(["We didn’t get a clear answer, so we looked again. This page shows how it is now.", `You’re a member${alertText()}MembersLeave the club`]);
   });
 
   it("says once that there is no connection, not in two places", async () => {

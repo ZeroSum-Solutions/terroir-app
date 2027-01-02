@@ -10,7 +10,7 @@ import { signInTo } from "../../people/people-api";
 import { CARD, PRIMARY_LINK } from "../../setup/setup-api";
 import { ClubActions } from "../club-actions";
 import { ClubsProblem } from "../clubs-reader";
-import { clubHref, PLACE_WORDS, roomHref } from "../clubs-words";
+import { chats, clubHref, PLACE_WORDS, roomHref } from "../clubs-words";
 import { CommandButton } from "../command-button";
 import type { ClubsSender } from "../use-clubs-command";
 
@@ -63,7 +63,7 @@ function Mine({ club: { clubId, access, closed }, me: { memberId, place, can }, 
       {place === "none" ? (enter ? <div>{enter}</div> : null) : (
         <ClubActions clubId={clubId} place={place} can={can} closed={closed} access={access} sender={sender} above={above} onDone={onDone} onAsk={onAsk}>
           {enter}
-          {isIn(place) ? <Link href={room} onClick={guarded(room)} className={SECONDARY_LINK}>Open the club’s chat</Link> : null}
+          {isIn(place) && chats.ready ? <Link href={room} onClick={guarded(room)} className={SECONDARY_LINK}>Open the club’s chat</Link> : null}
           {isIn(place) ? <Link href={people} onClick={guarded(people)} className={SECONDARY_LINK}>{place === "organiser" && !closed ? "Members and requests" : "Members"}</Link> : null}
           {can.includes("edit") ? <Link href={edit} onClick={guarded(edit)} className={SECONDARY_LINK}>Change the club</Link> : null}
           {can.includes("take_role") ? <CommandButton tone="primary" sender={sender} command={role("organiser")} onDone={() => onDone("You run this club now.", "organiser")}>Run it too</CommandButton> : null}
