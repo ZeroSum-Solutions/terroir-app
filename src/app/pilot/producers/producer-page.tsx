@@ -179,7 +179,7 @@ function Producer({ id }: { id: string }) {
               {reader && !hidden ? (
                 <div className="flex flex-wrap items-center gap-xs">
                   {/* Somebody has to read it, and nobody writes to their own team. */}
-                  {page.claimed && reader.me.role === null ? <Link href={writeHref(id)} onClick={guarded(writeHref(id))} className={SECONDARY_LINK}>Write to them</Link> : null}
+                  {page.claimed && reader.me.role === null ? <Link href={writeHref(id)} onClick={guarded(writeHref(id))} className={SECONDARY_LINK}>Write to the team</Link> : null}
                   <ReportButton key={cleared} item={{ kind: "producer_page", id }} accountId={reader.accountId} />
                 </div>
               ) : null}

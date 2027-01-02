@@ -70,11 +70,11 @@ describe("a producer's page", () => {
     expect(page.innerHTML).not.toContain(ana.memberId);
   });
 
-  it("leads everybody who has signed in to its team, but not the team itself", async () => {
+  it("leads each member to its team, but not the team itself", async () => {
     const pageId = await add("Bodega Ejemplo"), bo = await server.world.join("bo_test"), cai = await server.world.join("cai_test");
     const way = async (who: Who | null) => {
       await open(<ProducerPage id={pageId} />, who);
-      const ways = links("Write to them");
+      const ways = links("Write to the team");
       await cleanup();
       return ways;
     };
@@ -379,7 +379,7 @@ describe("the posts of the page", () => {
       await press(KEEP);
       expect([dialog(), words()?.value, words()?.readOnly, button(WRITE), await leaves()]).toEqual([null, WORDS, true, undefined, false]);
       // Who was put off the team can write to it from now on, and that link doesn't take the words away either.
-      const click = new MouseEvent("click", { bubbles: true, cancelable: true }), way = [...document.querySelectorAll("a")].find((one) => one.textContent === "Write to them");
+      const click = new MouseEvent("click", { bubbles: true, cancelable: true }), way = [...document.querySelectorAll("a")].find((one) => one.textContent === "Write to the team");
       await act(async () => { way?.dispatchEvent(click); });
       expect([way !== undefined, click.defaultPrevented, words()?.value]).toEqual([isOff, isOff, WORDS]);
       await press("Remove them");
