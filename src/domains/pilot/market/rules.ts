@@ -8,8 +8,11 @@ import { canReport, canSee, type SeeFacts } from "@/domains/pilot/safety/port";
 /**
  * What a listing is now. Only an open one is on show and takes enquiries and offers.
  *   agreed       the seller accepted an offer      expired      its days are over; the seller can list it again
- *   bottle_gone  the bottle isn't sealed any more  paused       the seller is suspended or turned off, so nobody would answer
+ *   bottle_gone  the bottle isn't sealed any more  paused       the seller is turned off, or suspended
  *   ended        the seller ended it
+ * A suspension over something that readers see without learning who wrote it pauses nothing, because the moment would tell them:
+ * a price, a post by a producer's page, or what is left of a closed profile (Safety, "What others stop seeing"). So an open listing
+ * can have a seller who can't answer until the suspension ends. They can still decline an offer and take the listing down.
  */
 export const LISTING_STATES = ["open", "agreed", "bottle_gone", "paused", "expired", "ended"] as const;
 export type ListingState = (typeof LISTING_STATES)[number];

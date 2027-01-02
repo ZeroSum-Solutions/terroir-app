@@ -32,7 +32,7 @@ describe("the steps of a seller at their own listing", () => {
   it("promises nothing about a bottle that is gone, or about days that are over", async () => {
     const gone = await openListing({ prepare: ({ server: { world }, bottleId }) => world.useBottle(bottleId) });
     await press(gone.page, "Take it down");
-    expect(dialog().textContent).not.toMatch(/collection|list it again/);
+    expect(dialog().textContent).not.toMatch(/collection|new listing/);
     await press(dialog(), "Take it down");
     expect(named(gone.page, "List the bottle again")).toBeUndefined();
     await cleanup();
@@ -48,12 +48,15 @@ describe("the steps of a seller at their own listing", () => {
     expect(dialog().textContent).toContain("You and the buyer can still read all of it. Others who asked about it still see the listing, without your note.");
   });
 
-  it.each([["", () => null], [" also when an accepted offer hides that", agree]])("promises a suspended seller nothing about listing it again%s", async (_, prepare) => {
-    const { page } = await openListing({ prepare: async (context) => { await prepare(context); await context.server.world.set(sam, { suspended: true }); } });
-    if (_ === "") expect(ownWords(page)).toBe("Nobody can see this while you’re suspended.");
+  it.each([
+    ["", () => null, true, "Nobody can see this now, because you’re suspended."], [" also when an accepted offer hides that", agree, true, "You accepted an offer, so nobody else can make one now."],
+    [" also when it stays on show", () => null, "unsigned", "On show until January 25, 2027."],
+  ] as const)("promises a suspended seller nothing about listing it again%s", async (_, prepare, suspended, words) => {
+    const { page } = await openListing({ prepare: async (context) => { await prepare(context); await context.server.world.set(sam, { suspended }); } });
+    expect(ownWords(page)).toBe(words);
     await press(page, "Take it down");
-    expect(dialog().textContent).toContain("The bottle stays in your collection.");
-    expect(dialog().textContent).not.toContain("list it again");
+    // What they need, and no word that they can do it.
+    expect(dialog().textContent).toContain("The bottle stays in your collection. To sell it here after that, you need a new listing.");
   });
 
   it("tells a seller whose name is hidden nothing about a buyer who still reads it", async () => {
@@ -75,7 +78,7 @@ describe("the steps of a seller at their own listing", () => {
   it("asks nothing any more when the listing changed under the question", async () => {
     const { page, server, bottleId } = await openListing();
     await press(page, "Take it down");
-    expect(dialog().textContent).toContain("You can list it again.");
+    expect(dialog().textContent).toContain("The bottle stays in your collection. To sell it here after that, you need a new listing.");
     await server.world.useBottle(bottleId);
     await back();
     expect(dialog()).toBeNull();

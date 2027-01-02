@@ -127,7 +127,7 @@ describe("the seller's own listing", () => {
 
   it("lists it again after its days are over", async () => {
     const { server, page, saved } = await openListing({ prepare: ({ server: { world }, listingId }) => world.expire(listingId) });
-    expect(page.textContent).toContain("Its days are over, so it’s off show.");
+    expect(page.textContent).toContain("Its days are over, so it’s off show until you save it again.");
     server.time.now += 1000;
     await press(page, "List it again");
     await press(page, "Save");
@@ -148,7 +148,7 @@ describe("the seller's own listing", () => {
 
   it.each([
     ["their name is hidden", ({ server: { world } }: Context) => world.set(sam, { consent: "withdrawn" }), "Members can’t see your name now, so they may not see this listing. Your profile or the Safety page says why."],
-    ["the wine’s page is gone", ({ server: { world } }: Context) => world.hide("wine_page", terrasses.wineId), "members don’t find this in the list. Link the bottle to another page, then save this again."],
+    ["the wine’s page is gone", ({ server: { world } }: Context) => world.hide("wine_page", terrasses.wineId), "members can’t find this in the list now. They can if the page comes back, or once you link the bottle to another page and save this again."],
   ])("tells the seller why members may miss an open listing when %s", async (_, prepare, words) => {
     const { page } = await openListing({ prepare });
     expect(ownWords(page)).toContain(words);
