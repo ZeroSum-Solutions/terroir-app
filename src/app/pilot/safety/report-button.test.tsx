@@ -255,4 +255,97 @@ describe("the report button", () => {
       await click(button("Not now"));
     }
   });
+
+  it("tells the page what is typed and not sent, also after the sheet was closed, until it is sent", async () => {
+    const server = pretendSafety(), onUnsent = vi.fn();
+    const told = () => onUnsent.mock.calls.splice(0).map(([unsent]) => unsent);
+    await mount(<ReportButton item={post} accountId={bo} onUnsent={onUnsent} />);
+    await click(button("Report this"));
+    await choose(REASONS.hate);
+    await type(note(), "  ");
+    // A reason is no words.
+    expect(told()).toEqual([null]);
+    await type(note(), " Rude words ");
+    await click(button("Not now"));
+    await click(button("Report this"));
+    expect(told()).toEqual([{ words: "Rude words", isUnsure: false }]);
+    const late = Promise.withResolvers<"saved but lost">(), slowDown = () => Response.json({ code: "SAFETY_SLOW_DOWN" }, { status: 429 });
+    server.next = [slowDown(), late.promise, slowDown()];
+    await send();
+    expect(told()).toEqual([{ words: "Rude words", isUnsure: true }, { words: "Rude words", isUnsure: false }]);
+    await send();
+    expect(told()).toEqual([{ words: "Rude words", isUnsure: true }]);
+    await act(async () => late.resolve("saved but lost"));
+    // The refusal is about the second try. The first may have been saved.
+    await type(note(), "Rude words, twice");
+    await send();
+    expect(alertText()).toBe(SAFETY_REFUSALS.SAFETY_SLOW_DOWN.message);
+    expect(told()).toEqual([{ words: "Rude words, twice", isUnsure: true }]);
+    await send();
+    // It says so on the sheet, which a page may take away before it was read.
+    expect([heading().textContent, told()]).toEqual(["You already reported this", [{ words: "Rude words, twice", isUnsure: false }]]);
+    await click(button("Close"));
+    expect(told()).toEqual([null]);
+    await click(button("Report this"));
+    await type(note(), "Something new");
+    expect(told()).toEqual([{ words: "Something new", isUnsure: false }]);
+  });
+
+  it.each(["the same report again", "another reason"])("doesn't tell the page that words weren't saved which may be the ones that wait: %s", async (next) => {
+    const server = pretendSafety(), onUnsent = vi.fn();
+    const told = () => onUnsent.mock.calls.splice(0).map(([unsent]) => unsent);
+    await mount(<ReportButton item={post} accountId={bo} onUnsent={onUnsent} />);
+    await click(button("Report this"));
+    await choose(REASONS.hate);
+    await type(note(), " Rude words ");
+    server.next = ["saved but lost", "lost"];
+    await send();
+    if (next === "another reason") {
+      await type(note(), "Other words");
+      await send();
+    }
+    await click(button("Not now"));
+    await click(button("Report this"));
+    told();
+    // Closing the sheet doesn't tell anybody what became of the first try.
+    await type(note(), "More words");
+    await type(note(), "Rude words");
+    expect(told()).toEqual([{ words: "More words", isUnsure: true }, { words: "Rude words", isUnsure: true }]);
+    if (next === "another reason") await choose(REASONS.spam);
+    server.next = [];
+    await send();
+    expect([heading().textContent, told()]).toEqual(["You already reported this", []]);
+    await click(button("Close"));
+    await click(button("Report this"));
+    await type(note(), "Something new");
+    expect(told()).toEqual([null, { words: "Something new", isUnsure: false }]);
+  });
+
+  it("leaves the page with the note that goes with the button, and tells the next reader's page of none", async () => {
+    const server = pretendSafety();
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(document.body.appendChild(document.createElement("div"))), [first, onUnsent] = [vi.fn(), vi.fn()];
+    const show = (accountId: string | null, tell = onUnsent) => act(async () => root.render(<ReportButton item={post} accountId={accountId} onUnsent={tell} />));
+    await show(bo, first);
+    await click(button("Report this"));
+    // A page may give another function each time it is drawn. That alone is no news.
+    await show(bo);
+    expect([first.mock.calls, onUnsent.mock.calls]).toEqual([[[null]], []]);
+    await type(note(), "Private words");
+    await show(null);
+    expect(onUnsent).toHaveBeenLastCalledWith({ words: "Private words", isUnsure: false });
+    await show(ana);
+    expect(onUnsent).toHaveBeenLastCalledWith(null);
+    await show(bo);
+    onUnsent.mockClear();
+    await click(button("Report this"));
+    await choose(REASONS.hate);
+    server.next = ["lost"];
+    await send();
+    expect([alertText(), onUnsent.mock.calls]).toEqual([expect.stringContaining("we don’t know if this was saved"), []]);
+    await type(note(), "Sent words");
+    await send();
+    expect([heading().textContent, onUnsent.mock.lastCall]).toEqual(["Report sent", [null]]);
+    await act(async () => root.unmount());
+  });
 });
