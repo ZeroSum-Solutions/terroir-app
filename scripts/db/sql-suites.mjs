@@ -62,10 +62,11 @@ const MEMBER_MIGRATIONS = [
   "0234_story_sources",
   "0235_clubs",
   "0236_club_events",
+  "0237_bottle_claims",
 ];
-/** Down files of member migrations that build on the stock functions of 0197, the last one first. */
-const STOCK_AFTER_0197 = ["supabase/migrations/down/0228_personal_wine_year.down.sql", "supabase/migrations/down/0227_personal_bottle_out.down.sql"];
-const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.notices,public.notice_marks,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports,public.moderation_actions,public.moderator_grants,public.member_media,public.wine_pages,public.wine_page_links,public.storage_units,public.slot_placements,public.slot_events,public.post_items,public.posts,public.comments,public.wine_watches,public.wine_reviews,public.wine_review_versions,public.wine_prices,public.conversations,public.conversation_members,public.messages,public.lessons,public.lesson_versions,public.lesson_progress,public.listings,public.listing_enquiries,public.listing_offers,public.producer_pages,public.producer_claims,public.producer_decisions,public.producer_places,public.producer_invites,public.producer_history,public.producer_saves,public.clubs,public.club_members,public.club_removals,public.club_endings,public.club_events,public.event_rsvps,public.event_wines,public.event_notes,public.collection_year_corrections,member_internal.allowance_uses,member_internal.requests cascade;"
+/** Down files of member migrations that build on the stock functions of 0197, and of 0237, which replaces one of theirs; the last one first. */
+const STOCK_AFTER_0197 = ["supabase/migrations/down/0237_bottle_claims.down.sql", "supabase/migrations/down/0228_personal_wine_year.down.sql", "supabase/migrations/down/0227_personal_bottle_out.down.sql"];
+const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,public.notices,public.notice_marks,public.member_blocks,public.member_mutes,public.member_follows,public.content_reports,public.moderation_actions,public.moderator_grants,public.member_media,public.wine_pages,public.wine_page_links,public.storage_units,public.slot_placements,public.slot_events,public.post_items,public.posts,public.comments,public.wine_watches,public.wine_reviews,public.wine_review_versions,public.wine_prices,public.conversations,public.conversation_members,public.messages,public.lessons,public.lesson_versions,public.lesson_progress,public.listings,public.listing_enquiries,public.listing_offers,public.producer_pages,public.producer_claims,public.producer_decisions,public.producer_places,public.producer_invites,public.producer_history,public.producer_saves,public.clubs,public.club_members,public.club_removals,public.club_endings,public.club_events,public.event_rsvps,public.event_wines,public.event_notes,public.bottle_claims,public.collection_year_corrections,member_internal.allowance_uses,member_internal.requests cascade;"
   + "set local storage.allow_delete_query='true';delete from storage.objects where bucket_id='member-media';set local storage.allow_delete_query='false';"
   // The ledger lets nobody delete a row, so its guards are off for the operations that the older schema can't hold, and what they wrote.
   + "set local session_replication_role='replica';create temporary table gone_ops on commit drop as select id from public.stock_operations where kind in ('collection_take_out','collection_year');"
@@ -85,6 +86,9 @@ const REFUSALS = {
   "0236_club_events": { error: "CLUB_EVENTS_DOWN_REQUIRES_NO_ROWS", rows: {
     "a tasting": "insert into public.club_events(club_id,title,audience,blind,starts_local,time_zone,minutes,starts_at,ends_at,changed_by) values(gen_random_uuid(),'x','club',false,now()::timestamp,'Europe/Lisbon',60,now(),now()+interval '1 hour',gen_random_uuid());",
     "a cancelled tasting": "insert into public.club_events(club_id,title,audience,blind,starts_local,time_zone,minutes,starts_at,ends_at,changed_by,cancelled_at) values(gen_random_uuid(),'x','club',false,now()::timestamp,'Europe/Lisbon',60,now(),now()+interval '1 hour',gen_random_uuid(),now());",
+  } },
+  "0237_bottle_claims": { error: "BOTTLE_CLAIMS_DOWN_REQUIRES_NO_ROWS", rows: {
+    "a claim": "insert into public.bottle_claims(entry_id,claim_id,bottle_id,owner_tenant_id,actor_id,operation_key,kind,source,confidence) select x,x,x,x,x,x,'gift','memory','sure' from gen_random_uuid() x;",
   } },
   "0233_market_follow_ups": { error: "MARKET_FOLLOW_UPS_DOWN_REQUIRES_NO_ROWS", rows: {
     "an accepted offer on a wine that changed": "insert into public.listing_offers(enquiry_id,listing_id,amount_minor,currency,buyer_terms,seller_terms,state,settled_at,wine_changed) values(gen_random_uuid(),gen_random_uuid(),1,'EUR','x','x','accepted',clock_timestamp(),true);",
