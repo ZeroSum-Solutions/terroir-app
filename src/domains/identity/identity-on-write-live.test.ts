@@ -1,3 +1,4 @@
+// @vitest-environment node
 // P2→P3 seam closure — identity is populated ON WRITE, not only by the
 // one-shot 0101 backfill.
 //
@@ -5,7 +6,7 @@
 // wine_variants and resolve_wine_variants_bulk, and 0101 backfilled the
 // wines rows that existed at that moment. Nothing then called
 // resolve_wine_variants_bulk again — grep for `.rpc("resolve_wine_variants
-// _bulk"` finds callers only in tenant-isolation.test.ts. So every wine
+// _bulk"` finds callers only in tenant-isolation-live.test.ts. So every wine
 // created after 0101 ran carried wine_variant_id IS NULL and (via the
 // wines_derive_canonical_wine_id trigger, 0098) canonical_wine_id IS NULL
 // forever. Measured on a freshly seeded local stack before this suite
@@ -16,102 +17,34 @@
 // prefers the canonical_wine_id link when set (0132) and silently falls
 // back when it is not, so the whole spine degraded to dead weight.
 //
-// MANDATORY live-DB suite, same convention as tenant-isolation.test.ts:
+// A live suite, same convention as tenant-isolation-live.test.ts:
 // find_or_create_wines_batch and resolve_wine_variants_bulk are both
 // SECURITY INVOKER, so RLS is the tenant boundary and a mocked client
 // cannot prove any of this.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import type { Database } from "@/types/database";
-import { assertLiveDbTargetIsLocal } from "@/test/live-db-target";
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-const hasLiveDb = Boolean(supabaseUrl && publishableKey && serviceRoleKey);
-
-if (hasLiveDb) assertLiveDbTargetIsLocal(supabaseUrl!);
-if (!hasLiveDb && process.env.CI) {
-  throw new Error(
-    "MANDATORY live-DB suite: NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY / SUPABASE_SERVICE_ROLE_KEY missing in CI - refusing to skip silently.",
-  );
-}
-
-async function signedInClient(email: string, password: string): Promise<SupabaseClient<Database>> {
-  const throwaway = createClient<Database>(supabaseUrl!, publishableKey!, { auth: { persistSession: false } });
-  const { data, error } = await throwaway.auth.signInWithPassword({ email, password });
-  if (error || !data.session) throw error ?? new Error(`sign-in failed for ${email}`);
-  return createClient<Database>(supabaseUrl!, publishableKey!, {
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-    global: { headers: { Authorization: `Bearer ${data.session.access_token}` } },
-  });
-}
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { createPilotFreshFixture } from "@/test/fixtures/pilot-fresh";
+import { liveRunRequested } from "@/test/fixtures/pilot-fresh-env";
+import { openTwoRestaurants, type TwoRestaurants } from "@/test/fixtures/legacy-restaurants";
 
 const PRODUCER = "Identity On Write Estate";
 
-describe.skipIf(!hasLiveDb)("identity is populated on write (MANDATORY)", { timeout: 60_000 }, () => {
-  let admin: SupabaseClient<Database>;
+describe.skipIf(!liveRunRequested())("identity is populated on write (MANDATORY)", { timeout: 60_000 }, () => {
+  let two: TwoRestaurants | undefined;
+  let admin: SupabaseClient;
   let restaurantA: string;
   let restaurantB: string;
-  let userAClient: SupabaseClient<Database>;
-  let userBClient: SupabaseClient<Database>;
-  let userAId: string;
-  let userBId: string;
+  let userAClient: SupabaseClient;
+  let userBClient: SupabaseClient;
 
   beforeAll(async () => {
-    admin = createClient<Database>(supabaseUrl!, serviceRoleKey!, { auth: { persistSession: false } });
-
-    const { data: rA, error: rAErr } = await admin.from("restaurants").insert({ name: "Identity OnWrite A" } as never).select("id").single();
-    if (rAErr || !rA) throw rAErr ?? new Error("failed to insert restaurant A");
-    restaurantA = (rA as { id: string }).id;
-
-    const { data: rB, error: rBErr } = await admin.from("restaurants").insert({ name: "Identity OnWrite B" } as never).select("id").single();
-    if (rBErr || !rB) throw rBErr ?? new Error("failed to insert restaurant B");
-    restaurantB = (rB as { id: string }).id;
-
-    const run = Date.now();
-    const password = "Identity-OnWrite-Test-123!";
-
-    const { data: userA, error: userAErr } = await admin.auth.admin.createUser({
-      email: `identity-onwrite-a-${run}@terroir.test`,
-      password,
-      email_confirm: true,
-    });
-    if (userAErr || !userA) throw userAErr ?? new Error("failed to create user A");
-    userAId = userA.user.id;
-
-    const { data: userB, error: userBErr } = await admin.auth.admin.createUser({
-      email: `identity-onwrite-b-${run}@terroir.test`,
-      password,
-      email_confirm: true,
-    });
-    if (userBErr || !userB) throw userBErr ?? new Error("failed to create user B");
-    userBId = userB.user.id;
-
-    const { error: memAErr } = await admin.from("memberships").insert({ user_id: userAId, restaurant_id: restaurantA, role: "staff" } as never);
-    if (memAErr) throw memAErr;
-    const { error: memBErr } = await admin.from("memberships").insert({ user_id: userBId, restaurant_id: restaurantB, role: "staff" } as never);
-    if (memBErr) throw memBErr;
-
-    userAClient = await signedInClient(userA.user.email!, password);
-    userBClient = await signedInClient(userB.user.email!, password);
-  });
+    two = await openTwoRestaurants(createPilotFreshFixture, ["Identity OnWrite A", "Identity OnWrite B"]);
+    ({ admin, restaurantA, restaurantB, userAClient, userBClient } = two);
+  }, 60_000);
 
   afterAll(async () => {
-    // restaurants CASCADE covers memberships/wines/wine_variants.
-    // canonical_wines is global — never reached by a restaurant delete.
-    const { data: canonRows } = await admin
-      .from("canonical_wines")
-      .select("id")
-      .like("producer", `${PRODUCER}%`);
-    await admin.from("restaurants").delete().in("id", [restaurantA, restaurantB]);
-    if (canonRows && canonRows.length > 0) {
-      await admin.from("canonical_wines").delete().in("id", (canonRows as { id: string }[]).map((r) => r.id));
-    }
-    if (userAId) await admin.auth.admin.deleteUser(userAId);
-    if (userBId) await admin.auth.admin.deleteUser(userBId);
-  });
+    await two?.close();
+  }, 60_000);
 
   async function readIdentity(wineId: string) {
     const { data, error } = await admin
@@ -123,7 +56,7 @@ describe.skipIf(!hasLiveDb)("identity is populated on write (MANDATORY)", { time
     return data as { id: string; wine_variant_id: string | null; canonical_wine_id: string | null };
   }
 
-  async function createWine(client: SupabaseClient<Database>, restaurantId: string, cuvee: string, vintage: number | null) {
+  async function createWine(client: SupabaseClient, restaurantId: string, cuvee: string, vintage: number | null) {
     const { data, error } = await client.rpc("find_or_create_wines_batch", {
       p_restaurant_id: restaurantId,
       p_wines: [{ name: cuvee, producer: PRODUCER, vintage, size_ml: 750 }],

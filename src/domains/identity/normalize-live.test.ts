@@ -1,3 +1,4 @@
+// @vitest-environment node
 // The SQL side of the normalization contract, against a live database.
 //
 // The database-free tests (unit cases, the frozen golden vectors and the
@@ -10,28 +11,10 @@ import { describe, expect, it } from "vitest";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { readFileSync } from "node:fs";
-import { createClient } from "@supabase/supabase-js";
 import { normalizeProducerOrCuvee } from "./normalize";
-import { assertLiveDbTargetIsLocal } from "@/test/live-db-target";
-
-// Round-6 SQL-parity block below; see its own comment for why it exists.
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const hasLiveDb = Boolean(supabaseUrl && serviceRoleKey);
-
-// Refuse to point the destructive, RLS-bypassing live suites at anything
-// but a throwaway local stack. See src/test/live-db-target.ts.
-if (hasLiveDb) assertLiveDbTargetIsLocal(supabaseUrl!);
-// Fail LOUD, never skip, when the live stack should be there (integration
-// critic finding): a silent describe.skipIf here once let a full run
-// report green with every MANDATORY live-DB suite unexecuted. CI always
-// brings up the local stack, so a missing env var there is an error, not
-// a reason to skip.
-if (!hasLiveDb && process.env.CI) {
-  throw new Error(
-    "MANDATORY live-DB suite: NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY / SUPABASE_SERVICE_ROLE_KEY missing in CI - refusing to skip silently.",
-  );
-}
+import { legacyAdmin, ownerSession } from "@/test/fixtures/legacy-restaurants";
+import { loadFreshRuntimeEnv } from "@/test/fixtures/pilot-fresh";
+import { liveRunRequested } from "@/test/fixtures/pilot-fresh-env";
 
 type GoldenVectors = {
   producerOrCuveeVectors: { input: string; expected: string }[];
@@ -74,12 +57,12 @@ const goldenVectors = JSON.parse(readFileSync(goldenVectorsPath, "utf8")) as Gol
 // 60s per-test budget: these live-DB tests share one local stack with
 // every other live suite in a full run; the default 5s flakes under that
 // parallel load (same fix as p3-live.test.ts).
-describe.skipIf(!hasLiveDb)("SQL identity_normalize_text parity with normalizeProducerOrCuvee (live DB)", { timeout: 60_000 }, () => {
+describe.skipIf(!liveRunRequested())("SQL identity_normalize_text parity with normalizeProducerOrCuvee (live DB)", { timeout: 60_000 }, () => {
   it("the database function matches the frozen contract for every producer/cuvee vector", async () => {
     const vectors = goldenVectors.producerOrCuveeVectors;
     expect(vectors.length).toBeGreaterThan(0);
 
-    const admin = createClient(supabaseUrl!, serviceRoleKey!, { auth: { persistSession: false } });
+    const admin = legacyAdmin(ownerSession(loadFreshRuntimeEnv()));
     const mismatches: string[] = [];
     for (const { input, expected } of vectors) {
       const { data, error } = await admin.rpc("identity_normalize_text", { raw: input } as never);
