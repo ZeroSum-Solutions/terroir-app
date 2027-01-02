@@ -24,13 +24,15 @@ export const producerHref = (pageId: string) => `/pilot/producers?id=${pageId}`;
 export const MANAGE = "/pilot/producers/manage";
 export const manageHref = (pageId: string) => `${MANAGE}?id=${pageId}`;
 export const editHref = (pageId: string) => `${MANAGE}?edit=${pageId}`;
+/** What people wrote to the page, for its team. */
+export const chatsHref = (pageId: string) => `/pilot/inbox?page=${pageId}`;
 /** The moderators' lists of claims, on every page or on one. */
 export type ClaimsState = Extract<ProducerQuery, { view: "claims" }>["state"];
 export const claimsHref = (state: ClaimsState, pageId: string | null) => `${MANAGE}?${new URLSearchParams({ claims: state, ...(pageId === null ? {} : { of: pageId }) })}`;
 
 export const ROLE_WORDS: Record<ProducerRole, { a: string; does: string }> = {
   manager: { a: "a manager", does: "A manager changes the page and runs the team." },
-  writer: { a: "a writer", does: "A writer posts and writes lessons for the page, and sees the team and what was done. Only a manager changes the page and the team." },
+  writer: { a: "a writer", does: "A writer posts, answers messages and writes lessons for the page, and sees the team and what was done. Only a manager changes the page and the team." },
 };
 export const CLAIM_WORDS: Record<ClaimState, string> = {
   waiting: "Waiting for a moderator.",

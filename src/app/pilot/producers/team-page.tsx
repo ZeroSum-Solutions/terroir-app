@@ -16,7 +16,7 @@ import { useSheetsAside } from "../setup/use-sheets-aside";
 import { InvitePerson } from "./invite-person";
 import { LeaveSheet, type Leaving } from "./leave-team";
 import { MISSING, OwnProblem } from "./own-problem";
-import { editHref, MANAGE, PersonName, producerHref, ROLE_WORDS, when } from "./producer-words";
+import { chatsHref, editHref, MANAGE, PersonName, producerHref, ROLE_WORDS, when } from "./producer-words";
 import { TeamHistory } from "./team-history";
 import { useFocusHome } from "./use-focus-home";
 import { useOwnRead } from "./use-own-read";
@@ -92,13 +92,14 @@ function Top({ team: { page, hiddenFor, role } }: { team: Team }) {
         <div className="mt-md flex flex-wrap gap-xs">
           {manager ? <Link href={editHref(pageId)} onClick={guarded(editHref(pageId))} className={SECONDARY_LINK}>Change the page</Link> : null}
           <Link href={producerHref(pageId)} onClick={guarded(producerHref(pageId))} className={SECONDARY_LINK}>See the page</Link>
+          {mayAct(role, "message") ? <Link href={chatsHref(pageId)} onClick={guarded(chatsHref(pageId))} className={SECONDARY_LINK}>Read messages</Link> : null}
           {mayAct(role, "teach") && !hiddenFor ? <Link href="/pilot/learn" onClick={guarded("/pilot/learn")} className={SECONDARY_LINK}>Write a lesson</Link> : null}
           <YoursLink />
         </div>
       </header>
       {hiddenFor ? (
         <p className={RISK_NOTICE}>
-          A moderator hid this page. The reason: {REASONS[hiddenFor]}. Until it is restored, only its team sees it, nobody can read its lessons, and nobody can join.{manager ? " You can still change it." : ""}
+          A moderator hid this page. The reason: {REASONS[hiddenFor]}. Until it is restored, only its team sees it, nobody can write to it or read its lessons, and nobody can join.{manager ? " You can still change it." : ""}
         </p>
       ) : null}
     </>

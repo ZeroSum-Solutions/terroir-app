@@ -30,11 +30,11 @@ describe("leaving a team", () => {
     await joins(bo);
     await open(<TeamPage id={pageId} />, bo);
     await press("Leave the team");
-    expect(title()).toBe("Leave this team?");
+    expect([title(), dialog()?.textContent]).toEqual(["Leave this team?", expect.stringContaining("You can’t act for Bodega Ejemplo or read what people wrote to it after that,")]);
     await cleanup();
     await open(<TeamPage id={pageId} />);
     await press("Leave the team");
-    expect([title(), dialog()?.textContent]).toEqual(["End this team?", expect.stringContaining("You are the only manager of Bodega Ejemplo.")]);
+    expect([title(), dialog()?.textContent]).toEqual(["End this team?", expect.stringMatching(/^.*You are the only manager of Bodega Ejemplo\..* The next team can’t read what people wrote to this one\./)]);
   });
 
   it("offers nobody the way to leave a team without a manager by surprise", async () => {
