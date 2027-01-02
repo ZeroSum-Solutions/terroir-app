@@ -146,7 +146,7 @@ describe("the room of a club", () => {
     expect(messages()).toEqual([["Cy", "Something nasty"]]);
     expect(page.querySelector("textarea")).toBeNull();
     // The others still have it.
-    expect(page.textContent).toContain("You aren’t in this room any more, or it isn’t there now. What you see stays until you close the page, so you can still report a message.");
+    expect(page.textContent).toContain("You aren’t in this chat any more, or it isn’t there now. What you see stays until you close the page, so you can still report a message.");
     expect(page.textContent).not.toContain("for the people who are in the club now");
     await press("More about the message from Cy");
     expect(buttons().some((name) => name.startsWith("Report"))).toBe(true);
@@ -163,7 +163,7 @@ describe("an open room that the reader isn’t in any more", () => {
     await server.world.leaveClub(clubId, server.bo, "others");
     await again();
     expect(messages()).toHaveLength(stays ? 2 : 0);
-    expect(page.textContent).toMatch(new RegExp(`${stays ? "" : "There is nothing to show here\\."}You aren’t in this room any more, or it isn’t there now\\.${stays.replace(".", "\\.")}$`));
+    expect(page.textContent).toMatch(new RegExp(`${stays ? "" : "There is nothing to show here\\."}You aren’t in this chat any more, or it isn’t there now\\.${stays.replace(".", "\\.")}$`));
     expect(page.textContent).not.toContain("before you came into the club");
   });
 });
@@ -243,7 +243,7 @@ describe("the way from a club to its room", () => {
   it("says who it is for to somebody who is not in the club, with the ways on", async () => {
     await server.world.leaveClub(clubId, server.bo);
     const page = await open(`club=${clubId}`);
-    expect(page.textContent).toContain("You can’t open this room now. It is for the people who are in the club, or it isn’t there any more.");
+    expect(page.textContent).toContain("You can’t open this chat now. It is for the people who are in the club, or it isn’t there any more.");
     expect([...page.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual([`/pilot/clubs/club?id=${clubId}`, "/pilot/inbox", "/pilot/inbox?view=received"]);
     expect(route.replace).not.toHaveBeenCalled();
   });
@@ -283,7 +283,7 @@ describe("the way from a club to its room", () => {
     const wait = await openTimed(`club=${clubId}`);
     button("Try again").focus();
     await wait(6_000);
-    expect(focused()).toContain("You can’t open this room now.");
+    expect(focused()).toContain("You can’t open this chat now.");
   });
 
   it("says it plainly while there are no clubs, and doesn’t ask again and again", async () => {
@@ -301,7 +301,7 @@ describe("the way from a club to its room", () => {
     server.nextRead = [new Response("<html>", { status: 502 })];
     await again();
     expect(server.reads).toEqual(["room", "room"]);
-    expect(page.textContent).toContain("You can’t open this room now.");
+    expect(page.textContent).toContain("You can’t open this chat now.");
     expect(alertText()).toBeNull();
   });
 
@@ -347,12 +347,12 @@ describe("the way from a club to its room", () => {
     route.query = `club=${other}`;
     const page = await mount(<Tab />);
     await settle();
-    expect(page.textContent).toContain("You can’t open this room now.");
+    expect(page.textContent).toContain("You can’t open this chat now.");
     route.query = `club=${clubId}`;
     server.nextRead = [new Response("<html>", { status: 502 })];
     await act(async () => draw());
     await settle();
-    expect(page.textContent).not.toContain("You can’t open this room now.");
+    expect(page.textContent).not.toContain("You can’t open this chat now.");
     expect(alertText()).toContain("We couldn’t load this.");
   });
 
