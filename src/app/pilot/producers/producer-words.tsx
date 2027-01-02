@@ -21,6 +21,8 @@ export function TeamBadge() {
   return <span className="inline-flex shrink-0 items-center rounded-pill border border-edge px-xs py-3xs text-ledger text-ink">Team (test)</span>;
 }
 export const producerHref = (pageId: string) => `/pilot/producers?id=${pageId}`;
+/** Where somebody writes to the team of a page. It leads on to the chat when there is one. */
+export const writeHref = (pageId: string) => `/pilot/inbox/chat?page=${pageId}`;
 export const MANAGE = "/pilot/producers/manage";
 export const manageHref = (pageId: string) => `${MANAGE}?id=${pageId}`;
 export const editHref = (pageId: string) => `${MANAGE}?edit=${pageId}`;
