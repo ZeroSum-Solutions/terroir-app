@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
+import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import { WrittenText } from "@/components/terroir-ui/written-text";
 import { mayAct, type ProducerRead } from "@/domains/pilot/producers/port";
 import { REASONS } from "@/domains/pilot/safety/port";
@@ -23,7 +24,7 @@ import { useRetryOnReconnect } from "../shell/connection-notice";
 import { PanelBoundary } from "../shell/panel-boundary";
 import { MISSING, OwnProblem } from "./own-problem";
 import { ProducerList } from "./producer-list";
-import { placeWords, TeamBadge } from "./producer-words";
+import { placeWords, TeamBadge, writeHref } from "./producer-words";
 import { ReaderPart } from "./reader-part";
 import { readProducers, type Refused } from "./producers-api";
 import { useFocusHome } from "./use-focus-home";
@@ -175,7 +176,13 @@ function Producer({ id }: { id: string }) {
               ) : null}
               {reader ? <ReaderPart key={reader.accountId} page={page} me={reader.me} accountId={reader.accountId} cleared={cleared} onChanged={refresh} /> : null}
               {/* A hidden page can’t be reported again. Mounted anew, it drops its note. What was on its way arrives without a word about it, and sent again it changes nothing. */}
-              {reader && !hidden ? <div className="flex flex-wrap items-center gap-xs"><ReportButton key={cleared} item={{ kind: "producer_page", id }} accountId={reader.accountId} /></div> : null}
+              {reader && !hidden ? (
+                <div className="flex flex-wrap items-center gap-xs">
+                  {/* Somebody has to read it, and nobody writes to their own team. */}
+                  {page.claimed && reader.me.role === null ? <Link href={writeHref(id)} onClick={guarded(writeHref(id))} className={SECONDARY_LINK}>Write to the team</Link> : null}
+                  <ReportButton key={cleared} item={{ kind: "producer_page", id }} accountId={reader.accountId} />
+                </div>
+              ) : null}
               {/* They stay where they are when a moderator hides the page, because there may be words in them that nobody has sent yet. */}
               {isCurrent ? posts : null}
             </div>

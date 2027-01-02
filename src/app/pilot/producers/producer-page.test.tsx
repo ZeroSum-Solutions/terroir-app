@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PRODUCER_REFUSALS } from "@/domains/pilot/producers/port";
 import { cleanup } from "@/test/render";
 
+import { writeToPageHref } from "../inbox/inbox-words";
 import ProducersPage from "./page";
 import { ProducerPage } from "./producer-page";
 import { accept, alertText, button, comeBack, dialog, endTest, holdAnswers, leaves, lost, postBy, press, pretendProducers, refusal, run, settle, show, text, type, type Who } from "./producers-test-helpers";
@@ -24,6 +25,7 @@ afterEach(async () => { await endTest(); router.replace.mockReset(); });
 
 const add = async (name: string, country = "ES") => (await run(server.world, ana.accountId, { kind: "add_page", name, country })).pageId;
 const open = (element: Parameters<typeof show>[1], who: Who | null = null) => show(server, element, who);
+const links = (words: string) => [...document.querySelectorAll("a")].filter((one) => one.textContent === words).map((one) => one.getAttribute("href"));
 /** Holds the next read back until the returned function is called. */
 function holdNextRead() {
   let go: (answer: undefined) => void = () => undefined;
@@ -66,6 +68,27 @@ describe("a producer's page", () => {
     expect(page.textContent).toContain("This is a test: nobody has checked their papers.");
     expect(button("Report")).toBeDefined();
     expect(page.innerHTML).not.toContain(ana.memberId);
+  });
+
+  it("leads each member to its team, but not the team itself", async () => {
+    const pageId = await add("Bodega Ejemplo"), bo = await server.world.join("bo_test"), cai = await server.world.join("cai_test");
+    const way = async (who: Who | null) => {
+      await open(<ProducerPage id={pageId} />, who);
+      const ways = links("Write to the team");
+      await cleanup();
+      return ways;
+    };
+    const there = [writeToPageHref(pageId)];
+    // Nobody runs the page yet, so nobody would read it.
+    expect(await way(bo)).toEqual([]);
+    await accept(server.world, ana.accountId, pageId);
+    expect([await way(null), await way(ana), await way(bo)]).toEqual([[], [], there]);
+    await run(server.world, ana.accountId, { kind: "invite", pageId, memberId: bo.memberId, role: "writer" });
+    expect(await way(bo)).toEqual(there);
+    await run(server.world, bo.accountId, { kind: "answer_invite", pageId, accept: true });
+    expect([await way(bo), await way(cai)]).toEqual([[], there]);
+    await server.world.setHidden(pageId, true, "impersonation");
+    expect([await way(ana), await way(cai)]).toEqual([[], []]);
   });
 
   it("tells the team that it is hidden, and everybody else that it can't be found", async () => {
@@ -345,7 +368,8 @@ describe("the posts of the page", () => {
     const bo = await server.world.join("bo_test");
     await run(server.world, ana.accountId, { kind: "invite", pageId, memberId: bo.memberId, role: "manager" });
     await run(server.world, bo.accountId, { kind: "answer_invite", pageId, accept: true });
-    for (const end of [() => server.world.setHidden(pageId, true), () => run(server.world, bo.accountId, { kind: "remove_member", pageId, memberId: ana.memberId })]) {
+    const ends = [[false, () => server.world.setHidden(pageId, true)], [true, () => run(server.world, bo.accountId, { kind: "remove_member", pageId, memberId: ana.memberId })]] as const;
+    for (const [isOff, end] of ends) {
       await server.world.setHidden(pageId, false);
       await typed();
       await end();
@@ -354,6 +378,10 @@ describe("the posts of the page", () => {
       expect([dialog()?.open, words()?.value]).toEqual([true, WORDS]);
       await press(KEEP);
       expect([dialog(), words()?.value, words()?.readOnly, button(WRITE), await leaves()]).toEqual([null, WORDS, true, undefined, false]);
+      // Who was put off the team can write to it from now on, and that link doesn't take the words away either.
+      const click = new MouseEvent("click", { bubbles: true, cancelable: true }), way = [...document.querySelectorAll("a")].find((one) => one.textContent === "Write to the team");
+      await act(async () => { way?.dispatchEvent(click); });
+      expect([way !== undefined, click.defaultPrevented, words()?.value]).toEqual([isOff, isOff, WORDS]);
       await press("Remove them");
       expect([words(), await leaves()]).toEqual([null, true]);
       await cleanup();
