@@ -1,8 +1,9 @@
+import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { cleanup, mount } from "@/test/render";
 
-import { ana, button, comeBack, estate, focusedWords, gate, mo, pat, press, pretendLearn, publish, publishMany, readable, settle } from "../learn.test-helper";
+import { ana, button, comeBack, content, estate, focusedWords, gate, mo, pat, press, pretendLearn, publish, publishMany, readable, run, settle, uuid } from "../learn.test-helper";
 import { LessonReader } from "../lesson/lesson-reader";
 import { LessonList } from "../lesson-list";
 
@@ -23,6 +24,9 @@ async function open(page: React.ReactElement = <LessonList />) {
   await settle();
   return shown;
 }
+
+/** What a screen reader adds to the name of this button. */
+const descriptionOf = (of: Element) => of.getAttribute("aria-describedby")!.split(" ").map((id) => document.getElementById(id)!.textContent).join(" ");
 
 describe("your lessons", () => {
   it("is offered only to people who may write", async () => {
@@ -47,13 +51,56 @@ describe("your lessons", () => {
     const list = page.querySelector("ul")!, focused = focusedWords();
     expect(list.querySelector("a")?.getAttribute("href")).toBe(`/pilot/learn/lesson?id=${id}`);
     expect(list.textContent).not.toContain("Hidden one");
-    expect(list.textContent).toContain("A moderator hid this lesson or its page.");
+    expect(list.textContent).toContain("A moderator hid this lesson. All you can do is remove it.");
     await press(page, "Remove this lesson");
     expect(server.sent).toEqual([]);
     await press(page, "Remove for good");
     expect(server.sent[0].command).toEqual({ kind: "remove", lessonId: hidden });
     expect(focused.at(-1)).toBe("The lesson is removed.");
     expect(list.querySelectorAll("li")).toHaveLength(1);
+  });
+
+  it("says which lesson of a hidden page somebody removes, and that the others come back with it", async () => {
+    const byEstate = { kind: "producer", pageId: estate } as const;
+    for (const title of ["On slopes", "On soil", "Hidden one"]) await publish(server.learn, { title }, byEstate);
+    await publish(server.learn, { title: "By Terroir" });
+    const { rows } = await server.learn.as(pat).read({ view: "authoring" }).then((answer) => (answer.ok ? answer.value : { rows: [] }));
+    server.learn.hidden.add(rows[0].lessonId);
+    // They write for Terroir and for another page too, so only the page that is hidden counts.
+    Object.assign(server.learn.members.get(pat)!, { moderator: true });
+    server.learn.producers.set(uuid(51), { name: "Other Estate", accepted: true, hidden: false, teamId: uuid(81), team: { [pat]: "manager" } });
+    server.learn.producers.get(estate)!.hidden = true;
+    server.signedIn = pat;
+    const page = await open();
+    await press(page, "Your lessons");
+    const said = () => [...page.querySelectorAll("ul")[0].children].map((row) => [row.firstElementChild!.textContent, row.textContent!.includes("comes back with it"), row.querySelector("a") !== null, row.querySelector("button") !== null]);
+    const [opened, soil, slopes] = [["By Terroir", false, true, false], ["On soil", true, false, true], ["On slopes", true, false, true]];
+    expect(said()).toEqual([opened, ["A moderator hid this lesson. All you can do is remove it.", false, false, true], soil, slopes]);
+    const remove = [...page.querySelectorAll<HTMLButtonElement>("ul button")].at(-1)!;
+    expect(descriptionOf(remove)).toContain("On slopes From a producer By Example Estate, version 1");
+    await act(async () => remove.click());
+    const question = descriptionOf(page.querySelector("ul [role=group]")!);
+    expect(question).toContain("On slopes From a producer By Example Estate, version 1");
+    expect(question).toContain("A moderator hid this producer’s page. The lesson comes back with it.");
+    await press(page, "Remove for good");
+    expect(server.sent.at(-1)!.command).toEqual({ kind: "remove", lessonId: rows[2].lessonId });
+    server.learn.producers.get(estate)!.hidden = false;
+    await comeBack();
+    expect(said().slice(2)).toEqual([["On soil", false, true, false]]);
+  });
+
+  it("goes on at the lesson when its page comes back while it asks once more", async () => {
+    await publish(server.learn, {}, { kind: "producer", pageId: estate });
+    server.learn.producers.get(estate)!.hidden = true;
+    server.signedIn = pat;
+    const page = await open();
+    await press(page, "Your lessons");
+    await press(page, "Remove this lesson");
+    expect(document.activeElement).toBe(button(page, "Keep it"));
+    server.learn.producers.get(estate)!.hidden = false;
+    await comeBack();
+    expect(document.activeElement).toBe(page.querySelector("ul a"));
+    expect(server.sent).toEqual([]);
   });
 
   it.each([["at once", "The lesson is removed.", false], ["by a newer read after an answer that was lost", "That lesson isn’t in your list any more.", true]])("says %s that a hidden page's last lesson is gone, which leaves nothing else to show", async (_, words, lost) => {
@@ -77,7 +124,7 @@ describe("your lessons", () => {
     const page = await open();
     await press(page, "Your lessons");
     const remove = button(page, "Remove this lesson");
-    expect(document.getElementById(remove.getAttribute("aria-describedby")!)?.textContent).toContain("By Example Estate, version 1");
+    expect(descriptionOf(remove)).toContain("By Example Estate, version 1");
     await press(page, "Remove this lesson");
     delete server.learn.producers.get(estate)!.team[pat];
     await press(page, "Remove for good");
@@ -178,6 +225,44 @@ describe("your lessons", () => {
     await press(page, "Show earlier ones");
     expect(page.querySelectorAll("ul")[0].children).toHaveLength(51);
     expect(document.activeElement?.textContent).toBe("Lesson 1");
+  });
+
+  it.each([["who has left the team", 0, 0], ["whose page was hidden", 51, 51]])("starts the list again for somebody %s before they ask for earlier ones", async (_, rows, toRemove) => {
+    const byEstate = { kind: "producer", pageId: estate } as const, { team } = server.learn.producers.get(estate)!;
+    // One person may publish only so many in an hour, so they take turns.
+    for (let n = 0; n < 51; n += 1) {
+      const who = uuid(600 + Math.floor(n / 20));
+      server.learn.join({ accountId: who, memberId: who, handle: "w", displayName: "Example Person" });
+      team[who] = "writer";
+      await run(server.learn, who, { kind: "publish", author: byEstate, content: content() });
+    }
+    server.signedIn = pat;
+    const page = await open();
+    await press(page, "Your lessons");
+    const list = () => page.querySelectorAll("ul")[0];
+    expect(list().querySelectorAll("li a")).toHaveLength(50);
+    if (rows === 0) delete team[pat];
+    else server.learn.producers.get(estate)!.hidden = true;
+    await press(page, "Show earlier ones");
+    expect(page.textContent!.split("A moderator hid").length - 1).toBe(toRemove);
+    expect(page.textContent!.includes("Your lessons")).toBe(rows > 0);
+    if (rows > 0) expect([list().children.length, list().querySelectorAll("a").length]).toEqual([rows, 0]);
+    if (rows > 0) expect(document.activeElement).toBe(list().children[50].querySelector("button"));
+  });
+
+  it.each([["the first lesson they haven't seen", false], ["the last one they had, when they left the tab before the answer came,", true]])("goes on at %s when the list has lost some of those above it", async (_, away) => {
+    await publishMany(server.learn, 60);
+    for (const title of ["On slopes", "On soil"]) await publish(server.learn, { title }, { kind: "producer", pageId: estate });
+    Object.assign(server.learn.members.get(pat)!, { moderator: true });
+    server.signedIn = pat;
+    const page = await open();
+    await press(page, "Your lessons");
+    expect(page.querySelectorAll("ul")[0].children[49].textContent).toContain("Lesson 13");
+    delete server.learn.producers.get(estate)!.team[pat];
+    if (away) await act(async () => { button(page, "Show earlier ones").click(); await comeBack(); });
+    else await press(page, "Show earlier ones");
+    expect(page.querySelectorAll("ul")[0].children).toHaveLength(away ? 50 : 60);
+    expect(document.activeElement?.textContent).toBe(away ? "Lesson 13" : "Lesson 12");
   });
 
   it("marks a producer's lesson in the writer's own list too", async () => {

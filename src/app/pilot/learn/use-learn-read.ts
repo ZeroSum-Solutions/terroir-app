@@ -18,12 +18,19 @@ type Shown<Q extends LearnQuery> = { subject: string; check: number; accountId: 
 type Trouble = LearnProblem & { subject: string; task: Task; pressed: boolean; card: string };
 /** The row the person goes on at, once for each answer they asked for. */
 type GoOn = { row: number };
-type Paged = { rows: unknown[]; next: string | null };
+type Paged = { rows: { lessonId: string }[]; next: string | null };
 
 /** What `ShowMore` needs of a list. */
 export type ListRead = { more: boolean; task: Task | null; problem: Trouble | null; ask: (task: Task) => void };
 
+/** What a list says beside its rows, such as for whom the reader writes. */
+const besideRows = (body: unknown) => JSON.stringify({ ...body as object, rows: null, next: null });
 const pagedOf = (body: unknown): Paged | null => (typeof body === "object" && body !== null && "next" in body ? body as Paged : null);
+/** The first row after those they had. A list that started again can have lost some of them. */
+function afterKnown(old: Paged["rows"], rows: Paged["rows"]) {
+  const known = new Set(old.map(({ lessonId }) => lessonId));
+  return rows.reduce((place, { lessonId }, n) => (known.has(lessonId) ? n + 1 : place), 0);
+}
 
 /** Someone is at this `LearnProblemCard`, which goes when it is tried again. */
 const isAt = (card: string) => document.activeElement?.closest<HTMLElement>("[data-problem]")?.dataset.problem === card;
@@ -64,7 +71,7 @@ export function useLearnRead<Q extends LearnQuery>(query: Q, { panel = false, sh
     reading.current = stop;
     const started = sessionCount();
     const before = latest.current?.subject === subject ? latest.current : null;
-    const had = pagedOf(before?.body)?.rows.length ?? 0;
+    const old = pagedOf(before?.body)?.rows ?? [], had = old.length;
     if (isAt(card)) asking.current ??= failed.current;
     setTask(kind);
     setTrouble(null);
@@ -109,12 +116,13 @@ export function useLearnRead<Q extends LearnQuery>(query: Q, { panel = false, sh
         // Someone else than before starts every screen over, through the session event.
         if (sent.accountId !== null && !confirmAccount(sent.accountId)) return;
         doubted.current = false;
-        // Signed out since the page before: the marks on that one were someone's, so the list starts again.
-        if (next && next.accountId !== sent.accountId) { next = null; continue; }
-        const [old, page] = [pagedOf(next?.body), pagedOf(sent.body)];
-        next = { subject, check, accountId: sent.accountId, body: old && page ? { ...sent.body, rows: [...old.rows, ...page.rows] } : sent.body };
+        // Signed out since the page before: the marks on that one were someone's, so the list starts again. Also when what stands
+        // beside the rows is another by now, because the rows before it came with the older one.
+        if (next && (next.accountId !== sent.accountId || besideRows(next.body) !== besideRows(sent.body))) { next = null; continue; }
+        const [above, page] = [pagedOf(next?.body), pagedOf(sent.body)];
+        next = { subject, check, accountId: sent.accountId, body: above && page ? { ...sent.body, rows: [...above.rows, ...page.rows] } : sent.body };
         const all = pagedOf(next.body);
-        if (!all?.next || kind === "more" || all.rows.length >= had) break;
+        if (!all?.next || all.rows.length >= (kind === "more" ? had + 1 : had)) break;
       }
     } catch {
       // Stopped by a newer read, or because the page was left.
@@ -125,7 +133,8 @@ export function useLearnRead<Q extends LearnQuery>(query: Q, { panel = false, sh
     setShown(next);
     setTask(null);
     // A return to the tab may have read everything again before more of it came. Then they stay at the last row they had.
-    if (asking.current !== null) setGoOn({ row: kind === "more" ? had : asking.current === "more" ? had - 1 : 0 });
+    const after = afterKnown(old, pagedOf(next.body)?.rows ?? []);
+    if (asking.current !== null) setGoOn({ row: kind === "more" ? after : asking.current === "more" ? Math.max(after - 1, 0) : 0 });
     asking.current = null;
   }, [asked, subject, check, router, panel, sheets, card]);
 

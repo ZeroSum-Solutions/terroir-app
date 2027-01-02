@@ -27,11 +27,13 @@ export function ByLine({ author }: { author: LessonAuthor }) {
 /** Nobody chose where the focus is: a button lost it by being busy or gone, or a press in Safari gave it to something around that button. */
 const focusIsFree = (place: Element) => document.activeElement === null || document.activeElement.contains(place);
 
+/** Where the focus can go in a row. A row whose first button acts at once has words before it that can have the focus. */
+const firstPlaceIn = (row: Element) => row.querySelector<HTMLElement>("a, button, [tabindex]");
 /** For a list: the person goes on at one of its rows, or at what it says when it has none. Not when they have moved on meanwhile. */
 export function goOnAt(list: Element | null, row: number) {
   if (list === null || !focusIsFree(list)) return;
   const rows = [...list.querySelectorAll("li")];
-  (rows[row] ?? rows.at(-1) ?? list).querySelector<HTMLElement>("a, button, [tabindex]")?.focus({ preventScroll: true });
+  firstPlaceIn(rows[row] ?? rows.at(-1) ?? list)?.focus({ preventScroll: true });
 }
 
 /** Goes on in a list after each answer the person asked for. */
@@ -89,21 +91,21 @@ export function LearnProblemCard({ problem, words: other, plain = false, onRetry
  * What is one reader's own. Nobody can read or use it while the server is asked again who is here. It keeps its place for that
  * moment, and leaves no hole once the asking `failed`. Then the focus goes to a line that waits for it, or back to where it was,
  * unless the person has moved it since. A place they had scrolled away from doesn't come back into view. When that place itself is
- * gone, the title of the form around it gets the focus. `held` stands in for what is this reader's own when it is hidden that way:
- * what someone typed is not lost, and what is not known yet still says so.
+ * gone, the focus goes to its row, or to the title of the form around it. `held` stands in for what is this reader's own when it
+ * is hidden that way: what someone typed is not lost, and what is not known yet still says so.
  */
 export function Own({ shown, failed, held, className = "", children }: { shown: boolean; failed: boolean; held?: ReactNode; className?: string; children: ReactNode }) {
   const part = useRef<HTMLDivElement>(null);
-  const before = useRef<{ place: HTMLElement; seen: boolean } | null>(null);
+  const before = useRef<{ place: HTMLElement; row: Element | null; seen: boolean } | null>(null);
   /** It took no place meanwhile, so the page has moved. */
   const wasGone = useRef(false);
   /** The place they were at is gone. Something new in here can ask for the focus first. */
-  const placeGone = useRef(false);
+  const placeGone = useRef<{ row: Element | null } | null>(null);
   const remember = useCallback(() => {
     const { activeElement } = document;
     if (!(activeElement instanceof HTMLElement) || !part.current?.contains(activeElement)) return;
     const { top, bottom } = activeElement.getBoundingClientRect();
-    before.current = { place: activeElement, seen: bottom >= 0 && top <= window.innerHeight };
+    before.current = { place: activeElement, row: activeElement.closest("li"), seen: bottom >= 0 && top <= window.innerHeight };
   }, []);
   useEffect(() => {
     window.addEventListener("terroir:session-changed", remember);
@@ -122,12 +124,14 @@ export function Own({ shown, failed, held, className = "", children }: { shown: 
     before.current = null;
     if (next?.line.isConnected) goOnHere(next.line, next);
     else if (last?.place.isConnected && focusIsFree(last.place)) last.place.focus({ preventScroll: !(wasGone.current && last.seen) });
-    else if (last) placeGone.current = true;
+    else if (last) placeGone.current = last;
     wasGone.current = false;
   }, [shown, failed, remember]);
   useEffect(() => {
-    if (placeGone.current) goOnHere(part.current?.querySelector<HTMLElement>("h2[tabindex]") ?? null);
-    placeGone.current = false;
+    const gone = placeGone.current;
+    placeGone.current = null;
+    if (gone === null) return;
+    goOnHere((gone.row?.isConnected ? firstPlaceIn(gone.row) : null) ?? part.current?.querySelector<HTMLElement>("h2[tabindex]") ?? null);
   }, [shown, failed]);
   return (
     <>
