@@ -47,15 +47,15 @@ export function ownStateWords(listing: State & Pick<ListingCard, "seller" | "win
     case "open": return missedBecause(listing) ?? stateWords(listing);
     case "agreed": return `You accepted an offer, so nobody else can make one now.${listing.bottleGone ? ` ${goneWords("your")}.` : ""}`;
     case "bottle_gone": return `${goneWords("your")}, so this is off show.`;
-    case "paused": return "Nobody can see this while you’re suspended.";
-    case "expired": return "Its days are over, so it’s off show. Save it again to show it for longer.";
+    case "paused": return "Nobody can see this now, because you’re suspended.";
+    case "expired": return "Its days are over, so it’s off show until you save it again.";
     case "ended": return outcome === "finished" ? "You said that the sale is done." : "You took this down.";
   }
 }
 /** Why members may miss a listing that is open, or null. Its state doesn't tell. */
 function missedBecause({ seller, wine }: Pick<ListingCard, "seller" | "wine">): string | null {
   if (seller.state !== "member") return "Members can’t see your name now, so they may not see this listing. Your profile or the Safety page says why.";
-  return wine === null ? "The wine’s page was taken away, so members don’t find this in the list. Link the bottle to another page, then save this again." : null;
+  return wine === null ? "The wine’s page was taken away, so members can’t find this in the list now. They can if the page comes back, or once you link the bottle to another page and save this again." : null;
 }
 
 type Offer = NonNullable<MarketRead<"enquiry">["offer"]>;

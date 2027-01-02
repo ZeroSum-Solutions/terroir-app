@@ -19,8 +19,8 @@ function asksOf({ listingId, state, bottleGone, seller }: Listed, acceptedOfferI
     } }),
     take_down: {
       button: "Take it down", title: "Take this listing down?", command: { kind: "end_listing", listingId, outcome: "taken_down", acceptedOfferId },
-      // Somebody who is suspended can't list anything, and an accepted offer hides that they are.
-      description: `It ends for good, and ${state === "agreed" ? "the offer that you accepted is closed, so the sale is off" : "every offer on it is closed"}.${stays}${!bottleGone && (state === "open" || state === "expired") ? " You can list it again." : ""}`,
+      // No promise that they can list it: somebody who is suspended can't, and not every state tells.
+      description: `It ends for good, and ${state === "agreed" ? "the offer that you accepted is closed, so the sale is off" : "every offer on it is closed"}.${stays}${bottleGone ? "" : " To sell it here after that, you need a new listing."}`,
     },
   };
 }

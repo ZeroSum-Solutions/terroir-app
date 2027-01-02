@@ -27,7 +27,7 @@ describe("what happens after a yes", () => {
   it("tells the seller where to say that it's done, and that the bottle stays in their collection until they take it out", async () => {
     const { page } = await openAsked({ reader: sam, offer: eur("15000"), prepare: agreed });
     expect(theirs(page).textContent).toContain(TOLD);
-    expect(theirs(page).textContent).toContain("say so at “Your listing”");
+    expect(theirs(page).textContent).toContain("say so at “Your listing”. If it falls through, show the listing again there, or take it down.");
     expect(theirs(page).textContent).toContain("The bottle stays in your collection until you take it out. Do that after you’ve said that the sale is done.");
     expect(section(page, "Your listing")).toBeDefined();
   });
@@ -349,27 +349,38 @@ describe("the seller's answer to an offer", () => {
 
   it("doesn't ask for another listing while the bottle is on show", async () => {
     const { page } = await openAsked({ reader: sam, offer: eur("15000") });
-    expect(theirs(page).textContent).not.toContain("List the bottle again");
+    expect(theirs(page).textContent).not.toContain("on show again");
   });
 
   it("can only be a no once the days of the listing are over", async () => {
     const { page } = await openAsked({ reader: sam, offer: eur("15000"), prepare: ({ server: { world }, listingId }) => world.expire(listingId) });
     expect(named(page, "Accept")).toBeUndefined();
     expect(named(page, "Decline")).toBeDefined();
-    expect(theirs(page).textContent).toContain("List the bottle again before you accept this.");
+    expect(theirs(page).textContent).toContain("You can accept this only once the bottle is on show again.");
   });
 
   it("asks a suspended seller for no other listing, which they can't make", async () => {
     const { page } = await openAsked({ reader: sam, offer: eur("15000"), prepare: ({ server: { world } }) => world.set(sam, { suspended: true }) });
     expect(named(page, "Accept")).toBeUndefined();
     expect(named(page, "Decline")).toBeDefined();
-    expect(theirs(page).textContent).not.toContain("List the bottle again");
+    expect(theirs(page).textContent).not.toContain("on show again");
+  });
+
+  it("says why a seller can't accept whose listing stays on show while they are suspended, and still lets them decline", async () => {
+    const { page, latest } = await openAsked({ reader: sam, offer: eur("15000"), prepare: ({ server: { world } }) => world.set(sam, { suspended: "unsigned" }) });
+    await press(page, "Accept");
+    await press(dialog(), "Accept");
+    expect(page.textContent).toContain("Your account is suspended, so you can't do this now.");
+    expect(named(page, "See the decision in another tab").getAttribute("href")).toBe("/pilot/safety");
+    await press(page, "Decline");
+    await press(dialog(), "Decline");
+    expect((await latest())?.state).toBe("declined");
   });
 
   it("offers no answer once the bottle was opened", async () => {
     const { page } = await openAsked({ reader: sam, offer: eur("15000"), prepare: ({ server: { world }, bottleId }) => world.useBottle(bottleId) });
     expect(theirs(page).textContent).toContain("The offer of EUR 150.00 is closed.");
-    expect(theirs(page).textContent).not.toContain("List the bottle again");
+    expect(theirs(page).textContent).not.toContain("on show again");
     expect(named(page, "Accept")).toBeUndefined();
     expect(named(page, "Decline")).toBeUndefined();
   });

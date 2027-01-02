@@ -675,6 +675,21 @@ function marketRules(createWorld: () => MarketWorld | Promise<MarketWorld>) {
       }
     });
 
+    it("leaves the listings of a seller on show who is suspended over something without a name, and lets that seller only say no", async () => {
+      const { listingId, bottleId, fromBea, cals } = await bidding();
+      await world.set(sam.accountId, { suspended: "unsigned" });
+      expect(await bea.browse()).toEqual([listingId]);
+      expect(await bea.state(listingId)).toBe("open");
+      expect(await sam.state(listingId)).toBe("open");
+      await bea.offer(fromBea, euros(170));
+      for (const act of [() => sam.accept(cals), () => sam.answer(fromBea), () => sam.change(listingId, 1), () => sam.list(bottleId)]) await refused(act(), "SAFETY_SUSPENDED");
+      await sam.run({ kind: "decline_offer", offerId: cals });
+      await world.expire(listingId);
+      expect(await sam.state(listingId)).toBe("expired");
+      await refused(sam.change(listingId, 1), "SAFETY_SUSPENDED");
+      await sam.end(listingId);
+    });
+
     it("still lets the seller accept the offer of a suspended buyer, and never one of a buyer who is turned off", async () => {
       const { listingId, fromBea, beas, cals } = await bidding();
       await world.set(bea.accountId, { turnedOff: true });

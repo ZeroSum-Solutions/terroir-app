@@ -13,7 +13,8 @@ export type Wine = z.infer<typeof listedWineSchema>;
 export type SharedEntry = z.infer<typeof sharedHistorySchema>;
 export type Notice = (typeof MARKET_NOTICES)["seller" | "buyer"][number];
 export type Member = { accountId: string; memberId: string };
-export type Standing = { ageConfirmed: boolean; consent: "given" | "withdrawn"; suspended: boolean; turnedOff: boolean };
+/** `suspended`: "unsigned" is over something that readers see without learning who wrote it, and true is over anything else. */
+export type Standing = { ageConfirmed: boolean; consent: "given" | "withdrawn"; suspended: boolean | "unsigned"; turnedOff: boolean };
 
 export type Account = Member & Standing & { displayName: string; joined: boolean };
 type Entry = { entryId: string; current: boolean; copy: SharedEntry };
@@ -95,7 +96,7 @@ export function createStore(clock: () => number) {
   const acceptedOn = (listing: Listing) => offersOn(listing).find(({ state }) => state === "accepted")?.id ?? null;
   const stateOf = (listing: Listing) => listingState({
     ended: listing.outcome !== null, agreed: acceptedOn(listing) !== null, bottleGone: listing.bottleGone,
-    sellerAway: listing.seller.suspended || listing.seller.turnedOff, expired: listing.expiresAt <= now(),
+    sellerAway: listing.seller.suspended === true || listing.seller.turnedOff, expired: listing.expiresAt <= now(),
   });
 
   const seen = (me: Account, writer: Account, deleted: boolean) => ({

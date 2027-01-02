@@ -101,7 +101,7 @@ function Ended({ listingId }: { listingId: string }) {
   useFocusAt(words, 1);
   return (
     <div className="grid justify-items-start gap-sm">
-      <p ref={words} tabIndex={-1} className="text-body-lg focus-ring">You listed this bottle here, and that listing has ended. You can list it again.</p>
+      <p ref={words} tabIndex={-1} className="text-body-lg focus-ring">You listed this bottle here, and that listing has ended. To sell it here, you need a new one.</p>
       <AppLink href={listingPage(listingId)}>See that listing</AppLink>
     </div>
   );
