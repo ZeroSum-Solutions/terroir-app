@@ -1,5 +1,7 @@
+import type { z } from "zod";
+
 import {
-  matchesWinesResult, winesResultSchema, winesViewAnswerSchema, type CatalogEntry, type PickedWine, type Vintage, type WineOwner, type WinesCommand, type WinesRequest, type WinesResult,
+  matchesWinesResult, winesResultSchema, winesViewAnswerSchema, type CatalogEntry, type PickedWine, type Vintage, type WineOwner, type WinesCommand, type WinesRequest, type WinesResult, type WinesView,
 } from "@/domains/pilot/wines/port";
 import { mayPass } from "../setup/held-screen";
 import { sendSetup, type Refused, type Sent } from "../setup/setup-api";
@@ -25,7 +27,7 @@ export const entryAddress = ({ catalog, entryId }: CatalogEntry, vintage: Vintag
 export const signInTo = (page: string) => `/login?next=${encodeURIComponent(page)}`;
 
 /** The shared reader answers some faults with a status and no code. Its words are about setup. */
-async function read<V extends "wine" | "entry" | "mine" | "find" | "choices">(view: V, query: Record<string, string>, signal: AbortSignal) {
+async function read<V extends WinesView>(view: V, query: Record<string, string>, signal: AbortSignal) {
   const sent = await sendSetup(`${API}?${new URLSearchParams({ view, ...query })}`, winesViewAnswerSchema(view), { signal });
   return sent.ok || !sent.code.startsWith("HTTP_") ? sent : { ...sent, message: READ_FAILED };
 }
@@ -42,6 +44,9 @@ export const readFound = (asked: Asked, cursor: string | null, signal: AbortSign
 /** What there is to browse by. The regions are those of `country`, or with an empty one those of every country. */
 export const readChoices = (country: string, signal: AbortSignal) => read("choices", country === "" ? {} : { country }, signal);
 
+/** For moderators: the pairs of pages that somebody says are one wine, the longest waiting first. */
+export const readMerges = (cursor: string | null, signal: AbortSignal) => read("merges", cursor === null ? {} : { cursor }, signal);
+
 export type LinkCommand = { kind: "link" | "unlink"; owner: WineOwner; packageId: string; wineId: string };
 /**
  * Sends one press, once, and never throws. Each press is a new command: the server answers `unchanged` when it is so already,
@@ -54,23 +59,25 @@ export async function sendLink(accountId: string, command: LinkCommand): Promise
   return !sent.ok && mayPass(sent) && UNKNOWN.test(sent.code) ? { ...sent, message: UNSURE } : sent;
 }
 
-export type AddCommand = Extract<WinesCommand, { kind: "add_wine" }>;
-export type AddResult = Extract<WinesResult, { kind: "add_wine" }>["result"];
-/** Never throws. After an answer that never came, the same command under the same key adds nothing twice. */
-export async function sendWine(accountId: string, operationKey: string, command: AddCommand): Promise<Sent<AddResult>> {
+/**
+ * Sends one command under the caller's key. Never throws. After an answer that never came, the same command under the same key does
+ * nothing twice.
+ */
+async function send<C extends WinesCommand>(accountId: string, operationKey: string, command: C): Promise<Sent<Extract<WinesResult, { kind: C["kind"] }>>> {
   const request: WinesRequest = { version: 1, accountId, operationKey, command };
-  const answer = winesResultSchema.refine((result) => matchesWinesResult(request, result));
-  const sent = await sendSetup(API, answer, { body: request, signal: AbortSignal.timeout(GIVE_UP_MS) });
-  if (!sent.ok) return sent;
-  return sent.data.kind === "add_wine" ? { ok: true, data: sent.data.result } : { ok: false, status: 502, code: "SETUP_UNREADABLE", message: UNSURE };
+  // An answer to another kind of command doesn't match either.
+  const answer = winesResultSchema.refine((result) => matchesWinesResult(request, result)) as unknown as z.ZodType<Extract<WinesResult, { kind: C["kind"] }>>;
+  return sendSetup(API, answer, { body: request, signal: AbortSignal.timeout(GIVE_UP_MS) });
 }
 
-export type VintageResult = Extract<WinesResult, { kind: "add_vintage" }>;
-/** As `sendWine`, for a vintage that a page lacks. */
-export async function sendVintage(accountId: string, operationKey: string, wineId: string, vintage: Vintage): Promise<Sent<VintageResult>> {
-  const request: WinesRequest = { version: 1, accountId, operationKey, command: { kind: "add_vintage", wineId, vintage } };
-  const answer = winesResultSchema.refine((result) => matchesWinesResult(request, result));
-  const sent = await sendSetup(API, answer, { body: request, signal: AbortSignal.timeout(GIVE_UP_MS) });
-  if (!sent.ok) return sent;
-  return sent.data.kind === "add_vintage" ? { ok: true, data: sent.data } : { ok: false, status: 502, code: "SETUP_UNREADABLE", message: UNSURE };
+export type AddCommand = Extract<WinesCommand, { kind: "add_wine" }>;
+export type AddResult = Extract<WinesResult, { kind: "add_wine" }>["result"];
+export async function sendWine(accountId: string, operationKey: string, command: AddCommand): Promise<Sent<AddResult>> {
+  const sent = await send(accountId, operationKey, command);
+  return sent.ok ? { ok: true, data: sent.data.result } : sent;
 }
+
+/** For a vintage that a page lacks. */
+export const sendVintage = (accountId: string, operationKey: string, wineId: string, vintage: Vintage) => send(accountId, operationKey, { kind: "add_vintage", wineId, vintage });
+/** A moderator's answer to a pair of pages. A yes can't be taken back. */
+export const sendDecision = (accountId: string, operationKey: string, mergeId: string, accept: boolean) => send(accountId, operationKey, { kind: "decide_merge", mergeId, accept });

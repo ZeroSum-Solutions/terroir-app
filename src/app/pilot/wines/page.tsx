@@ -6,12 +6,13 @@ import { AddWine } from "./add-wine";
 import { EntryClient } from "./entry-client";
 import { askedOf } from "./find-address";
 import { FindClient } from "./find-client";
+import { ReviewMerges } from "./review-merges";
 import { WineClient } from "./wine-client";
 
 export const metadata: Metadata = { title: "Wines" };
 type Params = Record<string, string | string[] | undefined>;
 
-/** Finding and browsing. With `?id=` one wine's page, with `&edition=` one of its vintages, with `?entry=` a wine that only a catalog lists, and with `?add=` the form that adds a wine. */
+/** Finding and browsing. With `?id=` one wine's page, with `&edition=` one of its vintages, with `?entry=` a wine that only a catalog lists, with `?add=` the form that adds a wine, and with `?review=merges` what waits for a moderator. */
 export default async function WinesPage({ searchParams }: { searchParams: Promise<Params> }) {
   return (
     <main className={styles.flow}>
@@ -21,7 +22,7 @@ export default async function WinesPage({ searchParams }: { searchParams: Promis
 }
 
 function partFor(params: Params) {
-  const { id, edition, entry, catalog = "xwines", vintage, add } = params;
+  const { id, edition, entry, catalog = "xwines", vintage, add, review } = params;
   if (id !== undefined) {
     const wineId = wineIdSchema.safeParse(id).data ?? null, editionId = editionIdSchema.safeParse(edition).data ?? null;
     return <WineClient key={wineId} id={wineId} edition={editionId} brokenEdition={edition !== undefined && editionId === null} />;
@@ -31,5 +32,6 @@ function partFor(params: Params) {
     return <EntryClient key={of && `${of.catalog}-${of.entryId}`} of={of} vintage={vintageSchema.safeParse(vintage === "non_vintage" ? vintage : Number(vintage)).data ?? null} />;
   }
   if (add !== undefined) return <AddWine />;
+  if (review !== undefined) return <ReviewMerges />;
   return <FindClient asked={askedOf(params)} />;
 }

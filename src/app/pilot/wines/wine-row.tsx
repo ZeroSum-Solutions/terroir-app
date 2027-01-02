@@ -12,7 +12,7 @@ export type WinePageRow = Omit<Extract<FoundWine, { from: "page" }>, "fit"> & { 
 /** A wine that only a catalog lists. */
 type EntryRow = Extract<FoundWine, { from: "catalog" }>;
 
-function yearsOf(years: WinePageRow["years"]): string | null {
+export function yearsOf(years: WinePageRow["years"]): string | null {
   if (years === null) return null;
   return years.first === years.last ? `Vintage ${years.first}` : `Vintages ${years.first} to ${years.last}`;
 }
