@@ -2,14 +2,16 @@
 //
 // These suites were written for a client with the server's key, which `pnpm verify:phase` hands to nobody. `legacyAdmin` answers the
 // same calls in the owner session of ./pilot-fresh-sql, so that the checks in them can stay word for word. That session passes
-// row-level security as the key did, and the tables' own rules hold for both. It knows the few calls below and nothing else: another
-// one isn't there, and the suite fails. A suite passes values, never SQL text (./legacy-live-sql).
+// row-level security as the key did, and the tables' own rules hold for both. It knows the few calls below and nothing else: with
+// another one the suite fails. A suite passes values, never SQL text (./legacy-live-sql).
 //
 // A suite imports the shared fixture itself and passes it in, as for ./legacy-live:
 //
 //   const two = await openTwoRestaurants(createPilotFreshFixture, ["Tenant A", "Tenant B"]);
 //   ...
 //   await two.close();
+//
+// A run that is killed before `close` leaves its rows, and the next one may fail on them: build the local stack again.
 import { randomUUID } from "node:crypto";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -79,7 +81,8 @@ export function legacyAdmin(owner: OwnerSession): SupabaseClient {
     from(name: string) {
       const table = legacyTable(name);
       return {
-        select: (columns: string) => new Asked((where) => {
+        select: (columns: string, ...options: unknown[]) => new Asked((where) => {
+          if (options.length > 0) throw new Error("REFUSING: a read takes no options here.");
           const [rows] = owner.query(`SELECT coalesce(jsonb_agg(to_jsonb(r)), '[]') FROM (SELECT ${columns.split(",").map((column) => legacyIdentifier(column.trim())).join(", ")} FROM ${table} WHERE ${where}) r`);
           return { data: JSON.parse(rows), error: null };
         }),
@@ -89,8 +92,9 @@ export function legacyAdmin(owner: OwnerSession): SupabaseClient {
     },
     /** A function that only answers, with one value. */
     async rpc(name: string, values: LegacyRow) {
-      const [answer] = owner.query(`SELECT coalesce(to_jsonb(${legacyTable(name)}(${list(values, (value, column) => `${legacyIdentifier(column)} => ${legacyValue(value)}`)})), 'null')`);
-      return { data: JSON.parse(answer), error: null };
+      const answers = owner.query(`SELECT coalesce(to_jsonb(${legacyTable(name)}(${list(values, (value, column) => `${legacyIdentifier(column)} => ${legacyValue(value)}`)})), 'null')`);
+      if (answers.length !== 1) throw new Error(`REFUSING: ${name} answers with ${answers.length} rows.`);
+      return { data: JSON.parse(answers[0]), error: null };
     },
   } as unknown as SupabaseClient;
 }
@@ -102,24 +106,33 @@ export type TwoRestaurants = {
   /** Each is signed in as somebody on the staff of that restaurant, and of no other. What came with their account is theirs alone. */
   userAClient: SupabaseClient;
   userBClient: SupabaseClient;
-  /** Deletes the two restaurants with all that is theirs, the records of wines that only they had, and the two people. */
+  /** Deletes the two restaurants with all that is theirs, the records of wines that this run made, and the fixture's own. */
   close(): Promise<void>;
 };
 
+const said = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 export async function openTwoRestaurants(create: () => Promise<PilotFreshFixture>, names: readonly [string, string]): Promise<TwoRestaurants> {
-  const owner = ownerSession(loadFreshRuntimeEnv()), fixture = await create();
-  const restaurantA = randomUUID(), restaurantB = randomUUID(), both = `(${sqlLiteral(restaurantA)}, ${sqlLiteral(restaurantB)})`;
-  const [since] = owner.query("SELECT clock_timestamp()");
+  const owner = ownerSession(loadFreshRuntimeEnv()), [since] = owner.query("SELECT clock_timestamp()"), fixture = await create();
+  const restaurantA = randomUUID(), restaurantB = randomUUID();
   const close = async () => {
-    try {
-      // A wine's record belongs to no restaurant, so none goes with one. Any that was there before, or that somebody else has too, stays.
-      const made = owner.query(`SELECT DISTINCT c.id FROM public.canonical_wines c JOIN public.wine_variants v ON v.canonical_wine_id = c.id WHERE v.restaurant_id IN ${both} AND c.created_at >= ${sqlLiteral(since)}`);
-      const records = made.length > 0 ? `DELETE FROM public.canonical_wines c WHERE c.id IN (${made.map(sqlLiteral).join(", ")}) AND NOT EXISTS (SELECT 1 FROM public.wine_variants v WHERE v.canonical_wine_id = c.id);` : "";
-      owner.write(`DELETE FROM public.restaurants WHERE id IN ${both};\n${records}`);
-    } finally {
-      const { kind } = await fixture.cleanup();
-      if (kind !== "removed") throw new Error("The shared fixture kept rows of this run.");
+    const problems: string[] = [];
+    for (const step of [
+      // A wine's record belongs to no restaurant, so none goes with one. Any that was there before, or that another restaurant has too,
+      // stays. One that no restaurant has goes as well: a check that failed may have let it in.
+      () => owner.write(`DELETE FROM public.restaurants WHERE id IN (${sqlLiteral(restaurantA)}, ${sqlLiteral(restaurantB)});
+DELETE FROM public.canonical_wines c WHERE c.created_at >= ${sqlLiteral(since)} AND NOT EXISTS (SELECT 1 FROM public.wine_variants v WHERE v.canonical_wine_id = c.id);`),
+      async () => {
+        if ((await fixture.cleanup()).kind !== "removed") throw new Error("the shared fixture kept rows of this run");
+      },
+    ]) {
+      try {
+        await step();
+      } catch (error) {
+        problems.push(said(error));
+      }
     }
+    if (problems.length > 0) throw new Error(`The two restaurants weren't taken away: ${problems.join("; ")}`);
   };
   try {
     owner.write(`INSERT INTO public.restaurants(id, name) VALUES (${sqlLiteral(restaurantA)}, ${sqlLiteral(names[0])}), (${sqlLiteral(restaurantB)}, ${sqlLiteral(names[1])});
@@ -127,7 +140,7 @@ INSERT INTO public.memberships(user_id, restaurant_id, role) VALUES (${sqlLitera
     const { client: userAClient } = await fixture.createJwtClient("a1"), { client: userBClient } = await fixture.createJwtClient("b1");
     return { admin: legacyAdmin(owner), restaurantA, restaurantB, userAClient, userBClient, close };
   } catch (error) {
-    await close();
+    await close().catch((left: unknown) => { throw new Error(`${said(error)} ${said(left)}`, { cause: error }); });
     throw error;
   }
 }

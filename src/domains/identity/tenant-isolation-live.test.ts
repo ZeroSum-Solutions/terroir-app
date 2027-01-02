@@ -62,8 +62,11 @@ describe.skipIf(!liveRunRequested())("P2 resolve_wine_variants_bulk: cross-tenan
   }, 60_000);
 
   afterAll(async () => {
-    await admin?.from("lwin_catalog").delete().in("lwin_id", [d9LwinId, baronLwinId].filter(Boolean));
-    await two?.close();
+    try {
+      await admin?.from("lwin_catalog").delete().in("lwin_id", [d9LwinId, baronLwinId].filter(Boolean));
+    } finally {
+      await two?.close();
+    }
   }, 60_000);
 
   it("tenant A's resolve_wine_variants_bulk targeting tenant B's restaurant_id fails via RLS, not a manual check", async () => {

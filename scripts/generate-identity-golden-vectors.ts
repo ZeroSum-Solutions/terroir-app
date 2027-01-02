@@ -4,12 +4,12 @@
 // normalizeVintage/isNvVintageText contract with P1's normalizeForDedup.
 //
 // WHY THIS FILE EXISTS: the live cross-worktree contract tests in
-// normalize.test.ts (`await import(p1FixturePath)`) only run when the
+// normalize.unit.test.ts (`await import(p1FixturePath)`) only run when the
 // terroir-vw-p1 sibling worktree is present on disk — they silently SKIP
 // otherwise, which means they protect nothing in CI, nothing after these
 // worktrees are cleaned up, and nothing on any machine that isn't this one.
 // This golden file is the fix: a frozen (input, expected) snapshot that
-// normalize.test.ts asserts UNCONDITIONALLY, on every machine, forever —
+// normalize.unit.test.ts asserts UNCONDITIONALLY, on every machine, forever —
 // no sibling path, no skipIf, no environment luck. The live cross-worktree
 // check stays too, as an ADDITIONAL guard that catches future drift on
 // EITHER side while both worktrees still exist.
@@ -51,7 +51,7 @@ type P1Module = {
 // The adversarial producer/cuvee corpus — possessives (the class that
 // motivated this file, D3/D7) plus every previously-safe category that
 // must keep agreeing. Keep this in sync with the corpus in
-// src/domains/identity/normalize.test.ts's live cross-worktree describe
+// src/domains/identity/normalize.unit.test.ts's live cross-worktree describe
 // block; that test iterates this SAME golden file's inputs rather than a
 // second hand-maintained list, so there is exactly one source of truth.
 const PRODUCER_OR_CUVEE_CORPUS = [
@@ -113,7 +113,7 @@ async function main() {
   // --- vintage-text vectors ---
   // Pull P1's actual bad_vintage_text values from its own generated
   // dataset (not hand-copied) — the exact same methodology
-  // normalize.test.ts's existing live contract test already uses, so
+  // normalize.unit.test.ts's existing live contract test already uses, so
   // there is one source of truth for "what P1 actually emits," not two.
   const { dirtyRecords } = mod.generateDataset({ seed: mod.SEED, dirty: true });
   const dirtyVintageTexts = [
@@ -144,7 +144,7 @@ async function main() {
       "and ONLY as a deliberate, coordinated contract change between both " +
       "sides — never as a routine refresh to silence a failing test. " +
       "Consumed unconditionally (no skipIf) by " +
-      "src/domains/identity/normalize.test.ts.",
+      "src/domains/identity/normalize.unit.test.ts.",
     generatedAt: new Date().toISOString(),
     p1Seed: mod.SEED,
     producerOrCuveeVectors,

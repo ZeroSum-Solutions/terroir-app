@@ -50,6 +50,11 @@ describe("the admin of an older suite", () => {
     expect(sent).toEqual([`SELECT coalesce(to_jsonb(public."identity_normalize_text"("raw" => 'O''Estate')), 'null')`]);
   });
 
+  it("refuses what it would answer wrongly: an option of a read, and a function that gives no row or several", async () => {
+    await expect(Promise.resolve(session().admin.from("wines").select("id", { count: "exact", head: true }).eq("name", "a"))).rejects.toThrow(/takes no options/);
+    for (const rows of [[], ["1", "2"]]) await expect(legacyAdmin({ query: () => rows, write: () => {} }).rpc("match_lwin", { q: "a" } as never)).rejects.toThrow(/answers with \d rows/);
+  });
+
   it("sends nothing that is about every row, that carries SQL as a name, or that could end its quote", async () => {
     const { sent, admin } = session();
     await expect(Promise.resolve(admin.from("wines").delete())).rejects.toThrow(/names no rows/);
