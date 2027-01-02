@@ -1,0 +1,275 @@
+/* Terroir Red Field tokens only — verified against globals.css & DESIGN.md. */
+
+.stageShell {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 24px;
+  border: 1px solid var(--t-rule-strong);
+  background: var(--t-surface-sunken);
+}
+
+.viewport {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  min-height: 300px;
+  max-height: 68dvh;
+  background: var(--t-surface-inverse);
+  touch-action: pan-y;
+  outline: none;
+}
+
+.canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+.canvas:active {
+  cursor: grabbing;
+}
+
+.hudTop {
+  position: absolute;
+  inset-block-start: 12px;
+  inset-inline: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.hudPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--t-glass);
+  border: 1px solid var(--t-glass-edge);
+  color: var(--t-ink);
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: auto;
+  backdrop-filter: blur(10px);
+}
+
+.hudPillLit {
+  background: var(--t-lit);
+  color: var(--t-seal-ink);
+  border-color: var(--t-lit);
+}
+
+.hudBottom {
+  position: absolute;
+  inset-block-end: 12px;
+  inset-inline: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.hudGroup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.iconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--t-edge);
+  background: var(--t-glass);
+  color: var(--t-ink);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+}
+
+.iconBtn:hover {
+  background: var(--t-surface);
+}
+
+.iconBtn:focus-visible {
+  outline: 2px solid var(--t-focus);
+  outline-offset: 2px;
+}
+
+.modeBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--t-edge);
+  background: var(--t-surface);
+  color: var(--t-ink);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chip[aria-pressed="true"] {
+  background: var(--t-surface-inverse);
+  color: var(--t-on-inverse);
+  border-color: var(--t-surface-inverse);
+}
+
+.chip:focus-visible {
+  outline: 2px solid var(--t-focus);
+  outline-offset: 2px;
+}
+
+.sliderGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+}
+
+.sliderField {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--t-surface-raised);
+  border: 1px solid var(--t-rule);
+}
+
+.sliderRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--t-ink-soft);
+}
+
+.range {
+  width: 100%;
+  min-height: 44px;
+  accent-color: var(--t-primary);
+  cursor: pointer;
+}
+
+.inspectorCard {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--t-surface-raised);
+  border: 1px solid var(--t-rule-strong);
+}
+
+.badgeReady {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--t-ready-wash);
+  color: var(--t-ready-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.badgeHold {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--t-hold-wash);
+  color: var(--t-hold-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.badgeRisk {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--t-risk-wash);
+  color: var(--t-risk-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.caseTray {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 8px;
+}
+
+.caseSlot {
+  display: grid;
+  gap: 2px;
+  padding: 8px;
+  border-radius: 12px;
+  border: 1px solid var(--t-rule-strong);
+  background: var(--t-surface);
+  font-size: 12px;
+}
+
+.wallStrip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.wallCard {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--t-rule-strong);
+  background: var(--t-surface-raised);
+}
+
+.hudHint {
+  max-width: 100%;
+}
+
+@media (max-width: 640px) {
+  .hudHint {
+    display: none;
+  }
+
+  .hudBottom {
+    position: static;
+    padding: 10px 12px;
+    background: var(--t-surface-raised);
+    border-top: 1px solid var(--t-rule);
+    justify-content: center;
+    pointer-events: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .viewport,
+  .iconBtn,
+  .chip {
+    transition: none;
+  }
+}

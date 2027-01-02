@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -31,6 +32,11 @@ import { UnitForm } from "./unit-form";
 import { count, filledWords, sizeWords, unitHref, whereWords } from "./unit-words";
 import { useStorageRead, type Cellar } from "./use-storage";
 
+const LazyCutoutStudio = dynamic(
+  () => import("./twin/cutout-studio").then((mod) => mod.CutoutStudio),
+  { ssr: false, loading: () => <p role="status" className="text-control text-ink-soft">Loading 3D cutout studio…</p> },
+);
+
 /** The racks, fridges and bins of one cellar, and the way to add one. */
 export function StorageList() {
   return <CellarOnly>{(cellar) => <Units cellar={cellar} />}</CellarOnly>;
@@ -40,6 +46,7 @@ function Units({ cellar }: { cellar: Cellar }) {
   const router = useRouter();
   const { value, refused, stale, reload } = useStorageRead({ view: "units", tenantId: cellar.tenantId }, cellar);
   const [form, setForm] = useState<"none" | "open" | "aside">("none");
+  const [studioOpen, setStudioOpen] = useState(false);
   const [spaceFilter, setSpaceFilter] = useState<StorageSpaceFilter>("all");
   const [lookFilter, setLookFilter] = useState<StorageLookFilter>("all");
   const [placeFilter, setPlaceFilter] = useState<StoragePlaceChoice | null>(null);
@@ -49,7 +56,9 @@ function Units({ cellar }: { cellar: Cellar }) {
   /** What the page before had to say, until something is added. */
   const [words, setWords] = useState(() => wordsFor(cellar));
   const closed = useRef(false);
+  const studioClosed = useRef(false);
   const add = useRef<HTMLButtonElement>(null);
+  const studioBtn = useRef<HTMLButtonElement>(null);
   const said = useRef<HTMLParagraphElement>(null);
   const page = useRef<HTMLDivElement>(null);
   const unitsHeading = useRef<HTMLHeadingElement>(null);
@@ -145,12 +154,18 @@ function Units({ cellar }: { cellar: Cellar }) {
     }
     return `Sorted ${count(visibleUnits.length, "unit", "units")} by ${orderLabel}.`;
   })();
+  useEffect(() => {
+    if (studioOpen || !studioClosed.current) return;
+    studioClosed.current = false;
+    studioBtn.current?.focus();
+  }, [studioOpen]);
   return (
     <>
+      {studioOpen ? <LazyCutoutStudio onClose={() => { studioClosed.current = true; setStudioOpen(false); }} /> : null}
       {form === "none" ? null : (
-        <div hidden={!isOpen}><UnitForm cellar={cellar} aside={!isOpen} onSaved={(unitId) => router.push(unitHref(cellar.tenantId, unitId))} onClose={close} /></div>
+        <div hidden={!isOpen || studioOpen}><UnitForm cellar={cellar} aside={!isOpen} onSaved={(unitId) => router.push(unitHref(cellar.tenantId, unitId))} onClose={close} /></div>
       )}
-      {isOpen ? null : <div ref={page} tabIndex={-1} className="outline-none">{list()}</div>}
+      {isOpen ? null : <div ref={page} tabIndex={-1} hidden={studioOpen} className="outline-none">{list()}</div>}
     </>
   );
 
@@ -218,7 +233,10 @@ function Units({ cellar }: { cellar: Cellar }) {
             </div>
           )}
         {/* With a rack there is something else to do first: to find a bottle, or to go in. */}
-        <PressButton ref={add} tone={value.units.length === 0 ? "primary" : "secondary"} className={`justify-self-start ${OFF}`} aria-disabled={stale || undefined} onClick={begin}>Add a rack, fridge or bin</PressButton>
+        <div className="flex flex-wrap gap-sm">
+          <PressButton ref={add} tone={value.units.length === 0 ? "primary" : "secondary"} className={`justify-self-start ${OFF}`} aria-disabled={stale || undefined} onClick={begin}>Add a rack, fridge or bin</PressButton>
+          <PressButton ref={studioBtn} tone="secondary" onClick={() => setStudioOpen(true)}>3D cutout studio</PressButton>
+        </div>
       </div>
     );
   }
