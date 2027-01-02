@@ -1,3 +1,4 @@
+import { SAFETY_REFUSALS } from "@/domains/pilot/safety/port";
 import { WINES_REFUSALS, WINES_VIEWS, winesQuerySchema, type WinesQuery } from "@/domains/pilot/wines/port";
 import { notReady } from "@/lib/pilot/not-ready";
 import { openAccountReader, openConsumerReader } from "@/lib/pilot/public-read";
@@ -7,6 +8,8 @@ import { refuse, words } from "./wines-answers";
 /** The same refusal as for a command, without its words about saving. A place in a list that has gone gets it too. */
 const INVALID = { status: WINES_REFUSALS.WINES_REQUEST_INVALID.status, message: "Something in this request isn't right." };
 const REFUSALS = { ...WINES_REFUSALS, WINES_REQUEST_INVALID: INVALID };
+/** Also for a list that only moderators read. */
+const DESK_REFUSALS = { ...REFUSALS, SAFETY_NOT_MODERATOR: SAFETY_REFUSALS.SAFETY_NOT_MODERATOR, SAFETY_SUSPENDED: SAFETY_REFUSALS.SAFETY_SUSPENDED };
 
 type Asked<V extends WinesQuery["view"]> = Extract<WinesQuery, { view: V }>;
 
@@ -42,18 +45,22 @@ async function readChoices(request: Request, { country }: Asked<"choices">): Pro
   return choices instanceof Response ? choices : told("choices", reader.account?.accountId ?? null, choices.value);
 }
 
-/** The reader's own wines and those of the restaurants whose stock they may see. The database reads who they are from their token. */
-async function readMine(query: Asked<"mine">): Promise<Response> {
+/** For someone who is signed in. The database reads who they are from their token. */
+async function readSignedIn<V extends "mine" | "merges">(view: V, name: string, args: Record<string, unknown>, refusals: typeof REFUSALS): Promise<Response> {
   const account = await openAccountReader();
   // The screen looks at the sign-in again only when the refusal has this name, which the shared reader doesn't give.
   if (account instanceof Response) return account.status === 401 ? refuse("SETUP_AUTH_REQUIRED") : account;
-  const mine = await account.read("read_my_wines", { p_query: query }, WINES_VIEWS.mine, REFUSALS);
-  return mine instanceof Response ? mine : told("mine", account.accountId, mine.value);
+  const own = await account.read<unknown>(name, args, WINES_VIEWS[view], refusals);
+  return own instanceof Response ? own : told(view, account.accountId, own.value);
 }
+/** The reader's own wines and those of the restaurants whose stock they may see. */
+const readMine = (query: Asked<"mine">) => readSignedIn("mine", "read_my_wines", { p_query: query }, REFUSALS);
+/** For moderators: the suggested merges that wait, without those that this one may not decide. */
+const readMerges = ({ cursor }: Asked<"merges">) => readSignedIn("merges", "read_wine_merges", { p_cursor: cursor ?? null }, DESK_REFUSALS);
 
 const told = (view: WinesQuery["view"], accountId: string | null, body: unknown) => Response.json({ version: 1, accountId, view, body }, { headers: NO_STORE });
 
-/** GET /api/pilot/wines. Waiting merges and looking for words among one's own wines have no database function yet. */
+/** GET /api/pilot/wines. Looking for words among one's own wines has no database function yet. */
 export async function readWines(request: Request): Promise<Response> {
   const asked = new URL(request.url).searchParams;
   const { data: query } = winesQuerySchema.safeParse(Object.fromEntries(asked));
@@ -62,6 +69,7 @@ export async function readWines(request: Request): Promise<Response> {
   if (query.view === "find") return readFound(request, query);
   if (query.view === "entry") return readEntry(request, query);
   if (query.view === "choices") return readChoices(request, query);
-  if (query.view === "mine" && query.text === undefined) return readMine(query);
+  if (query.view === "merges") return readMerges(query);
+  if (query.text === undefined) return readMine(query);
   return notReady();
 }
