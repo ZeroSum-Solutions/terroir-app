@@ -163,7 +163,10 @@ export abstract class HeldWorld implements ProducersWorld {
       const role = this.placeOf(accountId, pageId)?.role ?? null, wroteIt = writer === memberId;
       if (!mayChange({ item: "post", act: "delete", role, wroteIt, sameTeam: this.teamOf(pageId)?.claimId === teamId })) return refuse("PRODUCER_NOT_FOUND");
       // Nothing else is asked of whoever wrote it, or they could never take it back.
-      if (!wroteIt && account.suspended) return refuse("SAFETY_SUSPENDED");
+      if (!wroteIt && account.suspended) {
+        this.pageFor(accountId, pageId);
+        return refuse("SAFETY_SUSPENDED");
+      }
       this.posts.delete(postId);
       this.note(teamId, "post_deleted", memberId, { itemId: postId });
     });

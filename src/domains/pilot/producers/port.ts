@@ -57,10 +57,10 @@ import { PRODUCER_ROLES } from "./rules";
  *   suspension, the switch, an allowance and a hidden page refuse none of them, except that somebody who is suspended can't take
  *   back an invitation or delete a colleague's post. Where a role is needed they ask `page_role` and not `assert_page_act`, and
  *   who has none gets the same answer from both. Moderators' commands ask only what MODERATORS says.
- *   Somebody who is SUSPENDED does nothing for a team and reads nothing of it: `team`, `history`, `withdraw_invite` and deleting a
- *   post that a colleague wrote are SAFETY_SUSPENDED, and a hidden page is PRODUCER_NOT_FOUND. They can still read `mine`,
- *   `my_claims` and `my_invites`, delete a post of their own, and leave, take back a claim or say no, or they could never go.
- *   For a page's lesson the rules of Learn's port count.
+ *   Somebody who is SUSPENDED does nothing for a team and reads nothing of it: `team`, `history`, `withdraw_invite` and, for a
+ *   manager, deleting a post that a colleague wrote are SAFETY_SUSPENDED. A hidden page and its posts are not found. They can
+ *   still read `mine`, `my_claims` and `my_invites`, delete a post of their own, and leave, take back a claim or say no, or they
+ *   could never go. For a page's lesson the rules of Learn's port count.
  * WHAT A SCREEN SHOWED. An old tab must not do to a new thing what its reader decided about an earlier one. So a command names
  *   the claim, the invitation or the place on the team by its own id, which is checked under the page's lock. Every new claim,
  *   invitation and place has another id, also for the same person in the same role. An invitation or a claim that is another by
@@ -89,10 +89,10 @@ import { PRODUCER_ROLES } from "./rules";
  *   the same people, for the page and for whatever is written as it, and for the page also for whoever added it. A block
  *   changes nothing here, or a person could choose their judge.
  * NOT CONNECTED YET, though the rules above already say how it will work. The database (0220, and 0232 for posts) has no photos
- *   on a page: `save_page` with `photos` is PRODUCER_REQUEST_INVALID, and a page answers none. Nobody can follow a page
- *   (`iFollow` is always "no"), write a lesson or a chat as one, or write to one, so PRODUCER_NO_TEAM never comes. Nobody changes
- *   the words of a post, so `post_changed` never comes. A review says nothing of a team. Nobody gets a notice: an invitation and
- *   the answer to a claim stand under "Your producers". The screens offer none of these.
+ *   on a page or its posts: `save_page` with `photos` is PRODUCER_REQUEST_INVALID, and a page answers none. Nobody can follow a
+ *   page (`iFollow` is always "no"), write a lesson or a chat as one, or write to one, so PRODUCER_NO_TEAM never comes. Nobody
+ *   changes the words of a post, so `post_changed` never comes. Nobody gets a notice: an invitation and the answer to a claim
+ *   stand under "Your producers". The screens offer none of these.
  */
 export { PRODUCER_NAME_MAX, producerNameKey, producerNameSchema, producerSearchWords } from "./names";
 export { isProducerRefusal, PRODUCER_REFUSALS } from "./refusals";
@@ -368,7 +368,7 @@ export interface ProducersPort {
  *   accepted, and two managers who step down at once never leave a team without one. `add_page` takes one on the key and the
  *   country. Closing a profile updates its own row first, so that it meets `lock_pair` there. Only then does it lock its pages in
  *   order of id, and end its places, claims and invitations.
- * FOR LATER, whoever connects chats, lessons, labels, photos or notices. Posts do it since 0232:
+ * FOR LATER, whoever connects chats, lessons, photos or notices. Posts do it since 0232, and the label of a review since 0222:
  *   - What is written as a page asks `assert_page_act`, so a post and the removal of its writer never pass each other. To write a
  *     message, `lock_pair` with the person who wrote to the page comes before that, and a look for a block between the two after it.
  *   - It holds the page id and the team id, and shows to nobody once that team's claim was taken away. While a moderator hides

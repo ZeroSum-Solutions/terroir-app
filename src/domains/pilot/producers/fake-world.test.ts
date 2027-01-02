@@ -182,6 +182,10 @@ function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld
       expect([await drop(await member("stranger"), first), await drop(will, managers)]).toEqual([gone, gone]);
       for (const { accountId } of [mia, will]) await world().setStanding(accountId, { suspended: true });
       expect(await drop(mia, first)).toEqual({ ok: false, refusal: "SAFETY_SUSPENDED" });
+      // They read a hidden page no more than anybody else, so they don't hear that the post is there.
+      await world().setHidden(pageId, true);
+      expect(await drop(mia, first)).toEqual(gone);
+      await world().setHidden(pageId, false);
       expect([await world().postShows(first), await drop(will, first), await drop(mia, managers)]).toMatchObject([true, done, done]);
       for (const { accountId } of [mia, will]) await world().setStanding(accountId, { suspended: false });
       expect([await drop(mia, second), await drop(mia, second), await world().postShows(second)]).toMatchObject([done, gone, false]);
