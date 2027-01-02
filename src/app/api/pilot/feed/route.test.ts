@@ -257,6 +257,11 @@ describe("reading the feed", () => {
       replies.set(FEED, says(whole("person", { body: { rows: [shown, { ...shown, author }], next: null } })));
       expect(await get(`?view=person&id=${memberId}`), author.state).toMatchObject({ status: 503 });
     }
+    // But theirs when a moderator hid their name, and a list with nothing in it.
+    for (const rows of [[{ ...shown, author: { state: "hidden", memberId } }], []]) {
+      replies.set(FEED, says(whole("person", { body: { rows, next: null } })));
+      expect(await get(`?view=person&id=${memberId}`)).toMatchObject({ status: 200, body: { rows } });
+    }
     for (const body of [bodies.person_comments, { ...bodies.person_comments, memberId: third }]) {
       replies.set(THEIRS, says(whole("person_comments", { body })));
       expect(await get(`?view=person_comments&id=${memberId}`)).toMatchObject({ status: 503 });

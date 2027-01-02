@@ -216,8 +216,8 @@ export const commentSchema = z.discriminatedUnion("state", [
   }),
   /**
    * In the place of a comment this reader can't see, whatever the reason, and only when a comment that they do see answers it. Nothing
-   * says why, or whose it was. So its id is a stand-in, made one way from the real one and always the same, also in `replyTo` and in
-   * `next`. No command and no report knows it: a report that is acted on would tell who wrote the comment.
+   * says why, or whose it was. So its id is a stand-in, made one way from the real one and always the same, also in the `replyTo` and
+   * `next` of this view. No command and no report knows it: a report that is acted on would tell who wrote the comment.
    */
   z.strictObject({ state: z.literal("gone"), commentId: id }),
 ]);
@@ -227,7 +227,7 @@ export type Comment = z.infer<typeof commentSchema>;
 
 export const POSTS_PAGE = 20;
 export const ROWS_PAGE = 50;
-/** `next` is opaque: send it back as `after` for the next page. A row that came or went in between moves no other row. */
+/** `next` is opaque: send it back as `after` for the next page. A row that came or went in between moves no other row. If its own went, it can be FEED_REQUEST_INVALID: start at the top. */
 const after = pageMarkSchema.optional();
 const pageOf = <T extends z.ZodType>(row: T, most: number) => z.strictObject({ rows: z.array(row).max(most), next: z.string().min(1).max(200).nullable() });
 const postsSchema = pageOf(postSchema, POSTS_PAGE);
@@ -249,7 +249,7 @@ export const feedQuerySchema = z.discriminatedUnion("view", [
   z.strictObject({ view: z.literal("wine"), id: wineIdSchema, editionId: editionIdSchema.optional(), after }),
   z.strictObject({ view: z.literal("post"), id: postIdSchema }),
   z.strictObject({ view: z.literal("comments"), id: postIdSchema, after }),
-  /** One person's comments that `can_see` opens, newest first. For moderators whom `moderator_refusal` lets work. Anybody else, that person too, gets FEED_NOT_FOUND. */
+  /** One person's comments that `can_see` opens, below deleted posts too, newest first. Without an age answer it is PEOPLE_AGE_NEEDED, as everywhere. Then whoever `moderator_refusal` stops gets FEED_NOT_FOUND. */
   z.strictObject({ view: z.literal("person_comments"), id: memberIdSchema, after }),
   /** The reader's own: whether they follow one thing, everything they follow here, and every post, comment, like and follow of theirs that they didn't delete. */
   z.strictObject({ view: z.literal("follow"), ...followTargetSchema.shape }),
@@ -290,9 +290,9 @@ export const FEED_VIEWS = {
 export type FeedRead<V extends FeedView> = z.infer<(typeof FEED_VIEWS)[V]>;
 /** Whether a visitor may get this: no view that needs an account, no post that isn't open to everyone, and nothing that is the reader's own. */
 const forVisitor = (view: FeedView, body: unknown): boolean => {
-  type Row = { audience?: string; canChange?: boolean; canDelete?: boolean; isMine?: boolean };
+  type Row = { audience?: string; canChange?: boolean; canDelete?: boolean; isMine?: boolean; likes?: { mine: boolean } };
   const { rows = [], post } = body as { rows?: Row[]; post?: Post }, all: Row[] = post ? [...rows, post] : rows;
-  return (SIGNED_OUT_VIEWS as readonly FeedView[]).includes(view) && all.every(({ audience = "everyone", canChange, canDelete, isMine }) => audience === "everyone" && !canChange && !canDelete && !isMine);
+  return (SIGNED_OUT_VIEWS as readonly FeedView[]).includes(view) && all.every(({ audience = "everyone", canChange, canDelete, isMine, likes }) => audience === "everyone" && !canChange && !canDelete && !isMine && !likes?.mine);
 };
 /** A read as the route answers it, with the signed-in account it was made for. Null for a visitor. */
 export const feedViewAnswerSchema = <V extends FeedView>(view: V) =>
@@ -359,14 +359,15 @@ export interface FeedPort {
  *   everyone.
  *
  * IN STEPS. The database takes this over in parts, and the head of each migration says which. Until its own is there, a command, a
- *   view or a part of one, such as photos or years, is SAFETY_NOT_OPEN, also for a visitor, and never left out in silence: a post
- *   with photos is refused, not saved without them. `canChange` is false for a post that nobody can change yet. What was written
- *   before there are notices gives none.
- * LIKES have a step of their own. One row holds the person, the item and the time, and nobody reads the rows but to count them: every
+ *   view or a part of one is SAFETY_NOT_OPEN, also for a visitor: years, and for a page's post its photos, `followers` and
+ *   `change_audience`. Nothing is left out in silence, so a page's post with photos is refused, not saved without them. `canChange`
+ *   is false for a post that nobody can change yet. What was written before there are notices gives none.
+ * LIKES have a step of their own. One row holds the person, the item and the time. Others only ever get the count: every
  *   answer with a post or a comment gives `likes` in place of the 0 that it gives now, also to a visitor, with `mine` false. An index by
  *   item finds them, so a page of posts costs the same however many likes there are elsewhere. `like` is the same whether the row is
  *   new or was there, and so is `unlike`. One's own may be liked, and a page's post by its team. Both count, and neither gives a notice.
  *   Deleting an item takes its likes along, and a profile that closes takes those it gave. What a moderator hides keeps them.
+ *   `read_feed_records` gets a row for each that the person gave.
  *
  * SAFETY learns two kinds, both switched off until their matrix rows are green. `can_see`, `could_open`, `item_facts` and
  *   `is_party` take `post` and then `comment`, by `./rules`. `item_facts` gives a post's words, then a line for each wine as an

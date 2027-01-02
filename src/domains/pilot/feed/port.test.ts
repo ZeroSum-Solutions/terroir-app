@@ -237,6 +237,7 @@ describe("what a reader gets", () => {
       }
     }
     for (const view of ["following", "person_comments", "follows", "records"] as const) expect([says(view, null, { rows: [], next: null }), says(view, id(8), { rows: [], next: null })], view).toEqual([false, true]);
+    for (const accountId of [null, id(8)]) expect(says("latest", accountId, { rows: [{ ...post, audience: "everyone", likes: { count: 1, mine: true } }], next: null })).toBe(accountId !== null);
     expect(says("comments", null, { rows: [], next: null })).toBe(true);
     expect(says("post", null, { state: "deleted", postId: id(1) })).toBe(true);
   });
