@@ -142,7 +142,7 @@ describe("reads", () => {
     ]) expect(asks(query)).toBe(true);
     for (const query of [
       { view: "browse", sort: "price" }, { view: "browse", maxPrice: "100" }, { view: "enquiries" }, { view: "listing" }, { view: "listing", id: "LISTING" }, { view: "offers" },
-      { view: "browse", after: "" }, { view: "browse", after: "x".repeat(201) }, { view: "mine", id: id(1) },
+      { view: "browse", after: "" }, { view: "browse", after: "x".repeat(201) }, { view: "browse", after: "x\u0000" }, { view: "mine", id: id(1) },
     ]) expect(asks(query)).toBe(false);
   });
 

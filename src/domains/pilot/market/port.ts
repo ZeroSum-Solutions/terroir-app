@@ -223,7 +223,8 @@ export function matchesMarketResult({ operationKey, command }: MarketRequest, re
 
 /* ---------------------------------------------------------------- Reads: the query of GET /api/pilot/market */
 
-const after = z.string().min(1).max(200).optional();
+/** The database takes no NUL. */
+const after = z.string().min(1).max(200).refine((mark) => !mark.includes("\u0000")).optional();
 export const marketQuerySchema = z.discriminatedUnion("view", [
   /**
    * Listings on show, newest `listedAt` first: a change or a renewal never moves one up. `wineId` is a wine page,
