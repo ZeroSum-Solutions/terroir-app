@@ -5,6 +5,7 @@ import Link from "next/link";
 import { memo, useEffect, useId, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { WrittenText } from "@/components/terroir-ui/written-text";
 import type { Message, RoomMessage } from "@/domains/pilot/inbox/port";
 import type { Person } from "@/domains/pilot/people/port";
 import { wineWords } from "@/domains/pilot/wines/port";
@@ -22,11 +23,11 @@ export type MessageItemProps = {
   message: Message | RoomMessage; /** When it was written. */ time: string; accountId: string; /** Who wrote it, in words, when it isn't the reader. */ name: string;
   /** The same person, where their name stands above it: in a room, over the first of what they wrote in a row. */ writer?: Person | null; /** It is in the room of a club. */ inRoom?: boolean;
   /** The other person has seen it, and none of the reader's own after it. */ isSeen: boolean;
-  onDeleted: (messageId: string) => void; /** The reader blocked or muted who wrote it, or may have. */ onApart: () => void;
+  onDeleted: (messageId: string) => void; /** The reader blocked or muted who wrote it, or may have. */ onApart: () => void; /** The reader opened or closed a long one. */ onTurn: () => void;
 };
 
 /** One message, with what can be done about it behind a button of its own. A letter that is typed below them doesn't draw them all again. */
-export const MessageItem = memo(function MessageItem({ message, time, accountId, name, writer = null, inRoom = false, isSeen, onDeleted, onApart }: MessageItemProps) {
+export const MessageItem = memo(function MessageItem({ message, time, accountId, name, writer = null, inRoom = false, isSeen, onDeleted, onApart, onTurn }: MessageItemProps) {
   /** Null before it was ever open. */
   const [open, setOpen] = useState<boolean | null>(null);
   const more = useRef<HTMLButtonElement>(null);
@@ -50,7 +51,7 @@ export const MessageItem = memo(function MessageItem({ message, time, accountId,
       <div className={styles.bubble}>
         {silentBy}
         {photos.length > 0 ? <div className={styles.photos}>{photos.map((photo) => <Photo key={photo.mediaId} photo={photo} />)}</div> : null}
-        {text !== null ? <p dir="auto" className={styles.words}>{text}</p> : null}
+        {text !== null ? <WrittenText text={text} className={styles.words} onTurn={onTurn} /> : null}
         {wine ? <Link href={wineHref(wine)} prefetch={false} className={`${styles.wine} focus-ring`}>{wineWords(wine)}</Link> : null}
         {text === null && wine === null && photos.length === 0 ? <p>{GONE_WORDS}</p> : null}
       </div>

@@ -1,3 +1,4 @@
+import { WrittenText } from "@/components/terroir-ui/written-text";
 import type { EventsRead } from "@/domains/pilot/clubs/port";
 import { readingTime } from "@/domains/setup/reading-time";
 
@@ -9,7 +10,7 @@ export function NoteBody({ note: { words, halfStars, writtenAt } }: { note: Pick
   return (
     <>
       <p className="flex flex-wrap items-center gap-x-sm gap-y-xs text-control">{halfStars === null ? null : <Stars halfStars={halfStars} />}<span className="text-ink-soft">{readingTime(writtenAt)}</span></p>
-      {words ? <p dir="auto" className={`${styles.written} text-body`}>{words}</p> : null}
+      {words ? <WrittenText text={words} className={`${styles.written} text-body`} /> : null}
     </>
   );
 }

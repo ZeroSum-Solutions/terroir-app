@@ -3,6 +3,7 @@
 import { useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { WrittenText } from "@/components/terroir-ui/written-text";
 import type { Comment } from "@/domains/pilot/feed/port";
 import { FailedRead } from "../people/failed-read";
 import { when } from "../people/follow-words";
@@ -94,7 +95,7 @@ export function CommentList({ postId, list, children }: { postId: string; list: 
                   <>
                     <div className="flex flex-wrap items-baseline justify-between gap-x-md"><PersonName person={row.author} isMe={row.isMine} /><p className="text-ledger text-ink-soft">{when(row.at)}</p></div>
                     {row.replyTo === null ? null : <InAnswer to={answered.get(row.replyTo)} />}
-                    <p dir="auto" className="whitespace-pre-wrap wrap-anywhere text-base">{row.text}</p>
+                    <WrittenText text={row.text} className="whitespace-pre-wrap wrap-anywhere text-base" />
                     {children?.(row)}
                   </>
                 )}

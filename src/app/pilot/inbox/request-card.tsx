@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 
+import { WrittenText } from "@/components/terroir-ui/written-text";
 import { wineWords } from "@/domains/pilot/wines/port";
 
 import { BlockButton } from "../safety/block-button";
@@ -33,7 +34,7 @@ export function RequestCard({ row, accountId, onYes, onUnsure, onGone, onBlocked
         ) : <span className={styles.name}>{name}</span>}
         <span className={styles.time}>{when(at)}</span>
       </div>
-      {last?.state === "shown" && last.text !== null ? <p className={styles.words} dir="auto">{last.text}</p> : null}
+      {last?.state === "shown" && last.text !== null ? <WrittenText text={last.text} className={styles.words} /> : null}
       {last?.state === "shown" && last.wine ? <Link href={wineHref(last.wine)} prefetch={false} className={`${styles.wine} focus-ring`}>{wineWords(last.wine)}</Link> : null}
       {last?.state === "shown" && last.text === null && last.wine === null ? <p className="text-ink-soft">{GONE_WORDS}</p> : null}
       <RequestAnswer chatId={chatId} accountId={accountId} name={name} unsent={isUnsent(openOutbox(accountId, place))} rest={() => restPlace(accountId, place)}

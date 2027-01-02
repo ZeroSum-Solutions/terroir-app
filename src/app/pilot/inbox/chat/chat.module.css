@@ -28,7 +28,7 @@
   display: inline-flex; align-items: center; width: fit-content; max-width: 100%; min-height: 44px; padding: 8px 14px; border: 1px solid currentColor;
   border-radius: 14px; color: inherit; font-weight: 560; overflow-wrap: anywhere;
 }
-.messages > li[data-mine] .wine:focus-visible { outline-color: var(--t-on-inverse); }
+.messages > li[data-mine] .bubble :focus-visible { outline-color: var(--t-on-inverse); }
 .photos { display: grid; gap: 8px; width: min(320px, 70vw); max-width: 100%; }
 .writer { display: inline-flex; align-items: center; max-width: 100%; margin: 0; color: var(--t-ink-soft); font-size: 14px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
 a.writer { min-width: 44px; min-height: 44px; }

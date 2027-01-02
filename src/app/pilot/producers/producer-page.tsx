@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
+import { WrittenText } from "@/components/terroir-ui/written-text";
 import { mayAct, type ProducerRead } from "@/domains/pilot/producers/port";
 import { REASONS } from "@/domains/pilot/safety/port";
 import { askForAge } from "@/lib/pilot/age-visit";
@@ -137,7 +138,7 @@ function Producer({ id }: { id: string }) {
   );
   const words = (
     <>
-      {page.about === null ? null : <p className="max-w-prose text-body whitespace-pre-line wrap-anywhere">{page.about}</p>}
+      {page.about === null ? null : <WrittenText text={page.about} className="max-w-prose text-body whitespace-pre-line wrap-anywhere" />}
       {page.photos.length === 0 ? null : (
         <ul aria-label="Photos" className="grid gap-md sm:grid-cols-2">{page.photos.map((photo) => <li key={photo.mediaId}><Photo photo={photo} /></li>)}</ul>
       )}
