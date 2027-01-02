@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
+import { WrittenText } from "@/components/terroir-ui/written-text";
 import type { Post } from "@/domains/pilot/feed/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { Photo } from "../media/photo";
@@ -53,7 +54,7 @@ export function WholePost({ post }: { post: Post }) {
   return (
     <article aria-label={`Post by ${authorName(post)}`} className="grid gap-md">
       <Head post={post} />
-      {post.text === null ? null : <p dir="auto" className="whitespace-pre-wrap wrap-anywhere">{post.text}</p>}
+      {post.text === null ? null : <WrittenText text={post.text} className="whitespace-pre-wrap wrap-anywhere" />}
       {post.photos.map((photo) => <Photo key={photo.mediaId} photo={photo} />)}
       <PostWines wines={post.wines} />
       {isBare(post) ? <Nothing /> : null}

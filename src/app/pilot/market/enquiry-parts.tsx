@@ -1,3 +1,4 @@
+import { WrittenText } from "@/components/terroir-ui/written-text";
 import type { Enquiry } from "@/domains/pilot/market/port";
 
 import { AppLink, MARKET } from "./market-parts";
@@ -13,7 +14,7 @@ export function Said({ enquiry: { words, askedAt } }: { enquiry: Pick<Enquiry, "
   return (
     <div className="w-full rounded-r-md border-l-4 border-edge bg-surface px-md py-sm">
       <p className="text-body-sm text-ink-soft">{dayWords(askedAt)}</p>
-      <p className="whitespace-pre-line wrap-anywhere text-body-lg">{words}</p>
+      {words === null ? null : <WrittenText text={words} className="whitespace-pre-line wrap-anywhere text-body-lg" />}
     </div>
   );
 }

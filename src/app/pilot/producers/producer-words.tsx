@@ -1,3 +1,4 @@
+import { WrittenText } from "@/components/terroir-ui/written-text";
 import { FORMER_MEMBER, NAME_HIDDEN, type Person } from "@/domains/pilot/people/port";
 import type { ClaimState, ProducerCard, ProducerQuery, ProducerRead, ProducerRole } from "@/domains/pilot/producers/port";
 import { readingTime } from "@/domains/setup/reading-time";
@@ -51,5 +52,5 @@ export function PersonName({ person }: { person: Person }) {
 export type ClaimRow = ProducerRead<"claims">["rows"][number];
 /** What somebody wrote for the moderators with a claim. */
 export function Statement({ text }: { text: string | null }) {
-  return text === null ? <p className="text-ink-soft">What this person wrote can’t be shown now.</p> : <p className="whitespace-pre-line wrap-anywhere">“{text}”</p>;
+  return text === null ? <p className="text-ink-soft">What this person wrote can’t be shown now.</p> : <WrittenText text={`“${text}”`} className="whitespace-pre-line wrap-anywhere" />;
 }

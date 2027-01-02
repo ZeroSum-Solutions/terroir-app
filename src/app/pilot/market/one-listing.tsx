@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { WrittenText } from "@/components/terroir-ui/written-text";
 import { MARKET_TERMS, marketQuerySchema, type MarketRead } from "@/domains/pilot/market/port";
 
 import { Asking } from "./ask";
@@ -71,7 +72,7 @@ function Bottle({ listing }: { listing: Listing }) {
         <p className="text-control text-ink-soft empty:hidden">{price ? `What ${own ? "you ask" : "the seller asks"}. Terroir doesn’t check it.` : state === "open" ? `${own ? "You wait" : "The seller waits"} for offers.` : null}</p>
       </div>
       {own ? null : <div><p className="text-control text-ink-soft">Offered by</p><PersonName person={seller} /><p className="text-control">{stateWords(listing)}</p></div>}
-      {note === null ? null : <div><h2 className="font-serif text-subheading font-bold">{own ? "Your note" : "The seller’s note"}</h2><p className="mt-xs whitespace-pre-line wrap-anywhere text-control">{note}</p></div>}
+      {note === null ? null : <div><h2 className="font-serif text-subheading font-bold">{own ? "Your note" : "The seller’s note"}</h2><WrittenText text={note} className="mt-xs whitespace-pre-line wrap-anywhere text-control" /></div>}
       {wine ? <AppLink href={`/pilot/wines?${new URLSearchParams({ id: wine.wineId, ...(wine.editionId && { edition: wine.editionId }) })}`}>See the wine’s page</AppLink> : own ? <AppLink href={COLLECTION}>Go to your collection</AppLink> : null}
     </div>
   );
@@ -94,7 +95,7 @@ function Past({ listing: { history, own, state, seller, enquiryId, wine } }: { l
               <li key={index} className={`rounded-r-md border-l-4 bg-surface px-md py-sm ${said ? "border-dashed border-edge" : "border-mark"}`}>
                 <p className="text-body-sm text-ink-soft">{date} · {who}</p>
                 <h3 className="text-body-lg font-semibold">{title}</h3>
-                {details.map((words, line) => <p key={line} className="whitespace-pre-line wrap-anywhere text-control">{words}</p>)}
+                {details.map((words, line) => <WrittenText key={line} text={words} className="whitespace-pre-line wrap-anywhere text-control" />)}
               </li>
             );
           })}

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEv
 import Link from "next/link";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { WrittenText } from "@/components/terroir-ui/written-text";
 import { REASONS, type ReportedItem, type SafetyRead } from "@/domains/pilot/safety/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 
@@ -120,7 +121,7 @@ export function CaseView({ item, from, accountId, check, held, heard, least, onO
           {(row) => (
             <>
               <p className="font-medium">{REASONS[row.reason]}</p>
-              {row.note === null ? null : <p className={`${styles.written} mt-xs`}>“{row.note}”</p>}
+              {row.note === null ? null : <WrittenText text={`“${row.note}”`} className={`${styles.written} mt-xs`} />}
               <p className="text-ink-soft">Reported {when(row.at)}.{old ? "" : row.open ? " Open" : " Closed"}</p>
             </>
           )}
@@ -166,7 +167,7 @@ function Copies({ copies }: Pick<Case, "copies">) {
         {copies.toReversed().map(({ at, text, photoIds }) => (
           <li key={JSON.stringify([text, photoIds])} className="mt-sm border-t border-rule pt-sm text-control">
             <p className="text-ink-soft">As it was when it was reported {when(at)}</p>
-            <blockquote className={`${styles.written} mt-xs`}>{text}</blockquote>
+            <blockquote className="mt-xs"><WrittenText text={text} className={styles.written} /></blockquote>
             {photoIds.length === 0 ? null : <Photos ids={photoIds} />}
           </li>
         ))}

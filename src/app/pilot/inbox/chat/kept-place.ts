@@ -79,10 +79,12 @@ function placeOf({ list: { current: list }, dock, isOlder, messages }: Props, ro
  * every browser sees to by itself. When the message that has the focus goes, the next one gets it. A class, because only that can
  * look at the page just before it changes.
  */
-export class KeptPlace extends Component<Props> {
-  getSnapshotBeforeUpdate(before: Props): { held: Held | null; next: HTMLElement | null } | null {
-    const { list, messages } = this.props;
-    if (before.messages === messages) return null;
+export class KeptPlace extends Component<Props, { held: Held | null }> {
+  state: { held: Held | null } = { held: null };
+
+  getSnapshotBeforeUpdate(before: Props, was: { held: Held | null }): { held: Held | null; next: HTMLElement | null } | null {
+    const { list, messages } = this.props, { held } = this.state;
+    if (before.messages === messages) return held && held !== was.held ? { held: { ...held, at: held.part.getBoundingClientRect()[held.edge] }, next: null } : null;
     const rows = [...list.current?.querySelectorAll<HTMLElement>("[data-message]") ?? []];
     const isHere = ({ dataset }: HTMLElement) => messages.some(({ messageId }) => messageId === dataset.message);
     const at = rows.findIndex((one) => one.contains(document.activeElement));
@@ -91,11 +93,13 @@ export class KeptPlace extends Component<Props> {
     return { held: placeOf(this.props, rows, before.messages), next };
   }
 
-  componentDidUpdate(_before: Props, _state: unknown, place: ReturnType<KeptPlace["getSnapshotBeforeUpdate"]>): void {
+  componentDidUpdate(before: Props, _state: unknown, place: ReturnType<KeptPlace["getSnapshotBeforeUpdate"]>): void {
     if (place === null) return;
     const { held, next } = place, moved = held ? held.part.getBoundingClientRect()[held.edge] - held.at : 0;
     if (moved !== 0) window.scrollBy({ top: moved, behavior: "instant" });
     next?.focus({ preventScroll: true });
+    // A long message finds out only now that it needs a button, and gets it in the same step as this, before anything is drawn.
+    if (before.messages !== this.props.messages) this.setState({ held });
   }
 
   render() { return null; }
