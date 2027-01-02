@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 
 import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import { WrittenText } from "@/components/terroir-ui/written-text";
@@ -33,8 +34,8 @@ function Head({ post }: { post: Post }) {
 const Nothing = () => <p className="text-control text-ink-soft">What this post showed isn&apos;t here any more.</p>;
 const isBare = ({ text, photos, wines }: Post) => text === null && photos.length === 0 && wines.length === 0;
 
-/** One post in a list: the start of its words, its first photo and wines, and the way to the rest. */
-export function PostCard({ post }: { post: Post }) {
+/** One post in a list: the start of its words, its first photo and wines, and the way to the rest. `children` goes beside that. */
+export function PostCard({ post, children }: { post: Post; children?: ReactNode }) {
   const [first, ...others] = post.photos, href = postPage(post.postId);
   return (
     <article aria-label={`Post by ${authorName(post)}`} className={`${CARD} grid gap-md`}>
@@ -44,7 +45,10 @@ export function PostCard({ post }: { post: Post }) {
       {others.length > 0 ? <p className="text-control text-ink-soft">{countOf(others.length, "more photo", "more photos")} in the post.</p> : null}
       <PostWines wines={post.wines} most={FIRST_WINES} />
       {isBare(post) ? <Nothing /> : null}
-      <Link href={href} onClick={guarded(href)} className={`${SECONDARY_LINK} justify-self-start`}>Open post ({countOf(post.comments, "comment", "comments")})</Link>
+      <div className="flex flex-wrap gap-sm">
+        <Link href={href} onClick={guarded(href)} className={SECONDARY_LINK}>Open post ({countOf(post.comments, "comment", "comments")})</Link>
+        {children}
+      </div>
     </article>
   );
 }
