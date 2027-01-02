@@ -243,6 +243,19 @@ describe("when a press doesn't work", () => {
     expect([names(page), keys()]).toEqual([["Follow"], 2]);
   });
 
+  it("doesn't take a yes from the other side for an answer to taking the request back", async () => {
+    const { ada, bo, page, press } = await open("followers");
+    await press("Ask to follow");
+    await yes(bo, ada);
+    server.onSend = lost;
+    await press("Take back your request");
+    expect([names(page), said(page)]).toEqual([["Unfollow"], [NO_ANSWER, FOLLOWS]]);
+    server.onSend = passOn;
+    await press("Unfollow");
+    await press("Yes, unfollow");
+    expect([names(page), said(page), keys()]).toEqual([["Ask to follow"], ["You don't follow them any more."], 2]);
+  });
+
   it("keeps the key of what is being sent when it is pressed twice", async () => {
     const { ada, bo, page, press } = await open();
     server.onSend = savedButLost;
@@ -285,6 +298,25 @@ describe("when a press doesn't work", () => {
     server.onSend = async () => Response.json({ code: "SAFETY_SUSPENDED", message: "Your account is suspended." }, { status: 403 });
     await press("Follow");
     expect(said(page)).toEqual(["Your account is suspended."]);
+  });
+
+  it("keeps saying why until somebody could read it", async () => {
+    const { page, press } = await open(), answer = later(), check = later();
+    server.onSend = async () => { await answer.wait; return Response.json({ code: "SAFETY_SUSPENDED", message: "Your account is suspended." }, { status: 403 }); };
+    await press("Follow");
+    await leaveTab();
+    await answer.release();
+    // Back for a moment, while the page still checks who is here.
+    server.onRead = async (reply) => { await check.wait; return reply(); };
+    await backToTab();
+    expect(said(page)).not.toContain("Your account is suspended.");
+    await leaveTab();
+    await check.release();
+    await backToTab();
+    expect(said(page)).toEqual(["Your account is suspended."]);
+    await leaveTab();
+    await backToTab();
+    expect(said(page)).toEqual([]);
   });
 
   it("keeps saying why when the page was being read at that moment", async () => {

@@ -13,9 +13,11 @@ import { focusIsFree } from "./use-focus-trail";
 type IFollow = Relation["iFollow"];
 /**
  * Why the last press did not work. `unknown`: it, or one before it, got no answer, so it may have been saved. `known`: the page
- * says something else since then, so that is over. `from` is how it stood when it was pressed, and `of` what the page had said.
+ * tells since then that it was. `from` is how it stood when it was pressed, and `of` what the page had said.
  */
-type Problem = { kind: "refused" | "unknown" | "known"; refused: Refused; from: IFollow; of: Relation };
+type Problem = { kind: "refused" | "unknown" | "known"; refused: Refused; asked: "follow" | "unfollow"; from: IFollow; of: Relation };
+/** The page says what was asked for. When the other person said yes or no meanwhile, that tells nothing about the press. */
+const isDone = ({ asked, from, of }: Problem, page: Relation) => page !== of && (asked === "unfollow" ? page.iFollow === "no" : page.iFollow !== "no" && page.iFollow !== from);
 
 const ASKED = "You asked to follow them. They haven't answered yet.", FOLLOWS = "You follow them.";
 const OVER = { requested: "You took back your request.", yes: "You don't follow them any more." } as const;
@@ -47,7 +49,7 @@ export function FollowPerson({ page: { person, detail }, relation, accountId, on
   const name = now === "yes" ? UNFOLLOW.button : opened ? "Follow now" : now === "requested" ? "Take back your request" : detail === "full" ? "Follow" : "Ask to follow";
   // Ended from another device while the question was open.
   if (asking && now !== "yes") setAsking(false);
-  if (problem && problem.kind !== "known" && relation !== problem.of && relation.iFollow !== problem.from) setProblem({ ...problem, kind: "known" });
+  if (problem && problem.kind !== "known" && isDone(problem, relation)) setProblem({ ...problem, kind: "known" });
   useEffect(() => { newest.current = relation; }, [relation]);
   useEffect(() => {
     // Not from where the reader has gone meanwhile. After an end, a second Enter must not follow again.
@@ -57,7 +59,11 @@ export function FollowPerson({ page: { person, detail }, relation, accountId, on
   }, [asking]);
   // Someone who leaves the tab has read why it was refused, and may put it right there.
   useEffect(() => {
-    const leave = () => { if (document.visibilityState === "hidden") setProblem((last) => last?.kind === "refused" ? null : last); };
+    const leave = () => {
+      // While the page checks who is here, nobody sees it.
+      if (document.visibilityState !== "hidden" || part.current?.closest("[hidden]")) return;
+      setProblem((last) => last?.kind === "refused" ? null : last);
+    };
     document.addEventListener("visibilitychange", leave);
     return () => document.removeEventListener("visibilitychange", leave);
   }, []);
@@ -69,25 +75,25 @@ export function FollowPerson({ page: { person, detail }, relation, accountId, on
     event.stopPropagation();
   }
 
-  async function send(kind: "follow" | "unfollow") {
+  async function send(asked: Problem["asked"]) {
     if (busy.current) return;
     busy.current = true;
     const from = now, of = relation, earlier = problem?.kind === "unknown";
     setOver(null);
     // With the old key, the same press would get the old answer, and nothing would be done.
     if (problem?.kind === "known") forget(slot);
-    const sent = await run(slot, { kind, memberId: person.memberId });
+    const sent = await run(slot, { kind: asked, memberId: person.memberId });
     busy.current = false;
     if (!sent) return;
     if (sent.ok) {
       setProblem(null);
       setTold({ iFollow: sent.data.relation.iFollow, of: newest.current });
-      if (kind === "unfollow" && from !== "no") setOver(OVER[from]);
+      if (asked === "unfollow" && from !== "no") setOver(OVER[from]);
       onChanged();
       return;
     }
     const forThePage = FOR_THE_PAGE.has(sent.code), unknown = !forThePage && maybeDone(sent);
-    setProblem({ kind: unknown || earlier ? "unknown" : "refused", refused: { code: sent.code, message: wordsAfter(earlier, sent) }, from, of });
+    setProblem({ kind: unknown || earlier ? "unknown" : "refused", refused: { code: sent.code, message: wordsAfter(earlier, sent) }, asked, from, of });
     // The page may also tell whether it was saved.
     if (unknown || forThePage) onChanged();
     // A button that is switched off while it sends loses the focus.
