@@ -57,11 +57,11 @@ async function chatFor(page: Page, chatId: string): Promise<[number, string]> {
 }
 const me = async (page: Page) => (await page.request.get("/api/pilot/people?view=me")).json() as Promise<{ accountId: string; profile: { memberId: string } }>;
 /** What no form of this lane sends: a message that no page offers, or something of another lane, whose form is its own. */
-async function tell(page: Page, lane: "inbox" | "producers" | "wines", command: object) {
+async function tell(page: Page, lane: "clubs" | "inbox" | "producers" | "wines", command: object) {
   const { accountId } = await me(page);
   return page.request.post(`/api/pilot/${lane}`, { headers: { origin: new URL(page.url()).origin }, data: { version: 1, accountId, operationKey: crypto.randomUUID(), command } });
 }
-async function writeAnyway(page: Page, chatId: string, kind: "chat" | "as_page" = "chat"): Promise<[number, string]> {
+async function writeAnyway(page: Page, chatId: string, kind: "chat" | "as_page" | "room" = "chat"): Promise<[number, string]> {
   const from = kind === "chat" ? {} : { from: (await me(page)).profile.memberId };
   const sent = await tell(page, "inbox", { kind: "send", to: { kind, chatId, ...from }, text: "Not wanted here.", wine: null, photos: [] });
   return [sent.status(), (await sent.json() as { code: string }).code];
@@ -212,11 +212,11 @@ test("somebody asks to follow another, each is told of what the other did, and a
   expect(await noticesFor(adaPage)).toEqual([[], 0]);
 });
 
-/** A command of the Producers lane that has to work. */
-async function done(page: Page, command: object): Promise<{ pageId: string; claimId: string | null }> {
-  const sent = await tell(page, "producers", command);
+/** A command of another lane that has to work. */
+async function done<Answer>(page: Page, lane: "clubs" | "producers", command: object): Promise<Answer> {
+  const sent = await tell(page, lane, command);
   expect(sent.status(), await sent.text()).toBe(200);
-  return sent.json();
+  return sent.json() as Promise<Answer>;
 }
 const fromProducers = async (page: Page, query: string) => (await (await page.request.get(`/api/pilot/producers?${query}`)).json() as { body: unknown }).body;
 
@@ -236,15 +236,15 @@ test("somebody writes to a producer, its team answers as the producer, and whoev
   }
   const [question, answer, second, thanks] = [`Do you ship to Porto? ${tag}`, `We do, in May. ${tag}`, `The red goes first. ${tag}`, `Two cases, please. ${tag}`];
 
-  const { pageId } = await done(adaPage, { kind: "add_page", name: producer, country: "ES" });
-  const { claimId } = await done(adaPage, { kind: "claim", pageId, statement: "I make the wine here." });
+  const { pageId } = await done<{ pageId: string }>(adaPage, "producers", { kind: "add_page", name: producer, country: "ES" });
+  const { claimId } = await done<{ claimId: string }>(adaPage, "producers", { kind: "claim", pageId, statement: "I make the wine here." });
   moderators.appoint(vic.handle);
-  await done(vicPage, { kind: "decide_claim", claimId, accept: true, note: "An invented reason.", claimsSeen: 1 });
+  await done(vicPage, "producers", { kind: "decide_claim", claimId, accept: true, note: "An invented reason.", claimsSeen: 1 });
   moderators.dismiss(vic.handle);
   const [adaId, beaId] = [(await me(adaPage)).profile.memberId, (await me(beaPage)).profile.memberId];
-  await done(adaPage, { kind: "invite", pageId, memberId: beaId, role: "writer" });
+  await done(adaPage, "producers", { kind: "invite", pageId, memberId: beaId, role: "writer" });
   const { rows: [{ inviteId }] } = await fromProducers(beaPage, "view=my_invites") as { rows: { inviteId: string }[] };
-  await done(beaPage, { kind: "answer_invite", pageId, inviteId, accept: true });
+  await done(beaPage, "producers", { kind: "answer_invite", pageId, inviteId, accept: true });
 
   // Vic writes to the page. It needs no yes, and waits for an answer.
   await vicPage.goto(`/pilot/inbox/chat?page=${pageId}`);
@@ -297,7 +297,7 @@ test("somebody writes to a producer, its team answers as the producer, and whoev
   // Off the team, the open page loses it without a reload, and the server answers nothing more.
   const { members } = await fromProducers(adaPage, `view=team&id=${pageId}`) as { members: { memberId: string; placeId: string }[] };
   const { placeId } = members.find(({ memberId }) => memberId === beaId)!;
-  await done(adaPage, { kind: "remove_member", pageId, memberId: beaId, placeId });
+  await done(adaPage, "producers", { kind: "remove_member", pageId, memberId: beaId, placeId });
   expect(await chatFor(beaPage, chatId)).toEqual([404, "INBOX_NOT_FOUND"]);
   expect(await writeAnyway(beaPage, chatId, "as_page")).toEqual([404, "INBOX_NOT_FOUND"]);
   await expect(beaPage.getByText("We can’t find that chat.")).toBeVisible(SOON);
@@ -316,4 +316,98 @@ test("somebody writes to a producer, its team answers as the producer, and whoev
   await expect(adaPage.getByRole("list", { name: "Messages" }).getByRole("listitem")).toContainText([question, answer, second, thanks]);
   await expect(adaPage.getByLabel(`Your message to ${vic.name}`)).toHaveCount(0);
   expect([await writeAnyway(adaPage, chatId, "as_page"), await writeAnyway(vicPage, chatId)]).toEqual([[409, "INBOX_CLOSED"], [404, "INBOX_NOT_FOUND"]]);
+});
+
+/**
+ * Three people in a club, whose own pages are the Clubs lane's. Each run leaves its three invented members, one club and its room on
+ * the local stack.
+ */
+test("the people in a club write in its room, each finds what they may, and whoever is put out finds nothing more", async ({ openSession }) => {
+  test.setTimeout(420_000);
+  const ada = newcomer("Ada Example"), bo = newcomer("Bo Example"), cai = newcomer("Cai Example"), tag = ada.handle.slice(-8), club = `Example Tasters ${tag}`;
+  const adaPage = await openSession(), boPage = await openSession(), caiPage = await openSession();
+  for (const [page, person] of [[adaPage, ada], [boPage, bo], [caiPage, cai]] as const) {
+    await signUp(page, person);
+    await signIn(page, person);
+    await page.setViewportSize({ width: 390, height: 844 });
+  }
+  const [welcome, answer, hello, late] = [`Welcome, both. ${tag}`, `Who brings glasses? ${tag}`, `I bring six. ${tag}`, `And a decanter. ${tag}`];
+
+  // Ada starts a club, and Bo comes in. The address with the club leads to its room, and nobody else gets in by it.
+  const { clubId } = await done<{ clubId: string }>(adaPage, "clubs", { kind: "start_club", name: club, about: null, area: null, access: "public" });
+  await done(boPage, "clubs", { kind: "join_club", clubId });
+  const room = (page: Page) => page.getByRole("region", { name: "About this chat" });
+  await adaPage.goto(`/pilot/inbox/chat?club=${clubId}`);
+  await adaPage.waitForURL(({ searchParams }) => searchParams.has("id"));
+  const chatId = new URL(adaPage.url()).searchParams.get("id")!;
+  await expect(room(adaPage).getByRole("link", { name: club })).toHaveAttribute("href", `/pilot/clubs/club?id=${clubId}`);
+  await write(adaPage, { name: club }, welcome);
+  await expect(messages(adaPage)).toContainText([welcome]);
+  await caiPage.goto(`/pilot/inbox/chat?club=${clubId}`);
+  await expect(caiPage.getByText("You can’t open this chat now.")).toBeVisible();
+  expect([await chatFor(caiPage, chatId), await writeAnyway(caiPage, chatId, "room")]).toEqual([[404, "INBOX_NOT_FOUND"], [404, "INBOX_NOT_FOUND"]]);
+
+  // Bo finds it with the other chats. Cai comes in after that, and finds only what is written from then on.
+  await boPage.goto("/pilot/inbox");
+  const row = boPage.getByRole("region", { name: "Chats" }).getByRole("listitem");
+  await expect(row).toContainText([club]);
+  await expect(row).toContainText([`${ada.name}: ${welcome}`]);
+  await press(boPage, row.getByRole("link"));
+  await boPage.waitForURL(({ searchParams }) => searchParams.get("id") === chatId);
+  await done(caiPage, "clubs", { kind: "join_club", clubId });
+  await write(boPage, { name: club }, answer);
+  await expect(messages(adaPage)).toContainText([welcome, answer], SOON);
+  await caiPage.goto(`/pilot/inbox/chat?club=${clubId}`);
+  await expect(messages(caiPage)).toContainText([answer]);
+  await expect(messages(caiPage)).toHaveCount(1);
+  await write(caiPage, { name: club }, hello);
+  await expect(messages(adaPage)).toContainText([welcome, `${bo.name}${answer}`, `${cai.name}${hello}`], SOON);
+  await expectSoundWith(adaPage, messages(adaPage).filter({ hasText: hello }), "the room of a club");
+
+  await boPage.keyboard.press("Shift");
+  await expect(messages(boPage)).toContainText([welcome, answer, hello], SOON);
+
+  // Cai blocks Bo from a message. Neither finds what the other writes any more, and Ada finds all of it.
+  const his = messages(caiPage).filter({ hasText: answer });
+  await press(caiPage, his.getByRole("button", { name: `More about the message from ${bo.name}` }));
+  await press(caiPage, his.getByRole("button", { name: "Block or mute" }));
+  await sheetSays(caiPage, "Block this person?");
+  await button(caiPage, "Block").click();
+  await sheetSays(caiPage, "Blocked");
+  await caiPage.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+  await expect(his).toHaveCount(0, SOON);
+  await expect(messages(caiPage)).toContainText([hello]);
+  await boPage.keyboard.press("Shift");
+  await write(boPage, { name: club }, late);
+  await expect(messages(boPage)).toContainText([welcome, answer, late]);
+  await expect(messages(boPage).filter({ hasText: hello })).toHaveCount(0, SOON);
+  await adaPage.keyboard.press("Shift");
+  await expect(messages(adaPage)).toContainText([welcome, answer, hello, late], SOON);
+  for (const [page, finds, never, unnamed] of [[caiPage, hello, late, bo], [boPage, late, hello, cai]] as const) {
+    const read = await page.request.get(`/api/pilot/inbox?view=chat&id=${chatId}`), text = await read.text();
+    expect(read.status()).toBe(200);
+    expect(text).toContain(finds);
+    expect(text).not.toContain(never);
+    // Not even that something was left out.
+    expect(text).not.toContain(unnamed.name);
+  }
+
+  // Ada puts Bo out. The server answers nothing more. What the open page showed stays for a report, until it is opened again.
+  await done(adaPage, "clubs", { kind: "remove_person", clubId, memberId: (await me(boPage)).profile.memberId, from: "member" });
+  expect([await chatFor(boPage, chatId), await writeAnyway(boPage, chatId, "room")]).toEqual([[404, "INBOX_NOT_FOUND"], [404, "INBOX_NOT_FOUND"]]);
+  await boPage.keyboard.press("Shift");
+  await expect(boPage.getByText("You aren’t in this chat any more, or it isn’t there now.")).toBeVisible(SOON);
+  await expect(boPage.getByLabel(`Your message to ${club}`)).toHaveCount(0);
+  await expect(messages(boPage)).toContainText([welcome, answer, late]);
+  await boPage.reload();
+  await expect(boPage.getByText("We can’t find that chat.")).toBeVisible();
+  await expect(boPage.getByText(tag)).toHaveCount(0);
+
+  // The club closes. Those who are in it can still read its room, and nobody writes there.
+  await done(adaPage, "clubs", { kind: "close_club", clubId });
+  await caiPage.reload();
+  await expect(caiPage.getByText("This club is closed, so nobody can write here any more.")).toBeVisible();
+  await expect(messages(caiPage)).toContainText([hello]);
+  await expect(caiPage.getByLabel(`Your message to ${club}`)).toHaveCount(0);
+  expect([await chatFor(caiPage, chatId), await writeAnyway(caiPage, chatId, "room")]).toEqual([[200, "closed"], [409, "INBOX_CLOSED"]]);
 });
