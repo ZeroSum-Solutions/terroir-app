@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useId, useRef, useState, type FormEvent } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { Flag } from "lucide-react";
 
@@ -13,11 +13,20 @@ import { FieldProblem, SafetySheet, SheetProblem } from "./safety-sheet";
 import styles from "./safety.module.css";
 import { useSafetyCommand } from "./use-safety-command";
 
+/** A note as it would be sent. `isUnsure`: a report is on its way or never got an answer, so one may have been saved, perhaps with other words. */
+export type UnsentReport = { words: string; isUnsure: boolean };
 export type ReportButtonProps = {
   /** What would be reported: its kind and its own id. For a person, `member_profile` and the member id. */
   item: ReportedItem;
   /** The signed-in account the page was read for, or null for a visitor. */
   accountId: string | null;
+  /**
+   * Told what is typed here and not sent, for a page that can lose the item while somebody reports it. That is null when the button
+   * comes onto the page, without a note, and once the report was sent. When an earlier report still waits, the words were not sent, and
+   * it is null once the reader has closed the sheet that says so. After "Not now" the note stays here. Nothing is told when the page
+   * takes the button away: what it was told last is what goes with it.
+   */
+  onUnsent?: (unsent: UnsentReport | null) => void;
 };
 
 /** True around items whose case a report by this reader opens to them, so that the sheet leads on to it. Only the desk knows that. */
@@ -32,13 +41,13 @@ const SENT = {
 } as const;
 
 /** Reports any item to the moderators. Shows nothing to a visitor. */
-export function ReportButton({ item, accountId }: ReportButtonProps) {
+export function ReportButton({ item, accountId, onUnsent }: ReportButtonProps) {
   if (accountId === null) return null;
   // The note is private to who typed it and about one item, so another account or item starts empty.
-  return <Report key={`${accountId} ${item.kind} ${item.id}`} item={item} accountId={accountId} />;
+  return <Report key={`${accountId} ${item.kind} ${item.id}`} item={item} accountId={accountId} onUnsent={onUnsent} />;
 }
 
-function Report({ item, accountId }: { item: ReportedItem; accountId: string }) {
+function Report({ item, accountId, onUnsent }: ReportButtonProps & { accountId: string }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState<Reason | null>(null);
   const [note, setNote] = useState("");
@@ -46,13 +55,20 @@ function Report({ item, accountId }: { item: ReportedItem; accountId: string }) 
   const [tries, setTries] = useState(0);
   const [sent, setSent] = useState<keyof typeof SENT | null>(null);
   const opensCase = useContext(OpensCase);
-  const { send, busy, problem, reset } = useSafetyCommand(accountId);
+  /** A try never got an answer. No later refusal is about that one. */
+  const [maybeSent, setMaybeSent] = useState(false);
+  const { send, busy, problem, reset } = useSafetyCommand(accountId, ({ code }) => { if (code === "unknown") setMaybeSent(true); });
   const opener = useRef<HTMLButtonElement>(null);
   const firstReason = useRef<HTMLInputElement>(null);
   const noteField = useRef<HTMLTextAreaElement>(null);
   const id = useId();
   const what = ITEM_KINDS[item.kind];
   const isPrivate = item.kind === "message";
+
+  const words = sent === null || sent === "unchanged" ? tidyNote(note) : null, isUnsure = words !== null && sent === null && (busy || maybeSent);
+  const tell = useRef(onUnsent);
+  useEffect(() => { tell.current = onUnsent; });
+  useEffect(() => { tell.current?.(words === null ? null : { words, isUnsure }); }, [words, isUnsure]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -73,6 +89,7 @@ function Report({ item, accountId }: { item: ReportedItem; accountId: string }) 
     reset();
     if (sent === null) return;
     setSent(null);
+    setMaybeSent(false);
     setReason(null);
     setNote("");
   }
