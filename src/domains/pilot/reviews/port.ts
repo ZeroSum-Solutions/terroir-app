@@ -9,7 +9,8 @@ import { editionIdSchema, namedWineSchema, vintageSchema, wineIdSchema } from "@
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 
 /**
- * Reviews port, lane L8: what members think of a wine, and what they paid for it. It is also the request for migration 0222.
+ * Reviews port, lane L8: what members think of a wine, and what they paid for it. It is also the request for migration 0222, and
+ * its view `records` for 0240.
  * `./rules` holds the sums as plain functions. What the database must hold and do beyond the types here:
  *
  * A REVIEW is by one member about one wine page, and about one of its vintages or about none. Stars go by halves, from one to
@@ -215,9 +216,9 @@ export interface ReviewsPort {
  * To `authenticated`, who is read from the token: `write_wine_review(p_operation_key uuid, p_command jsonb)` for the first two commands,
  *   `write_wine_price` with the same arguments for the others, and `read_wine_reviews(p_query jsonb)`, which first raises
  *   PEOPLE_NOT_JOINED or PEOPLE_AGE_NEEDED.
- *   `read_wine_review_records(p_after text)` comes in a later migration and answers `records`. An account that is turned off gets SETUP_ACTOR_DISABLED
+ *   `read_wine_review_records(p_after text)` (0240) answers `records`. An account that is turned off gets SETUP_ACTOR_DISABLED
  *   and one without an open profile PEOPLE_NOT_JOINED. Nothing else refuses it: not age, consent, a suspension or a switch. A mark of another view is
- *   REVIEWS_REQUEST_INVALID. The two functions for the other views go on refusing `records`. Until it is there, the route answers SAFETY_NOT_OPEN.
+ *   REVIEWS_REQUEST_INVALID. The two functions for the other views refuse `records`.
  * To `service_role` alone: `public_wine_reviews(p_query jsonb)`, for a visitor and for an account that has not joined or is turned off.
  * Order of checks for `write_review` and `add_price`: the request, the account, a joined profile, the key, `assert_can_act` once after every lock,
  *   then the wine. LOCKS: the account, one's own profile, then the review or the price as a report and a decision lock it.
