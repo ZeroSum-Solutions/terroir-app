@@ -827,7 +827,7 @@ joins or sets up a restaurant waits too, and so does a change to an account. App
   to the owner alone, so a job without a signed-in person reads the release.
 - **Never change the release of a wine in a personal collection by hand.** Its owner could then no longer correct the year: each try fails
   with `COLLECTION_YEAR_BINDING` until the release has its year back.
-- **A listing keeps the year that it was saved with.** Market's own trigger comes in a later migration. Don't offer the command in the app before that.
+- **A listing follows a corrected year from 0233 on.** Before that it keeps the year that it was saved with, so don't offer the command in the app.
 - **It can't be taken back once it was used.** The down file stops with `PERSONAL_WINE_YEAR_DOWN_REQUIRES_NO_ROWS` when anybody
   corrected a year, because the older schema can't hold those entries and the log is never deleted. Go forward with a new migration.
 - **Its down file may stop with `55P03`.** It waits for `stock_operations` only. When somebody is at work in another table it needs, it
@@ -892,12 +892,30 @@ functions of the feed, of reports and of the producer pages. No stored row chang
   while people write, and then it turned nothing off.
 - **The undo stops once there is such a post**, also a deleted one, or a row about one in a team's history, with `PRODUCER_POSTS_DOWN_REQUIRES_NO_ROWS`.
 
+### Migration 0233 on a database in use
+
+0233 gives Market its notices and lets a listing follow a corrected year. It adds a column to `listing_offers`, a small table and a trigger on
+`collection_year_corrections`, and replaces functions of 0219. No stored row changes. It locks `listing_offers` for a moment and reads it once.
+
+- **Notices begin with this migration.** What happened in Market before gives none. A notice is written when the command commits, never earlier.
+- **`member_internal.coming_notices` is empty whenever nobody is in the middle of a command.** Market puts its notices there, and the commit gives and
+  removes them. A row that stays there was written by hand, or while triggers were off. The next commit gives it: delete it first if it isn't right.
+- **A listing that hasn't ended follows a corrected year at once**, and the offers that wait are closed. A correction from before this migration
+  doesn't reach a listing that was there already: its seller saves it once. An accepted offer stands, and both sides read that the wine changed.
+- **Two limits, both far off.** A correction takes about 2 milliseconds for each listing of that wine, and the commit a third of a millisecond for
+  each notice, or five times that while the table of notices is still small. A call of the app is stopped after 8 seconds: some 4,000 listings of
+  one wine by one person, with 20 offers waiting on each. And the commit holds one lock for each person it tells. With some 12,000 people waiting
+  on one bottle there is no room for more, and taking that bottle out is refused.
+- **The undo stops once an accepted offer was marked so**, with `MARKET_FOLLOW_UPS_DOWN_REQUIRES_NO_ROWS`. The notices that Market gave stay in the Inbox.
+  A command of Market that is running while the undo goes in can fail once. It saves nothing, and works when it is sent again.
+- **Take 0233 back before 0229 or 0228.** It relies on both, and the database does not stop them being taken back first.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231` and `0232`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232` and `0233`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] Public sign-up is off in Auth: `GET /auth/v1/settings` answers `"disable_signup": true`, also after the last change to Auth's settings.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.

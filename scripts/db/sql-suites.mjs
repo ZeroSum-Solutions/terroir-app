@@ -58,6 +58,7 @@ const MEMBER_MIGRATIONS = [
   "0230_personal_bottles_gone",
   "0231_post_wines",
   "0232_producer_posts",
+  "0233_market_follow_ups",
 ];
 /** Down files of member migrations that build on the stock functions of 0197, the last one first. */
 const STOCK_AFTER_0197 = ["supabase/migrations/down/0228_personal_wine_year.down.sql", "supabase/migrations/down/0227_personal_bottle_out.down.sql"];
@@ -74,6 +75,9 @@ const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,pub
  * row there, and wants this error from it. The rows need no members, so foreign keys are off while they are written.
  */
 const REFUSALS = {
+  "0233_market_follow_ups": { error: "MARKET_FOLLOW_UPS_DOWN_REQUIRES_NO_ROWS", rows: {
+    "an accepted offer on a wine that changed": "insert into public.listing_offers(enquiry_id,listing_id,amount_minor,currency,buyer_terms,seller_terms,state,settled_at,wine_changed) values(gen_random_uuid(),gen_random_uuid(),1,'EUR','x','x','accepted',clock_timestamp(),true);",
+  } },
   "0232_producer_posts": { error: "PRODUCER_POSTS_DOWN_REQUIRES_NO_ROWS", rows: {
     "a page's post": "insert into public.posts(author_member_id,page_id,team_id,audience) values(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'everyone');",
     "a page's post that is deleted": "insert into public.posts(author_member_id,page_id,team_id,audience,deleted_at) values(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'everyone',clock_timestamp());",
