@@ -53,7 +53,7 @@ function OnePost({ id, kit }: { id: string; kit: Kit }) {
   const { me, done } = kit, { part, show } = useBehindSheets();
   const sender = useFeedCommand(me.accountId, kit);
   const { shown, refused, readAgain, replace } = usePost(id, me, { show });
-  const list = useRows(useCallback((after: string | null, signal: AbortSignal) => readComments(id, after, signal), [id]), me, { show });
+  const list = useRows(useCallback((after: string | null, signal: AbortSignal) => readComments(id, after, signal), [id]), me, { show, kept: "comments" });
   /** The reader deleted it here, so a page without it needs no "we can't find it". */
   const [isMyDelete, setIsMyDelete] = useState(false);
   const [text, setText] = useState(""), [replyTo, setReplyTo] = useState<ReplyTo | null>(null);
@@ -120,7 +120,7 @@ function VisitorPost({ id, accountId, card }: { id: string; accountId: string | 
   );
 }
 function VisitorComments({ id, me }: { id: string; me: ReturnType<typeof useReader> }) {
-  const list = useRows(useCallback((after: string | null, signal: AbortSignal) => readComments(id, after, signal), [id]), me, { about: asItIs });
+  const list = useRows(useCallback((after: string | null, signal: AbortSignal) => readComments(id, after, signal), [id]), me, { about: asItIs, kept: "comments" });
   if (list.refused && isQuiet(list.refused)) return null;
   return (
     <section aria-labelledby="feed-comments" className="grid gap-md">

@@ -21,7 +21,7 @@ export function PersonPosts(props: Props) {
 
 function PostsNow({ memberId, accountId, isForDesk = false }: Props) {
   const read: ReadPosts = useCallback((after, signal) => readPersonPosts(memberId, after, signal), [memberId]);
-  if (!isForDesk) return <PostsPart read={read} accountId={accountId} empty="There is nothing to read from this person yet." />;
+  if (!isForDesk) return <PostsPart read={read} accountId={accountId} kept="posts" empty="There is nothing to read from this person yet." />;
   return (
     <PostsPart read={read} accountId={accountId} first={POSTS_PAGE} isAlwaysThere empty="There are no posts by this person that you can read.">
       {({ postId, canChange }) => canChange ? null : <ReportButton item={{ kind: "post", id: postId }} accountId={accountId} />}

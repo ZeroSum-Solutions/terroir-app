@@ -34,7 +34,7 @@ export function FeedClient() {
 }
 
 function Latest({ kit }: { kit: Kit }) {
-  const { me } = kit, sender = useFeedCommand(me.accountId, kit), list = useRows(readLatest, me);
+  const { me } = kit, sender = useFeedCommand(me.accountId, kit), list = useRows(readLatest, me, { kept: "posts" });
   return (
     <>
       <Composer kit={kit} sender={sender} onPosted={list.readAgain} />
@@ -47,7 +47,7 @@ function Latest({ kit }: { kit: Kit }) {
 function VisitorFeed({ accountId, card }: { accountId: string | null; card: ReactNode }) {
   const ageFirst = useAgeFirst();
   const read: ReadPosts = useCallback(async (after, signal) => ageFirst(await readLatest(after, signal), signal), [ageFirst]);
-  const list = useRows(read, useReader(accountId), { about: asItIs });
+  const list = useRows(read, useReader(accountId), { about: asItIs, kept: "posts" });
   return <div className="grid gap-xl">{card}{list.refused && isQuiet(list.refused) ? null : <LatestPosts list={list} />}</div>;
 }
 
