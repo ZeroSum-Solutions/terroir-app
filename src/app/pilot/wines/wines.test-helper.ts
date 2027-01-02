@@ -2,6 +2,7 @@ import { act } from "react";
 import { beforeEach, vi } from "vitest";
 
 import type { ReviewsRead } from "@/domains/pilot/reviews/port";
+import { SAFETY_REFUSALS } from "@/domains/pilot/safety/port";
 import { CATALOGS, MEMBER_ORIGIN, WINES_REFUSALS, winesQuerySchema, winesRequestSchema, type WinesCommand, type WinesQuery, type WinesRead, type WinesRefusalCode } from "@/domains/pilot/wines/port";
 
 /**
@@ -10,6 +11,7 @@ import { CATALOGS, MEMBER_ORIGIN, WINES_REFUSALS, winesQuerySchema, winesRequest
  * `server` to sign someone in or to spoil an answer.
  */
 type OwnWine = WinesRead<"mine">["wines"][number];
+type Pair = WinesRead<"merges">["merges"][number];
 type EntryRow = Extract<WinesRead<"find">["wines"][number], { from: "catalog" }>;
 type Row = Extract<WinesRead<"find">["wines"][number], { from: "page" }>;
 type Reply = () => Response;
@@ -31,6 +33,17 @@ export const LINKED = { wineId: WINE, editionId: Y2019 };
 export const row = (n: number, more: Partial<Row> = {}): Row => ({
   from: "page", wineId: uuid(n), checked: false, origin: typed, producer: "Clos Exemple", name: `Cuvée ${n}`, style: "red", country: "France", region: "Gard", years: { first: 2018, last: 2020 }, fit: null, ...more,
 });
+/** Two pages that somebody says are one wine. */
+export function pair(n: number, more: Partial<Pair> = {}): Pair {
+  const [{ fit: _, ...goes }, { fit: __, ...stays }] = [row(n * 10), row(n * 10 + 1)];
+  return { mergeId: uuid(n), goes, stays, suggestedAt: "2026-12-30T10:00:00.000000Z", ...more };
+}
+/** The page behind a row, with every year of it as a vintage. */
+export function whole({ wineId, producer, name, origin, checked, style, country, region, years }: Pair["goes"], more: Partial<WinesRead<"wine">> = {}): WinesRead<"wine"> {
+  const facts = Object.entries({ style, country, region }).flatMap(([field, value]) => value === null ? [] : [{ field, value, origin }]) as WinesRead<"wine">["facts"];
+  const vintages = years === null ? [] : Array.from({ length: years.last - years.first + 1 }, (_, n) => ({ editionId: uuid(4000 + years.first + n), vintage: years.first + n, origin }));
+  return { wineId, editionId: null, producer, name, origin, checked, factsVersion: "d".repeat(64), facts, vintages, ...more };
+}
 export const CHOICES: WinesRead<"choices"> = {
   styles: [{ value: "red", wines: 2 }], countries: [{ value: "France", wines: 2 }, { value: "Italia", wines: 1 }], regions: [{ value: "Gard", wines: 2 }], grapes: [{ value: "Syrah", wines: 1 }], years: { first: 2018, last: 2020 },
 };
@@ -50,6 +63,8 @@ export const server = {
   /** What there is to find, and those of them whose names are the same as the ones somebody adds. */
   rows: [] as Row[], same: [] as Row[], choices: CHOICES,
   page: PAGE, account: null as string | null, wines: [] as OwnWine[],
+  /** The pairs that wait for a moderator, and who may read and answer them. */ pairs: [] as Pair[], moderators: [] as string[],
+  /** Other pages than `page`, when they say more or something else than the rows of `pairs`. */ pages: [] as WinesRead<"wine">[],
   /** How many rows of `mine` or `find` one answer holds. */
   limit: 50,
   /** What members rated and paid, by wine. The reviews lane answers it. */ totals: [] as ReviewsRead<"totals">["rows"],
@@ -60,10 +75,13 @@ export function refusal(code: WinesRefusalCode): Response {
   const { status, message } = WINES_REFUSALS[code];
   return Response.json({ code, message }, { status });
 }
+const notModerator = () => Response.json({ code: "SAFETY_NOT_MODERATOR", message: SAFETY_REFUSALS.SAFETY_NOT_MODERATOR.message }, { status: 403 });
 const signedOut = () => Response.json({ code: "SETUP_AUTH_REQUIRED", message: "Sign in again." }, { status: 401 });
 
 function read(query: WinesQuery): Response {
   const answer = (body: unknown) => Response.json({ version: 1, accountId: server.account, view: query.view, body });
+  const other = query.view === "wine" && (server.pages.find(({ wineId }) => wineId === query.id) ?? server.pairs.flatMap(({ goes, stays }) => [goes, stays]).filter(({ wineId }) => wineId === query.id).map((one) => whole(one))[0]);
+  if (other) return answer(other);
   if (query.view === "wine") return query.id !== WINE && query.id !== OLD_ID ? refusal("WINES_NOT_FOUND")
     : answer({ ...server.page, editionId: server.page.vintages.find(({ editionId }) => editionId === query.edition)?.editionId ?? null });
   if (query.view === "entry") return query.entryId === server.entry.entry.entryId ? answer(server.entry) : refusal("WINES_NOT_FOUND");
@@ -73,8 +91,12 @@ function read(query: WinesQuery): Response {
     const from = Number(query.cursor ?? 0), to = from + server.limit;
     return answer({ wines: all.slice(from, to).map((one) => ({ ...one, fit: text ? "exact" : null })), next: to < all.length ? String(to) : null, catalogs: server.entries.length > 0 ? ["xwines"] : [] });
   }
-  if (query.view !== "mine") throw new Error(`Not a read of this page: ${query.view}`);
   if (server.account === null) return signedOut();
+  if (query.view === "merges") {
+    if (!server.moderators.includes(server.account)) return notModerator();
+    const from = Number(query.cursor ?? 0), to = from + server.limit;
+    return answer({ merges: server.pairs.slice(from, to), next: to < server.pairs.length ? String(to) : null });
+  }
   const rows = server.wines.filter(({ wine, canLink }) => query.id ? wine?.wineId === query.id : wine === null && canLink), start = Number(query.cursor ?? 0), end = start + server.limit;
   return answer({ wines: rows.slice(start, end), next: end < rows.length ? String(end) : null });
 }
@@ -96,6 +118,13 @@ function run(body: string): Response {
     const wine = { wineId: WINE, editionId, producer: PAGE.producer, name: PAGE.name, vintage, style: "red" };
     return Response.json({ version: 1, operationKey, replayed: false, kind: "add_vintage", outcome: had ? "already_there" : "added", wine });
   }
+  if (command.kind === "decide_merge") {
+    if (!server.moderators.includes(server.account)) return notModerator();
+    const { mergeId, accept } = command, had = server.pairs.find((one) => one.mergeId === mergeId);
+    if (!had) return refusal("WINES_MERGE_GONE");
+    server.pairs = server.pairs.filter(({ mergeId: other, goes, stays }) => other !== mergeId && !(accept && [goes.wineId, stays.wineId].includes(had.goes.wineId)));
+    return Response.json({ version: 1, operationKey, replayed: false, kind: "decide_merge", outcome: accept ? "merged" : "refused", mergeId });
+  }
   if (command.kind !== "link" && command.kind !== "unlink") throw new Error(`Not a command of this page: ${command.kind}`);
   const { kind, packageId } = command, wine = kind === "link" ? LINKED : null;
   server.wines = server.wines.map((one) => one.packageId === packageId ? { ...one, wine } : one);
@@ -105,7 +134,7 @@ function run(body: string): Response {
 /** Call it once at the top of a test file. */
 export function installWinesServer(): void {
   beforeEach(() => {
-    Object.assign(server, { entry: ENTRY, entries: [], page: PAGE, account: null, wines: [], limit: 50, reads: [], sent: [], keys: [], rows: [], same: [], choices: CHOICES, totals: [], onRead: passOn, onSend: passOn, onAccount: passOn });
+    Object.assign(server, { entry: ENTRY, entries: [], page: PAGE, account: null, wines: [], pairs: [], pages: [], moderators: [], limit: 50, reads: [], sent: [], keys: [], rows: [], same: [], choices: CHOICES, totals: [], onRead: passOn, onSend: passOn, onAccount: passOn });
     sessionStorage.clear();
     // The page still knows whose it was in the test before.
     window.dispatchEvent(new Event("terroir:session-changed"));

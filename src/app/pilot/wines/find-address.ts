@@ -29,3 +29,5 @@ export function findAddress(asked: Asked): string {
 
 /** The form that adds a wine. What somebody read off a label never goes along: an address stays in the browser's history. */
 export const ADD_ADDRESS = "/pilot/wines?add=yes";
+/** Where moderators say whether two pages are one wine. */
+export const REVIEW_MERGES = "/pilot/wines?review=merges";

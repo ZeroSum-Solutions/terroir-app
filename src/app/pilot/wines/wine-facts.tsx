@@ -9,8 +9,8 @@ import { wineAddress } from "./wines-api";
 type WinePage = WinesRead<"wine">;
 type Edition = WinePage["vintages"][number];
 
-const FIELDS: Record<WineFact["field"], string> = { style: "Style", country: "Country", region: "Region", grapes: "Grapes" };
-const valueOf = (fact: WineFact): string => fact.field === "style" ? WINE_STYLES[fact.value] : fact.field === "grapes" ? fact.value.join(", ") : fact.value;
+export const FIELDS: Record<WineFact["field"], string> = { style: "Style", country: "Country", region: "Region", grapes: "Grapes" };
+export const valueOf = (fact: WineFact): string => fact.field === "style" ? WINE_STYLES[fact.value] : fact.field === "grapes" ? fact.value.join(", ") : fact.value;
 
 const keyOf = ({ name, url, licence, confidence }: Origin) => JSON.stringify([name, url, licence, confidence]);
 export const isSameOrigin = (one: Origin, other: Origin) => keyOf(one) === keyOf(other);
