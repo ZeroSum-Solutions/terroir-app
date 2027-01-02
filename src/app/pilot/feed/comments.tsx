@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { Comment } from "@/domains/pilot/feed/port";
@@ -25,7 +25,11 @@ export const outOf = (memberId: string, onOut: (memberId: string, how: Out) => v
   ({ onBlocked: () => onOut(memberId, "blocked"), onMuted: () => onOut(memberId, "muted"), onUnsure: () => onOut(memberId, "unsure") });
 
 /** The comment that is being written. The page keeps it, so it outlives a post that closes for a while. */
-export type Draft = { text: string; setText: (text: string) => void; replyTo: ReplyTo | null; setReplyTo: (to: ReplyTo | null) => void; writing: Writing };
+export type Draft = {
+  text: string; setText: (text: string) => void; replyTo: ReplyTo | null; setReplyTo: (to: ReplyTo | null) => void; writing: Writing;
+  /** The comments that the writer asked to delete here, and whether the answer says so. What was sent without an answer may be one of them. */
+  deletes: RefObject<Map<string, boolean>>;
+};
 
 /** The comments below one post, oldest first. `canWrite` is false below a deleted post. */
 export function Comments({ postId, me, sender, list, canWrite, draft, onChanged, onOut }: {
@@ -36,14 +40,18 @@ export function Comments({ postId, me, sender, list, canWrite, draft, onChanged,
   onOut: (memberId: string, how: Out) => void;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
-  const { replyTo, setReplyTo, writing } = draft;
+  const { replyTo, setReplyTo, writing, deletes } = draft;
   const [isDeleted, setIsDeleted] = useState(false);
   const { shown, drop } = list;
-  const isReplyGone = replyTo !== null && shown !== null && !shown.rows.some((row) => row.commentId === replyTo.commentId && row.state === "shown");
+  const isOffScreen = (commentId: string) => shown !== null && !shown.rows.some((row) => row.commentId === commentId && row.state === "shown");
+  const isReplyGone = replyTo !== null && isOffScreen(replyTo.commentId);
+  /** Without a yes to the delete, only a whole list without it says that it is gone: it may be on a page that isn't open. */
+  const isGone = (commentId: string) => deletes.current.get(commentId) === true || (deletes.current.has(commentId) && shown?.next === null && isOffScreen(commentId));
 
   async function remove(commentId: string) {
     setIsDeleted(false);
     const outcome = await sender.send(`delete:${commentId}`, { kind: "delete_comment", commentId });
+    if (outcome) deletes.current.set(commentId, outcome.ok);
     if (outcome?.ok) { setIsDeleted(true); if (replyTo?.commentId === commentId) setReplyTo(null); drop((row) => row.commentId === commentId); }
     // Without a clear answer it may be gone: all is read again.
     if (outcome) onChanged();
@@ -52,7 +60,8 @@ export function Comments({ postId, me, sender, list, canWrite, draft, onChanged,
   return (
     <section aria-labelledby="feed-comments" tabIndex={-1} className="grid gap-md outline-none">
       <h2 id="feed-comments" className="font-serif text-subheading">Comments</h2>
-      {canWrite ? <CommentForm postId={postId} replyTo={replyTo} isReplyGone={isReplyGone} writing={writing} text={draft.text} onText={draft.setText} sender={sender} fieldRef={field} hasMore={shown?.next != null} onKeepReply={() => setReplyTo(null)}
+      {canWrite ? <CommentForm postId={postId} replyTo={replyTo} isReplyGone={isReplyGone} writing={writing} text={draft.text} onText={draft.setText} sender={sender} fieldRef={field} hasMore={shown?.next != null}
+        isGone={isGone} onKeepReply={() => setReplyTo(null)}
         onSaved={() => { setReplyTo(null); setIsDeleted(false); onChanged(); }} onRefused={onChanged} /> : null}
       {isDeleted ? <p role="status" className={OK_NOTICE}>Your comment is deleted.</p> : null}
       <CommentList postId={postId} list={list}>

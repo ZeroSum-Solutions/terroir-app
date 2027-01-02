@@ -219,6 +219,85 @@ describe("writing a comment", () => {
     expect(commands()[1]).toMatchObject({ replyTo: first.id, text: "Yes" });
     expect(talk(page)).toEqual(["First", "Second", "Yes"]);
   });
+  it.each([["right away", false, []], ["after choosing to change it", true, []], ["when the delete had no answer either", false, ["lost"]]] as const)(
+    "sends the same words as a new comment once the writer deleted what was saved without an answer, %s", async (_when, changes, fate) => {
+      const { page } = await open();
+      await type(words(page), "Third");
+      feed.next = ["lost"];
+      await submit(form(page));
+      if (changes) await click(button(page, "Change it"));
+      await backToTab();
+      expect(talk(page)).toEqual(["First", "Second", "Third"]);
+      feed.next = [...fate];
+      await click([...page.querySelectorAll('button[aria-label^="Delete your comment"]')].at(-1)!); await click(button(page, "Delete it"));
+      expect(talk(page)).toEqual(["First", "Second"]);
+      if (changes) await submit(form(page)); else await click(button(page, "Try again"));
+      expect(talk(page)).toEqual(["First", "Second", "Third"]);
+      expect(said(page)).toContain("Your comment is saved.");
+      expect(words(page).value).toBe("");
+    });
+  it("says only what became of the new one when that is refused", async () => {
+    const { page } = await open();
+    await type(words(page), "Third");
+    feed.next = ["lost"];
+    await submit(form(page));
+    await backToTab();
+    await click([...page.querySelectorAll('button[aria-label^="Delete your comment"]')].at(-1)!); await click(button(page, "Delete it"));
+    const replay = feed.answers.size;
+    feed.next = [Promise.resolve(), "SAFETY_SLOW_DOWN"];
+    await click(button(page, "Try again"));
+    expect(feed.answers.size).toBe(replay);
+    expect(visible(page)).not.toContain("what you sent before that");
+    expect([words(page).value, words(page).readOnly]).toEqual(["Third", false]);
+  });
+  it("doesn't take a comment for deleted that may be on a later page, when the delete had no answer", async () => {
+    const { page, post, bo } = await open();
+    await type(words(page), "Third");
+    feed.next = ["lost"];
+    await submit(form(page));
+    await backToTab();
+    feed.next = ["offline"];
+    await click([...page.querySelectorAll('button[aria-label^="Delete your comment"]')].at(-1)!); await click(button(page, "Delete it"));
+    addComment(post, bo, "Earlier"); feed.comments.unshift(feed.comments.pop()!); feed.page = 3;
+    await backToTab();
+    expect(talk(page)).toEqual(["Earlier", "First", "Second"]);
+    await click(button(page, "Try again"));
+    expect(feed.comments.filter((one) => one.text === "Third")).toHaveLength(1);
+  });
+  it("leaves nothing unknown about the first try when somebody else is signed in at the second", async () => {
+    const { page } = await open();
+    await type(words(page), "Third");
+    feed.next = ["lost"];
+    await submit(form(page));
+    await backToTab();
+    await click([...page.querySelectorAll('button[aria-label^="Delete your comment"]')].at(-1)!); await click(button(page, "Delete it"));
+    feed.next = [Promise.resolve(), "ACCOUNT_CHANGED"];
+    await click(button(page, "Try again"));
+    expect(commands().filter((one) => one.kind === "add_comment")).toHaveLength(3);
+    expect(visible(page)).toContain("Someone else is signed in on this device now.");
+    expect(visible(page)).not.toContain("what you sent before that");
+  });
+  it("sends it as a new one too when the writer deleted it in another tab before", async () => {
+    const { page } = await open();
+    await type(words(page), "Third");
+    feed.next = ["lost"];
+    await submit(form(page));
+    await backToTab();
+    feed.comments.pop(); feed.next = ["FEED_NOT_FOUND"];
+    await click([...page.querySelectorAll('button[aria-label^="Delete your comment"]')].at(-1)!); await click(button(page, "Delete it"));
+    await click(button(page, "Try again"));
+    expect(talk(page)).toEqual(["First", "Second", "Third"]);
+  });
+  it("saves a comment without an answer only once when the writer deletes an older one with the same words", async () => {
+    const { page } = await open();
+    await type(words(page), "Second");
+    feed.next = ["lost"];
+    await submit(form(page));
+    await click(labelled(page, "Delete your comment")); await click(button(page, "Delete it"));
+    await click(button(page, "Try again"));
+    expect(talk(page)).toEqual(["First", "Second"]);
+    expect(commands().filter((one) => one.kind === "add_comment")).toHaveLength(2);
+  });
   it("doesn't answer a comment that is gone, and says so", async () => {
     const { page, first } = await open();
     await click(labelled(page, "Reply to Bo")); await type(words(page), "Yes");

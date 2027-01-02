@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import type { Post } from "@/domains/pilot/feed/port";
@@ -57,7 +57,7 @@ function OnePost({ id, kit }: { id: string; kit: Kit }) {
   /** The reader deleted it here, so a page without it needs no "we can't find it". */
   const [isMyDelete, setIsMyDelete] = useState(false);
   const [text, setText] = useState(""), [replyTo, setReplyTo] = useState<ReplyTo | null>(null);
-  const draft = { text, setText, replyTo, setReplyTo, writing: useWriting(sender, `comment:${id}`) };
+  const draft = { text, setText, replyTo, setReplyTo, writing: useWriting(sender, `comment:${id}`), deletes: useRef(new Map<string, boolean>()) };
   const { readAgain: readListAgain } = list;
   const { settle } = sender, isDeleted = shown?.state === "deleted";
   // The page says what became of a delete without an answer.

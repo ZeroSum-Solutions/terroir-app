@@ -16,13 +16,15 @@ import { WritingField } from "./writing-field";
 export type ReplyTo = { commentId: string; name: string };
 
 /** Writes a comment on a post, or a reply to one below it. */
-export function CommentForm({ postId, replyTo, isReplyGone, writing, text, onText, sender, fieldRef, hasMore, onKeepReply, onSaved, onRefused }: {
+export function CommentForm({ postId, replyTo, isReplyGone, writing, text, onText, sender, fieldRef, hasMore, isGone, onKeepReply, onSaved, onRefused }: {
   postId: string; replyTo: ReplyTo | null; writing: Writing; text: string; onText: (text: string) => void;
   /** The comment that this answers is not on screen any more, so nobody can answer it now. */
   isReplyGone: boolean;
   sender: FeedSender; fieldRef: RefObject<HTMLTextAreaElement | null>;
   /** There are comments that the reader has not opened yet, so a new one is not on screen. */
   hasMore: boolean;
+  /** Whether the writer deleted this comment of theirs here. */
+  isGone: (commentId: string) => boolean;
   /** The person doesn't want to answer that comment after all. */
   onKeepReply: () => void;
   onSaved: () => void;
@@ -38,7 +40,7 @@ export function CommentForm({ postId, replyTo, isReplyGone, writing, text, onTex
   function stop(why: string) { setProblem(why); fieldRef.current?.focus(); }
   async function send(command: FeedCommand) {
     setProblem(null); setIsSaved(false);
-    const outcome = await writing.submit(command);
+    const outcome = await writing.submit(command, (receipt) => receipt.kind === "add_comment" && isGone(receipt.commentId));
     if (outcome === "ok") { onText(""); setIsSaved(true); onSaved(); } else if (outcome === "FEED_NOT_FOUND") onRefused();
   }
   function submit(event: FormEvent) {

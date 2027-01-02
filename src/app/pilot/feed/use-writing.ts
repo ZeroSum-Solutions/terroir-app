@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import type { FeedCommand } from "@/domains/pilot/feed/port";
+import type { FeedCommand, FeedReceipt } from "@/domains/pilot/feed/port";
 import type { Refused } from "../people/form-parts";
 import { focusIsFree } from "../people/use-focus-trail";
 import type { FeedSender } from "./use-feed-command";
@@ -20,10 +20,10 @@ export function useWriting(sender: FeedSender, slot: string) {
   /** How often what was written was given up. Once it is, "Try again" must not send it. */
   const drops = useRef(0);
 
-  /** The code of a refusal, "ok", or null when there is nothing to say. */
-  async function submit(command: FeedCommand): Promise<string | null> {
+  /** The code of a refusal, "ok", or null when there is nothing to say. `isGone` is as for the sender. */
+  async function submit(command: FeedCommand, isGone?: (receipt: FeedReceipt) => boolean): Promise<string | null> {
     setRefused(null);
-    const before = drops.current, outcome = await sender.send(slot, command);
+    const before = drops.current, outcome = await sender.send(slot, command, isGone);
     if (!outcome) return null;
     const isLost = !outcome.ok && outcome.maybe, isDropped = drops.current !== before;
     setStuck(isLost && !isDropped ? command : null);
