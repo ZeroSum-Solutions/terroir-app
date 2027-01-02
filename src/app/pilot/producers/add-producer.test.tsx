@@ -7,7 +7,7 @@ import { cleanup } from "@/test/render";
 import { AddProducer } from "./add-producer";
 import { nameProblem } from "./name-problem";
 import ProducersPage from "./page";
-import { alertText, comeBack, endTest, holdAnswers, leaves, press, pretendProducers, refusal, run, settle, show, submit, text, type, type Who } from "./producers-test-helpers";
+import { alertText, comeBack, endTest, holdAnswers, leaves, lost, press, pretendProducers, refusal, run, settle, show, submit, text, type, type Who } from "./producers-test-helpers";
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }));
 vi.mock("next/navigation", async (original) => ({
@@ -122,21 +122,33 @@ describe("adding a producer", () => {
     expect([server.sent.length, new Set(server.sent.map((request) => JSON.stringify(request))).size, router.push.mock.calls.length]).toEqual([2, 1, 1]);
   });
 
-  it.each([["SAFETY_SLOW_DOWN", 429, "Try again later."], ["SETUP_AUTH_REQUIRED", 401, PRODUCER_REFUSALS.SETUP_AUTH_REQUIRED.message]] as const)(
-    "lets nobody add another one when %s is all that the next try brings", async (code, status, words) => {
-      await open(<AddProducer start="Bodega Nueva" />);
-      await type(country(), "AR");
-      // By itself it is an answer: nothing was sent before.
-      server.nextSend = [refusal(code, status, words), "lostAfter", refusal(code, status, words)];
-      await submit();
-      expect([name().readOnly, alertText()]).toEqual([false, words]);
-      await submit();
-      await submit();
-      expect([name().readOnly, country().disabled, alertText(), text()]).toEqual([true, true, `We still don’t know if this was saved. ${words}`, expect.stringContaining("Until that is clear, you can’t change the words.")]);
-      await submit();
-      expect([server.sent.length, new Set(server.sent.map((request) => JSON.stringify(request))).size, router.push.mock.calls.length]).toEqual([4, 1, 1]);
-    },
-  );
+  const OFF = PRODUCER_REFUSALS.SETUP_ACTOR_DISABLED.message, FAILED = "The last try didn’t go through.";
+  it.each([
+    ["the end of the sign-in", () => new Response(null, { status: 401 }), PRODUCER_REFUSALS.SETUP_AUTH_REQUIRED.message, PRODUCER_REFUSALS.SETUP_AUTH_REQUIRED.message],
+    ["an account that is turned off", () => refusal("SETUP_ACTOR_DISABLED", 403, OFF), OFF, FAILED],
+    ["a refusal by the host", () => new Response("<html>", { status: 403 }), "Terroir didn’t accept this, so nothing was saved. Reload the page and try again.", FAILED],
+  ])("lets nobody add another one when %s is all that the next try brings", async (_what, answer, alone, after) => {
+    await open(<AddProducer start="Bodega Nueva" />);
+    await type(country(), "AR");
+    // By itself it is an answer: nothing was sent before.
+    server.nextSend = [answer(), "lostAfter", answer()];
+    await submit();
+    expect([name().readOnly, alertText()]).toEqual([false, alone]);
+    await submit();
+    await submit();
+    expect([name().readOnly, country().disabled, alertText(), text()]).toEqual([true, true, `We still don’t know if this was saved. ${after}`, expect.stringContaining("Until that is clear, you can’t change the words.")]);
+    await submit();
+    expect([new Set(server.sent.slice(1).map((request) => JSON.stringify(request))).size, router.push.mock.calls.length]).toEqual([1, 1]);
+  });
+
+  it("knows that nothing was added when the next try meets the limit, because the server looks for the first one before that", async () => {
+    await open(<AddProducer start="Bodega Nueva" />);
+    await type(country(), "AR");
+    server.nextSend = [lost(), refusal("SAFETY_SLOW_DOWN", 429, "Try again later.")];
+    await submit();
+    await submit();
+    expect([name().readOnly, country().disabled, alertText()]).toEqual([false, false, "Try again later."]);
+  });
 
   it("shows somebody who hasn't joined where to join", async () => {
     server.nextSend = [refusal("PEOPLE_NOT_JOINED", 403, PRODUCER_REFUSALS.PEOPLE_NOT_JOINED.message)];

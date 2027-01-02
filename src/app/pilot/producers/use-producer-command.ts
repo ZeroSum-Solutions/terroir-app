@@ -15,13 +15,19 @@ const FULL: Partial<Record<ProducerCommand["kind"], string>> = {
   invite: `This team is full. It can have ${TEAM_MAX} people and invitations together.`,
 };
 
-/** These say nothing about what was sent before with the same key: the end of the sign-in, and a wait for too many tries. */
-const PROVES_NOTHING: readonly Refused["code"][] = ["unknown", "SETUP_AUTH_REQUIRED", "SAFETY_SLOW_DOWN"];
+/**
+ * These come before the server looks what became of an earlier try with the same key, so they say nothing about it. Every other
+ * refusal comes after that, also SAFETY_SLOW_DOWN: if the earlier one had been carried out, its answer would have come again.
+ */
+const PROVES_NOTHING: readonly Refused["code"][] = ["SETUP_AUTH_REQUIRED", "SETUP_ACTOR_DISABLED", "PRODUCER_REQUEST_INVALID", "not_ready", "refused"];
+/** After these the same press sends the same key. */
+const KEEPS_KEY: readonly Refused["code"][] = ["SETUP_AUTH_REQUIRED", "SAFETY_SLOW_DOWN"];
+const STILL = "We still don’t know if this was saved.";
 
 /**
  * Sends one command at a time. It keeps its key until an answer proves what became of it, so sending the same again does it
- * once. Until then the problem stays `unknown`, whatever keeps the next try from being answered. An answer that comes after the
- * person left the screen, or for the account that was here before, does nothing here.
+ * once. Until then the problem stays `unknown`, whatever else keeps the next try from being carried out. An answer that comes
+ * after the person left the screen, or for the account that was here before, does nothing here.
  */
 export function useProducerCommand(accountId: string) {
   const [busy, setBusy] = useState<ProducerCommand | null>(null);
@@ -44,12 +50,12 @@ export function useProducerCommand(accountId: string) {
     sending.current = false;
     setBusy(null);
     if (!stillHere()) return null;
-    const isOpen = !sent.ok && PROVES_NOTHING.includes(sent.code) && (maybe || sent.code === "unknown");
-    if (sent.ok || !PROVES_NOTHING.includes(sent.code)) kept.current = null;
-    else kept.current = { text, operationKey, maybe: isOpen };
+    const isOpen = !sent.ok && (sent.code === "unknown" || (maybe && PROVES_NOTHING.includes(sent.code)));
+    kept.current = isOpen || (!sent.ok && KEEPS_KEY.includes(sent.code)) ? { text, operationKey, maybe: isOpen } : null;
     if (sent.ok) return sent.value;
     const words = (sent.code === "PRODUCER_FULL" && FULL[command.kind]) || sent.words;
-    setProblem(isOpen && sent.code !== "unknown" ? { ...sent, code: "unknown", words: `We still don’t know if this was saved. ${words}`, command } : { ...sent, words, command });
+    // Most of these say that nothing was saved, and that is true of this try alone.
+    setProblem(isOpen && sent.code !== "unknown" ? { ...sent, code: "unknown", words: sent.code === "SETUP_AUTH_REQUIRED" ? `${STILL} ${words}` : `${STILL} The last try didn’t go through.`, command } : { ...sent, words, command });
     if (sent.code === ACCOUNT_CHANGED || sent.code === "SETUP_AUTH_REQUIRED") recheckAccount();
     return null;
   }
