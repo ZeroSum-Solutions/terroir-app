@@ -56,9 +56,8 @@ Follow-ups from the last reviews, none of which shows anyone something they coul
 - Market: rows stay on an open listing when a re-read gets no answer (`market-lists.tsx`); closing the offer
   form loses its retry key; an edit takes the bottle's newest wine link (0219); `withdraw_offer` locks the
   listing before it refuses a finished offer (0219).
-- Producers: a cached team list shows until it is read again; `withdraw_invite` locks early (0220); a press on
-  "Take it back" for an older claim says nothing (`reader-part.tsx`); the people search is not cancelled when
-  the words change.
+- Producers: a cached team list shows until it is read again; `withdraw_invite` locks early (0220); the people
+  search is not cancelled when the words change.
 - Story: reading order against the watch time; marking as read offline says nothing.
 
 ## Do next on the restaurant track, in this order

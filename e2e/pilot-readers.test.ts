@@ -262,3 +262,80 @@ test("one wine's page gives its owner, who also works at a restaurant, another m
   await expect(visitor.getByRole("region", { name: "Offered by members" })).toHaveCount(0);
   await expect(visitor.getByText("EUR 40.00")).toHaveCount(0);
 });
+
+/** The shared shell's part for every reader (src/app/pilot/shell/keep-place.tsx). Each run leaves one invented member, one wine and its posts. */
+test("a reader comes back to the place where they left a long page, and a page they open anew starts at its top", async ({ openSession }) => {
+  test.setTimeout(300_000);
+  const ada = newcomer("Ada Example"), writer = await openSession(), visitor = await openSession();
+  await signUp(writer, ada);
+  await signIn(writer, ada);
+  const me = await meOn(writer), tag = ada.handle.slice(-8), wine = `Cuvée Longue ${tag}`, wineId = await addWine(writer, me, `Domaine Exemple ${tag}`, wine);
+  for (let glass = 1; glass <= 5; glass += 1) {
+    await done(writer, "feed", me, { kind: "create_post", asPage: null, audience: "everyone", text: `Glass ${glass}. ${tag}`, wines: [{ wineId, editionId: null }], photos: null });
+  }
+  await visitor.setViewportSize({ width: 390, height: 500 });
+  await sayAge(visitor, `wines?id=${wineId}`);
+  const posts = visitor.getByRole("region", { name: "Posts" }), top = () => visitor.evaluate(() => Math.round(window.scrollY));
+  const linkTo = (glass: number) => posts.getByRole("article").filter({ hasText: `Glass ${glass}. ${tag}` }).getByRole("link", { name: /^Open post/ });
+  /** Until the page has stood still for a while: what comes in late could still move the reader. */
+  const settled = async () => {
+    await expect(titled(visitor, wine)).toBeVisible();
+    await expect(linkTo(3)).toBeVisible();
+    await visitor.waitForTimeout(1_000);
+  };
+  /** Where the reader stands: the window, and the link that they press on the screen. */
+  const placeOf = async (glass: number) => {
+    await linkTo(glass).scrollIntoViewIfNeeded();
+    return { top: await top(), link: (await linkTo(glass).boundingBox())!.y };
+  };
+  const open = async (glass: number) => {
+    await linkTo(glass).click();
+    await visitor.waitForURL(({ pathname }) => pathname === "/pilot/feed/post");
+    await expect(visitor.getByText(`Glass ${glass}. ${tag}`)).toBeVisible();
+    expect(await top(), "a page that is opened starts at its top").toBe(0);
+  };
+  const isBack = async (glass: number, left: { top: number; link: number }, way: string) => {
+    await settled();
+    expect(Math.abs(await top() - left.top), `${way}: ${await top()} for ${left.top}`).toBeLessThanOrEqual(2);
+    expect(Math.abs((await linkTo(glass).boundingBox())!.y - left.link), way).toBeLessThanOrEqual(2);
+  };
+  await settled();
+  const left = await placeOf(3);
+  expect(left.top).toBeGreaterThan(1_000);
+  await open(3);
+  await visitor.goBack();
+  await isBack(3, left, "Back");
+  await visitor.reload();
+  await isBack(3, left, "a reload");
+  await visitor.goto("/login");
+  await visitor.goBack();
+  await isBack(3, left, "Back from a page that the browser loaded anew");
+
+  // The same page by a link is a new visit to it. The two before it keep their places.
+  await open(3);
+  await visitor.getByRole("main").getByRole("link", { name: wine }).click();
+  await visitor.waitForURL(({ pathname }) => pathname === "/pilot/wines");
+  await settled();
+  expect(await top(), "the same page, opened anew").toBe(0);
+  await visitor.goBack();
+  await visitor.waitForURL(({ pathname }) => pathname === "/pilot/feed/post");
+  await visitor.goBack();
+  await isBack(3, left, "Back twice");
+
+  // From one post to the next, and each time the reader is where they were last.
+  await open(3);
+  await visitor.goBack();
+  await expect(linkTo(3)).toBeVisible();
+  const next = await placeOf(5);
+  expect(left.top - next.top).toBeGreaterThan(100);
+  await open(5);
+  await visitor.goBack();
+  await isBack(5, next, "Back from the next post");
+
+  // The further posts aren't there again. Then the reader sees what there is, and no empty screen.
+  await posts.getByRole("button", { name: "Show more posts" }).click();
+  await placeOf(1);
+  await open(1);
+  await visitor.goBack();
+  await expect(posts.getByRole("button", { name: "Show more posts" })).toBeInViewport({ timeout: 3_000 });
+});
