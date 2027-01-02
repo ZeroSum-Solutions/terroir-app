@@ -8,6 +8,8 @@ import { addPost, feed, installFeedServer, named, uuid } from "./feed.test-helpe
 import FeedPage from "./page";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
+const away = vi.hoisted(() => ({ replace: vi.fn() }));
+vi.mock("next/navigation", async (original) => ({ ...await original<object>(), useRouter: () => away }));
 const picker = vi.hoisted(() => ({ props: null as PhotoPickerProps | null }));
 vi.mock("../media/photo-picker", () => ({ PhotoPicker: (props: PhotoPickerProps) => { Object.assign(picker, { props }); return null; } }));
 
@@ -47,6 +49,18 @@ describe("feed search and content quick filters", () => {
     expect(searchInput(page)).toBeNull();
     expect(page.querySelector('[aria-label="Filter posts by content"]')).toBeNull();
     expect(cards(page)).toHaveLength(1);
+  });
+
+  it("lets a visitor search in what is open to everyone", async () => {
+    const bo = named(await member("bo_cellar", "Bo"), "Bo");
+    addPost(bo, "Rain on the vines", { audience: "everyone" });
+    addPost(bo, "Sun on the vines", { audience: "everyone" });
+    addPost(bo, "Sun for members");
+    const page = await mount(FeedPage());
+    expect(cards(page)).toHaveLength(2);
+    await typeSearch(page, "sun");
+    expect(cards(page)).toHaveLength(1);
+    expect(page.querySelector('[aria-live="polite"]')!.textContent).toBe("Showing 1 of 2 loaded posts");
   });
 
   it("hides the With wines chip until at least one loaded post tags a wine", async () => {

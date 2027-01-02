@@ -19,8 +19,16 @@ export type Joined = Extract<MyMembership, { state: "joined" }>;
 /** What a part of the page needs to know, and how it tells what became of something. */
 export type Kit = Told & { me: Joined; done: Me["done"]; unsay: () => void };
 
-/** What both feed pages do about who is here: only a member whose age is known gets the page itself. `page` is where to come back to. */
-export function FeedFrame({ page: address, children }: { page: string; children: (kit: Kit) => ReactNode }) {
+/**
+ * What both feed pages do about who is here: only a member whose age is known gets the page itself. Anyone else gets `visitor`, which
+ * is what is open to everyone beside a card that asks them in. `why` ends "Sign in to". `page` is where to come back to.
+ */
+export function FeedFrame({ page: address, why, visitor, children }: {
+  page: string; why: string;
+  /** `accountId` is that of somebody who is signed in and has no profile. They read as a visitor does. */
+  visitor: (accountId: string | null, card: ReactNode) => ReactNode;
+  children: (kit: Kit) => ReactNode;
+}) {
   const page = useMe();
   const { state, said } = page;
   /** Something that was sent has no clear reply yet. */
@@ -37,7 +45,7 @@ export function FeedFrame({ page: address, children }: { page: string; children:
   if (state.kind === "visitor") return around(
     <>
       <SaidLine said={unknown ? ENDED : said} />
-      <SignedOutCard page={address}>Sign in to read what people share, and to share something yourself.</SignedOutCard>
+      {visitor(null, <SignedOutCard page={address}>Sign in to {why}</SignedOutCard>)}
     </>,
   );
   if (state.kind !== "signed-in") return around(whileUnknown(page));
@@ -46,7 +54,7 @@ export function FeedFrame({ page: address, children }: { page: string; children:
     <>
       <SaidLine said={said} />
       <HeldScreen held={page.held} onRetry={page.checkAgain}>
-        {me.state === "not_joined" ? <NotJoinedCard>Join with this account to read what people share, and to share something yourself.</NotJoinedCard>
+        {me.state === "not_joined" ? visitor(me.accountId, <NotJoinedCard>Join with this account to {why}</NotJoinedCard>)
           : !me.ageConfirmed ? <AgeCard />
             : <div key={me.profile.memberId} className="grid gap-xl">{children({ me, done: page.done, unsay: page.unsay, onSomeoneElse, onUnknown: setUnknown })}</div>}
       </HeldScreen>

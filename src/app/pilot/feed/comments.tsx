@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { Comment } from "@/domains/pilot/feed/port";
@@ -38,9 +38,8 @@ export function Comments({ postId, me, sender, list, canWrite, draft, onChanged,
   const field = useRef<HTMLTextAreaElement>(null);
   const { replyTo, setReplyTo, writing } = draft;
   const [isDeleted, setIsDeleted] = useState(false);
-  const { shown, refused, readAgain, growing, showMore, drop } = list, rows = useFirstNew(shown?.rows.length ?? 0, growing);
-  const answered = new Map(shown?.rows.map((row) => [row.commentId, row]));
-  const isReplyGone = replyTo !== null && shown !== null && answered.get(replyTo.commentId)?.state !== "shown";
+  const { shown, drop } = list;
+  const isReplyGone = replyTo !== null && shown !== null && !shown.rows.some((row) => row.commentId === replyTo.commentId && row.state === "shown");
 
   async function remove(commentId: string) {
     setIsDeleted(false);
@@ -56,6 +55,26 @@ export function Comments({ postId, me, sender, list, canWrite, draft, onChanged,
       {canWrite ? <CommentForm postId={postId} replyTo={replyTo} isReplyGone={isReplyGone} writing={writing} text={draft.text} onText={draft.setText} sender={sender} fieldRef={field} hasMore={shown?.next != null} onKeepReply={() => setReplyTo(null)}
         onSaved={() => { setReplyTo(null); setIsDeleted(false); onChanged(); }} onRefused={onChanged} /> : null}
       {isDeleted ? <p role="status" className={OK_NOTICE}>Your comment is deleted.</p> : null}
+      <CommentList postId={postId} list={list}>
+        {(row) => (
+          <div className="flex flex-wrap gap-xs">
+            {canWrite ? <PressButton size="sm" disabled={writing.isFixed} aria-label={`Reply to ${nameOf(row.author)}`} onClick={() => { setReplyTo({ commentId: row.commentId, name: nameOf(row.author) }); field.current?.focus(); }}>Reply</PressButton> : null}
+            {row.isMine ? <AskFirst name="Delete" label={`Delete your comment of ${when(row.at)}`} ask="Its words go for everybody, and that can't be undone." yes="Delete it" keep="Keep it"
+              busy={sender.busy} sending={sender.sending === `delete:${row.commentId}`} onYes={() => remove(row.commentId)} />
+              : <About row={row} accountId={me.accountId} onOut={onOut} />}
+          </div>
+        )}
+      </CommentList>
+    </section>
+  );
+}
+
+/** The comments that were read, or why there are none. `children` gives what can be done about one, and a visitor can do nothing. */
+export function CommentList({ postId, list, children }: { postId: string; list: ReturnType<typeof useRows<Comment>>; children?: (row: Shown) => ReactNode }) {
+  const { shown, refused, readAgain, growing, showMore } = list, rows = useFirstNew(shown?.rows.length ?? 0, growing);
+  const answered = new Map(shown?.rows.map((row) => [row.commentId, row]));
+  return (
+    <>
       {refused ? <FailedRead refused={refused} page={postPage(postId)} onRetry={readAgain} /> : null}
       {shown === null ? refused ? null : <p role="status" className="text-control text-ink-soft">Loading…</p>
         : shown.rows.length === 0 ? <p className="text-control text-ink-soft">There are no comments yet.</p> : (
@@ -67,12 +86,7 @@ export function Comments({ postId, me, sender, list, canWrite, draft, onChanged,
                     <div className="flex flex-wrap items-baseline justify-between gap-x-md"><PersonName person={row.author} isMe={row.isMine} /><p className="text-ledger text-ink-soft">{when(row.at)}</p></div>
                     {row.replyTo === null ? null : <InAnswer to={answered.get(row.replyTo)} />}
                     <p dir="auto" className="whitespace-pre-wrap wrap-anywhere text-base">{row.text}</p>
-                    <div className="flex flex-wrap gap-xs">
-                      {canWrite ? <PressButton size="sm" disabled={writing.isFixed} aria-label={`Reply to ${nameOf(row.author)}`} onClick={() => { setReplyTo({ commentId: row.commentId, name: nameOf(row.author) }); field.current?.focus(); }}>Reply</PressButton> : null}
-                      {row.isMine ? <AskFirst name="Delete" label={`Delete your comment of ${when(row.at)}`} ask="Its words go for everybody, and that can't be undone." yes="Delete it" keep="Keep it"
-                        busy={sender.busy} sending={sender.sending === `delete:${row.commentId}`} onYes={() => remove(row.commentId)} />
-                        : <About row={row} accountId={me.accountId} onOut={onOut} />}
-                    </div>
+                    {children?.(row)}
                   </>
                 )}
               </li>
@@ -80,7 +94,7 @@ export function Comments({ postId, me, sender, list, canWrite, draft, onChanged,
           </ul>
         )}
       {shown?.next ? <PressButton busy={growing} disabled={growing} className="justify-self-start" onClick={showMore}>{growing ? "Loading…" : "Show later comments"}</PressButton> : null}
-    </section>
+    </>
   );
 }
 

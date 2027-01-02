@@ -7,11 +7,10 @@ import type { Refused } from "../people/form-parts";
 import { useWhoAgain } from "../people/use-who-again";
 import { useRetryOnReconnect } from "../shell/connection-notice";
 import { readPost } from "./feed-api";
-import type { Joined } from "./feed-frame";
-import { aboutWho, closes, SOMEONE_ELSE, type Show } from "./use-rows";
+import { aboutWho, atOnce, closes, SOMEONE_ELSE, type Options } from "./use-rows";
 
 /** One post, read again after each check of who is here. A failed read keeps what is on screen, but one that closes it takes it away. */
-export function usePost(id: string, me: Joined, show: Show) {
+export function usePost(id: string, me: { accountId: string | null }, { show = atOnce, about = aboutWho, read = readPost }: Options & { read?: (id: string, signal: AbortSignal) => ReturnType<typeof readPost> } = {}) {
   const [turn, setTurn] = useState(0);
   const [shown, setShown] = useState<FeedRead<"post"> | null>(null);
   const [refused, setRefused] = useState<Refused | null>(null);
@@ -21,10 +20,10 @@ export function usePost(id: string, me: Joined, show: Show) {
   useEffect(() => {
     const controller = new AbortController();
     reading.current = controller;
-    void readPost(id, controller.signal).then((sent) => {
+    void read(id, controller.signal).then((sent) => {
       if (controller.signal.aborted) return;
       const why = !sent.ok ? sent : sent.data.accountId !== me.accountId ? SOMEONE_ELSE : null;
-      const isAsked = askWho(aboutWho(why));
+      const isAsked = askWho(about(why));
       const apply = () => {
         if (why !== null && closes(why)) setShown(null);
         if (isAsked) return;
@@ -35,7 +34,7 @@ export function usePost(id: string, me: Joined, show: Show) {
       if (why !== null && closes(why)) apply(); else show("post", controller.signal, apply);
     });
     return stop;
-  }, [id, me, turn, askWho, show, stop]);
+  }, [id, me, turn, askWho, show, about, read, stop]);
   const readAgain = useCallback(() => { stop(); setTurn((value) => value + 1); }, [stop]);
   useRetryOnReconnect(refused !== null && refused.code !== "FEED_NOT_FOUND", readAgain);
   /** Puts something else in its place at once, and reads it again. That read may fail, and the post must not stay then. */
