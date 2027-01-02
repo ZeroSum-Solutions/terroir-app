@@ -52,7 +52,7 @@ export function TakeBack({ accountId, enquiry, offer, listing, about, onStart, o
   accountId: string; enquiry: Enquiry; offer: Offer; /** Null when the reader can't see it, so nobody can say how it stands. */ listing: Pick<ListingCard, "state" | "bottleGone"> | null; about?: string;
   onStart?: () => void; onDone: ReadAgain; onTaken: () => void;
 }) {
-  const then = `${listing === null ? "If they haven’t ended the listing, the sale is off then" : `The sale is off then${listing.bottleGone ? "" : ", and they can sell the bottle to somebody else"}`}. Terroir sends them no message about it, so write to them yourself.`;
+  const then = `${listing === null ? "If they haven’t ended the listing, the sale is off then" : `The sale is off then${listing.bottleGone ? "" : ", and they can sell the bottle to somebody else"}`}. ${listing === null ? "They may get no notice of it" : "They get a notice that you took it back, but not why"}, so write to them yourself.`;
   const steps: AskedStep[] = listing?.state === "ended" || (offer.state !== "waiting" && offer.state !== "accepted") ? [] : [{
     button: "Take it back", command: { kind: "withdraw_offer", offerId: offer.offerId }, title: `Take back your offer of ${priceWords(offer.price)}?`,
     description: offer.state === "accepted" ? `The seller said yes to it. ${then}` : "The seller can’t accept it any more. If they said yes just now, the sale is off.",

@@ -47,7 +47,7 @@ describe("what became of the reader's offer", () => {
     expect(named(page, "Make another offer")).toBeUndefined();
     expect(primaries(page)).toEqual(["Open the chat"]);
     await press(page, "Take it back");
-    expect(dialog().textContent).toContain("The sale is off then, and they can sell the bottle to somebody else. Terroir sends them no message about it");
+    expect(dialog().textContent).toContain("The sale is off then, and they can sell the bottle to somebody else. They get a notice that you took it back, but not why, so write to them yourself.");
     await press(dialog(), "Take it back");
     expect((await latest())?.state).toBe("withdrawn");
   });
@@ -58,7 +58,7 @@ describe("what became of the reader's offer", () => {
       await world.useBottle(bottleId);
     } });
     await press(page, "Take it back");
-    expect(dialog().textContent).toContain("The sale is off then. Terroir sends them no message about it, so write to them yourself.");
+    expect(dialog().textContent).toContain("The sale is off then. They get a notice that you took it back, but not why, so write to them yourself.");
     expect(dialog().textContent).not.toContain("somebody else");
   });
 
@@ -261,6 +261,6 @@ it("promises nothing about a listing that the buyer can't see", async () => {
   const page = await mount(<MyQuestions />);
   await settle();
   await press(page, "Take it back");
-  expect(dialog().textContent).toContain("If they haven’t ended the listing, the sale is off then.");
+  expect(dialog().textContent).toContain("If they haven’t ended the listing, the sale is off then. They may get no notice of it, so write to them yourself.");
   expect(dialog().textContent).not.toContain("somebody else");
 });

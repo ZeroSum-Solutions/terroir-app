@@ -70,10 +70,11 @@ import { LISTING_STATES } from "./rules";
  * Locks. The caller's account, then the pair (`lock_pair`), then the bottle, then the listing, several listings in order of id, and
  *   then what `open_chat` locks, and last the notices of everyone told, in order of member id. Everything under a listing changes only
  *   while that listing is locked. Of Market's commands only `save_listing` locks the bottle. Those on offers go by the mark that the
- *   trigger left. That trigger holds the bottle already, so it keeps this order. A transaction that retires several bottles, also lot
- *   by lot as `pilot_commit_count` does, first locks all those bottles and then all their listings, each in order of id, before it
- *   changes the first one. A corrected year reaches the listings by a trigger for each statement that adds corrections. It locks them all
- *   in order of id first. It crosses no `save_listing`, because both hold the owner's account.
+ *   trigger left. That trigger holds the bottle already, so it keeps this order. With the first listed bottle that a transaction
+ *   retires, it locks all listings of that seller that haven't ended, in order of id. So one that retires several, lot by lot as
+ *   `pilot_commit_count` does, may lock more bottles after them. That is safe: whoever lists a bottle has to take the right
+ *   to the collection (`scope_grants`) before it, and that transaction holds the right. A corrected year reaches the listings by a trigger for each statement
+ *   that adds corrections. It locks them in order of id, and crosses no `save_listing`, because both take that same right first.
  * Notices. `MARKET_NOTICES` go out through `notify` (Inbox), each about the listing and opening it. `enquiry_received` and
  *   `offer_received` also give the buyer as `p_by`, so that Inbox can hold back those of people whom the seller muted. The others give
  *   null there. When a buyer takes back an offer that waits, `forget_notice` takes its `offer_received` out of the seller's list. When

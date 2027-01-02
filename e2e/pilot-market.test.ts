@@ -51,9 +51,15 @@ async function stock(page: Page, producer: string, name: string): Promise<string
 /** The member's stock as their collection gives it: a listing must leave every bottle and its version alone. */
 const stockOf = async (page: Page) => JSON.stringify((await (await page.request.get("/api/pilot/collection")).json() as { bottles: { id: string }[] }).bottles.sort((one, other) => one.id.localeCompare(other.id)));
 
+/** What the Inbox tells somebody about one listing, the newest first. */
+async function toldOf(page: Page, listingId: string): Promise<string[]> {
+  const list = await (await page.request.get("/api/pilot/inbox?view=notices")).json() as { rows: { kind: string; by: unknown; opensId: string | null }[] };
+  return list.rows.filter(({ opensId }) => opensId === listingId).map(({ kind, by }) => (by === null ? kind : `${kind} by somebody`));
+}
+
 /** A page takes no press for a moment after what is around it changed. */
-async function press(page: Page, name: string): Promise<void> {
-  const button = page.getByRole("button", { name, exact: true });
+async function press(page: Page, name: string, role: "button" | "link" = "button"): Promise<void> {
+  const button = page.getByRole(role, { name, exact: role === "button" });
   await expect(button).toBeEnabled();
   await page.waitForTimeout(500);
   await button.click();
@@ -126,8 +132,12 @@ test("a member lists a bottle, another asks and offers, and the yes leaves the r
   await press(buyer, "Send offer");
   await expect(buyer.getByText(/^Sent\. You offered EUR 150\.00 /)).toBeVisible();
 
-  // The seller reads both and says yes.
-  await seller.goto(`/pilot/market/listing?id=${listingId}`);
+  // The seller hears of both, without a name, and a notice leads to the listing. They read both and say yes.
+  expect(await toldOf(seller, listingId)).toEqual(["offer_received", "enquiry_received"]);
+  await seller.goto("/pilot/inbox?view=notices");
+  await press(seller, "You have an offer for a bottle you’re selling", "link");
+  await seller.waitForURL(({ pathname }) => pathname === "/pilot/market/listing");
+  expect(idIn(seller)).toBe(listingId);
   await expect(seller.getByText("How did you keep it?", { exact: true })).toBeVisible();
   await expect(seller.getByText("Offers EUR 150.00", { exact: true })).toBeVisible();
   await press(seller, `Accept, ${bea.name}`);
@@ -138,6 +148,7 @@ test("a member lists a bottle, another asks and offers, and the yes leaves the r
   const outside = "Settle payment and handover between the two of you, in your chat. Terroir takes no part in either.";
   await buyer.goto(`/pilot/market/listing?id=${listingId}`);
   await expect(buyer.getByText("The seller accepted your offer of EUR 150.00.", { exact: true })).toBeVisible();
+  expect(await toldOf(buyer, listingId)).toEqual(["offer_accepted"]);
   for (const page of [seller, buyer]) {
     await expect(page.getByText(outside, { exact: true })).toBeVisible();
     await expect(page.getByText("finish the sale outside Terroir", { exact: false }).first()).toBeVisible();
@@ -181,6 +192,7 @@ test("a member lists a bottle, another asks and offers, and the yes leaves the r
   await expect(seller.getByRole("heading", { level: 2, name: "Open this bottle", exact: true })).toBeVisible();
   await press(seller, "Open it");
   await expect(seller.getByText("Opened.", { exact: true })).toBeVisible();
+  expect([await toldOf(seller, second.body.listingId), await toldOf(buyer, second.body.listingId)]).toEqual([["listing_flagged", "offer_received", "enquiry_received"], ["offer_closed"]]);
   const late = await market(buyer, offer);
   expect([late.status, late.body.code]).toEqual([409, "MARKET_NOT_NOW"]);
   await buyer.goto(`/pilot/market/listing?id=${second.body.listingId}`);
