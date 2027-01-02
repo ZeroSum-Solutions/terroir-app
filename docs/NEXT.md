@@ -44,8 +44,8 @@ screens, but keeps nothing yet: its tables are still to be built, and its two ad
 - Market's sale terms (`market-terms-test-1`) are test wording. The owner approves real terms before real use.
 - Not built in Market: a shared bottle history. The seller takes a sold bottle out of their collection on the bottle's
   own page, with the reason "Sold" (0227). A finished sale doesn't do that by itself.
-- Reviews: no ratings from outside Terroir, and reviews are not in a wine's story yet. The rating asks each writer's standing, about
-  0.4 ms a review: keep a total per wine before one wine has thousands.
+- Reviews: no ratings from outside Terroir. The rating asks each writer's standing, about 0.4 ms a review: keep a total per
+  wine before one wine has thousands.
 - Producer pages have no photos and no following yet. Both wait for the schema lane's queue.
 
 On the restaurant side, `/pilot/setup` takes a whole cellar from an .xlsx or CSV file (0221): dropped or chosen, read in the
