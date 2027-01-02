@@ -281,7 +281,7 @@ describe("reading clubs", () => {
     expect(await get(people)).toEqual(INVALID);
   });
 
-  it.each(["", "?view=toString", "?view=club", "?view=club&clubId=1", `?view=club&clubId=${clubId}&clubId=${other}`, "?view=clubs&accountId=1", "?view=clubs&text=", "?view=clubs&after=", "?view=people&list=members", `?view=people&clubId=${clubId}`, `?view=people&clubId=${clubId}&list=blocked`, "?view=mine&after=a&after=b"])(
+  it.each(["", "?view=toString", "?view=club", "?view=club&clubId=1", `?view=club&clubId=${clubId}&clubId=${other}`, "?view=clubs&accountId=1", "?view=clubs&text=", "?view=clubs&after=", "?view=clubs&after=next%00", "?view=mine&after=%00", `?view=people&clubId=${clubId}&list=members&after=%00`, "?view=clubs&text=val%00ley", "?view=people&list=members", `?view=people&clubId=${clubId}`, `?view=people&clubId=${clubId}&list=blocked`, "?view=mine&after=a&after=b"])(
     "is refused when no screen asks it: %s", async (query) => {
       await signIn();
       expect(await get(query, saidYes())).toEqual(INVALID);
