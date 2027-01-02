@@ -19,6 +19,12 @@ export const WAY_ON: Partial<Record<Refused["code"], { href: string; words: stri
   STORY_WATCHES_FULL: { href: "/pilot/story", words: "Your watched wines" },
 };
 
+/** Why something was refused, with the way on if there is one. */
+export function RefusedWords({ why }: { why: Refused }) {
+  const wayOn = WAY_ON[why.code];
+  return <p role="alert" className={styles.alert}>{why.words}{wayOn ? <> <Link href={wayOn.href} onClick={guarded(wayOn.href)} className={`${styles.link} focus-ring`}>{wayOn.words}</Link></> : null}</p>;
+}
+
 export const newWords = (count: number) => (count >= NEW_COUNT_MAX ? `${NEW_COUNT_MAX - 1}+ new` : `${count} new`);
 
 export type WatchBarProps = {
@@ -30,7 +36,6 @@ export type WatchBarProps = {
 /** The head of the story: watching the wine, and what is new in it since this person last read its story. Only they see any of this. */
 export function WatchBar({ children, isOffered, hasButtons, watch, busy, problem, onlyNew, onOnlyNew, onWatch, onUnwatch, onRead }: WatchBarProps) {
   const isSet = watch !== null;
-  const wayOn = problem && WAY_ON[problem.code];
   const toggle = useRef<HTMLButtonElement>(null);
   const isToggling = busy === "watch" || busy === "unwatch";
   const wasToggling = useRef(false);
@@ -60,7 +65,7 @@ export function WatchBar({ children, isOffered, hasButtons, watch, busy, problem
           {watch && watch.newCount > 0 ? <PressButton size="sm" busy={busy === "mark_read"} disabled={busy !== null} onClick={onRead}>Mark all as read</PressButton> : null}
         </div>
       ) : null}
-      {problem ? <p role="alert" className={styles.alert}>{problem.words}{wayOn ? <> <Link href={wayOn.href} onClick={guarded(wayOn.href)} className={`${styles.link} focus-ring`}>{wayOn.words}</Link></> : null}</p> : null}
+      {problem ? <RefusedWords why={problem} /> : null}
     </>
   );
 }

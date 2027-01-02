@@ -29,7 +29,7 @@ function refusedWith(body: unknown, otherwise: Refused): Refused {
   const code = refusalSchema.safeParse(body).data?.code ?? "";
   if (isStoryRefusal(code)) return { ok: false, code, words: (otherwise === NOT_READ ? READ_WORDS[code] : undefined) ?? STORY_REFUSALS[code].message };
   if (code === "not_ready") return { ok: false, code, words: "This part of Terroir is not ready yet." };
-  if (code === AGE_NEEDED) return { ok: false, code, words: "Terroir needs to know your age first." };
+  if (code === AGE_NEEDED) return { ok: false, code, words: "Terroir needs to know your age first. Reload the page to answer." };
   return otherwise;
 }
 

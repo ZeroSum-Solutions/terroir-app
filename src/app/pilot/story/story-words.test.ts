@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { dateWords, SEEN_BY, sourceLine, starWords, startWords, vintageWords } from "./story-words";
+import { dateWords, SEEN_BY, sourceLine, starWords, startWords, tastingWords, vintageWords } from "./story-words";
 import { uuid } from "./story.test-helper";
 
 describe("the words of a story", () => {
@@ -14,6 +14,11 @@ describe("the words of a story", () => {
 
   it("gives a tasting's start by the clock where it is", () => {
     expect(startWords({ startsLocal: "2027-01-10T19:00", timeZone: "America/New_York" }, "en-GB")).toBe("10 January 2027 at 19:00, New York time");
+  });
+
+  it("says of a tasting that it is still to come, until it starts", () => {
+    const startsAt = "2027-01-11T00:00:00.000000Z", start = Date.parse(startsAt);
+    expect([start - 1, start, start + 1].map((now) => tastingWords({ startsAt }, now))).toEqual(["Coming tasting", "Tasting", "Tasting"]);
   });
 
   it("names vintages and stars", () => {

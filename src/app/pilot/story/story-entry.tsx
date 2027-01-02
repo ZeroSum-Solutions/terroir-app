@@ -1,11 +1,13 @@
 import Link from "next/link";
 
+import type { EventTime } from "@/domains/pilot/clubs/port";
 import type { StoryEntry } from "@/domains/pilot/story/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 
+import { useMinute } from "../clubs/use-minute";
 import { Photo } from "../media/photo";
 import { ReportButton } from "../safety/report-button";
-import { entryDate, itemPage, KINDS, SEEN_BY, sourceLine, starWords, vintageWords, type SourceLine } from "./story-words";
+import { entryDate, itemPage, KINDS, SEEN_BY, sourceLine, starWords, tastingWords, vintageWords, type SourceLine } from "./story-words";
 import styles from "./story.module.css";
 import { entryKey } from "./use-story";
 
@@ -18,9 +20,9 @@ export function StoryEntryView({ entry, accountId }: { entry: StoryEntry; accoun
   return (
     <>
       <p className={styles.facts} data-new={entry.isNew ? entryKey(entry) : undefined}>
-        {entry.isNew ? <span className={styles.new}>New</span> : null}
-        <span className={styles.date}>{entry.date === null ? entryDate(entry) : <time dir="auto" dateTime={entry.date}>{entryDate(entry)}</time>}</span>
-        <span>{KINDS[entry.kind]}{vintages && `, ${vintages}`}</span>
+        {entry.isNew ? <><span className={styles.new}>New</span>{" "}</> : null}
+        <span className={styles.date}>{entry.date === null ? entryDate(entry) : <time dir="auto" dateTime={entry.date}>{entryDate(entry)}</time>}</span>{" "}
+        <span>{entry.kind === "club_event" ? <TastingKind time={entry.time} /> : KINDS[entry.kind]}{vintages && `, ${vintages}`}</span>
       </p>
       <Source line={sourceLine(entry.source)} />
       <Body entry={entry} />
@@ -34,6 +36,9 @@ export function StoryEntryView({ entry, accountId }: { entry: StoryEntry; accoun
     </>
   );
 }
+
+/** It changes by itself when the tasting starts while the page is open. */
+const TastingKind = ({ time }: { time: EventTime }) => tastingWords(time, useMinute());
 
 function Source({ line: { words, href, note } }: { line: SourceLine }) {
   const name = <bdi>{words}</bdi>;

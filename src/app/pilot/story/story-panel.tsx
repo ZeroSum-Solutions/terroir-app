@@ -14,15 +14,15 @@ import styles from "./story.module.css";
 import { useSeen } from "./use-seen";
 import { entryKey, useStory } from "./use-story";
 import { useWatch } from "./use-watch";
-import { WatchBar } from "./watch-bar";
+import { RefusedWords, WatchBar } from "./watch-bar";
 
-/** The page around the panel says these itself, once: the age question, a wine that is gone, and a part of Terroir that isn't there yet. */
+/** The page around the panel says these itself, once, when it opens: the age question, a wine that is gone, and a part of Terroir that isn't there yet. */
 const SAID_BY_THE_PAGE = new Set<string>(["not_ready", "age_needed", "PEOPLE_AGE_NEEDED", "STORY_NOT_FOUND"]);
 
 /** Never that nobody wrote: there may be more than this reader may see. */
 function emptyWords(onlyNew: boolean, oneVintage: boolean): string {
   if (onlyNew) return oneVintage ? "Nothing new about this vintage." : "Nothing new.";
-  return oneVintage ? "There is nothing to read about this vintage yet. Other vintages may have a story." : "There is nothing to read about this wine yet.";
+  return oneVintage ? "There is nothing to read about this vintage yet. Choose All to read the story of this wine." : "There is nothing to read about this wine yet.";
 }
 
 const SAVED_NOT_READ = "That was saved, but we couldn’t load the story again. Check the connection, then try again.";
@@ -47,9 +47,12 @@ export function StoryPanel({ wineId, editionId: chosen, accountId }: WinePanelPr
   useEffect(() => { isOnlyNew.current = onlyNew; });
   const untilFree = useCallback((kept: string[], stopped?: AbortSignal) => sheetClosed(list, kept, heading, stopped), []);
   const { rows, more, isKnown, watch, task, problem, read, again, markRead, isBehind, isUnread } = useStory({ wineId, editionId, onlyNew, accountId, untilFree });
-  const { send, busy: sending, problem: refused } = useWatch(accountId ?? "");
+  const { send, busy: sending, problem: refused, forget } = useWatch(accountId ?? "");
   /** The last command that was or may have been carried out. */
   const [last, setLast] = useState<{ command: StoryCommand; isSaved: boolean } | null>(null);
+  /** The wine whose story was on the page. From then on the page doesn't say at once why a press brought nothing, so the panel does. */
+  const [shownWine, setShownWine] = useState<string | null>(null);
+  if (rows !== null && shownWine !== wineId) setShownWine(wineId);
   // Until the story was read again, the buttons would have their old words.
   const busy = sending ?? (isBehind && last ? last.command.kind : null);
 
@@ -57,7 +60,9 @@ export function StoryPanel({ wineId, editionId: chosen, accountId }: WinePanelPr
   useEffect(() => {
     if (answered === null || !focusIsFree(button.current, heading.current)) return;
     const first = answered.first && list.current?.querySelector<HTMLElement>(`[data-entry="${CSS.escape(entryKey(answered.first))}"]`);
-    (first ?? retry.current ?? button.current ?? list.current?.querySelector<HTMLElement>("li:last-of-type"))?.focus({ preventScroll: true });
+    const next = first ?? retry.current ?? button.current ?? list.current?.querySelector<HTMLElement>("li:last-of-type");
+    // After a refusal the entries are gone, and the reason stands where the story began, far above the button that was pressed. After a fault they stay, and so does the page.
+    next?.focus({ preventScroll: next !== retry.current || list.current !== null });
   }, [answered]);
 
   async function readOlder() {
@@ -79,13 +84,13 @@ export function StoryPanel({ wineId, editionId: chosen, accountId }: WinePanelPr
   const isOffered = accountId !== null && isKnown;
   // "Only new" stays as long as it is on, also when the watch was taken off on another device.
   const hasButtons = isOffered && (onlyNew || (watch !== null && watch.newCount > 0));
-  const isMarking = busy === "mark_read";
-  const before = useRef({ hasButtons, isMarking });
-  // These buttons can go, or were busy, and the focus with them.
+  const isBusy = busy !== null;
+  const before = useRef({ hasButtons, isBusy });
+  // These buttons can go, or were busy, and the focus with them. So can the one that watches: when it is still there, it has the focus again by now.
   useEffect(() => {
-    const isOver = (before.current.hasButtons && !hasButtons) || (before.current.isMarking && !isMarking);
+    const isOver = (before.current.hasButtons && !hasButtons) || (before.current.isBusy && !isBusy);
     if (isOver && focusIsFree(null, heading.current)) heading.current?.focus({ preventScroll: true });
-    before.current = { hasButtons, isMarking };
+    before.current = { hasButtons, isBusy };
   });
   // Silent: a mark that didn't arrive only shows the same things as new once more.
   useSeen(list, rows, watch, (readTo) => {
@@ -97,15 +102,18 @@ export function StoryPanel({ wineId, editionId: chosen, accountId }: WinePanelPr
   });
   const isClear = refused?.code === "unknown" && last !== null && (isBehind || isDone(last.command, watch));
 
-  if (problem && SAID_BY_THE_PAGE.has(problem.why.code)) return null;
-  const failed = problem ? (
+  if (problem && shownWine !== wineId && SAID_BY_THE_PAGE.has(problem.why.code)) return null;
+  const why = problem && (last?.isSaved && isUnread ? { ...problem.why, words: SAVED_NOT_READ } : problem.why);
+  const failed = problem && why ? (
     <div className={styles.problem}>
-      <p role="alert" className={styles.alert}>{last?.isSaved && isUnread ? SAVED_NOT_READ : problem.why.words}</p>
+      <RefusedWords why={why} />
       <PressButton
         ref={retry}
         onClick={() => {
           // Once the entries are gone, the older ones can only follow from the top again.
           if (problem.task === "older" && rows !== null) return void readOlder();
+          // A press that was refused for the same reason was waiting behind these words, and would speak up now.
+          if (refused?.words === why.words) forget();
           heading.current?.focus({ preventScroll: true });
           void read("all");
         }}
@@ -117,7 +125,7 @@ export function StoryPanel({ wineId, editionId: chosen, accountId }: WinePanelPr
   return (
     <section aria-labelledby={id} className={styles.panel}>
       <WatchBar
-        isOffered={isOffered} hasButtons={hasButtons} watch={watch} busy={busy} problem={isClear ? null : refused} onlyNew={onlyNew} onOnlyNew={setOnlyNew}
+        isOffered={isOffered} hasButtons={hasButtons} watch={watch} busy={busy} problem={isClear || refused?.words === why?.words ? null : refused} onlyNew={onlyNew} onOnlyNew={setOnlyNew}
         onWatch={() => void run({ kind: "watch", wineId })} onUnwatch={() => void run({ kind: "unwatch", wineId })}
         onRead={() => { if (watch) void run({ kind: "mark_read", wineId, readTo: watch.readTo }); }}
       >
