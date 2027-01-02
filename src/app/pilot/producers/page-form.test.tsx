@@ -117,7 +117,8 @@ describe("changing the page", () => {
   it("doesn't say that changes are gone which may have been saved", async () => {
     await open(<PageForm id={pageId} />);
     await type(field("region"), "Valle");
-    server.nextSend = ["lostAfter"];
+    server.nextSend = ["lostAfter", refusal("SAFETY_SLOW_DOWN", 429)];
+    await submit();
     await submit();
     await press("Drop my changes and show the newest");
     expect([field("region").value, status()]).toEqual(["Valle", ["This is the page as it is now. Check whether your changes are in it."]]);
