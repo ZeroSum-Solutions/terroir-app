@@ -12,7 +12,7 @@ vi.mock("next/headers", () => ({ cookies: async () => jar }));
 
 const ORIGIN = "http://127.0.0.1:3100", SERVER_KEY = "synthetic-server-key";
 const rpc = (name: string) => `POST /rest/v1/rpc/${name}`;
-const [FEED, POST_READ, COMMENTS, CREATE, ME] = ["read_feed", "read_post", "read_comments", "create_post", "read_my_membership"].map(rpc);
+const [FEED, POST_READ, COMMENTS, THEIRS, RECORDS, CREATE, ME] = ["read_feed", "read_post", "read_comments", "read_person_comments", "read_feed_records", "create_post", "read_my_membership"].map(rpc);
 /** The same read for whoever is no member. */
 const publicOf = (name: string) => name.replace("/read_", "/public_");
 const [postId, commentId, memberId, mediaId, operationKey, third] = ["a1", "a2", "b1", "b2", "e1", "c3"].map((end) => `00000000-0000-4000-8000-0000000000${end}`);
@@ -50,26 +50,42 @@ const shown = {
 };
 const bodies = {
   latest: { rows: [shown], next: "next page" },
+  person: { rows: [shown], next: null },
   wine: { rows: [shown], next: null },
   producer: { rows: [{ ...shown, author: { state: "page", pageId: third, name: "Clos Exemple" } }], next: null },
   post: { state: "shown", post: shown },
   comments: { rows: [{ state: "shown", commentId, author, isMine: false, text: "I liked it too.", replyTo: null, at, likes }], next: null },
+  person_comments: { rows: [{ commentId, postId, text: "I liked it too.", at }], next: "next page" },
+  records: { rows: [
+    { kind: "post", postId, asPage: third, audience: "everyone", text: null, photos: [{ mediaId, description: null }], wines: [{ wineId: third, editionId: null }], at, changedAt: at, hidden: true },
+    { kind: "comment", commentId, postId, replyTo: null, text: "I liked it too.", at, hidden: false },
+    { kind: "follow", target: { kind: "wine_page", id: third }, at },
+  ], next: null },
 };
 const whole = (view: keyof typeof bodies, more: object = {}) => ({ version: 1, accountId: alice.id, view, body: bodies[view], ...more });
-/** As the database says it: the page of comments names its post. */
+/** As the database says it: a page of comments names its post, or the person who wrote them. */
 const raw = (view: keyof typeof bodies, more: object = {}) => {
   const answer = whole(view, more);
-  return view === "comments" ? { ...answer, body: { postId, ...answer.body } } : answer;
+  const named = view === "comments" ? { postId } : view === "person_comments" ? { memberId } : null;
+  return named ? { ...answer, body: { ...named, ...answer.body } } : answer;
 };
 const READS = [
   ["latest", "?view=latest", FEED, { p_query: { view: "latest" } }],
   ["latest", "?view=latest&after=next%20page", FEED, { p_query: { view: "latest", after: "next page" } }],
   ["latest", "?view=latest&fromYear=2015", FEED, { p_query: { view: "latest", fromYear: 2015 } }],
+  ["person", `?view=person&id=${memberId}&after=next`, FEED, { p_query: { view: "person", id: memberId, after: "next" } }],
   ["wine", `?view=wine&id=${third}&editionId=${mediaId}`, FEED, { p_query: { view: "wine", id: third, editionId: mediaId } }],
   ["producer", `?view=producer&id=${third}&after=next`, FEED, { p_query: { view: "producer", id: third, after: "next" } }],
   ["post", `?view=post&id=${postId}`, POST_READ, { p_post_id: postId }],
   ["comments", `?view=comments&id=${postId}`, COMMENTS, { p_post_id: postId, p_after: null }],
   ["comments", `?view=comments&id=${postId}&after=next`, COMMENTS, { p_post_id: postId, p_after: "next" }],
+] as const;
+/** What needs an account, and has no function for a visitor. */
+const OWN_READS = [
+  ["person_comments", `?view=person_comments&id=${memberId}`, THEIRS, { p_member_id: memberId, p_after: null }],
+  ["person_comments", `?view=person_comments&id=${memberId}&after=next`, THEIRS, { p_member_id: memberId, p_after: "next" }],
+  ["records", "?view=records", RECORDS, { p_after: null }],
+  ["records", "?view=records&after=next", RECORDS, { p_after: "next" }],
 ] as const;
 const membership = (more: object) => ({ version: 1, view: "me", accountId: alice.id, ...more });
 
@@ -201,7 +217,7 @@ describe("reading the feed", () => {
     state: "joined", marked: false, tenantId: third, profile: { memberId, handle: "alice_example", displayName: "Alice Example", audience: "members", profileVersion: 1 }, ageConfirmed, consent: "given",
   })));
 
-  it.each(READS)("answers a member from their own function, and never with the server's key: %s %s", async (view, query, name, args) => {
+  it.each([...READS, ...OWN_READS])("answers a member from their own function, and never with the server's key: %s %s", async (view, query, name, args) => {
     const token = await signIn();
     joined(true);
     replies.set(name, says(raw(view)));
@@ -210,7 +226,7 @@ describe("reading the feed", () => {
     expect(calls.at(-1)?.body).toEqual(args);
     expect(calls.map((call) => call.token)).not.toContain(SERVER_KEY);
     // An answer for somebody else, of another view, or with more in it than the port allows is no answer.
-    for (const wrong of [raw(view, { accountId: third }), raw(view, { view: "person" }), raw(view, { body: { ...bodies[view], blocked: true } })]) {
+    for (const wrong of [raw(view, { accountId: third }), raw(view, { view: "following" }), raw(view, { body: { ...bodies[view], blocked: true } })]) {
       replies.set(name, says(wrong));
       expect(await get(query)).toMatchObject({ status: 503 });
     }
@@ -236,6 +252,15 @@ describe("reading the feed", () => {
       replies.set(FEED, says(whole("producer", { body: { rows, next: null } })));
       expect(await get(`?view=producer&id=${third}`)).toMatchObject({ status: 503 });
     }
+    // Nor somebody else's words, or what this person wrote for a page, for their own.
+    for (const author of [{ ...shown.author, memberId: third }, { state: "former" }, { state: "page", pageId: memberId, name: "Clos Exemple" }]) {
+      replies.set(FEED, says(whole("person", { body: { rows: [shown, { ...shown, author }], next: null } })));
+      expect(await get(`?view=person&id=${memberId}`), author.state).toMatchObject({ status: 503 });
+    }
+    for (const body of [bodies.person_comments, { ...bodies.person_comments, memberId: third }]) {
+      replies.set(THEIRS, says(whole("person_comments", { body })));
+      expect(await get(`?view=person_comments&id=${memberId}`)).toMatchObject({ status: 503 });
+    }
   });
 
   it("asks a member's age before other people's words, but not before their own post", async () => {
@@ -249,6 +274,22 @@ describe("reading the feed", () => {
     expect(await get(`?view=post&id=${postId}`)).toMatchObject({ status: 200, body: own });
     replies.set(POST_READ, raise("PEOPLE_AGE_NEEDED"));
     expect(await get(`?view=post&id=${postId}`, saidYes()), "somebody else's").toMatchObject({ status: 403, code: "PEOPLE_AGE_NEEDED" });
+    // Their own posts and their own records come without it too. The functions say whose it is.
+    replies.set(FEED, says(whole("person")));
+    replies.set(RECORDS, says(whole("records")));
+    for (const query of [`?view=person&id=${memberId}`, "?view=records"]) expect(await get(query)).toMatchObject({ status: 200 });
+  });
+
+  it.each(OWN_READS)("asks a visitor to sign in, whatever their age: %s %s", async (_view, query, name) => {
+    expect(await get(query, saidYes())).toMatchObject({ status: 401 });
+    expect(calls).toEqual([]);
+    // Nor does an account that isn't a member's get an answer for everyone.
+    await signIn();
+    for (const code of ["PEOPLE_NOT_JOINED", "FEED_NOT_FOUND"] as const) {
+      replies.set(name, raise(code));
+      expect(await get(query, saidYes())).toMatchObject({ status: code === "FEED_NOT_FOUND" ? 404 : 403, code });
+    }
+    expect(calls.map((call) => call.token)).not.toContain(SERVER_KEY);
   });
 
   it("gives one answer for whatever a person can't see", async () => {
@@ -279,7 +320,7 @@ describe("reading the feed", () => {
     expect(await get(query, saidYes()), "before the migration").toMatchObject({ status: 503, code: "not_ready" });
     // Signed in, but not joined. The page is told who is here.
     await signIn();
-    replies.set(POST_READ, raise("PEOPLE_NOT_JOINED"));
+    replies.set(member, raise("PEOPLE_NOT_JOINED"));
     replies.set(name, says(open));
     expect(await get(query)).toMatchObject({ status: 403, code: "age_needed" });
     expect(await get(query, saidYes())).toEqual(answer);
@@ -309,7 +350,7 @@ describe("reading the feed", () => {
     }
   });
 
-  it.each(["?view=following", `?view=person&id=${memberId}`, `?view=follow&kind=producer_page&id=${third}`, "?view=follows", "?view=records"])("isn't open yet: %s", async (query) => {
+  it.each(["?view=following", `?view=follow&kind=producer_page&id=${third}`, "?view=follows"])("isn't open yet: %s", async (query) => {
     await signIn();
     expect(await get(query, saidYes())).toMatchObject({ status: 403, code: "SAFETY_NOT_OPEN" });
     expect(calls).toEqual([]);

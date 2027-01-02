@@ -236,7 +236,7 @@ describe("what a reader gets", () => {
         expect(says("post", accountId, { state: "shown", post: one }), `post ${audience}`).toBe(fits);
       }
     }
-    for (const view of ["following", "follows", "records"] as const) expect([says(view, null, { rows: [], next: null }), says(view, id(8), { rows: [], next: null })], view).toEqual([false, true]);
+    for (const view of ["following", "person_comments", "follows", "records"] as const) expect([says(view, null, { rows: [], next: null }), says(view, id(8), { rows: [], next: null })], view).toEqual([false, true]);
     expect(says("comments", null, { rows: [], next: null })).toBe(true);
     expect(says("post", null, { state: "deleted", postId: id(1) })).toBe(true);
   });
@@ -244,7 +244,7 @@ describe("what a reader gets", () => {
 
 describe("feed queries", () => {
   const QUERIES: Record<FeedView, Record<string, string>> = {
-    latest: {}, following: {}, person: { id: id(5) }, producer: { id: id(40) }, wine: { id: id(20) }, post: { id: id(1) }, comments: { id: id(1) },
+    latest: {}, following: {}, person: { id: id(5) }, producer: { id: id(40) }, wine: { id: id(20) }, post: { id: id(1) }, comments: { id: id(1) }, person_comments: { id: id(5) },
     follow: { kind: "producer_page", id: id(20) }, follows: {}, records: {},
   };
   const reads = (query: Record<string, unknown>) => feedQuerySchema.safeParse(query).success;
@@ -260,7 +260,7 @@ describe("feed queries", () => {
   });
 
   it("keeps the views of one person from a visitor", () => {
-    expect(Object.keys(FEED_VIEWS).filter((view) => !(SIGNED_OUT_VIEWS as readonly string[]).includes(view))).toEqual(["following", "follow", "follows", "records"]);
+    expect(Object.keys(FEED_VIEWS).filter((view) => !(SIGNED_OUT_VIEWS as readonly string[]).includes(view))).toEqual(["following", "person_comments", "follow", "follows", "records"]);
   });
 
   it("takes years as an address holds them, in order and within what a vintage can be", () => {

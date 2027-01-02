@@ -24,28 +24,25 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   says that it left something out. Changing or deleting what isn't one's own is FEED_NOT_FOUND too. It comes before every
  *   refusal that depends on the post, because that would show that it is there: FEED_POST_CHANGED, FEED_POST_EMPTY and
  *   FEED_AUDIENCE_FIXED, and in `change_audience` also FEED_REQUEST_INVALID for a page's post.
- * MUTES. A list with posts or comments by several people leaves out whoever the reader muted. One person's own list and a post
- *   that is opened by its id don't.
+ * MUTES. A list with posts or comments by several people leaves out whoever the reader muted. A list of what one person wrote and a
+ *   post that is opened by its id don't.
  * ORDER. Newest first by the time of posting, then by id. No other ranking, and nothing says that there is one. An edit moves
  *   nothing. Comments run the other way, oldest first.
- * A PRODUCER'S POST. `posts` has no page column yet, so until the migration after `post_wines`, `create_post` with a page is
- *   SAFETY_NOT_OPEN, and `follow` of one until later. That migration adds the page and replaces the functions here that must know it. Readers see the page's name
- *   and nobody's. So nothing about the person who wrote it changes what they see: no block, mute, withdrawn consent, turned-off
- *   account or closed profile. `followers` are those of the page and, for `can_see`, whoever is on the team that runs it now.
- *   The post belongs to the page and stays when its writer leaves; its photos go by Media's rules for their owner. `mayChange` in
- *   `producers/port.ts` says who may change it, which is its writer while they are on that team, and who may delete it, which is a
- *   manager too. `own` means the first here, so it ends when the writer leaves. `records` still lists it for them, and Safety
- *   still knows them as its author: they can't report it. `create_post` and `change_post` ask `assert_page_act(actor, page, 'announce')`,
- *   then `assert_can_act`. `change_audience` and deleting ask only `page_role` and `mayChange`, and deleting
- *   a colleague's post also whether the person is suspended: SAFETY_SUSPENDED, or FEED_NOT_FOUND where they can't read the post.
- *   What these refuse with a code that isn't below is FEED_NOT_FOUND. The post never becomes `only_me`: FEED_REQUEST_INVALID. A
- *   page that a moderator hid takes its posts along for everybody but its team, and a team that lost the page over a false claim
- *   takes them along for everybody.
- * FOLLOWING A WINE is watching it, in `story/port.ts`: who watches what, and how much of its story is new. Nothing here stores it again.
+ * A PRODUCER'S POST. `follow` of a page is SAFETY_NOT_OPEN until its migration. Readers see the page's name and nobody's. So
+ *   nothing about the person who wrote it changes what they see: no block, mute, withdrawn consent, turned-off account or closed
+ *   profile. `followers` are those of the page and, for `can_see`, whoever is on the team that runs it now. The post belongs to the
+ *   page and stays when its writer leaves; its photos go by Media's rules for their owner. `mayChange` in `producers/port.ts` says
+ *   who may change it, which is its writer while they are on that team, and who may delete it, which is a manager too. `own` means
+ *   the first here, so it ends when the writer leaves. `records` still lists it for them, and Safety still knows them as its author:
+ *   they can't report it. `create_post` and `change_post` ask `assert_page_act(actor, page, 'announce')`, then `assert_can_act`.
+ *   `change_audience` and deleting ask only `page_role` and `mayChange`, and deleting a colleague's post also whether the person is
+ *   suspended: SAFETY_SUSPENDED, or FEED_NOT_FOUND where they can't read the post. What these refuse with a code that isn't below is
+ *   FEED_NOT_FOUND. The post never becomes `only_me`: FEED_REQUEST_INVALID. A page that a moderator hid takes its posts along for
+ *   everybody but its team, and a team that lost the page over a false claim takes them along for everybody.
+ * FOLLOWING A WINE is watching it, in `story/port.ts`: who watches what, and how much of its story is new. Here it is only read.
  * WHOSE IT IS. Posts, comments, likes and follows hold the member id. When a profile closes, by any path, everything here that
- *   belongs to it, except what was written for a page, is deleted in the same transaction. The result is the same as if its owner
- *   had done it one by one: with the profile gone, nobody could take it down any more. So "Former member" never stands beside a
- *   post or a comment.
+ *   belongs to it, except what was written for a page, is deleted in the same transaction. It is as if its owner had
+ *   done it one by one: with the profile gone, nobody could take it down. So "Former member" never stands beside a post or a comment.
  */
 export { audienceChange, canReportComment, canSeeComment, type CommentFacts } from "./rules";
 
@@ -218,8 +215,9 @@ export const commentSchema = z.discriminatedUnion("state", [
     state: z.literal("shown"), commentId: id, author: personSchema, isMine: z.boolean(), text: storedWords, replyTo: id.nullable(), at, likes: likesSchema,
   }),
   /**
-   * In the place of a comment this reader can't see, whatever the reason, and only when a comment that they do see answers
-   * it. Nothing says why, or whose it was.
+   * In the place of a comment this reader can't see, whatever the reason, and only when a comment that they do see answers it. Nothing
+   * says why, or whose it was. So its id is a stand-in, made one way from the real one and always the same, also in `replyTo` and in
+   * `next`. No command and no report knows it: a report that is acted on would tell who wrote the comment.
    */
   z.strictObject({ state: z.literal("gone"), commentId: id }),
 ]);
@@ -244,12 +242,15 @@ export const feedQuerySchema = z.discriminatedUnion("view", [
   /** Posts by people and producers the reader follows, or with a wine they watch. Not their own. */
   z.strictObject({ view: z.literal("following"), after }),
   /** One person's posts, one producer's, and those with one wine. An id that nobody has answers like one with nothing to see. */
+  /** Never a post for a page, not for its writer either. Each post asks `can_see`, and nothing asks whether the profile is open. */
   z.strictObject({ view: z.literal("person"), id: memberIdSchema, after }),
   z.strictObject({ view: z.literal("producer"), id, after }),
   /** Also finds a post that named a page which was since merged into this one. With `editionId`: only that vintage. */
   z.strictObject({ view: z.literal("wine"), id: wineIdSchema, editionId: editionIdSchema.optional(), after }),
   z.strictObject({ view: z.literal("post"), id: postIdSchema }),
   z.strictObject({ view: z.literal("comments"), id: postIdSchema, after }),
+  /** One person's comments that `can_see` opens, newest first. For moderators whom `moderator_refusal` lets work. Anybody else, that person too, gets FEED_NOT_FOUND. */
+  z.strictObject({ view: z.literal("person_comments"), id: memberIdSchema, after }),
   /** The reader's own: whether they follow one thing, everything they follow here, and every post, comment, like and follow of theirs that they didn't delete. */
   z.strictObject({ view: z.literal("follow"), ...followTargetSchema.shape }),
   z.strictObject({ view: z.literal("follows"), after }),
@@ -257,10 +258,10 @@ export const feedQuerySchema = z.discriminatedUnion("view", [
 ]);
 export type FeedQuery = z.infer<typeof feedQuerySchema>;
 export type FeedView = FeedQuery["view"];
-/** For `openConsumerReader`. But `post` and `person` can be the reader's own, so they are for `readOwnFirst`. The other four are for `openAccountReader`. */
+/** For `openConsumerReader`. But `post` and `person` can be the reader's own, so they are for `readOwnFirst`. The other five are for `openAccountReader`. */
 export const SIGNED_OUT_VIEWS = ["latest", "person", "producer", "wine", "post", "comments"] as const satisfies readonly FeedView[];
 
-/** Hidden ones are in it too: they are still the person's own words. Wines and pages are the stored ids, merged and hidden ones too. Newest first. */
+/** Hidden ones are in it too: they are still the person's own words. Wines and targets are the stored ids, merged and hidden ones too. Newest first. */
 const recordSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("post"), postId: id, asPage: id.nullable(), audience: audienceSchema, text: storedWords.nullable(),
@@ -268,7 +269,8 @@ const recordSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({ kind: z.literal("comment"), commentId: id, postId: id, replyTo: id.nullable(), text: storedWords, at, hidden: z.boolean() }),
   z.strictObject({ kind: z.literal("like"), item: feedItemSchema, at }),
-  z.strictObject({ kind: z.literal("follow"), target: followTargetSchema, at }),
+  /** The wines that they watch too, because nothing else copies those. */
+  z.strictObject({ kind: z.literal("follow"), target: z.strictObject({ kind: z.enum(["wine_page", "producer_page"]), id }), at }),
 ]);
 
 export const FEED_VIEWS = {
@@ -279,6 +281,7 @@ export const FEED_VIEWS = {
     z.strictObject({ state: z.literal("deleted"), postId: id }),
   ]),
   comments: pageOf(commentSchema, ROWS_PAGE),
+  person_comments: pageOf(z.strictObject({ commentId: id, postId: id, text: storedWords, at }), ROWS_PAGE),
   follow: z.strictObject({ target: followTargetSchema, iFollow: z.boolean() }),
   /** A page that nobody can open now is left out. Nobody sees what somebody else follows. */
   follows: pageOf(z.strictObject({ kind: z.literal("producer_page"), pageId: id, name: z.string().min(1), since: at }), ROWS_PAGE),
@@ -346,22 +349,19 @@ export interface FeedPort {
  * above holds, and answers `feedReceiptSchema`. A read answers `feedViewAnswerSchema` of its view.
  *   In `posts`: create_post, change_post, change_audience, delete_post, follow_page, unfollow_page;
  *     read_feed (the five lists of posts), read_post, read_followed_pages (`follow` and `follows`), read_feed_records.
- *   In `comments_reactions`: add_comment, delete_comment, like_item, unlike_item; read_comments. Until then `likes` and
+ *   In `comments_reactions`: add_comment, delete_comment, like_item, unlike_item; read_comments, read_person_comments. Until then `likes` and
  *     `comments` are 0 and a deleted post is FEED_NOT_FOUND.
  *   Every read asks for a joined reader. All but `follow`, `follows` and `records` ask for a current age answer too, unless the
  *   post is the reader's own, or `person` names the reader. `comments` always asks: they are other people's words. Its body also has
- *   `postId`, which the route checks and takes out.
+ *   `postId`, and the one of `person_comments` has `memberId`. The route checks it and takes it out.
  * To `service_role` alone, for a visitor after Platform's age check: public_feed (`latest`, `person`, `producer`, `wine`) and
  *   public_post in `posts`, public_comments in `comments_reactions`. They pass null as the reader and find only what is open to
  *   everyone.
  *
- * IN STEPS. The first `posts` has create_post without wines, delete_post, `latest` without years and read_post. The first
- *   `comments_reactions` has add_comment, delete_comment, read_comments and change_audience, so an author can close a post without deleting it, and brings in
- *   the deleted post. `post_wines` has the wines of a post, the view `wine`, and the three functions for visitors with `latest` and
- *   `wine`. Posts by a producer's page come after it: create_post with a page but without photos or `followers`, delete_post and the view
- *   `producer`; `canChange` is false there until change_audience takes them. All the rest comes in later migrations: the other
- *   commands and views, years and notices. What was written before there are notices gives none. Until its own is there, each is
- *   SAFETY_NOT_OPEN, also for a visitor, and never left out in silence: a post with a page is refused, not saved without it.
+ * IN STEPS. The database takes this over in parts, and the head of each migration says which. Until its own is there, a command, a
+ *   view or a part of one, such as photos or years, is SAFETY_NOT_OPEN, also for a visitor, and never left out in silence: a post
+ *   with photos is refused, not saved without them. `canChange` is false for a post that nobody can change yet. What was written
+ *   before there are notices gives none.
  * LIKES have a step of their own. One row holds the person, the item and the time, and nobody reads the rows but to count them: every
  *   answer with a post or a comment gives `likes` in place of the 0 that it gives now, also to a visitor, with `mine` false. An index by
  *   item finds them, so a page of posts costs the same however many likes there are elsewhere. `like` is the same whether the row is
