@@ -1,7 +1,7 @@
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 
 import {
-  availableActions, canReport, canSee, CLOSING_ACTIONS, HOURLY_ALLOWANCES, reviewRefusal, safetyRequestSchema, SHARED_KINDS,
+  availableActions, canReport, canSee, CLOSING_ACTIONS, HOURLY_ALLOWANCES, isUnsigned, reviewRefusal, safetyRequestSchema, SHARED_KINDS,
   type Audience, type Decision, type ItemKind, type ReportedItem, type SafetyAnswer, type SafetyCommand, type SafetyPort,
   type SafetyQuery, type SafetyRead, type SafetyRefusalCode, type SafetyResult, type SafetyView, type SeeFacts,
 } from "./port";
@@ -13,7 +13,7 @@ import {
  */
 export type FakeProfile = {
   accountId: string; memberId: string; handle: string; displayName: string; audience: Audience;
-  ageConfirmed: boolean; consentWithdrawn: boolean; closed: boolean; disabled: boolean; joinedAt: string;
+  ageConfirmed: boolean; consentWithdrawn: boolean; closed: boolean; /** Without one it was closed before everything. */ closedAt?: string; disabled: boolean; joinedAt: string;
 };
 export type FakeItem = {
   kind: ItemKind; id: string; /** The member id of the person who wrote it, or last changed it. */ writer: string | null;
@@ -303,13 +303,18 @@ export class FakeSafety {
     return decisionId;
   }
 
+  private isUnsigned(ref: ReportedItem, at: string) {
+    const item = this.find(ref), writer = this.profiles.get(item?.writer ?? "");
+    return isUnsigned({ kind: ref.kind, asPage: !!item?.asPage, former: !writer || (writer.closed && (writer.closedAt ?? "") <= at) });
+  }
+
   private outcomeOf({ item, closedBy }: Report): { outcome: SafetyRead<"reports">["rows"][number]["outcome"]; decidedAt: string | null } {
     const closing = this.rulings.find((ruling) => ruling.decisionId === closedBy);
     if (!closing) return { outcome: "waiting", decidedAt: null };
     const { decision: { action }, at, until, about } = closing;
     const later = this.rulings.slice(this.rulings.indexOf(closing) + 1);
     const takenBack = action === "hide" ? later.some((ruling) => ruling.decision.action === "restore" && same(ruling.item, item))
-      : action === "suspend" && later.some((ruling) => ruling.decision.action === "lift" && ruling.about === about && (until === null || ruling.at < until));
+      : action === "suspend" && later.some((ruling) => ruling.decision.action === "lift" && ruling.about === about && (until === null || ruling.at < until) && !this.isUnsigned(item, ruling.at));
     const outcome = this.isHidden(item) || (action !== "dismiss" && !takenBack) ? "acted" : takenBack ? "reversed" : "not_acted";
     return { outcome, decidedAt: at };
   }

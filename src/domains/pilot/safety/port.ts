@@ -40,6 +40,8 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   migration that adds the kind adds that. A case shows the descriptions at the end of `text`, so a changed one makes a
  *   new version. A person has one undecided report per version of an item, and at most three undecided ones per item.
  *   Reports never hide anything, however many there are.
+ *   Because a report looks past a block, no lane's read gives the real id of something that it doesn't show, not in a mark for the next page
+ *   either. It gives a stand-in, or nothing. Whoever reported the real one would learn that a block closed it, and by a suspension who wrote it.
  * Evidence. A photo named in an undecided report stays readable through `can_review_photo`, also after its owner takes it out
  *   of the item, deletes it or leaves. `is_evidence` tells `media/port.ts` when its bytes may go.
  * Order. Reports and decisions on one item take one lock on that item, then a suspend or a lift one on the person. Under the
@@ -53,6 +55,15 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   lift ends them all. `standing` shows the one that ends last, a case shows every one that runs. A suspension ends by
  *   itself when `until` passes. Warn, suspend and lift act on the item's writer. A kind in `SHARED_KINDS` never offers
  *   them and sends no notice: who changed it last may not have written what was reported.
+ * What others stop seeing. While a suspension runs that was decided on a signed item, others don't see the person's open listings, a visitor
+ *   included: each is `paused`, and opens to a moderator only in a case. It goes by the actor, asks at every read and deletes nothing: all
+ *   is back when the last such suspension ends or is lifted. Words and photos stay, and a moderator hides those one by one. Whether the
+ *   photos on the person's own posts should go too is not decided yet.
+ * Unsigned items (`isUnsigned`, asked at every read). A suspension that is decided on one takes no listing down, and its lift
+ *   never turns the outcome of a report about it to `reversed`. Whoever reported it would see both at one moment, and know who wrote it, or who
+ *   a former member is now. `former` goes by the member id that wrote the item, never by the actor, who may have joined again. For a lift it is asked
+ *   as of that lift: what was told before the writer left stays told. The cost, which
+ *   we chose: a buyer may write to a seller who can't answer until the suspension ends.
  * Moderators. `moderator_grants` is written by a local script, never by a function the app can call. The desk, a case and
  *   a decision all need a joined moderator with a current age answer (`reviewRefusal`).
  * Allowances. `write_allowances` holds a limit per action. Each use is its own row (person, action, time), so undoing a
@@ -74,7 +85,7 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   checked: a signed-in read that finds no actor answers no, and never asks with null. The read of one's own page in
  *   `people/port.ts` does not ask `can_see`, so a person can still open a profile that a moderator hid.
  */
-export { actRefusal, availableActions, canContact, canReport, canSee, reviewRefusal } from "./rules";
+export { actRefusal, availableActions, canContact, canReport, canSee, isUnsigned, reviewRefusal } from "./rules";
 export type { ActFacts, Audience, CaseFacts, ContactFacts, ReviewFacts, SeeFacts } from "./rules";
 
 const id = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
@@ -176,7 +187,8 @@ const heldSchema = z.strictObject({ memberId: id, name: nameSchema.omit({ member
 const storedWords = z.string();
 /**
  * `waiting`: still open. Once decided, the first of these that fits. `acted`: the item is hidden now, or a hide, warn or suspend
- * closed the report and no moderator took that back; a suspension that ran out still counts. `reversed`: a moderator took it back.
+ * closed the report and no moderator took that back; a suspension that ran out still counts, and so does a lifted one on an item that
+ * `isUnsigned`. `reversed`: a moderator took it back.
  * `not_acted`: dismissed. `decidedAt` is when the report was closed. The report never shows the item or who made it.
  */
 const myReportSchema = z.strictObject({
