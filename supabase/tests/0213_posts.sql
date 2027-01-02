@@ -194,7 +194,7 @@ select is((select concat_ws(' ',j->>'canChange',j->>'canDelete',j->>'postVersion
 select is((select j-'body' from (select public.read_post(pg_temp.post('everyone')) j from pg_temp.as_user(2)) x),jsonb_build_object('version',1,'view','post','accountId',pg_temp.account(2)),'made for one account');
 
 -- Lists.
-select is(pg_temp.said(format('select public.read_feed(%L)',q)),want,q) from pg_temp.as_user(2),(values('{"view":"following"}','42501 SAFETY_NOT_OPEN'),
+select is(pg_temp.said(format('select public.read_feed(%L)',q)),want,q) from pg_temp.as_user(2),(values('{"view":"following"}','ok'),
  ('{"view":"latest","fromYear":2010}','42501 SAFETY_NOT_OPEN'),('{"view":"no_such"}','22023 FEED_REQUEST_INVALID'),('{"view":"latest","more":1}','22023 FEED_REQUEST_INVALID'),('{"view":"latest","after":5}','22023 FEED_REQUEST_INVALID'),
  ('{"view":"latest","after":"x"}','22023 FEED_REQUEST_INVALID'),('{}','22023 FEED_REQUEST_INVALID'),('[]','22023 FEED_REQUEST_INVALID')) v(q,want);
 select is(pg_temp.said('select public.read_feed(null)'),'22023 FEED_REQUEST_INVALID','no question');

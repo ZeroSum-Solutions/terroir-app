@@ -1149,12 +1149,32 @@ The file holds `conversations`, `clubs`, the profiles and `closed_apart` while i
 - **Take 0247 back before 0246, 0236 or 0235.** Nothing stops most older ones either, from 0229 on. Without 0246 or 0236 the inbox or the tastings
   fail, and the undo of 0247 stops. Without 0243 or 0232 somebody of a club could judge a report from its room.
 
+### Migration 0248 on a database in use
+
+0248 lets people follow a producer's page. It adds one empty table and one more act to `producer_history`, and replaces ten functions. No stored row changes. It holds `producer_history`,
+the profiles and the producers' pages for a moment, and reads `producer_history` once for its new check. Nobody can join, close a profile or change a page or its team then. The file waits
+for the first table alone. If another one is busy, it stops with `55P03` and has changed nothing: run it again at a quiet moment.
+
+- **It is on at once.** Following has no switch of its own, and people and pages share one allowance, `follow`. A page's posts for its followers start where `post` and `producer_page` are both on.
+- **Nobody but the person learns that they follow a page**: no list, no number, no notice, and no line in a history. A number that goes up by one would tell a team who it was. So never give
+  one out, not in support either. A comment below a post for followers tells it, and the person writes that themselves.
+- **The team reads what is for followers as long as it runs the page.** Whoever leaves the team, and a manager who is suspended, lose it unless they follow the page. The next team gets it. What a team
+  wrote whose claim was false stays shut for everybody.
+- **Following the person who wrote a post for a page opens nothing of it**, and no list asks for it. If a list ever does, it takes longer for those people and so says who wrote it.
+- **Hiding a page shuts all its posts at once, for its followers too.** Who followed it still does when it comes back.
+- **The writer of a post can show it to fewer people, never to more.** They can while they are suspended and while the page is hidden. The history of the team says that the post was changed, and not how.
+- **Long lists.** With 3,000 pages and 400,000 posts here, `following` took 0.9 seconds for somebody who follows all the pages, 4,000 people and 400 wines, and the newest posts 0.4. A call is stopped after 8.
+- **The undo stops while anybody follows a page**, with `PRODUCER_FOLLOWS_DOWN_REQUIRES_NO_ROWS`, and also while a page's post is for its followers, a deleted one too, or a history holds
+  `post_changed`. No row of a history can be changed or deleted. So once a writer has shown a page's post to fewer people, repair forward.
+- **Take 0248 back before 0244, 0243, 0242, 0240, 0238 or 0232.** Nothing stops those. Without them who follows a page loses what is for them, or a list of posts fails. After the undo of 0232, 0231, 0214
+  or 0205 that of 0248 stops.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235`, `0236`, `0237`, `0238`, `0239`, `0240`, `0241`, `0242`, `0243`, `0244`, `0245`, `0246` and `0247`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235`, `0236`, `0237`, `0238`, `0239`, `0240`, `0241`, `0242`, `0243`, `0244`, `0245`, `0246`, `0247` and `0248`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] Public sign-up is off in Auth: `GET /auth/v1/settings` answers `"disable_signup": true`, also after the last change to Auth's settings.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.

@@ -84,7 +84,7 @@ select is(pg_temp.after('select pg_temp.old_age(1)','select pg_temp.texts(pg_tem
 select is(pg_temp.said('select pg_temp.person(6)'),'42501 SETUP_AUTH_REQUIRED','an account that isn''t there gets nothing');
 select is(pg_temp.said(format('select pg_temp.feed(2,%L)',q)),c,n) from (values('{"view":"person"}','22023 FEED_REQUEST_INVALID','without an id'),('{"view":"person","id":null}','22023 FEED_REQUEST_INVALID','with none'),('{"view":"person","id":"x"}','22023 FEED_REQUEST_INVALID','with a word'),
  ('{"view":"person","id":"f2421000-0000-4000-8000-000000000001","fromYear":2000}','22023 FEED_REQUEST_INVALID','with a year'),('{"view":"person","id":"f2421000-0000-4000-8000-000000000001","after":"x"}','22023 FEED_REQUEST_INVALID','with a wrong place'),
- ('{"view":"following"}','42501 SAFETY_NOT_OPEN','the list of whom one follows comes later')) v(q,c,n);
+ ('{"view":"following"}','ok','the list of whom one follows is there since 0248')) v(q,c,n);
 -- 45 more posts at two moments: three pages, each post once.
 insert into public.posts(post_id,author_member_id,audience,text,posted_at) select pg_temp.key(),pg_temp.member(5),'everyone','many',pg_temp.minute(20+n%2) from generate_series(1,45) n;
 create function pg_temp.pages(q text) returns text language plpgsql as $$
