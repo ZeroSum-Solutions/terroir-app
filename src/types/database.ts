@@ -9811,6 +9811,10 @@ export type Database = {
       read_my_requests: { Args: { p_after: string }; Returns: Json }
       read_my_standing: { Args: never; Returns: Json }
       read_my_wines: { Args: { p_query: Json }; Returns: Json }
+      read_person_comments: {
+        Args: { p_after?: string; p_member_id: string }
+        Returns: Json
+      }
       read_personal_bottle_history: {
         Args: { p_after?: string; p_bottle_id: string }
         Returns: Json

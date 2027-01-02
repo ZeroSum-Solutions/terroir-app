@@ -601,26 +601,32 @@ Two things are not there yet, so promise neither:
   gone then. `read_received_messages` still lists the message for 30 days, but no screen shows that list. A chat that was open on
   the page stays there to be reported.
 
-### Opening the Feed: posts and comments
+### Opening the Feed: posts first, then comments
 
 The Feed's pages and its place in the menu (Home) come with the code. Writing stays off until the owner of the database switches it
 on, once per environment. No migration does this.
 
-1. The database is at 0214 or later, and the code that runs has `/pilot/feed` and `/pilot/safety/desk`.
+1. The database is at 0242 or later, and the code that runs has `/pilot/feed` and `/pilot/safety/desk`.
 2. `e2e/pilot-feed.test.ts` passed for this commit on a local stack. There a post and a comment are each
    reported and hidden, and the photo is asked for again after hiding, blocking and deleting.
-3. Somebody is a moderator and looks at the desk. 0204 above says how to make one. They know these two:
+3. On a local stack a moderator opened a suspended person's other posts from the case, reported one and hid it, for this commit.
+   Nothing by a producer's page was in that list. Two things can be missing. When one of the two blocked the other, the list is
+   empty, and another moderator has to look. And posts for followers only are in it only for a moderator who follows that person.
+4. Somebody is a moderator and looks at the desk. 0204 above says how to make one. They know these two:
    - **A suspension takes nothing down.** The person can't post or send any more, and what they posted stays, with its photos, and so
      does a photo that they put on a club. Hide each item that has to go.
    - **A block takes no photo off a club.** Somebody who blocked the organiser who added it still sees it, as a visitor does. No page
      says who added it, and a photo that went at that moment would.
-4. As `postgres`:
-   `update public.surface_switches set is_on = true, changed_at = clock_timestamp() where kind in ('post', 'comment') and exists (select 1 from public.moderator_grants g where g.revoked_at is null and member_internal.moderator_refusal(g.actor_id) is null);`
-   It must say `UPDATE 2`. `UPDATE 0` means that nobody can work at the desk: no moderator, or only one who closed their
+5. Posts, as `postgres`:
+   `update public.surface_switches set is_on = true, changed_at = clock_timestamp() where kind = 'post' and exists (select 1 from public.moderator_grants g where g.revoked_at is null and member_internal.moderator_refusal(g.actor_id) is null);`
+   It must say `UPDATE 1`. `UPDATE 0` means that nobody can work at the desk: no moderator, or only one who closed their
    profile, is suspended or has no age answer.
+6. Comments later, by a second statement. First a moderator did step 3 with a suspended person's comments, for this commit:
+   opened the list of them from the case (`read_person_comments`), reported one and hid it. Then the same `update` with
+   `kind = 'comment'`. It must say `UPDATE 1` too.
 
 To stop new posts and comments at once: `update public.surface_switches set is_on = false, changed_at = clock_timestamp() where kind in ('post', 'comment');`
-What was written stays readable. Deleting, sharing a post with fewer people, reporting and blocking go on. Until step 4 the page
+What was written stays readable. Deleting, sharing a post with fewer people, reporting and blocking go on. Until step 5 the page
 opens, and a post is refused with a reason in words.
 
 ### Migration 0215 on a database in use
@@ -701,7 +707,7 @@ them, so they know listings and enquiries.
 - **The undo stops once a listing exists**, also one that ended, or a report or a decision about one, with
   `MARKET_LISTINGS_DOWN_REQUIRES_NO_ROWS`. From then on, repair forward.
 
-To open Market, once per environment. The database is at 0219 or later, the code that runs has `/pilot/market` and
+To open Market, once per environment. The database is at 0242 or later (before it, the id of a comment that isn't shown told whose listing closed), the code that runs has `/pilot/market` and
 `/pilot/safety/desk`, messages are switched on ("Opening the Inbox" above), and somebody is a moderator and looks at the desk. As `postgres`:
 `update public.surface_switches set is_on = true, changed_at = clock_timestamp() where kind in ('listing', 'listing_enquiry') and exists (select 1 from public.moderator_grants g where g.revoked_at is null and member_internal.moderator_refusal(g.actor_id) is null);`
 It must say `UPDATE 2`. `UPDATE 0` means that nobody can work at the desk.
@@ -1023,12 +1029,26 @@ a "Former member". It changes no table and no row, locks nothing, and its undo n
   the lift.
 - **The undo turns both back at once.**
 
+### Migration 0242 on a database in use
+
+0242 adds the lists that moderation needs before posts and comments are switched on ("Opening the Feed" above). It changes no table and adds one row, the
+allowance `moderate`. It locks nothing.
+
+- **Everybody can open one person's posts as a list**, visitors too. It shows what they could open one by one. Posts by a producer's page are left out for
+  everybody, and nothing says so.
+- **Only a moderator can open one person's comments as a list.** Somebody with very many comments below posts that the moderator can't open takes longest: 18,000 of
+  them, below 5,000 such posts, took 1.5 seconds on a test machine.
+- **A moderator's reports count under `moderate`, 120 an hour.** The other twenty are for members, and for them nothing changes.
+- **The id of a comment that isn't shown changes once.** A page that somebody had open still finds its place with the real one.
+- **Before the undo, switch `comment`, `listing` and `listing_enquiry` off.** After it, comments that aren't shown give their real id again. The undo may stop with
+  55P03 while somebody writes. Nothing has changed then, and it can be run again. Nothing that somebody wrote is lost. Somebody who was paging through comments just then may have to open the post again.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235`, `0236`, `0237`, `0238`, `0239`, `0240` and `0241`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235`, `0236`, `0237`, `0238`, `0239`, `0240`, `0241` and `0242`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] Public sign-up is off in Auth: `GET /auth/v1/settings` answers `"disable_signup": true`, also after the last change to Auth's settings.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
