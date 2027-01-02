@@ -12,7 +12,7 @@ vi.mock("next/headers", () => ({ cookies: async () => jar }));
 
 const ORIGIN = "http://127.0.0.1:3100", SERVER_KEY = "synthetic-server-key";
 const rpc = (name: string) => `POST /rest/v1/rpc/${name}`;
-const [FEED, POST_READ, COMMENTS, THEIRS, RECORDS, CREATE, ME] = ["read_feed", "read_post", "read_comments", "read_person_comments", "read_feed_records", "create_post", "read_my_membership"].map(rpc);
+const [FEED, POST_READ, COMMENTS, THEIRS, FOLLOWED, RECORDS, CREATE, ME] = ["read_feed", "read_post", "read_comments", "read_person_comments", "read_followed_pages", "read_feed_records", "create_post", "read_my_membership"].map(rpc);
 /** The same read for whoever is no member. */
 const publicOf = (name: string) => name.replace("/read_", "/public_");
 const [postId, commentId, memberId, mediaId, operationKey, third] = ["a1", "a2", "b1", "b2", "e1", "c3"].map((end) => `00000000-0000-4000-8000-0000000000${end}`);
@@ -45,17 +45,21 @@ const created = { ...saved, kind: "create_post", postId, postVersion: 1 };
 const at = "2026-12-27T10:00:00.000000Z";
 const author = { state: "member", memberId, handle: "ana_example", displayName: "Ana Example" };
 const likes = { count: 0, mine: false };
+const target = { kind: "producer_page", id: third };
 const shown = {
   postId, author, canChange: false, canDelete: false, postVersion: null, audience: "members", text: "A quiet red.", photos: [], wines: [], postedAt: at, changedAt: null, likes, comments: 1,
 };
 const bodies = {
   latest: { rows: [shown], next: "next page" },
+  following: { rows: [{ ...shown, audience: "followers" }], next: "next page" },
   person: { rows: [shown], next: null },
   wine: { rows: [shown], next: null },
   producer: { rows: [{ ...shown, author: { state: "page", pageId: third, name: "Clos Exemple" } }], next: null },
   post: { state: "shown", post: shown },
   comments: { rows: [{ state: "shown", commentId, author, isMine: false, text: "I liked it too.", replyTo: null, at, likes }], next: null },
   person_comments: { rows: [{ commentId, postId, text: "I liked it too.", at }], next: "next page" },
+  follow: { target, iFollow: true },
+  follows: { rows: [{ kind: "producer_page", pageId: third, name: "Clos Exemple", since: at }], next: "next page" },
   records: { rows: [
     { kind: "post", postId, asPage: third, audience: "everyone", text: null, photos: [{ mediaId, description: null }], wines: [{ wineId: third, editionId: null }], at, changedAt: at, hidden: true },
     { kind: "comment", commentId, postId, replyTo: null, text: "I liked it too.", at, hidden: false },
@@ -84,6 +88,11 @@ const READS = [
 const OWN_READS = [
   ["person_comments", `?view=person_comments&id=${memberId}`, THEIRS, { p_member_id: memberId, p_after: null }],
   ["person_comments", `?view=person_comments&id=${memberId}&after=next`, THEIRS, { p_member_id: memberId, p_after: "next" }],
+  ["following", "?view=following", FEED, { p_query: { view: "following" } }],
+  ["following", "?view=following&after=next", FEED, { p_query: { view: "following", after: "next" } }],
+  ["follow", `?view=follow&kind=producer_page&id=${third}`, FOLLOWED, { p_query: { view: "follow", ...target } }],
+  ["follows", "?view=follows", FOLLOWED, { p_query: { view: "follows" } }],
+  ["follows", "?view=follows&after=next", FOLLOWED, { p_query: { view: "follows", after: "next" } }],
   ["records", "?view=records", RECORDS, { p_after: null }],
   ["records", "?view=records&after=next", RECORDS, { p_after: "next" }],
 ] as const;
@@ -106,8 +115,10 @@ describe("what a person does with a post", () => {
     [{ kind: "change_audience", postId, expectedVersion: 1, audience: "only_me" }, { ...created, kind: "change_audience", postVersion: 2 }, { ...created, kind: "change_audience", postVersion: 3 }],
     [comment, { ...saved, kind: "add_comment", postId, commentId }, { ...saved, kind: "add_comment", postId: third, commentId }],
     [{ kind: "delete_comment", commentId }, { ...saved, kind: "delete_comment", commentId }, { ...saved, kind: "delete_comment", commentId: third }],
-  ])("goes whole to its own function, with their token and their key: $kind", async (command, answer, another) => {
-    const token = await signIn(), name = rpc(command.kind);
+    [{ kind: "follow", target }, { ...saved, kind: "follow", target }, { ...saved, kind: "unfollow", target }, "follow_page"],
+    [{ kind: "unfollow", target }, { ...saved, kind: "unfollow", target }, { ...saved, kind: "unfollow", target: { ...target, id: postId } }, "unfollow_page"],
+  ])("goes whole to its own function, with their token and their key: $kind", async (command, answer, another, calledAs: string = command.kind) => {
+    const token = await signIn(), name = rpc(calledAs);
     replies.set(name, says(answer));
     expect(await post(command)).toEqual({ status: 200, ...answer });
     expect(calls.map((call) => [call.what, call.token])).toEqual([["GET user", token], [name, token]]);
@@ -133,9 +144,9 @@ describe("what a person does with a post", () => {
   });
 
   it("says of what has no function yet that it isn't open, also to a visitor", async () => {
-    const item = { kind: "post", id: postId }, target = { kind: "producer_page", id: third };
+    const item = { kind: "post", id: postId };
     const later = [
-      { kind: "like", item }, { kind: "unlike", item }, { kind: "follow", target }, { kind: "unfollow", target },
+      { kind: "like", item }, { kind: "unlike", item },
       { kind: "change_post", postId, expectedVersion: 1, text: "Other words.", wines: [], shownWines: [], photos: null },
     ];
     const ask = async () => { for (const command of later) expect(await post(command), command.kind).toMatchObject({ status: 403, code: "SAFETY_NOT_OPEN" }); };
@@ -166,10 +177,12 @@ describe("what a person does with a post", () => {
       replies.set(CREATE, unsure);
       expect(await post(create)).toMatchObject({ status: 503, code: "FEED_UNCONFIRMED", message: UNSURE });
     }
-    replies.set(CREATE, missing("create_post"));
-    expect(await post(create)).toMatchObject({ status: 503, code: "not_ready" });
-    replies.set(CREATE, () => Response.json({ code: "PGRST202", message: "Could not find the function", details: null, hint: "Perhaps you meant to call the function public.create_post(p_key)" }, { status: 404 }));
-    expect(await post(create)).toMatchObject({ status: 503, code: "FEED_UNAVAILABLE", message: expect.stringContaining("this try changed nothing") as string });
+    for (const [command, name] of [[create, "create_post"], [{ kind: "follow", target }, "follow_page"]] as const) {
+      replies.set(rpc(name), missing(name));
+      expect(await post(command)).toMatchObject({ status: 503, code: "not_ready" });
+      replies.set(rpc(name), () => Response.json({ code: "PGRST202", message: "Could not find the function", details: null, hint: `Perhaps you meant to call the function public.${name}(p_key)` }, { status: 404 }));
+      expect(await post(command)).toMatchObject({ status: 503, code: "FEED_UNAVAILABLE", message: expect.stringContaining("this try changed nothing") as string });
+    }
   });
 
   it("asks nothing of the database for a visitor, another site or a broken request", async () => {
@@ -226,7 +239,7 @@ describe("reading the feed", () => {
     expect(calls.at(-1)?.body).toEqual(args);
     expect(calls.map((call) => call.token)).not.toContain(SERVER_KEY);
     // An answer for somebody else, of another view, or with more in it than the port allows is no answer.
-    for (const wrong of [raw(view, { accountId: third }), raw(view, { view: "following" }), raw(view, { body: { ...bodies[view], blocked: true } })]) {
+    for (const wrong of [raw(view, { accountId: third }), raw(view, { view: view === "following" ? "latest" : "following" }), raw(view, { body: { ...bodies[view], blocked: true } })]) {
       replies.set(name, says(wrong));
       expect(await get(query)).toMatchObject({ status: 503 });
     }
@@ -266,6 +279,9 @@ describe("reading the feed", () => {
       replies.set(THEIRS, says(whole("person_comments", { body })));
       expect(await get(`?view=person_comments&id=${memberId}`)).toMatchObject({ status: 503 });
     }
+    // Nor does it say of one producer whether they follow another.
+    replies.set(FOLLOWED, says(whole("follow", { body: { target: { ...target, id: postId }, iFollow: true } })));
+    expect(await get(`?view=follow&kind=producer_page&id=${third}`)).toMatchObject({ status: 503 });
   });
 
   it("asks a member's age before other people's words, but not before their own post", async () => {
@@ -355,13 +371,7 @@ describe("reading the feed", () => {
     }
   });
 
-  it.each(["?view=following", `?view=follow&kind=producer_page&id=${third}`, "?view=follows"])("isn't open yet: %s", async (query) => {
-    await signIn();
-    expect(await get(query, saidYes())).toMatchObject({ status: 403, code: "SAFETY_NOT_OPEN" });
-    expect(calls).toEqual([]);
-  });
-
-  it.each(["", "?view=toString", "?view=post", "?view=post&id=1", `?view=post&id=${postId}&id=${third}`, `?view=post&id=${postId}&accountId=1`, "?view=latest&after=", "?view=latest&after=next%00", `?view=comments&id=${postId}&after=%00`, "?view=latest&fromYear=2019&toYear=2015"])("is refused when no screen asks it: %s", async (query) => {
+  it.each(["", "?view=toString", "?view=post", "?view=post&id=1", `?view=post&id=${postId}&id=${third}`, `?view=post&id=${postId}&accountId=1`, "?view=latest&after=", "?view=latest&after=next%00", `?view=comments&id=${postId}&after=%00`, `?view=follow&kind=wine_page&id=${third}`, `?view=follow&id=${third}`, "?view=latest&fromYear=2019&toYear=2015"])("is refused when no screen asks it: %s", async (query) => {
     await signIn();
     expect(await get(query, saidYes())).toEqual({ status: 400, code: "FEED_REQUEST_INVALID", message: "Something in this request isn't right." });
     expect(calls).toEqual([]);

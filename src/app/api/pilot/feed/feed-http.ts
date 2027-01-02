@@ -1,4 +1,4 @@
-import { createFeedCommands, isConnected } from "@/adapters/pilot/feed/feed-commands";
+import { createFeedCommands, FUNCTIONS, isConnected } from "@/adapters/pilot/feed/feed-commands";
 import { feedRequestSchema, type FeedRequest } from "@/domains/pilot/feed/port";
 import { pinSession, type NoSession, type PinnedSession } from "@/lib/auth/pinned-session";
 import { isSameOrigin } from "@/lib/auth/session-http";
@@ -16,11 +16,11 @@ const NOTHING_DONE = "Terroir can't answer right now, and this try changed nothi
 /** It doesn't promise that a retry does nothing twice: closing the profile in between erases the keys. */
 const MAYBE_DONE = "We don't know if this went through. Try again in a moment.";
 
-/** The API found no such function, so nothing ran. The app may be ahead of the migration (0213 and 0214); a hint that names this very function means other arguments, a fault. */
-function neverRan(error: unknown, kind: string): Response | null {
+/** The API found no such function, so nothing ran. The app may be ahead of its migration; a hint that names this very function means other arguments, a fault. */
+function neverRan(error: unknown, name: string): Response | null {
   const cause = error instanceof MemberCallFailed ? error.cause as { code?: unknown; hint?: unknown } | undefined : undefined;
   if (cause?.code !== "PGRST202") return null;
-  return String(cause.hint).includes(`public.${kind}(`) ? unavailable(error, NOTHING_DONE) : notReady();
+  return String(cause.hint).includes(`public.${name}(`) ? unavailable(error, NOTHING_DONE) : notReady();
 }
 
 /** POST /api/pilot/feed. The body never says who is asking: that is the owner of the session, as Auth names them now. */
@@ -40,7 +40,7 @@ export async function commandFeed(request: Request): Promise<Response> {
     const result = await createFeedCommands({ accountId: session.user.id, rpc: callsAs(session.accessToken) }).run(asked);
     return result.ok ? Response.json(result.value, { headers: NO_STORE }) : refuse(result.code);
   } catch (error) {
-    const missing = neverRan(error, asked.command.kind);
+    const missing = neverRan(error, FUNCTIONS[asked.command.kind]);
     if (missing) return missing;
     if (error instanceof MemberCallFailed && error.nothingDone) return unavailable(error, NOTHING_DONE);
     return unavailable(error, MAYBE_DONE, "FEED_UNCONFIRMED");
