@@ -9,8 +9,6 @@ export const CLUB_PAGE = "/pilot/clubs/club";
 export const clubHref = (clubId: string, show?: "edit" | "people") => `${CLUB_PAGE}?id=${clubId}${show ? `&show=${show}` : ""}`;
 /** The chat of everybody who is in the club. */
 export const roomHref = (clubId: string) => `/pilot/inbox/chat?club=${clubId}`;
-/** A club has no chat before the migration `club_rooms`. Until then nothing leads to one. */
-export const chats = { ready: false };
 
 export const ACCESS_WORDS: Record<ClubAccess, string> = { public: "Open to everyone", request: "Ask to join", private: "Private" };
 export const membersWords = (members: number) => (members === 1 ? "1 member" : `${members.toLocaleString("en-US")} members`);
@@ -42,11 +40,14 @@ export const BACK_WORDS: Record<ClubAccess | "hidden", string> = {
   private: "You won’t see it any more. To come back, you need a new invite.",
   hidden: "You may not be able to come back, even when the club is up again.",
 };
+/** For who is in the club. The chat begins anew for somebody who comes back, and no page leads them to an older message, also to report it. */
+export const CHAT_GONE = "You won’t find what was written in the club’s chat any more, even if you come back.";
+export const CHAT_FIRST = "What you wrote there stays. If a message there should be reported or deleted, do that first.";
 /** For a no to an invite of a club that isn't private. Somebody who was put out before can't come in without one, and isn't told so. */
 export const NEW_INVITE = "You may need a new invite to come in later.";
 
 /** What closing means. While a moderator has the club down, nobody reads it. */
 export const CLOSE_WORDS = {
-  open: "Nobody can join or change the club any more, and it can’t be opened again. Its members can still read it.",
-  hidden: "Nobody can join or change the club any more, and it can’t be opened again.",
+  open: "Nobody can join, change the club or write in its chat any more, and it can’t be opened again. Its members can still read it.",
+  hidden: "Nobody can join, change the club or write in its chat any more, and it can’t be opened again.",
 } as const;

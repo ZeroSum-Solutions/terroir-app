@@ -1,5 +1,5 @@
 import { act } from "react";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { mount } from "@/test/render";
 
@@ -7,7 +7,6 @@ import {
   alertText, ana, bo, button, buttons, comeBack, cy, eachTest, focused, goTo, holdBack, isCommand, isRead, link, loseAccount, member, noAnswer, press, refusal, router, said, section,
   settle, signIn, stopClock, uuid,
 } from "../clubs-test-helpers";
-import { chats } from "../clubs-words";
 import { ClubScreen } from "./club-screen";
 
 vi.mock("next/navigation", async () => (await import("../clubs-test-helpers")).navigation);
@@ -194,7 +193,7 @@ describe("getting in and out", () => {
     expect(page.textContent).toContain("2 members");
     expect(link("Members")?.getAttribute("href")).toContain("&show=people");
     await press("Leave the club");
-    expect([kinds(), said(), focused()]).toEqual([["join_club"], "", "Leave the club? The club is open to everyone right now, but that can change."]);
+    expect([kinds(), said(), focused()]).toEqual([["join_club"], "", "Leave the club? The club is open to everyone right now, but that can change. You won’t find what was written in the club’s chat any more, even if you come back. What you wrote there stays. If a message there should be reported or deleted, do that first."]);
     await press("Stay");
     expect(document.activeElement).toBe(button("Leave the club"));
     await press("Leave the club");
@@ -204,9 +203,6 @@ describe("getting in and out", () => {
 
   it("leads those who are in the club to its room, also once it is closed, and nobody else", async () => {
     const { server } = here, clubId = await server.start("request"), room = () => link("Open the club’s chat")?.getAttribute("href") ?? null, its = `/pilot/inbox/chat?club=${clubId}`;
-    const before = chats.ready;
-    onTestFinished(() => { chats.ready = before; });
-    chats.ready = true;
     await open(clubId);
     expect(room()).toBeNull();
     await press("Ask to join");
@@ -224,10 +220,6 @@ describe("getting in and out", () => {
     await server.run(ana, { kind: "close_club", clubId });
     await signIn(server, bo);
     expect([place(), room()]).toEqual([expect.stringMatching(/^You’re a member/), its]);
-    // Before clubs have chats, nothing leads to one.
-    chats.ready = false;
-    await comeBack();
-    expect([place(), room()]).toEqual([expect.stringMatching(/^You’re a member/), null]);
   });
 
   it("says who decides, asks where an organiser says yes, and takes the request back", async () => {
@@ -257,7 +249,7 @@ describe("getting in and out", () => {
     expect(buttons()).toEqual(["Accept the invite", "Say no", "Report"]);
     await press("Accept the invite");
     await press("Leave the club");
-    expect(focused()).toBe("Leave the club? You won’t see it any more. To come back, you need a new invite.");
+    expect(focused()).toBe("Leave the club? You won’t see it any more. To come back, you need a new invite. You won’t find what was written in the club’s chat any more, even if you come back. What you wrote there stays. If a message there should be reported or deleted, do that first.");
     await press("Leave");
     expect([page.textContent, focused()]).toEqual(["ClubYou left the club.All clubs", "You left the club."]);
     // By the next check the words may be untrue, so the reason takes their place.
@@ -311,7 +303,7 @@ describe("getting in and out", () => {
     await open(clubId);
     await server.run(ana, { kind: "save_club", clubId, expectedVersion: 1, name: "Tuesday Tasters", about: null, area: null, access: "private" });
     await press("Leave the club");
-    expect(document.querySelector("[data-question]")?.textContent).toBe("Leave the club? You won’t see it any more. To come back, you need a new invite.");
+    expect(document.querySelector("[data-question]")?.textContent).toBe("Leave the club? You won’t see it any more. To come back, you need a new invite. You won’t find what was written in the club’s chat any more, even if you come back. What you wrote there stays. If a message there should be reported or deleted, do that first.");
     // And no more when there is nothing left to leave.
     await server.run(ana, { kind: "remove_person", clubId, memberId: member(bo), from: "member" });
     await comeBack();
@@ -336,7 +328,7 @@ describe("getting in and out", () => {
     await press("Join this club");
     expect([said(), place(), buttons()]).toEqual(["You’re in.", "You’re a member", ["Report"]]);
     await release();
-    expect(place()).toBe("You’re a memberMembersLeave the club");
+    expect(place()).toBe("You’re a memberOpen the club’s chatMembersLeave the club");
     await press("Leave the club");
     here.server.nextRead = [noAnswer()];
     await press("Leave");
@@ -364,7 +356,7 @@ describe("getting in and out", () => {
     await comeBack();
     await release();
     // The card says already where they are, and it took the focus of the button that went.
-    expect([said(), place(), focused()]).toEqual(["You’re in.", "You’re a memberMembersLeave the club", place()]);
+    expect([said(), place(), focused()]).toEqual(["You’re in.", "You’re a memberOpen the club’s chatMembersLeave the club", place()]);
   });
 
   it("says no more what was done when the club says otherwise", async () => {
@@ -436,7 +428,7 @@ describe("the offer to run a club", () => {
     expect([said(), link("Bo") !== null, buttons()]).toEqual(["You run this club now.", true, ["Leave the club", "Report"]]);
     expect([link("Members and requests") !== null, link("Change the club")?.getAttribute("href")?.endsWith("&show=edit"), page.textContent?.includes("You’re the only organiser")]).toEqual([true, true, false]);
     await press("Leave the club");
-    expect(focused()).toBe("Leave the club? You won’t run it any more. The club is open to everyone right now, but that can change.");
+    expect(focused()).toBe("Leave the club? You won’t run it any more. The club is open to everyone right now, but that can change. You won’t find what was written in the club’s chat any more, even if you come back. What you wrote there stays. If a message there should be reported or deleted, do that first.");
   });
 
   it("can be answered once", async () => {
@@ -490,7 +482,7 @@ describe("the offer to run a club", () => {
     here.server.signedIn = ana;
     const page = await open(await here.server.start("public"));
     await press("Close the club");
-    expect([kinds(), focused()]).toEqual([[], "Close the club? Nobody can join or change the club any more, and it can’t be opened again. Its members can still read it."]);
+    expect([kinds(), focused()]).toEqual([[], "Close the club? Nobody can join, change the club or write in its chat any more, and it can’t be opened again. Its members can still read it."]);
     await press("Keep it open");
     expect(document.activeElement).toBe(button("Close the club"));
     await press("Close the club");
@@ -498,9 +490,9 @@ describe("the offer to run a club", () => {
     await press("Close it for good");
     expect(place()).toBe("You run this club");
     await release();
-    expect([said(), page.textContent?.includes("Porto · Closed · 1 member"), place()]).toEqual(["The club is closed.", true, "You run this clubMembersLeave the club"]);
+    expect([said(), page.textContent?.includes("Porto · Closed · 1 member"), place()]).toEqual(["The club is closed.", true, "You run this clubOpen the club’s chatMembersLeave the club"]);
     await press("Leave the club");
-    expect(focused()).toBe("Leave the club? You won’t run it any more. This club is closed. If you leave, you can’t read it any more.");
+    expect(focused()).toBe("Leave the club? You won’t run it any more. This club is closed. If you leave, you can’t read it or its chat any more. What you wrote there stays. If a message there should be reported or deleted, do that first.");
   });
 });
 
@@ -512,7 +504,7 @@ describe("when something goes wrong", () => {
     await press("Join this club");
     expect([alertText()?.includes("we don’t know if this was saved"), focused()]).toEqual([true, alertText()]);
     await release();
-    expect([alertText(), place()]).toEqual(["We didn’t get a clear answer, so we looked again. This page shows how it is now.", `You’re a member${alertText()}MembersLeave the club`]);
+    expect([alertText(), place()]).toEqual(["We didn’t get a clear answer, so we looked again. This page shows how it is now.", `You’re a member${alertText()}Open the club’s chatMembersLeave the club`]);
   });
 
   it("says once that there is no connection, not in two places", async () => {

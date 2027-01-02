@@ -379,7 +379,7 @@ describe("somebody whose age answer is missing, for whom no club opens", () => {
     expect([rows("Your clubs"), section("Your clubs")?.querySelector("a"), link("Open your profile") !== null]).toEqual([["Garage RedsYou asked to joinTake back your request", "Porto PoursYou’re a memberLeave the club"], null, true]);
     expect([...document.querySelectorAll('[role="group"]')].map((one) => document.getElementById(one.getAttribute("aria-labelledby")!)?.textContent)).toEqual(["Garage RedsYou asked to join", "Porto PoursYou’re a member"]);
     await press("Leave the club");
-    expect(focused()).toBe("Leave the club? The club is open to everyone right now, but that can change.");
+    expect(focused()).toBe("Leave the club? The club is open to everyone right now, but that can change. You won’t find what was written in the club’s chat any more, even if you come back. What you wrote there stays. If a message there should be reported or deleted, do that first.");
     await press("Leave");
     expect([rows("Your clubs").length, said().split("|")[0]]).toEqual([1, "You left the club."]);
     await press("Take back your request");
@@ -444,7 +444,7 @@ describe("somebody whose age answer is missing, for whom no club opens", () => {
     here.server.clubs.members.get(member(bo))!.ageConfirmed = false;
     await open();
     await press("Leave the club");
-    expect(focused()).toBe("Leave the club? This club is closed. If you leave, you can’t read it any more.");
+    expect(focused()).toBe("Leave the club? This club is closed. If you leave, you can’t read it or its chat any more. What you wrote there stays. If a message there should be reported or deleted, do that first.");
     const release = holdBack(isRead("mine"));
     await press("Leave");
     expect(rows("Your clubs")).toEqual(["Porto Pours"]);
@@ -471,7 +471,7 @@ describe("a club that a moderator took down, which has no page any more", () => 
     await open();
     expect(rows("Your clubs")).toEqual([`${DOWN}You’re a member · since December 26, 2026Leave the club`]);
     await press("Leave the club");
-    expect(focused()).toBe("Leave the club? You may not be able to come back, even when the club is up again.");
+    expect(focused()).toBe("Leave the club? You may not be able to come back, even when the club is up again. You won’t find what was written in the club’s chat any more, even if you come back.");
     const release = holdBack(isRead("mine"));
     await press("Leave");
     expect(rows("Your clubs")).toEqual([DOWN]);
@@ -709,7 +709,7 @@ describe("a club that a moderator took down, which has no page any more", () => 
     here.server.clubs.hide(await here.server.start("public", "Porto Pours"));
     await open();
     await press("Close the club");
-    expect(focused()).toBe("Close the club? Nobody can join or change the club any more, and it can’t be opened again.");
+    expect(focused()).toBe("Close the club? Nobody can join, change the club or write in its chat any more, and it can’t be opened again.");
     await press("Close it for good");
     expect([said().split("|")[0], buttons()]).toEqual(["The club is closed.", ["Leave the club", "Search"]]);
   });
