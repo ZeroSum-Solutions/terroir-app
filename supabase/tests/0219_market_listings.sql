@@ -5,7 +5,7 @@
 set local terroir.forward_suite = 'on';
 do $forward_suite$ begin if current_setting('terroir.forward_suite', true) is distinct from 'on' then raise exception 'FORWARD_SUITE_OUTSIDE_TRANSACTION'; end if; end $forward_suite$;
 select no_plan();
-truncate public.listing_offers,public.listing_enquiries,public.listings;
+truncate public.listing_history,public.listing_offers,public.listing_enquiries,public.listings;
 delete from public.moderator_grants;
 \ir fixtures/0154_physical_stock.sql
 
@@ -139,7 +139,7 @@ select is(pg_temp.try(1,41,pg_temp.new('b2')),'23505 MARKET_KEY_CONFLICT','and n
 select is(pg_temp.bottle(1,pg_temp.id('b1'))->>'state','listed','the form knows');
 select is(pg_temp.try(1,42,c),want,w) from (values
  (pg_temp.new('b1'),'PT409 MARKET_BOTTLE_LISTED','it is listed once'),(pg_temp.new('bare'),'PT409 MARKET_WINE_NEEDED','a bottle without a page'),
- (pg_temp.new('b2')||jsonb_build_object('bottleId',pg_temp.key(900)),'42501 MARKET_NOT_FOUND','no such bottle'),(pg_temp.new('b2')||jsonb_build_object('historyIds',jsonb_build_array(pg_temp.key(1))),'PT409 MARKET_HISTORY_CHANGED','history is not shared yet'),
+ (pg_temp.new('b2')||jsonb_build_object('bottleId',pg_temp.key(900)),'42501 MARKET_NOT_FOUND','no such bottle'),(pg_temp.new('b2')||jsonb_build_object('historyIds',jsonb_build_array(pg_temp.key(1))),'PT409 MARKET_HISTORY_CHANGED','an entry that isn''t in the history of the bottle'),
  (pg_temp.new('b2','{"amountMinor":"180.5","currency":"EUR"}'),'22023 MARKET_REQUEST_INVALID','a price in parts'),(pg_temp.new('b2','{"amountMinor":"x","currency":"EUR"}'),'22023 MARKET_REQUEST_INVALID','a price in letters'),
  (pg_temp.new('b2','{"amountMinor":18000,"currency":"EUR"}'),'22023 MARKET_REQUEST_INVALID','a price as a number'),(pg_temp.new('b2',pg_temp.price('0')),'22023 MARKET_REQUEST_INVALID','nothing as a price'),
  (pg_temp.new('b2',pg_temp.price('1','XXX')),'22023 MARKET_REQUEST_INVALID','a currency we do not know'),(pg_temp.new('b2',null,' x'),'22023 MARKET_REQUEST_INVALID','a note with a space before it'),
@@ -291,7 +291,7 @@ select is(pg_temp.after('select pg_temp.as_user(1);select public.close_membershi
 create function pg_temp.report(who integer,k integer,p_kind text,p_item uuid) returns text language plpgsql as $$ begin perform pg_temp.as_user(who);perform public.report_content(pg_temp.key(k),p_kind,p_item,'spam',null);return 'reported';exception when others then return sqlerrm;end $$;
 select is(pg_temp.report(who,k,kind,item),want,w) from (values(3,72,'listing',pg_temp.id('l1'),'reported','a member reports a listing'),(1,73,'listing_enquiry',pg_temp.id('q2'),'reported','the seller reports an enquiry'),
  (3,74,'listing_enquiry',pg_temp.id('q2'),'SAFETY_NOT_FOUND','nobody else can'),(8,75,'listing',pg_temp.id('l1'),'reported','whom the seller blocked still may')) v(who,k,kind,item,want,w);
-select is((select item_text from public.content_reports where kind='listing' order by number limit 1),E'Suite 0219 Hill 2020\nEUR 180.00\nBought on release','the desk gets the words and the price');
+select is((select item_text from public.content_reports where kind='listing' order by number limit 1),E'Wine: Suite 0219 Hill 2020\nPrice: EUR 180.00\nNote: Bought on release','the desk gets the words and the price');
 select is((select 'a member '||bool_or(member_internal.is_party(pg_temp.actor(2),'listing',pg_temp.id('l1')))||', another '||bool_or(member_internal.is_party(pg_temp.actor(4),'listing',pg_temp.id('l1')))||', the seller '||bool_or(member_internal.is_party(pg_temp.actor(1),'listing_enquiry',pg_temp.id('q2')))),'a member true, another false, the seller true','who asked can not judge it');
 select is(pg_temp.after('select pg_temp.hide(''listing'',pg_temp.id(''l1''))','select pg_temp.sees(2,pg_temp.id(''l1''))||'' ''||pg_temp.sees(1,pg_temp.id(''l1''))||'' ''||(pg_temp.mine(1)#>>''{rows,0,own,hidden}'')||'' ''||pg_temp.try(1,76,pg_temp.accept(pg_temp.id(''o2'')))||'' ''||pg_temp.try(1,77,pg_temp.finish(pg_temp.id(''l1'')))'),
  'MARKET_NOT_FOUND MARKET_NOT_FOUND true 42501 MARKET_NOT_FOUND ok','a hidden one is gone, says so to its seller, and can only be taken down');

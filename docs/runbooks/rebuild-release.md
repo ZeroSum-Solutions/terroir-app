@@ -977,7 +977,7 @@ functions of 0235 and `give_notices` of 0233. No stored row changes. It holds `m
 0237 lets a person write down what they know of a bottle's past. It adds one empty table and one function for signed-in people, and replaces two functions that read a
 bottle's history. No stored row changes. It points new keys at `physical_bottles` and `actors`, and holds both for a moment: nobody can record stock then, join or change an account.
 
-- **A claim is the owner's word and never evidence.** It has no part in stock, in a listing or in a page that somebody else sees. Show it as their word wherever it is read.
+- **A claim is the owner's word and never evidence.** It has no part in stock, and nobody else sees one before 0245, where a seller can show it with a listing. Show it as their word wherever it is read.
 - **Nothing in `bottle_claims` is ever changed or deleted**, also when the profile closes. A row can hold words about other people, such as who gave the bottle. So
   treat the table as private, and never copy it into a log or an export for somebody else.
 - **The undo stops once anybody said something**, with `BOTTLE_CLAIMS_DOWN_REQUIRES_NO_ROWS`. Its down file may stop with `55P03`: it has changed nothing then, run it again.
@@ -1076,17 +1076,37 @@ and no row, and it locks none. Three inner functions go and others take their pl
 - **What a wine's page says of itself is now what its own page says.** A page from the catalog is no longer "Added by a member", and its vintages from the catalog have no entry of
   their own. So some stories get shorter, and that of one such vintage can be empty. After two pages were merged, the page and each year stand under the earliest day.
 - **The list of watched wines asks who may read once for each writer, page and club.** With 20,000 new entries by 2,000 people in 200 wines, the most that it counts, it took
-  1.7 seconds here instead of 3.9. By 20,000 different people it would still take about 4. With 20,000 new reviews of wines whose pages were merged it took 2 seconds
-  instead of 16. Only somebody who reviewed both pages still costs a question for each review, and some 10,000 of those in one list would reach the 8 seconds after
-  which a call is stopped. What a moderator hides leaves the list at once, as before.
+  1.7 seconds here instead of 3.9. By 20,000 different people it took about 4, and up to 7.5 in a second test that went through the app. That is close to the 8 seconds after
+  which a call is stopped. With 20,000 new reviews of wines whose pages were merged it took 2 seconds instead of 16. Only somebody who reviewed both pages still costs a
+  question for each review, and some 10,000 of those in one list would reach the 8 seconds. What a moderator hides leaves the list at once, as before.
 - **The undo loses nothing and refuses nothing.** Tastings and lessons stay where they were written and are gone from the stories.
+
+### Migration 0245 on a database in use
+
+0245 lets a seller show lines of a bottle's history with its listing. It adds one empty table and replaces four functions. No stored row changes. It points a new key at
+`listings`, and holds that table for a moment, 0.01 seconds with 50,000 listings here. Nobody can list a bottle then, or change or end a listing. Opening or taking out a listed bottle, correcting
+its year and closing a profile wait too. Reading, asking and offering go on.
+
+- **A listing holds a copy, and only what its seller ticked.** What the seller corrects or takes back afterwards changes no listing until they save it again. So after a
+  complaint about such a line look at `listing_history`, and not at the history of the bottle.
+- **The copy leaves out what stays private**: places and racks, costs, notes, amounts, hours, and older words. `listing_history.entry_id` is for the seller alone. Bottles that were
+  added together share one, so never give it out: it would show which listings belong together.
+- **A claim is the seller's word and no evidence**, on a listing too. Terroir vouches only for the lines without a `confidence`, and of those only for the day it wrote them down.
+- **The lines go where the note goes**: into a report, out of sight when the listing ends, and away for good when the seller's profile closes. Hiding a listing hides them.
+- **In the text of a report each line of a listing has a name in front now**: the wine, the price, the note, and of the history who says it. A line that starts with `> ` goes on with the
+  seller's own words, whatever it claims to be. A copy made before 0245 has neither, so a listing that did not change can show as two versions.
+- **The undo stops once a listing shows a line**, also one that ended, with `LISTING_HISTORY_DOWN_REQUIRES_NO_ROWS`. From then on, repair forward. Its down file may stop with `55P03`:
+  it has changed nothing then, run it again. A command of Market, a page of a listing or a report that waits while the undo goes in can fail once. It saves nothing, and works when it
+  is sent again.
+- **Take 0245 back before 0237, 0233 or 0231.** Nothing stops those from going first. Without 0237 a save that names a line fails. Without 0233 it is refused, and a save that
+  names none leaves the old lines on show. Without 0231 a report no longer copies the lines, and the undo of 0245 stops because `post_items` is gone.
 
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235`, `0236`, `0237`, `0238`, `0239`, `0240`, `0241`, `0242`, `0243` and `0244`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235`, `0236`, `0237`, `0238`, `0239`, `0240`, `0241`, `0242`, `0243`, `0244` and `0245`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] Public sign-up is off in Auth: `GET /auth/v1/settings` answers `"disable_signup": true`, also after the last change to Auth's settings.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
