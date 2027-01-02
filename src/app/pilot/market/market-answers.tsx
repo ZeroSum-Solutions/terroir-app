@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 
+import { Moved } from "../safety/settled-press";
 import { PRIMARY_LINK, useLeaveGuardWithWords } from "../setup/setup-api";
 import { focusIsFree, useFocusKept, useNoSheets } from "./focus";
 import { ClearedMore, HOLDS, KeepingProvider, TypedWords, type Keep, type Unsent } from "./held-words";
@@ -16,10 +17,12 @@ import { AppLink, BesideLink, COLLECTION, RISK_NOTICE, TEXT_LINK } from "./marke
 export const signInHere = () => `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
 
 export function Failed({ words, onRetry }: { words: string; onRetry: () => void }) {
+  // This goes as soon as it is pressed, and what stands below it comes up under the finger.
+  const moved = useContext(Moved);
   return (
     <div className="grid justify-items-start gap-sm rounded-card bg-risk-wash p-md">
       <p role="alert" className="text-control text-risk-ink">{words}</p>
-      <PressButton onClick={onRetry}>Try again</PressButton>
+      <PressButton onClick={() => { moved(); onRetry(); }}>Try again</PressButton>
     </div>
   );
 }
