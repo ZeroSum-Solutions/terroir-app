@@ -149,10 +149,12 @@ describe("the open pages of a list", () => {
 
   it("knows its page by the address, however that is spelled, and each list by its name", () => {
     window.history.replaceState(null, "", "/pilot/rows?text=old%20vines#here");
+    const places = window.history.length;
     openPages("rows", "/pilot/rows?text=old+vines").keep(2);
     openPages("rows", "/pilot/rows?text=old").keep(4);
+    openPages("rows", "/pilot/other?text=old+vines").keep(3);
     openPages("others", "/pilot/rows?text=old+vines").keep(5);
-    expect([window.history.state, window.location.hash]).toEqual([{ rowsPages: 2, othersPages: 5 }, "#here"]);
+    expect([window.history.state, window.location.hash, window.history.length]).toEqual([{ rowsPages: 2, othersPages: 5 }, "#here", places]);
     expect(openPages("rows", "/pilot/rows?text=old").before()).toBe(1);
   });
 });
