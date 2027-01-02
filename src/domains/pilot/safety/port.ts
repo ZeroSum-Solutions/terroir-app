@@ -106,7 +106,7 @@ const words = z.string().trim().min(1).max(1000)
 /** Every kind of item `can_see` will answer for: the singular of its table's name, and what a screen calls it. */
 export const ITEM_KINDS = {
   member_profile: "profile", wine_page: "wine page", storage_unit: "storage map", wine_review: "review", wine_price: "price", post: "post",
-  comment: "comment", message: "message", producer_page: "producer page", club: "club", club_event: "event",
+  comment: "comment", message: "message", producer_page: "producer page", club: "club", club_event: "tasting",
   event_note: "tasting note", listing: "listing", listing_enquiry: "enquiry", lesson: "lesson",
 } as const;
 export type ItemKind = keyof typeof ITEM_KINDS;

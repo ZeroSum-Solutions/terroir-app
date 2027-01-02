@@ -464,7 +464,7 @@ describe("reports and decisions", () => {
     ]);
   });
 
-  it("writes an event and a post as a person would", () => {
+  it("writes an enquiry and a post as a person would", () => {
     const words = (kind: "listing_enquiry" | "post") => noticeWords({ action: "warn", kind, madeAt: null, until: null });
     expect([words("listing_enquiry"), words("post")]).toEqual(["A moderator warned you about an enquiry of yours.", "A moderator warned you about a post of yours."]);
   });

@@ -10,7 +10,7 @@ type Suspension = NonNullable<SafetyRead<"standing">["suspension"]>;
 export const when = (at: string) => readingTime(at).replace(/^(Today|Yesterday),/, (word) => word.toLowerCase());
 
 export const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-/** "a post", "an event". */
+/** "a post", "an enquiry". */
 export const aKind = (kind: ItemKind) => `${/^[aeiou]/.test(ITEM_KINDS[kind]) ? "an" : "a"} ${ITEM_KINDS[kind]}`;
 
 export const because = (rule: Reason) => `Reason: ${REASONS[rule].toLowerCase()}.`;
