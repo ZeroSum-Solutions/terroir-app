@@ -50,7 +50,8 @@ import { PRODUCER_ROLES } from "./rules";
  *     but the same file is stored as the same bytes. Somebody who compares can match it with one that its uploader shows
  *     elsewhere. That hint stays, and the form says so.
  *   - A photo leaves the page while its uploader's consent is withdrawn, and for good with their account or when they delete it,
- *     also after they left the team. Somebody who watches both can see the two go at one moment. That hint stays.
+ *     also after they left the team. Somebody who watches both can see the two go at one moment, and a manager whose form still
+ *     lists it learns which it was: one that is deleted is MEDIA_NOT_FOUND. That hint stays.
  *   - When the last manager closes their profile, the page shows as unclaimed at that moment. That hint stays too.
  * STANDING. A command that adds, changes or sends takes its locks and then asks `assert_can_act` once, before any other check,
  *   for the signed-in person alone, with the action named beside it below and the kind `producer_page`. What another person
@@ -162,8 +163,9 @@ export const producerCommandSchema = z.discriminatedUnion("kind", [
   /**
    * A manager, `producer_edit`. It replaces what is there. `placeId` is their own place when the form opened: a form from an
    * earlier team is PRODUCER_STALE, as is another version, and both are checked first. A name with another key is
-   * PRODUCER_REQUEST_INVALID. `photos` left out stay as they are, and so do those that are what this manager sees on the page
-   * already; otherwise `attach_media` takes them. When nothing differs it is `unchanged`: the same version and no history row.
+   * PRODUCER_REQUEST_INVALID. `photos` left out stay as they are. So do those that are what this manager sees on the page
+   * already, when all of `shown` is among them; otherwise `attach_media` takes them. It asks what they see and never what the page
+   * holds, or the answer would tell them of a photo that is hidden. When nothing differs it is `unchanged`: no history row.
    */
   z.strictObject({
     ...onPage("save_page"), placeId: id, expectedVersion: positive, name: producerNameSchema, region: regionSchema.nullable(), about: words.nullable(),
@@ -370,17 +372,17 @@ export interface ProducersPort {
  *   public_producers(query) answers `directory`, `page` (its `me` is null), `wines` and `of_wine`, to `service_role` alone. The
  *     server asks it after the age check, for a visitor and for an account that has not joined or is turned off.
  * INTERNAL, for other lanes: page_role(member, page) is `manager`, `writer` or null, on the team that runs the page now;
- *   page_team(page) is that team's id, or null. Safety's `item_facts`, `can_see`, `could_open` and `is_party` know pages. For a
- *   page, `item_facts` gives the name, the region and `about`, and as its author whoever saved it last, or else added it.
- *   Since 0232, for what is written as a page: assert_page_act(member, page, act) raises what `pageActRefusal` says, and holds
- *   the page until the transaction ends; page_shows(viewer, page, team) says whether what that team wrote shows to somebody; and
- *   note_page_act(team, act, member, item) writes the row of the history.
+ *   page_team(page) is that team's id, or null. Safety's `item_facts`, `can_see`, `could_open` and `is_party` know pages. For
+ *   a page, `item_facts` gives the name, the region, `about` and the photos, and as its author whoever saved it last, or else
+ *   added it. Since 0232, for what is written as a page: assert_page_act(member, page, act) raises what `pageActRefusal` says,
+ *   and holds the page until the transaction ends; page_shows(viewer, page, team) says whether what that team wrote shows to
+ *   somebody; and note_page_act(team, act, member, item) writes the row of the history.
  * LOCKS. The account, then the two people (`lock_pair`) where a command names one, then the page, or several in order of id,
- *   then places. Everything about one page's claims, team and invitations goes under its lock, so two claims are never both
- *   accepted, and two managers who step down at once never leave a team without one. `add_page` takes one on the key and the
- *   country. Closing a profile updates its own row first, so that it meets `lock_pair` there. Only then does it lock its pages in
- *   order of id, and end its places, claims and invitations.
- * FOR LATER, whoever connects chats, photos or notices. Posts do it since 0232, lessons since 0243, and the label of a review
+ *   then places, and its photos last, in order of id. Everything about one page's claims, team and invitations goes under its
+ *   lock, so two claims are never both accepted, and two managers who step down at once never leave a team without one.
+ *   `add_page` takes one on the key and the country. Closing a profile updates its own row first, so that it meets `lock_pair`
+ *   there. Only then does it lock its pages in order of id, and end its places, claims and invitations.
+ * FOR LATER, whoever connects chats or notices. Posts do it since 0232, lessons since 0243, and the label of a review
  *   since 0222:
  *   - What is written as a page asks `assert_page_act`, so a post and the removal of its writer never pass each other. To write a
  *     message, `lock_pair` with the person who wrote to the page comes before that, and a look for a block between the two after it.

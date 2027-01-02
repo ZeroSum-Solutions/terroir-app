@@ -53,7 +53,7 @@ export interface ProducersWorld {
   addWine(producer: string, name: string): Promise<string>;
   mergeWines(goes: string, stays: string): Promise<void>;
   addPhoto(accountId: string, used?: boolean): Promise<string>;
-  /** Its owner deletes it, so it leaves every page. */
+  /** Its owner deletes it, so it leaves every page and can't be put on one. */
   deletePhoto(mediaId: string): Promise<void>;
   /** What Feed does for a reader. Its answer for a page that can't be opened is FEED_NOT_FOUND. */
   follow(accountId: string, pageId: string): Promise<ProducerAnswer<void>>;
@@ -99,7 +99,7 @@ export abstract class HeldWorld implements ProducersWorld {
   protected invites: Invite[] = [];
   protected readonly rows: Row[] = [];
   protected readonly wines = new Map<string, Wine>();
-  /** Who uploaded each, and what uses it: a page's id, or something of the person's own. */
+  /** Who uploaded each, and whether anything uses it, a page or something of the person's own. */
   protected readonly photos = new HeldPhotos((accountId) => !this.accounts.get(accountId)!.consented);
   protected readonly follows = new Set<string>();
   private readonly blocks = new Set<string>();
@@ -133,7 +133,7 @@ export abstract class HeldWorld implements ProducersWorld {
     profile.closed = true;
     if (!withAccount) return;
     this.accounts.get(accountId)!.disabled = true;
-    for (const page of this.pages.values()) this.photos.put(page, page.photos.filter(({ mediaId }) => this.photos.ownerOf(mediaId) !== accountId));
+    this.photos.delete(this.pages.values(), (_, owner) => owner === accountId);
   }
 
   async block(byAccount: string, ofAccount: string) {
@@ -166,10 +166,8 @@ export abstract class HeldWorld implements ProducersWorld {
   }
   async mergeWines(goes: string, stays: string) { this.wines.get(goes)!.into = stays; }
   async addPhoto(accountId: string, used = false) { return this.photos.add(accountId, used); }
-  async deletePhoto(mediaId: string) {
-    // It locks no page, so the version stays.
-    for (const page of this.pages.values()) if (page.photos.some((photo) => photo.mediaId === mediaId)) this.photos.put(page, page.photos.filter((photo) => photo.mediaId !== mediaId));
-  }
+  /** It locks no page, so the version stays. */
+  async deletePhoto(mediaId: string) { this.photos.delete(this.pages.values(), (one) => one === mediaId); }
 
   async writePost(accountId: string, pageId: string, size: Size = "everyone") { return this.writeAs("post", accountId, pageId, size); }
   /** It only takes something back, so a suspension and a hidden page stop its writer no more than they stop a deletion. */

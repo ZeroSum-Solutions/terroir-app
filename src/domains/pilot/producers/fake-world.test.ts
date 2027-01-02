@@ -9,7 +9,7 @@ import { hands, nobody, refused, stage, type Hands, type Said } from "./fake-sta
 
 /** Standing, what the page says, who acted, wines, lists and requests. The adapter runs the same rules on the local database. */
 function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) {
-  const { world, visitor, own, member, add, claim, decide, endTeam, withTeam, page, save, photo, team, acts, invite, post } = stage(createWorld);
+  const { world, visitor, own, member, add, claim, decide, endTeam, joinTeam, withTeam, page, save, photo, team, acts, invite, post } = stage(createWorld);
 
   describe("standing", () => {
     it.each([
@@ -141,9 +141,24 @@ function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld
       await save(mia, pageId, { photos: { photos: [await photo(mia)], shown: [] } });
       await world().closeProfile(mia.accountId);
       expect((await page(visitor(), pageId)).page.photos).toHaveLength(1);
+      const ana = await member("ana");
+      await joinTeam(will, pageId, ana, "manager");
+      const unused = await photo(will);
       await save(will, pageId, { photos: { photos: [await photo(will)], shown: [] } });
+      const before = await page(ana, pageId);
+      expect(before.page.photos).toHaveLength(2);
       await world().closeProfile(will.accountId, true);
-      expect((await page(visitor(), pageId)).page.photos).toHaveLength(1);
+      // The version stays, as it does when somebody deletes one photo.
+      expect(await page(ana, pageId)).toMatchObject({ page: { photos: [{ mediaId: before.page.photos[1].mediaId }], pageVersion: before.page.pageVersion } });
+      expect((await page(ana, pageId)).page.photos).toHaveLength(1);
+      await refused(save(ana, pageId, { photos: { photos: [unused], shown: [] } }), "MEDIA_NOT_FOUND");
+    });
+
+    it("take no photo that its uploader deleted before it was on a page", async () => {
+      const { mia, pageId } = await withTeam();
+      const gone = await photo(mia);
+      await world().deletePhoto(gone.mediaId);
+      await refused(save(mia, pageId, { photos: { photos: [gone], shown: [] } }), "MEDIA_NOT_FOUND");
     });
 
     it("hold ten photos", async () => {
@@ -152,7 +167,11 @@ function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld
       const put = (some: string[], shown: string[]) => save(mia, pageId, { photos: { photos: some.map((mediaId) => ({ mediaId, description: null })), shown } });
       await put(ids.slice(0, 10), []);
       await refused(put(ids.slice(10), []), "MEDIA_ITEM_FULL");
-      expect(await page(mia, pageId)).toMatchObject({ page: { pageVersion: 2, photos: ids.slice(0, 10).map((mediaId) => ({ mediaId })) } });
+      // It looks for the photos first. One that is listed is counted once, also when the form didn't say that it was shown.
+      await refused(put([ids[10], nobody], []), "MEDIA_NOT_FOUND");
+      expect(await put(ids.slice(0, 10).toReversed(), [])).toMatchObject({ pageVersion: 3 });
+      await put(ids.slice(0, 10), []);
+      expect(await page(mia, pageId)).toMatchObject({ page: { pageVersion: 4, photos: ids.slice(0, 10).map((mediaId) => ({ mediaId })) } });
       await put(ids.slice(10), ids.slice(0, 10));
       expect((await page(mia, pageId)).page.photos).toHaveLength(1);
     });
@@ -190,6 +209,26 @@ function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld
       expect([(await acts(will, pageId)).length - before.length, await photos(mia)]).toEqual([1, [gate.mediaId, cellar.mediaId]]);
     });
 
+    it.each(["hidden", "deleted"])("let go of a photo that the manager took away, with the same answer when it was %s meanwhile", async (how) => {
+      const { mia, will, pageId, gate, cellar, photos } = await withTwoPhotos();
+      await (how === "deleted" ? world().deletePhoto(gate.mediaId) : world().setStanding(mia.accountId, { consented: false }));
+      const withoutGate = { photos: { photos: [cellar], shown: [gate.mediaId, cellar.mediaId] } };
+      expect(await save(will, pageId, withoutGate)).toMatchObject({ outcome: "done", pageVersion: 4 });
+      await world().setStanding(mia.accountId, { consented: true });
+      expect([await photos(visitor()), await photos(mia)]).toEqual([[cellar.mediaId], [cellar.mediaId]]);
+    });
+
+    it("show a photo without its uploader's consent to them alone, and not once they closed their profile or the account is off", async () => {
+      const { mia, will, gate, cellar, photos } = await withTwoPhotos();
+      await world().setStanding(mia.accountId, { consented: false });
+      expect(await photos(mia)).toEqual([gate.mediaId, cellar.mediaId]);
+      await world().setStanding(mia.accountId, { disabled: true });
+      expect(await photos(mia)).toEqual([cellar.mediaId]);
+      await world().setStanding(mia.accountId, { disabled: false });
+      await world().closeProfile(mia.accountId);
+      expect([await photos(mia), await photos(will)]).toEqual([[cellar.mediaId], [cellar.mediaId]]);
+    });
+
     it("make room by letting go of the last ones that the manager can't see, and never of one that they can", async () => {
       const { mia, will, pageId, photos } = await withTwoPhotos();
       const many = (who: Hands, count: number) => Promise.all(Array.from({ length: count }, () => photo(who)));
@@ -201,6 +240,15 @@ function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld
       await save(will, pageId, { photos: { photos: wills, shown: [] } });
       await world().setStanding(mia.accountId, { consented: true });
       expect(await photos(visitor())).toEqual(ids([...wills, ...mias.slice(0, 2)]));
+      // One that they can see and didn't list is no room that was made, wherever it stands.
+      await save(mia, pageId, { photos: { photos: mias.slice(0, 2), shown: await photos(mia) } });
+      const late = await photo(will);
+      await save(will, pageId, { photos: { photos: [...mias.slice(0, 2), late], shown: await photos(mia) } });
+      await world().setStanding(mia.accountId, { consented: false });
+      const more = await many(will, 8);
+      await save(will, pageId, { photos: { photos: more, shown: [] } });
+      await world().setStanding(mia.accountId, { consented: true });
+      expect(await photos(visitor())).toEqual(ids([...more, mias[0], late]));
     });
   });
 

@@ -25,7 +25,7 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
       await world().follow(ana.accountId, pageId);
       expect((await page(ana, pageId)).me).toMatchObject({ iFollow: "yes" });
       expect(await visitor().read({ view: "directory", name: own("chateau") })).toEqual({ rows: [card], next: null });
-      await refused(save(ana, pageId, { about: "Mine" }), "PRODUCER_NOT_ON_TEAM");
+      await refused(save(ana, pageId, { about: "Mine", expectedVersion: 1 }), "PRODUCER_NOT_ON_TEAM");
       await refused(page(ana, nobody), "PRODUCER_NOT_FOUND");
     });
 
@@ -64,7 +64,7 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
       const claimId = await claim(ana, pageId);
       expect(await page(ana, pageId)).toMatchObject({ page: { claimed: false }, me: { role: null, claimId: expect.any(String) } });
       expect(await page(ben, pageId)).toMatchObject({ page: { claimed: false }, me: { claimId: null } });
-      await refused(save(ana, pageId, { about: "Mine" }), "PRODUCER_NOT_ON_TEAM");
+      await refused(save(ana, pageId, { about: "Mine", expectedVersion: 1 }), "PRODUCER_NOT_ON_TEAM");
       await refused(post(ana, pageId), "PRODUCER_NOT_ON_TEAM");
       await refused(ana.read({ view: "team", id: pageId }), "PRODUCER_NOT_ON_TEAM");
       expect(await ana.run({ kind: "claim", pageId, statement: "Again." })).toMatchObject({ claimId, outcome: "unchanged" });
@@ -302,9 +302,10 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
       await decide(await claim(next, pageId));
       const kept = await photo(next);
       await save(next, pageId, { photos: { photos: [kept], shown: [] } });
-      const before = await page(visitor(), pageId);
+      const before = await page(next, pageId);
+      expect(before.page.pageVersion).toBe(4);
       await endTeam(claimId, true);
-      expect(await page(visitor(), pageId)).toEqual(before);
+      expect(await page(next, pageId)).toEqual(before);
       await refused(save(next, pageId, { photos: { photos: [kept, { ...kept, mediaId: nobody }], shown: [] } }), "MEDIA_NOT_FOUND");
     });
 
@@ -547,7 +548,7 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
         { kind: "set_role", pageId, memberId: will.memberId, role: "manager" }, { kind: "remove_member", pageId, memberId: mia.memberId },
       ];
       for (const command of commands) await refused(will.run(command), "PRODUCER_MANAGERS_ONLY");
-      await refused(save(will, pageId, { about: "Mine" }), "PRODUCER_MANAGERS_ONLY");
+      await refused(save(will, pageId, { about: "Mine", expectedVersion: 1 }), "PRODUCER_MANAGERS_ONLY");
       for (const command of commands) await refused(ana.run(command), "PRODUCER_NOT_ON_TEAM");
     });
 
@@ -562,7 +563,7 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
         await refused(post(who, pageId), "PRODUCER_NOT_ON_TEAM");
         await refused(who.read({ view: "team", id: pageId }), "PRODUCER_NOT_ON_TEAM");
         await refused(who.read({ view: "history", id: pageId }), "PRODUCER_NOT_ON_TEAM");
-        await refused(save(who, pageId, { about: "Mine" }), "PRODUCER_NOT_ON_TEAM");
+        await refused(save(who, pageId, { about: "Mine", expectedVersion: 1 }), "PRODUCER_NOT_ON_TEAM");
         expect((await page(who, pageId)).me).toMatchObject({ role: null });
       }
       await refused(friend.run({ kind: "answer_invite", pageId, accept: true }), "PRODUCER_GONE");
@@ -673,7 +674,10 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
       expect(await will.read({ view: "team", id: pageId })).toMatchObject({ role: "writer", members: [{ isMe: false }, { isMe: true }] });
       await save(mia, pageId, { photos: { photos: [await photo(mia)], shown: [] } });
       await world().setHidden(pageId, true);
-      expect((await page(will, pageId)).page.photos).toHaveLength(1);
+      expect((await page(will, pageId)).page).toMatchObject({ photos: [{}], pageVersion: null });
+      // Its manager still gets the version, or nobody could put the page right.
+      expect(await page(mia, pageId)).toMatchObject({ page: { pageVersion: 2 } });
+      expect(await save(mia, pageId, { about: "Put right." })).toMatchObject({ outcome: "done", pageVersion: 3 });
     });
 
     it("keeps its people through a block, and names them, but an invitation between the two ends", async () => {

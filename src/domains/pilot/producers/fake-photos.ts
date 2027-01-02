@@ -7,7 +7,7 @@ type Refusal = "MEDIA_NOT_FOUND" | "MEDIA_ITEM_FULL";
 const SIZE = { width: 1200, height: 900 };
 const words = (photos: readonly { mediaId: string; description: string | null }[]) => JSON.stringify(photos.map(({ mediaId, description }) => [mediaId, description]));
 
-/** What Media keeps, as far as a page asks it: whose each photo is, and whether something uses it. */
+/** What Media keeps, as far as a page asks it: whose each photo is, and whether anything uses it. One that was deleted is not here. */
 export class HeldPhotos {
   private readonly kept = new Map<string, { owner: string; used: boolean }>();
   constructor(private readonly withdrew: (accountId: string) => boolean) {}
@@ -29,8 +29,13 @@ export class HeldPhotos {
   shown(reader: string | null, photos: readonly PagePhoto[]): ShownPhotos {
     return photos.filter(({ mediaId }) => !this.unseenBy(reader, mediaId)).map(({ mediaId, description }) => ({ mediaId, description, ...SIZE }));
   }
-  /** What a form lists is what this person sees already. By the page itself it would tell them that there is one which they don't see. */
-  isSame(reader: string, now: readonly PagePhoto[], listed: AttachedPhotos["photos"]): boolean { return words(this.shown(reader, now)) === words(listed); }
+  /**
+   * A form that lists what this person sees already, and that took nothing away. It never asks what the page itself holds, or it
+   * would tell them that there is a photo which they don't see. One that they took away can be such a photo by now, and it goes too.
+   */
+  isSame(reader: string, now: readonly PagePhoto[], { photos, shown }: AttachedPhotos): boolean {
+    return words(this.shown(reader, now)) === words(photos) && shown.every((mediaId) => photos.some((photo) => photo.mediaId === mediaId));
+  }
 
   /** `attach_media`: what is on the page after a save, or why it can't be. */
   attached(account: string, now: readonly PagePhoto[], { photos, shown }: AttachedPhotos, teamId: string): PagePhoto[] | Refusal {
@@ -52,5 +57,10 @@ export class HeldPhotos {
     for (const { mediaId } of page.photos) if (!photos.some((photo) => photo.mediaId === mediaId)) this.kept.delete(mediaId);
     for (const { mediaId } of photos) this.kept.get(mediaId)!.used = true;
     page.photos = photos;
+  }
+  /** Its owner deletes a photo, or the account with all of theirs. Each leaves every page, and nothing can take it up again. */
+  delete(pages: Iterable<{ photos: PagePhoto[] }>, goes: (mediaId: string, owner: string) => boolean): void {
+    for (const page of pages) this.put(page, page.photos.filter(({ mediaId }) => !goes(mediaId, this.ownerOf(mediaId)!)));
+    for (const [mediaId, { owner }] of this.kept) if (goes(mediaId, owner)) this.kept.delete(mediaId);
   }
 }

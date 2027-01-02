@@ -114,7 +114,7 @@ export class FakeProducers extends HeldWorld {
     const { page, team } = this.acting(account, pageId, "edit");
     if (this.placeOf(account.id, pageId)!.placeId !== placeId || page.version !== expectedVersion) return refuse("PRODUCER_STALE");
     if (producerNameKey(name) !== producerNameKey(page.name)) return refuse("PRODUCER_REQUEST_INVALID");
-    const moves = photos !== undefined && !this.photos.isSame(account.id, page.photos, photos.photos);
+    const moves = photos !== undefined && !this.photos.isSame(account.id, page.photos, photos);
     if (moves) {
       const next = this.photos.attached(account.id, page.photos, photos, team.claimId);
       if (typeof next === "string") return refuse(next);
@@ -262,7 +262,7 @@ export class FakeProducers extends HeldWorld {
         const place = account && this.placeOf(account.id, query.id);
         return {
           page: {
-            ...this.card(page), about: page.about, photos: this.photos.shown(account?.id ?? null, page.photos),
+            ...this.card(page), about: page.about, photos: this.photos.shown(me ? account!.id : null, page.photos),
             pageVersion: mayAct(place?.role ?? null, "edit") ? page.version : null,
           },
           me: account && me ? {
