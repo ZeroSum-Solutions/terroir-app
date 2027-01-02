@@ -39,7 +39,7 @@ export const readEntry = (entry: CatalogEntry, signal: AbortSignal) => read("ent
 export const readMine = (id: string | null, cursor: string | null, signal: AbortSignal) =>
   read("mine", { ...(id === null ? {} : { id }), ...(cursor === null ? {} : { cursor }) }, signal);
 /** Wines that have a page, and with words also those that only a catalog lists. Everyone gets the same ones. */
-export const readFound = (asked: Asked, cursor: string | null, signal: AbortSignal) =>
+export const readFound = (asked: Asked & { from?: "page" }, cursor: string | null, signal: AbortSignal) =>
   read("find", { ...asked, ...(cursor === null ? {} : { cursor }) }, signal);
 /** What there is to browse by. The regions are those of `country`, or with an empty one those of every country. */
 export const readChoices = (country: string, signal: AbortSignal) => read("choices", country === "" ? {} : { country }, signal);
@@ -79,5 +79,7 @@ export async function sendWine(accountId: string, operationKey: string, command:
 
 /** For a vintage that a page lacks. */
 export const sendVintage = (accountId: string, operationKey: string, wineId: string, vintage: Vintage) => send(accountId, operationKey, { kind: "add_vintage", wineId, vintage });
+/** Says that two pages are one wine: `wineId` would go, and `intoId` would stay. A moderator decides. */
+export const sendSuggestion = (accountId: string, operationKey: string, wineId: string, intoId: string) => send(accountId, operationKey, { kind: "suggest_merge", wineId, intoId });
 /** A moderator's answer to a pair of pages. A yes can't be taken back. */
 export const sendDecision = (accountId: string, operationKey: string, mergeId: string, accept: boolean) => send(accountId, operationKey, { kind: "decide_merge", mergeId, accept });

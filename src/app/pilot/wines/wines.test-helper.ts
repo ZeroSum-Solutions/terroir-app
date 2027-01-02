@@ -80,14 +80,14 @@ const signedOut = () => Response.json({ code: "SETUP_AUTH_REQUIRED", message: "S
 
 function read(query: WinesQuery): Response {
   const answer = (body: unknown) => Response.json({ version: 1, accountId: server.account, view: query.view, body });
-  const other = query.view === "wine" && (server.pages.find(({ wineId }) => wineId === query.id) ?? server.pairs.flatMap(({ goes, stays }) => [goes, stays]).filter(({ wineId }) => wineId === query.id).map((one) => whole(one))[0]);
+  const other = query.view === "wine" && query.id !== WINE && (server.pages.find(({ wineId }) => wineId === query.id) ?? server.pairs.flatMap(({ goes, stays }) => [goes, stays]).filter(({ wineId }) => wineId === query.id).map((one) => whole(one))[0]);
   if (other) return answer(other);
   if (query.view === "wine") return query.id !== WINE && query.id !== OLD_ID ? refusal("WINES_NOT_FOUND")
     : answer({ ...server.page, editionId: server.page.vintages.find(({ editionId }) => editionId === query.edition)?.editionId ?? null });
   if (query.view === "entry") return query.entryId === server.entry.entry.entryId ? answer(server.entry) : refusal("WINES_NOT_FOUND");
   if (query.view === "choices") return answer({ ...server.choices, regions: query.country === "Italia" ? [{ value: "Puglia", wines: 1 }] : server.choices.regions });
   if (query.view === "find") {
-    const { text } = query, all = [...server.rows, ...text ? server.entries : []].filter(({ producer, name }) => !text || `${producer} ${name}`.toLowerCase().includes(text.toLowerCase()));
+    const { text, from: kind } = query, all = [...server.rows, ...text && kind !== "page" ? server.entries : []].filter(({ producer, name }) => !text || `${producer} ${name}`.toLowerCase().includes(text.toLowerCase()));
     const from = Number(query.cursor ?? 0), to = from + server.limit;
     return answer({ wines: all.slice(from, to).map((one) => ({ ...one, fit: text ? "exact" : null })), next: to < all.length ? String(to) : null, catalogs: server.entries.length > 0 ? ["xwines"] : [] });
   }
@@ -117,6 +117,10 @@ function run(body: string): Response {
     if (!had) server.page = { ...server.page, vintages: [{ editionId, vintage, origin: typed }, ...server.page.vintages] };
     const wine = { wineId: WINE, editionId, producer: PAGE.producer, name: PAGE.name, vintage, style: "red" };
     return Response.json({ version: 1, operationKey, replayed: false, kind: "add_vintage", outcome: had ? "already_there" : "added", wine });
+  }
+  if (command.kind === "suggest_merge") {
+    const ids = [command.wineId, command.intoId], had = server.pairs.find(({ goes, stays }) => ids.includes(goes.wineId) && ids.includes(stays.wineId));
+    return Response.json({ version: 1, operationKey, replayed: false, kind: "suggest_merge", outcome: had ? "unchanged" : "suggested", mergeId: had?.mergeId ?? NEW });
   }
   if (command.kind === "decide_merge") {
     if (!server.moderators.includes(server.account)) return notModerator();
