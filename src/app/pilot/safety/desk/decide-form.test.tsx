@@ -782,7 +782,7 @@ describe("a decision", () => {
 
   it("names a choice that is gone, and says nothing that is not so any more", async () => {
     const page = await open();
-    expect(page.textContent).toContain("Nobody can see it until a moderator brings it back, not even the person who wrote it.");
+    expect(page.textContent).toContain("Nobody can see it in Terroir until a moderator brings it back, not even the person who wrote it.");
     await choose("Hide it");
     server.safety.find(post)!.deleted = true;
     await comeBack();
@@ -813,7 +813,7 @@ describe("a decision", () => {
   it("says that others can’t see a hidden profile, because its person still can", async () => {
     const profile = { kind: "member_profile" as const, id: member(ana) };
     await run(server.safety, bo, { kind: "report", item: profile, reason: "hate", note: null });
-    expect((await open(profile)).textContent).toContain("Nobody else can see it until a moderator brings it back.");
+    expect((await open(profile)).textContent).toContain("Nobody but the person it belongs to can see it until a moderator brings it back.");
   });
 
   it("does not ask for two things at once about a case that has changed", async () => {
