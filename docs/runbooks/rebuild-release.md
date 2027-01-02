@@ -910,12 +910,24 @@ functions of the feed, of reports and of the producer pages. No stored row chang
   A command of Market that is running while the undo goes in can fail once. It saves nothing, and works when it is sent again.
 - **Take 0233 back before 0229 or 0228.** It relies on both, and the database does not stop them being taken back first.
 
+### Migration 0234 on a database in use
+
+0234 puts reviews and posts into the story of a wine. It adds two indexes and two inner functions and replaces two functions of 0218. No stored row
+changes. Nobody can save a review or a post while the indexes are built: 0.15 seconds for 200,000 of each here.
+
+- **People see what is there already.** Whoever watches a wine finds each review and post since their last look as new, also from before this migration.
+- **One limit, far off.** The list of watched wines takes about a millisecond for each new entry that it counts, and it counts at most a hundred for a
+  wine. A call of the app is stopped after 8 seconds: some 7,000 new entries in one person's list. Each wine's own page still opens then, and
+  marking it as read there takes its entries out of the count. Reviews of a wine whose pages were merged take longer, but nothing merges pages yet.
+- **The undo loses nothing and refuses nothing.** Reviews and posts stay where they were written and are gone from the stories. It waits for
+  `wine_reviews` only. When somebody is saving or reading posts at that moment, it stops with `55P03` and has changed nothing: run it again.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232` and `0233`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233` and `0234`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] Public sign-up is off in Auth: `GET /auth/v1/settings` answers `"disable_signup": true`, also after the last change to Auth's settings.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
