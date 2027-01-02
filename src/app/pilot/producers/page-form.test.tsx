@@ -208,7 +208,7 @@ describe("changing the page", () => {
       expect(await leaves()).toBe(true);
     }
     await type(field("about"), "New");
-    expect([await leaves(), text()]).toEqual([false, expect.stringContaining("What you typed is not saved yet.")]);
+    expect([await leaves(), text()]).toEqual([false, expect.stringContaining("Your changes are not saved yet.")]);
     await type(field("about"), "");
     expect([await leaves(), button(DROP)]).toEqual([true, undefined]);
     await type(field("about"), "New");

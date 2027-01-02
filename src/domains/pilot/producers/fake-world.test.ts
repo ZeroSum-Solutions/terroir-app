@@ -93,7 +93,7 @@ function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld
     it("are saved over the version that was opened, and the name keeps meaning the same producer", async () => {
       const { mia, pageId } = await withTeam();
       expect(await save(mia, pageId, { name: own("ESTATE"), region: "Priorat", about: "One.\nTwo." })).toMatchObject({ pageVersion: 2, claimId: null });
-      expect(await page(visitor(), pageId)).toMatchObject({ page: { name: own("ESTATE"), region: "Priorat", about: "One.\nTwo.", pageVersion: 2 } });
+      expect(await page(visitor(), pageId)).toMatchObject({ page: { name: own("ESTATE"), region: "Priorat", about: "One.\nTwo." } });
       await refused(save(mia, pageId, { expectedVersion: 1, about: "Late." }), "PRODUCER_STALE");
       await refused(save(mia, pageId, { name: own("Estate of Another") }), "PRODUCER_REQUEST_INVALID");
       // Nothing differs: no new version and no row in the history.
@@ -155,6 +155,52 @@ function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld
       expect(await page(mia, pageId)).toMatchObject({ page: { pageVersion: 2, photos: ids.slice(0, 10).map((mediaId) => ({ mediaId })) } });
       await put(ids.slice(10), ids.slice(0, 10));
       expect((await page(mia, pageId)).page.photos).toHaveLength(1);
+    });
+
+    /** Two managers with a photo each on the page: first Mia's, then Will's. */
+    async function withTwoPhotos() {
+      const { mia, will, pageId } = await withTeam();
+      await mia.run({ kind: "set_role", pageId, memberId: will.memberId, role: "manager" });
+      const [gate, cellar] = [await photo(mia, "The gate"), await photo(will, "The cellar")];
+      await save(mia, pageId, { photos: { photos: [gate], shown: [] } });
+      await save(will, pageId, { photos: { photos: [gate, cellar], shown: [gate.mediaId] } });
+      return { mia, will, pageId, gate, cellar, photos: async (by: Hands) => (await page(by, pageId)).page.photos.map(({ mediaId }) => mediaId) };
+    }
+
+    it("give their version to who can save them alone, because it tells a photo that the team took off from one that went with a person", async () => {
+      const { mia, will, pageId, gate, cellar, photos } = await withTwoPhotos();
+      const versions = async () => Promise.all([mia, will, await member("reader"), visitor()].map(async (by) => (await page(by, pageId)).page.pageVersion));
+      await mia.run({ kind: "set_role", pageId, memberId: will.memberId, role: "writer" });
+      expect(await versions()).toEqual([3, null, null, null]);
+      await world().deletePhoto(cellar.mediaId);
+      expect([await photos(visitor()), await versions()]).toEqual([[gate.mediaId], [3, null, null, null]]);
+      // A form that still lists it can't bring it back.
+      await refused(save(mia, pageId, { photos: { photos: [gate, cellar], shown: [gate.mediaId, cellar.mediaId] } }), "MEDIA_NOT_FOUND");
+    });
+
+    it("say nothing of a photo that its uploader alone still sees, also to a manager who saves the same form twice", async () => {
+      const { mia, will, pageId, gate, cellar, photos } = await withTwoPhotos();
+      await world().setStanding(mia.accountId, { consented: false });
+      expect([await photos(mia), await photos(will), await photos(visitor())]).toEqual([[gate.mediaId, cellar.mediaId], [cellar.mediaId], [cellar.mediaId]]);
+      const before = await acts(will, pageId);
+      const same = { photos: { photos: [cellar], shown: [cellar.mediaId] } };
+      for (const outcome of ["unchanged", "unchanged"]) expect(await save(will, pageId, same)).toMatchObject({ outcome, pageVersion: 3 });
+      // With other words it is a save, and the photo that Will doesn't see stays where it was.
+      expect(await save(will, pageId, { about: "Our words.", ...same })).toMatchObject({ outcome: "done", pageVersion: 4 });
+      expect([(await acts(will, pageId)).length - before.length, await photos(mia)]).toEqual([1, [gate.mediaId, cellar.mediaId]]);
+    });
+
+    it("make room by letting go of the last ones that the manager can't see, and never of one that they can", async () => {
+      const { mia, will, pageId, photos } = await withTwoPhotos();
+      const many = (who: Hands, count: number) => Promise.all(Array.from({ length: count }, () => photo(who)));
+      const ids = (some: { mediaId: string }[]) => some.map(({ mediaId }) => mediaId);
+      const [mias, wills] = [await many(mia, 7), await many(will, 8)];
+      await save(mia, pageId, { photos: { photos: mias, shown: await photos(mia) } });
+      await refused(save(will, pageId, { photos: { photos: wills, shown: [] } }), "MEDIA_ITEM_FULL");
+      await world().setStanding(mia.accountId, { consented: false });
+      await save(will, pageId, { photos: { photos: wills, shown: [] } });
+      await world().setStanding(mia.accountId, { consented: true });
+      expect(await photos(visitor())).toEqual(ids([...wills, ...mias.slice(0, 2)]));
     });
   });
 

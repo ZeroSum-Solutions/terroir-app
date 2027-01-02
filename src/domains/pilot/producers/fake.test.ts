@@ -8,13 +8,19 @@ import { nobody, refused, stage, type Hands, type Said } from "./fake-stage";
 function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) {
   const { world, visitor, mod, own, member, add, claim, decide, endTeam, joinTeam, withTeam, page, save, photo, team, acts, invite, post } = stage(createWorld);
   const EMPTY = { region: null, about: null, photos: [] };
+  /** The page as the first manager of a new team gets it. Nobody but a manager learns its version. */
+  const nextOn = async (pageId: string) => {
+    const who = await member(`next${crypto.randomUUID().slice(0, 4)}`);
+    await decide(await claim(who, pageId));
+    return (await page(who, pageId)).page;
+  };
 
   describe("pages", () => {
     it("lets any member add one, that nobody speaks for and everybody can read", async () => {
       const ana = await member("ana");
       const pageId = await add(ana, "Château d’Exemple", "FR");
       const card = { pageId, name: own("Château d’Exemple"), country: "FR", region: null, claimed: false };
-      expect(await page(visitor(), pageId)).toEqual({ page: { ...card, ...EMPTY, pageVersion: 1 }, me: null });
+      expect(await page(visitor(), pageId)).toEqual({ page: { ...card, ...EMPTY, pageVersion: null }, me: null });
       expect((await page(ana, pageId)).me).toEqual({ role: null, placeId: null, hiddenFor: null, invitedAs: null, inviteId: null, claimId: null, iFollow: "no" });
       await world().follow(ana.accountId, pageId);
       expect((await page(ana, pageId)).me).toMatchObject({ iFollow: "yes" });
@@ -229,7 +235,7 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
       const friend = await member("friend");
       await mia.run({ kind: "invite", pageId, memberId: friend.memberId, role: "manager" });
       expect(await endTeam(claimId, true)).toMatchObject({ pageId, claimId, outcome: "done" });
-      expect(await page(visitor(), pageId)).toMatchObject({ page: { claimed: false, ...EMPTY, name: own("Estate"), pageVersion: 3 } });
+      expect(await page(visitor(), pageId)).toMatchObject({ page: { claimed: false, ...EMPTY, name: own("Estate") } });
       expect(await world().postShows(written)).toBe(false);
       for (const who of [mia, will]) {
         await refused(post(who, pageId), "PRODUCER_NOT_ON_TEAM");
@@ -238,8 +244,7 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
       await refused(friend.run({ kind: "answer_invite", pageId, accept: true }), "PRODUCER_GONE");
       for (const again of [true, false]) expect(await endTeam(claimId, again)).toMatchObject({ outcome: "unchanged" });
       expect((await mod().read({ view: "claims", state: "past", pageId })).rows).toMatchObject([{ claimId, state: "taken_away", note: "Somebody else runs it." }]);
-      const real = await claim(await member("real"), pageId);
-      expect(await decide(real)).toMatchObject({ outcome: "done" });
+      expect(await nextOn(pageId)).toMatchObject({ pageVersion: 3 });
       expect(await world().postShows(written)).toBe(false);
     });
 
@@ -280,13 +285,12 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
       await save(next, pageId, { region: "Montsant" });
       const { pageVersion } = (await page(next, pageId)).page;
       expect(await endTeam(second, true)).toMatchObject({ outcome: "done" });
-      expect(await page(visitor(), pageId)).toMatchObject({
-        page: { name: own("ESTATE"), region: "Montsant", about: "Our words.", photos: [honest], claimed: true, pageVersion: pageVersion! + 1 },
-      });
+      const isNow = { name: own("ESTATE"), region: "Montsant", about: "Our words.", photos: [honest], claimed: true };
+      expect([await page(visitor(), pageId), await page(next, pageId)]).toMatchObject([{ page: isNow }, { page: { ...isNow, pageVersion: pageVersion! + 1 } }]);
       expect((await page(visitor(), pageId)).page.photos).toHaveLength(1);
       // Nothing of the first team is left by now but the photo and the words, and they go with it as well.
       await endTeam(first, true);
-      expect(await page(visitor(), pageId)).toMatchObject({ page: { name: own("Estate"), region: "Montsant", about: null, photos: [], pageVersion: pageVersion! + 2 } });
+      expect(await page(next, pageId)).toMatchObject({ page: { name: own("Estate"), region: "Montsant", about: null, photos: [], pageVersion: pageVersion! + 2 } });
     });
 
     it("change nothing on the page when the false team saved nothing that is still there", async () => {
@@ -418,8 +422,8 @@ function teamRules(createWorld: () => ProducersWorld | Promise<ProducersWorld>) 
       expect((await acts(one.mia, one.pageId)).slice(-2)).toEqual(["page_saved", "page_saved"]);
       await save(two.mia, two.pageId, { about: "Send money." });
       for (const { claimId } of [one, two]) await endTeam(claimId, true);
-      expect((await page(visitor(), one.pageId)).page).toMatchObject({ photos: [], pageVersion: 4 });
-      expect((await page(visitor(), two.pageId)).page).toMatchObject({ about: null, pageVersion: 3 });
+      expect(await nextOn(one.pageId)).toMatchObject({ photos: [], pageVersion: 4 });
+      expect(await nextOn(two.pageId)).toMatchObject({ about: null, pageVersion: 3 });
     });
   });
 

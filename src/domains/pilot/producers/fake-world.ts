@@ -1,5 +1,6 @@
 import type { Person } from "@/domains/pilot/people/port";
 import { actRefusal, type Reason } from "@/domains/pilot/safety/port";
+import { HeldPhotos, type PagePhoto } from "./fake-photos";
 import {
   mayChange, pageActRefusal, producerNameKey,
   type ClaimState, type HistoryAct, type PageAct, type ProducerAnswer, type ProducerRefusalCode, type ProducerResult, type ProducerRole,
@@ -15,8 +16,7 @@ export type Account = Standing & { id: string; uses: { action: string; at: numbe
 type Profile = { memberId: string; accountId: string; handle: string; displayName: string; closed: boolean };
 export type Page = {
   pageId: string; name: string; country: string; region: string | null; about: string | null; version: number; hiddenFor: Reason | null;
-  /** `by`: the team that added it or last changed its description. */
-  photos: { mediaId: string; description: string | null; by: string }[];
+  photos: PagePhoto[];
   /** Every value that a part had, oldest first, with the team that saved it. Null is whoever added the page. */
   saves: { part: Part; value: string | null; by: string | null }[];
 };
@@ -53,6 +53,8 @@ export interface ProducersWorld {
   addWine(producer: string, name: string): Promise<string>;
   mergeWines(goes: string, stays: string): Promise<void>;
   addPhoto(accountId: string, used?: boolean): Promise<string>;
+  /** Its owner deletes it, so it leaves every page. */
+  deletePhoto(mediaId: string): Promise<void>;
   /** What Feed does for a reader. Its answer for a page that can't be opened is FEED_NOT_FOUND. */
   follow(accountId: string, pageId: string): Promise<ProducerAnswer<void>>;
   unfollow(accountId: string, pageId: string): Promise<ProducerAnswer<void>>;
@@ -98,7 +100,7 @@ export abstract class HeldWorld implements ProducersWorld {
   protected readonly rows: Row[] = [];
   protected readonly wines = new Map<string, Wine>();
   /** Who uploaded each, and what uses it: a page's id, or something of the person's own. */
-  protected readonly photos = new Map<string, { owner: string; usedOn: string | null }>();
+  protected readonly photos = new HeldPhotos((accountId) => !this.accounts.get(accountId)!.consented);
   protected readonly follows = new Set<string>();
   private readonly blocks = new Set<string>();
   /** The posts and lessons, with the team and the person that wrote each. A deleted post leaves nothing, a deleted lesson leaves its row. */
@@ -131,7 +133,7 @@ export abstract class HeldWorld implements ProducersWorld {
     profile.closed = true;
     if (!withAccount) return;
     this.accounts.get(accountId)!.disabled = true;
-    for (const page of this.pages.values()) this.setPhotos(page, page.photos.filter(({ mediaId }) => this.photos.get(mediaId)!.owner !== accountId));
+    for (const page of this.pages.values()) this.photos.put(page, page.photos.filter(({ mediaId }) => this.photos.ownerOf(mediaId) !== accountId));
   }
 
   async block(byAccount: string, ofAccount: string) {
@@ -163,10 +165,10 @@ export abstract class HeldWorld implements ProducersWorld {
     return wineId;
   }
   async mergeWines(goes: string, stays: string) { this.wines.get(goes)!.into = stays; }
-  async addPhoto(accountId: string, used = false) {
-    const mediaId = crypto.randomUUID();
-    this.photos.set(mediaId, { owner: accountId, usedOn: used ? "own" : null });
-    return mediaId;
+  async addPhoto(accountId: string, used = false) { return this.photos.add(accountId, used); }
+  async deletePhoto(mediaId: string) {
+    // It locks no page, so the version stays.
+    for (const page of this.pages.values()) if (page.photos.some((photo) => photo.mediaId === mediaId)) this.photos.put(page, page.photos.filter((photo) => photo.mediaId !== mediaId));
   }
 
   async writePost(accountId: string, pageId: string, size: Size = "everyone") { return this.writeAs("post", accountId, pageId, size); }
@@ -334,23 +336,15 @@ export abstract class HeldWorld implements ProducersWorld {
     Object.assign(page, words);
     return saves.length > 0;
   }
-  /** A photo that loses its last use is deleted. */
-  protected setPhotos(page: Page, photos: Page["photos"]): boolean {
-    const same = photos.length === page.photos.length
-      && photos.every(({ mediaId, description }, i) => mediaId === page.photos[i].mediaId && description === page.photos[i].description);
-    for (const { mediaId } of page.photos) if (!photos.some((photo) => photo.mediaId === mediaId)) this.photos.delete(mediaId);
-    for (const { mediaId } of photos) this.photos.get(mediaId)!.usedOn = page.pageId;
-    page.photos = photos;
-    return !same;
-  }
   /** All that one team saved goes, and what stood before it stands again. */
   protected takeBack(page: Page, teamId: string): void {
     const kept = page.saves.filter(({ by }) => by !== teamId);
     const newest = PARTS.map((part) => [part, kept.findLast((save) => save.part === part)!.value] as const);
     const words = newest.some(([part, value]) => page[part] !== value);
     Object.assign(page, Object.fromEntries(newest), { saves: kept });
-    const photos = this.setPhotos(page, page.photos.filter(({ by }) => by !== teamId));
-    if (words || photos) page.version += 1;
+    const photos = page.photos.filter(({ by }) => by !== teamId), fewer = photos.length < page.photos.length;
+    this.photos.put(page, photos);
+    if (words || fewer) page.version += 1;
   }
 
   /* ---------------------------------------------------------------- What ends */

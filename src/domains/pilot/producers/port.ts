@@ -94,11 +94,11 @@ import { PRODUCER_ROLES } from "./rules";
  *   claim on it. A party gets no claim on that page, and the two commands answer PRODUCER_GONE. Safety's `is_party` says yes for
  *   the same people, for the page and for whatever is written as it, and for the page also for whoever added it. A block
  *   changes nothing here, or a person could choose their judge.
- * NOT CONNECTED YET, though the rules above already say how it will work. The database (0220, 0232 for posts, 0243 for lessons
- *   and 0248 for following) has no photos on a page or its posts: `save_page` with `photos` is PRODUCER_REQUEST_INVALID, and a
- *   page answers none. Chats with a page are Inbox's (0246): the screens here only lead to them, and PRODUCER_NO_TEAM comes only there.
- *   Nobody changes the words of a post, so `post_changed` always means fewer readers. A page doesn't list its lessons. Nobody
- *   gets a notice: an invitation and the answer to a claim stand under "Your producers". The screens offer nothing else of these.
+ * NOT CONNECTED YET, though the rules above already say how it will work. The database has pages and teams (0220), posts by a
+ *   page (0232), lessons (0243), followers (0248) and photos (0249). Chats with a page are Inbox's (0246): the screens here
+ *   only lead to them, and PRODUCER_NO_TEAM comes only there. No screen puts photos on a post by a page. Nobody changes the words of a
+ *   post, so `post_changed` always means fewer readers. A page doesn't list its lessons. Nobody gets a notice: an invitation and
+ *   the answer to a claim stand under "Your producers".
  */
 export { PRODUCER_NAME_MAX, producerNameKey, producerNameSchema, producerSearchWords } from "./names";
 export { isProducerRefusal, PRODUCER_REFUSALS } from "./refusals";
@@ -160,8 +160,8 @@ export const producerCommandSchema = z.discriminatedUnion("kind", [
   /**
    * A manager, `producer_edit`. It replaces what is there. `placeId` is their own place when the form opened: a form from an
    * earlier team is PRODUCER_STALE, as is another version, and both are checked first. A name with another key is
-   * PRODUCER_REQUEST_INVALID. `photos` left out stay as they are; otherwise `attach_media` takes them. When nothing differs it is
-   * `unchanged`: the same version and no history row.
+   * PRODUCER_REQUEST_INVALID. `photos` left out stay as they are, and so do those that are what this manager sees on the page
+   * already; otherwise `attach_media` takes them. When nothing differs it is `unchanged`: the same version and no history row.
    */
   z.strictObject({
     ...onPage("save_page"), placeId: id, expectedVersion: positive, name: producerNameSchema, region: regionSchema.nullable(), about: words.nullable(),
@@ -266,8 +266,9 @@ export const PRODUCER_VIEWS = {
   /** In order of key. With `name`, the pages where each word of its key starts one of `producerSearchWords`. Without a word it finds nothing. */
   directory: listOf(producerCardSchema),
   /**
-   * A page that is hidden opens for its team alone, its photos too. `pageVersion` is for who can save the page. From 0249 on it is
-   * null for everybody but a manager, so this shape has to be on `main` before that migration.
+   * A page that is hidden opens for its team alone, its photos too. `pageVersion` is for a manager of the page, also while
+   * something keeps them from saving it, and null for everybody else. It stays when a photo goes with its uploader, and would
+   * tell them that it wasn't the team who took it off.
    */
   page: z.strictObject({
     page: producerCardSchema.extend({ about: stored.nullable(), photos: shownPhotosSchema, pageVersion: positive.nullable() }),

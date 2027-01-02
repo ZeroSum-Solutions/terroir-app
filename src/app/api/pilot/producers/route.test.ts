@@ -2,6 +2,7 @@
 import { NextResponse } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { MEDIA_DESCRIPTION_MAX, MEDIA_MAX_PER_ITEM } from "@/domains/pilot/media/port";
 import { PEOPLE_REFUSALS } from "@/domains/pilot/people/port";
 import { PRODUCER_NAME_MAX, PRODUCER_REFUSALS, PRODUCER_REGION_MAX, PRODUCER_WORDS_MAX, producerRequestSchema } from "@/domains/pilot/producers/port";
 import { alice, calls, jar, replies, resetFakeAuth, signInAs } from "@/lib/auth/fake-auth.test-helper";
@@ -131,17 +132,21 @@ describe("what a person does with a producer's page", () => {
     for (const command of [{ kind: "claim", pageId }, { ...save, actorId: third }, { ...save, name: "Terroir Support" }, { kind: "leave", pageId, placeId }, { kind: "leave", pageId, endTeam: false }, { kind: "withdraw_claim", pageId }, { kind: "toString" }]) {
       expect(await post(command)).toMatchObject({ status: 400, code: "PRODUCER_REQUEST_INVALID" });
     }
-    for (const body of [written(save).padEnd(16385), "{"]) expect(await told(await send(body))).toMatchObject({ status: 400, code: "PRODUCER_REQUEST_INVALID" });
+    for (const body of [written(save).padEnd(40961), "{"]) expect(await told(await send(body))).toMatchObject({ status: 400, code: "PRODUCER_REQUEST_INVALID" });
     expect(calls).toEqual([]);
   });
 
   it("takes the longest words there can be, with every letter escaped", async () => {
     await signIn();
     const long = (letters: number) => "é".repeat(letters - 1) + "a";
-    const command = { ...save, expectedVersion: 1_000_000, name: long(PRODUCER_NAME_MAX), region: long(PRODUCER_REGION_MAX), about: long(PRODUCER_WORDS_MAX) };
+    const ids = Array.from({ length: MEDIA_MAX_PER_ITEM }, (_, index) => `00000000-0000-4000-8000-0000000000f${index}`);
+    const command = {
+      ...save, expectedVersion: 1_000_000, name: long(PRODUCER_NAME_MAX), region: long(PRODUCER_REGION_MAX), about: long(PRODUCER_WORDS_MAX),
+      photos: { photos: ids.map((mediaId) => ({ mediaId, description: long(MEDIA_DESCRIPTION_MAX) })), shown: ids },
+    };
     const body = written(command).replace(/"([^"]*)"/gu, (_, inside: string) => `"${Array.from({ length: inside.length }, (_unit, index) => `\\u${inside.charCodeAt(index).toString(16).padStart(4, "0")}`).join("")}"`);
     expect(producerRequestSchema.safeParse(JSON.parse(body)).error).toBeUndefined();
-    expect(body.length).toBeGreaterThan(8_000);
+    expect(body.length).toBeGreaterThan(32_000);
     replies.set(WRITE, says({ ...saved, kind: "save_page", pageVersion: 2 }));
     expect(await told(await send(body))).toMatchObject({ status: 200 });
     expect(calls.at(-1)?.body).toEqual({ p_operation_key: operationKey, p_command: command });

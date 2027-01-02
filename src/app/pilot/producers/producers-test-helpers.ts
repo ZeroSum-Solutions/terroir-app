@@ -2,6 +2,7 @@ import { act, type ReactElement } from "react";
 import { vi } from "vitest";
 
 import { FEED_REFUSALS, feedRequestSchema, type Post } from "@/domains/pilot/feed/port";
+import { uploadRequestSchema } from "@/domains/pilot/media/port";
 import { FakeProducers } from "@/domains/pilot/producers/fake";
 import { asShown, type Said } from "@/domains/pilot/producers/fake-stage";
 import {
@@ -22,6 +23,7 @@ export function pretendProducers() {
     world, signedIn: null as string | null, /** The question who is signed in gets no answer. */ accountDown: false, /** Every read is answered for this account instead. */ readsAs: null as string | null, reads: [] as string[], sent: [] as ProducerRequest[],
     /** Answers one read another way, or when it settles; undefined lets the port answer after all. */ nextRead: [] as (Answer | Promise<Answer>)[],
     /** The same for what is sent. `lostAfter`: the port carries it out, and the answer gets lost. */ nextSend: [] as (Answer | "lostAfter")[],
+    /** What a photo that is sent waits for. */ upload: Promise.resolve() as Promise<void>,
     /** Whom People finds by handle. */ found: [] as { memberId: string; handle: string }[],
     /** What the page wrote, newest first. Null while the database has no posts by a page. */ posts: null as Post[] | null,
   };
@@ -45,6 +47,11 @@ export function pretendProducers() {
       return Response.json({ version: 1, view: "find", people: server.found.map(({ memberId, handle }) => ({ state: "member", memberId, handle, displayName: `Name of ${handle}` })) });
     }
     if (url.startsWith("/api/pilot/feed")) return feed(init);
+    if (url === "/api/pilot/media") {
+      const { operationKey, command } = uploadRequestSchema.parse(JSON.parse(String((init.body as FormData).get("request"))));
+      await server.upload;
+      return Response.json({ version: 1, operationKey, replayed: false, command, photo: { mediaId: await world.addPhoto(server.signedIn!), width: 40, height: 30 } });
+    }
     if (url === "/api/pilot/producers" && init.method === "POST") {
       const request = producerRequestSchema.parse(JSON.parse(String(init.body)));
       server.sent = [...server.sent, request];

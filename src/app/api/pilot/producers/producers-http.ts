@@ -9,8 +9,8 @@ import { PilotBodyError, readPilotJson } from "@/lib/pilot/request-body";
 import { NO_STORE } from "@/lib/pilot/scope-context";
 import { refuse, unavailable, words } from "./producers-answers";
 
-/** The longest request there can be is a page with a full `about`: about 1,300 letters. Each letter can be sent as six bytes, which makes about 8,000. */
-const BODY_LIMIT = 16384;
+/** The longest request is a page with full words and every photo described. With every letter escaped it stays below this. */
+const BODY_LIMIT = 40960;
 /** Only about this try: an earlier one with the same key may have gone through, and its answer been lost. */
 const NOTHING_DONE = "Terroir can't answer right now, and this try changed nothing. Try again in a moment.";
 /** It doesn't promise that a retry does nothing twice: closing the profile in between erases the keys. */

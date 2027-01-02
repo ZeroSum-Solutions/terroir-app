@@ -1,9 +1,8 @@
-import { MEDIA_MAX_PER_ITEM } from "@/domains/pilot/media/port";
 import { canContact, reviewRefusal } from "@/domains/pilot/safety/port";
 import { byName, byTime, compare } from "./fake-lists";
 import { HeldWorld, refuse, settle, type Account, type Claim, type Invite, type Page } from "./fake-world";
 import {
-  PAGES_PER_WINE, PRODUCER_HOURLY_ALLOWANCES, producerNameKey, producerQuerySchema, producerRequestSchema, producerSearchWords,
+  mayAct, PAGES_PER_WINE, PRODUCER_HOURLY_ALLOWANCES, producerNameKey, producerQuerySchema, producerRequestSchema, producerSearchWords,
   TEAM_MAX, TEAMS_PER_PERSON, WAITING_CLAIMS_MAX,
   type ClaimState, type PageName, type ProducerCard, type ProducerCommand, type ProducerQuery, type ProducerRead, type ProducerRefusalCode,
   type ProducerResult, type ProducersPort,
@@ -115,23 +114,17 @@ export class FakeProducers extends HeldWorld {
     const { page, team } = this.acting(account, pageId, "edit");
     if (this.placeOf(account.id, pageId)!.placeId !== placeId || page.version !== expectedVersion) return refuse("PRODUCER_STALE");
     if (producerNameKey(name) !== producerNameKey(page.name)) return refuse("PRODUCER_REQUEST_INVALID");
-    const moved = photos !== undefined && this.setPhotos(page, this.attached(account, page, photos, team.claimId));
+    const moves = photos !== undefined && !this.photos.isSame(account.id, page.photos, photos.photos);
+    if (moves) {
+      const next = this.photos.attached(account.id, page.photos, photos, team.claimId);
+      if (typeof next === "string") return refuse(next);
+      this.photos.put(page, next);
+    }
     const wrote = this.write(page, { name, region, about }, team.claimId);
-    if (!moved && !wrote) return { pageId, pageVersion: page.version, outcome: "unchanged" };
+    if (!moves && !wrote) return { pageId, pageVersion: page.version, outcome: "unchanged" };
     page.version += 1;
     this.note(team.claimId, "page_saved", me);
     return { pageId, pageVersion: page.version };
-  }
-
-  /** What `attach_media` leaves on the page, without its rule for making room among photos that the person can't see. */
-  private attached(account: Account, page: Page, { photos, shown }: NonNullable<Command<"save_page">["photos"]>, teamId: string): Page["photos"] {
-    const added = photos.map(({ mediaId, description }) => {
-      const [photo, earlier] = [this.photos.get(mediaId), page.photos.find((one) => one.mediaId === mediaId)];
-      if (!earlier && (photo?.owner !== account.id || photo.usedOn !== null)) return refuse("MEDIA_NOT_FOUND");
-      return earlier?.description === description ? earlier : { mediaId, description, by: teamId };
-    });
-    const kept = [...added, ...page.photos.filter(({ mediaId }) => !shown.includes(mediaId) && !photos.some((photo) => photo.mediaId === mediaId))];
-    return kept.length > MEDIA_MAX_PER_ITEM ? refuse("MEDIA_ITEM_FULL") : kept;
   }
 
   private invite(account: Account, me: string, { pageId, memberId, role }: Command<"invite">): Done {
@@ -266,11 +259,14 @@ export class FakeProducers extends HeldWorld {
       case "directory": return this.directory(query);
       case "page": {
         const page = this.pageFor(account?.id ?? null, query.id);
-        const photos = page.photos.filter(({ mediaId }) => this.accounts.get(this.photos.get(mediaId)!.owner)!.consented);
+        const place = account && this.placeOf(account.id, query.id);
         return {
-          page: { ...this.card(page), about: page.about, photos: photos.map(({ mediaId, description }) => ({ mediaId, description, width: 1200, height: 900 })), pageVersion: page.version },
+          page: {
+            ...this.card(page), about: page.about, photos: this.photos.shown(account?.id ?? null, page.photos),
+            pageVersion: mayAct(place?.role ?? null, "edit") ? page.version : null,
+          },
           me: account && me ? {
-            role: this.placeOf(account.id, query.id)?.role ?? null, placeId: this.placeOf(account.id, query.id)?.placeId ?? null, hiddenFor: page.hiddenFor,
+            role: place?.role ?? null, placeId: place?.placeId ?? null, hiddenFor: page.hiddenFor,
             invitedAs: this.inviteOf(me, query.id)?.role ?? null, inviteId: this.inviteOf(me, query.id)?.inviteId ?? null,
             claimId: this.waiting(me).find((claim) => claim.pageId === query.id)?.claimId ?? null, iFollow: this.follows.has(`${me} ${query.id}`) ? "yes" : "no",
           } : null,

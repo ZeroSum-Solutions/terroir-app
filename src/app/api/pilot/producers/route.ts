@@ -1,7 +1,7 @@
 import { commandProducers } from "./producers-http";
 import { readProducers } from "./producers-reads";
 
-/** Producers: pages, claims and teams. Photos on a page and chats with one come later. */
+/** Producers: pages, claims and teams. Chats with a page are Inbox's. */
 export async function GET(request: Request): Promise<Response> {
   return readProducers(request);
 }
