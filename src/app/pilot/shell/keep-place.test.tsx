@@ -113,10 +113,10 @@ describe("the place on a long page", () => {
     expect([given(), top()]).toEqual([FREE, 1_400]);
   });
 
-  it("waits for the page to come, while the one before it is high enough by itself", async () => {
+  it.each([3_000, 4_000])("waits for the page to come, while the one before it is high enough by itself: %i", async (before) => {
     scroll(1_400);
     const { state, path } = here();
-    await follow("/pilot/wines/one", 4_000);
+    await follow("/pilot/wines/one", before);
     window.history.replaceState(state, "", path);
     window.dispatchEvent(new PopStateEvent("popstate", { state }));
     wait(STILL_MS * 2);
@@ -162,6 +162,61 @@ describe("the place on a long page", () => {
     wait(50);
     // The end of the page, where its further rows are asked for.
     expect([given()[0], top()]).toEqual(["", 460]);
+  });
+
+  it.each([155, 2])("waits a moment when the page comes back higher, because what is on top may go again and take the reader along: %i", async (more) => {
+    scroll(1_400);
+    const wines = here();
+    await follow("/pilot/wines/one", 440);
+    await back(wines, 120);
+    rows = 3_000 + more;
+    wait(50);
+    expect([given(), top()]).toEqual([HELD, 1_400]);
+    rows = 3_000;
+    wait(50);
+    expect([given(), top(), vi.getTimerCount()]).toEqual([FREE, 1_400, 0]);
+  });
+
+  it("waits that moment for rows that are late, too", async () => {
+    scroll(1_400);
+    const wines = here();
+    await follow("/pilot/wines/one", 440);
+    await back(wines, 120);
+    wait(STILL_MS + 50);
+    expect(given()).toEqual(["", "none"]);
+    rows = 3_155;
+    wait(STILL_MS);
+    expect([given(), top()]).toEqual([["", "none"], 1_400]);
+    wait(50);
+    expect([given(), top(), vi.getTimerCount()]).toEqual([FREE, 1_400, 0]);
+  });
+
+  it("is the reader's own again soon on a page that stays higher than it was, and at once when they do something", async () => {
+    scroll(1_400);
+    const wines = here();
+    await follow("/pilot/wines/one", 440);
+    const wine = here();
+    await back(wines, 3_155);
+    wait(STILL_MS);
+    expect(given()).toEqual(HELD);
+    wait(50);
+    expect([given(), top(), vi.getTimerCount()]).toEqual([FREE, 1_400, 0]);
+    await back(wine, 440);
+    await back(wines, 3_155);
+    wait(50);
+    expect(given()).toEqual(HELD);
+    window.dispatchEvent(new Event("wheel"));
+    wait(50);
+    expect([given(), vi.getTimerCount()]).toEqual([FREE, 0]);
+  });
+
+  it("is there at once when the page is as high as it was, but for the rest of a pixel", async () => {
+    scroll(1_400);
+    const wines = here();
+    await follow("/pilot/wines/one", 440);
+    await back(wines, 2_999);
+    wait(50);
+    expect([given(), top(), vi.getTimerCount()]).toEqual([FREE, 1_400, 0]);
   });
 
   it("is found by rows that are late, when nobody did anything meanwhile, and only for some seconds", async () => {

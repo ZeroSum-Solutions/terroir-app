@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { focusIsFree } from "../safety/free-focus";
 import type { Refused } from "./setup-api";
 
 /** Why a page is held; a null message means it is being checked again. */
@@ -50,8 +51,8 @@ export function HeldScreen({ held, onRetry, onClear, children }: { held: Held | 
     const was = before.current, asked = pressed.current;
     before.current = null; pressed.current = false;
     if (was && was.top > 0) window.scrollTo(0, was.top);
-    // Focus goes back to where it was, unless the person has moved it since.
-    if (document.activeElement && document.activeElement !== document.body) return;
+    // Focus goes back to where it was, unless the person has moved it since. Something around this page may have it, such as another held page: nobody chose that.
+    if (!focusIsFree(null, content.current)) return;
     if (was?.focus?.isConnected) was.focus.focus({ preventScroll: true });
     else if (asked) content.current?.focus();
   }, [hidden]);
