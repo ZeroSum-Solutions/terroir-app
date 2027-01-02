@@ -15,14 +15,18 @@ const FULL: Partial<Record<ProducerCommand["kind"], string>> = {
   invite: `This team is full. It can have ${TEAM_MAX} people and invitations together.`,
 };
 
+/** These say nothing about what was sent before with the same key: the end of the sign-in, and a wait for too many tries. */
+const PROVES_NOTHING: readonly Refused["code"][] = ["unknown", "SETUP_AUTH_REQUIRED", "SAFETY_SLOW_DOWN"];
+
 /**
  * Sends one command at a time. It keeps its key until an answer proves what became of it, so sending the same again does it
- * once. An answer that comes after the person left the screen, or for the account that was here before, does nothing here.
+ * once. Until then the problem stays `unknown`, whatever keeps the next try from being answered. An answer that comes after the
+ * person left the screen, or for the account that was here before, does nothing here.
  */
 export function useProducerCommand(accountId: string) {
   const [busy, setBusy] = useState<ProducerCommand | null>(null);
   const [problem, setProblem] = useState<(Refused & { /** What was sent. */ command: ProducerCommand }) | null>(null);
-  const kept = useRef<{ text: string; operationKey: string } | null>(null);
+  const kept = useRef<{ text: string; operationKey: string; /** It may have been carried out. */ maybe: boolean } | null>(null);
   const sending = useRef(false);
   const guard = useAnswerGuard();
   const reset = useCallback(() => { kept.current = null; setProblem(null); }, []);
@@ -31,8 +35,7 @@ export function useProducerCommand(accountId: string) {
     // A second press can come before the button is drawn as busy.
     if (sending.current) return null;
     const text = JSON.stringify(command);
-    const operationKey = kept.current?.text === text ? kept.current.operationKey : crypto.randomUUID();
-    kept.current = { text, operationKey };
+    const { operationKey, maybe } = kept.current = kept.current?.text === text ? kept.current : { text, operationKey: crypto.randomUUID(), maybe: false };
     sending.current = true;
     setBusy(command);
     setProblem(null);
@@ -41,10 +44,12 @@ export function useProducerCommand(accountId: string) {
     sending.current = false;
     setBusy(null);
     if (!stillHere()) return null;
-    // The end of the sign-in, or a wait for too many tries, proves nothing about what was sent before with this key.
-    if (sent.ok || !["unknown", "SETUP_AUTH_REQUIRED", "SAFETY_SLOW_DOWN"].includes(sent.code)) kept.current = null;
+    const isOpen = !sent.ok && PROVES_NOTHING.includes(sent.code) && (maybe || sent.code === "unknown");
+    if (sent.ok || !PROVES_NOTHING.includes(sent.code)) kept.current = null;
+    else kept.current = { text, operationKey, maybe: isOpen };
     if (sent.ok) return sent.value;
-    setProblem({ ...sent, words: (sent.code === "PRODUCER_FULL" && FULL[command.kind]) || sent.words, command });
+    const words = (sent.code === "PRODUCER_FULL" && FULL[command.kind]) || sent.words;
+    setProblem(isOpen && sent.code !== "unknown" ? { ...sent, code: "unknown", words: `We still don’t know if this was saved. ${words}`, command } : { ...sent, words, command });
     if (sent.code === ACCOUNT_CHANGED || sent.code === "SETUP_AUTH_REQUIRED") recheckAccount();
     return null;
   }

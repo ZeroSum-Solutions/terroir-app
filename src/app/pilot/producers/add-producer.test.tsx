@@ -122,6 +122,22 @@ describe("adding a producer", () => {
     expect([server.sent.length, new Set(server.sent.map((request) => JSON.stringify(request))).size, router.push.mock.calls.length]).toEqual([2, 1, 1]);
   });
 
+  it.each([["SAFETY_SLOW_DOWN", 429, "Try again later."], ["SETUP_AUTH_REQUIRED", 401, PRODUCER_REFUSALS.SETUP_AUTH_REQUIRED.message]] as const)(
+    "lets nobody add another one when %s is all that the next try brings", async (code, status, words) => {
+      await open(<AddProducer start="Bodega Nueva" />);
+      await type(country(), "AR");
+      // By itself it is an answer: nothing was sent before.
+      server.nextSend = [refusal(code, status, words), "lostAfter", refusal(code, status, words)];
+      await submit();
+      expect([name().readOnly, alertText()]).toEqual([false, words]);
+      await submit();
+      await submit();
+      expect([name().readOnly, country().disabled, alertText(), text()]).toEqual([true, true, `We still don’t know if this was saved. ${words}`, expect.stringContaining("Until that is clear, you can’t change the words.")]);
+      await submit();
+      expect([server.sent.length, new Set(server.sent.map((request) => JSON.stringify(request))).size, router.push.mock.calls.length]).toEqual([4, 1, 1]);
+    },
+  );
+
   it("shows somebody who hasn't joined where to join", async () => {
     server.nextSend = [refusal("PEOPLE_NOT_JOINED", 403, PRODUCER_REFUSALS.PEOPLE_NOT_JOINED.message)];
     await open(<AddProducer start="Bodega Nueva" />);
