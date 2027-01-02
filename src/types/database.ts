@@ -2404,30 +2404,48 @@ export type Database = {
         Row: {
           author: string
           lesson_id: string
+          page_id: string | null
           published_at: string
           removed_at: string | null
           removed_by: string | null
+          team_id: string | null
         }
         Insert: {
           author?: string
           lesson_id?: string
+          page_id?: string | null
           published_at?: string
           removed_at?: string | null
           removed_by?: string | null
+          team_id?: string | null
         }
         Update: {
           author?: string
           lesson_id?: string
+          page_id?: string | null
           published_at?: string
           removed_at?: string | null
           removed_by?: string | null
+          team_id?: string | null
         }
         Relationships: [
+          {
+            foreignKeyName: "lessons_page_id_fkey"
+            columns: ["page_id"]
+            referencedRelation: "producer_pages"
+            referencedColumns: ["page_id"]
+          },
           {
             foreignKeyName: "lessons_removed_by_fkey"
             columns: ["removed_by"]
             referencedRelation: "member_profiles"
             referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "lessons_team_id_fkey"
+            columns: ["team_id"]
+            referencedRelation: "producer_claims"
+            referencedColumns: ["claim_id"]
           },
         ]
       }
