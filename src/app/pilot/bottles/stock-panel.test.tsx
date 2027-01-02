@@ -230,6 +230,15 @@ describe("finishing a bottle", () => {
     expect(await rowsOf(server, bottle, "waste")).toHaveLength(1);
   });
 
+  it("says that only a part was saved when a later step saved nothing", async () => {
+    await open();
+    await press("Finish it");
+    await choose("pour");
+    server.nextSent = [null, fails("BOTTLES_UNAVAILABLE", 503)];
+    await press("Finish it");
+    expect([kinds(), form(), alerts(), titles()]).toEqual([["open", "pour"], null, [PART], ["Added to your collection", "Opened"]]);
+  });
+
   it("says that only a part was saved when a later step is refused", async () => {
     await open();
     await press("Finish it");
