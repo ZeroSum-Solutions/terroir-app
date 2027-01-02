@@ -25,6 +25,12 @@ function scrollerOf(part: Element): Element {
   return document.scrollingElement ?? document.documentElement;
 }
 
+/** Whether its middle can be seen: on the screen, in what its sheet shows, and not behind a bar. A key can press a button that can't. */
+function isSeen(part: Element): boolean {
+  const { left, top, width, height } = part.getBoundingClientRect();
+  return part.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+}
+
 function Words({ text, className, onTurn }: Props) {
   const words = useRef<HTMLParagraphElement>(null), button = useRef<HTMLButtonElement>(null);
   /** What stays at its place on the screen while the words open or close. */
@@ -37,7 +43,8 @@ function Words({ text, className, onTurn }: Props) {
   useLayoutEffect(() => {
     const box = words.current;
     if (!box) return;
-    const measure = () => setIsCut(box.scrollHeight > box.clientHeight + 1);
+    // Hidden, it has no height and says nothing: the page is hidden for a moment when its reader comes back to it, and must be as high after that.
+    const measure = () => { if (box.clientHeight > 0) setIsCut(box.scrollHeight > box.clientHeight + 1); };
     measure();
     // Another width, or the first size of words in a `details` that was closed.
     const sizes = new ResizeObserver(measure);
@@ -55,12 +62,15 @@ function Words({ text, className, onTurn }: Props) {
     const { part, top } = held.current, page = scrollerOf(part), moved = part.getBoundingClientRect().top - top;
     held.current = null;
     page.scrollTop += moved;
+    // Somebody who closes it from the middle of a long one goes on at its button.
+    if (isOpen === false && button.current && !isSeen(button.current)) button.current.scrollIntoView({ block: "center" });
     onTurn?.();
   }, [isOpen, onTurn]);
 
   function turn() {
-    // Opened, the reader goes on at the line they were on. Closed, all above the button goes, and the button stays under the finger.
-    const part = isOpen ? button.current : words.current;
+    // Opened, the reader goes on at the line they were on. Closed, all above the button goes, and the button stays under the finger. Who closes it
+    // with a key may have the button far below the screen, and goes back to where they opened it.
+    const part = isOpen && button.current && isSeen(button.current) ? button.current : words.current;
     if (part) held.current = { part, top: part.getBoundingClientRect().top };
     setIsOpen(!isOpen);
   }

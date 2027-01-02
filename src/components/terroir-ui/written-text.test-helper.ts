@@ -4,7 +4,7 @@ import { vi } from "vitest";
 /** One text of blank lines, 901 lines tall. */
 export const LONG = `Start${"\n".repeat(900)}end`;
 const LINE = 24, CUT = "line-clamp-[30]";
-const linesOf = (box: Element) => (box.textContent ?? "").split("\n").length;
+const linesOf = (box: Element) => (box.closest("[hidden]") ? 0 : (box.textContent ?? "").split("\n").length);
 /** Whether the page shows only the start of this text. */
 export const isCut = (page: ParentNode, text: string) => [...page.querySelectorAll("p[dir=auto]")].find((one) => one.textContent === text)!.classList.contains(CUT);
 
