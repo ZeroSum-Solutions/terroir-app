@@ -5,6 +5,8 @@ import { marketCommandSchema } from "@/domains/pilot/market/port";
 import { checkListing, readAmount, tidyNote } from "./listing-check";
 import { amountText, bottleWords, dayWords, priceWords } from "./market-words";
 
+const historyIds = ["00000000-0000-4000-8000-000000000003"];
+
 describe("what a seller types", () => {
   it.each([
     ["180", "EUR", "18000"], ["180.5", "EUR", "18050"], ["180,50", "EUR", "18050"], [" 0.05 ", "USD", "5"], ["007", "GBP", "700"],
@@ -28,20 +30,20 @@ describe("what a seller types", () => {
   });
 
   it("lets a listing go without a price and a note", () => {
-    expect(checkListing({ amount: "  ", currency: "EUR", note: " \n" })).toEqual({ price: null, note: null });
-    expect(checkListing({ amount: "", currency: "", note: "x".repeat(1000) })).toEqual({ price: null, note: "x".repeat(1000) });
+    expect(checkListing({ amount: "  ", currency: "EUR", note: " \n", historyIds })).toEqual({ price: null, note: null, historyIds });
+    expect(checkListing({ amount: "", currency: "", note: "x".repeat(1000), historyIds })).toEqual({ price: null, note: "x".repeat(1000), historyIds });
   });
 
   it("asks for a currency beside an amount, and names every problem at once", () => {
-    expect(checkListing({ amount: "180", currency: "", note: "x".repeat(1001) }))
+    expect(checkListing({ amount: "180", currency: "", note: "x".repeat(1001), historyIds }))
       .toEqual({ problems: { currency: "Choose the currency of your price.", note: "Shorten the note to 1000 characters." } });
   });
 
   it("makes a note that the port takes from anything pasted", () => {
     const pasted = "\tKept cool\u0000\r\nin the\tcellar\ud83c 🍷\u0085";
     expect(tidyNote(pasted)).toBe("Kept cool\nin the cellar 🍷");
-    const listing = checkListing({ amount: "", currency: "", note: pasted });
-    expect(marketCommandSchema.safeParse({ kind: "create_listing", bottleId: "00000000-0000-4000-8000-000000000001", wine: { wineId: "00000000-0000-4000-8000-000000000002", editionId: null }, ...listing, historyIds: [] }).success).toBe(true);
+    const listing = checkListing({ amount: "", currency: "", note: pasted, historyIds });
+    expect(marketCommandSchema.safeParse({ kind: "create_listing", bottleId: "00000000-0000-4000-8000-000000000001", wine: { wineId: "00000000-0000-4000-8000-000000000002", editionId: null }, ...listing }).success).toBe(true);
   });
 });
 

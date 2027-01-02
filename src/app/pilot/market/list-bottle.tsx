@@ -9,7 +9,8 @@ import { PRIMARY_LINK } from "../setup/setup-api";
 import { CHOOSE } from "./choose-bottle";
 import { useFocusAt } from "./focus";
 import { LeftOver, useCleared, useUnsent } from "./held-words";
-import { checkListing, isSame, stillWrong, typedWords, type ListingProblems, type ListingTyped } from "./listing-check";
+import { useHistoryLines } from "./history-lines";
+import { checkListing, isSame, NOTHING, stillWrong, typedWords, type ListingProblems, type ListingTyped } from "./listing-check";
 import { ListingFields } from "./listing-fields";
 import { Loaded, NotRead, Problem } from "./market-answers";
 import { AppLink, BesideLink, bottlePage, COLLECTION, listingPage, MARKET, WineHead } from "./market-parts";
@@ -22,7 +23,6 @@ type Bottle = MarketRead<"bottle">;
 type Listed = { listingId: string; expiresAt: string; replayed: boolean };
 /** What was sent last, and for which wine. */
 type Tried = { typed: ListingTyped; wine: NonNullable<ReturnType<typeof idsOf>> };
-const NOTHING: ListingTyped = { amount: "", currency: "", note: "" };
 
 /** Where the owner of a sealed bottle offers it to the other members. */
 export function ListBottle({ bottleId }: { bottleId: string }) {
@@ -87,7 +87,7 @@ function Start({ accountId, bottleId, check }: { accountId: string; bottleId: st
         return (
           <div className="grid gap-xl">
             {ended ? <Ended listingId={ended} /> : null}
-            <ListingForm bottle={bottle} command={command} typed={typed} tried={isTried ? tried : null} onType={setTyped} onTry={setTried} onReadAgain={readAgain} onListed={onListed} onDrop={drop} />
+            <ListingForm accountId={accountId} bottle={bottle} command={command} typed={typed} tried={isTried ? tried : null} onType={setTyped} onTry={setTried} onReadAgain={readAgain} onListed={onListed} onDrop={drop} />
           </div>
         );
       }}
@@ -115,7 +115,7 @@ function Blocked({ bottle: { state, bottleId, listingId, wine, sizeMl }, takesFo
   const place = useRef<HTMLParagraphElement>(null);
   useFocusAt(place, takesFocus ? 1 : 0);
   const mine = <AppLink key="mine" href={`${MARKET}?show=mine`}>See all your listings</AppLink>;
-  const [why, link] = state === "listed" && listingId ? [isOurs ? "Your bottle is listed. We didn’t get a clear answer before, so look at the listing to see your price and note." : "You already have a listing for this bottle.",
+  const [why, link] = state === "listed" && listingId ? [isOurs ? "Your bottle is listed. We didn’t get a clear answer before, so look at the listing to see what it says." : "You already have a listing for this bottle.",
     <Fragment key="on"><AppLink primary href={listingPage(listingId)}>See the listing</AppLink>{mine}</Fragment>]
     : state === "wine_needed" ? ["This bottle isn’t linked to a wine page that we can show. Link it to one first, then come back to list it.",
       words ? <BesideLink key="on" look={PRIMARY_LINK} href={bottlePage(bottleId)}>Open the bottle</BesideLink> : <AppLink key="on" primary href={bottlePage(bottleId)}>Open the bottle</AppLink>]
@@ -131,8 +131,8 @@ function Blocked({ bottle: { state, bottleId, listingId, wine, sizeMl }, takesFo
 }
 
 const idsOf = (wine: Bottle["wine"]) => wine && { wineId: wine.wineId, editionId: wine.editionId };
-function ListingForm({ bottle: { bottleId, wine, sizeMl, vintageMissing }, command: { send, busy, problem, doubt, isUnsure, forget }, typed, tried, onType, onTry, onListed, onReadAgain, onDrop }: {
-  bottle: Bottle; command: MarketSender; typed: ListingTyped; /** What was sent last, if the same still stands here. */ tried: Tried | null; onType: (typed: ListingTyped) => void; onTry: (tried: Tried) => void;
+function ListingForm({ accountId, bottle: { bottleId, wine, sizeMl, vintageMissing }, command: { send, busy, problem, doubt, isUnsure, forget }, typed, tried, onType, onTry, onListed, onReadAgain, onDrop }: {
+  accountId: string; bottle: Bottle; command: MarketSender; typed: ListingTyped; /** What was sent last, if the same still stands here. */ tried: Tried | null; onType: (typed: ListingTyped) => void; onTry: (tried: Tried) => void;
   onListed: (listed: Listed) => void; /** Reads the bottle again: it may not be what it was when the page was opened. */ onReadAgain: () => Promise<void>; onDrop: () => void;
 }) {
   const form = useRef<HTMLFormElement>(null);
@@ -141,8 +141,9 @@ function ListingForm({ bottle: { bottleId, wine, sizeMl, vintageMissing }, comma
   const [seen, setSeen] = useState(wine);
   // The same try once more goes out as it was: its key gives the first answer, or a no when the wine is another one now.
   const again = doubt.ofThis ? tried : null, isNews = again === null && !isSame(idsOf(seen), idsOf(wine));
+  const lines = useHistoryLines(bottleId, accountId);
   useCleared(() => { onDrop(); setProblems({}); });
-  const held = useUnsent({ words: typedWords(typed), isUnsure: again !== null, busy, leave: "List the bottle or empty the fields before you leave this page." });
+  const held = useUnsent({ words: typedWords(typed), isUnsure: again !== null, busy, leave: "List the bottle or empty the form before you leave this page." });
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -160,7 +161,7 @@ function ListingForm({ bottle: { bottleId, wine, sizeMl, vintageMissing }, comma
     const listing = again ? again.wine : idsOf(seen);
     if (listing === null) return void onReadAgain();
     onTry({ typed, wine: listing });
-    const listed = await send({ kind: "create_listing", bottleId, wine: listing, ...checked, historyIds: [] }, onReadAgain);
+    const listed = await send({ kind: "create_listing", bottleId, wine: listing, ...checked }, async () => { void lines.read(); await onReadAgain(); });
     if (listed) onListed(listed);
   }
 
@@ -175,10 +176,10 @@ function ListingForm({ bottle: { bottleId, wine, sizeMl, vintageMissing }, comma
           </>
         ) : null}
       </div>
-      <ListingFields typed={typed} problems={problems} disabled={busy} onType={(now) => { onType(now); setProblems(stillWrong(problems, typed, now)); }} />
+      <ListingFields bottleId={bottleId} lines={lines} typed={typed} problems={problems} disabled={busy} onType={(now) => { onType(now); setProblems(stillWrong(problems, typed, now)); }} />
       <div className="grid justify-items-start gap-sm">
         <h2 className="font-serif text-subheading font-bold">Before you list it</h2>
-        <p className="text-control">Every member can see the listing for {LISTING_DAYS} days, with your name on it. It shows no history of the bottle and says so. You can take it down at any time, and change it until you accept an offer.</p>
+        <p className="text-control">Every member can see the listing for {LISTING_DAYS} days, with your name on it. {typed.historyIds.length === 0 ? "It shows no history of the bottle and says so." : "It shows what you ticked of its history."} You can take it down at any time, and change it until you accept an offer.</p>
         <p className="text-control">{MARKET_TERMS.words}</p>
         {isNews ? <p role="status" className="text-control font-semibold">This bottle is linked to another wine or vintage than when you started. Look at it above before you list it.</p> : null}
         {problem ? <Problem problem={problem} /> : null}

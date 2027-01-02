@@ -33,7 +33,7 @@ describe("what the form for a bottle keeps and says after a send, a lost answer 
     const { page } = await open((pretend) => { pretend.next = ["saved but lost"]; });
     await type(page, "note", "Kept cool");
     await send(page);
-    expect(focused()).toBe("Your bottle is listed. We didn’t get a clear answer before, so look at the listing to see your price and note.");
+    expect(focused()).toBe("Your bottle is listed. We didn’t get a clear answer before, so look at the listing to see what it says.");
     expect(links(page)[0]).toEqual(["See the listing", expect.stringMatching(/^\/pilot\/market\/listing\?id=[0-9a-f-]{36}$/)]);
     expect(page.textContent).not.toContain("wasn’t saved");
     expect(requestWorkspaceNavigation("/pilot/collection")).toBe(true);

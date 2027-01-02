@@ -1,38 +1,35 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback } from "react";
 
 import { collectionWorkspaceSchema, type CollectionWorkspace } from "@/domains/pilot/collection/contract";
-import { MARKET_REFUSALS } from "@/domains/pilot/market/port";
-import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { guarded } from "@/lib/pilot/guarded-link";
-import { recheckAccount } from "@/lib/pilot/page-account";
 import { readFetch } from "@/lib/pilot/read-fetch";
 
 import { choiceTails, vintageWords } from "../collection/choice-names";
 import { Loaded } from "./market-answers";
-import { NOT_THEIRS, type Refused } from "./market-api";
+import { NOT_THEIRS, SIGNED_OUT, type Refused, type Sent } from "./market-api";
 import { AppLink, COLLECTION, MARKET } from "./market-parts";
 import { SignedInOnly } from "./signed-in-only";
+import { useRead } from "./use-market-read";
 
 /** Where somebody picks which of their own sealed bottles to list. */
 export const CHOOSE = `${MARKET}?show=choose`;
 
 type Bottle = CollectionWorkspace["bottles"][number];
 const NOT_READ: Refused = { ok: false, code: "unknown", words: "We couldn’t load your bottles. Check the connection, then try again." };
-const SIGNED_OUT: Refused = { ok: false, code: "SETUP_AUTH_REQUIRED", words: MARKET_REFUSALS.SETUP_AUTH_REQUIRED.message };
 const NO_COLLECTION: Refused = { ok: false, code: "refused", words: "This account has no collection of its own, so there is no bottle to list." };
 
 /** The person's sealed bottles, from their own collection. It throws only when `signal` stops it. */
-async function loadSealed(accountId: string, signal: AbortSignal): Promise<Bottle[] | Refused> {
+async function loadSealed(accountId: string, signal: AbortSignal): Promise<Sent<Bottle[]>> {
   try {
     const response = await readFetch("/api/pilot/collection", { cache: "no-store", signal });
     if (response.status === 401) return SIGNED_OUT;
     if (response.status === 403) return NO_COLLECTION;
     const found = response.ok ? collectionWorkspaceSchema.safeParse(await response.json()).data : undefined;
     if (!found) return NOT_READ;
-    return found.actorUserId === accountId ? found.bottles.filter(({ status }) => status === "sealed") : NOT_THEIRS;
+    return found.actorUserId === accountId ? { ok: true, value: found.bottles.filter(({ status }) => status === "sealed") } : NOT_THEIRS;
   } catch {
     signal.throwIfAborted();
     return NOT_READ;
@@ -48,40 +45,9 @@ export function ChooseBottle() {
 }
 
 function Sealed({ accountId, check }: { accountId: string; check: number }) {
-  const [body, setBody] = useState<Bottle[] | null>(null);
-  const [problem, setProblem] = useState<Refused | null>(null);
-  const reading = useRef<AbortController | null>(null);
-  const asked = useRef(false);
-  const read = useCallback(async () => {
-    reading.current?.abort();
-    const stop = new AbortController();
-    reading.current = stop;
-    setProblem(null);
-    try {
-      const found = await loadSealed(accountId, stop.signal);
-      if (stop.signal.aborted) return;
-      // Asks once more who is signed in when the answer puts that in doubt, and not for ever.
-      const isDoubted = !Array.isArray(found) && (found.code === ACCOUNT_CHANGED || found.code === "SETUP_AUTH_REQUIRED");
-      if (isDoubted && !asked.current) recheckAccount();
-      asked.current = isDoubted;
-      if (Array.isArray(found)) return setBody(found);
-      if (found.code !== "unknown") setBody(null);
-      setProblem(found);
-    } catch {
-      // Stopped by a newer read, or because the page is gone.
-    }
-  }, [accountId]);
-  useEffect(() => {
-    let left = false;
-    queueMicrotask(() => { if (!left) void read(); });
-    return () => {
-      left = true;
-      reading.current?.abort();
-    };
-  }, [read, check]);
-
+  const found = useRead(useCallback((signal: AbortSignal) => loadSealed(accountId, signal), [accountId]), check);
   return (
-    <Loaded of={{ body, problem, read }} elsewhere={<AppLink href={MARKET}>See all listings</AppLink>}>
+    <Loaded of={found} elsewhere={<AppLink href={MARKET}>See all listings</AppLink>}>
       {(bottles) => (bottles.length === 0 ? (
         <div className="grid justify-items-start gap-md">
           <p className="text-body-lg">You have no sealed bottle in your collection. Add one there first.</p>

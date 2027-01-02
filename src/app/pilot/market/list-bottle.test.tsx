@@ -177,7 +177,7 @@ describe("listing a bottle", () => {
     const press = new MouseEvent("click", { bubbles: true, cancelable: true });
     await act(async () => { named(page, "Go to your collection").dispatchEvent(press); });
     expect(press.defaultPrevented).toBe(true);
-    expect(alertOf(page)).toBe("List the bottle or empty the fields before you leave this page.");
+    expect(alertOf(page)).toBe("List the bottle or empty the form before you leave this page.");
     await type(page, "note", "");
     expect(requestWorkspaceNavigation("/pilot/collection")).toBe(true);
     for (const [name, value] of [["amount", "180"], ["currency", "EUR"]]) {

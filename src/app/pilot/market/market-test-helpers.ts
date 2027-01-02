@@ -1,6 +1,7 @@
 import { act, type ReactElement } from "react";
 import { afterEach, beforeEach, expect, vi, type MockInstance } from "vitest";
 
+import type { BottlesRead, HistoryEntry } from "@/domains/pilot/bottles/port";
 import { createMarketWorld, type MarketWorld } from "@/domains/pilot/market/fake";
 import { asOnPage, type Short } from "@/domains/pilot/market/fixtures.test-helper";
 import { MARKET_REFUSALS, MARKET_TERMS, type MarketAnswer, type MarketCommand, type MarketQuery, type MarketRequest, type MarketResult } from "@/domains/pilot/market/port";
@@ -19,14 +20,37 @@ const turns = async (count: number) => { for (let turn = 0; turn < count; turn +
 const answered = (answer: MarketAnswer<unknown>, body: (value: unknown) => unknown = (value) => value) => (answer.ok ? Response.json(body(answer.value))
   : Response.json({ code: answer.refusal, message: "From the server." }, { status: MARKET_REFUSALS[answer.refusal].status }));
 
-/** The account and Market routes, answered by the in-memory port for the person who is signed in; null is nobody. `next` answers one command another way, and `nextRead` one read. */
+const CELLAR = { locationId: uuid(20), path: ["Hall cupboard"] };
+type OwnBottle = BottlesRead<"bottle">["bottle"];
+const ownBottle = (bottleId: string): OwnBottle => ({
+  bottleId, wine: { producerName: "Clos Exemple", wineName: "Les Terrasses", vintageKind: "year", vintageYear: 2019 }, capacityMl: 750, state: { status: "sealed", remainingMl: 750, version: 0 },
+  gone: false, canService: true, place: CELLAR, slot: null, page: null,
+});
+/** What a listing copies of some lines. Only what an owner said has words and says how sure they are. */
+export type Copies = { kind: string; source: string; when: string | null; words: string | null; confidence: string | null }[];
+/** A bottle's private history as Bottles reads it to its owner, with what a listing never copies: a place, a note and a number of bottles. */
+export const entriesOf = (ids: string[], copies: Copies) => copies.map((said, index) => (said.confidence === null
+  ? { kind: said.kind, entryId: ids[index], at: `${said.when}T21:14:03.000000Z`, count: 6, place: CELLAR, note: "Behind the coats" }
+  : { kind: "claim", entryId: ids[index], at: "2026-12-01T08:00:00.000000Z", said, takenBackAt: null, earlier: [] }) as HistoryEntry);
+
+/**
+ * The account and Market routes, answered by the in-memory port for the person who is signed in; null is nobody. `next` answers one command another way, and `nextRead` one read.
+ * Bottles' route gives `past`, the history of a bottle, `pastPage` lines at a time. `nextPast` answers one read of it another way.
+ */
 export async function pretendMarket(signedIn: string | null = sam) {
   const time = { now: Date.parse("2026-12-26T12:00:00Z") };
   const world = createMarketWorld(() => time.now);
   for (const [accountId, name] of [[sam, "Sam Sample"], [bea, "Bea Sample"]]) await world.addMember(name, accountId);
-  const server = { world, time, signedIn, sent: [] as MarketRequest[], next: [] as (Answer | Promise<Answer>)[], reads: [] as string[], nextRead: [] as (Answer | Promise<Answer>)[] };
+  const server = { world, time, signedIn, sent: [] as MarketRequest[], next: [] as (Answer | Promise<Answer>)[], reads: [] as string[], nextRead: [] as (Answer | Promise<Answer>)[],
+    past: new Map<string, HistoryEntry[]>(), pastPage: 100, nextPast: [] as (Answer | Promise<Answer>)[] };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
     if (url === "/api/pilot/account") return server.signedIn === null ? new Response(null, { status: 401 }) : Response.json({ accountId: server.signedIn, email: null });
+    if (url.startsWith("/api/pilot/bottles?")) {
+      const other = await server.nextPast.shift(), asked = new URL(url, "http://test").searchParams, bottleId = asked.get("id")!, from = Number(asked.get("after") ?? 0), to = from + server.pastPage;
+      if (other === "lost") throw new TypeError("Failed to fetch");
+      const entries = server.past.get(bottleId) ?? [];
+      return other instanceof Response ? other : Response.json({ version: 1, accountId: server.signedIn, view: "bottle", body: { bottle: ownBottle(bottleId), sameWine: 1, rows: entries.slice(from, to), next: to < entries.length ? String(to) : null } });
+    }
     const isRead = init.method === undefined;
     if (isRead) server.reads = [...server.reads, url];
     else {
