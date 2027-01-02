@@ -133,7 +133,7 @@ function Notices({ accountId, check }: { accountId: string; check: number }) {
   return (
     <SafetyList
       title="Decisions about you" empty="There are none."
-      about="If a moderator hides something you wrote, warns you or suspends you, it is listed here. What is decided about a club, an event, a lesson or a page is not."
+      about="If a moderator hides something you wrote, warns you or suspends you, it is listed here. What is decided about a club, a tasting, a lesson or a page is not."
       older="Show earlier decisions" list={list} filter={filter}
     >
       {(row) => (

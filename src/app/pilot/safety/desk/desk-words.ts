@@ -5,15 +5,11 @@ import {
 import { capital, when } from "../safety-words";
 import { NEITHER, type Outcome } from "./use-decision";
 
+export * from "./desk-url";
+
 /** The desk in plain words. */
 type Row = SafetyRead<"desk">["rows"][number];
 type Ruling = SafetyRead<"case">["decisions"][number];
-
-export const DESK = "/pilot/safety/desk";
-/** The two lists. A case keeps the one it was opened from in its address, for the way back. */
-export type DeskState = "open" | "decided";
-export const deskUrl = (state: DeskState) => (state === "open" ? DESK : `${DESK}?state=${state}`);
-export const caseUrl = ({ kind, id }: ReportedItem, from: DeskState) => `${DESK}?${new URLSearchParams({ kind, id, ...(from === "open" ? {} : { state: from }) })}`;
 
 export const sameItem = (one: ReportedItem, other: ReportedItem | undefined) => one.kind === other?.kind && one.id === other.id;
 
@@ -54,6 +50,10 @@ export function rulingWords({ action, until }: Pick<Ruling, "action" | "until">)
     case "lift": return "Ended the suspension";
   }
 }
+
+/** Why a case has no way to the rest of what its writer wrote. Null where it has one, and where there is nobody to look for. */
+export const whyNoWay = ({ item, about, writtenAs }: Told & Pick<SafetyRead<"case">, "writtenAs">): string | null => (about !== null && isUnsigned({ kind: item.kind, asPage: writtenAs !== null, former: false })
+  ? "What else they wrote isn’t linked here. If some of it went now, whoever reported this could tell who wrote this." : null);
 
 /** What a moderator can choose. The case names what is open to it, in this order. */
 export const ACTION_LABELS: Record<DecisionAction, string> = {

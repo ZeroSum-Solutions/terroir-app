@@ -19,7 +19,7 @@ import { Moved, usePressGuard, useSettledPress } from "../settled-press";
 import { Failed, NotRead } from "../signed-in-only";
 import { useSafetyPages } from "../use-safety-pages";
 import { DecideForm } from "./decide-form";
-import { ACTION_LABELS, caseTitle, deskUrl, howLong, rulingWords, runningWords, STATE, type DeskState } from "./desk-words";
+import { ACTION_LABELS, caseTitle, deskUrl, howLong, personUrl, rulingWords, runningWords, STATE, whyNoWay, type DeskState } from "./desk-words";
 import { useClosed, useDecision } from "./use-decision";
 
 type Case = SafetyRead<"case">;
@@ -99,7 +99,7 @@ export function CaseView({ item, from, accountId, check, held, heard, least, onO
       </Moved>
     );
   }
-  const reports = list.rows ?? [];
+  const reports = list.rows ?? [], noWay = whyNoWay(found);
   // Said at the top, because it is about all of the case and not only its reports.
   const unread = list.problem?.task === "all" ? list.problem : null;
   const stale = ["This case may be out of date.", unread?.words].filter(Boolean).join(" ");
@@ -116,6 +116,8 @@ export function CaseView({ item, from, accountId, check, held, heard, least, onO
           {list.stale ? <div className="mt-sm"><Failed words={stale} onRetry={readAgain} /></div> : null}
         </div>
         {!old && found.suspensions.length > 0 ? <Suspended running={found.suspensions} /> : null}
+        {noWay ? <p className="text-control text-ink-soft">{noWay}</p>
+          : found.about ? <Link href={personUrl(found.about.memberId, from)} className="inline-flex min-h-11 items-center justify-self-start text-control font-semibold underline focus-ring">Posts and comments by this person</Link> : null}
         <Copies copies={found.copies} />
         <SafetyList title="Reports" empty="There are none." older="Show later reports" list={unread ? { ...list, problem: null } : list}>
           {(row) => (

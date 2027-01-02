@@ -338,6 +338,21 @@ describe("reports", () => {
     time += 2;
     expect(await send(bo, reporting())).toMatchObject({ outcome: "done" });
   });
+
+  it("allows a moderator 120, because what nobody reported is hidden by way of their own report, and a suspended one no more than anybody", async () => {
+    const comment = (n: number) => {
+      const item = { kind: "comment" as const, id: uuid(1000 + n) };
+      safety.put({ ...item, writer: member(ana), text: "Words" });
+      return reporting(item);
+    };
+    for (let n = 0; n <= 120; n += 1) expect(await send(mod, comment(n))).toEqual(n < 120 ? expect.objectContaining({ outcome: "done" }) : "SAFETY_SLOW_DOWN");
+    // Each counts by itself, so what they reported as a moderator takes nothing from what everybody has.
+    const theirs = { kind: "comment" as const, id: uuid(999) };
+    safety.put({ ...theirs, writer: member(mod), text: "Words" });
+    await send(bo, reporting(theirs));
+    await decide(mod2, { action: "suspend", rule: "spam", days: null }, theirs);
+    for (let n = 200; n <= 220; n += 1) expect(await send(mod, comment(n))).toEqual(n < 220 ? expect.objectContaining({ outcome: "done" }) : "SAFETY_SLOW_DOWN");
+  });
 });
 
 describe("decisions", () => {

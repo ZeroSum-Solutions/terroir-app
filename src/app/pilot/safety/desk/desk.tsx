@@ -1,14 +1,20 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { memberIdSchema } from "@/domains/pilot/people/port";
 import { reportedItemSchema, type ReportedItem } from "@/domains/pilot/safety/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 
+import { PersonComments } from "../../feed/person-comments";
+import { PersonPosts } from "../../feed/person-posts";
 import { claimsHref } from "../../producers/producer-words";
+import { REVIEW_MERGES } from "../../wines/find-address";
+import { focusIsFree } from "../free-focus";
+import { OpensCase } from "../report-button";
 import { SafetyList } from "../safety-list";
 import { mayPass } from "../safety-api";
 import styles from "../safety.module.css";
@@ -25,8 +31,8 @@ const VIEWS = {
   decided: { label: "Decided", title: "Decided cases", empty: "There are no decided cases here.", older: "Show earlier cases" },
 } as const;
 
-/** Who works for a producer is decided on a page of its own. */
-const CLAIMS = claimsHref("waiting", null);
+/** What moderators decide on a page of its own: who works for a producer, and which wine pages are about the same wine. */
+const ELSEWHERE = [[claimsHref("waiting", null), "Producer claims"], [REVIEW_MERGES, "Wine pages"]] as const;
 
 type Kept = Outcome & { count: number; accountId: string };
 const keyOf = (accountId: string, { kind, id }: ReportedItem) => `${accountId} ${kind} ${id}`;
@@ -36,6 +42,7 @@ export function Desk() {
   const params = useSearchParams();
   const item = reportedItemSchema.safeParse({ kind: params.get("kind"), id: params.get("id") }).data;
   const state = params.get("state") === "decided" ? "decided" : "open";
+  const person = memberIdSchema.safeParse(params.get("person")).data;
   /** What became of the decisions made here. `heard` grows with each answer that came late: what is on the page then may be out of date. */
   const [{ heard, count, kept }, setOutcomes] = useState<{ heard: number; count: number; kept: Kept[] }>({ heard: 0, count: 0, kept: [] });
   /** The accounts that the desk is closed to, and the cases that are closed to one, by what the server answered last. */
@@ -76,7 +83,8 @@ export function Desk() {
                   setOutcomes((now) => ({ heard: now.heard + (late ? 1 : 0), count: now.count + 1, kept: [...now.kept, { ...outcome, count: now.count, accountId }] }));
                 }}
               />
-            ) : <Cases key={accountId} state={state} accountId={accountId} check={`${check} ${heard}`} onRead={(code) => onRead(code, accountId)} />}
+            ) : person ? <PostsBy key={`${accountId} ${person}`} memberId={person} from={state} accountId={accountId} check={`${check} ${heard}`} onRead={(code) => onRead(code, accountId)} />
+              : <Cases key={accountId} state={state} accountId={accountId} check={`${check} ${heard}`} onRead={(code) => onRead(code, accountId)} />}
           </div>
         );
       }}
@@ -99,6 +107,57 @@ function Unsaved({ news, moved, onClose }: { news: ReturnType<typeof newsOf<Kept
           </div>
         </div>
       ))}
+    </div>
+  );
+}
+
+/** What the two lists leave out, so that nobody takes them for everything. */
+const NOT_HERE = [
+  "Posts for followers only, unless you follow this person.",
+  "Comments below a post that you can’t open.",
+  "Comments below a post by somebody who blocked this person, or whom this person blocked. Nobody can read those now.",
+  "Everything, if you blocked this person or they blocked you. Then another moderator has to look.",
+  "Reviews.",
+];
+
+/**
+ * The posts and comments under one person's name that this moderator may see like anyone else. An item that nobody reported has no case. The moderator's own
+ * report makes one: whatever stands here opens for them, and they aren't a party to it, unless they look at their own. So the sheet leads on to it.
+ * A case about something that readers see without its writer's name has no way here: see "Unsigned items" in the port.
+ */
+function PostsBy({ memberId, from, accountId, check, onRead }: { memberId: string; from: DeskState; accountId: string; check: string; onRead: Parameters<typeof useClosed>[1] }) {
+  // Only to learn who may work here. The posts are for everybody, and what stands around them is not.
+  const desk = useSafetyPages({ view: "desk", state: from }, accountId, check);
+  useClosed(desk, onRead);
+  const { moved, settledPress } = usePressGuard();
+  const top = useRef<HTMLDivElement>(null), heading = useRef<HTMLHeadingElement>(null), posts = useRef<HTMLDivElement>(null);
+  const isOpen = desk.rows !== null;
+  useLayoutEffect(() => { moved(); }, [moved, check, isOpen]);
+  // Each list loads by itself, and posts that come move the comments down.
+  useEffect(() => {
+    if (!isOpen || !posts.current) return;
+    const grown = new ResizeObserver(() => moved());
+    grown.observe(posts.current);
+    return () => grown.disconnect();
+  }, [moved, isOpen]);
+  // The link that led here is gone. The person may have gone on to the one above while this was loading.
+  useEffect(() => { if (isOpen && focusIsFree(null, top.current)) heading.current?.focus(); }, [isOpen]);
+  return (
+    <div className="grid gap-md" onClickCapture={settledPress}>
+      <div ref={top} tabIndex={-1} className="focus-ring">
+        <Link href={deskUrl(from)} className="inline-flex min-h-11 items-center text-control font-semibold underline focus-ring">All cases</Link>
+        {isOpen ? (
+          <>
+            <h2 ref={heading} tabIndex={-1} className="mt-xs font-serif text-heading-sm focus-ring">Posts and comments by this person</h2>
+            <p className="mt-xs text-control text-ink-soft">To hide one, report it first. That opens a case about it, where you can decide.</p>
+            <p className="mt-sm text-control text-ink-soft">What is not here:</p>
+            <ul className="mt-xs grid list-disc gap-xs pl-md text-control text-ink-soft">{NOT_HERE.map((words) => <li key={words}>{words}</li>)}</ul>
+          </>
+        ) : null}
+      </div>
+      {isOpen ? <OpensCase value><div ref={posts}><PersonPosts memberId={memberId} accountId={accountId} isForDesk /></div><PersonComments memberId={memberId} accountId={accountId} /></OpensCase>
+        : desk.problem ? <NotRead problem={desk.problem} onRetry={() => void desk.read("all")} />
+          : <p role="status" className="text-control text-ink-soft">Loading…</p>}
     </div>
   );
 }
@@ -128,7 +187,7 @@ function Cases({ state, accountId, check, onRead }: { state: DeskState; accountI
               </Link>
             ))}
           </nav>
-          <Link href={CLAIMS} onClick={guarded(CLAIMS)} className="inline-flex min-h-11 items-center text-control font-semibold underline focus-ring">Producer claims</Link>
+          {ELSEWHERE.map(([href, label]) => <Link key={href} href={href} onClick={guarded(href)} className="inline-flex min-h-11 items-center text-control font-semibold underline focus-ring">{label}</Link>)}
         </div>
         <div onClickCapture={settledPress}>
           <SafetyList key={state} title={title} empty={empty} older={older} list={list} filter={DESK_FILTERS[state]}>
