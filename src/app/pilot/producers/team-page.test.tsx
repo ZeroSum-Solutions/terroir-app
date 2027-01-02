@@ -64,6 +64,8 @@ describe("a team's page", () => {
     expect(section("team-history").slice(0, 3).map((row) => row!.replace(/Today, .*$/, ""))).toEqual([
       "Name of ana_test @ana_test deleted a post", "Name of ana_test @ana_test wrote a post", "Name of bo_test @bo_test wrote a post",
     ]);
+    // Only the row that opens something looks like a link.
+    expect([...document.querySelectorAll('section[aria-labelledby="team-history"] .underline')].map((words) => [words.closest("a")?.getAttribute("href"), words.textContent])).toEqual([[`/pilot/feed/post?id=${mine}`, "wrote a post"]]);
   });
 
   it("has no link for a post while the database doesn't say which one it was", async () => {

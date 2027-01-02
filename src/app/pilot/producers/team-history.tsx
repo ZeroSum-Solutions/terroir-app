@@ -56,7 +56,7 @@ export function TeamHistory({ pageId, accountId, check }: { pageId: string; acco
         {(row) => {
           const href = postOf(row, rows!), words = (
             <>
-              <span className="block text-control wrap-anywhere">{row.by.state === "moderator" ? "A moderator" : <PersonName person={row.by} />} {deed(row)}</span>
+              <span className="block text-control wrap-anywhere">{row.by.state === "moderator" ? "A moderator" : <PersonName person={row.by} />} {href === null ? deed(row) : <span className="underline underline-offset-4">{deed(row)}</span>}</span>
               <span className="block text-control text-ink-soft">{readingTime(row.at)}</span>
             </>
           );
