@@ -2,7 +2,7 @@ import type { Audience, Person } from "@/domains/pilot/people/port";
 import { actRefusal } from "@/domains/pilot/safety/port";
 
 import { HOUR, pair, put, refuse } from "./fake-tools";
-import type { InboxWorld, Standing } from "./fake-world";
+import type { InboxWorld, Joined, Standing } from "./fake-world";
 import { INBOX_HOURLY_ALLOWANCES, isInboxRefusal, type InboxResult } from "./port";
 
 /** What stands between a reader and somebody else. */
@@ -31,11 +31,17 @@ export function createPeople(clock: () => number) {
   }
   const profileOf = (memberId: string) => profiles.get(memberId) ?? refuse("INBOX_NOT_FOUND");
   const accountOf = (profile: Profile) => accounts.get(profile.accountId) ?? refuse("SETUP_AUTH_REQUIRED");
-  const joined = (accountId: string) => [...profiles.values()].find((profile) => profile.accountId === accountId && profile.closed === null) ?? refuse("PEOPLE_NOT_JOINED");
+  const openOf = (accountId: string) => [...profiles.values()].find((profile) => profile.accountId === accountId && profile.closed === null);
+  const joined = (accountId: string) => openOf(accountId) ?? refuse("PEOPLE_NOT_JOINED");
   const withdrawnSince = (profile: Profile) => (profile.closed ?? accountOf(profile)).withdrawnSince;
   const withdrawn = (profile: Profile) => withdrawnSince(profile) !== null;
   /** This member id is not joined: for good, or while the account is turned off. */
   const gone = (profile: Profile) => profile.closed !== null || accountOf(profile).turnedOff;
+  /** The open profiles of two people, both ways round. A block counts by person, also one on an id they had before. */
+  function bothWays(one: Joined, other: Joined): [Profile, Profile][] {
+    const [a, b] = [openOf(one.accountId), openOf(other.accountId)];
+    return a && b ? [[a, b], [b, a]] : [];
+  }
   function apartNow(reader: string, other: string): Apart {
     const since = [pair(reader, other), pair(other, reader)].flatMap((key) => blocks.get(key) ?? []).sort();
     return { blockedSince: since[0] ?? null, muted: mutes.has(pair(reader, other)) };
@@ -92,7 +98,7 @@ export function createPeople(clock: () => number) {
       if (!yes) blocks.delete(key);
       else {
         blocks.set(key, blocks.get(key) ?? moment());
-        for (const follow of [pair(by.memberId, of.memberId), pair(of.memberId, by.memberId)]) follows.delete(follow);
+        for (const [from, to] of bothWays(by, of)) follows.delete(pair(from.memberId, to.memberId));
       }
     },
     async mute(by, of, yes = true) { put(mutes, pair(by.accountId, of.accountId), yes); },
@@ -100,7 +106,7 @@ export function createPeople(clock: () => number) {
     async later(hours) { ahead += hours * 3_600_000; },
   };
   return {
-    world, now, moment, profileOf, accountOf, joined, withdrawn, withdrawnSince, gone, nameOf, assertStanding, assertCanAct,
+    world, now, moment, profileOf, accountOf, joined, bothWays, withdrawn, withdrawnSince, gone, nameOf, assertStanding, assertCanAct,
     account: (accountId: string | null) => accounts.get(accountId ?? "") ?? refuse("SETUP_AUTH_REQUIRED"),
     isOn: (kind: keyof typeof switchedOn) => switchedOn[kind],
     follows: (from: Profile, to: Profile) => follows.has(pair(from.memberId, to.memberId)),

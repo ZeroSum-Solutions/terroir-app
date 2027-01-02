@@ -33,8 +33,9 @@ export function createMessages({ profileOf }: People) {
     /** What `send` asks last, before anything is stored. */
     assertCanHold(me: Profile, { wine, photos: attached }: Sent, asPage = false): void {
       const isTaken = (mediaId: string) => (asPage ? rows.some((row) => row.photos.some((photo) => photo.mediaId === mediaId)) : onAnswers.has(mediaId));
-      if (attached.some(({ mediaId }) => photos.get(mediaId) !== me.accountId || isTaken(mediaId))) refuse("MEDIA_NOT_FOUND");
+      // The wine first, as the database does.
       if (wine && !wineAt(wine)) refuse("INBOX_WINE_NOT_FOUND");
+      if (attached.some(({ mediaId }) => photos.get(mediaId) !== me.accountId || isTaken(mediaId))) refuse("MEDIA_NOT_FOUND");
     },
     add(by: Profile, chatId: string, at: string, { text, wine, photos: attached }: Sent, asPage = false): MessageRow {
       if (asPage) for (const { mediaId } of attached) onAnswers.add(mediaId);

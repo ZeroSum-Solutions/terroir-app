@@ -160,11 +160,31 @@ function noticeRules(createWorld: () => InboxWorld | Promise<InboxWorld>) {
       await off();
       expect(await kinds(ana)).toEqual([["followed", true]]);
     };
-    await gone(() => world.block(bo, ana), () => world.block(bo, ana, false));
     await gone(() => world.mute(ana, bo), () => world.mute(ana, bo, false));
     await gone(() => world.set(bo.accountId, { consent: "withdrawn" }), () => world.set(bo.accountId, { consent: "given" }));
     await gone(() => world.set(bo.accountId, { nameHidden: true }), () => world.set(bo.accountId, { nameHidden: false }));
     await gone(() => world.set(bo.accountId, { turnedOff: true }), () => world.set(bo.accountId, { turnedOff: false }));
+  });
+
+  it("of a follow are forgotten by a block, which ends the follow. The others only wait for the unblock", async ({ skip }) => {
+    const before = bo;
+    await world.close(bo.accountId);
+    bo = hands(world, await world.join({ accountId: bo.accountId }));
+    for (const [by, of] of [[ana, bo], [bo, ana], [ana, before]]) {
+      await world.notify({ to: ana, by: bo, kind: "followed" });
+      await world.notify({ to: bo, by: ana, kind: "follow_asked" });
+      await world.notify({ to: ana, by: bo, kind: "follow_accepted" });
+      await world.notify({ to: ana, by: cy, kind: "followed" });
+      await world.block(by, of);
+      await world.block(by, of, false);
+      expect([await kinds(ana), await kinds(bo)]).toEqual([[["followed", true]], []]);
+    }
+    const post = await thing("post", skip);
+    await world.notify({ to: ana, by: bo, kind: "post_liked", about: post, opens: post });
+    await world.block(bo, ana);
+    expect(await kinds(ana)).toEqual([["followed", true]]);
+    await world.block(bo, ana, false);
+    expect(await kinds(ana)).toEqual([["post_liked", true], ["followed", true]]);
   });
 
   it("leave the list while the thing they are about can't be seen", async ({ skip }) => {

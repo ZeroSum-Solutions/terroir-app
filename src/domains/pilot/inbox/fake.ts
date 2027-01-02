@@ -276,7 +276,12 @@ export function createInboxWorld(clock: () => number = Date.now): InboxWorld {
     ...people.world,
     async block(by, of, yes = true) {
       await people.world.block(by, of, yes);
-      if (yes) rooms.block(by, of);
+      if (!yes) return;
+      rooms.block(by, of);
+      // It ended the follows, so the notices of those are forgotten, as the port says.
+      for (const [to, other] of people.bothWays(by, of)) {
+        for (const kind of ["followed", "follow_asked", "follow_accepted"] as const) notices.forget({ to: to.memberId, by: other.memberId, kind, about: null });
+      }
     },
     async close(accountId) {
       const [profile, at] = [joined(accountId), moment()];
