@@ -113,9 +113,9 @@ export function PostForm({ draft, accountId, sender, asPage = null, head, page, 
       <ChosenWines wines={wines} disabled={writing.isFixed} chosen={chosen} opener={wineOpener} onAdd={() => { setChosen(null); setChoosingIn(draft.round); }} onChange={change} />
       {asPage !== null ? null : <PhotoPicker accountId={accountId} opened={[]} disabled={writing.isFixed} onChange={(value) => { if (JSON.stringify(value) !== JSON.stringify(photos)) writing.forget(); setPhotos(value); setProblem((last) => last?.field === "photos" || (last && value?.photos.length) ? null : last); }} />}
       {wrong("photos") ? <p role="alert" className="text-control text-risk-ink">{wrong("photos")}</p> : null}
-      <AudienceField id={`${id}-audience`} legend="Who can read it" levels={asPage === null ? AUDIENCES : PAGE_AUDIENCES} value={audience} disabled={writing.isFixed} problem={wrong("audience")} firstRef={firstLevel}
+      <AudienceField id={`${id}-audience`} legend="Who can read it" levels={asPage === null ? AUDIENCES : PAGE_AUDIENCES} isPage={asPage !== null} value={audience} disabled={writing.isFixed} problem={wrong("audience")} firstRef={firstLevel}
         onChange={(value) => { setAudience(value); setProblem(null); writing.forget(); }} />
-      <p className="text-control text-ink-soft">{asPage === null ? "Later you can choose fewer people, but not more." : "You can't change this later. You can delete the post."}</p>
+      <p className="text-control text-ink-soft">Later you can choose fewer people, but not more.</p>
       {held}
       <SendRow writing={writing} sender={sender} page={page} name="Post" doing="Posting…" where={where} onAgain={() => { if (writing.stuck) void post(writing.stuck); }} />
     </form>

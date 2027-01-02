@@ -33,8 +33,8 @@ export type Draft = {
 };
 
 /** The comments below one post, oldest first. `canWrite` is false below a deleted post. */
-export function Comments({ postId, me, sender, list, canWrite, draft, onChanged, onOut }: {
-  postId: string; me: Joined; sender: FeedSender; list: ReturnType<typeof useRows<Comment>>; canWrite: boolean;
+export function Comments({ postId, me, sender, list, canWrite, showsFollow, draft, onChanged, onOut }: {
+  postId: string; me: Joined; sender: FeedSender; list: ReturnType<typeof useRows<Comment>>; canWrite: boolean; /** As in `CommentForm`. */ showsFollow: boolean;
   draft: Draft;
   /** Something was written or deleted: the post and the list are read again. */
   onChanged: () => void;
@@ -61,7 +61,7 @@ export function Comments({ postId, me, sender, list, canWrite, draft, onChanged,
   return (
     <section aria-labelledby="feed-comments" tabIndex={-1} className="grid gap-md outline-none">
       <h2 id="feed-comments" className="font-serif text-subheading">Comments</h2>
-      {canWrite ? <CommentForm postId={postId} replyTo={replyTo} isReplyGone={isReplyGone} writing={writing} text={draft.text} onText={draft.setText} sender={sender} fieldRef={field} hasMore={shown?.next != null}
+      {canWrite ? <CommentForm postId={postId} showsFollow={showsFollow} replyTo={replyTo} isReplyGone={isReplyGone} writing={writing} text={draft.text} onText={draft.setText} sender={sender} fieldRef={field} hasMore={shown?.next != null}
         isGone={isGone} onKeepReply={() => setReplyTo(null)}
         onSaved={() => { setReplyTo(null); setIsDeleted(false); onChanged(); }} onRefused={onChanged} /> : null}
       {isDeleted ? <p role="status" className={OK_NOTICE}>Your comment is deleted.</p> : null}

@@ -11,7 +11,7 @@ import { useFirstNew, useOpenPages, useRows, type Read } from "./use-rows";
 import { asItIs, isQuiet, useReader } from "./use-visitor";
 
 export type ListPartProps<R> = {
-  title: string; /** On the button for further rows. */ more: string; /** What it says when there is nothing to read. */ empty: string;
+  title: string; /** The title is on the screen already, so only a screen reader gets it here. */ hidesTitle?: boolean; /** On the button for further rows. */ more: string; /** What it says when there is nothing to read. */ empty: string;
   /** Stays the same between two draws. */
   read: Read<R>; accountId: string | null; /** Another one reads the rows again. */ turn?: number; /** The name to keep it by: see `useRows`. */ kept?: string;
   idOf: (row: R) => string; /** One row. While a sheet of its own is open, the rows stay as they are. */ children: (row: R) => ReactNode;
@@ -23,7 +23,7 @@ export type ListPartProps<R> = {
  * A list below something that it is about, such as the posts about a wine, for a visitor too. It takes no room while there is nothing in
  * it. Once somebody is in it or was told of a failure, it stays, and then `empty` says that there is nothing to read.
  */
-export function ListPart<R>({ title, more: moreWords, empty, read, accountId, turn, kept, idOf, children, head = null, first, isAlwaysThere = false }: ListPartProps<R>) {
+export function ListPart<R>({ title, hidesTitle = false, more: moreWords, empty, read, accountId, turn, kept, idOf, children, head = null, first, isAlwaysThere = false }: ListPartProps<R>) {
   const id = useId();
   const { part, show } = useBehindSheets();
   const { shown, refused, readAgain, growing, showMore } = useRows(read, useReader(accountId, turn), { show, about: asItIs, kept });
@@ -49,7 +49,7 @@ export function ListPart<R>({ title, more: moreWords, empty, read, accountId, tu
   }
   return (
     <section aria-labelledby={id} tabIndex={-1} {...trail} onFocus={(event) => { trail.onFocus(event); setKept(true); }} className="grid gap-md outline-none">
-      <h2 id={id} className="font-serif text-heading-sm font-bold">{title}</h2>
+      <h2 id={id} className={hidesTitle ? "sr-only" : "font-serif text-heading-sm font-bold"}>{title}</h2>
       {top}
       {all.length > 0 || isLost ? null : <p role={shown || refused ? undefined : "status"} className="text-control text-ink-soft">{refused ? refused.message : shown ? empty : "Loading…"}</p>}
       {rows.length > 0 ? (

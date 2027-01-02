@@ -68,7 +68,8 @@ export function countFeedFilters(searchMatched: readonly IndexedFeedPost[]): Fee
   return counts;
 }
 
-const chipClass = (active: boolean) => cn(
+/** One choice among a few. */
+export const chipClass = (active: boolean) => cn(
   "inline-flex min-h-11 items-center gap-xs rounded-pill border px-md text-body-sm font-medium transition-colors focus-ring",
   active
     ? "border-ink bg-ink text-on-inverse forced-colors:border-2 forced-colors:underline forced-colors:underline-offset-4"

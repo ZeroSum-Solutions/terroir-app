@@ -140,6 +140,14 @@ describe("the earlier posts after the browser's Back", () => {
     await moveTo(`/pilot/feed?tenantId=${uuid()}`, { postsPages: 3 });
     expect([cards(page), window.history.state]).toEqual([6, { postsPages: 3 }]);
   });
+  it("say nothing of how far the posts by whom one follows were open, because Back brings everything", async () => {
+    const { bo } = await write(), page = await openFeed();
+    feed.follows.set(bo.memberId, null);
+    await click(button(page, "What you follow"));
+    await click(button(page, "Show earlier posts"));
+    expect([feed.reads.slice(-2), cards(page), window.history.state]).toEqual([["following", "following"], 4, null]);
+    expect([cards(await comeBack(FeedPage())), feed.reads.at(-1)]).toEqual([2, "latest"]);
+  });
   it("are as many as there still are", async () => {
     await threeOpen();
     feed.posts = feed.posts.slice(0, 2);

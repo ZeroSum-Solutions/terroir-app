@@ -129,7 +129,9 @@ describe("writing as the page", () => {
   });
   it("offers only what a page's post can have, sends it as the page, and shows it", async () => {
     const part = await write();
-    expect([...sheet(part)!.querySelectorAll("input")].map((one) => one.value)).toEqual(["everyone", "members"]);
+    expect([...sheet(part)!.querySelectorAll("input")].map((one) => one.value)).toEqual(["everyone", "members", "followers"]);
+    expect(visible(sheet(part)!)).toContain("People who follow this producer, and anyone who follows it later. Your team can read it too.");
+    expect(visible(sheet(part)!)).not.toContain("follow you");
     expect(button(part, "Add photos")).toBeUndefined();
     button(part, "Post").focus();
     await submit(part.querySelector("form")!);

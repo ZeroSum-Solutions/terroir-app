@@ -2,11 +2,11 @@ import type { Ref } from "react";
 
 import type { Audience } from "@/domains/pilot/people/port";
 import { RISK_NOTICE } from "../people/form-parts";
-import { POST_AUDIENCE_WORDS } from "./feed-words";
+import { audienceLine, POST_AUDIENCE_WORDS } from "./feed-words";
 
 /** Who can read it. Nothing is chosen for the person. */
-export function AudienceField({ id, legend, levels, value, disabled, problem = null, firstRef, onChange }: {
-  id: string; legend: string; levels: readonly Audience[]; value: Audience | null; disabled: boolean; problem?: string | null;
+export function AudienceField({ id, legend, levels, isPage, value, disabled, problem = null, firstRef, onChange }: {
+  id: string; legend: string; levels: readonly Audience[]; /** The post is by a producer's page. */ isPage: boolean; value: Audience | null; disabled: boolean; problem?: string | null;
   firstRef?: Ref<HTMLInputElement>; onChange: (audience: Audience) => void;
 }) {
   return (
@@ -17,7 +17,7 @@ export function AudienceField({ id, legend, levels, value, disabled, problem = n
         <label key={level} htmlFor={`${id}-${level}`} className="grid min-h-11 grid-cols-[auto_1fr] items-start gap-x-sm border-rule py-sm text-control not-last:border-b">
           <input id={`${id}-${level}`} ref={index === 0 ? firstRef : undefined} type="radio" name={`${id}-audience`} value={level} checked={value === level} onChange={() => onChange(level)} className="row-span-2 mt-0.5 size-5 focus-ring" />
           <span className="font-medium">{POST_AUDIENCE_WORDS[level].name}</span>
-          <span className="text-ink-soft">{POST_AUDIENCE_WORDS[level].line}</span>
+          <span className="text-ink-soft">{audienceLine(level, isPage)}</span>
         </label>
       ))}
     </fieldset>

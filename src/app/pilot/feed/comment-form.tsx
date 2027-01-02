@@ -16,8 +16,9 @@ import { WritingField } from "./writing-field";
 export type ReplyTo = { commentId: string; name: string };
 
 /** Writes a comment on a post, or a reply to one below it. */
-export function CommentForm({ postId, replyTo, isReplyGone, writing, text, onText, sender, fieldRef, hasMore, isGone, onKeepReply, onSaved, onRefused }: {
-  postId: string; replyTo: ReplyTo | null; writing: Writing; text: string; onText: (text: string) => void;
+export function CommentForm({ postId, showsFollow, replyTo, isReplyGone, writing, text, onText, sender, fieldRef, hasMore, isGone, onKeepReply, onSaved, onRefused }: {
+  postId: string; /** Only a producer's followers and team can write here, so a name on a comment tells that the person is one of them. */ showsFollow: boolean;
+  replyTo: ReplyTo | null; writing: Writing; text: string; onText: (text: string) => void;
   /** The comment that this answers is not on screen any more, so nobody can answer it now. */
   isReplyGone: boolean;
   sender: FeedSender; fieldRef: RefObject<HTMLTextAreaElement | null>;
@@ -63,7 +64,7 @@ export function CommentForm({ postId, replyTo, isReplyGone, writing, text, onTex
       ) : null}
       <WritingField id={id} label={replyTo && !isReplyGone ? "Your reply" : "Your comment"} value={text} most={COMMENT_TEXT_MAX} rows={2} problem={problem} readOnly={writing.isFixed} fieldRef={fieldRef}
         onChange={(value) => { onText(value); setProblem(null); setIsSaved(false); writing.forget(); }} />
-      <p className="text-control text-ink-soft">Nobody can read your comment who can&apos;t read the post.</p>
+      <p className="text-control text-ink-soft">{showsFollow ? "This is for the producer's team and the people who follow it. Your name on a comment tells them that you are one of them." : "Nobody can read your comment who can't read the post."}</p>
       {held}
       <SendRow writing={writing} sender={sender} page={postPage(postId)} name="Send" doing="Sending…" where="with the comments" onAgain={() => { if (writing.stuck) void send(writing.stuck); }} />
       {isSaved ? <p role="status" className={OK_NOTICE}>{hasMore ? "Your comment is saved. It is at the end, after the later comments." : "Your comment is saved."}</p> : null}

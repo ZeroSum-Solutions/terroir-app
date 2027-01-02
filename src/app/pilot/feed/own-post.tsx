@@ -40,7 +40,7 @@ function FewerReaders({ post, version, sender, onChanged }: { post: Post; versio
   const [picked, setPicked] = useState<Audience | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [isSaved, setIsSaved] = useState(false);
-  const levels = (post.author.state === "page" ? PAGE_AUDIENCES : AUDIENCES).filter((level) => audienceChange(post.audience, level) === "narrower");
+  const isPage = post.author.state === "page", levels = (isPage ? PAGE_AUDIENCES : AUDIENCES).filter((level) => audienceChange(post.audience, level) === "narrower");
   /** The answer was lost, and the page shows now that nobody else can read it any more than was asked. */
   const { stuck } = writing, isThere = stuck?.kind === "change_audience" && stuck.audience === post.audience, { settle } = sender;
   useEffect(() => { if (isThere) settle(slot); }, [isThere, settle, slot]);
@@ -62,7 +62,7 @@ function FewerReaders({ post, version, sender, onChanged }: { post: Post; versio
     <details className="w-full border-t-0! pt-0!">
       <summary className="min-h-11 cursor-pointer py-2.5 text-control font-medium focus-ring">Show it to fewer people</summary>
       <form onSubmit={(event) => void save(event)} noValidate aria-label="Show it to fewer people" className="mt-sm grid justify-items-start gap-sm">
-        <AudienceField id={id} legend="Who can still read it" levels={levels} value={audience} disabled={sender.busy} problem={problem} firstRef={first}
+        <AudienceField id={id} legend="Who can still read it" levels={levels} isPage={isPage} value={audience} disabled={sender.busy} problem={problem} firstRef={first}
           onChange={(level) => { setPicked(level); setProblem(null); setIsSaved(false); writing.forget(); }} />
         <p className="text-control text-ink-soft">You can&apos;t show it to more people again later. Anyone who can no longer read it won&apos;t see its comments either.</p>
         <div ref={part} tabIndex={-1} className="grid w-full justify-items-start gap-sm outline-none">

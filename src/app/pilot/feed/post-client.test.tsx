@@ -182,6 +182,14 @@ describe("reading a post", () => {
 });
 
 describe("writing a comment", () => {
+  it("says first that a comment below a page's post for followers tells that somebody follows", async () => {
+    const { bo, page: usual } = await open(), TELLS = "Your name on a comment tells them that you are one of them.";
+    expect(form(usual).textContent).toContain("Nobody can read your comment who can't read the post.");
+    for (const [audience, byPage, tells] of [["followers", true, true], ["members", true, false], ["followers", false, false]] as const) {
+      const post = addPost(bo, "We start picking", { audience, page: byPage ? { pageId: uuid(), name: "Clos Exemple" } : null });
+      expect(form(await show(post.id)).textContent!.includes(TELLS)).toBe(tells);
+    }
+  });
   it("sends it, empties the field and shows it", async () => {
     const { page, post } = await open();
     await type(words(page), " Third "); await submit(form(page));
@@ -390,8 +398,8 @@ describe("what a writer takes back", () => {
     expect(visible(page)).toContain("This post was deleted.");
     expect(visible(page)).not.toContain("A cold morning");
   });
-  it("offers the team of a page only to delete what the page wrote", async () => {
-    const ada = named(await member("ada", "Ada"), "Ada"), post = addPost(ada, "We start picking", { audience: "everyone", page: { pageId: uuid(), name: "Clos Exemple" } });
+  it("offers a manager only to delete what a colleague wrote for the page", async () => {
+    const ada = named(await member("ada", "Ada"), "Ada"), post = addPost(ada, "We start picking", { audience: "everyone", page: { pageId: uuid(), name: "Clos Exemple" }, canChange: false });
     server.account = ada.account;
     const page = await show(post.id);
     expect(page.querySelector('[aria-label="This post"]')!.querySelectorAll("button, input")).toHaveLength(1);
@@ -443,7 +451,15 @@ describe("showing a post to fewer people", () => {
   it("offers for a page's post only what such a post can have", async () => {
     const ada = named(await member("ada", "Ada"), "Ada"), page = { pageId: uuid(), name: "Clos Exemple" };
     server.account = ada.account;
-    expect(levels(await show(addPost(ada, "We start picking", { audience: "everyone", page, canChange: true }).id))).toEqual(["members"]);
+    const post = addPost(ada, "We start picking", { audience: "everyone", page }), part = await show(post.id);
+    expect(levels(part)).toEqual(["members", "followers"]);
+    expect(form(part, "Show it to fewer people").textContent).toContain("People who follow this producer");
+    await click(part.querySelector('input[value="followers"]')!);
+    await submit(form(part, "Show it to fewer people"));
+    expect(commands()).toEqual([{ kind: "change_audience", postId: post.id, expectedVersion: 1, audience: "followers" }]);
+    expect(part.querySelector("article")!.textContent).toContain("Shared with followers.");
+    // Nobody can make it smaller than that.
+    expect(part.querySelector('form[aria-label="Show it to fewer people"]')).toBeNull();
   });
   it("says who can read it once that is known after a lost answer", async () => {
     const { page } = await open({ mine: true });

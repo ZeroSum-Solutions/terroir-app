@@ -12,7 +12,7 @@ import { installPeopleServer, server, type Member } from "../people/people.test-
  * knows who wrote what, and that a visitor gets what is for everyone. Of other audiences and of blocks it knows nothing: those are
  * the database's, and a test takes a row away by itself.
  */
-type Stored = { id: string; writer: Member & { name: string }; text: string | null; audience: Audience; version: number; deleted: boolean; photos: Post["photos"]; wines: Post["wines"]; page: { pageId: string; name: string } | null; /** Otherwise it goes by what is open now: a page's post can't be changed yet. */ canChange?: boolean };
+type Stored = { id: string; writer: Member & { name: string }; text: string | null; audience: Audience; version: number; deleted: boolean; photos: Post["photos"]; wines: Post["wines"]; page: { pageId: string; name: string } | null; /** False for a manager who didn't write it. */ canChange?: boolean };
 type Said = { id: string; postId: string; writer: Member & { name: string }; text: string; replyTo: string | null; state: "shown" | "gone" };
 type Reply = () => Response;
 /** What the network does with one request. "lost": it was carried out, and the answer never came. "offline": it never arrived. */
@@ -22,6 +22,8 @@ export const feed = {
   posts: [] as Stored[], comments: [] as Said[],
   sent: [] as FeedRequest[], next: [] as Fate[], reads: [] as string[], nextRead: [] as (FeedRefusalCode | "offline" | Promise<void> | undefined)[],
   answers: new Map<string, Response>(), page: 20,
+  /** Whom and what the reader follows: the id of a person, or of a page with its name. */
+  follows: new Map<string, string | null>(),
   /** What a visitor meets, and somebody who hasn't joined: the posts, the question about their age, or a part that isn't open. */
   visitors: "open" as "open" | "age" | "closed",
 };
@@ -43,7 +45,7 @@ export const addComment = (post: Stored, writer: Said["writer"], text: string, m
 };
 
 function viewOf(post: Stored): Post {
-  const isMine = post.writer.account === server.account, canChange = isMine && (post.canChange ?? post.page === null);
+  const isMine = post.writer.account === server.account, canChange = isMine && post.canChange !== false;
   return {
     postId: post.id, author: post.page ? { state: "page", ...post.page } : person(post.writer), canChange, canDelete: isMine, postVersion: canChange ? post.version : null, audience: post.audience, text: post.text,
     photos: post.photos, wines: post.wines, postedAt: AT, changedAt: null, likes: { count: 0, mine: false }, comments: feed.comments.filter((one) => one.postId === post.id && one.state === "shown").length,
@@ -68,6 +70,8 @@ async function read(url: URL): Promise<Response> {
   const open = feed.posts.filter((post) => !isVisitor || post.audience === "everyone");
   const answer = (body: unknown) => Response.json({ version: 1, accountId: server.account, view: query.view, body });
   if (query.view === "latest") return answer(paged(open.filter((post) => !post.deleted).map(viewOf), (post) => post.postId, query.after));
+  if (query.view === "following") return answer(paged(open.filter((post) => !post.deleted && post.writer.account !== server.account && feed.follows.has(post.page?.pageId ?? post.writer.memberId)).map(viewOf), (post) => post.postId, query.after));
+  if (query.view === "follows") return answer(paged([...feed.follows].flatMap(([pageId, name]) => name === null ? [] : [{ kind: "producer_page", pageId, name, since: AT }]), (row) => row.pageId, query.after));
   if (query.view === "wine") {
     const named = open.filter((post) => !post.deleted && post.wines.some(({ wineId, editionId }) => wineId === query.id && (query.editionId === undefined || editionId === query.editionId)));
     return answer(paged(named.map(viewOf), (post) => post.postId, query.after));
@@ -98,6 +102,8 @@ function carryOut(command: FeedCommand): object | FeedRefusalCode {
     return post ? { postId: post.id, commentId: addComment(post, mine, command.text, { replyTo: command.replyTo }).id } : "FEED_NOT_FOUND";
   }
   if (command.kind === "delete_comment") { feed.comments = feed.comments.filter((one) => one.id !== command.commentId); return { commentId: command.commentId }; }
+  if (command.kind === "follow") { feed.follows.set(command.target.id, "Clos Exemple"); return { target: command.target }; }
+  if (command.kind === "unfollow") { feed.follows.delete(command.target.id); return { target: command.target }; }
   if (command.kind !== "delete_post" && command.kind !== "change_audience") throw new Error(`Not sent by these screens: ${command.kind}`);
   const post = feed.posts.find((one) => one.id === command.postId)!;
   if (command.kind === "delete_post") { post.deleted = true; return { postId: post.id }; }
@@ -138,7 +144,7 @@ export function named(member: Member, name: string) {
 export function installFeedServer(): void {
   installPeopleServer();
   beforeEach(() => {
-    Object.assign(feed, { posts: [], comments: [], sent: [], next: [], reads: [], nextRead: [], answers: new Map(), page: 20, visitors: "open" });
+    Object.assign(feed, { posts: [], comments: [], sent: [], next: [], reads: [], nextRead: [], answers: new Map(), page: 20, follows: new Map(), visitors: "open" });
     writers.clear();
     // Each test opens its page anew.
     window.history.replaceState(null, "", "/");

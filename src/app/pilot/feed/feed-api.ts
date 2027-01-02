@@ -28,6 +28,8 @@ async function read<V extends FeedQuery["view"]>(view: V, asked: Asked[V], signa
 const from = (after: string | null) => after === null ? {} : { after };
 /** One page of every post the reader may see, newest first. */
 export const readLatest = (after: string | null, signal?: AbortSignal) => read("latest", from(after), signal);
+/** The same for what the reader chose: posts by people and producers they follow, and with a wine they watch. Not their own. */
+export const readFollowing = (after: string | null, signal?: AbortSignal) => read("following", from(after), signal);
 /** The same for the posts that name one wine, or with an edition one vintage of it. */
 export const readWinePosts = ({ wineId, editionId }: PickedWine, after: string | null, signal?: AbortSignal) =>
   read("wine", { id: wineId, ...(editionId === null ? {} : { editionId }), ...from(after) }, signal);
@@ -35,6 +37,8 @@ export const readWinePosts = ({ wineId, editionId }: PickedWine, after: string |
 export const readPagePosts = (pageId: string, after: string | null, signal?: AbortSignal) => read("producer", { id: pageId, ...from(after) }, signal);
 /** And for what one person wrote under their own name. */
 export const readPersonPosts = (memberId: string, after: string | null, signal?: AbortSignal) => read("person", { id: memberId, ...from(after) }, signal);
+/** One page of the producers that the reader follows, the latest first. */
+export const readFollowedPages = (after: string | null, signal?: AbortSignal) => read("follows", from(after), signal);
 export const readPost = (id: string, signal?: AbortSignal) => read("post", { id }, signal);
 /** One page of what the reader may see below a post, oldest first. */
 export const readComments = (id: string, after: string | null, signal?: AbortSignal) => read("comments", { id, ...from(after) }, signal);

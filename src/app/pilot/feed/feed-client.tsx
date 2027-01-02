@@ -17,28 +17,46 @@ import {
   type FeedContentFilter,
 } from "./feed-filters";
 import { FeedFrame, type Kit } from "./feed-frame";
+import { FollowedPages } from "./followed-pages";
 import { PostCard } from "./post-card";
 import { useFeedCommand } from "./use-feed-command";
 import { useRows, type ReadPosts } from "./use-rows";
 import { asItIs, isQuiet, useAgeFirst, useReader } from "./use-visitor";
+import { POST_LISTS, WhichPosts, type PostList } from "./which-posts";
 
 const PAGE = "/pilot/feed";
 
-/** Everything the reader may see, newest first. A member also gets a form for a new post. */
+/** Everything the reader may see, newest first. A member also gets a form for a new post, and can read only what they follow. */
 export function FeedClient() {
   return (
     <FeedFrame page={PAGE} why="read what is shared with members, and to share something yourself." visitor={(accountId, card) => <VisitorFeed accountId={accountId} card={card} />}>
-      {(kit) => <Latest kit={kit} />}
+      {(kit) => <MemberFeed kit={kit} />}
     </FeedFrame>
   );
 }
 
-function Latest({ kit }: { kit: Kit }) {
-  const { me } = kit, sender = useFeedCommand(me.accountId, kit), list = useRows(readLatest, me, { kept: "posts" });
+function MemberFeed({ kit }: { kit: Kit }) {
+  const { me } = kit, sender = useFeedCommand(me.accountId, kit);
+  const [which, setWhich] = useState<PostList>("latest"), [turn, setTurn] = useState(0);
   return (
     <>
-      <Composer kit={kit} sender={sender} onPosted={list.readAgain} />
-      <LatestPosts list={list} />
+      {/* What somebody wrote themselves isn't among what they follow. */}
+      <Composer kit={kit} sender={sender} where={which === "latest" ? "in the list below" : `under “${POST_LISTS.latest.label}”`} onPosted={() => { setWhich("latest"); setTurn((value) => value + 1); }} />
+      <WhichPosts value={which} onChange={setWhich} />
+      <MemberPosts key={which} which={which} me={me} turn={turn} />
+    </>
+  );
+}
+
+/** One of the two lists. With a new `me` or `turn` all of it is read again. */
+function MemberPosts({ which, me, turn }: { which: PostList; me: Kit["me"]; turn: number }) {
+  const { read, title, empty } = POST_LISTS[which];
+  // The address doesn't say which of them is chosen, and who comes back finds everything.
+  const list = useRows<Post>(read, useMemo(() => ({ accountId: me.accountId, me, turn }), [me, turn]), { kept: which === "latest" ? "posts" : undefined });
+  return (
+    <>
+      {which === "following" ? <FollowedPages accountId={me.accountId} /> : null}
+      <PostsNow list={list} title={title} empty={empty} />
     </>
   );
 }
@@ -48,11 +66,11 @@ function VisitorFeed({ accountId, card }: { accountId: string | null; card: Reac
   const ageFirst = useAgeFirst();
   const read: ReadPosts = useCallback(async (after, signal) => ageFirst(await readLatest(after, signal), signal), [ageFirst]);
   const list = useRows(read, useReader(accountId), { about: asItIs, kept: "posts" });
-  return <div className="grid gap-xl">{card}{list.refused && isQuiet(list.refused) ? null : <LatestPosts list={list} />}</div>;
+  return <div className="grid gap-xl">{card}{list.refused && isQuiet(list.refused) ? null : <PostsNow list={list} title={POST_LISTS.latest.title} empty={POST_LISTS.latest.empty} />}</div>;
 }
 
 /** The posts that are loaded, with a search in them and a choice of what they hold. */
-function LatestPosts({ list: { shown, refused, readAgain, growing, showMore } }: { list: ReturnType<typeof useRows<Post>> }) {
+function PostsNow({ list: { shown, refused, readAgain, growing, showMore }, title, empty }: { list: ReturnType<typeof useRows<Post>>; title: string; empty: string }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<FeedContentFilter>("all");
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -129,7 +147,7 @@ function LatestPosts({ list: { shown, refused, readAgain, growing, showMore } }:
 
   return (
     <section aria-labelledby="feed-latest" className="grid gap-md">
-      <h2 id="feed-latest" ref={headingRef} tabIndex={-1} className="w-fit font-serif text-subheading focus-ring">Latest posts</h2>
+      <h2 id="feed-latest" ref={headingRef} tabIndex={-1} className="w-fit font-serif text-subheading focus-ring">{title}</h2>
       {refused ? <FailedRead refused={refused} page={PAGE} onRetry={readAgain} /> : null}
       {showFilters ? (
         <div
@@ -158,13 +176,13 @@ function LatestPosts({ list: { shown, refused, readAgain, growing, showMore } }:
         {liveStatus}
       </p>
       {shown === null ? refused ? null : <p role="status" className="text-control text-ink-soft">Loading…</p>
-        : allPosts.length === 0 ? <p className="text-control text-ink-soft">There is nothing to read yet.</p>
+        : allPosts.length === 0 ? <p className="text-control text-ink-soft">{empty}</p>
           : visiblePosts.length === 0 ? (
             <div className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-rule bg-surface p-md">
               <p className="text-control text-ink-soft">{emptyFilteredMessage}</p>
               <PressButton size="sm" onClick={clearFilters}>Clear filters</PressButton>
             </div>
-          ) : <ul ref={listRef} tabIndex={-1} aria-label="Latest posts" className="grid gap-md outline-none">{visiblePosts.map((post) => <li key={post.postId} tabIndex={-1} className="outline-none"><PostCard post={post} /></li>)}</ul>}
+          ) : <ul ref={listRef} tabIndex={-1} aria-label={title} className="grid gap-md outline-none">{visiblePosts.map((post) => <li key={post.postId} tabIndex={-1} className="outline-none"><PostCard post={post} /></li>)}</ul>}
       {shown?.next ? <PressButton ref={moreRef} busy={growing} disabled={growing} className="justify-self-start" onClick={showMore}>{growing ? "Loading…" : "Show earlier posts"}</PressButton> : null}
     </section>
   );

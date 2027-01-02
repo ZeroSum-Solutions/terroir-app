@@ -87,7 +87,8 @@ function OnePost({ id, kit }: { id: string; kit: Kit }) {
                   : <About post={shown.post} accountId={me.accountId} onOut={onOut} />}
               </div>
             )}
-            <Comments postId={id} me={me} sender={sender} list={list} canWrite={shown.state === "shown"} draft={draft} onChanged={allAgain} onOut={onOut} />
+            <Comments postId={id} me={me} sender={sender} list={list} canWrite={shown.state === "shown"}
+              showsFollow={shown.state === "shown" && shown.post.author.state === "page" && shown.post.audience === "followers"} draft={draft} onChanged={allAgain} onOut={onOut} />
           </>
         )}
       {(isMissing || shown?.state === "deleted") && text.trim() !== "" ? <KeptWords text={text} onDone={() => { setText(""); setReplyTo(null); draft.writing.change(); part.current?.focus(); }} /> : null}
