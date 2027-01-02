@@ -38,6 +38,7 @@ const both = async (press: typeof tap) => {
   await press(button("On the sheet"));
   return pressed.mock.calls.flat();
 };
+const pass = (time: number) => act(async () => { vi.advanceTimersByTime(time); });
 const isOpen = () => document.querySelector("dialog")!.open;
 const ALL = ["page", "sheet"];
 
@@ -53,9 +54,9 @@ it("takes no tap for a moment after a tap on the held page brought it back, on a
   await hold(ASKING);
   await hold(null);
   expect([isOpen(), await both(tap), await both(click)]).toEqual([true, [], ALL]);
-  await act(async () => { vi.advanceTimersByTime(399); });
+  await pass(399);
   expect(await both(tap)).toEqual([]);
-  await act(async () => { vi.advanceTimersByTime(1); });
+  await pass(1);
   expect(await both(tap)).toEqual(ALL);
 });
 
@@ -65,6 +66,22 @@ it("does the same when the held page is tapped while it is still asking", async 
   await tap(button("Try again"));
   await hold(null);
   expect([isOpen(), await both(tap)]).toEqual([true, []]);
+});
+
+// What comes back reads again, and an answer that somebody else is here holds it at once.
+it("does the same when the page is held once more in that moment, and nobody taps it then", async () => {
+  await mount(<Page />);
+  await hold(STUCK);
+  await tap(button("Try again"));
+  await hold(null);
+  await pass(399);
+  await hold(ASKING);
+  await pass(5_000);
+  await hold(null);
+  await pass(399);
+  expect([isOpen(), await both(tap)]).toEqual([true, []]);
+  await pass(1);
+  expect(await both(tap)).toEqual(ALL);
 });
 
 it("takes every tap when nobody tapped the held page", async () => {
@@ -82,6 +99,7 @@ it.each([["came back", false], ["was gone when the answer came", true]])("holds 
   await hold(STUCK);
   await tap(button("Try again"));
   await hold(null, isGone);
+  await pass(isGone ? 0 : 400);
   await hold(null);
   await hold(ASKING);
   await hold(null);

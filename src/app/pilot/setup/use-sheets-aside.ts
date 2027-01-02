@@ -41,9 +41,8 @@ export function useSheetsAside(held: Held | null): RefObject<HTMLDivElement | nu
 /**
  * Somebody who taps a held page taps "Try again", and the page comes back under that finger. For a moment it takes no tap then,
  * on a sheet or beside it, because that is the second half of a double tap. It takes a press from a keyboard or a screen reader.
- * `isHeld`: the page is hidden behind that button. `around` is what comes back.
  */
-export function useNoSecondTap(around: RefObject<HTMLElement | null>, isHeld: boolean): void {
+function useNoSecondTap(around: RefObject<HTMLDivElement | null>, isHeld: boolean): void {
   const wasTapped = useRef(false);
   useLayoutEffect(() => {
     if (isHeld) {
@@ -51,16 +50,18 @@ export function useNoSecondTap(around: RefObject<HTMLElement | null>, isHeld: bo
       document.addEventListener("click", note, true);
       return () => document.removeEventListener("click", note, true);
     }
-    const part = around.current, isSecond = wasTapped.current;
-    wasTapped.current = false;
-    if (!part || !isSecond) return;
+    const part = around.current;
+    if (!part) wasTapped.current = false;
+    if (!part || !wasTapped.current) return;
     const settle = (event: MouseEvent) => {
       if (event.detail === 0) return;
       event.preventDefault();
       event.stopPropagation();
     };
     part.addEventListener("click", settle, true);
-    const settled = setTimeout(() => part.removeEventListener("click", settle, true), DOUBLE_TAP_MS);
-    return () => { clearTimeout(settled); part.removeEventListener("click", settle, true); };
+    const stop = () => part.removeEventListener("click", settle, true);
+    // Only then is the tap forgotten. A page that is held once more before that comes back under the same finger again.
+    const settled = setTimeout(() => { wasTapped.current = false; stop(); }, DOUBLE_TAP_MS);
+    return () => { clearTimeout(settled); stop(); };
   }, [around, isHeld]);
 }
