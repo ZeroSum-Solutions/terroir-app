@@ -610,8 +610,11 @@ on, once per environment. No migration does this.
 2. `e2e/pilot-feed.test.ts` passed for this commit on a local stack. There a post and a comment are each
    reported and hidden, and the photo is asked for again after hiding, blocking and deleting.
 3. Somebody is a moderator and looks at the desk. 0204 above says how to make one. They know these two:
-   - **A suspension takes nothing down.** The person can't post or send any more, and what they posted stays, with its photos, and so
-     does a photo that they put on a club. Hide each item that has to go.
+   - **A suspension takes no words down, on purpose.** The person can't post or send any more. From 0241 the photos on posts under
+     their own name don't load for others until it ends. Before 0241 those stay too. Photos in a chat, on a club and by a
+     producer's page always stay. Hide each item that has to go.
+   - **A suspension over a page's post or a price takes no photo down**, because readers don't see who wrote those, and a photo that
+     went at that moment would say it. Hide the item itself.
    - **A block takes no photo off a club.** Somebody who blocked the organiser who added it still sees it, as a visitor does. No page
      says who added it, and a photo that went at that moment would.
 4. As `postgres`:
@@ -1012,12 +1015,21 @@ table and no row, locks nothing, and its undo never stops. Code that asks for th
   it out in silence.
 - **A file of bottles that was begun before one of the person's collections closed can stop** with `BOTTLES_REQUEST_INVALID`. Begun again, it has the bottles of the others.
 
+### Migration 0241 on a database in use
+
+0241 changes what loads, and no table and no row. It locks nothing, and its undo never stops. Nothing in the app has to change with it.
+
+- **At once, for everybody who is suspended then**: the photos on posts under their own name stop loading for others, unless the suspension was decided on a
+  page's post or a price. They are back when it ends or is lifted. Nothing is deleted.
+- **A post that was only a photo stands empty meanwhile.** The feed says what it says when a photo was deleted.
+- **The undo shows those photos again at once.** Hide the posts that should stay without first.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235`, `0236`, `0237`, `0238`, `0239` and `0240`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235`, `0236`, `0237`, `0238`, `0239`, `0240` and `0241`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] Public sign-up is off in Auth: `GET /auth/v1/settings` answers `"disable_signup": true`, also after the last change to Auth's settings.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
