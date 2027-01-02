@@ -82,6 +82,25 @@ function roomRules(createWorld: () => InboxWorld | Promise<InboxWorld>) {
       await refused(bo.tell(chatId, "Hello"), "INBOX_CLOSED");
     });
 
+    it("goes by a block with whoever runs the club in a closed one too", async () => {
+      await world.closeClub(clubId);
+      await world.block(ana, bo);
+      await world.block(cy, ana);
+      for (const who of [bo, cy]) await refused(who.room(clubId), "INBOX_NOT_FOUND");
+      expect((await ana.room(clubId)).state).toBe("closed");
+    });
+
+    it("stays for those who are in it by a block with somebody who ran the club and has left it since", async () => {
+      await cy.tell(chatId, "Hello");
+      const { messageId } = await ana.tell(chatId, "Welcome");
+      await world.closeClub(clubId);
+      await world.leaveClub(clubId, ana);
+      await world.block(ana, bo);
+      await world.block(cy, ana);
+      for (const who of [bo, cy]) expect([(await who.room(clubId)).state, await says(who)]).toEqual(["closed", ["cy: Hello"]]);
+      expect([await bo.received(), await cy.received()]).toEqual([[messageId], [messageId]]);
+    });
+
     it("goes for somebody by a block with whoever runs the club, whoever makes it, also on the id of a profile before", async () => {
       await world.block(bo, ana);
       await refused(bo.room(clubId), "INBOX_NOT_FOUND");
@@ -146,6 +165,18 @@ function roomRules(createWorld: () => InboxWorld | Promise<InboxWorld>) {
       await world.block(ana, cy);
       await world.mute(ana, cy);
       expect([await says(ana), (await ana.room(clubId)).unread]).toEqual([["former: One"], 1]);
+    });
+
+    it("names nobody while an account is turned off, and a block or a mute then counts as at any other time", async () => {
+      await cy.tell(chatId, "One");
+      await world.set(cy.accountId, { turnedOff: true });
+      expect([await says(ana), await says(bo)]).toEqual([["former: One"], ["former: One"]]);
+      await world.block(ana, cy);
+      await world.mute(bo, cy);
+      expect([await says(ana), await says(bo)]).toEqual([[], []]);
+      await world.mute(bo, cy, false);
+      await world.set(cy.accountId, { turnedOff: false });
+      expect([await says(ana), await says(bo)]).toEqual([[], ["cy: One"]]);
     });
 
     it("keeps what was deleted or hidden as removed, with the name", async () => {

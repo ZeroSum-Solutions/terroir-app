@@ -100,11 +100,15 @@ export function createRooms({ now, moment, profileOf, nameOf, apart, blocked, wi
     enter: (clubId: string, person: Joined) => enter(clubOf(clubId), person),
     end: (clubId: string, person: Joined, by: "self" | "others") => end(clubOf(clubId), person, by),
     close(clubId: string): void { clubOf(clubId).closed = true; },
-    /** Somebody in a club can't stay with a block between them and who runs it. A block counts by person, also one on an id they had before. */
+    /**
+     * Somebody in a club can't stay with a block between them and who runs it, be it open or closed. Who has left a closed club
+     * runs it no more. A block counts by person, also one on an id they had before.
+     */
     block(one: Joined, other: Joined): void {
       for (const club of clubs) for (const [runs, goes] of [[one, other], [other, one]]) {
-        const organiser = profileOf(club.organiser), stay = club.stays.find(({ memberId, to }) => to === null && profileOf(memberId).accountId === goes.accountId);
-        if (stay && organiser.closed === null && organiser.accountId === runs.accountId) end(club, stay, "others");
+        const organiser = profileOf(club.organiser), runsIt = stayIn(club, club.organiser) && organiser.accountId === runs.accountId;
+        const stay = club.stays.find(({ memberId, to }) => to === null && profileOf(memberId).accountId === goes.accountId);
+        if (stay && runsIt) end(club, stay, "others");
       }
     },
     /** With a profile its places go too. A club has one organiser here, so without them it closes. */
