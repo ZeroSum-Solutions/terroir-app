@@ -5,15 +5,17 @@ import { useEffect, useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { Enquiry } from "@/domains/pilot/market/port";
 
+import type { UnsentReport } from "../safety/report-button";
 import { ChatLink, ChatOrWait, Said } from "./enquiry-parts";
 import { focusIsFree, useFocusAt } from "./focus";
-import { ReportThis, usePage, useStaysUntil } from "./held-words";
+import { usePage, useStaysUntil } from "./held-words";
 import { ListingRow, PagedRows } from "./market-lists";
 import { Problem } from "./market-answers";
 import { AppLink, listingPage, MARKET, PersonName, personWords, RISK_NOTICE } from "./market-parts";
 import { dayWords, offerWords, stateWords } from "./market-words";
 import { TakeBack, TheirOffer } from "./offers";
 import type { Listing } from "./one-listing";
+import { LeftReport, ReportThis } from "./report-this";
 import { SignedInOnly } from "./signed-in-only";
 import { useMarketCommand } from "./use-market-command";
 import { useMarketPages } from "./use-market-pages";
@@ -31,15 +33,27 @@ export function Questions({ accountId, listing, isSettled, check, onDone }: {
   const page = usePage(), staysUntil = useStaysUntil();
   const [refused, setRefused] = useState<{ enquiryId: string; isUnsure: boolean; until: number } | null>(null);
   // With more to come it may only have moved to the next page.
-  const isGone = refused !== null && page.check <= refused.until && list.held?.next === null && !list.held.rows.some(({ enquiryId }) => enquiryId === refused.enquiryId);
+  const isGone = refused !== null && page.views <= refused.until && list.held?.next === null && !list.held.rows.some(({ enquiryId }) => enquiryId === refused.enquiryId);
+  // A report goes with its question. What was typed in it is left here then, also when the question comes back with an empty one.
+  const [begun, setBegun] = useState<Begun[]>([]), title = useRef<HTMLHeadingElement>(null);
+  const isHere = (one: Begun) => list.held?.rows.some(({ enquiryId }) => enquiryId === one.enquiryId) === true;
+  if (begun.some((one) => !one.isLeft && !isHere(one))) setBegun(begun.map((one) => (isHere(one) ? one : { ...one, isLeft: true })));
+  const note = (enquiryId: string, unsent: UnsentReport | null) => {
+    const id = crypto.randomUUID();
+    setBegun((all) => {
+      const others = all.filter((one) => one.isLeft || one.enquiryId !== enquiryId);
+      return unsent ? [...others, { id, enquiryId, unsent, isLeft: false }] : others.length < all.length ? others : all;
+    });
+  };
   return (
     <section aria-labelledby="questions" className="grid gap-sm">
-      <h2 id="questions" className="font-serif text-subheading font-bold">Questions about it</h2>
+      <h2 ref={title} id="questions" tabIndex={-1} className="font-serif text-subheading font-bold focus-ring">Questions about it</h2>
       {isGone ? <Gone isUnsure={refused.isUnsure} /> : null}
+      {begun.map((one) => (one.isLeft ? <LeftReport key={one.id} unsent={one.unsent} onDrop={() => { setBegun((all) => all.filter((other) => other !== one)); title.current?.focus(); }} /> : null))}
       <PagedRows isPart list={list} rowKey={({ enquiryId }) => enquiryId} older="Show earlier questions" empty={<p className="text-control">There are no questions to show.</p>}>
         {(enquiry) => (
           <Question
-            accountId={accountId} listing={listing} enquiry={enquiry} onDone={both}
+            accountId={accountId} listing={listing} enquiry={enquiry} onDone={both} onReport={(unsent) => note(enquiry.enquiryId, unsent)}
             onStart={() => setRefused(null)} onRefused={(isUnsure) => {
               if (isUnsure !== null) setRefused({ enquiryId: enquiry.enquiryId, isUnsure, until: staysUntil() });
               else setRefused((last) => (last?.enquiryId === enquiry.enquiryId ? null : last));
@@ -57,6 +71,9 @@ export function Questions({ accountId, listing, isSettled, check, onDone }: {
   );
 }
 
+/** What is typed in a report on a question. `isLeft`: that question went from the page. */
+type Begun = { id: string; enquiryId: string; unsent: UnsentReport; isLeft: boolean };
+
 /** What is left of a question that went while the seller answered it, or its offer. */
 function Gone({ isUnsure }: { isUnsure: boolean }) {
   const words = useRef<HTMLParagraphElement>(null);
@@ -64,8 +81,8 @@ function Gone({ isUnsure }: { isUnsure: boolean }) {
   return <p ref={words} role="alert" tabIndex={-1} className={`${RISK_NOTICE} focus-ring`}>That question can’t be shown any more. {isUnsure ? "We don’t know if your answer was saved." : "Nothing was saved."}</p>;
 }
 
-function Question({ accountId, listing, enquiry, ...rest }: {
-  accountId: string; listing: Listing; enquiry: Enquiry; onStart: () => void; onDone: () => Promise<void>; onRefused: (isUnsure: boolean | null) => void;
+function Question({ accountId, listing, enquiry, onReport, ...rest }: {
+  accountId: string; listing: Listing; enquiry: Enquiry; onReport: (unsent: UnsentReport | null) => void; onStart: () => void; onDone: () => Promise<void>; onRefused: (isUnsure: boolean | null) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   return (
@@ -74,7 +91,7 @@ function Question({ accountId, listing, enquiry, ...rest }: {
       <Said enquiry={enquiry} />
       {enquiry.offer ? <TheirOffer accountId={accountId} listing={listing} enquiry={enquiry} offer={enquiry.offer} {...rest} onTaken={() => box.current?.closest("li")?.focus()} /> : null}
       <Answer accountId={accountId} enquiry={enquiry} {...rest} />
-      <div className="-ml-sm"><ReportThis item={{ kind: "listing_enquiry", id: enquiry.enquiryId }} accountId={accountId} /></div>
+      <ReportThis item={{ kind: "listing_enquiry", id: enquiry.enquiryId }} accountId={accountId} onUnsent={onReport} />
     </div>
   );
 }

@@ -160,6 +160,10 @@ export function onScreens() {
       active.setAttribute("disabled", "");
     });
     turnedOff.observe(document, { subtree: true, attributes: true, attributeFilter: ["disabled"] });
+    const { showModal, close } = HTMLDialogElement.prototype;
+    modal.clear();
+    vi.spyOn(HTMLDialogElement.prototype, "showModal").mockImplementation(function (this: HTMLDialogElement) { modal.add(this); showModal.call(this); });
+    vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function (this: HTMLDialogElement) { modal.delete(this); close.call(this); });
     const focus = HTMLElement.prototype.focus;
     vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (this: HTMLElement, options) { if (!this.closest("[hidden]")) focus.call(this, options); });
   });
@@ -185,7 +189,9 @@ export async function press(place: ParentNode, words: string) {
 }
 /** The buttons and links that aren't hidden. */
 export const ways = (page: Element) => [...page.querySelectorAll("button, a")].filter((way) => !way.closest("[hidden]")).map(({ textContent }) => textContent);
-export const dialog = () => document.querySelector<HTMLElement>("[role=dialog], dialog[open]")!;
+/** The sheets that block all that is beside them. A sheet that is put away with its page counts as open too, but blocks nothing. */
+const modal = new Set<HTMLElement>();
+export const dialog = () => (document.querySelector<HTMLElement>("[role=dialog]") ?? [...modal].find((sheet) => sheet.isConnected) ?? null)!;
 export const alertOf = (place: ParentNode) => place.querySelector("[role=alert]")?.textContent;
 export const buttons = (place: ParentNode) => [...place.querySelectorAll("button")].map(({ textContent }) => textContent);
 /** The red buttons and links. A screen has one at most. */

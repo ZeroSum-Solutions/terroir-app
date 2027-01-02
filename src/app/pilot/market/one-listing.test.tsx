@@ -209,19 +209,18 @@ describe("somebody else's listing", () => {
     await type(document, "report", "They threatened me");
     server.signedIn = null;
     await back();
-    expect(document.querySelector("dialog[open]")).toBeNull();
+    expect(dialog()).toBeNull();
     expect(ways(page)).toContain("Sign in in another tab");
     server.signedIn = bea;
     await back();
     expect(dialog().querySelector("textarea")!.value).toBe("They threatened me");
-    // A browser gives the focus back to what had it as the sheet was shown.
-    expect(document.activeElement).toBe(named(page, "Report"));
+    expect(document.activeElement).toBe(dialog().querySelector("h2"));
     // A short check on the way back takes nothing away, not even for a moment.
     const show = holdAccount();
     await back();
-    expect(document.querySelector("dialog[open]")).not.toBeNull();
+    expect(dialog()).not.toBeNull();
     await show(bea);
-    expect(document.querySelector("dialog[open]")).not.toBeNull();
+    expect(dialog()).not.toBeNull();
   });
 
   it("puts an open report away while the listing is gone and words stay, or it would block the way to drop them", async () => {
@@ -232,14 +231,14 @@ describe("somebody else's listing", () => {
     await type(document, "report", "They threatened me");
     await server.world.hide("listing", listingId);
     await back();
-    expect(document.querySelector("dialog[open]")).toBeNull();
+    expect(dialog()).toBeNull();
     expect(focused()).toContain("We can't find that.");
     // The connection goes too, and comes back first. The report waits for the listing.
     const connect = cutOff();
     await back();
     connect();
     await press(page, "Try again");
-    expect(document.querySelector("dialog[open]")).toBeNull();
+    expect(dialog()).toBeNull();
     await server.world.hide("listing", listingId, false);
     await back();
     expect(dialog().querySelector("textarea")!.value).toBe("They threatened me");
@@ -255,7 +254,7 @@ describe("somebody else's listing", () => {
     await server.world.hide("listing", listingId, false);
     await back();
     expect(named(page, "Report")).toBeDefined();
-    expect(document.querySelector("dialog[open]")).toBeNull();
+    expect(dialog()).toBeNull();
   });
 
   it("lets go of a question that is open when the listing goes and words stay", async () => {
@@ -279,13 +278,13 @@ describe("somebody else's listing", () => {
     await press(dialog(), "Send report");
     server.signedIn = null;
     await back();
-    expect(document.querySelector("dialog[open]")).toBeNull();
+    expect(dialog()).toBeNull();
     await come(refusal("not_ready", 503));
-    expect(document.querySelector("dialog[open]")).toBeNull();
+    expect(dialog()).toBeNull();
     server.signedIn = bea;
     await back();
     expect(alertOf(dialog())).toBe("This part of Terroir is not ready yet.");
-    expect(focused()).toBe("This part of Terroir is not ready yet.");
+    expect(focused()).toBe("Report this listing");
     // It came back once, and takes the focus from nobody after that.
     const field = dialog().querySelector("textarea")!;
     field.focus();

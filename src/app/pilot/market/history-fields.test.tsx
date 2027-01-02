@@ -64,6 +64,7 @@ describe("which lines of its history a new listing shows", () => {
     pretendLines();
     const { server, page } = await open([{ ...past[0], words: LONG }]);
     expect(isCut(part(page), LONG)).toBe(true);
+    expect(textOf(boxes(page)[0].getAttribute("aria-describedby"))).toBe(`${LONG} | How they know: a receipt or other paper. They are sure.`);
     await press(part(page), "Show all");
     expect([isCut(part(page), LONG), ticked(page), server.sent]).toEqual([false, [], []]);
     await act(async () => { [...part(page).querySelectorAll("label")][0].click(); });

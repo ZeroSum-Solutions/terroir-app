@@ -79,7 +79,7 @@ function Line({ line: { id: entryId, copy }, isTicked, problemId, disabled, onTu
         </span>
       </label>
       {/* Not in the label: long words have a button of their own. They start where the title does. */}
-      {details.map((words, line) => <div key={line} id={`${id}-${line}`} className="pl-xl"><WrittenText text={words} className="whitespace-pre-line wrap-anywhere text-control" /></div>)}
+      {details.map((words, line) => <div key={line} className="pl-xl"><WrittenText id={`${id}-${line}`} text={words} className="whitespace-pre-line wrap-anywhere text-control" /></div>)}
     </div>
   );
 }
