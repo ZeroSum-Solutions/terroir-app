@@ -115,7 +115,7 @@ export class FakeTastings extends FakeClubs {
   }
 
   private tell(tasting: Tasting, rows: SeatRow[], kind: FakeEventNotice["kind"]): void {
-    const here = rows.filter(({ accountId }) => !this.isOff(accountId) && isIn(this.placeOf(accountId, tasting.clubId).place)).sort((one, other) => (one.memberId < other.memberId ? -1 : 1));
+    const here = rows.filter(({ accountId }) => !this.isOff(accountId) && this.openProfile(accountId) !== null && isIn(this.placeOf(accountId, tasting.clubId).place)).sort((one, other) => (one.memberId < other.memberId ? -1 : 1));
     for (const { memberId } of here) this.eventNotices.push({ to: memberId, kind, eventId: tasting.eventId });
   }
   /** Gives free seats to those who have waited longest. `asked`: the person whose yes this is. */

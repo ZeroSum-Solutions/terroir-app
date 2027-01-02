@@ -212,6 +212,20 @@ describe("seats", () => {
     expect(await refusalOf(cy, { view: "guests", eventId: other, list: "going" })).toBe("EVENTS_NOT_GUEST");
   });
 
+  it("closes the club of a last organiser who leaves Terroir before their own places end", async () => {
+    const clubId = await crowd("private"), eventId = await plan(clubId, { seats: 1 });
+    for (const who of [ana, cy]) await come(who, eventId);
+    // Di's invite does nothing, because of the block with Ana. Eve's counts.
+    clubs.block(di, ana);
+    for (const who of [di, eve]) await sendClub(bo, admit(clubId, who));
+    await sendClub(bo, { kind: "leave_club", clubId });
+    clubs.leaveTerroir(ana);
+    // Nobody gets Ana's seat in a tasting that is cancelled in the same moment.
+    expect([(await page(cy, eventId)).state, told()]).toEqual(["cancelled", [[member(cy), "event_cancelled"]]]);
+    // And nobody can report a private club that they never could open.
+    expect([di, eve].map((who) => clubs.mayReport(who, clubId))).toEqual([false, true]);
+  });
+
   it("tells somebody whose place in the club ended nothing of a tasting that had started", async () => {
     const clubId = await club(), eventId = await plan(clubId, { seats: null });
     for (const who of [bo, cy, di, eve]) await come(who, eventId);
