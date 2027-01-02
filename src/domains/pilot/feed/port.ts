@@ -27,17 +27,19 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   that is opened by its id don't.
  * ORDER. Newest first by the time of posting, then by id. No other ranking, and nothing says that there is one. An edit moves
  *   nothing. Comments run the other way, oldest first.
- * A PRODUCER'S POST. `posts` has no page column yet, so until `producer_pages`, `create_post` with a page and `follow` of one are
- *   SAFETY_NOT_OPEN. That migration adds the page and replaces the functions here that must know it. Readers see the page's name
+ * A PRODUCER'S POST. `posts` has no page column yet, so until the migration after `post_wines`, `create_post` with a page is
+ *   SAFETY_NOT_OPEN, and `follow` of one until later. That migration adds the page and replaces the functions here that must know it. Readers see the page's name
  *   and nobody's. So nothing about the person who wrote it changes what they see: no block, mute, withdrawn consent, turned-off
  *   account or closed profile. `followers` are those of the page and, for `can_see`, whoever is on the team that runs it now.
  *   The post belongs to the page and stays when its writer leaves; its photos go by Media's rules for their owner. `mayChange` in
  *   `producers/port.ts` says who may change it, which is its writer while they are on that team, and who may delete it, which is a
  *   manager too. `own` means the first here, so it ends when the writer leaves. `records` still lists it for them, and Safety
  *   still knows them as its author: they can't report it. `create_post` and `change_post` ask `assert_page_act(actor, page, 'announce')`,
- *   then `assert_can_act`. `change_audience` and deleting ask only `page_role` and `mayChange`.
+ *   then `assert_can_act`. `change_audience` and deleting ask only `page_role` and `mayChange`, and deleting
+ *   a colleague's post also whether the person is suspended: SAFETY_SUSPENDED, or FEED_NOT_FOUND where they can't read the post.
  *   What these refuse with a code that isn't below is FEED_NOT_FOUND. The post never becomes `only_me`: FEED_REQUEST_INVALID. A
- *   page that a moderator hid takes its posts along, and so does a team that lost the page over a false claim.
+ *   page that a moderator hid takes its posts along for everybody but its team, and a team that lost the page over a false claim
+ *   takes them along for everybody.
  * WHOSE IT IS. Posts, comments, likes and follows hold the member id. When a profile closes, by any path, everything here that
  *   belongs to it, except what was written for a page, is deleted in the same transaction. The result is the same as if its owner
  *   had done it one by one: with the profile gone, nobody could take it down any more. So "Former member" never stands beside a
@@ -92,7 +94,8 @@ const content = { text: words(POST_TEXT_MAX).nullable(), wines: postWinesSchema 
 
 /**
  * Each write that adds or changes something asks `assert_can_act(actor, action, kind)`, with the action and the kind named
- * here. Taking something back never does: no rate, age, consent or suspension refuses it.
+ * here. Taking something back never does: no rate, age, consent or suspension refuses it. The one exception is
+ * a suspended manager who deletes a colleague's post on a page.
  */
 export const feedCommandSchema = z.discriminatedUnion("kind", [
   /**
@@ -191,7 +194,7 @@ export const postSchema = z.strictObject({
    * can choose fewer readers. They get no report button.
    */
   canChange: z.boolean(),
-  /** The same, and for a page's post also its managers. */
+  /** The same, and for a page's post also its managers while they aren't suspended. */
   canDelete: z.boolean(),
   /** For `expectedVersion`. Null for everyone else: it would tell them that the audience was changed. */
   postVersion: postVersion.nullable(),
@@ -283,10 +286,11 @@ export const FEED_VIEWS = {
   records: pageOf(recordSchema, ROWS_PAGE),
 } as const satisfies Record<FeedView, z.ZodType>;
 export type FeedRead<V extends FeedView> = z.infer<(typeof FEED_VIEWS)[V]>;
-/** Whether a visitor may get this: no view that needs an account, and no post that isn't open to everyone. */
+/** Whether a visitor may get this: no view that needs an account, no post that isn't open to everyone, and nothing that is the reader's own. */
 const forVisitor = (view: FeedView, body: unknown): boolean => {
-  const { rows = [], post } = body as { rows?: { audience?: string }[]; post?: Post };
-  return (SIGNED_OUT_VIEWS as readonly FeedView[]).includes(view) && [...rows, ...(post ? [post] : [])].every(({ audience = "everyone" }) => audience === "everyone");
+  type Row = { audience?: string; canChange?: boolean; canDelete?: boolean; isMine?: boolean };
+  const { rows = [], post } = body as { rows?: Row[]; post?: Post }, all: Row[] = post ? [...rows, post] : rows;
+  return (SIGNED_OUT_VIEWS as readonly FeedView[]).includes(view) && all.every(({ audience = "everyone", canChange, canDelete, isMine }) => audience === "everyone" && !canChange && !canDelete && !isMine);
 };
 /** A read as the route answers it, with the signed-in account it was made for. Null for a visitor. */
 export const feedViewAnswerSchema = <V extends FeedView>(view: V) =>
@@ -354,15 +358,19 @@ export interface FeedPort {
  *
  * IN STEPS. The first `posts` has create_post without wines, delete_post, `latest` without years and read_post. The first
  *   `comments_reactions` has add_comment, delete_comment, read_comments and change_audience, so an author can close a post without deleting it, and brings in
- *   the deleted post. All the rest comes in later migrations: the other commands and views, wines, years, notices and visitors. What was
- *   written before there are notices gives none. Until its own is there, each is SAFETY_NOT_OPEN,
- *   also for a visitor, and never left out in silence: a post with wines is refused, not saved without them.
+ *   the deleted post. `post_wines` has the wines of a post, the view `wine`, and the three functions for visitors with `latest` and
+ *   `wine`. Posts by a producer's page come after it: create_post with a page but without photos or `followers`, delete_post and the view
+ *   `producer`; `canChange` is false there until change_audience takes them. All the rest comes in later migrations: the other
+ *   commands and views, years and notices. What was written before there are notices gives none. Until its own is there, each is
+ *   SAFETY_NOT_OPEN, also for a visitor, and never left out in silence: a post with a page is refused, not saved without it.
  *
  * SAFETY learns two kinds, both switched off until their matrix rows are green. `can_see`, `could_open`, `item_facts` and
  *   `is_party` take `post` and then `comment`, by `./rules`. `item_facts` gives a post's words, then a line for each wine as an
  *   answer names it, because a report can be about a false wine; and `item_photos_for_report`. Of a comment, its words. `review_refusal` asks for a report by somebody else also when the block stands
  *   between the moderator and the post's author: their own report of a comment below that post doesn't open its case to them. Not
- *   below a page's post: no block closes that, and a refusal would tell who wrote for the page.
+ *   below a page's post: no block closes that, and a refusal would tell who wrote for the page. The case of a page's post
+ *   names the page in `writtenAs`, also while the page is hidden, and the copy of its words doesn't: anybody can type such a line. Somebody who reported one
+ *   never hears that a suspension was lifted (`report_outcome`): two reports that turn at one moment would name its writer.
  * NOTICES. `posts` also makes the table `notices` with `notify` and `forget_notice`, as `inbox/port.ts` asks: that port is on main
  *   first. What `comments_reactions` holds is the first to call them. A comment gives `post_commented` to the post's author and
  *   `comment_replied` to the author of the comment it answers, and only the second when they are the same person. A like gives
@@ -378,5 +386,8 @@ export interface FeedPort {
  *   on a post, or on anything below it, takes `lock_item('post', …)`, and one on a comment `lock_item('comment', …)`. Only then does
  *   it read the state, so none lands on a post that is deleted or narrowed at that moment. A profile that closes takes no
  *   item lock, because `lock_pair` holds its row. It deletes in whole statements. Whatever changes both takes likes before notices,
- *   `unlike` too, and rows of one table in order of id.
+ *   `unlike` too, and rows of one table in order of id. A page's post is the exception. Whoever reports it, or comments, likes or reports
+ *   below it, waits for nothing of its writer: no pair, no account, no profile. A wait would tell who it is. One is left: a report waits while
+ *   that account is being removed for good. Writing, changing and deleting it
+ *   take `lock_item('producer_page', …)` after the post's own, if there is one, and ask for the role again, so nobody acts for a team they just left.
  */
