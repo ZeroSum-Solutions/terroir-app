@@ -1,26 +1,61 @@
-import { priceSchema, type Price } from "@/domains/pilot/market/port";
+import { HISTORY_MAX, priceSchema, type Price } from "@/domains/pilot/market/port";
 import { COST_CURRENCY_EXPONENTS, costCurrencySchema, type CostCurrency } from "@/domains/pilot/receiving/cost";
 
 import { samePrice } from "./market-words";
 
 export const NOTE_MAX = 1000;
 export const CURRENCIES = costCurrencySchema.options;
-/** What a seller typed about a bottle, as it stands in the fields. */
-export type ListingTyped = { amount: string; currency: CostCurrency | ""; note: string };
+/** What a seller typed about a bottle, as it stands in the fields. `historyIds`: the lines of its history that are ticked, in the order of their ids, so the same ticks are always the same. */
+export type ListingTyped = { amount: string; currency: CostCurrency | ""; note: string; historyIds: string[] };
 export type ListingProblems = Partial<Record<keyof ListingTyped, string>>;
-/** The same as words to show, or null when nothing is typed. */
-export const typedWords = ({ amount, currency, note }: ListingTyped) => [`${amount.trim()} ${currency}`.trim(), note.trim()].filter((words) => words !== "").join("\n") || null;
+export const NOTHING: ListingTyped = { amount: "", currency: "", note: "", historyIds: [] };
+const priceTyped = ({ amount, currency }: ListingTyped) => `${amount.trim()} ${currency}`.trim();
+/** The three parts of a form, each true or false. */
+export type Parts = { price: boolean; note: boolean; history: boolean };
+export const UNTOUCHED: Parts = { price: false, note: false, history: false };
+const wordsOf = (typed: ListingTyped, is: Parts) => {
+  const { length } = typed.historyIds;
+  return [
+    is.price ? (typed.amount.trim() === "" ? typed.currency || "No price" : priceTyped(typed)) : "", is.note ? typed.note.trim() || "No note" : "",
+    is.history ? (length === 0 ? "No line of its history" : `Ticked: ${length} ${length === 1 ? "line" : "lines"} of its history`) : "",
+  ].filter((words) => words !== "").join("\n") || null;
+};
+/** What is typed in a new form as words to show, or null when nothing is. */
+export const typedWords = (typed: ListingTyped) => wordsOf(typed, { price: priceTyped(typed) !== "", note: typed.note.trim() !== "", history: typed.historyIds.length > 0 });
 export const isSame = (one: object | null, other: object | null) => JSON.stringify(one) === JSON.stringify(other);
 /** What is still wrong after typing: nothing about a field that isn't as it was. An amount and its currency are one thing. */
-export function stillWrong({ note, ...ofPrice }: ListingProblems, was: Omit<ListingTyped, "note"> & { note?: string }, now: typeof was): ListingProblems {
-  return { ...(was.amount === now.amount && was.currency === now.currency ? ofPrice : {}), ...(note !== undefined && was.note === now.note ? { note } : {}) };
+export function stillWrong({ note, historyIds, ...ofPrice }: ListingProblems, was: Pick<ListingTyped, "amount" | "currency"> & Partial<ListingTyped>, now: typeof was): ListingProblems {
+  return {
+    ...(was.amount === now.amount && was.currency === now.currency ? ofPrice : {}), ...(note !== undefined && was.note === now.note ? { note } : {}),
+    ...(historyIds !== undefined && was.historyIds?.length === now.historyIds?.length ? { historyIds } : {}),
+  };
 }
-export type ListingChecked = { price: Price | null; note: string | null };
-/** Whether a listing says what was typed. */
-export function says({ price, note }: ListingChecked, typed: ListingTyped): boolean {
-  const checked = checkListing(typed);
-  return !("problems" in checked) && samePrice(price, checked.price) && note === checked.note;
+export type ListingChecked = { price: Price | null; note: string | null; historyIds: string[] };
+type Said = Omit<ListingChecked, "historyIds"> & { own: Pick<ListingChecked, "historyIds"> | null };
+/** What a listing doesn't say of a form. */
+function unsaid({ price, note, own }: Said, typed: ListingTyped): Parts {
+  const checked = checkListing({ ...typed, note: "", historyIds: [] });
+  return { price: "problems" in checked || !samePrice(price, checked.price), note: note !== tidyNote(typed.note), history: !isSame(inOrder(own?.historyIds ?? []), typed.historyIds) };
 }
+/**
+ * The parts that somebody has touched, after they typed once more. What they put back to what the listing says isn't touched any more.
+ * Null for `listing` while a save is in doubt: nobody knows what it says then, so what they put back may not be in it.
+ */
+export function touchedBy(touched: Parts, was: ListingTyped, now: ListingTyped, listing: Said | null): Parts {
+  const not = listing ? unsaid(listing, now) : { price: true, note: true, history: true };
+  return {
+    price: not.price && (touched.price || priceTyped(was) !== priceTyped(now)), note: not.note && (touched.note || was.note !== now.note),
+    history: not.history && (touched.history || !isSame(was.historyIds, now.historyIds)),
+  };
+}
+/** Whether a listing says all that was typed. */
+export const says = (listing: Said, typed: ListingTyped) => isSame(unsaid(listing, typed), UNTOUCHED);
+/** What somebody touched and the listing doesn't say, as words to show, also what they took away. Null when that is nothing. */
+export function unsaidWords(listing: Said, { typed, touched }: { typed: ListingTyped; touched: Parts }): string | null {
+  const not = unsaid(listing, typed), isEmptied = typed.amount.trim() === "";
+  return wordsOf(isEmptied ? { ...typed, currency: "" } : typed, { price: not.price && touched.price, note: not.note && touched.note, history: not.history && touched.history });
+}
+export const inOrder = (ids: string[]) => [...ids].sort();
 
 /**
  * The amount as whole minor units, or what is wrong with it. A comma or a point marks the decimals. A mark between thousands is
@@ -49,7 +84,7 @@ export function tidyNote(typed: string): string | null {
   return typed.replace(/\r\n?/g, "\n").replace(/\t/g, " ").replace(/(?!\n)[\p{Cc}\p{Cs}]/gu, "").trim() || null;
 }
 
-export function checkListing({ amount, currency, note }: ListingTyped): ListingChecked | { problems: ListingProblems } {
+export function checkListing({ amount, currency, note, historyIds }: ListingTyped): ListingChecked | { problems: ListingProblems } {
   const problems: ListingProblems = {};
   let price: Price | null = null;
   if (amount.trim() !== "") {
@@ -62,5 +97,6 @@ export function checkListing({ amount, currency, note }: ListingTyped): ListingC
   }
   const tidy = tidyNote(note);
   if (tidy !== null && tidy.length > NOTE_MAX) problems.note = `Shorten the note to ${NOTE_MAX} characters.`;
-  return Object.keys(problems).length > 0 ? { problems } : { price, note: tidy };
+  if (historyIds.length > HISTORY_MAX) problems.historyIds = `You ticked ${historyIds.length} lines. Tick at most ${HISTORY_MAX}.`;
+  return Object.keys(problems).length > 0 ? { problems } : { price, note: tidy, historyIds };
 }

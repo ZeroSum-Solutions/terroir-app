@@ -30,6 +30,13 @@ async function wines(page: Page, command: object): Promise<Record<string, unknow
   expect(sent.status(), await sent.text()).toBe(200);
   return (await sent.json() as { result: Record<string, unknown> }).result;
 }
+/** Writes down, or corrects, what the owner says about a bottle's past. Gives the id of that line. */
+async function tell(page: Page, command: object, words: string): Promise<string> {
+  const claim = { kind: "bought", when: "2021-05", source: "paper", confidence: "sure", words };
+  const sent = await page.request.post("/api/pilot/bottles", { headers: originOf(page), data: { version: 1, accountId: await accountOf(page), operationKey: crypto.randomUUID(), command: { ...command, claim } } });
+  expect(sent.status(), await sent.text()).toBe(200);
+  return (await sent.json() as { entryId: string }).entryId;
+}
 /** One command to the market, past the screens: what it answers. */
 async function market(page: Page, command: object): Promise<{ status: number; body: Record<string, string> }> {
   const sent = await page.request.post("/api/pilot/market", { headers: originOf(page), data: { version: 1, accountId: await accountOf(page), operationKey: crypto.randomUUID(), command } });
@@ -91,13 +98,22 @@ test("a member lists a bottle, another asks and offers, and the yes leaves the r
   await expect(choices).toHaveCount(2);
   await assertNoSeriousA11yViolations(seller, "the choice of a bottle");
   await fits(seller);
+  const listed = new URL(await choices.first().getAttribute("href") as string, seller.url()).searchParams.get("bottle") as string, kept = bottles.find((id) => id !== listed) as string;
+  expect(bottles).toContain(listed);
+  const bought = await tell(seller, { kind: "add_claim", bottleId: listed }, "Six bottles from the grower.");
   await choices.first().click();
   await seller.getByLabel("Amount", { exact: true }).fill("180");
   await seller.getByLabel("Currency", { exact: true }).selectOption("EUR");
   await seller.getByLabel("Your note", { exact: true }).fill("Bought on release.");
-  const listed = new URL(seller.url()).searchParams.get("bottle") as string, kept = bottles.find((id) => id !== listed) as string;
-  expect(bottles).toContain(listed);
-  expect(await fieldsOn(seller)).toEqual(["Amount", "Currency", "Your note"]);
+  // Of its history they show what they wrote down themselves. None of it is ticked for them.
+  const lines = seller.getByRole("group", { name: "What you show of its history", exact: true }).getByRole("checkbox"), ofPurchase = lines.and(seller.getByRole("checkbox", { name: /^Bought/ }));
+  await expect(lines).toHaveCount(2);
+  for (const line of await lines.all()) await expect(line).not.toBeChecked();
+  await seller.waitForTimeout(500);
+  await ofPurchase.check();
+  await expect(seller.getByText("It shows what you ticked of its history.", { exact: false })).toBeVisible();
+  expect(await fieldsOn(seller)).toEqual(["Amount", "Currency", "Your note", expect.stringMatching(/Bought$/), expect.stringMatching(/Added to the seller’s collection$/)]);
+  await expect(seller.getByText("Six bottles from the grower.", { exact: true })).toBeVisible();
   await assertNoSeriousA11yViolations(seller, "the form for a listing");
   await fits(seller);
   await press(seller, "List this bottle");
@@ -106,16 +122,36 @@ test("a member lists a bottle, another asks and offers, and the yes leaves the r
   await seller.waitForURL(({ pathname }) => pathname === "/pilot/market/listing");
   const listingId = idIn(seller), address = `/pilot/market/listing?id=${listingId}`;
 
-  // Another member finds it among everyone's, and gets nothing of the bottle's own record.
+  // Another member finds it among everyone's, and gets nothing of the bottle's own record but the line that was ticked.
   await expectSoundPage(buyer, "/pilot/market", "Market");
   await buyer.setViewportSize({ width: 390, height: 844 });
   await buyer.getByRole("listitem").filter({ hasText: producer }).getByRole("link").click();
   await buyer.waitForURL(({ pathname }) => pathname === "/pilot/market/listing");
   await expect(buyer.getByText("EUR 180.00", { exact: true })).toBeVisible();
   await expect(buyer.getByText("Bought on release.", { exact: true })).toBeVisible();
+  await expect(buyer.getByText("Six bottles from the grower.", { exact: true })).toBeVisible();
+  await expect(buyer.getByText("Added to the seller’s collection", { exact: true })).toHaveCount(0);
   const read = await buyer.request.get(`/api/pilot/market?view=listing&id=${listingId}`), sent = await read.text();
   expect(read.status()).toBe(200);
-  for (const secret of [listed, PLACE, SOURCE]) expect(sent).not.toContain(secret);
+  for (const secret of [listed, bought, PLACE, SOURCE]) expect(sent).not.toContain(secret);
+
+  // What the seller corrects later reaches nobody until they tick it and save.
+  await tell(seller, { kind: "correct_claim", bottleId: listed, entryId: bought }, "Three bottles from the grower.");
+  await buyer.reload();
+  await expect(buyer.getByText("Six bottles from the grower.", { exact: true })).toBeVisible();
+  await press(seller, "Change it");
+  await expect(seller.getByText("A line that is ticked has been corrected or taken back since", { exact: false })).toBeVisible();
+  await expect(ofPurchase).not.toBeChecked();
+  await press(seller, "Leave it out");
+  await seller.waitForTimeout(500);
+  await ofPurchase.check();
+  await assertNoSeriousA11yViolations(seller, "the form for a change");
+  await fits(seller);
+  await press(seller, "Save");
+  await expect(seller.getByText(/^Saved\. /)).toBeVisible();
+  await buyer.reload();
+  await expect(buyer.getByText("Three bottles from the grower.", { exact: true })).toBeVisible();
+  await expect(buyer.getByText("Six bottles from the grower.", { exact: true })).toHaveCount(0);
 
   // The way to the wine opens the vintage that is listed.
   await buyer.getByRole("link", { name: "See the wine’s page", exact: true }).click();

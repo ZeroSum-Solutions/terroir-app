@@ -24,7 +24,7 @@ describe("what the form for a change keeps and says when something else happens"
     expect(ownWords(page)).toBe("It can’t be changed any more, so the form was closed. This page shows what is saved. You accepted an offer, so nobody else can make one now.");
     expect(document.activeElement?.textContent).toBe("Your listing");
     // The words aren't lost with the form, also not with the next step.
-    const left = "What you typed isn’t in your listing:180.00 EUR\nMy new words";
+    const left = "What you typed isn’t in your listing:My new words";
     expect(page.textContent).toContain(left);
     await act(async () => { expect(requestWorkspaceNavigation("/pilot/collection")).toBe(false); });
     await press(page, "Show it again");
@@ -53,17 +53,17 @@ describe("what the form for a change keeps and says when something else happens"
     };
     const left = () => page.querySelector("[aria-labelledby=own] .whitespace-pre-line")?.textContent;
     await holdUnder("My first words");
-    expect(left()).toBe("180.00 EUR\nMy first words");
+    expect(left()).toBe("My first words");
     await holdUnder(null);
-    expect(left()).toBe("180.00 EUR\nMy first words");
+    expect(left()).toBe("My first words");
     for (let turn = 0; turn < 2; turn += 1) await holdUnder("My second words");
-    expect(left()).toBe("180.00 EUR\nMy first words\n\n180.00 EUR\nMy second words");
+    expect(left()).toBe("My first words\n\nMy second words");
     await press(page, "Change it");
     await type(page, "note", "My first words");
     server.nextRead = ["lost", "lost"];
     await press(page, "Save");
     expect(ownWords(page)).toBe("Saved. ");
-    expect(left()).toBe("180.00 EUR\nMy second words");
+    expect(left()).toBe("My second words");
     await run(server.world, sam, { kind: "change_listing", listingId, seenVersion: 2, price: { amountMinor: "18000", currency: "EUR" }, note: "My second words", historyIds: [] });
     await back();
     expect(left()).toBeUndefined();
@@ -104,7 +104,7 @@ describe("what the form for a change keeps and says when something else happens"
     await server.world.hide("listing", listingId);
     await press(page, "Save");
     expect(alertOf(page)).toBe("We can't find that. It may have been removed.");
-    expect(page.textContent).toContain("This wasn’t saved:180.00 EUR\nMy new words");
+    expect(page.textContent).toContain("This wasn’t saved:My new words");
     expect(focused()).toContain("We can't find that.");
     await back();
     expect(page.textContent).toContain("My new words");
@@ -257,7 +257,7 @@ describe("what the form for a change keeps and says when something else happens"
     await back();
     await server.world.set(sam, { suspended: false });
     await back();
-    expect(page.textContent).toContain("What you typed isn’t in your listing:180.00 EUR\nMy first words");
+    expect(page.textContent).toContain("What you typed isn’t in your listing:My first words");
     await press(page, "Change it");
     await type(page, "note", "My second words");
     const { answer, come } = later();

@@ -3,13 +3,15 @@
 import { useId } from "react";
 
 import { INPUT } from "../setup/setup-api";
+import { HistoryFields } from "./history-fields";
+import type { HistoryLines } from "./history-lines";
 import type { ListingProblems, ListingTyped } from "./listing-check";
 import { RISK_NOTICE } from "./market-parts";
 import { PriceFields } from "./price-fields";
 
-/** The price and the note of a listing. What is typed stays in these fields only, because this may be a shared tablet. */
-export function ListingFields({ typed, problems, disabled, onType }: {
-  typed: ListingTyped; problems: ListingProblems; disabled: boolean; onType: (typed: ListingTyped) => void;
+/** What a listing says. What is typed stays in these fields only, because this may be a shared tablet. */
+export function ListingFields({ bottleId, lines, typed, problems, disabled, onType }: {
+  bottleId: string; lines: HistoryLines; typed: ListingTyped; problems: ListingProblems; disabled: boolean; onType: (typed: ListingTyped) => void;
 }) {
   const id = useId();
   return (
@@ -24,6 +26,7 @@ export function ListingFields({ typed, problems, disabled, onType }: {
         />
         {problems.note ? <p id={`${id}-problem`} className={`mt-xs ${RISK_NOTICE}`}>{problems.note}</p> : null}
       </div>
+      <HistoryFields bottleId={bottleId} lines={lines} ticked={typed.historyIds} problem={problems.historyIds} disabled={disabled} onTick={(historyIds) => onType({ ...typed, historyIds })} />
     </div>
   );
 }

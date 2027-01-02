@@ -1,30 +1,31 @@
 import { MARKET_TERMS, type Price } from "@/domains/pilot/market/port";
 
-import { bea, pretendMarket, run, sam, show, terrasses, type Server } from "./market-test-helpers";
+import { bea, entriesOf, pretendMarket, run, sam, show, terrasses, type Copies, type Server } from "./market-test-helpers";
 import { OneListing } from "./one-listing";
 
 export type Context = { server: Server; listingId: string; bottleId: string };
 export const eur = (amountMinor: string): Price => ({ amountMinor, currency: "EUR" });
 export const terms = MARKET_TERMS.version;
-export const past = [
+export const past: Copies = [
   { kind: "bought", source: "paper", when: "2019-05", words: "Six bottles.\nI have the receipt.", confidence: "sure" },
   { kind: "added", source: "receipt", when: "2026-11-02", words: null, confidence: null },
 ];
 
-/** Sam's listing, opened by `reader`. `prepare` runs once it is there. */
-export async function openListing({ reader = sam, prepare = () => null, history = [], price = eur("18000"), note = "One of three." }: {
-  reader?: string; prepare?: (context: Context) => unknown; history?: typeof past; price?: Price | null; note?: string | null;
+/** Sam's listing, opened by `reader`. `prepare` runs once it is there. `corrected`: what Sam writes about the bottle later, with the last of its `entryIds`. */
+export async function openListing({ reader = sam, prepare = () => null, history = [], corrected = [], price = eur("18000"), note = "One of three." }: {
+  reader?: string; prepare?: (context: Context & { entryIds: string[] }) => unknown; history?: Copies; corrected?: Copies; price?: Price | null; note?: string | null;
 } = {}) {
   const server = await pretendMarket(reader);
-  const { bottleId, entryIds } = await server.world.addBottle(sam, { wine: terrasses, history });
-  const { listingId } = await run(server.world, sam, { kind: "create_listing", bottleId, price, note, historyIds: entryIds });
-  await prepare({ server, listingId, bottleId });
+  const { bottleId, entryIds } = await server.world.addBottle(sam, { wine: terrasses, history: [...history, ...corrected] });
+  server.past.set(bottleId, entriesOf(entryIds, history));
+  const { listingId } = await run(server.world, sam, { kind: "create_listing", bottleId, price, note, historyIds: entryIds.slice(0, history.length) });
+  await prepare({ server, listingId, bottleId, entryIds });
   const page = await show(<OneListing listingId={listingId} />);
   const saved = async () => {
     const answer = await server.world.reader(sam).read({ view: "listing", id: listingId });
     return answer.ok ? answer.value : null;
   };
-  return { server, listingId, bottleId, page, saved };
+  return { server, listingId, bottleId, entryIds, page, saved };
 }
 
 /** Sam's listing with Bea's question about it, and her offer unless it is null. Opened by `reader`. */

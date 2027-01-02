@@ -15,6 +15,8 @@ import { bottleWords } from "./market-words";
 
 export const RISK_NOTICE = "rounded-md bg-risk-wash px-sm py-xs text-control text-risk-ink";
 export const TEXT_LINK = "inline-flex min-h-11 items-center font-medium underline focus-ring";
+/** A line of a bottle's past. What Terroir recorded has a full edge, and what the seller says a dashed one, so they never look the same, also without colour. */
+export const pastLine = (said: boolean) => `rounded-r-md border-l-4 bg-surface px-md py-sm ${said ? "border-dashed border-edge" : "border-mark"}`;
 export const COLLECTION = "/pilot/collection";
 export const MARKET = "/pilot/market";
 export const bottlePage = (bottleId: string) => `/pilot/bottles?id=${bottleId}`;

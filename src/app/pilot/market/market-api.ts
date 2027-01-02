@@ -23,6 +23,7 @@ const MAYBE_SAVED: Refused = {
 /** For a refused second try when the first got no clear answer. */
 export const STILL_UNSURE = "This try was refused, and we still don’t know if the first one was saved. Look at this page again before you send it once more.";
 const NOT_READ: Refused = { ok: false, code: "unknown", words: "We couldn’t load this. Check the connection, then try again." };
+export const SIGNED_OUT: Refused = { ok: false, code: "SETUP_AUTH_REQUIRED", words: MARKET_REFUSALS.SETUP_AUTH_REQUIRED.message };
 /** For an answer that was made for another account. */
 export const NOT_THEIRS: Refused = { ok: false, code: ACCOUNT_CHANGED, words: "Someone else is signed in on this device now." };
 /** What a read can be refused with, in words for a read: those of the port also speak of what was not saved. */

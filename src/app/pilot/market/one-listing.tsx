@@ -9,7 +9,7 @@ import { Asking } from "./ask";
 import { ASKED } from "./enquiry-parts";
 import { ReportThis } from "./held-words";
 import { Loaded } from "./market-answers";
-import { AppLink, COLLECTION, MARKET, PersonName, WineHead } from "./market-parts";
+import { AppLink, COLLECTION, MARKET, pastLine, PersonName, WineHead } from "./market-parts";
 import { historyWords, priceWords, stateWords } from "./market-words";
 import { OwnListing } from "./own-listing";
 import { Questions } from "./questions";
@@ -91,8 +91,7 @@ function Past({ listing: { history, own, state, seller, enquiryId, wine } }: { l
           {history.map((entry, index) => {
             const { said, title, date, who, details } = historyWords(entry);
             return (
-              // What Terroir recorded has a full edge, and what the seller says a dashed one, so they never look the same, also without colour.
-              <li key={index} className={`rounded-r-md border-l-4 bg-surface px-md py-sm ${said ? "border-dashed border-edge" : "border-mark"}`}>
+              <li key={index} className={pastLine(said)}>
                 <p className="text-body-sm text-ink-soft">{date} · {who}</p>
                 <h3 className="text-body-lg font-semibold">{title}</h3>
                 {details.map((words, line) => <WrittenText key={line} text={words} className="whitespace-pre-line wrap-anywhere text-control" />)}

@@ -93,6 +93,7 @@ export function whenWords(when: string | null, locale?: string): string {
 /* The kinds, sources and confidences are those of `bottles/port.ts`, told here to somebody else than the owner. */
 const RECORDED: Record<string, string> = {
   added: "Added to the seller’s collection", move: "Moved within the collection", placed: "Put in its place in storage", left: "Taken out of its place in storage",
+  take_out: "Taken out of the seller’s collection", put_back: "Put back in the seller’s collection", year: "The seller corrected its vintage",
 };
 const SAID: Record<string, string> = { bought: "Bought", gift: "Received as a gift", inherited: "Inherited", stored: "Kept somewhere", inspected: "Looked at closely" };
 const KNOWN: Record<string, string> = {

@@ -16,12 +16,12 @@ describe("the seller's own listing", () => {
     const { server, page, saved } = await openListing({ history: past });
     const { own } = (await saved())!;
     await press(page, "Change it");
-    expect([...page.querySelectorAll<HTMLInputElement>("form [name]")].map(({ value }) => value)).toEqual(["180.00", "EUR", "One of three."]);
+    expect([...page.querySelectorAll<HTMLInputElement>("form [name]:not([type=checkbox])")].map(({ value }) => value)).toEqual(["180.00", "EUR", "One of three."]);
     expect(document.activeElement?.textContent).toBe("Change your listing");
     await type(page, "amount", "200");
     await type(page, "note", "");
     await press(page, "Save");
-    expect(server.sent[0].command).toMatchObject({ kind: "change_listing", seenVersion: 1, price: { amountMinor: "20000", currency: "EUR" }, note: null, historyIds: own!.historyIds });
+    expect(server.sent[0].command).toMatchObject({ kind: "change_listing", seenVersion: 1, price: { amountMinor: "20000", currency: "EUR" }, note: null, historyIds: [...own!.historyIds].sort() });
     expect(page.textContent).toContain("EUR 200.00");
     expect(page.querySelector("section [role=status]")?.textContent).toBe("Saved. On show until January 25, 2027.");
     expect(document.activeElement?.textContent).toBe("Your listing");
@@ -47,7 +47,7 @@ describe("the seller's own listing", () => {
     await type(page, "note", "My new words");
     await run(server.world, sam, { kind: "change_listing", listingId, seenVersion: 1, price: { amountMinor: "20000", currency: "EUR" }, note: null, historyIds: [] });
     await back();
-    expect(page.querySelector("form")!.textContent).toContain("This listing was changed after you opened this form. What is saved now stands above, and saving replaces it.");
+    expect(page.querySelector("form")!.textContent).toContain("This listing was changed after you opened this form. Saving replaces what is saved now: its price and note stand above, and the history it shows stands further down this page.");
     expect(page.textContent).toContain("EUR 200.00");
     await press(page, "Save");
     expect(await saved()).toMatchObject({ note: "My new words", price: { amountMinor: "18000" } });
