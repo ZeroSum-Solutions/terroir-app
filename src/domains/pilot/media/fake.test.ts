@@ -14,6 +14,7 @@ const POST = { kind: "post", itemId: id(900) } as const;
 const CLUB = { kind: "club", itemId: id(901) } as const;
 const [OTHER_POST, POST_LIKE_CLUB] = [{ kind: "post", itemId: id(903) }, { kind: "post", itemId: CLUB.itemId }] as const;
 const RACK = { kind: "storage_unit", itemId: id(902) } as const;
+const MESSAGE = { kind: "message", itemId: id(907) } as const;
 /** A producer's page, and what somebody wrote as one. */
 const [PAGE, PAGE_POST, PAGE_ANSWER] = [
   { kind: "producer_page", itemId: id(904) }, { kind: "post", itemId: id(905) }, { kind: "message", itemId: id(906) },
@@ -447,9 +448,8 @@ describe("photos on an item", () => {
   });
 
   it("gives nothing of a producer's page a photo that is used elsewhere, and the other way round", async () => {
-    const message = { kind: "message", itemId: id(907) } as const;
     const ofPage = [PAGE, PAGE_POST, PAGE_ANSWER, { kind: "producer_page", itemId: id(908) }] as const;
-    const pairs = ofPage.flatMap((one) => [POST, CLUB, RACK, message, ...ofPage].filter((other) => other !== one).flatMap((other) => [[one, other], [other, one]]));
+    const pairs = ofPage.flatMap((one) => [POST, CLUB, RACK, MESSAGE, ...ofPage].filter((other) => other !== one).flatMap((other) => [[one, other], [other, one]]));
     for (const [first, second] of pairs) {
       const [used, fresh] = [await add(ann, 1), await add(ann, 2)];
       expect(attach(ann, first, [plain(used)]).ok).toBe(true);
@@ -458,6 +458,22 @@ describe("photos on an item", () => {
       later(1); // or the hour's uploads would run out
       media.detach(first);
     }
+  });
+
+  it("refuses it on a page that has photos already too, also when the person says that they saw it there", async () => {
+    const [onPage, onPost] = [await add(ann, 1), await add(ann, 2)];
+    attach(ann, PAGE, [plain(onPage)]);
+    attach(ann, POST, [plain(onPost)]);
+    expect(attach(ann, PAGE, [onPage, onPost].map(plain))).toEqual(NOT_FOUND);
+    expect(attach(ann, PAGE, [plain(onPost)], [onPage, onPost])).toEqual(NOT_FOUND);
+    expect([PAGE, POST].map((item) => media.itemPhotosForReport(item).map(({ mediaId }) => mediaId))).toEqual([[onPage], [onPost]]);
+  });
+
+  it("lets a person's own items share a photo, whatever their kind", async () => {
+    const photo = await add(ann);
+    const items = [MESSAGE, POST, CLUB, RACK, OTHER_POST];
+    for (const item of items) expect(attach(ann, item, [plain(photo)])).toEqual({ ok: true, value: null });
+    for (const item of items) expect(media.itemPhotosForReport(item)).toHaveLength(1);
   });
 
   it("asks only about a photo that is new to the item, so a page's own photos stay, whoever saves it", async () => {
