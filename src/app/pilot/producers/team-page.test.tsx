@@ -68,6 +68,26 @@ describe("a team's page", () => {
     expect([...document.querySelectorAll('section[aria-labelledby="team-history"] .underline')].map((words) => [words.closest("a")?.getAttribute("href"), words.textContent])).toEqual([[`/pilot/feed/post?id=${mine}`, "wrote a post"]]);
   });
 
+  it("opens a lesson from its rows, until it is removed or while a moderator hides the page", async () => {
+    const teach = async () => {
+      const lesson = await server.world.writeLesson(ana.accountId, pageId);
+      return lesson.ok ? lesson.value : lesson.refusal;
+    };
+    const [first, second] = [await teach(), await teach()];
+    await server.world.changeLesson(ana.accountId, first);
+    const post = await server.world.writePost(ana.accountId, pageId);
+    await open(<TeamPage id={pageId} />);
+    const links = () => [...document.querySelectorAll('section[aria-labelledby="team-history"] a')].map((link) => [link.getAttribute("href"), link.querySelector(".underline")?.textContent]);
+    const [lesson, posts] = [(id: string) => `/pilot/learn/lesson?id=${id}`, [post.ok ? `/pilot/feed/post?id=${post.value}` : post.refusal, "wrote a post"]];
+    expect(links()).toEqual([posts, [lesson(first), "changed a lesson"], [lesson(second), "wrote a lesson"], [lesson(first), "wrote a lesson"]]);
+    await server.world.deleteLesson(ana.accountId, first);
+    await comeBack();
+    expect(links()).toEqual([posts, [lesson(second), "wrote a lesson"]]);
+    await server.world.setHidden(pageId, true);
+    await comeBack();
+    expect(links()).toEqual([posts]);
+  });
+
   it("has no link for a post while the database doesn't say which one it was", async () => {
     await server.world.writePost(ana.accountId, pageId);
     const read = server.world.as.bind(server.world);
@@ -88,7 +108,7 @@ describe("a team's page", () => {
     await run(server.world, ana.accountId, { kind: "invite", pageId, memberId: (await server.world.join("cat_test")).memberId, role: "writer" });
     await open(<TeamPage id={pageId} />, bo);
     expect([...document.querySelectorAll("section button")]).toEqual([]);
-    expect([...document.querySelectorAll("a")].map((link) => link.textContent)).toEqual(["See the page", "Your producers"]);
+    expect([...document.querySelectorAll("a")].map((link) => link.textContent)).toEqual(["See the page", "Write a lesson", "Your producers"]);
     expect(section("team-people")).toHaveLength(3);
   });
 
@@ -220,8 +240,14 @@ describe("a team's page", () => {
     await server.world.setHidden(pageId, true, "spam");
     await open(<TeamPage id={pageId} />);
     expect(text()).toContain("A moderator hid this page. The reason: Spam or a scam.");
+    // Nobody may write a lesson for it now, so nothing offers it.
+    const teach = () => document.querySelector('a[href="/pilot/learn"]')?.textContent;
+    expect(teach()).toBeUndefined();
     await cleanup();
     await server.world.setHidden(pageId, false);
+    await open(<TeamPage id={pageId} />);
+    expect(teach()).toBe("Write a lesson");
+    await cleanup();
     await open(<TeamPage id={pageId} />, bo);
     expect([alertText(), section("team-people")]).toEqual([PRODUCER_REFUSALS.PRODUCER_NOT_ON_TEAM.message, []]);
     await cleanup();

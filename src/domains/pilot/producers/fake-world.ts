@@ -28,6 +28,7 @@ export type Claim = {
 };
 export type Place = { placeId: string; teamId: string; memberId: string; role: ProducerRole; since: string; until: string | null };
 export type Invite = { inviteId: string; pageId: string; memberId: string; role: ProducerRole; by: string; at: string };
+type Item = "post" | "lesson";
 type Wine = { wineId: string; producer: string; name: string; hidden: boolean; /** The page it was merged into. */ into: string | null };
 type Row = {
   id: string; teamId: string; act: HistoryAct; /** Null is a moderator. */ by: string | null; about: string | null; role: ProducerRole | null;
@@ -50,9 +51,12 @@ export interface ProducersWorld {
   mergeWines(goes: string, stays: string): Promise<void>;
   addPhoto(accountId: string, used?: boolean): Promise<string>;
   follow(accountId: string, pageId: string): Promise<void>;
-  /** What Feed does with `assert_page_act`, `mayChange` and `page_shows`: writes a post as the page, deletes one, and says whether readers get it. */
+  /** What Feed and Learn do with `assert_page_act`, `mayChange` and `page_shows`: write as the page, change, delete, and say whether readers get it. */
   writePost(accountId: string, pageId: string): Promise<ProducerAnswer<string>>;
   deletePost(accountId: string, postId: string): Promise<ProducerAnswer<void>>;
+  writeLesson(accountId: string, pageId: string): Promise<ProducerAnswer<string>>;
+  changeLesson(accountId: string, lessonId: string): Promise<ProducerAnswer<void>>;
+  deleteLesson(accountId: string, lessonId: string): Promise<ProducerAnswer<void>>;
   postShows(postId: string): Promise<boolean>;
   onWineTeam(memberId: string, wineId: string, since: string): Promise<boolean>;
   /** The words of a claim as they are stored, to see that they were wiped. */
@@ -89,7 +93,8 @@ export abstract class HeldWorld implements ProducersWorld {
   protected readonly photos = new Map<string, { owner: string; usedOn: string | null }>();
   protected readonly follows = new Set<string>();
   private readonly blocks = new Set<string>();
-  private readonly posts = new Map<string, { pageId: string; teamId: string; memberId: string }>();
+  /** The posts and lessons that stand, with the team and the person that wrote each. */
+  private readonly written = new Map<string, { item: Item; pageId: string; teamId: string; memberId: string }>();
   private switchedOn = true;
   private last = 0;
 
@@ -145,35 +150,52 @@ export abstract class HeldWorld implements ProducersWorld {
     return mediaId;
   }
 
-  async writePost(accountId: string, pageId: string) {
+  async writePost(accountId: string, pageId: string) { return this.writeAs("post", accountId, pageId); }
+  async deletePost(accountId: string, postId: string) { return this.deleteAs("post", accountId, postId); }
+  async postShows(postId: string) {
+    const post = this.written.get(postId);
+    return post !== undefined && this.pages.get(post.pageId)!.hiddenFor === null && this.claimBy(post.teamId).state !== "taken_away";
+  }
+  async writeLesson(accountId: string, pageId: string) { return this.writeAs("lesson", accountId, pageId); }
+  async changeLesson(accountId: string, lessonId: string) {
     return settle(() => {
       const { account, memberId } = this.joined(accountId);
-      const { team } = this.acting(account, pageId, "announce");
+      const { pageId, teamId } = this.changeable("lesson", "change", accountId, memberId, lessonId);
+      this.acting(account, pageId, "teach");
+      this.standing(account, true);
+      this.note(teamId, "lesson_changed", memberId, { itemId: lessonId });
+    });
+  }
+  async deleteLesson(accountId: string, lessonId: string) { return this.deleteAs("lesson", accountId, lessonId); }
+  private writeAs(item: Item, accountId: string, pageId: string) {
+    return settle(() => {
+      const { account, memberId } = this.joined(accountId);
+      const { team } = this.acting(account, pageId, item === "post" ? "announce" : "teach");
       this.standing(account, true);
       const itemId = crypto.randomUUID();
-      this.posts.set(itemId, { pageId, teamId: team.claimId, memberId });
-      this.note(team.claimId, "post_written", memberId, { itemId });
+      this.written.set(itemId, { item, pageId, teamId: team.claimId, memberId });
+      this.note(team.claimId, `${item}_written`, memberId, { itemId });
       return itemId;
     });
   }
-  async deletePost(accountId: string, postId: string) {
+  private deleteAs(item: Item, accountId: string, itemId: string) {
     return settle(() => {
       const { account, memberId } = this.joined(accountId);
-      const { pageId, teamId, memberId: writer } = this.posts.get(postId) ?? refuse("PRODUCER_NOT_FOUND");
-      const role = this.placeOf(accountId, pageId)?.role ?? null, wroteIt = writer === memberId;
-      if (!mayChange({ item: "post", act: "delete", role, wroteIt, sameTeam: this.teamOf(pageId)?.claimId === teamId })) return refuse("PRODUCER_NOT_FOUND");
+      const { pageId, teamId, memberId: writer } = this.changeable(item, "delete", accountId, memberId, itemId);
       // Nothing else is asked of whoever wrote it, or they could never take it back.
-      if (!wroteIt && account.suspended) {
-        this.pageFor(accountId, pageId);
+      if (writer !== memberId && account.suspended) {
+        // Somebody who is suspended doesn't hear that a hidden page has a post. Of a lesson they know it from Learn's own list.
+        if (item === "post") this.pageFor(accountId, pageId);
         return refuse("SAFETY_SUSPENDED");
       }
-      this.posts.delete(postId);
-      this.note(teamId, "post_deleted", memberId, { itemId: postId });
+      this.written.delete(itemId);
+      this.note(teamId, `${item}_deleted`, memberId, { itemId });
     });
   }
-  async postShows(postId: string) {
-    const post = this.posts.get(postId);
-    return post !== undefined && this.pages.get(post.pageId)!.hiddenFor === null && this.claimBy(post.teamId).state !== "taken_away";
+  /** What this person may change or delete now. Anything else is as if it weren't there. */
+  private changeable(item: Item, act: "change" | "delete", accountId: string, memberId: string, itemId: string) {
+    const it = this.written.get(itemId), role = it ? this.placeOf(accountId, it.pageId)?.role ?? null : null;
+    return it?.item === item && mayChange({ item, act, role, wroteIt: it.memberId === memberId, sameTeam: this.teamOf(it.pageId)?.claimId === it.teamId }) ? it : refuse("PRODUCER_NOT_FOUND");
   }
   async onWineTeam(memberId: string, wineId: string, since: string) {
     const standing = this.standingWine(wineId);
