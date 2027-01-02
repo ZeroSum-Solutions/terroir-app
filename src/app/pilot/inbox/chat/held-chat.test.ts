@@ -46,6 +46,8 @@ describe("what an open page holds of a chat", () => {
     const waiting = { ...deep, chat: toPage("waiting") };
     expect(ids(withNewest(waiting, { ...answer([5, 6, 7], "before 5"), chat: toPage("open"), seenByOther: null }))).toBe("m1 m2 m3 m4 m5 m6 m7");
     expect(ids(withNewest(waiting, { ...answer([5, 6], "before 5"), chat: toPage("closed"), seenByOther: null }))).toBe("m5 m6");
+    const toTeam = (state: "waiting" | "open") => ({ ...deep.chat, as: { pageId: "b", name: "Bodega Uno", hidden: false }, state }) as TeamChat;
+    expect(ids(withNewest({ ...deep, chat: toTeam("waiting") }, { ...answer([5, 6, 7], "before 5"), chat: toTeam("open") } as never))).toBe("m1 m2 m3 m4 m5 m6 m7");
     expect(ids(withNewest({ ...deep, chat: { ...deep.chat, state: "waiting" } as typeof deep.chat }, answer([5, 6], "before 5")))).toBe("m5 m6");
   });
 

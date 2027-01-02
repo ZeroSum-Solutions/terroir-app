@@ -7,7 +7,7 @@ import type { InboxRead } from "@/domains/pilot/inbox/port";
 import { readInbox, type Refused } from "./inbox-api";
 import { LIST_PACE, usePoll } from "./use-poll";
 
-export type Counts = Pick<InboxRead<"counts">, "chats" | "requests" | "notices">;
+export type Counts = Pick<InboxRead<"counts">, "chats" | "requests" | "notices" | "pages">;
 
 /** What waits for the reader. `refused` is why they can't use the inbox at all; no answer only leaves the last counts standing. */
 export function useCounts(accountId: string, check: unknown) {

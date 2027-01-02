@@ -4,14 +4,14 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, ty
 import { flushSync } from "react-dom";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { isPageChat, isRoom } from "@/domains/pilot/inbox/port";
+import { isPageChat, isRoom, isTeamChat } from "@/domains/pilot/inbox/port";
 import type { Person } from "@/domains/pilot/people/port";
 
 import { focusIsFree } from "../../safety/free-focus";
 import inbox from "../inbox.module.css";
 import { dayAndTime, nameOf } from "../inbox-words";
 import styles from "./chat.module.css";
-import type { HeldChat } from "./held-chat";
+import { answeredBy, type HeldChat } from "./held-chat";
 import { KeptPlace } from "./kept-place";
 import { MessageItem } from "./message-item";
 
@@ -31,7 +31,7 @@ const NONE: string[] = [];
 
 /** Nobody can tell one former member from another, so each of their messages says that it is from one. */
 const isSamePerson = (by: Person, before: HeldChat["messages"][number]) =>
-  by.state !== "former" && "by" in before && !before.mine && before.by !== null && before.by.state !== "former" && before.by.memberId === by.memberId;
+  by.state !== "former" && "by" in before && before.by !== null && before.by.state !== "former" && before.by.memberId === by.memberId;
 
 /**
  * The messages, oldest first. The page opens at the newest one and stays there while the reader is there. A reader further up
@@ -39,7 +39,7 @@ const isSamePerson = (by: Person, before: HeldChat["messages"][number]) =>
  */
 export function MessageList({ held, accountId, name, gone, isReadingOlder, older, olderProblem, onDeleted, onApart, onEnd, children, onTheirWay = 0, foot, dock }: MessageListProps) {
   const { chat, messages, next, seenByOther } = held;
-  const inRoom = isRoom(chat);
+  const inRoom = isRoom(chat), inTeam = isTeamChat(chat);
   const thread = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLOListElement>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -103,12 +103,12 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
       onEnd(false);
     }
     if (isFirst) return;
-    const news = theirs.length === 0 ? [] : [`${theirs.length === 1 ? "New message" : `${theirs.length} new messages`} ${inRoom ? "in" : "from"} ${name}`];
+    const news = theirs.length === 0 ? [] : [`${theirs.length === 1 ? "New message" : `${theirs.length} new messages`} ${inRoom ? "in" : inTeam ? "in the chat with" : "from"} ${name}`];
     queueMicrotask(() => {
       if (!isShown && theirs.length > 0) setCame((now) => [...now, ...theirs.map(({ messageId }) => messageId)]);
       setSaid({ words: [...news, ...(newest.mine && newest.state === "shown" ? ["Your message was sent"] : [])].join(". "), about: newest.messageId, name });
     });
-  }, [messages, newest, name, inRoom, toEnd, isBusy, onEnd]);
+  }, [messages, newest, name, inRoom, inTeam, toEnd, isBusy, onEnd]);
 
   // A reader at the end stays there when the messages or the place to write grow, unless they are busy with one message. What
   // is above them may still be loading when the page opens, so until the reader does something the same goes for the whole page.
@@ -178,13 +178,14 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
         {messages.map((message, index) => {
           const { day, time } = times[index];
           const isNewDay = index === 0 || times[index - 1].day !== day;
-          const by = "by" in message && !message.mine ? message.by : null;
+          // All answers of a team stand on one side, so there the reader's own have a name above them too.
+          const answers = answeredBy(held, message), by = "by" in message && !message.mine ? message.by : answers;
           const isNamed = by !== null && (isNewDay || !isSamePerson(by, messages[index - 1]));
           return (
             <Fragment key={message.messageId}>
               {isNewDay ? <li className={styles.day}>{day}</li> : null}
-              <li data-message={message.messageId} data-mine={message.mine || undefined} tabIndex={-1} className="focus-ring">
-                <MessageItem message={message} time={time} accountId={accountId} name={by ? nameOf(by) : name} writer={isNamed ? by : null} audience={inRoom ? "room" : isPageChat(chat) ? (chat.state === "closed" ? "past" : "page") : "one"} isSeen={message.messageId === seenByOther} onDeleted={onDeleted} onApart={onApart} onTurn={onTurn} />
+              <li data-message={message.messageId} data-mine={message.mine || answers !== null || undefined} tabIndex={-1} className="focus-ring">
+                <MessageItem message={message} time={time} accountId={accountId} name={by ? nameOf(by) : name} writer={isNamed ? by : null} audience={inRoom ? "room" : inTeam ? "team" : isPageChat(chat) ? (chat.state === "closed" ? "past" : "page") : "one"} isSeen={message.messageId === seenByOther} onDeleted={onDeleted} onApart={onApart} onTurn={onTurn} />
               </li>
             </Fragment>
           );

@@ -50,6 +50,8 @@ a.writer { min-width: 44px; min-height: 44px; }
 .refused { display: grid; justify-items: end; gap: 8px; max-width: min(85%, 52ch); }
 .composer { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--t-rule-strong); border-radius: 24px; background: var(--t-surface); }
 .composer p { margin: 0; }
+/* It stays on the screen, and the name of a producer can be very long. */
+.as { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .field { display: grid; }
 .field textarea {
   width: 100%; min-height: 44px; max-height: 30dvh; padding: 10px 12px; border: 1px solid var(--t-edge); border-radius: 14px; background: var(--t-surface); color: var(--t-ink);

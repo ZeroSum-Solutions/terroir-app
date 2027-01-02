@@ -43,7 +43,7 @@ export function WinePanel({ wineId, editionId, accountId }: WinePanelProps) {
 }
 
 function Chats({ wineId, editionId, accountId, onClose }: { wineId: string; editionId: string | null; accountId: string; onClose: () => void }) {
-  const { rows, more, task, problem, read } = useInboxList("chats", accountId, null, never);
+  const { rows, more, task, problem, read } = useInboxList({ view: "chats" }, accountId, null, never);
   const { wine, refused, retry } = useWine(wineId, editionId);
   const router = useRouter();
   const list = useRef<HTMLUListElement>(null);

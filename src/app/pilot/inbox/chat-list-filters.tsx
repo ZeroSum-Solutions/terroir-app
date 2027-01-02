@@ -11,7 +11,7 @@ import { foldSearchText } from "@/lib/pilot/fold-search-text";
 import { cn } from "@/lib/utils";
 
 import { INPUT } from "../setup/setup-api";
-import { kindOf, lastLine, nameOf, standOf, when, type ChatRow } from "./inbox-words";
+import { kindOf, lastLine, nameOf, NOT_ANSWERED, standOf, when, type ChatRow, type TeamRow } from "./inbox-words";
 import { noticeWords, type NoticeRow } from "./notice-words";
 import { rowId, type ListView } from "./use-inbox-list";
 
@@ -20,6 +20,7 @@ export const INBOX_FILTER_MIN_ROWS = 2;
 export type InboxRow =
   | ChatRow
   | NoticeRow
+  | TeamRow
   | InboxRead<"received">["rows"][number];
 
 export type InboxFilterOption = {
@@ -54,6 +55,15 @@ export const INBOX_FILTER_COPY: Record<ListView, ViewCopy> = {
     singular: "chat",
     plural: "chats",
   },
+  page_chats: {
+    searchLabel: "Search loaded chats",
+    placeholder: "Name, message or wine",
+    clearSearchLabel: "Clear chats search",
+    filterLabel: "Filter chats",
+    allFilterLabel: "All chats",
+    singular: "chat",
+    plural: "chats",
+  },
   requests: {
     searchLabel: "Search loaded requests",
     placeholder: "Person, message or wine",
@@ -79,20 +89,20 @@ export const INBOX_FILTER_COPY: Record<ListView, ViewCopy> = {
   },
 };
 
-function chatSearchText(row: ChatRow): string {
+function chatSearchText(row: ChatRow | TeamRow, ofTeam: boolean): string {
   const otherHandle = row.other.state === "member" ? `@${row.other.handle} ${row.other.handle}` : "";
   const sender = row.last?.state === "shown"
     ? row.last.mine
       ? "You"
-      : "by" in row.last
+      : "by" in row.last && row.last.by !== null
         ? `${nameOf(row.last.by)} ${row.last.by.state === "member" ? `@${row.last.by.handle}` : ""}`
         : ""
     : "";
   const attachedWine = row.last?.state === "shown" && row.last.wine ? wineWords(row.last.wine) : "";
-  return `${nameOf(row.other)} ${otherHandle} ${sender} ${lastLine(row)} ${attachedWine} ${kindOf(row) ?? ""} ${standOf(row) ?? ""} ${when(row.at)}`;
+  return `${nameOf(row.other)} ${otherHandle} ${sender} ${lastLine(row)} ${attachedWine} ${kindOf(row) ?? ""} ${standOf(row, ofTeam) ?? ""} ${when(row.at)}`;
 }
 
-function rowSearchText(row: InboxRow, writerLabel: string | null): string {
+function rowSearchText(row: InboxRow, writerLabel: string | null, ofTeam: boolean): string {
   if ("noticeId" in row) {
     const { name, words } = noticeWords(row);
     const handle = row.by?.state === "member" ? `@${row.by.handle} ${row.by.handle}` : "";
@@ -101,18 +111,20 @@ function rowSearchText(row: InboxRow, writerLabel: string | null): string {
   if ("messageId" in row) {
     return `${readingTime(row.at)} ${writerLabel ?? ""}`;
   }
-  return chatSearchText(row);
+  return chatSearchText(row, ofTeam);
 }
 
 /** Precomputes folded search haystacks once per loaded list, independent of query or freshness state. */
 export function indexInboxRows<Row extends InboxRow>(
   rows: readonly Row[],
   writerLabels: readonly string[] | null,
+  /** They are what people wrote to a producer's page, for its team. */
+  ofTeam = false,
 ): IndexedInboxRow<Row>[] {
   return rows.map((row, index) => ({
     row,
     id: rowId(row),
-    haystack: foldSearchText(rowSearchText(row, writerLabels?.[index] ?? null)),
+    haystack: foldSearchText(rowSearchText(row, writerLabels?.[index] ?? null, ofTeam)),
   }));
 }
 
@@ -142,8 +154,14 @@ const CHAT_CATEGORIES: readonly CategoryDef[] = [
   {
     id: "waiting",
     label: "Waiting for an answer",
-    match: ({ row }) => "chatId" in row && row.state === "waiting" && standOf(row) !== null,
+    match: ({ row }) => "chatId" in row && row.state === "waiting" && standOf(row, false) !== null,
   },
+];
+
+/** Nobody on the team has answered these, also when the newest message was taken back. */
+const TEAM_CATEGORIES: readonly CategoryDef[] = [
+  CHAT_CATEGORIES[0],
+  { id: "waiting", label: NOT_ANSWERED, match: ({ row }) => "chatId" in row && row.state === "waiting" },
 ];
 
 const NOTICE_CATEGORIES: readonly CategoryDef[] = [
@@ -153,6 +171,7 @@ const NOTICE_CATEGORIES: readonly CategoryDef[] = [
 
 export function categoriesForView(view: ListView): readonly CategoryDef[] {
   if (view === "chats") return CHAT_CATEGORIES;
+  if (view === "page_chats") return TEAM_CATEGORIES;
   if (view === "notices") return NOTICE_CATEGORIES;
   return [];
 }

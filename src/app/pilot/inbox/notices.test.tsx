@@ -6,7 +6,7 @@ import { INBOX_PAGE, NOTICE_KINDS, type NoticeKind } from "@/domains/pilot/inbox
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, click, mount } from "@/test/render";
 
-import { button, pretendInbox, run, settle, typeInto, write, type PretendInbox } from "./inbox-test-helpers";
+import { button, drawTabs, pretendInbox, run, settle, typeInto, write, type PretendInbox } from "./inbox-test-helpers";
 import { MyInbox } from "./my-inbox";
 import { noticeWords } from "./notice-words";
 
@@ -52,23 +52,6 @@ function pagesOf(...sizes: number[]) {
     return Response.json({ version: 1, accountId: server.bo.accountId, view: "notices", rows, next: page + 1 < pages.sizes.length ? String(page + 1) : null });
   });
   return pages;
-}
-/** Gives each tab a place as a screen would that has room for so many letters on a line, and none while the page is hidden. */
-function drawTabs(letters: number) {
-  const placeOf = (tab: Element) => {
-    let [left, line] = [0, 0];
-    if (tab.closest("[hidden]")) return { left, line };
-    for (const one of document.querySelectorAll("nav a")) {
-      const width = one.textContent!.length;
-      if (left + width > letters) [left, line] = [0, line + 1];
-      if (one === tab) break;
-      left += width;
-    }
-    return { left, line };
-  };
-  vi.spyOn(HTMLElement.prototype, "offsetLeft", "get").mockImplementation(function (this: HTMLElement) { return placeOf(this).left; });
-  vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) { return placeOf(this).line * 48; });
-  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) { return this.matches("nav") && !this.closest("[hidden]") ? (placeOf(this).line + 1) * 48 : 0; });
 }
 const comeBack = async () => { await act(async () => requestPilotVisibilityCheck()); await settle(); };
 const rows = () => [...document.querySelectorAll("li")].map((row) => row.textContent ?? "");

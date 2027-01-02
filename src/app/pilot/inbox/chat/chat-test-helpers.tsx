@@ -126,8 +126,10 @@ export async function follows(words: string, held: MouseEventInit = {}): Promise
   await cleanup();
   await open(link.getAttribute("href")!.split("?")[1]);
 }
-export async function openList(view: "chats" | "requests" | "received" = "chats") {
-  route.query = view === "chats" ? "" : `view=${view}`;
+export const openList = (view: "chats" | "requests" | "received" = "chats") => openAt(view === "chats" ? "" : `view=${view}`);
+/** The inbox, by what its address asks for. */
+export async function openAt(query: string) {
+  route.query = query;
   const page = await mount(<MyInbox />);
   await settle();
   return page;

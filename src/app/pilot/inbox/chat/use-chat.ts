@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { INBOX_PAGE } from "@/domains/pilot/inbox/port";
+import { INBOX_PAGE, isTeamChat } from "@/domains/pilot/inbox/port";
 
 import { readInbox, stillRefused, type Refused, type Sent } from "../inbox-api";
 import { useRecheckOnce } from "../use-inbox-list";
 import { usePoll, type Pace } from "../use-poll";
-import { withNewest, withOlder, type ChatAnswer, type HeldChat } from "./held-chat";
+import { answeredBy, withNewest, withOlder, type ChatAnswer, type HeldChat } from "./held-chat";
 
 /** Somebody who is busy on the page sees a message within ten seconds, on a line that answers. After two minutes without a touch it can take half a minute. */
 const CHAT_PACE: Pace = { busyMs: 4_000, idleMs: 30_000 };
@@ -30,12 +30,16 @@ export type OpenChat = {
 /**
  * Whether the page of a chat that isn't there any more may stay for a report. The account can be the same and the profile a new one,
  * so its member id has to be the one that read the chat. A request also goes when its message was deleted, and then there is nothing
- * to report: the server lists what can be, for the profile that is open now.
+ * to report: the server lists what can be, for the profile that is open now. What was written to a producer's page stays only for
+ * somebody who still runs that, and when nobody has answered it can go as a request does.
  */
-async function mayStay({ me, chat, messages }: HeldChat, accountId: string, signal: AbortSignal): Promise<Sent<boolean>> {
+async function mayStay(before: HeldChat, accountId: string, signal: AbortSignal): Promise<Sent<boolean>> {
+  const { me, chat, messages } = before;
   if (chat.state !== "request") {
     const now = await readInbox({ view: "counts" }, accountId, signal);
-    return now.ok ? { ok: true, value: now.value.me === me } : now;
+    if (!now.ok) return now;
+    const isTheirs = now.value.me === me && (!isTeamChat(chat) || now.value.pages?.some(({ pageId }) => pageId === chat.as.pageId) === true);
+    if (!isTheirs || !isTeamChat(chat) || messages.some((message) => answeredBy(before, message) !== null)) return { ok: true, value: isTheirs };
   }
   const held = new Set(messages.map(({ messageId }) => messageId));
   let after: string | undefined;
@@ -159,7 +163,7 @@ export function useChat(chatId: string, accountId: string, check: unknown, isHel
   // Said here as well, because the server doesn't show it again when the chat is gone.
   const removed = useCallback((messageId: string) => {
     const now = shown.current;
-    if (now) keep({ ...now, messages: now.messages.map((one) => (one.messageId === messageId ? { messageId, mine: one.mine, at: one.at, state: "removed" } : one)) });
+    if (now) keep({ ...now, messages: now.messages.map((one) => (one.messageId !== messageId ? one : { messageId, mine: one.mine, at: one.at, state: "removed", ...("by" in one ? { by: one.by } : {}) })) });
   }, [keep]);
   return { held, gone, task, problem, again, older, newest, removed };
 }
