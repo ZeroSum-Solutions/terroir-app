@@ -4,11 +4,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ActionDialog } from "@/components/action-dialog";
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { bottleIdSchema, type BottlesRefusalCode, type HistoryEntry, type OwnBottle } from "@/domains/pilot/bottles/port";
+import { bottleIdSchema, type BottleVintage, type BottlesRefusalCode, type HistoryEntry, type OwnBottle } from "@/domains/pilot/bottles/port";
 import { PILOT_UUID } from "@/lib/pilot/scope-context";
 
 import { useLeaveGuard, useLeaveGuardWithWords, useOnClear } from "../setup/setup-api";
 import { BottleLinks } from "./bottle-links";
+import { bottlesAddress } from "./bottles-address";
 import { leaveWords, RISK } from "./form-parts";
 import { HistoryDownload } from "./history-download";
 import {
@@ -27,7 +28,7 @@ import { undoOf, undoQuestion, type LineQuestion } from "./line-question";
 import type { Refused } from "./bottles-api";
 import { Failed, SignedInOnly } from "./signed-in-only";
 import { StockPanel, type StockAsked } from "./stock-panel";
-import { ToCollection } from "./to-collection";
+import { ToCollection, ToGone } from "./to-collection";
 import { useBottleCommand, type BottleAfter } from "./use-bottle-command";
 import { useBottlePages } from "./use-bottle-pages";
 import { focusIsFree, useGoOn } from "./use-go-on";
@@ -43,7 +44,7 @@ export function BottleHistory({ bottleId, tenantId = null }: { bottleId: string 
   const [cleared, setCleared] = useState(0);
   if (bottleId === null || !bottleIdSchema.safeParse(bottleId).success) return <Elsewhere words="This address doesn’t name a bottle." />;
   return (
-    <SignedInOnly title="Bottle history" back={`/pilot/bottles?id=${bottleId}${from === null ? "" : `&tenantId=${from}`}`} onClear={isOpen ? () => setCleared((value) => value + 1) : undefined}>
+    <SignedInOnly title="Bottle history" back={bottlesAddress(from, bottleId)} onClear={isOpen ? () => setCleared((value) => value + 1) : undefined}>
       {(accountId, check, isHeld) => <History key={`${accountId}:${bottleId}`} accountId={accountId} bottleId={bottleId} check={check} isHeld={isHeld} cleared={cleared} onOpen={setOpen} from={from} />}
     </SignedInOnly>
   );
@@ -78,6 +79,8 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
   /** How the last command ended, and the line where the reader goes on once it is on screen. */
   const [said, setSaid] = useState<{ words: string; entryId: string | null } | null>(null);
   const take = useBottleCommand(accountId), back = useBottleCommand(accountId);
+  /** The vintage as the last receipt had it, until a read that began after it or has its line. */
+  const [corrected, setCorrected] = useState<{ turn: number; entryId: string; now: BottleVintage } | null>(null);
   const isUnsure = back.problem?.code === "unknown";
   // Its key is only here. The dialog covers the links, so only leaving the page itself has to be held. While the page is hidden the
   // question can't be closed, so then an answer that never came holds nobody: the history says what was saved.
@@ -228,7 +231,7 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
       }}
     />
   ) : null;
-  const bottle = isBarred ? null : held && newestOf(held.last.bottle, [take.after, back.after]);
+  const bottle = isBarred ? null : held && newestOf(corrected && held.turn <= corrected.turn && !held.rows.some((entry) => entry.entryId === corrected.entryId) ? { ...held.last.bottle, wine: { ...held.last.bottle.wine, ...corrected.now } } : held.last.bottle, [take.after, back.after]);
   // One heading before and after the first answer, so the focus can stay on it.
   const head = (
     <header className={held ? undefined : "mb-md"}>
@@ -263,11 +266,13 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
     <>
       {head}
       <StockPanel
-        bottle={bottle} asked={stock} isPart={isPart} isTold={back.problem?.code === "BOTTLES_SERVICE_OFF"} isBehind={isBehind} isRead={task === null && problem === null} hasMore={held.last.next !== null} staying={staying} command={take} first={acting}
+        bottle={bottle} sameWine={held.last.sameWine} asked={stock} isPart={isPart} isTold={back.problem?.code === "BOTTLES_SERVICE_OFF"} isBehind={isBehind} isRead={task === null && problem === null} hasMore={held.last.next !== null} staying={staying} command={take} first={acting}
         onAsk={(asked) => ask({ stock: asked })} onClose={() => end(true)}
-        onDone={(words, entryId) => {
+        onDone={(words, { command, entryId, replayed }) => {
           setStock(null);
           setSaid({ words, entryId });
+          // The answer to an older try can be older than the page.
+          if (command.kind === "correct_year" && !replayed) setCorrected({ turn: begun(), entryId, now: { vintageKind: command.vintageKind, vintageYear: command.vintageYear } });
           void read("all");
         }}
         onRefused={(isOver, isLater) => {
@@ -327,6 +332,7 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
           {hasMoreButton
             ? <PressButton busy={task === "more"} disabled={task !== null} onClick={() => { goOn(); void read("more"); }}>Show later lines</PressButton> : null}
           <HistoryDownload accountId={accountId} bottleId={bottleId} />
+          {bottle.gone ? <ToGone from={from} /> : null}
           <ToCollection words="Back to your collection" from={from} />
         </div>
       </section>

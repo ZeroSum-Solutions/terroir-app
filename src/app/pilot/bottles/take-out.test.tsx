@@ -39,7 +39,7 @@ describe("taking a bottle out", () => {
       ["Why it leaves", "reason"], ["Your note, if you like. Needed for “Another reason”.", "note"],
     ]);
     expect([...field("reason").querySelectorAll("option")].map((one) => [one.value, one.textContent])).toEqual([["", "Choose"], ...Object.entries(OUT_REASONS)]);
-    expect(note()).toBe("It is recorded with the time now, and its history stays. Your lists no longer show it. You can put it back from this page, so keep the address of this page if you aren’t sure. It leaves its slot (Hall rack, Row 2, column 4), which isn’t kept for it.");
+    expect(note()).toBe("It is recorded with the time now, and its history stays. You find it under “Bottles that left” on your collection page, and can put it back from there. It leaves its slot (Hall rack, Row 2, column 4), which isn’t kept for it.");
     await press(TAKE);
     expect([server.sent, document.activeElement, alerts()]).toEqual([[], field("reason"), ["Nothing was sent. Check the fields marked above."]]);
     await fill({ reason: "other" });
