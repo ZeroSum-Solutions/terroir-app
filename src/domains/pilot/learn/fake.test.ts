@@ -235,6 +235,7 @@ describe("taking a lesson away", () => {
     const byWriter = await publish(wes, asEstate), byManager = await publish(pat, asEstate), another = await publish(wes, asEstate);
     for (const who of [wes, pat]) Object.assign(learn.members.get(who)!, { suspended: true, consented: false, ageConfirmed: false, moderator: who === wes });
     Object.assign(learn.switches, { lesson: false, producer_page: false });
+    expect(await remove(pat, byWriter)).toBe("SAFETY_SUSPENDED");
     learn.producers.get(estate)!.hidden = true;
     expect([await revise(wes, byWriter), await send(pat, { kind: "publish", author: asEstate, content: words() })]).toEqual(["LEARN_NOT_AUTHOR", "LEARN_NOT_AUTHOR"]);
     expect([await remove(wes, byManager), await remove(ana, byWriter)]).toEqual(["LEARN_NOT_AUTHOR", "LEARN_NOT_AUTHOR"]);
