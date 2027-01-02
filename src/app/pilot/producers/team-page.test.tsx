@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PRODUCER_REFUSALS, type ProducerRole } from "@/domains/pilot/producers/port";
-import { cleanup } from "@/test/render";
+import { cleanup, click } from "@/test/render";
 
 import ManageProducersPage from "./manage/page";
-import { accept, alertText, button, comeBack, dialog, endTest, labelled, lost, press, pressLabelled, pretendProducers, run, settle, show, status, text, title, type, type Who } from "./producers-test-helpers";
+import { accept, alertText, button, comeBack, dialog, endTest, labelled, lost, press, pressLabelled, pretendProducers, run, seen, settle, show, status, text, title, type, type Who } from "./producers-test-helpers";
 import { TeamPage } from "./team-page";
 
 let server: ReturnType<typeof pretendProducers>;
@@ -221,16 +221,16 @@ describe("a team's page", () => {
     await joins(bo);
     await open(<TeamPage id={pageId} />, bo);
     const team = () => document.querySelector('section[aria-labelledby="team-people"]');
-    const seen = () => team() !== null && team()!.closest("[hidden]") === null;
-    expect(seen()).toBe(true);
+    const isSeen = () => team() !== null && team()!.closest("[hidden]") === null;
+    expect(isSeen()).toBe(true);
     const late = Promise.withResolvers<Response>();
     server.nextRead = [late.promise];
     await comeBack();
-    expect([seen(), status()]).toEqual([false, ["Checking your account…"]]);
+    expect([isSeen(), status()]).toEqual([false, ["Checking your account…"]]);
     await run(server.world, ana.accountId, { kind: "remove_member", pageId, memberId: bo.memberId });
     late.resolve(await lost());
     await settle();
-    expect([seen(), button("Try again")?.closest("[hidden]")]).toEqual([false, null]);
+    expect([isSeen(), button("Try again")?.closest("[hidden]")]).toEqual([false, null]);
     await press("Try again");
     expect([team(), alertText()]).toEqual([null, PRODUCER_REFUSALS.PRODUCER_NOT_ON_TEAM.message]);
   });
@@ -250,6 +250,41 @@ describe("a team's page", () => {
     server.nextRead = [lost()];
     await press("Make them a manager");
     expect([handle.closest("[hidden]"), status()]).toEqual([null, ["Done. They are a manager now."]]);
+  });
+
+  it("shows what there is after a return that came before the team, or when there is none", async () => {
+    const late = Promise.withResolvers<undefined>();
+    server.nextRead = [late.promise];
+    await open(<TeamPage id={pageId} />);
+    await comeBack();
+    late.resolve(undefined);
+    await settle();
+    expect(seen()).toContain("You are a manager.");
+    await cleanup();
+    server.nextRead = [lost()];
+    await open(<TeamPage id={pageId} />);
+    expect(seen()).toContain("We couldn’t load this.");
+    await comeBack();
+    expect(seen()).toContain("You are a manager.");
+    await cleanup();
+    await open(<TeamPage id={pageId} />, bo);
+    for (const again of [false, true, true]) {
+      if (again) await comeBack();
+      expect(seen()).toContain(PRODUCER_REFUSALS.PRODUCER_NOT_ON_TEAM.message);
+    }
+  });
+
+  it("goes on telling somebody who left that it worked, whatever a later read says", async () => {
+    await joins(bo);
+    await open(<TeamPage id={pageId} />, bo);
+    await press("Leave the team");
+    await click(dialog()!.querySelector("button")!);
+    await settle();
+    for (const answer of [undefined, lost(), undefined]) {
+      server.nextRead = [answer];
+      await comeBack();
+      expect(seen()).toBe("You left the team of Bodega Ejemplo.Your producers");
+    }
   });
 
   it("keeps the history as far down as it was open", async () => {
