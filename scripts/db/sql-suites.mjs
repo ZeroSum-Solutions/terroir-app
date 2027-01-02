@@ -65,6 +65,7 @@ const MEMBER_MIGRATIONS = [
   "0237_bottle_claims",
   "0238_member_check_plans",
   "0239_wine_merges",
+  "0240_member_records",
 ];
 /** Down files of member migrations that build on the stock functions of 0197, and of 0237, which replaces one of theirs; the last one first. */
 const STOCK_AFTER_0197 = ["supabase/migrations/down/0237_bottle_claims.down.sql", "supabase/migrations/down/0228_personal_wine_year.down.sql", "supabase/migrations/down/0227_personal_bottle_out.down.sql"];

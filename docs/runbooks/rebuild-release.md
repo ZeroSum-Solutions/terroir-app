@@ -609,7 +609,11 @@ on, once per environment. No migration does this.
 1. The database is at 0214 or later, and the code that runs has `/pilot/feed` and `/pilot/safety/desk`.
 2. `e2e/pilot-feed.test.ts` passed for this commit on a local stack. There a post and a comment are each
    reported and hidden, and the photo is asked for again after hiding, blocking and deleting.
-3. Somebody is a moderator and looks at the desk. 0204 above says how to make one.
+3. Somebody is a moderator and looks at the desk. 0204 above says how to make one. They know these two:
+   - **A suspension takes nothing down.** The person can't post or send any more, and what they posted stays, with its photos, and so
+     does a photo that they put on a club. Hide each item that has to go.
+   - **A block takes no photo off a club.** Somebody who blocked the organiser who added it still sees it, as a visitor does. No page
+     says who added it, and a photo that went at that moment would.
 4. As `postgres`:
    `update public.surface_switches set is_on = true, changed_at = clock_timestamp() where kind in ('post', 'comment') and exists (select 1 from public.moderator_grants g where g.revoked_at is null and member_internal.moderator_refusal(g.actor_id) is null);`
    It must say `UPDATE 2`. `UPDATE 0` means that nobody can work at the desk: no moderator, or only one who closed their
@@ -999,12 +1003,21 @@ column of `wine_pages`, which is false on every page. It holds `wine_pages` and 
 - **The names of the page that went find nothing yet**, and a member who types them adds a second page again. `merged_names` in the consumer plan is to change that.
 - **The undo stops once anybody suggested or checked something**, with `WINE_MERGES_DOWN_REQUIRES_NO_ROWS`. Its down file may stop with `55P03`: it has changed nothing then, run it again.
 
+### Migration 0240 on a database in use
+
+0240 adds three functions that read: one's own posts, comments and followed wines, one's own reviews and prices, and every line of one's own bottles. It changes no
+table and no row, locks nothing, and its undo never stops. Code that asks for them goes live after the database.
+
+- **One bottle whose stored history has a gap stops the whole file of bottles**, with `BOTTLE_HISTORY_INCOMPLETE`, as it stops the page of that bottle. Mend that history; the file never leaves
+  it out in silence.
+- **A file of bottles that was begun before one of the person's collections closed can stop** with `BOTTLES_REQUEST_INVALID`. Begun again, it has the bottles of the others.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235`, `0236`, `0237`, `0238` and `0239`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235`, `0236`, `0237`, `0238`, `0239` and `0240`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] Public sign-up is off in Auth: `GET /auth/v1/settings` answers `"disable_signup": true`, also after the last change to Auth's settings.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
