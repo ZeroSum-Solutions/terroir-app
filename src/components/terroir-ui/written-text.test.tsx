@@ -24,6 +24,17 @@ describe("what somebody typed", () => {
     expect(button(page)).toBeNull();
   });
 
+  it("gives each line a block of its own where a line means something, and changes no word of it", async () => {
+    for (const [text, lines] of [["\nWine: Alto\n\n\nNote: Cherry\nRed\n", ["\n", "Wine: Alto\n\n\n", "Note: Cherry\n", "Red\n"]], ["Cherry", ["Cherry"]], ["", []]] as const) {
+      const page = await mount(<WrittenText text={text} isByLine />), own = [...page.querySelectorAll("p > span.block > span")];
+      expect([page.querySelector("p")!.textContent, own.map((line) => line.textContent)]).toEqual([text, lines]);
+      // The part that wraps is set in from the start of its line. e2e/pilot-safety.test.ts measures it.
+      for (const line of own) expect([line.className, line.getAttribute("dir")]).toEqual(["block px-md -indent-md", "auto"]);
+      await cleanup();
+    }
+    expect((await mount(<WrittenText text={"Wine: Alto\nNote: Cherry"} />)).querySelector("span")).toBeNull();
+  });
+
   it("starts with its first lines, and a button opens the rest and closes it again", async () => {
     const page = await mount(<WrittenText text={LONG} className="text-body" />);
     expect([isCut(page, LONG), button(page)?.textContent]).toEqual([true, "Show all"]);

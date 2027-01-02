@@ -9,6 +9,7 @@ import { PressButton } from "./press-button";
 type Props = {
   text: string; /** The type and the colour, and how white space shows: `whitespace-pre-line` for most. */ className?: string;
   /** The reader opened or closed it. The page has its new height by then, and they are where they were. */ onTurn?: () => void;
+  /** For a text in which a line means something by itself: what wraps is set in, so that no part of a long line looks like a line of its own. */ isByLine?: boolean;
 };
 
 /**
@@ -31,7 +32,7 @@ function isSeen(part: Element): boolean {
   return part.contains(document.elementFromPoint(left + width / 2, top + height / 2));
 }
 
-function Words({ text, className, onTurn }: Props) {
+function Words({ text, className, onTurn, isByLine = false }: Props) {
   const words = useRef<HTMLParagraphElement>(null), button = useRef<HTMLButtonElement>(null);
   /** What stays at its place on the screen while the words open or close. */
   const held = useRef<{ part: Element; top: number } | null>(null);
@@ -76,8 +77,16 @@ function Words({ text, className, onTurn }: Props) {
   }
   return (
     <div className="grid min-w-0 gap-xs">
-      <p ref={words} dir="auto" className={cn(className, !isOpen && "line-clamp-[30]")}>{text}</p>
+      <p ref={words} dir="auto" className={cn(className, !isOpen && "line-clamp-[30]")}>{isByLine ? <ByLine text={text} /> : text}</p>
       {isCut || isOpen !== null ? <PressButton ref={button} size="sm" className="justify-self-start" onClick={turn}>{isOpen ? "Show less" : "Show all"}</PressButton> : null}
     </div>
   );
 }
+
+/**
+ * Each line keeps its line break, and the blank lines after it, so that the words stay the same for whoever copies them. It is set in on both sides: a line that starts
+ * with a mark from right to left would bring what wraps back to the left edge. The block around them is one, because a browser may count the lines of each block by itself.
+ */
+const ByLine = ({ text }: { text: string }) => (
+  <span className="block">{(text.match(/[^\n]*\n+|[^\n]+$/g) ?? []).map((line, index) => <span key={index} dir="auto" className="block px-md -indent-md">{line}</span>)}</span>
+);

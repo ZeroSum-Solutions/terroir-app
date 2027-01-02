@@ -10,6 +10,8 @@ import { expect } from "./two-people";
 /** Nothing on these pages takes a press for a moment after what is around it changed, so that a double tap decides nothing. */
 async function press(page: Page, target: Locator): Promise<void> {
   await expect(target).toBeVisible();
+  // What is still being read would come in that moment and take the press with it.
+  await expect(page.getByRole("status", { includeHidden: true }).filter({ hasText: /^(Loading|Reading the case again)…$/ })).toHaveCount(0);
   await page.waitForTimeout(500);
   await target.click();
 }
@@ -45,7 +47,7 @@ async function decide(page: Page, action: string, why: string, rule?: string): P
 test("a report reaches a moderator, who hides the profile and brings it back, and each person sees only their side", async ({ openSession, moderators }) => {
   test.setTimeout(240_000);
   const tag = crypto.randomUUID().slice(0, 8);
-  const ada = newcomer(`Ada Reporter ${tag}`), bea = newcomer(`Bea Reported ${tag}`), mo = newcomer(`Mo Moderator ${tag}`);
+  const ada = newcomer(`Ada Reporter ${tag}`), bea = newcomer(`Bea Reported ${tag} of a Long Invented Name`), mo = newcomer(`Mo Moderator ${tag}`);
   const adaPage = await openSession(), beaPage = await openSession(), moPage = await openSession();
   for (const [page, person] of [[adaPage, ada], [beaPage, bea], [moPage, mo]] as const) {
     await signUp(page, person);
@@ -87,6 +89,18 @@ test("a report reaches a moderator, who hides the profile and brings it back, an
   await press(moPage, theCase);
   await expect(moPage.getByRole("heading", { name: new RegExp(`Profile of .*${bea.name}`) })).toBeVisible();
   await expect(moPage.getByRole("listitem").filter({ hasText: "Spam or a scam" }).first()).toBeVisible();
+  // On a small phone her name wraps in the copy. What wraps stands further in than where a line starts, so nobody can write a line that isn't there.
+  await moPage.setViewportSize({ width: 320, height: 640 });
+  const [name, ...others] = await moPage.locator("blockquote").first().evaluate((copy) => [...copy.querySelectorAll("p > span > span")].map((line) => {
+    const words = document.createRange(), edge = copy.getBoundingClientRect().left;
+    words.selectNodeContents(line);
+    return [...words.getClientRects()].filter(({ width }) => width > 0).map(({ left }) => Math.round(left - edge));
+  }));
+  expect(name.length).toBeGreaterThan(1);
+  for (const [first, ...wrapped] of [name, ...others]) {
+    expect(first).toBe(0);
+    for (const left of wrapped) expect(left).toBeGreaterThanOrEqual(16);
+  }
   // The desk never says who reported it.
   const item = { kind: "member_profile", id: new URL(moPage.url()).searchParams.get("id")! };
   const caseQuery = `?view=case&kind=${item.kind}&id=${item.id}`;
