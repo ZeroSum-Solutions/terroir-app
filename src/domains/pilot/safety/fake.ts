@@ -77,7 +77,7 @@ export class FakeSafety {
   private readonly mutes = new Map<string, Held>();
   private readonly reports: Report[] = [];
   private readonly rulings: Ruling[] = [];
-  private readonly reportUses: { by: string; micros: number }[] = [];
+  private readonly reportUses: { by: string; action: "report" | "moderate"; micros: number }[] = [];
   private readonly answers = new Map<string, { command: string; result: SafetyResult }>();
   private last = 0;
 
@@ -246,10 +246,10 @@ export class FakeSafety {
     const mine = all.filter((report) => report.by === me.accountId && report.closedBy === null);
     const version = (one: { text: string; photoIds: string[] }) => JSON.stringify([one.text, one.photoIds]);
     if (mine.length >= 3 || mine.some((report) => version(report) === version(item))) return { reportId: mine[mine.length - 1].reportId, outcome: "unchanged" };
-    const since = this.now() - HOUR;
-    if (this.reportUses.filter((use) => use.by === me.accountId && use.micros > since).length >= HOURLY_ALLOWANCES.report) return refuse("SAFETY_SLOW_DOWN");
+    const since = this.now() - HOUR, { moderator, suspended } = this.moderating(me), action = moderator && !suspended ? "moderate" : "report";
+    if (this.reportUses.filter((use) => use.by === me.accountId && use.action === action && use.micros > since).length >= HOURLY_ALLOWANCES[action]) return refuse("SAFETY_SLOW_DOWN");
     const reportId = this.newId(), at = this.stamp();
-    this.reportUses.push({ by: me.accountId, micros: this.last });
+    this.reportUses.push({ by: me.accountId, action, micros: this.last });
     this.reports.push({
       reportId, number: all.length + 1, item: command.item, by: me.accountId, reason: command.reason, note: command.note, at,
       text: item.text, photoIds: [...item.photoIds], writer: this.accountOf(item.writer), closedBy: null,

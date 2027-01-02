@@ -1,11 +1,13 @@
 "use client";
 
-import { useId, useRef, useState, type FormEvent } from "react";
+import { createContext, useContext, useId, useRef, useState, type FormEvent } from "react";
+import Link from "next/link";
 import { Flag } from "lucide-react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { ITEM_KINDS, REASONS, type Reason, type ReportedItem } from "@/domains/pilot/safety/port";
 
+import { caseUrl } from "./desk/desk-url";
 import { tidyNote } from "./safety-api";
 import { FieldProblem, SafetySheet, SheetProblem } from "./safety-sheet";
 import styles from "./safety.module.css";
@@ -17,6 +19,9 @@ export type ReportButtonProps = {
   /** The signed-in account the page was read for, or null for a visitor. */
   accountId: string | null;
 };
+
+/** True around items whose case a report by this reader opens to them, so that the sheet leads on to it. Only the desk knows that. */
+export const OpensCase = createContext(false);
 
 const NOTE_MAX = 1000;
 const SENT = {
@@ -40,6 +45,7 @@ function Report({ item, accountId }: { item: ReportedItem; accountId: string }) 
   const [missing, setMissing] = useState<"reason" | "note" | null>(null);
   const [tries, setTries] = useState(0);
   const [sent, setSent] = useState<keyof typeof SENT | null>(null);
+  const opensCase = useContext(OpensCase);
   const { send, busy, problem, reset } = useSafetyCommand(accountId);
   const opener = useRef<HTMLButtonElement>(null);
   const firstReason = useRef<HTMLInputElement>(null);
@@ -81,6 +87,7 @@ function Report({ item, accountId }: { item: ReportedItem; accountId: string }) 
           {sent !== null ? (
             <>
               <p className={styles.text}>{SENT[sent].text}</p>
+              {opensCase ? <Link href={caseUrl(item, "open")} className="inline-flex min-h-11 items-center justify-self-start text-control font-semibold underline focus-ring">Open the case</Link> : null}
               <div className={styles.actions}><PressButton onClick={close}>Close</PressButton></div>
             </>
           ) : (

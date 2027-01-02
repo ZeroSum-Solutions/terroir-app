@@ -5,7 +5,7 @@ import { REASONS, SAFETY_REFUSALS, type ReportedItem } from "@/domains/pilot/saf
 import { cleanup, click, mount } from "@/test/render";
 
 import { BlockButton } from "./block-button";
-import { ReportButton } from "./report-button";
+import { OpensCase, ReportButton } from "./report-button";
 import { alertText, ana, bo, button, dialog, member, post, pretendSafety, tap, type } from "./safety-test-helpers";
 
 afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -131,6 +131,24 @@ describe("the report button", () => {
     // An answer to the earlier press would say that this one was sent.
     expect(server.sent[1].operationKey).not.toBe(server.sent[0].operationKey);
     expect(heading().textContent).toBe("You already reported this");
+  });
+
+  it("leads on to the case where a report opens it, also after one that was there already, and nowhere else", async () => {
+    const way = () => [...document.querySelectorAll("dialog a")].map((link) => [link.textContent, link.getAttribute("href")]);
+    pretendSafety();
+    for (const [opens, title] of [[true, "Report sent"], [true, "You already reported this"], [false, "You already reported this"]] as const) {
+      await mount(<OpensCase value={opens}><ReportButton item={post} accountId={bo} /></OpensCase>);
+      await click(button("Report this"));
+      expect(way()).toEqual([]);
+      await choose(REASONS.spam);
+      await send();
+      expect([heading().textContent, way()]).toEqual([title, opens ? [["Open the case", `/pilot/safety/desk?kind=post&id=${post.id}`]] : []]);
+      await cleanup();
+    }
+    await open();
+    await choose(REASONS.spam);
+    await send();
+    expect(way()).toEqual([]);
   });
 
   it("sends the kind and the id only, whatever else the page's row holds", async () => {

@@ -66,6 +66,13 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   we chose: a buyer may write to a seller who can't answer until the suspension ends.
  * Moderators. `moderator_grants` is written by a local script, never by a function the app can call. The desk, a case and
  *   a decision all need a joined moderator with a current age answer (`reviewRefusal`).
+ * Something that nobody reported. A moderator hides it by way of a report of their own: that one opens the case to them, unless they are
+ *   a party to it or a block stands between them and the writer, and it keeps the copy of what was there. Such a report uses `moderate` and not `report`, for whoever can
+ *   work at the desk at that moment: somebody may write faster than `report` lets one person report.
+ * What else one person wrote. The desk shows Feed's views `person` and `person_comments` from a case about a signed item: what stands there under the
+ *   person's name and what this moderator may see like anyone else. Posts for followers only are in it for a follower alone, and nothing is once one blocked the other.
+ *   A comment is missing too while a block stands between this person and whoever wrote the post: then nobody can read it.
+ *   A page's post is never in it, for anyone. From an unsigned item there is no way to it: what goes at that moment would name its writer.
  * Allowances. `write_allowances` holds a limit per action. Each use is its own row (person, action, time), so undoing a
  *   thing gives no use back. `assert_can_act` checks the limit and records the use in the caller's transaction, so a
  *   command looks for a replay before it asks. A report does the same itself, because it skips the consent and suspension
@@ -124,10 +131,10 @@ export type Reason = keyof typeof REASONS;
 export const reasonSchema = z.enum(Object.keys(REASONS) as [Reason, ...Reason[]]);
 
 /**
- * How often one person may do a thing in a rolling hour. The Safety migrations add these four rows; each later
- * migration adds its own actions. `answer_follow` counts only a yes: a no asks nothing.
+ * How often one person may do a thing in a rolling hour. The Safety migrations add these five rows; each later
+ * migration adds its own actions. `answer_follow` counts only a yes: a no asks nothing. `moderate` is for a moderator's own reports.
  */
-export const HOURLY_ALLOWANCES = { follow: 60, answer_follow: 120, profile: 20, report: 20 } as const;
+export const HOURLY_ALLOWANCES = { follow: 60, answer_follow: 120, profile: 20, report: 20, moderate: 120 } as const;
 
 const decisionSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("dismiss") }),
