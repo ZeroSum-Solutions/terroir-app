@@ -46,7 +46,7 @@ screens, but keeps nothing yet: its tables are still to be built, and its two ad
   own page, with the reason "Sold" (0227). A finished sale doesn't do that by itself.
 - Reviews: no ratings from outside Terroir, and reviews are not in a wine's story yet. The rating asks each writer's standing, about
   0.4 ms a review: keep a total per wine before one wine has thousands.
-- Producer pages have no photos, no following and no posts of their own yet.
+- Producer pages have no photos and no following yet. Both wait for the schema lane's queue.
 
 On the restaurant side, `/pilot/setup` takes a whole cellar from an .xlsx or CSV file (0221): dropped or chosen, read in the
 browser, checked, then saved 200 rows at a time.
