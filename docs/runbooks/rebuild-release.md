@@ -972,12 +972,23 @@ bottle's history. No stored row changes. It points new keys at `physical_bottles
   return type of existing function`. Nothing stops the one of 0212: it drops both functions, and then a
   claim can be written and not read.
 
+### Migration 0238 on a database in use
+
+0238 changes how 22 small functions of `member_internal` are written: those that `can_see` asks to know whether a person may see a post, a chat, a review, a listing
+or a club. A list asks them for each row, and a connection now keeps their plans, as since 0225 for the checks of the cellar. They answer as before. It locks no
+table and changes no row, so it can go in while people work.
+
+- **A later migration that changes one of these functions starts from the text in 0238**, and leaves it in PL/pgSQL. In SQL again it would still be right, and slow.
+- **Take it back at a quiet time.** The down file puts the older functions back. It waits for every read of a member that runs. Meanwhile nearly every request
+  waits behind it, and one that waits for more than 8 seconds fails. So run `set lock_timeout = '5s';` first, and try again later when the file stops with `55P03`. A
+  read that starts in that moment can also stop once with a syntax error: ask again. Reading gets slower and nothing else changes.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235`, `0236` and `0237`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235`, `0236`, `0237` and `0238`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] Public sign-up is off in Auth: `GET /auth/v1/settings` answers `"disable_signup": true`, also after the last change to Auth's settings.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
