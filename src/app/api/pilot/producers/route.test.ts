@@ -46,7 +46,7 @@ const me = { role: "manager", placeId, hiddenFor: null, invitedAs: null, inviteI
 const person = { state: "member", memberId, handle: "alice_example", displayName: "Alice Example" };
 const bodies = {
   directory: { rows: [card], next: "next page" },
-  page: { page: { ...card, about: null, photos: [], pageVersion: 1 }, me: null as null | typeof me },
+  page: { page: { ...card, about: null, photos: [], pageVersion: null as number | null }, me: null as null | typeof me },
   wines: { rows: [{ wineId, name: "A red" }], next: null },
   of_wine: { pages: [card] },
   mine: { teams: [{ pageId, placeId, name: card.name, role: "manager", since: at, hiddenFor: null, onlyManager: true }] },
@@ -207,7 +207,7 @@ describe("reading producers", () => {
   });
 
   it("tells a member what they are to the page, and nobody else anything about a reader", async () => {
-    const mine = { body: { ...bodies.page, me } };
+    const mine = { body: { page: { ...bodies.page.page, pageVersion: 1 }, me } };
     replies.set(PUBLIC, says(whole("page", { accountId: null, ...mine })));
     expect(await get(`?view=page&id=${pageId}`, saidYes())).toMatchObject({ status: 503 });
     await signIn();

@@ -115,8 +115,9 @@ export function stage(createWorld: () => ProducersWorld | Promise<ProducersWorld
   };
   const page = (by: Hands, id: string) => by.read({ view: "page", id });
   const save = async (by: Hands, pageId: string, more: Partial<Extract<Said, { kind: "save_page" }>> = {}) => {
-    const { page: now } = await page(by, pageId);
-    return by.run({ kind: "save_page", pageId, expectedVersion: now.pageVersion, name: now.name, region: now.region, about: now.about, ...more });
+    const { page: now } = await page(by, pageId), expectedVersion = more.expectedVersion ?? now.pageVersion;
+    if (expectedVersion === null) throw new Error("Nobody but a manager gets a version. Say which one this save stands on.");
+    return by.run({ kind: "save_page", pageId, name: now.name, region: now.region, about: now.about, ...more, expectedVersion });
   };
   const photo = async (who: Hands, description: string | null = null) => ({ mediaId: await world.addPhoto(who.accountId), description });
   const team = async (by: Hands, id: string) => (await by.read({ view: "team", id })).members.map(({ memberId, role }) => [memberId, role]);
