@@ -191,6 +191,11 @@ function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld
       const versions = async () => Promise.all([mia, will, await member("reader"), visitor()].map(async (by) => (await page(by, pageId)).page.pageVersion));
       await mia.run({ kind: "set_role", pageId, memberId: will.memberId, role: "writer" });
       expect(await versions()).toEqual([3, null, null, null]);
+      // A manager gets it also while something keeps them from saving.
+      for (const standing of [{ suspended: true }, { suspended: false, consented: false }, { consented: true }]) {
+        await world().setStanding(mia.accountId, standing);
+        expect((await page(mia, pageId)).page.pageVersion, JSON.stringify(standing)).toBe(3);
+      }
       await world().deletePhoto(cellar.mediaId);
       expect([await photos(visitor()), await versions()]).toEqual([[gate.mediaId], [3, null, null, null]]);
       // A form that still lists it can't bring it back.
@@ -207,6 +212,13 @@ function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld
       // With other words it is a save, and the photo that Will doesn't see stays where it was.
       expect(await save(will, pageId, { about: "Our words.", ...same })).toMatchObject({ outcome: "done", pageVersion: 4 });
       expect([(await acts(will, pageId)).length - before.length, await photos(mia)]).toEqual([1, [gate.mediaId, cellar.mediaId]]);
+      // A form from before lists what the page holds and not what Will sees, so it is a save.
+      const old = { photos: { photos: [gate, cellar], shown: [gate.mediaId, cellar.mediaId] } };
+      expect(await save(will, pageId, { about: "Our words.", ...old })).toMatchObject({ outcome: "done", pageVersion: 5 });
+      expect(await photos(mia)).toEqual([gate.mediaId, cellar.mediaId]);
+      // And one that is older than the page is told so first, whatever became of its photos.
+      await world().deletePhoto(gate.mediaId);
+      await refused(save(will, pageId, { expectedVersion: 4, ...old }), "PRODUCER_STALE");
     });
 
     it.each(["hidden", "deleted"])("let go of a photo that the manager took away, with the same answer when it was %s meanwhile", async (how) => {
@@ -220,6 +232,11 @@ function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld
 
     it("show a photo without its uploader's consent to them alone, and not once they closed their profile or the account is off", async () => {
       const { mia, will, gate, cellar, photos } = await withTwoPhotos();
+      // Nothing but the consent hides it.
+      for (const standing of [{ suspended: true }, { suspended: false, disabled: true }, { disabled: false }]) {
+        await world().setStanding(mia.accountId, standing);
+        expect(await photos(visitor()), JSON.stringify(standing)).toEqual([gate.mediaId, cellar.mediaId]);
+      }
       await world().setStanding(mia.accountId, { consented: false });
       expect(await photos(mia)).toEqual([gate.mediaId, cellar.mediaId]);
       await world().setStanding(mia.accountId, { disabled: true });

@@ -2,6 +2,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PRODUCER_REFUSALS } from "@/domains/pilot/producers/port";
+import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 
 import { PageForm } from "./page-form";
 import { accept, alertText, button, comeBack, endTest, labelled, leaves, press, pressLabelled, pretendProducers, refusal, run, settle, show, status, submit, text, type, type Who } from "./producers-test-helpers";
@@ -71,6 +72,7 @@ describe("the photos in the form of a page", () => {
     expect(text()).toContain("When you save, the photo you removed will be deleted for good.");
     await pressLabelled("Remove photo 1");
     expect(text()).toContain("When you save, the 2 photos you removed will be deleted for good.");
+    expect(status()).not.toContain("The page is saved.");
     await submit();
     expect([sent()[1], sources(), text()]).toEqual([{ photos: [], shown: [cellar, gate] }, [], expect.not.stringContaining("deleted for good")]);
   });
@@ -143,8 +145,10 @@ describe("the photos in the form of a page", () => {
       await pressLabelled("Remove photo 4");
       await goAway();
       await submit();
-      expect([alertText(), status()]).toEqual([LOST, expect.arrayContaining(["Photo 2 and photo 3 aren’t available now. Remove them, then save."])]);
+      expect([alertText(), status()]).toEqual([LOST, expect.arrayContaining(["Photo 2 and photo 3 aren’t available now. Remove them, then save. When you save, the photo you removed will be deleted for good."])]);
       await pressLabelled("Remove photo 3");
+      // The save would be taken like this, so the form must not hide what it deletes.
+      expect([status(), button(UNDO)]).toEqual([expect.arrayContaining(["Photo 2 isn’t available now. Remove it, then save. When you save, the photo you removed will be deleted for good."]), expect.anything()]);
       await pressLabelled("Remove photo 2");
       expect(status()).toContain("When you save, the photo you removed will be deleted for good.");
       // Another refusal in between changes nothing about what the form asked for.
@@ -154,6 +158,46 @@ describe("the photos in the form of a page", () => {
       await submit();
       expect(sent().slice(1)).toEqual([1, 2].map(() => ({ photos: listed([[gate, "The gate"]]), shown: [gate, vines] })));
       expect([alertText(), await onPage()]).toEqual([null, [gate, barrels]]);
+    });
+
+    it("keeps to what a photo went for when it is hidden or shown again before the save", async () => {
+      await type(words()[0], "Our gate");
+      await goAway();
+      await submit();
+      await pressLabelled("Remove photo 3");
+      await pressLabelled("Remove photo 2");
+      // Ana's own choice, and then the form's: Bo agrees again in between, and the barrels are there.
+      await pressLabelled("Remove photo 2");
+      await server.world.setStanding(bo.accountId, { consented: true });
+      await comeBack();
+      expect(status()).toContain("When you save, the photo you removed will be deleted for good.");
+      await submit();
+      expect([sent()[1], await onPage()]).toEqual([{ photos: listed([[gate, "Our gate"]]), shown: [gate, vines] }, [gate, barrels]]);
+    });
+
+    it("still asks for what isn't there when the photos are put back", async () => {
+      await type(words()[0], "Our gate");
+      await goAway();
+      await submit();
+      await pressLabelled("Remove photo 4");
+      await press(UNDO);
+      expect([sources().length, words()[0].value, status()]).toEqual([4, "The gate", expect.arrayContaining(["Photo 2 and photo 3 aren’t available now. Remove them, then save."])]);
+    });
+
+    it("deletes a photo that the person took away after the form had asked for another one, also when it is hidden by then", async () => {
+      await type(words()[0], "Our gate");
+      await server.world.deletePhoto(vines);
+      await submit();
+      expect(status()).toContain("Photo 4 isn’t available now. Remove it, then save.");
+      await pressLabelled("Remove photo 4");
+      await pressLabelled("Remove photo 2");
+      await server.world.setStanding(bo.accountId, { consented: false });
+      await comeBack();
+      await type(words()[0], "The old gate");
+      expect(status()).toContain("Photo 2 isn’t available now. Remove it, then save. When you save, the photo you removed will be deleted for good.");
+      // The barrels are only hidden, so the save is taken with them too.
+      await submit();
+      expect([sent()[1]?.shown, alertText(), await onPage()]).toEqual([[gate, cellar, barrels], null, [gate, barrels]]);
     });
 
     it("sends the same save again while nobody knows what became of it, also when a hidden photo is back", async () => {
@@ -204,6 +248,13 @@ describe("the photos in the form of a page", () => {
       await submit();
       await press(DROP);
     }
+    // Before a save was refused nothing asks for a photo that is hidden, because the save would be taken with it.
+    await type(words()[0], "Our gate");
+    await server.world.setStanding(bo.accountId, { consented: false });
+    await comeBack();
+    expect(status().join(" ")).not.toContain("available");
+    await server.world.setStanding(bo.accountId, { consented: true });
+    await comeBack();
     await pressLabelled("Remove photo 2");
     await server.world.setStanding(bo.accountId, { consented: false });
     await comeBack();
@@ -273,11 +324,27 @@ describe("the photos in the form of a page", () => {
     await save(bo, 3, [[gate, "The gate"], [cellar, "The cellar"]], [gate, cellar]);
     await comeBack();
     expect([document.activeElement, words()[1].value]).toEqual([words()[0], ""]);
-    // The window goes away and comes back. The field has the focus all the while.
-    await act(async () => { words()[0].dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
-    expect(words()[1].value).toBe("");
+    // At the next return the newer photos are known. A browser takes the focus from a field that is hidden meanwhile.
+    await act(async () => { requestPilotVisibilityCheck(); words()[0].blur(); });
+    await settle();
+    expect([document.activeElement, words()[1].value]).toEqual([words()[0], ""]);
     await act(async () => field("about").focus());
     expect([document.activeElement, words()[1].value, await leaves()]).toEqual([field("about"), "The cellar", true]);
+  });
+
+  it("keeps somebody at the photos who only pressed there, and moves nothing under a button that is down", async () => {
+    const mouse = async (at: Element, kind: string) => { await act(async () => { at.dispatchEvent(new MouseEvent(kind, { bubbles: true })); }); await settle(); };
+    // On a phone this opens the camera, and nothing there takes the focus.
+    const add = document.querySelector('input[type="file"]')!.closest("label")!;
+    for (const kind of ["mousedown", "mouseup"]) await mouse(add, kind);
+    await save(bo, 3, [[gate, "The gate"], [cellar, "The cellar"]], [gate, cellar]);
+    await comeBack();
+    expect(words()[1].value).toBe("");
+    await mouse(button("Save page")!, "mousedown");
+    await act(async () => button("Save page")!.focus());
+    expect(words()[1].value).toBe("");
+    await mouse(button("Save page")!, "mouseup");
+    expect(words()[1].value).toBe("The cellar");
   });
 
   it("doesn't take somebody for being at the photos after a save took their place away", async () => {
@@ -296,6 +363,24 @@ describe("the photos in the form of a page", () => {
     await submit();
     await type(words()[0], "The gate");
     expect([sources(), alertText(), button(DROP)]).toEqual([[gate], null, undefined]);
+    // A new photo was the reason this time, so the page is the same as before.
+    await choose();
+    await arrived();
+    await server.world.deletePhoto(sources()[1]);
+    await submit();
+    expect(alertText()).toBe(LOST);
+    await pressLabelled("Remove photo 2");
+    expect([sources(), alertText(), button(DROP), await leaves()]).toEqual([[gate], null, undefined, true]);
+    // Nor any other refusal, once the form shows other photos.
+    await type(words()[0], "Our gate");
+    server.nextSend = [refusal("SAFETY_SUSPENDED", 403)];
+    await submit();
+    await type(words()[0], "The gate");
+    expect(alertText()).toBe("From the server.");
+    await server.world.deletePhoto(gate);
+    await act(async () => field("about").focus());
+    await comeBack();
+    expect([sources(), alertText()]).toEqual([[], null]);
   });
 
   it("puts them back as they are when the changes are dropped, also over somebody else's save", async () => {

@@ -165,7 +165,8 @@ export const producerCommandSchema = z.discriminatedUnion("kind", [
    * earlier team is PRODUCER_STALE, as is another version, and both are checked first. A name with another key is
    * PRODUCER_REQUEST_INVALID. `photos` left out stay as they are. So do those that are what this manager sees on the page
    * already, when all of `shown` is among them; otherwise `attach_media` takes them. It asks what they see and never what the page
-   * holds, or the answer would tell them of a photo that is hidden. When nothing differs it is `unchanged`: no history row.
+   * holds, or the answer would tell them of a photo that is hidden. Without that and with the same words it is `unchanged`: no
+   * history row. Once `attach_media` takes them it is `done`, also when the page ends up as it was, or it would tell the same.
    */
   z.strictObject({
     ...onPage("save_page"), placeId: id, expectedVersion: positive, name: producerNameSchema, region: regionSchema.nullable(), about: words.nullable(),
