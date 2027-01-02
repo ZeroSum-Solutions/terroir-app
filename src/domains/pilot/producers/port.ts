@@ -58,7 +58,7 @@ import { PRODUCER_ROLES } from "./rules";
  *   who is suspended can't take back an invitation or delete what a colleague wrote. Where a role is needed they ask `page_role` and not `assert_page_act`,
  *   and who has none gets the same answer from both. Moderators' commands ask only what MODERATORS says.
  *   Somebody who is SUSPENDED does nothing for a team and reads nothing of it: `team`, `history`, `withdraw_invite` and, for a
- *   manager, deleting a post or a lesson that a colleague wrote are SAFETY_SUSPENDED. A hidden page and its posts are not found.
+ *   manager, deleting a post or a lesson that a colleague wrote are SAFETY_SUSPENDED. A hidden page is not found, nor is a post they can't read.
  *   They can still read `mine`, `my_claims` and `my_invites`, choose fewer readers for a post of their own, delete a post or a lesson
  *   of their own, and leave, take back a claim or say no, or they could never go. The refusals of a page's lesson are those of Learn's port.
  * WHAT A SCREEN SHOWED. An old tab must not do to a new thing what its reader decided about an earlier one. So a command names
@@ -75,10 +75,12 @@ import { PRODUCER_ROLES } from "./rules";
  *   asks `can_contact`, and a block with somebody on the team never changes the answer, or it would tell who they are. But
  *   somebody on the team with a block between them and the other person gets that chat in no list, count, notice or read, and to
  *   open or answer it is as if it weren't there. Their colleagues still have it, and nobody is told.
- * FOLLOWING. Whoever joined can follow a page that they can open, through Feed's port. Only they are told. No answer gives a number
- *   or a list of followers, also not to the team or a moderator, and the history has no word of it: one more would tell a small
- *   team who it was. It is the page that somebody follows. So a hidden page, another team, a claim that was false and a block end
- *   nothing, and it goes with the profile. What is written for `followers` opens to them, and to the team that runs the page now.
+ * FOLLOWING. Whoever may act can follow a page that they can open, through Feed's port: `assert_can_act` with the action `follow`
+ *   and no kind, so the switch of the pages doesn't stop it. Nothing stops them from ending it. Only they are told. No answer
+ *   gives a number or a list of followers, also not to the team or a moderator, and the history has no word of it: one more would
+ *   tell a small team who it was. It is the page that somebody follows. So a hidden page, another team, a claim that was false and
+ *   a block end nothing, and it goes with the profile. What is written for `followers` opens to them, and to whoever is on the
+ *   team that runs the page now and isn't suspended.
  * LEAVING TERROIR. Closing a profile ends its places as `leave` does (the last manager's ends the team), its waiting claims,
  *   and the invitations it sent or got. The words of all its claims are wiped. An account that is turned off keeps its places,
  *   because it can be turned on again. Until then it shows as `former`, and a manager can remove it.
