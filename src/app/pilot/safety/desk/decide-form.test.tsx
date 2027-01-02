@@ -846,7 +846,7 @@ describe("a decision", () => {
     server.safety.profiles.get(member(ana))!.closed = true;
     const page = await open();
     expect(page.textContent).toContain("This profile is closed. If the person has joined again, they are told what was decided and, if there is one, the rule, unless you take no action.");
-    expect(page.textContent).toContain("They can’t join again until it ends. If they already have, they can’t post, write or follow.");
+    expect(page.textContent).toContain("They can’t join again until it ends. If they already have, they can’t post, write or follow. This doesn’t take down their open listings, because that could tell who the person is now.");
     expect(page.textContent).not.toMatch(/They can still read|has left/);
   });
 });

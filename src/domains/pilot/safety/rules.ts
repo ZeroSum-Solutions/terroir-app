@@ -1,4 +1,4 @@
-import type { DecisionAction, SafetyRefusalCode } from "./port";
+import type { DecisionAction, ItemKind, SafetyRefusalCode } from "./port";
 
 /**
  * The safety rules as plain functions. The database applies the same ones, and another lane's `fake.ts` calls
@@ -141,4 +141,13 @@ export function availableActions(facts: CaseFacts): DecisionAction[] {
     lift: facts.hasPerson && facts.personSuspended,
   };
   return (Object.keys(can) as DecisionAction[]).filter((action) => can[action]);
+}
+
+/**
+ * Whether readers see the item without learning who wrote it, or who that person is now: a price, a post by a producer's page (`asPage`), and
+ * whatever was written under a profile that is closed (`former`). Whoever reported one reads that a moderator acted, and when, and may see it
+ * still there. So nothing that carries the person's name may change at that moment.
+ */
+export function isUnsigned({ kind, asPage, former }: { kind: ItemKind; asPage: boolean; former: boolean }): boolean {
+  return kind === "wine_price" || asPage || former;
 }

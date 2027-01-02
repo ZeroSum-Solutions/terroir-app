@@ -70,7 +70,7 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
         {standing.suspension ? (
           <section className="rounded-card border border-risk-ink bg-risk-wash p-md text-control text-risk-ink">
             <h2 className="font-semibold">{suspensionWords(standing.suspension)}</h2>
-            <p className="mt-xs">{because(standing.suspension.rule)} You can still read, export your data and leave.</p>
+            <p className="mt-xs">{because(standing.suspension.rule)} You can still read, export your data and leave. Others might not see your open listings until it ends.</p>
           </section>
         ) : null}
         <HeldPeople view="blocks" accountId={accountId} check={check} />

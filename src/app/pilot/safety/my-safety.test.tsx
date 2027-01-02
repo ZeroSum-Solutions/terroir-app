@@ -444,6 +444,7 @@ describe("reports and decisions", () => {
     server.signedIn = ana;
     const page = await open();
     expect(page.textContent).toContain("Your account is suspended until a moderator ends it.");
+    expect(page.textContent).toContain("You can still read, export your data and leave. Others might not see your open listings until it ends.");
     expect(rows("Decisions about you").map((row) => row.replace(/ from .*?\. ?/, " from then. "))).toEqual([
       expect.stringContaining("A moderator suspended your account until a moderator ends it, because of your post from then. Reason: a threat or danger to someone."),
       expect.stringContaining("A moderator warned you about your post from then. Reason: hate."),
