@@ -41,8 +41,9 @@ export function useSheetsAside(held: Held | null): RefObject<HTMLDivElement | nu
 /**
  * Somebody who taps a held page taps "Try again", and the page comes back under that finger. For a moment it takes no tap then,
  * on a sheet or beside it, because that is the second half of a double tap. It takes a press from a keyboard or a screen reader.
+ * `isHeld`: the page is hidden behind that button. `around` is what comes back.
  */
-function useNoSecondTap(around: RefObject<HTMLDivElement | null>, isHeld: boolean): void {
+export function useNoSecondTap(around: RefObject<HTMLElement | null>, isHeld: boolean): void {
   const wasTapped = useRef(false);
   useLayoutEffect(() => {
     if (isHeld) {
