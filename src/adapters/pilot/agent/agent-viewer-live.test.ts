@@ -43,7 +43,7 @@ const PILOT_WRITERS = [
   "pilot_agent_undo", "pilot_assert_wine_facts", "pilot_begin_count", "pilot_commit_collection", "pilot_commit_count",
   "pilot_commit_physical_service", "pilot_commit_pos", "pilot_commit_pos_import", "pilot_commit_pos_mapping",
   "pilot_commit_pour_comp", "pilot_commit_prepared_receiving_cost", "pilot_commit_receipt", "pilot_commit_venue_place",
-  "pilot_commit_write_off",
+  "pilot_commit_write_off", "pilot_import_cellar",
   "pilot_materialize_bottles", "pilot_read_receiving_cost_draft", "pilot_setup_add_venue", "pilot_setup_add_wines",
   "pilot_setup_save_venue_settings",
   "pilot_setup_update_venue", "pilot_team_list", "pilot_team_revoke", "pilot_team_set_access", "pilot_write_receiving_cost_draft",
@@ -221,6 +221,10 @@ function writerCall(name: (typeof PILOT_WRITERS)[number]): Record<string, unknow
       return { p_request_key: randomUUID(), p_business_id: business, p_venue_id: venue, p_wines: [
         { producer: "Agent denial", wine: "Agent denial", vintageKind: "non_vintage", volumeMl: 750 },
       ] };
+    case "pilot_import_cellar":
+      return { p_business_id: business, p_venue_id: venue, p_source: { sha256: randomUUID().replaceAll("-", "").repeat(2), currency: "EUR" }, p_lines: [
+        { row: 2, producer: "Agent denial", wine: "Agent denial", vintageKind: "non_vintage", volumeMl: 750, bottles: 1, costMinor: null },
+      ] };
     case "pilot_setup_save_venue_settings":
       // A save an owner of this venue could make: its recorded cost is in EUR and nothing is set yet.
       return { p_request_key: randomUUID(), p_business_id: business, p_venue_id: venue, p_expected_version: 0,
@@ -364,7 +368,7 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
     const result = await agent.rpc(name, writerCall(name));
     expect(result.data ?? null).toBeNull();
     expect(result.error?.code).toBe("42501");
-    expect(result.error?.message).toMatch(/^pilot_(setup|team)_/.test(name) ? /^SETUP_NOT_OWNER$/ : /_DENIED$/);
+    expect(result.error?.message).toMatch(/^pilot_(setup_|team_|import_cellar$)/.test(name) ? /^SETUP_NOT_OWNER$/ : /_DENIED$/);
     expect(mutableRowCounts()).toEqual(before);
   });
 

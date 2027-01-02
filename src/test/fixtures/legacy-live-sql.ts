@@ -17,6 +17,7 @@
 //   adopted (tracked, not rewritten), so cleanup's delete is the only DELETE.
 // - A tracked row is deleted only when no row of a referencing table points at it, so
 //   a delete never cascades or nulls a reference; referencing tables are recounted.
+//   The one exception is a row that a trigger wrote from the tracked row (WRITTEN_BY_TRIGGER).
 
 import type { LegacyReference } from "./legacy-live-catalog";
 import { sqlLiteral } from "./pilot-fresh-sql";
@@ -141,6 +142,16 @@ SELECT ${list} FROM ${STAGE} s WHERE NOT EXISTS (SELECT 1 FROM ${target} t WHERE
 const referencing = (ref: LegacyReference, keys: readonly LegacySqlValue[]) =>
   `${ref.table} WHERE ${legacyIdentifier(ref.column)} IN (${keyList(keys)})`;
 
+/**
+ * Tables that only a trigger writes, at most one row from each tracked row and under its key (0223). Such a row is
+ * this run's own, and its foreign key deletes it with the tracked row. The recount after the delete looks for it too.
+ * The single words that the same trigger keeps in `xwines_words` belong to no row and stay. No search finds them alone.
+ */
+const WRITTEN_BY_TRIGGER: ReadonlySet<string> = new Set(['"member_internal"."xwines_entries"']);
+
+/** The foreign keys whose rows somebody else may have written: one such row stops the cleanup. */
+const heldBy = (entry: LegacyTracked) => entry.references.filter((ref) => !WRITTEN_BY_TRIGGER.has(ref.table));
+
 /** The tracked inserts into the referencing table `ref.table`, whose own rows cleanup deletes first. */
 const trackedRowsOf = (ref: LegacyReference, tracked: readonly LegacyTracked[]) =>
   tracked.filter((entry) => `"public".${legacyTable(entry.table).slice("public.".length)}` === ref.table);
@@ -151,18 +162,16 @@ const trackedRowsOf = (ref: LegacyReference, tracked: readonly LegacyTracked[]) 
  * tracks (they are deleted first). Empty when no tracked table is referenced.
  */
 export function buildLegacyReferenceCountSql(tracked: readonly LegacyTracked[]): string {
-  return tracked.flatMap((entry) => entry.references.map((ref) => {
+  return tracked.flatMap((entry) => heldBy(entry).map((ref) => {
     const own = trackedRowsOf(ref, tracked)
       .map((child) => ` AND NOT COALESCE(${legacyIdentifier(child.key)} IN (${keyList(child.keys)}), false)`).join("");
     return `SELECT ${sqlLiteral(`ref|${ref.table}.${ref.column}`)} || '|' || count(*) FROM ${referencing(ref, entry.keys)}${own}`;
   })).join("\nUNION ALL\n");
 }
 
-const lineCount = (tracked: readonly LegacyTracked[]) => tracked.reduce((sum, entry) => sum + entry.references.length, 0);
-
 /** Refuses cleanup when a referencing row points at a tracked row, or when the answer is short. */
 export function assertNoLegacyReferences(lines: readonly string[], tracked: readonly LegacyTracked[]): void {
-  const expected = lineCount(tracked);
+  const expected = tracked.flatMap(heldBy).length;
   if (lines.length !== expected) throw new Error(`REFUSING: expected ${expected} reference count line(s), got ${lines.length}; nothing was deleted.`);
   const held = lines.filter((line) => !/\|0$/.test(line));
   if (held.length > 0) {
@@ -177,12 +186,12 @@ export function assertNoLegacyReferences(lines: readonly string[], tracked: read
  */
 export function buildLegacyDeleteSql(tracked: readonly LegacyTracked[]): string {
   return [...tracked].reverse()
-    .flatMap(({ table, key, keys, references }) => [
-      ...references.map((ref) => guardBlock(
-        `EXISTS (SELECT 1 FROM ${referencing(ref, keys)})`,
-        `${LEGACY_REFERENCED_MARKER}: ${ref.table}.${ref.column} points at a tracked row of ${legacyTable(table)}; nothing was deleted`,
+    .flatMap((entry) => [
+      ...heldBy(entry).map((ref) => guardBlock(
+        `EXISTS (SELECT 1 FROM ${referencing(ref, entry.keys)})`,
+        `${LEGACY_REFERENCED_MARKER}: ${ref.table}.${ref.column} points at a tracked row of ${legacyTable(entry.table)}; nothing was deleted`,
       )),
-      `DELETE FROM ${legacyTable(table)} WHERE ${legacyIdentifier(key)} IN (${keyList(keys)});`,
+      `DELETE FROM ${legacyTable(entry.table)} WHERE ${legacyIdentifier(entry.key)} IN (${keyList(entry.keys)});`,
     ])
     .join("\n");
 }
@@ -204,7 +213,7 @@ export function buildLegacyLeftoverSql(tracked: readonly LegacyTracked[]): strin
 
 /** Reads the leftover lines; throws with every table that still holds a tracked or referencing row. */
 export function assertNoLegacyLeftovers(lines: readonly string[], tracked: readonly LegacyTracked[]): void {
-  const expected = tracked.length + lineCount(tracked);
+  const expected = tracked.length + tracked.flatMap((entry) => entry.references).length;
   if (lines.length !== expected) {
     throw new Error(`${LEGACY_LEFTOVER_MARKER}: expected ${expected} count line(s), got ${lines.length}.`);
   }

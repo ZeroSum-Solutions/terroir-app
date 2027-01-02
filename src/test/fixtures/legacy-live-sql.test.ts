@@ -150,6 +150,20 @@ SELECT "wine_id", "name", "country" FROM pg_temp.legacy_live_rows s WHERE NOT EX
     ].join("\n"));
   });
 
+  it("lets a row that a trigger wrote from a tracked row go with it, and still looks for it afterwards", () => {
+    const written = { table: '"member_internal"."xwines_entries"', column: "entry_id" };
+    const both: LegacyTracked[] = [{ ...tracked[0], references: [written, vintages] }];
+    // Before and during the delete only the other table can hold the row back.
+    expect(buildLegacyReferenceCountSql(both)).toBe(buildLegacyReferenceCountSql(tracked.slice(0, 1)));
+    expect(buildLegacyDeleteSql(both)).toBe(buildLegacyDeleteSql(tracked.slice(0, 1)));
+    expect(() => assertNoLegacyReferences(['ref|"public"."xwines_vintages".wine_id|0'], both)).not.toThrow();
+    expect(() => assertNoLegacyReferences(['ref|"public"."xwines_vintages".wine_id|1'], both)).toThrow(/REFUSING: rows outside this run/);
+    expect(buildLegacyLeftoverSql(both)).toContain(`count(*) FROM "member_internal"."xwines_entries" WHERE "entry_id" IN (7)`);
+    const left = ['tracked|public."xwines_catalog"|0', 'ref|"member_internal"."xwines_entries".entry_id|1', 'ref|"public"."xwines_vintages".wine_id|0'];
+    expect(() => assertNoLegacyLeftovers(left, both)).toThrow(LEGACY_LEFTOVER_MARKER);
+    expect(() => assertNoLegacyLeftovers([left[0], left[2]], both)).toThrow(/expected 3 count line/);
+  });
+
   it("passes only when every tracked and referencing count is zero", () => {
     const zero = ['tracked|public."xwines_catalog"|0', 'ref|"public"."xwines_vintages".wine_id|0', 'tracked|public."producer_backfill_audit"|0'];
     expect(() => assertNoLegacyLeftovers(zero, tracked)).not.toThrow();

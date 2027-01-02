@@ -24,10 +24,11 @@
 //   non-partial index of the table, and every foreign key into the table must point
 //   at that key (./legacy-live-catalog). Otherwise it refuses before any write.
 // - cleanup refuses, and deletes nothing, while a row outside this run points at a
-//   tracked row; otherwise it deletes every tracked row in one transaction (each
-//   delete behind the same check), recounts the tracked keys and the referencing
-//   rows in a separate read and refuses if one is left, and always runs the
-//   fixture's own cleanup, which must answer `removed`.
+//   tracked row (a row that a trigger wrote from it is this run's own); otherwise it
+//   deletes every tracked row in one transaction (each delete behind the same check),
+//   recounts the tracked keys and the referencing rows in a separate read and refuses
+//   if one is left, and always runs the fixture's own cleanup, which must answer
+//   `removed`.
 // - The helper hands a suite no raw owner SQL: every statement it sends is built from
 //   values by ./legacy-live-sql, so suite text can never end the read-only or write
 //   transaction it runs in.
