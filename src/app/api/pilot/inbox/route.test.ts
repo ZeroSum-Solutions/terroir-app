@@ -191,7 +191,7 @@ describe("reading the inbox", () => {
     expect(calls).toEqual([]);
   });
 
-  it.each(["", "?view=toString", "?view=chat", "?view=chat&id=1", `?view=chat&id=${chatId}&id=${third}`, `?view=chat&id=${chatId}&accountId=1`, "?view=chats&after=", "?view=counts&after=x", "?view=room", `?view=room&id=${third}`])("is refused when no screen asks it: %s", async (query) => {
+  it.each(["", "?view=toString", "?view=chat", "?view=chat&id=1", `?view=chat&id=${chatId}&id=${third}`, `?view=chat&id=${chatId}&accountId=1`, "?view=chats&after=", "?view=chats&after=next%00", "?view=notices&after=%00", `?view=chat&id=${chatId}&before=next%00`, "?view=counts&after=x", "?view=room", `?view=room&id=${third}`])("is refused when no screen asks it: %s", async (query) => {
     await signIn();
     expect(await get(query)).toMatchObject({ status: 400, code: "INBOX_REQUEST_INVALID" });
     expect(calls).toEqual([]);

@@ -356,7 +356,7 @@ describe("joining and reading where one stands", () => {
 
   it("refuses a question it can't read", async () => {
     await signIn();
-    for (const query of ["", "?view=all", "?view=me&view=me", "?view=me&id=1", "?view=person&id=1"]) expect(await told(await get(query)), query).toMatchObject({ status: 400, code: "PEOPLE_REQUEST_INVALID" });
+    for (const query of ["", "?view=all", "?view=me&view=me", "?view=me&id=1", "?view=person&id=1", "?view=followers&cursor=next%00", "?view=requests&cursor=%00"]) expect(await told(await get(query)), query).toMatchObject({ status: 400, code: "PEOPLE_REQUEST_INVALID" });
     expect(calls).toEqual([]);
   });
 });

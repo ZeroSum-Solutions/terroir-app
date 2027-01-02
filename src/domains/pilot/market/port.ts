@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { pageMarkSchema } from "@/domains/pilot/page-mark";
 import { personSchema } from "@/domains/pilot/people/port";
 import { costCurrencySchema } from "@/domains/pilot/receiving/cost";
 import { hasLoneSurrogate } from "@/domains/pilot/receiving/text-rules";
@@ -223,7 +224,7 @@ export function matchesMarketResult({ operationKey, command }: MarketRequest, re
 
 /* ---------------------------------------------------------------- Reads: the query of GET /api/pilot/market */
 
-const after = z.string().min(1).max(200).optional();
+const after = pageMarkSchema.optional();
 export const marketQuerySchema = z.discriminatedUnion("view", [
   /**
    * Listings on show, newest `listedAt` first: a change or a renewal never moves one up. `wineId` is a wine page,

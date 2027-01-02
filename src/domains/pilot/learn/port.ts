@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { pageMarkSchema } from "@/domains/pilot/page-mark";
 import { NAME_FORBIDDEN } from "@/domains/pilot/people/port";
 import { hasLoneSurrogate } from "@/domains/pilot/receiving/text-rules";
 import { SAFETY_REFUSALS } from "@/domains/pilot/safety/port";
@@ -156,7 +157,7 @@ export function matchesLearnResult({ operationKey, command }: LearnRequest, resu
 
 /* ---------------------------------------------------------------- Reads: the query of GET /api/pilot/learn */
 
-const after = z.string().min(1).max(200).optional();
+const after = pageMarkSchema.optional();
 export const learnQuerySchema = z.discriminatedUnion("view", [
   /**
    * Every lesson, or those that name one wine. With an edition: those about the wine whatever the vintage, and about that one.

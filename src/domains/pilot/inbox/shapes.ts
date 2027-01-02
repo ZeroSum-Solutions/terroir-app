@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { shownPhotosSchema } from "@/domains/pilot/media/port";
+import { pageMarkSchema } from "@/domains/pilot/page-mark";
 import { personSchema } from "@/domains/pilot/people/port";
 import { namedWineSchema } from "@/domains/pilot/wines/port";
 
@@ -9,7 +10,7 @@ import { namedWineSchema } from "@/domains/pilot/wines/port";
 export const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 /** Always UTC, always microseconds, as in `people/port.ts`: `YYYY-MM-DD"T"HH24:MI:SS.US"Z"`. */
 export const moment = z.iso.datetime({ precision: 6 });
-export const cursor = z.string().min(1).max(200);
+export const cursor = pageMarkSchema;
 
 /** The `id` in `/pilot/inbox/chat?id=`. */
 export const chatIdSchema = uuid;

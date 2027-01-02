@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { attachedPhotosSchema, MEDIA_REFUSALS, shownPhotosSchema } from "@/domains/pilot/media/port";
+import { pageMarkSchema } from "@/domains/pilot/page-mark";
 import { audienceSchema, memberIdSchema, PEOPLE_REFUSALS, personSchema } from "@/domains/pilot/people/port";
 import { hasLoneSurrogate } from "@/domains/pilot/receiving/text-rules";
 import { SAFETY_REFUSALS } from "@/domains/pilot/safety/port";
@@ -228,7 +229,7 @@ export type Comment = z.infer<typeof commentSchema>;
 export const POSTS_PAGE = 20;
 export const ROWS_PAGE = 50;
 /** `next` is opaque: send it back as `after` for the next page. A row that came or went in between moves no other row. */
-const after = z.string().min(1).max(200).optional();
+const after = pageMarkSchema.optional();
 const pageOf = <T extends z.ZodType>(row: T, most: number) => z.strictObject({ rows: z.array(row).max(most), next: z.string().min(1).max(200).nullable() });
 const postsSchema = pageOf(postSchema, POSTS_PAGE);
 /** An address holds a year as text. */

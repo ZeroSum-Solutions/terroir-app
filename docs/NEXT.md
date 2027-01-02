@@ -57,8 +57,8 @@ Follow-ups from the last reviews, none of which shows anyone something they coul
   form loses its retry key; an edit takes the bottle's newest wine link (0219); `withdraw_offer` locks the
   listing before it refuses a finished offer (0219).
 - Producers: a cached team list shows until it is read again; `withdraw_invite` locks early (0220); a press on
-  "Take it back" for an older claim says nothing (`reader-part.tsx`); the directory ignores a changed address;
-  the people search is not cancelled when the words change.
+  "Take it back" for an older claim says nothing (`reader-part.tsx`); the people search is not cancelled when
+  the words change.
 - Story: reading order against the watch time; marking as read offline says nothing.
 
 ## Do next on the restaurant track, in this order
