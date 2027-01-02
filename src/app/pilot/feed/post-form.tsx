@@ -24,7 +24,7 @@ const WINE_WORDS = { list: "Wines for your post", then: "Then come back here and
 /** The form can stand in a sheet too. React tells that one of an Escape in the sheet for the wines, which would close both. */
 const ONE_SHEET = { onCancel: (event: SyntheticEvent) => event.stopPropagation() };
 
-/** A post that is being written, and what became of it when it was sent. The part around the form keeps it, so it can outlive the form. When it `isOver`, nobody can send it any more, and only its words are worth keeping. */
+/** A post that is being written, and what became of it when it was sent. The part around the form keeps it, so it can outlive the form. When it `isOver`, nobody can send it now, and its words alone are a reason to stay on the page. */
 export function usePostDraft(sender: FeedSender, isOver = false) {
   const [text, setText] = useState("");
   const [wines, setWines] = useState<readonly ChosenWine[]>([]);

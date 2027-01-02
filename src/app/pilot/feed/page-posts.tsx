@@ -65,7 +65,7 @@ function WriteAs({ pageId, name, mayWrite, accountId, cleared, onChanged, onEmpt
     send: async (slot, command) => {
       const outcome = await send(slot, command);
       if (outcome && !outcome.ok && outcome.maybe) { mayBeThere.current = true; lost.current.add(command); }
-      // Not for the same one, sent again: had it been saved, that would have been the answer.
+      // Not after "Try again", which sends the same one: had it been saved, that would have been the answer.
       if (outcome && !outcome.ok && outcome.code === "MEDIA_NOT_FOUND" && [...lost.current].some((one) => one !== command && photosOf(one).some((id) => photosOf(command).includes(id)))) {
         onChanged();
         return { ...outcome, message: TWICE };
