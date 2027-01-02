@@ -18,9 +18,9 @@ import styles from "../storage.module.css";
 import { count, placeWords, storageHref } from "../unit-words";
 import type { Cellar, Command } from "../use-storage";
 import { OpeningSheet } from "./opening-sheet";
-import { PhotoWithSlots } from "./photo-stage";
 import { SuggestSheet } from "./suggest-sheet";
 import { Trouble } from "./trouble";
+import { UnitPicture } from "../twin/unit-picture";
 
 type Opened = StorageRead<"unit">;
 /** What to say when a change is saved, and the moves that would undo it. They name slots of the rows as they were at `version`. */
@@ -306,7 +306,7 @@ export function SlotMap({ cellar, opened, command, last, setLast, stale, old, re
           onWaiting={showWhy} focus={focus} still={onPhoto}
         />
         {/* Before the button, which comes and goes. Its room stays for somebody on the photo, because a page that gets shorter at its end moves. */}
-        {unit.photo ? <PhotoWithSlots opened={opened} photo={unit.photo} lit={moving ?? sought} onPress={(to) => { if (waiting) showWhy(); else press(to, true); }} onGone={() => flushSync(() => goOn(false))} /> : null}
+        {unit.photo ? <UnitPicture accountId={cellar.accountId} tenantId={cellar.tenantId} opened={opened} photo={unit.photo} lit={moving ?? sought} stale={stale} old={old} onPress={(to) => { if (waiting) showWhy(); else press(to, true); }} onPressTwin={(to) => { if (waiting) showWhy(); else press(to, false); }} onGone={() => flushSync(() => goOn(false))} /> : null}
         {opened.loose > 0 && slotCount(unit.rows) > bottles.length && !moving ? (
           <div><PressButton data-suggest="" aria-disabled={waiting || undefined} className={OFF} onClick={() => { if (waiting) showWhy(); else suggest(); }}>Suggest places</PressButton></div>
         ) : onPhoto ? <div key="room" className="invisible"><PressButton tabIndex={-1}>Suggest places</PressButton></div> : null}
