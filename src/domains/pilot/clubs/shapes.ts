@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { pageMarkSchema } from "@/domains/pilot/page-mark";
 import { NAME_FORBIDDEN } from "@/domains/pilot/people/port";
 import { hasLoneSurrogate } from "@/domains/pilot/receiving/text-rules";
 
@@ -17,7 +18,7 @@ export const line = (max: number) => z.string().trim().min(1).max(max).refine((t
 
 /** 50 rows a page. `next` is opaque: send it back as `after`. A row that came or went in between makes a page lose or repeat nothing else. */
 export const pageOf = <T extends z.ZodType>(row: T) => z.strictObject({ rows: z.array(row).max(50), next: z.string().min(1).max(200).nullable() });
-export const pageAfter = z.string().min(1).max(200).optional();
+export const pageAfter = pageMarkSchema.optional();
 
 export const clubPlaceSchema = z.enum(["none", "asked", "invited", "member", "organiser"]);
 

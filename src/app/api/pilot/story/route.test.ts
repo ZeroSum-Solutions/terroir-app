@@ -182,7 +182,7 @@ describe("reading a story", () => {
     expect(await get(`${STORY}&after=x`, saidYes())).toEqual(INVALID);
   });
 
-  it.each(["", "?view=toString", "?view=story", "?view=story&wineId=1", `${STORY}&wineId=${third}`, `${STORY}&only=old`, `${STORY}&after=`, `${STORY}&accountId=1`, "?view=watched&after=a"])(
+  it.each(["", "?view=toString", "?view=story", "?view=story&wineId=1", `${STORY}&wineId=${third}`, `${STORY}&only=old`, `${STORY}&after=`, `${STORY}&after=next%00`, `${STORY}&accountId=1`, "?view=watched&after=a"])(
     "is refused when no screen asks it: %s", async (query) => {
       await signIn();
       expect(await get(query, saidYes())).toEqual(INVALID);

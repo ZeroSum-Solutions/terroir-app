@@ -207,7 +207,7 @@ describe("reading Market", () => {
     expect(await get(`?view=listing&id=${listingId}`)).toEqual({ status: 404, code: "MARKET_NOT_FOUND", message: MARKET_REFUSALS.MARKET_NOT_FOUND.message });
   });
 
-  it.each(["", "?view=toString", "?view=listing", "?view=listing&id=1", `?view=listing&id=${listingId}&id=${third}`, "?view=mine&extra=1", "?view=browse&after=", "?view=enquiries", "?view=mine&after=a&after=b"])(
+  it.each(["", "?view=toString", "?view=listing", "?view=listing&id=1", `?view=listing&id=${listingId}&id=${third}`, "?view=mine&extra=1", "?view=browse&after=", "?view=browse&after=next%00", "?view=mine&after=%00", "?view=enquiries&side=buying&after=next%00", "?view=enquiries", "?view=mine&after=a&after=b"])(
     "is refused when no screen asks it: %s", async (query) => {
       await signIn();
       expect(await get(query)).toEqual(INVALID);

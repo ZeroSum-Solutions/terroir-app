@@ -1,14 +1,14 @@
 import { z } from "zod";
 
+import { pageMarkSchema } from "@/domains/pilot/page-mark";
 import { hasLoneSurrogate } from "@/domains/pilot/receiving/text-rules";
 import { SETUP_REFUSALS } from "@/domains/setup/onboarding-contract";
 import { ACCOUNT_CHANGED, NEW_PASSWORD_MAX_BYTES, NEW_PASSWORD_MIN } from "@/lib/pilot/account-contract";
 
 /**
  * People port: joining, age, consent, profiles and who follows whom. It is the schema request for the People migrations
- * (0198 and the number after it), and for the `follows` part of the safety migration that comes next. The database checks
- * everything here again. Section 2 of the consumer build plan holds the rules for every table and function; this file adds
- * only what is special to people.
+ * (from 0198) and for the `follows` part of the safety migration. The database checks everything here again. Section 2 of
+ * the consumer build plan holds the rules for every table and function; this file adds only what is special to people.
  *
  * THREE FACTS THAT ARE NEVER THE SAME THING
  *   marked   the server made this account for a member: `app_metadata[MEMBER_MARK] = true`, which a person can't edit.
@@ -271,7 +271,7 @@ export const PAGE_LIMIT = 50;
  */
 export const findTextSchema = z.string().trim().toLowerCase().transform((text) => text.replace(/^@/, ""))
   .pipe(z.string().min(HANDLE_MIN).max(HANDLE_MAX).regex(/^[a-z][a-z0-9_]*$/));
-const cursor = z.string().min(1).max(200).optional();
+const cursor = pageMarkSchema.optional();
 
 export const peopleQuerySchema = z.discriminatedUnion("view", [
   z.strictObject({ view: z.literal("me") }),

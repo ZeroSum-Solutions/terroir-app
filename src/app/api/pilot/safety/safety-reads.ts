@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { pageMarkSchema } from "@/domains/pilot/page-mark";
 import { reportableKindSchema, SAFETY_REFUSALS, safetyViewAnswerSchema } from "@/domains/pilot/safety/port";
 import { openAccountReader, type AccountReader } from "@/lib/pilot/public-read";
 import { NO_STORE } from "@/lib/pilot/scope-context";
@@ -11,9 +12,9 @@ const INVALID = { status: SAFETY_REFUSALS.SAFETY_REQUEST_INVALID.status, message
 const REFUSALS = { ...SAFETY_REFUSALS, SAFETY_REQUEST_INVALID: INVALID };
 
 const id = z.string().regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
-const after = z.string().min(1).max(200).optional();
+const after = pageMarkSchema.optional();
 /** A read as `safetyQueryUrl` writes it. */
-const querySchema = z.discriminatedUnion("view", [
+export const safetyQuerySchema = z.discriminatedUnion("view", [
   z.strictObject({ view: z.literal("standing") }),
   z.strictObject({ view: z.literal("relation"), memberId: id }),
   z.strictObject({ view: z.enum(["blocks", "mutes"]), after }),
@@ -22,7 +23,7 @@ const querySchema = z.discriminatedUnion("view", [
   // The page mark of a case is the number of its last report.
   z.strictObject({ view: z.literal("case"), kind: reportableKindSchema, id, after: z.string().regex(/^[1-9][0-9]{0,8}$/).optional() }),
 ]);
-type Query = z.infer<typeof querySchema>;
+type Query = z.infer<typeof safetyQuerySchema>;
 
 /** The query's database function, and what it takes. Each one asks by itself who may read. */
 function callFor(query: Query): [name: string, args: Record<string, unknown>] {
@@ -54,7 +55,7 @@ function readOwn({ accountId, read }: AccountReader, query: Query): Promise<{ va
 /** GET /api/pilot/safety. */
 export async function readSafety(request: Request): Promise<Response> {
   const asked = new URL(request.url).searchParams;
-  const { data: query } = querySchema.safeParse(Object.fromEntries(asked));
+  const { data: query } = safetyQuerySchema.safeParse(Object.fromEntries(asked));
   if (!query || asked.size !== Object.keys(query).length) return words("SAFETY_REQUEST_INVALID", INVALID.message, INVALID.status);
   const early = await closed(NOT_SHOWN);
   if (early) return early;

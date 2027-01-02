@@ -315,7 +315,7 @@ describe("reading the feed", () => {
     expect(calls).toEqual([]);
   });
 
-  it.each(["", "?view=toString", "?view=post", "?view=post&id=1", `?view=post&id=${postId}&id=${third}`, `?view=post&id=${postId}&accountId=1`, "?view=latest&after=", "?view=latest&fromYear=2019&toYear=2015"])("is refused when no screen asks it: %s", async (query) => {
+  it.each(["", "?view=toString", "?view=post", "?view=post&id=1", `?view=post&id=${postId}&id=${third}`, `?view=post&id=${postId}&accountId=1`, "?view=latest&after=", "?view=latest&after=next%00", `?view=comments&id=${postId}&after=%00`, "?view=latest&fromYear=2019&toYear=2015"])("is refused when no screen asks it: %s", async (query) => {
     await signIn();
     expect(await get(query, saidYes())).toEqual({ status: 400, code: "FEED_REQUEST_INVALID", message: "Something in this request isn't right." });
     expect(calls).toEqual([]);

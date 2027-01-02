@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { priceSchema } from "@/domains/pilot/market/port";
+import { pageMarkSchema } from "@/domains/pilot/page-mark";
 import { audienceSchema, NAME_FORBIDDEN, personSchema } from "@/domains/pilot/people/port";
 import { hasLoneSurrogate } from "@/domains/pilot/receiving/text-rules";
 import { SAFETY_REFUSALS } from "@/domains/pilot/safety/port";
@@ -94,7 +95,7 @@ export function matchesReviewsResult({ operationKey, command }: ReviewsRequest, 
 
 /* ---------------------------------------------------------------- Reads: the query of GET /api/pilot/reviews */
 
-const after = z.string().min(1).max(200).optional();
+const after = pageMarkSchema.optional();
 const ofWine = { wineId: wineIdSchema, editionId: editionIdSchema.optional(), after };
 /** An address holds them as one text with commas. */
 const wineIds = z.preprocess((ids) => (typeof ids === "string" ? ids.split(",") : ids), z.array(wineIdSchema).min(1).max(TOTALS_MAX).refine((ids) => new Set(ids).size === ids.length));

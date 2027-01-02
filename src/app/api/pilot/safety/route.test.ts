@@ -169,7 +169,7 @@ describe("what a member reads", () => {
     }
   });
 
-  it.each(["", "?view=toString", "?view=relation", "?view=relation&memberId=1", "?view=blocks&after=", "?view=blocks&view=mutes", "?view=blocks&accountId=1", "?view=standing&after=a", "?view=desk", "?view=desk&state=all",
+  it.each(["", "?view=toString", "?view=relation", "?view=relation&memberId=1", "?view=blocks&after=", "?view=blocks&after=next%00", "?view=reports&after=%00", "?view=desk&state=open&after=next%00", "?view=blocks&view=mutes", "?view=blocks&accountId=1", "?view=standing&after=a", "?view=desk", "?view=desk&state=all",
     `?view=case&id=${other}`, `?view=case&kind=storage_unit&id=${other}`, `?view=case&kind=member_profile&id=${other}&after=0`, `?view=relation&memberId=${other}&memberId=${third}`])("refuses what no screen asks: %s", async (query) => {
     await signIn();
     expect(await get(query)).toEqual({ status: 400, code: "SAFETY_REQUEST_INVALID", message: "Something in this request isn't right." });

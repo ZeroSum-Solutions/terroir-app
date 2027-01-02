@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { eventTimeSchema } from "@/domains/pilot/clubs/port";
 import { shownPhotosSchema } from "@/domains/pilot/media/port";
+import { pageMarkSchema } from "@/domains/pilot/page-mark";
 import { audienceSchema, PEOPLE_REFUSALS, personSchema } from "@/domains/pilot/people/port";
 import { halfStarsSchema } from "@/domains/pilot/reviews/port";
 import { editionIdSchema, vintageSchema as yearOrNone, wineIdSchema } from "@/domains/pilot/wines/port";
@@ -147,7 +148,7 @@ export type StorySource = StoryEntry["source"];
  * `after` is the `next` of the page before. `watched` is for members only.
  */
 export const storyQuerySchema = z.discriminatedUnion("view", [
-  z.strictObject({ view: z.literal("story"), wineId: wineIdSchema, editionId: editionIdSchema.optional(), only: z.literal("new").optional(), after: z.string().min(1).max(200).optional() }),
+  z.strictObject({ view: z.literal("story"), wineId: wineIdSchema, editionId: editionIdSchema.optional(), only: z.literal("new").optional(), after: pageMarkSchema.optional() }),
   z.strictObject({ view: z.literal("watched") }),
 ]);
 export type StoryQuery = z.infer<typeof storyQuerySchema>;
