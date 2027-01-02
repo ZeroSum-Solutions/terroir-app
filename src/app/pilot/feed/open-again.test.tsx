@@ -7,7 +7,7 @@ import { cleanup, click, mount } from "@/test/render";
 import { backToTab, button, later, member, server, visible } from "../people/people.test-helper";
 import { producerHref } from "../producers/producer-words";
 import { wineAddress } from "../wines/wines-api";
-import { addComment, addPost, feed, installFeedServer, named, uuid } from "./feed.test-helper";
+import { addComment, addPost, feed, installFeedServer, named, type, uuid } from "./feed.test-helper";
 import FeedPage from "./page";
 import { PagePosts } from "./page-posts";
 import { PersonPanel } from "./person-panel";
@@ -147,6 +147,20 @@ describe("the earlier posts after the browser's Back", () => {
     await click(button(page, "Show earlier posts"));
     expect([feed.reads.slice(-2), cards(page), window.history.state]).toEqual([["following", "following"], 4, null]);
     expect([cards(await comeBack(FeedPage())), feed.reads.at(-1)]).toEqual([2, "latest"]);
+  });
+  it.each([false, true])("say nothing of how far the posts of some years were open, and are there when all are shown again (visitor: %s)", async (isVisitor) => {
+    await write(isVisitor);
+    feed.posts = feed.posts.map((post) => ({ ...post, wines: [{ ...post.wines[0], editionId: VINTAGE, vintage: 2000 }] }));
+    const page = await openFeed();
+    await click(button(page, "Show earlier posts"));
+    await type(page.querySelector('details input[inputmode="numeric"]')!, "2000");
+    await click(button(page, "Show posts"));
+    expect(cards(page)).toBe(2);
+    await click(button(page, "Show earlier posts"));
+    await click(button(page, "Show earlier posts"));
+    expect([cards(page), window.history.state]).toEqual([6, { postsPages: 2 }]);
+    await click(button(page, "Show all posts"));
+    expect([cards(page), cards(await comeBack(FeedPage()))]).toEqual([4, 4]);
   });
   it("are as many as there still are", async () => {
     await threeOpen();

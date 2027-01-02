@@ -70,7 +70,11 @@ async function read(url: URL): Promise<Response> {
   const open = feed.posts.filter((post) => (!isVisitor || post.audience === "everyone")
     && (!post.page || post.audience !== "followers" || post.writer.account === server.account || feed.follows.has(post.page.pageId)));
   const answer = (body: unknown) => Response.json({ version: 1, accountId: server.account, view: query.view, body });
-  if (query.view === "latest") return answer(paged(open.filter((post) => !post.deleted).map(viewOf), (post) => post.postId, query.after));
+  if (query.view === "latest") {
+    const { fromYear = 0, toYear = 9999 } = query, isAny = query.fromYear === undefined && query.toYear === undefined;
+    const ofTheseYears = open.filter((post) => !post.deleted && (isAny || post.wines.some(({ vintage }) => typeof vintage === "number" && vintage >= fromYear && vintage <= toYear)));
+    return answer(paged(ofTheseYears.map(viewOf), (post) => post.postId, query.after));
+  }
   if (query.view === "following") return answer(paged(open.filter((post) => !post.deleted && post.writer.account !== server.account && feed.follows.has(post.page?.pageId ?? post.writer.memberId)).map(viewOf), (post) => post.postId, query.after));
   if (query.view === "follows") return answer(paged([...feed.follows].flatMap(([pageId, name]) => name === null ? [] : [{ kind: "producer_page", pageId, name, since: AT }]), (row) => row.pageId, query.after));
   if (query.view === "wine") {
@@ -159,7 +163,7 @@ export function installFeedServer(): void {
 }
 /** Types into a field that React controls. */
 export const type = (field: Element, text: string) => act(async () => {
-  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, text);
+  Object.getOwnPropertyDescriptor(field instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype, "value")!.set!.call(field, text);
   field.dispatchEvent(new Event("input", { bubbles: true }));
 });
 export const submit = (form: Element) => act(async () => { form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });

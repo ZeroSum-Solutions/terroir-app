@@ -26,8 +26,10 @@ async function read<V extends FeedQuery["view"]>(view: V, asked: Asked[V], signa
   return sent.status === 401 ? { ...sent, code: "SETUP_AUTH_REQUIRED", message: FEED_REFUSALS.SETUP_AUTH_REQUIRED.message } : { ...sent, message: READ_FAILED };
 }
 const from = (after: string | null) => after === null ? {} : { after };
-/** One page of every post the reader may see, newest first. */
-export const readLatest = (after: string | null, signal?: AbortSignal) => read("latest", from(after), signal);
+/** The first and the last vintage to look for, both included. At least one of them. */
+export type Years = { fromYear?: number; toYear?: number };
+/** One page of every post the reader may see, newest first. With years: only those that name a wine of such a vintage. */
+export const readLatest = (after: string | null, signal?: AbortSignal, years: Years | null = null) => read("latest", { ...years, ...from(after) }, signal);
 /** The same for what the reader chose: posts by people and producers they follow, and with a wine they watch. Not their own. */
 export const readFollowing = (after: string | null, signal?: AbortSignal) => read("following", from(after), signal);
 /** The same for the posts that name one wine, or with an edition one vintage of it. */

@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { FEED_REFUSALS, type Post } from "@/domains/pilot/feed/port";
 import { AGE_NEEDED } from "@/lib/pilot/age-contract";
@@ -40,7 +40,8 @@ export function useOpenPages(list: string | undefined) {
 /**
  * One list, as far as the reader has opened it. Each read starts at the top and replaces all of it, so what they may no longer see
  * goes, and nothing shows twice. Only a further page is put behind what is there. `me` is new after each check of who is here:
- * then all is read again. `read` and the options stay the same between two draws.
+ * then all is read again. `read` and the options stay the same between two draws. Another `read` is another list: nothing of the one
+ * before stays, and it starts with one page, or as far as it is kept.
  */
 export function useRows<R>(read: Read<R>, me: { accountId: string | null }, { show = atOnce, about = aboutWho, kept }: Options = {}) {
   const opened = useOpenPages(kept);
@@ -51,9 +52,13 @@ export function useRows<R>(read: Read<R>, me: { accountId: string | null }, { sh
   const [refused, setRefused] = useState<Refused | null>(null);
   const [growing, setGrowing] = useState(false);
   const askWho = useWhoAgain();
+  const [list, setList] = useState(() => read), lastRead = useRef(read);
+  if (list !== read) { setList(() => read); setShown(null); setRefused(null); setGrowing(false); }
 
   // At once and not with the next draw, so no answer from before a block or a delete can still come through.
   const stop = useCallback(() => { reading.current?.controller.abort(); reading.current = null; }, []);
+  // The effect below may run only after the other list is on screen. An answer for this one must not come in between.
+  useLayoutEffect(() => stop, [read, stop]);
   const readAgain = useCallback(() => { stop(); setTurn((value) => value + 1); }, [stop]);
 
   const readOne = useCallback(async (after: string | null, signal: AbortSignal): Promise<{ page: Page<R>["body"] } | { why: Refused }> => {
@@ -75,6 +80,7 @@ export function useRows<R>(read: Read<R>, me: { accountId: string | null }, { sh
 
   useEffect(() => {
     stop();
+    if (lastRead.current !== read) { lastRead.current = read; wanted.current = 1; }
     const controller = new AbortController(), { signal } = controller;
     reading.current = { controller, isWhole: true };
     wanted.current = Math.max(wanted.current, opened?.before() ?? 1);
@@ -93,7 +99,7 @@ export function useRows<R>(read: Read<R>, me: { accountId: string | null }, { sh
       show("rows", signal, () => { reading.current = null; setRefused(null); setGrowing(false); setShown({ rows, next, pages }); opened?.keep(pages); });
     })();
     return stop;
-  }, [readOne, refuse, turn, askWho, show, stop, opened]);
+  }, [read, readOne, refuse, turn, askWho, show, stop, opened]);
   useRetryOnReconnect(refused !== null && refused.code !== "FEED_NOT_FOUND", readAgain);
 
   async function showMore() {

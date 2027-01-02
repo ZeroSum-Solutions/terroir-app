@@ -35,7 +35,7 @@ async function write() {
 }
 const cards = (page: Element) => [...page.querySelectorAll("article")].map((one) => one.textContent ?? "");
 const words = (page: Element) => page.querySelector("textarea")!;
-const form = (page: Element) => page.querySelector("form")!;
+const form = (page: Element) => page.querySelector(`form[aria-label="Write a post"]`)!;
 const choose = (page: Element, level: string) => click(page.querySelector(`input[value="${level}"]`)!);
 const pick = (photos: Parameters<PhotoPickerProps["onChange"]>[0]) => act(async () => picker.props!.onChange(photos));
 const keys = () => feed.sent.map((one) => one.operationKey);
@@ -285,7 +285,7 @@ describe("writing a post", () => {
     await submit(form(page));
     expect(feed.sent.map((one) => one.command)).toEqual([{ kind: "create_post", asPage: null, audience: "members", text: "A cold morning", wines: [], photos: null }]);
     expect(cards(page)[0]).toContain("A cold morning");
-    expect(page.querySelector("form")).toBeNull();
+    expect(form(page)).toBeNull();
     expect(said(page)).toEqual(["Your post is shared."]);
     expect(document.activeElement!.textContent).toBe("Your post is shared.");
     await click(button(page, "Write a post"));
@@ -293,7 +293,7 @@ describe("writing a post", () => {
   });
   it("keeps the form away until it is asked for, and puts it away only while it is empty", async () => {
     const { page } = await open();
-    expect(page.querySelector("form")).toBeNull();
+    expect(form(page)).toBeNull();
     await click(button(page, "Write a post"));
     expect(document.activeElement).toBe(words(page));
     const names = () => [...page.querySelectorAll("button")].map((one) => one.textContent);
@@ -301,7 +301,7 @@ describe("writing a post", () => {
     expect(names()).not.toContain("Not now");
     await type(words(page), "");
     await click(button(page, "Not now"));
-    expect(page.querySelector("form")).toBeNull();
+    expect(form(page)).toBeNull();
     expect(document.activeElement).toBe(button(page, "Write a post"));
   });
   it("sends photos without words", async () => {
@@ -345,7 +345,7 @@ describe("writing a post", () => {
     expect(keys()).toHaveLength(2);
     expect(feed.posts.map((post) => post.photos)).toEqual([[{ ...photo, width: 40, height: 30 }]]);
     expect(cards(page)).toHaveLength(1);
-    expect(page.querySelector("form")).toBeNull();
+    expect(form(page)).toBeNull();
   });
   it("lets the person change it after a lost answer, as another post", async () => {
     const { page } = await write();
@@ -403,7 +403,7 @@ describe("writing a post", () => {
     const bo = await member("bo_example", "Bo");
     server.account = bo.account;
     await sessionChanged();
-    expect(page.querySelector("form")).toBeNull();
+    expect(form(page)).toBeNull();
     await click(button(page, "Write a post"));
     expect(words(page).value).toBe("");
   });
