@@ -186,7 +186,8 @@ describe("writing a comment", () => {
     const { bo, page: usual } = await open(), TELLS = "Your name on a comment tells them that you are one of them.";
     expect(form(usual).textContent).toContain("Nobody can read your comment who can't read the post.");
     for (const [audience, byPage, tells] of [["followers", true, true], ["members", true, false], ["followers", false, false]] as const) {
-      const post = addPost(bo, "We start picking", { audience, page: byPage ? { pageId: uuid(), name: "Clos Exemple" } : null });
+      const clos = { pageId: uuid(), name: "Clos Exemple" }, post = addPost(bo, "We start picking", { audience, page: byPage ? clos : null });
+      feed.follows.set(clos.pageId, clos.name);
       expect(form(await show(post.id)).textContent!.includes(TELLS)).toBe(tells);
     }
   });

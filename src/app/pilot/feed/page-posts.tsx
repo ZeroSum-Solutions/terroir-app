@@ -24,6 +24,7 @@ type Props = {
   pageId: string; /** The producer's, as its page shows it. */ name: string;
   /** The reader is on the team that runs the page now, and nobody hid it. The database asks that again. */ mayWrite: boolean;
   accountId: string | null;
+  /** What the page says about the reader now. Who follows it reads its posts for followers too, so with another answer the posts are read again. */ iFollow?: "no" | "yes";
   /** Grows each time that the person asks to drop what they typed here. A post on its way still gets its answer. */ cleared: number;
   /** A post was written, or it turned out that this person can't write for the page any more. */ onChanged: () => void;
 };
@@ -35,10 +36,11 @@ export function PagePosts(props: Props) {
   return <PostsNow key={`${props.pageId} ${props.accountId} ${changes}`} {...props} />;
 }
 
-function PostsNow({ onChanged, ...writing }: Props) {
+function PostsNow({ onChanged, iFollow = "no", ...writing }: Props) {
   const { pageId, mayWrite, accountId } = writing;
   const read: ReadPosts = useCallback((after, signal) => readPagePosts(pageId, after, signal), [pageId]);
-  const [turn, setTurn] = useState(0), [couldWrite, setCouldWrite] = useState(mayWrite);
+  const [turn, setTurn] = useState(0), [couldWrite, setCouldWrite] = useState(mayWrite), [followed, setFollowed] = useState(iFollow);
+  if (iFollow !== followed) { setFollowed(iFollow); setTurn((value) => value + 1); }
   if (mayWrite && !couldWrite) setCouldWrite(true);
   const changed = () => { setTurn((value) => value + 1); onChanged(); };
   return (

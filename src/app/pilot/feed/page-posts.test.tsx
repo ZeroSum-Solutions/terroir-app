@@ -40,7 +40,7 @@ const sheet = (part: Element) => part.querySelector("dialog");
 const escape = (dialog: Element) => act(async () => { dialog.dispatchEvent(new Event("cancel", { cancelable: true })); });
 const leave = async () => { const event = new Event("terroir:workspace-navigation", { cancelable: true }); await act(async () => { window.dispatchEvent(event); }); return !event.defaultPrevented; };
 /** The page around, which reads again who may write and who is here. */
-async function around(first: { accountId: string | null; mayWrite: boolean; cleared?: number }) {
+async function around(first: { accountId: string | null; mayWrite: boolean; cleared?: number; iFollow?: "no" | "yes" }) {
   let set!: (next: typeof first) => void;
   function Host() {
     const [now, setNow] = useState(first);
@@ -83,6 +83,25 @@ describe("the posts of a producer's page", () => {
     const part = await open({ accountId: (await ana()).account, mayWrite: true });
     expect(button(part, WRITE)).toBeTruthy();
     expect(visible(part)).toContain("There is nothing to read from this producer yet.");
+  });
+});
+
+describe("following the page", () => {
+  it("brings what it wrote for its followers, and takes that away again, and reads nothing again for the same answer", async () => {
+    const writer = await ana(), reader = named(await member("bo_example", "Bo"), "Bo");
+    addPost(writer, "For members", { page });
+    addPost(writer, "For followers", { page, audience: "followers" });
+    const now = { accountId: reader.account, mayWrite: false }, { part, turn } = await around({ ...now, iFollow: "no" });
+    const shown = () => [cards(part).filter((words) => words.includes("For members")).length, cards(part).filter((words) => words.includes("For followers")).length, feed.reads.length];
+    expect(shown()).toEqual([1, 0, 1]);
+    feed.follows.set(PAGE, "Clos Exemple");
+    await turn({ ...now, iFollow: "yes" });
+    expect(shown()).toEqual([1, 1, 2]);
+    await turn({ ...now, iFollow: "yes" });
+    expect(shown()).toEqual([1, 1, 2]);
+    feed.follows.delete(PAGE);
+    await turn({ ...now, iFollow: "no" });
+    expect(shown()).toEqual([1, 0, 3]);
   });
 });
 

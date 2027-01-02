@@ -67,7 +67,8 @@ async function read(url: URL): Promise<Response> {
   if (spoiled instanceof Promise) await spoiled; else if (spoiled) return refusal(spoiled);
   const mine = await server.world.reader(server.account).read({ view: "me" }), isVisitor = !mine.ok || mine.value.state !== "joined";
   if (isVisitor && feed.visitors !== "open") return feed.visitors === "closed" ? refusal("SAFETY_NOT_OPEN") : Response.json({ code: AGE_NEEDED, message: "Confirm your age." }, { status: 403 });
-  const open = feed.posts.filter((post) => !isVisitor || post.audience === "everyone");
+  const open = feed.posts.filter((post) => (!isVisitor || post.audience === "everyone")
+    && (!post.page || post.audience !== "followers" || post.writer.account === server.account || feed.follows.has(post.page.pageId)));
   const answer = (body: unknown) => Response.json({ version: 1, accountId: server.account, view: query.view, body });
   if (query.view === "latest") return answer(paged(open.filter((post) => !post.deleted).map(viewOf), (post) => post.postId, query.after));
   if (query.view === "following") return answer(paged(open.filter((post) => !post.deleted && post.writer.account !== server.account && feed.follows.has(post.page?.pageId ?? post.writer.memberId)).map(viewOf), (post) => post.postId, query.after));
