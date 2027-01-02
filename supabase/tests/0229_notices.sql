@@ -121,6 +121,9 @@ select is((select count(*)::integer from s_kind k,unnest(array[true,false]) b,un
 select is((select count(*)::integer from s_kind k,unnest(array[true,false]) b,unnest(array[true,false]) a,unnest(array[true,false]) o where member_internal.notice_fits(k.kind,b,a,o)),23,'and no others');
 select is(member_internal.notice_fits('waved',false,false,false),false,'a kind that is not there fits nothing');
 
+-- The kinds that came later than this one aren't here yet.
+delete from public.surface_switches where kind in ('club','club_event');
+
 -- A fault of the function that gives it, and not a refusal. Nothing is written then.
 select is(pg_temp.said(q),'23514 NOTICE_DOES_NOT_FIT',w) from (values
  ($$select pg_temp.tell(1,2,'waved')$$,'an unknown kind'),($$select pg_temp.tell(1,2,null)$$,'no kind'),($$select pg_temp.tell(8,2,'followed')$$,'nobody to tell'),
