@@ -2,7 +2,7 @@ import type { Locator, Page, Request } from "@playwright/test";
 import { assertNoSeriousA11yViolations } from "./a11y";
 import { newcomer, signIn, signUp } from "./newcomer";
 // This `test` keeps no recordings: the journey types passwords.
-import { test } from "./open-clubs";
+import { meetAt, test } from "./open-clubs";
 import { expectSoundPage } from "./sound-page";
 import { expect } from "./two-people";
 
@@ -13,23 +13,31 @@ const reading = new WeakMap<Page, Set<Request>>();
 function watchReads(page: Page): void {
   const open = new Set<Request>();
   reading.set(page, open);
-  page.on("request", (sent) => { if (sent.resourceType() === "fetch") open.add(sent); });
+  page.on("request", (sent) => {
+    // What a page that goes away had asked for may never be heard of again.
+    if (sent.isNavigationRequest() && sent.frame() === page.mainFrame()) open.clear();
+    if (sent.resourceType() === "fetch") open.add(sent);
+  });
   page.on("requestfinished", (sent) => { open.delete(sent); });
   page.on("requestfailed", (sent) => { open.delete(sent); });
 }
 /** Nothing here takes a press within 400 ms after what is around it changed, so that a double tap decides nothing. This waits until the page has read everything and then stood still for longer. */
 async function press(page: Page, target: Locator): Promise<void> {
+  await standStill(page, target);
+  await target.click();
+}
+async function standStill(page: Page, target: Locator): Promise<void> {
   await expect(target).toBeEnabled();
   do {
     await expect.poll(() => reading.get(page)?.size, { message: "the page reads on", timeout: 20_000 }).toBe(0);
-    await page.evaluate(() => new Promise<void>((settled) => {
-      const still = () => { changes.disconnect(); settled(); };
+    await page.evaluate(() => new Promise<void>((settled, failed) => {
+      const late = setTimeout(() => failed(new Error("the page never stands still")), 20_000);
+      const still = () => { changes.disconnect(); clearTimeout(late); settled(); };
       let timer = setTimeout(still, 500);
       const changes = new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(still, 500); });
       changes.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
     }));
   } while (reading.get(page)!.size > 0);
-  await target.click();
 }
 const button = (page: Page | Locator, name: string | RegExp) => page.getByRole("button", { name, exact: true });
 const link = (page: Page | Locator, name: string | RegExp) => page.getByRole("link", { name, exact: true });
@@ -67,10 +75,10 @@ async function read(page: Page, query: string): Promise<string> {
 }
 const refusalOf = async (page: Page, query: string) => (await (await page.request.get(`/api/pilot/clubs/events?${query}`)).json() as { code?: string }).code;
 const accountOf = async (page: Page) => (await (await page.request.get("/api/pilot/people?view=me")).json() as { accountId: string }).accountId;
-/** A yes that no page offers to send. */
-async function comeAnyway(page: Page, eventId: string): Promise<[number, string | undefined]> {
+/** A yes or a no that no page offers to send just then. */
+async function sayAnyway(page: Page, eventId: string, coming: boolean): Promise<[number, string | undefined]> {
   const sent = await page.request.post("/api/pilot/clubs/events", { headers: { origin: new URL(page.url()).origin }, data: {
-    version: 1, accountId: await accountOf(page), operationKey: crypto.randomUUID(), command: { kind: "answer_event", eventId, coming: true },
+    version: 1, accountId: await accountOf(page), operationKey: crypto.randomUUID(), command: { kind: "answer_event", eventId, coming },
   } });
   return [sent.status(), (await sent.json() as { code?: string }).code];
 }
@@ -87,8 +95,8 @@ const MINUTE = 60_000;
 /** Its clocks never change, so no time there is skipped or comes twice. */
 const ZONE = "Asia/Tokyo";
 const clockAt = (moment: number) => new Intl.DateTimeFormat("sv-SE", { timeZone: ZONE, dateStyle: "short", timeStyle: "short" }).format(moment).replace(" ", "T");
-/** The next full minute that leaves half a minute to save it. */
-const soon = () => Math.ceil((Date.now() + MINUTE / 2) / MINUTE) * MINUTE;
+/** The next full minute that leaves a minute to save it and to look once more before it starts. */
+const soon = () => Math.ceil((Date.now() + MINUTE) / MINUTE) * MINUTE;
 
 test("a visitor says their age, and then can open clubs, one club and one tasting", async ({ page }) => {
   await sayAge(page, "");
@@ -99,8 +107,8 @@ test("a visitor says their age, and then can open clubs, one club and one tastin
 
 /**
  * Three members and a visitor, each in a browser of their own. Members, clubs and wine pages can't be deleted, so each run leaves its
- * three invented members, two wine pages and a closed club, with its tasting and two notes, on the local stack. It waits until the
- * tasting starts: up to a minute and a half.
+ * three invented members, two wine pages and a club, with its tasting and two notes, on the local stack. The club is closed, unless the
+ * run failed before its end. It waits until the tasting starts: up to two minutes, and a quarter more until the pages say so.
  */
 test("a club holds a blind tasting: two want the last seat and one gets it, a second seat comes free, and those who came share their notes", async ({ openSession }) => {
   test.setTimeout(480_000);
@@ -123,6 +131,8 @@ test("a club holds a blind tasting: two want the last seat and one gets it, a se
   await choose(adaPage, adaPage.getByRole("radio", { name: /^Open to everyone/ }));
   await press(adaPage, button(adaPage, "Start the club"));
   await expect(adaPage.getByRole("heading", { level: 1, name: club })).toBeVisible();
+  // The first answer about tastings: the server may still have to build that route.
+  await expect(adaPage.getByText("No tastings are planned.")).toBeVisible({ timeout: 30_000 });
   await expectSoundWith(adaPage, adaPage.getByText("No tastings are planned."), "the new club");
   await press(adaPage, link(adaPage, "Plan a tasting"));
   await adaPage.getByLabel("Name of the tasting").fill(title);
@@ -156,7 +166,7 @@ test("a club holds a blind tasting: two want the last seat and one gets it, a se
   // Who isn't in the club can read of it, and can't come. Both find the club and join it.
   await beaPage.goto(`/pilot/clubs/event?id=${eventId}`);
   await expect(beaPage.getByText("Only members of the club can come.")).toBeVisible();
-  expect(await comeAnyway(beaPage, eventId)).toEqual([403, "EVENTS_NOT_MEMBER"]);
+  expect(await sayAnyway(beaPage, eventId, true)).toEqual([403, "EVENTS_NOT_MEMBER"]);
   for (const page of [beaPage, caiPage]) {
     await page.goto("/pilot/clubs");
     await page.getByLabel("Name, town or region").fill(club);
@@ -168,8 +178,10 @@ test("a club holds a blind tasting: two want the last seat and one gets it, a se
     await expect(button(page, "I’m coming")).toBeVisible();
   }
 
-  // Both say yes at the same moment. One has the seat, and the other waits for it.
-  await Promise.all([beaPage, caiPage].map((page) => press(page, button(page, "I’m coming"))));
+  // Both say yes, and both yeses are under way in the database before either is stored. One has the seat, and the other waits for it.
+  const both = [beaPage, caiPage], yes = (page: Page) => button(page, "I’m coming");
+  await Promise.all(both.map((page) => standStill(page, yes(page))));
+  await meetAt(eventId, both.length, async () => { await Promise.all(both.map((page) => yes(page).click())); });
   const hasSeat = (page: Page) => page.getByText("You have a seat", { exact: true }), waits = (page: Page) => page.getByText("You’re waiting for a seat", { exact: true });
   for (const page of [beaPage, caiPage]) await expect(hasSeat(page).or(waits(page))).toBeVisible();
   const people = [{ page: beaPage, who: bea }, { page: caiPage, who: cai }], [first, second] = await hasSeat(beaPage).isVisible() ? people : people.reverse();
@@ -180,11 +192,18 @@ test("a club holds a blind tasting: two want the last seat and one gets it, a se
     await page.reload();
     await expect(page.getByText("1 of 1 seat taken, 1 waiting")).toBeVisible();
   }
-  await expect(adaPage.getByRole("heading", { level: 3, name: "Waiting for a seat" })).toBeVisible();
+  // Ada reads who comes and who waits.
+  const guestsOf = (page: Page) => page.locator("section").filter({ has: page.getByRole("heading", { level: 2, name: "Who is coming" }) });
+  const waiting = guestsOf(adaPage).locator("div").filter({ has: adaPage.getByRole("heading", { level: 3, name: "Waiting for a seat" }) }).last();
+  await expect(waiting).toContainText(second.who.name);
+  await expect(waiting).not.toContainText(first.who.name);
+  await expect(guestsOf(adaPage)).toContainText(first.who.name);
 
   // The address and the names are for who has a seat, and what is in the glasses is for Ada alone.
   await expectSoundWith(first.page, first.page.getByText(address), "the tasting, for somebody who comes");
-  await expect(first.page.getByText(first.who.name)).toBeVisible();
+  await expect(guestsOf(first.page)).toContainText(first.who.name);
+  await expect(guestsOf(first.page)).not.toContainText(second.who.name);
+  await expect(guestsOf(second.page)).toHaveCount(0);
   const event = `view=event&eventId=${eventId}`, guests = `view=guests&eventId=${eventId}&list=going`;
   for (const { page } of people) expect(await read(page, event)).not.toContain(producer);
   await sayAge(visitor, `/event?id=${eventId}`);
@@ -226,20 +245,26 @@ test("a club holds a blind tasting: two want the last seat and one gets it, a se
     await page.reload();
     await expect(hasSeat(page)).toBeVisible();
     await expect(button(page, "Notes about wine 1")).toHaveCount(0);
+    for (const { who } of people) await expect(guestsOf(page)).toContainText(who.name);
   }
 
   // It starts, and the pages say so by themselves. A note about a covered wine is its writer's alone.
-  for (const page of [adaPage, first.page, second.page]) await expect(page.getByText("This tasting has started.")).toBeVisible({ timeout: 2 * MINUTE });
+  for (const page of [adaPage, first.page, second.page]) await expect(page.getByText("This tasting has started.")).toBeVisible({ timeout: 3 * MINUTE });
   const pours = (JSON.parse(await read(adaPage, event)) as { body: { wines: { pourId: string }[] } }).body.wines, notes = `view=notes&eventId=${eventId}&pourId=${pours[0].pourId}`;
   const words = { first: `Tart cherry and smoke ${tag}`, second: `Soft, like an old chair ${tag}` };
   await press(first.page, button(first.page, "Notes about wine 1"));
   await press(first.page, button(first.page, "Write a note: wine 1"));
-  const form = (page: Page) => page.getByRole("form", { name: "Write a note about wine 1" });
+  const form = (page: Page) => page.getByRole("form", { name: "Write a note about wine 1" }), noteOf = (page: Page, text: string) => page.getByRole("listitem").filter({ hasText: text }).last();
+  /** The line "Your note is saved." can go again when the page reads the tasting anew, so this looks for the note itself. */
+  const saveNote = async (page: Page, text: string) => {
+    await press(page, button(form(page), "Save the note"));
+    await expect(form(page)).toHaveCount(0);
+    await expect(noteOf(page, text)).toContainText("Your note");
+  };
   await form(first.page).getByLabel("Your stars").press("End");
   await form(first.page).getByLabel("What do you think?").fill(words.first);
   await expectSoundWith(first.page, button(form(first.page), "Save the note"), "writing a note");
-  await press(first.page, button(form(first.page), "Save the note"));
-  await expect(first.page.getByText("Your note is saved.")).toBeVisible();
+  await saveNote(first.page, words.first);
   expect(await read(first.page, notes)).toContain(words.first);
   for (const page of [adaPage, second.page]) expect(await read(page, notes)).not.toContain(words.first);
 
@@ -249,13 +274,11 @@ test("a club holds a blind tasting: two want the last seat and one gets it, a se
   await second.page.reload();
   await expect(link(second.page, `${producer}, ${one}, 2019`)).toBeVisible();
   await press(second.page, button(second.page, "Notes about wine 1"));
-  const noteOf = (page: Page, text: string) => page.getByRole("listitem").filter({ hasText: text }).last();
   await expect(noteOf(second.page, words.first)).toContainText(first.who.name);
   await expect(noteOf(second.page, words.first).getByRole("img", { name: "5 of 5 stars" })).toBeVisible();
   await press(second.page, button(second.page, "Write a note: wine 1"));
   await form(second.page).getByLabel("What do you think?").fill(words.second);
-  await press(second.page, button(form(second.page), "Save the note"));
-  await expect(second.page.getByText("Your note is saved.")).toBeVisible();
+  await saveNote(second.page, words.second);
   for (const page of [adaPage, first.page]) {
     await page.reload();
     await press(page, button(page, "Notes about wine 1"));
@@ -276,11 +299,15 @@ test("a club holds a blind tasting: two want the last seat and one gets it, a se
   expect(await read(second.page, event)).not.toContain(address);
   expect(await refusalOf(second.page, guests)).toBe("EVENTS_NOT_GUEST");
 
-  // Ada closes the club, so that no run leaves an open one. Nobody can show the second wine any more, so it is shown to all.
+  // Ada closes the club, so that no run leaves an open one. Nobody can show the second wine any more, so everybody in it reads what it was.
   await press(adaPage, adaPage.getByRole("link", { name: club }));
   await press(adaPage, button(adaPage, "Close the club"));
   await press(adaPage, button(adaPage, "Close it for good"));
   await expect(adaPage.getByText("The club is closed.", { exact: true })).toBeVisible();
   expect(await read(first.page, event)).toContain(two);
   expect(await read(first.page, notes)).toContain(words.second);
+  // Notes are for who had a seat: who gives theirs back afterwards keeps their own words alone.
+  expect(await sayAnyway(first.page, eventId, false)).toEqual([200, undefined]);
+  const kept = await read(first.page, notes);
+  expect([kept.includes(words.first), kept.includes(words.second)]).toEqual([true, false]);
 });
