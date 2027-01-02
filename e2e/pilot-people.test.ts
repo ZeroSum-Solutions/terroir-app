@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { find, newcomer, sheetSays, signIn, signOut, signUp } from "./newcomer";
 import { expectSoundPage } from "./sound-page";
 // This `test` keeps no recordings: the journey types passwords.
@@ -17,6 +17,14 @@ test("someone who did not finish joining is taken there from the home page", asy
   const workspaces = await page.request.get("/api/pilot/workspaces");
   expect(await workspaces.json()).toEqual({ accountId, member: true, contexts: [] });
 });
+
+/** The buttons to follow take no press for a moment after they appear or change, so that a double tap is one. */
+async function press(within: Page | Locator, name: string): Promise<void> {
+  const button = within.getByRole("button", { name, exact: true });
+  await expect(button).toBeVisible();
+  await button.page().waitForTimeout(500);
+  await button.click();
+}
 
 type Me = { accountId: string; marked: boolean; ageConfirmed: boolean; consent: string; profile: { memberId: string; handle: string; displayName: string; audience: string; profileVersion: number } };
 async function whoAmI(page: Page): Promise<Me> {
@@ -120,12 +128,11 @@ test("someone joins, signs out and comes back as the same member, and the next p
   await expect(page.getByText("Only their followers see more here.")).toBeVisible();
   await expect(page.getByText(bea.email)).toHaveCount(0);
   // Bea has to say yes first, so asking to follow her shows nothing more.
-  const follow = await page.request.post("/api/pilot/people", { headers, data: {
-    version: 1, kind: "follow", accountId: before.accountId, operationKey: crypto.randomUUID(), memberId: new URL(page.url()).searchParams.get("id"),
-  } });
-  expect([follow.status(), await follow.json()]).toEqual([200, expect.objectContaining({ relation: { iFollow: "requested", followsMe: "no" } })]);
+  await press(page, "Ask to follow");
+  await expect(page.getByText("You asked to follow them.")).toBeVisible();
   await page.reload();
   await expect(page.getByText("You asked to follow them.")).toBeVisible();
+  await expect(page.getByText("Only their followers see more here.")).toBeVisible();
 
   const beaId = new URL(page.url()).searchParams.get("id") as string;
   await page.getByRole("button", { name: "Report this profile" }).click();
@@ -166,4 +173,69 @@ test("someone joins, signs out and comes back as the same member, and the next p
   const ofAge = await page.request.post("/api/pilot/age", { headers, data: { oldEnough: true, ruleVersion: "age-1" } });
   expect(ofAge.status()).toBe(200);
   expect(await seePhoto(page, kept)).toEqual(NOT_THERE);
+});
+
+/**
+ * Ada and Bo, each in a session of their own. Every step goes through the page, as a person does it, and the other one's page or
+ * the server tells what came of it. Each run leaves its two invented members on the local stack, with Ada following Bo.
+ */
+test("somebody follows another from their page: a request, a yes, the end of it, and at once when the profile is open", async ({ openSession }) => {
+  test.setTimeout(300_000);
+  const ada = newcomer("Ada Example"), bo = newcomer("Bo Example");
+  const adaPage = await openSession(), boPage = await openSession();
+  for (const [page, person] of [[adaPage, ada], [boPage, bo]] as const) {
+    await signUp(page, person);
+    await signIn(page, person);
+    await page.setViewportSize({ width: 390, height: 844 });
+  }
+  const follow = adaPage.getByRole("group", { name: "Follow", exact: true });
+  const following = async () => {
+    const answer = await adaPage.request.get("/api/pilot/people?view=following");
+    expect(answer.status()).toBe(200);
+    return (await answer.json() as { people: { person: { displayName: string } }[] }).people.map(({ person }) => person.displayName);
+  };
+  const isFollowed = async () => {
+    await expect(follow.getByRole("status")).toHaveText("You follow them.");
+    await expect(follow.getByRole("button")).toHaveText(["Unfollow"]);
+    expect(await following()).toEqual([bo.name]);
+  };
+
+  await find(adaPage, bo.handle);
+  await adaPage.getByRole("list", { name: "People found" }).getByRole("link", { name: new RegExp(bo.name) }).click();
+  await press(follow, "Ask to follow");
+  await expect(follow.getByRole("status")).toHaveText("You asked to follow them. They haven't answered yet.");
+  await press(follow, "Take back your request");
+  await expect(follow.getByRole("status")).toHaveText("You took back your request.");
+  await boPage.goto("/pilot/people");
+  await expect(boPage.getByText("Nobody is waiting for your answer.")).toBeVisible();
+
+  await press(follow, "Ask to follow");
+  await expect(follow.getByRole("button")).toHaveText(["Take back your request"]);
+  expect(await following()).toEqual([]);
+  await boPage.reload();
+  await boPage.getByRole("button", { name: new RegExp(`^Let them follow: .*${ada.name}`) }).click();
+  await expect(boPage.getByText(`You said yes to ${ada.name}`)).toBeVisible();
+  await adaPage.reload();
+  await isFollowed();
+  await expect(adaPage.getByText("Only their followers see more here.")).toHaveCount(0);
+
+  await press(follow, "Unfollow");
+  await press(follow, "Keep following");
+  await isFollowed();
+  await press(follow, "Unfollow");
+  await press(follow, "Yes, unfollow");
+  await expect(follow.getByRole("status")).toHaveText("You don't follow them any more.");
+  await expect(adaPage.getByText("Only their followers see more here.")).toBeVisible();
+  expect(await following()).toEqual([]);
+
+  // Open to members, Bo's profile needs no yes.
+  await boPage.goto("/pilot/people/me");
+  await boPage.getByRole("radio", { name: /^Members/ }).check();
+  await boPage.getByRole("button", { name: "Save my profile" }).click();
+  await expect(boPage.getByText("Saved.", { exact: true })).toBeVisible();
+  await adaPage.reload();
+  await press(follow, "Follow");
+  await isFollowed();
+  await adaPage.reload();
+  await isFollowed();
 });
