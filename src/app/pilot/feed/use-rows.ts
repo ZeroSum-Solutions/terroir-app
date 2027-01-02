@@ -20,7 +20,7 @@ const CLOSING = new Set<string>([...VISITOR, "FEED_NOT_FOUND", "SETUP_AUTH_REQUI
 export const closes = ({ code }: Refused) => CLOSING.has(code);
 
 type Page<R> = { accountId: string | null; body: { rows: R[]; next: string | null } };
-type Read<R> = (after: string | null, signal: AbortSignal) => Promise<Sent<Page<R>>>;
+export type Read<R> = (after: string | null, signal: AbortSignal) => Promise<Sent<Page<R>>>;
 export type ReadPosts = Read<Post>;
 /** Shows an answer now, or once the sheet that is open over the page is closed. Not when its `signal` has ended by then. */
 export type Show = (name: string, signal: AbortSignal, apply: () => void) => void;

@@ -39,6 +39,9 @@ export const readPost = (id: string, signal?: AbortSignal) => read("post", { id 
 /** One page of what the reader may see below a post, oldest first. */
 export const readComments = (id: string, after: string | null, signal?: AbortSignal) => read("comments", { id, ...from(after) }, signal);
 
+/** One page of what one person wrote below posts, newest first. For moderators. */
+export const readPersonComments = (memberId: string, after: string | null, signal?: AbortSignal) => read("person_comments", { id: memberId, ...from(after) }, signal);
+
 /**
  * Sends one command, once, and never throws. A refusal keeps the server's own words. No answer, or one that doesn't prove that
  * this command was done, is a 502 or 0: "we don't know", never "it was not saved".
