@@ -12,25 +12,31 @@ type Read = { of: string; rows: ReadonlyMap<string, WineTotals> };
 
 /**
  * What members rated and paid, for the wines of a list. It only adds to a list that is complete without it, so a fault says
- * nothing. A part of the list that is read already isn't asked for again, until the sign-in changes.
+ * nothing. A part of the list that was asked for already isn't asked for again, until the sign-in changes.
  */
 export function useTotals(wineIds: readonly string[], accountId: string | null): ReadonlyMap<string, WineTotals> {
   const { changes } = useSessionRevision();
   const of = `${changes} ${accountId}`, ids = wineIds.join(",");
   const [read, setRead] = useState<Read>({ of, rows: new Map() });
-  const answered = useRef({ of, ids: new Set<string>() });
+  /** The wines that were asked for, and what stops those that are still on their way. */
+  const asking = useRef<{ ids: Set<string>; stop: AbortController } | null>(null);
   useEffect(() => {
-    if (answered.current.of !== of) answered.current = { of, ids: new Set() };
-    const stop = new AbortController(), known = answered.current.ids, all = ids === "" ? [] : ids.split(",").filter((id) => !known.has(id));
+    const stop = new AbortController();
+    asking.current = { ids: new Set(), stop };
+    return () => stop.abort();
+  }, [of]);
+  useEffect(() => {
+    const { ids: known, stop } = asking.current!, all = ids === "" ? [] : ids.split(",").filter((id) => !known.has(id));
     for (let from = 0; from < all.length; from += TOTALS_MAX) {
       const asked = all.slice(from, from + TOTALS_MAX);
+      for (const id of asked) known.add(id);
       void readReviews({ view: "totals", wineIds: asked }, accountId, stop.signal).then((sent) => {
-        if (stop.signal.aborted || !sent.ok) return;
-        for (const id of asked) known.add(id);
-        setRead((before) => ({ of, rows: new Map([...(before.of === of ? before.rows : []), ...sent.data.rows.map((row) => [row.wineId, row] as const)]) }));
+        if (stop.signal.aborted) return;
+        // The next part of the list asks for these once more.
+        if (!sent.ok) for (const id of asked) known.delete(id);
+        else setRead((before) => ({ of, rows: new Map([...(before.of === of ? before.rows : []), ...sent.data.rows.map((row) => [row.wineId, row] as const)]) }));
       });
     }
-    return () => stop.abort();
   }, [ids, accountId, of]);
   return read.of === of ? read.rows : NONE;
 }
