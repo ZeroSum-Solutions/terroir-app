@@ -393,7 +393,7 @@ export class FakeTastings extends FakeClubs {
     return pageOf(tasting.notes.filter((note) => {
       const mine = note.accountId === me.accountId, writer = this.members.get(note.memberId)!;
       return note.pourId === pourId && canReadNote({ mine, shown: pour.shownAt !== null }, this.facts(tasting), place, seat)
-        && (mine || (!note.hidden && writer.consent !== "withdrawn" && !this.blocked(note.accountId, me.accountId)));
+        && (mine || (!note.hidden && writer.consent !== "withdrawn" && !this.blocked(note.accountId, me.accountId) && !this.muted(me.accountId, writer)));
     }).map(({ accountId, memberId, noteId, words, halfStars, writtenAt }) => ({ at: writtenAt, id: noteId, row: { noteId, words, halfStars, writtenAt, person: this.personOf(memberId), mine: accountId === me.accountId } })), after, "oldest");
   }
 }

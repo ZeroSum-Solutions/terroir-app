@@ -46,6 +46,10 @@ import { at, clubPlaceSchema, CLUBS_NOT_FOUND, count, id, line, pageAfter, pageO
  *   writer, and once that wine is shown whoever takes part. So nobody's note tells what is in a covered glass. A block either way, withdrawn
  *   consent and a moderator's hide take it out of every list but the writer's own. Notes can also be written, changed and deleted when the
  *   club is closed. After a cancel nobody writes one, and those who took part can still read them. A tasting note is not a review and counts in no average.
+ * Muted. The view `notes` leaves out what somebody wrote whom the reader muted (`has_muted`), until the profile that wrote it shows as a "Former
+ *   member". From then on no mute leaves it out, and that is meant: one that is made or undone later would tell whose note it was. A mute
+ *   changes nothing else about a note: neither `can_see` nor `could_open` asks for it. It takes nobody out of the guests or the people of the
+ *   club either. The migration `club_events` (0236) doesn't ask for mutes yet. That comes with the migration `club_rooms`.
  * Time. The database keeps the wall clock and the zone as they were typed, and the moments they mean (`eventTimeOf`). It refuses a time
  *   that a clock change skips or brings twice, and a zone that isn't on its own list (0179).
  * Closing a club cancels its tastings that haven't ended. A cancelled one stays readable and can't come back.

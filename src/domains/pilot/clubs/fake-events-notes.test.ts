@@ -181,6 +181,36 @@ describe("notes", () => {
     expect(await notesOn(ana, eventId, first)).toEqual([cy, di]);
   });
 
+  it("leave out whom the reader muted, for that reader alone, and the list of guests doesn't", async () => {
+    const { eventId, first } = await tasting();
+    await send(cy, note(eventId, first, cy));
+    const theirs = await send(di, note(eventId, first, di));
+    if (typeof theirs === "string" || theirs.kind !== "save_note") throw new Error(String(theirs));
+    const going = async () => (await read(cy, { view: "guests", eventId, list: "going" })).rows.length, before = await going();
+    clubs.mutes.add(`${cy} ${di}`);
+    expect([await notesOn(cy, eventId, first), await notesOn(di, eventId, first), await notesOn(ana, eventId, first)]).toEqual([[cy], [cy, di], [cy, di]]);
+    expect([await going(), clubs.mayReportNote(cy, theirs.noteId)]).toEqual([before, true]);
+  });
+
+  it("stay under no name whatever the reader mutes, so that a mute can't tell whose they were", async () => {
+    const { eventId, first } = await tasting();
+    await send(di, note(eventId, first, "Plums."));
+    const found = async () => (await read(cy, { view: "notes", eventId, pourId: first })).rows.map(({ person }) => person.state);
+    clubs.mutes.add(`${cy} ${di}`);
+    expect(await found()).toEqual([]);
+    profile(di).disabled = true;
+    expect(await found()).toEqual(["former"]);
+    clubs.mutes.clear();
+    expect(await found()).toEqual(["former"]);
+    profile(di).disabled = false;
+    expect(await found()).toEqual(["member"]);
+    clubs.leaveTerroir(di);
+    clubs.join({ accountId: di, memberId: uuid(900), handle: "di_again", displayName: "Di" });
+    expect(await found()).toEqual(["former"]);
+    clubs.mutes.add(`${cy} ${di}`);
+    expect(await found()).toEqual(["former"]);
+  });
+
   it("can be reported by whoever read them, for 30 days after an organiser kept that person out or ended their place", async () => {
     const { clubId, eventId, first } = await tasting(), about = await send(ana, note(eventId, first, "Abuse."));
     if (typeof about === "string" || about.kind !== "save_note") throw new Error(String(about));
