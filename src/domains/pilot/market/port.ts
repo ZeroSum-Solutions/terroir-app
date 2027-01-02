@@ -73,7 +73,7 @@ import { LISTING_STATES } from "./rules";
  *   trigger left. That trigger holds the bottle already, so it keeps this order. A transaction that retires several bottles, also lot
  *   by lot as `pilot_commit_count` does, first locks all those bottles and then all their listings, each in order of id, before it
  *   changes the first one. A corrected year reaches the listings by a trigger for each statement that adds corrections. It locks them all
- *   in order of id first. It crosses no `save_listing`, because both hold the owner's account.
+ *   in order of id first. It crosses no `save_listing`, because both first hold the right to the collection (`scope_grants`).
  * Notices. `MARKET_NOTICES` go out through `notify` (Inbox), each about the listing and opening it. `enquiry_received` and
  *   `offer_received` also give the buyer as `p_by`, so that Inbox can hold back those of people whom the seller muted. The others give
  *   null there. When a buyer takes back an offer that waits, `forget_notice` takes its `offer_received` out of the seller's list. When
