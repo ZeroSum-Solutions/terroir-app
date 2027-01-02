@@ -53,9 +53,10 @@ describe("migration 0197", () => {
     expect(FORWARD_SQL_SUITES).toContain(`supabase/tests/${NAME}.sql`);
     const file = `supabase/migrations/down/${NAME}.down.sql`;
     expect(ROLLBACK_ROUNDTRIP_MIGRATIONS).toContainEqual(expect.objectContaining({ name: NAME, up: `supabase/migrations/${NAME}.sql`, down: file }));
-    // A later migration that replaces the same stock functions goes down before this one, so these end with the same list.
+    // A later migration that replaces the same stock functions goes down before this one, and so does one that replaces the bottle lines of those. So these
+    // end with the same list.
     const later = ROLLBACK_ROUNDTRIP_MIGRATIONS.find(pair => pair.name === NAME)?.unwind ?? [];
-    for (const down of later) expect(read(...down.split("/"))).toContain("function stock_internal.check_operation(");
+    for (const down of later) expect(read(...down.split("/"))).toMatch(/function (stock_internal\.check_operation|member_internal\.bottle_lines)\(/);
     for (const version of ["0175", "0176", "0178", "0193"]) expect(ROLLBACK_ROUNDTRIP_MIGRATIONS.find(pair => pair.name.startsWith(version))).toMatchObject({ unwind: [...later, file] });
   });
   it("tells the runbook reader the order, and that it can't be taken back once used", () => {

@@ -65,6 +65,13 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
   /** Something is open on one message, and must not move away from under the reader. */
   const isBusy = useCallback(() => list.current?.querySelector('[aria-expanded="true"]') != null, []);
 
+  /** The reader opened or closed a long message and stays at it, also when they were at the end and that isn't on the screen any more. */
+  const onTurn = useCallback(() => {
+    if (!atEnd.current || (end.current?.getBoundingClientRect().top ?? 0) <= window.innerHeight) return;
+    atEnd.current = false;
+    onEnd(false);
+  }, [onEnd]);
+
   useEffect(() => {
     const mark = end.current;
     if (!mark) return;
@@ -177,7 +184,7 @@ export function MessageList({ held, accountId, name, gone, isReadingOlder, older
             <Fragment key={message.messageId}>
               {isNewDay ? <li className={styles.day}>{day}</li> : null}
               <li data-message={message.messageId} data-mine={message.mine || undefined} tabIndex={-1} className="focus-ring">
-                <MessageItem message={message} time={time} accountId={accountId} name={by ? nameOf(by) : name} writer={isNamed ? by : null} inRoom={inRoom} isSeen={message.messageId === seenByOther} onDeleted={onDeleted} onApart={onApart} />
+                <MessageItem message={message} time={time} accountId={accountId} name={by ? nameOf(by) : name} writer={isNamed ? by : null} inRoom={inRoom} isSeen={message.messageId === seenByOther} onDeleted={onDeleted} onApart={onApart} onTurn={onTurn} />
               </li>
             </Fragment>
           );

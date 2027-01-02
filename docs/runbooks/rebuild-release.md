@@ -959,12 +959,25 @@ functions of 0235 and `give_notices` of 0233. No stored row changes. It holds `m
   and a statement may take 8. If a club has more than that (people going and waiting, added up over its coming tastings), its organisers first cancel some of them.
 - **The undo stops once a tasting was planned**, also a cancelled one, with `CLUB_EVENTS_DOWN_REQUIRES_NO_ROWS`.
 
+### Migration 0237 on a database in use
+
+0237 lets a person write down what they know of a bottle's past. It adds one empty table and one function for signed-in people, and replaces two functions that read a
+bottle's history. No stored row changes. It points new keys at `physical_bottles` and `actors`, and holds both for a moment: nobody can record stock then, join or change an account.
+
+- **A claim is the owner's word and never evidence.** It has no part in stock, in a listing or in a page that somebody else sees. Show it as their word wherever it is read.
+- **Nothing in `bottle_claims` is ever changed or deleted**, also when the profile closes. A row can hold words about other people, such as who gave the bottle. So
+  treat the table as private, and never copy it into a log or an export for somebody else.
+- **The undo stops once anybody said something**, with `BOTTLE_CLAIMS_DOWN_REQUIRES_NO_ROWS`. Its down file may stop with `55P03`: it has changed nothing then, run it again.
+- **Take 0237 back before 0228, 0227 or 0212.** It replaces what they made. The down files of 0228 and 0227 stop with `cannot change
+  return type of existing function`. Nothing stops the one of 0212: it drops both functions, and then a
+  claim can be written and not read.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235` and `0236`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235`, `0236` and `0237`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] Public sign-up is off in Auth: `GET /auth/v1/settings` answers `"disable_signup": true`, also after the last change to Auth's settings.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.

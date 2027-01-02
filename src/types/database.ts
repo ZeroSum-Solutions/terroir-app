@@ -534,6 +534,79 @@ export type Database = {
           },
         ]
       }
+      bottle_claims: {
+        Row: {
+          actor_id: string
+          bottle_id: string
+          claim_id: string
+          confidence: string | null
+          entry_id: string
+          kind: string | null
+          operation_key: string
+          owner_tenant_id: string
+          recorded_at: string
+          replaces: string | null
+          said_when: string | null
+          source: string | null
+          words: string | null
+        }
+        Insert: {
+          actor_id: string
+          bottle_id: string
+          claim_id: string
+          confidence?: string | null
+          entry_id?: string
+          kind?: string | null
+          operation_key: string
+          owner_tenant_id: string
+          recorded_at?: string
+          replaces?: string | null
+          said_when?: string | null
+          source?: string | null
+          words?: string | null
+        }
+        Update: {
+          actor_id?: string
+          bottle_id?: string
+          claim_id?: string
+          confidence?: string | null
+          entry_id?: string
+          kind?: string | null
+          operation_key?: string
+          owner_tenant_id?: string
+          recorded_at?: string
+          replaces?: string | null
+          said_when?: string | null
+          source?: string | null
+          words?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "bottle_claims_actor_id_fkey"
+            columns: ["actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bottle_claims_bottle_id_owner_tenant_id_fkey"
+            columns: ["bottle_id", "owner_tenant_id"]
+            referencedRelation: "physical_bottles"
+            referencedColumns: ["id", "owner_tenant_id"]
+          },
+          {
+            foreignKeyName: "bottle_claims_bottle_id_owner_tenant_id_fkey"
+            columns: ["bottle_id", "owner_tenant_id"]
+            referencedRelation: "pilot_stock_bottles"
+            referencedColumns: ["bottle_id", "owner_tenant_id"]
+          },
+          {
+            foreignKeyName: "bottle_claims_replaces_claim_id_bottle_id_fkey"
+            columns: ["replaces", "claim_id", "bottle_id"]
+            referencedRelation: "bottle_claims"
+            referencedColumns: ["entry_id", "claim_id", "bottle_id"]
+          },
+        ]
+      }
       bottle_closeouts: {
         Row: {
           actual_remaining_ml: number
@@ -9685,6 +9758,10 @@ export type Database = {
       reconcile_open_bottles_batch: {
         Args: { p_entries: Json }
         Returns: number
+      }
+      record_bottle_claim: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
       }
       record_pour: {
         Args: {

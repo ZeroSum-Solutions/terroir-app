@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
+import { WrittenText } from "@/components/terroir-ui/written-text";
 import { CLUB_REPORT_DAYS, clubsQuerySchema, eventsQuerySchema, type Seat } from "@/domains/pilot/clubs/port";
 import { askForAge } from "@/lib/pilot/age-visit";
 import { guarded } from "@/lib/pilot/guarded-link";
@@ -174,7 +175,7 @@ function TastingPage({ eventId, accountId, check, reading: { value: event, mark,
             />
           )}
           {isOldPart("run") ? null : <RunTasting event={event} isStarted={hasStarted} sender={senderOf("run")} onAsk={() => { drop(); reread(); }} onDone={(words) => { done({ part: "run", words }); reread(); }} />}
-          {event.about ? <p className={`${styles.written} text-body`}>{event.about}</p> : null}
+          {event.about ? <WrittenText text={event.about} className={`${styles.written} text-body`} /> : null}
           <Moved value={moved}>
             <EventWines
               event={event} said={last?.part === "wines" ? words : ""} problem={pressed === "wines" ? sender.problem : null}
@@ -216,7 +217,7 @@ function WhenAndWhere({ event, stage, isPast }: { event: Event; stage: string | 
         {stage ? <p className="font-medium">{stage}</p> : null}
         <p><span className="block text-body-lg font-semibold">{dayWords(time.startsLocal)}</span>{hoursWords(time)}</p>
         {area ? <p className="wrap-anywhere"><bdi>{area}</bdi></p> : null}
-        {address ? <p className={styles.written}>{address}</p> : isPast ? null
+        {address ? <WrittenText text={address} className={styles.written} /> : isPast ? null
           : <p className="text-ink-soft">{me?.place === "organiser" || me?.seat === "going" ? "There is no address yet." : "If there is an address, it shows here to people who have a seat."}</p>}
         {event.state === "cancelled" ? null : <p>{seatsWords(event, isPast)}</p>}
       </div>
