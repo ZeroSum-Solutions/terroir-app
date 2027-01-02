@@ -21,7 +21,7 @@ const WORDS = {
     searchLabel: "Search blocked people", clearSearchLabel: "Clear blocked people search", singular: "blocked person", plural: "blocked people",
   },
   mutes: {
-    title: "Muted people", about: "They are out of your lists, with any message request from them. A chat you are both in stays, but in a club’s room you don’t see what they write. They can’t tell.", empty: "You haven’t muted anyone.", older: "Show earlier mutes",
+    title: "Muted people", about: "They are out of your lists, with any message request from them. A chat you are both in stays, but in a club’s chat you don’t see what they write. They can’t tell.", empty: "You haven’t muted anyone.", older: "Show earlier mutes",
     since: "Muted", undo: "Unmute", undoing: "Unmuting…", undone: "Your mute has ended.", noun: "mute", command: "unmute", state: "muted", warning: null,
     searchLabel: "Search muted people", clearSearchLabel: "Clear muted people search", singular: "muted person", plural: "muted people",
   },
