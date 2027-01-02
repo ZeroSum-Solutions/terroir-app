@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { createInboxWorld, type InboxWorld } from "./fake";
 import { hands, refused, type Hands } from "./fake-hands";
-import { INBOX_HOURLY_ALLOWANCES } from "./port";
+import { INBOX_HOURLY_ALLOWANCES, INBOX_PAGE, INBOX_RECEIVED_DAYS } from "./port";
 
 /** The rules of chats with a producer's page in `pages.ts`. The live test will run the same ones on the local database. */
 function pageRules(createWorld: () => InboxWorld | Promise<InboxWorld>) {
@@ -253,6 +253,412 @@ function pageRules(createWorld: () => InboxWorld | Promise<InboxWorld>) {
       expect(await says(ana, chatId)).toEqual(["me: Do you ship?", "the page: We do", "the page: removed"]);
       expect((await cy.read({ view: "records" })).messages).toEqual([]);
       expect((await bo.read({ view: "records" })).messages).toMatchObject([{ chatId, text: "We do" }]);
+    });
+  });
+
+  describe("who is on the team", () => {
+    it("is asked each time: who leaves finds nothing, and who comes finds all of it", async () => {
+      const chatId = await answered();
+      await world.leaveTeam(pageId, cy);
+      await isGone(cy, chatId);
+      await refused(cy.ofPage(pageId), "PRODUCER_NOT_ON_TEAM");
+      expect(await cy.pages()).toEqual([]);
+      await world.joinTeam(pageId, di);
+      expect([await says(di, chatId), await di.ofPage(pageId), await di.pages()]).toEqual([["the person: Do you ship?", "bo: We do"], ["We do open"], [1]]);
+    });
+
+    it("closes the chat for good when the team ends, and a later team never learns of it", async () => {
+      const chatId = await answered();
+      await world.leaveTeam(pageId, bo);
+      await isGone(cy, chatId);
+      for (const later of [false, true]) {
+        if (later) await world.joinTeam(pageId, di);
+        expect([await says(ana, chatId), await ana.list("chats")]).toEqual([["me: Do you ship?", "the page: We do"], ["We do closed"]]);
+        await refused(ana.reply(chatId, "Hello"), "PRODUCER_NO_TEAM");
+      }
+      await isGone(di, chatId);
+      expect([await di.ofPage(pageId), await di.pages(), await di.received()]).toEqual([[], [0], []]);
+      // What the person writes now goes to the team that is there now.
+      const next = await ana.ask(pageId, "Anybody new?");
+      expect(next).toMatchObject({ state: "waiting" });
+      expect(next.chatId).not.toBe(chatId);
+      expect(await di.ofPage(pageId)).toEqual(["Anybody new? waiting"]);
+      // And goes on there, in the newer of the two.
+      expect(await ana.ask(pageId, "Hello?")).toMatchObject({ chatId: next.chatId });
+    });
+
+    it("closes a chat with somebody who has joined the team since, and opens it again when they leave", async () => {
+      const chatId = await answered();
+      await world.joinTeam(pageId, ana);
+      expect(await ana.chat(chatId)).toMatchObject({ chat: { other: { state: "page" }, state: "closed" } });
+      await refused(ana.reply(chatId, "Hello"), "INBOX_CLOSED");
+      await refused(ana.answer(chatId, "To myself"), "INBOX_NOT_FOUND");
+      expect([await ana.ofPage(pageId), await bo.ofPage(pageId)]).toEqual([[], ["We do closed"]]);
+      await refused(bo.answer(chatId, "Hello"), "INBOX_CLOSED");
+      await world.leaveTeam(pageId, ana);
+      expect(await ana.reply(chatId, "Back")).toMatchObject({ state: "open" });
+    });
+
+    it("is by person: who began a chat under an earlier profile doesn't find it on the team", async () => {
+      const chatId = await answered();
+      await world.close(ana.accountId);
+      const again = hands(world, await world.join({ accountId: ana.accountId }));
+      await world.joinTeam(pageId, again);
+      await isGone(again, chatId);
+      expect([await again.ofPage(pageId), await bo.ofPage(pageId)]).toEqual([[], ["We do closed"]]);
+    });
+
+    it("ends with a profile, and keeps the place of an account that is turned off", async () => {
+      const chatId = await answered();
+      await world.close(cy.accountId);
+      const again = hands(world, await world.join({ accountId: cy.accountId }));
+      await isGone(again, chatId);
+      await world.set(bo.accountId, { turnedOff: true });
+      expect((await ana.chat(chatId)).chat.state).toBe("open");
+      await world.set(bo.accountId, { turnedOff: false });
+      expect(await bo.ofPage(pageId)).toEqual(["We do open"]);
+      await world.close(bo.accountId);
+      expect((await ana.chat(chatId)).chat.state).toBe("closed");
+    });
+  });
+
+  describe("a page that is hidden or was claimed falsely", () => {
+    it("takes the answers from the person while it is hidden, and gives them back", async () => {
+      const chatId = await answered();
+      await world.hide(pageId);
+      expect(await ana.chat(chatId)).toMatchObject({ chat: { other: { state: "hidden_page", pageId }, state: "closed", unread: 0 } });
+      expect([await says(ana, chatId), await ana.list("chats"), await ana.counts()]).toEqual([["me: Do you ship?", "the page: removed"], ["removed closed"], [0, 0, 0]]);
+      await refused(ana.reply(chatId, "Hello"), "PRODUCER_NO_TEAM");
+      expect([await says(bo, chatId), await bo.ofPage(pageId)]).toEqual([["the person: Do you ship?", "bo: We do"], ["We do closed"]]);
+      expect((await bo.chat(chatId)).chat).toMatchObject({ as: { name: "Bodega Uno", hidden: true }, state: "closed" });
+      await refused(bo.answer(chatId, "Hello"), "PRODUCER_HIDDEN");
+      await refused(di.ofPage(pageId), "PRODUCER_NOT_FOUND");
+      await world.hide(pageId, false);
+      expect(await says(ana, chatId)).toEqual(["me: Do you ship?", "the page: We do"]);
+    });
+
+    it("leaves them to somebody who is on the team by then, as to any of the team who isn't suspended", async () => {
+      const chatId = await answered(), here = ["me: Do you ship?", "the page: We do"], gone = ["me: Do you ship?", "the page: removed"];
+      await world.joinTeam(pageId, ana);
+      await world.hide(pageId);
+      expect(await ana.chat(chatId)).toMatchObject({ chat: { other: { state: "hidden_page", pageId }, state: "closed", unread: 1 } });
+      expect([await says(ana, chatId), await ana.list("chats"), await ana.received()]).toEqual([here, ["We do closed"], []]);
+      await world.set(ana.accountId, { suspended: true });
+      expect(await says(ana, chatId)).toEqual(gone);
+      await world.set(ana.accountId, { suspended: false });
+      await world.leaveTeam(pageId, ana);
+      expect([await says(ana, chatId), await ana.received()]).toEqual([gone, [(await ana.chat(chatId)).messages[1].messageId]]);
+    });
+
+    it("never gives back what a false team wrote", async () => {
+      const chatId = await answered();
+      await world.takePage(pageId);
+      await isGone(bo, chatId);
+      await world.joinTeam(pageId, di);
+      expect(await ana.chat(chatId)).toMatchObject({ chat: { other: { state: "page", name: "Bodega Uno" }, state: "closed", unread: 0 } });
+      expect(await says(ana, chatId)).toEqual(["me: Do you ship?", "the page: removed"]);
+    });
+
+    it("takes what a false team wrote also when that had ended before it was found", async () => {
+      const chatId = await answered();
+      await world.leaveTeam(pageId, bo);
+      expect(await says(ana, chatId)).toEqual(["me: Do you ship?", "the page: We do"]);
+      await world.takePage(pageId);
+      expect(await says(ana, chatId)).toEqual(["me: Do you ship?", "the page: removed"]);
+    });
+
+    it("can be left while it is hidden", async () => {
+      const chatId = await answered();
+      await world.hide(pageId);
+      expect(await ana.leave(chatId)).toMatchObject({ outcome: "done" });
+    });
+  });
+
+  describe("blocks, mutes and consent", () => {
+    it("takes the chat from the one with the block, and nobody else notices", async () => {
+      const chatId = await answered();
+      for (const [by, of] of [[ana, bo], [bo, ana]]) {
+        await world.block(by, of);
+        await isGone(bo, chatId);
+        expect([await bo.ofPage(pageId), await bo.pages()]).toEqual([[], [0]]);
+        expect([(await ana.chat(chatId)).chat.state, await cy.ofPage(pageId), await cy.pages()]).toEqual(["open", ["We do open"], [1]]);
+        expect(await ana.withPage(pageId)).toMatchObject({ chatId, message: "at_once" });
+        await world.block(by, of, false);
+        expect(await bo.ofPage(pageId)).toEqual(["We do open"]);
+      }
+    });
+
+    it("keeps a block that stood when the person closed their profile", async () => {
+      const chatId = await answered();
+      await world.block(bo, ana);
+      await world.close(ana.accountId);
+      await world.block(bo, ana, false);
+      await isGone(bo, chatId);
+      expect(await cy.ofPage(pageId)).toEqual(["We do closed"]);
+    });
+
+    it("leaves what a muted person writes uncounted, and a chat that nobody answered out of the list", async () => {
+      const chatId = await asked();
+      await world.mute(bo, ana);
+      expect([await bo.ofPage(pageId), await bo.pages(), await cy.ofPage(pageId), await cy.pages()]).toEqual([[], [0], ["Do you ship? waiting"], [1]]);
+      // It closes nothing.
+      expect(await says(bo, chatId)).toEqual(["the person: Do you ship?"]);
+      await cy.answer(chatId, "We do");
+      await ana.reply(chatId, "Good");
+      expect([await bo.ofPage(pageId), await bo.pages(), await cy.pages()]).toEqual([["Good open"], [0], [1]]);
+      expect((await bo.chat(chatId)).chat.unread).toBe(0);
+    });
+
+    it("keeps an unanswered chat of a muted person out of the list once it is closed", async () => {
+      await asked();
+      await world.mute(bo, ana);
+      await world.close(ana.accountId);
+      expect([await bo.ofPage(pageId), await cy.ofPage(pageId)]).toEqual([[], ["Do you ship? closed"]]);
+    });
+
+    it("takes what somebody wrote from the team while their consent is withdrawn", async () => {
+      const waits = (await di.ask(pageId, "Open on Sunday?")).chatId, chatId = await answered();
+      await ana.see(chatId, (await ana.chat(chatId)).messages[1].messageId);
+      for (const who of [ana, di]) await world.set(who.accountId, { consent: "withdrawn" });
+      expect(await bo.chat(chatId)).toMatchObject({ chat: { other: { state: "hidden" }, state: "closed" }, seenByOther: null });
+      expect([await says(bo, chatId), await bo.ofPage(pageId)]).toEqual([["bo: We do"], ["We do closed"]]);
+      await refused(bo.answer(chatId, "Hello"), "INBOX_CLOSED");
+      await isGone(bo, waits);
+      for (const who of [ana, di]) await world.set(who.accountId, { consent: "given" });
+      expect([await says(bo, chatId), await bo.ofPage(pageId)]).toEqual([["the person: Do you ship?", "bo: We do"], ["We do open", "Open on Sunday? waiting"]]);
+    });
+
+    it("leaves the person their own chats, and the page's answers, while they withdrew consent", async () => {
+      const chatId = await answered();
+      await world.set(ana.accountId, { consent: "withdrawn" });
+      expect([(await ana.chat(chatId)).chat.state, await says(ana, chatId), await ana.list("chats")]).toEqual(["open", ["me: Do you ship?", "the page: We do"], ["We do open"]]);
+    });
+
+    it("closes the chat of somebody whose account is turned off, and doesn't name them", async () => {
+      const chatId = await answered();
+      await world.set(ana.accountId, { turnedOff: true });
+      expect((await bo.chat(chatId)).chat).toMatchObject({ state: "closed", other: { state: "former" } });
+      await refused(bo.answer(chatId, "Hello"), "INBOX_CLOSED");
+    });
+
+    it("has no chat for the team in which nobody answered and nothing is left to read", async () => {
+      const hidden = await di.ask(pageId, "Open on Sunday?");
+      await world.hide(hidden.messageId);
+      await isGone(bo, hidden.chatId);
+      const { chatId, messageId } = await ana.ask(pageId, "Do you ship?");
+      await ana.drop(messageId);
+      await isGone(bo, chatId);
+      expect([await bo.ofPage(pageId), await bo.pages(), await ana.list("chats")]).toEqual([[], [0], ["removed waiting"]]);
+      await ana.reply(chatId, "To Porto?");
+      expect(await says(bo, chatId)).toEqual(["the person: removed", "the person: To Porto?"]);
+    });
+  });
+
+  describe("leaving", () => {
+    it("is for the person, and the team goes on reading", async () => {
+      const chatId = await answered();
+      await refused(bo.leave(chatId), "INBOX_NOT_FOUND");
+      await refused(ana.sayNo(chatId), "INBOX_ANSWERED");
+      expect([await ana.leave(chatId), await ana.leave(chatId)]).toMatchObject([{ outcome: "done" }, { outcome: "unchanged" }]);
+      await refused(ana.chat(chatId), "INBOX_NOT_FOUND");
+      expect([await ana.list("chats"), await says(bo, chatId), await bo.ofPage(pageId)]).toEqual([[], ["the person: Do you ship?", "bo: We do"], ["We do closed"]]);
+      await refused(bo.answer(chatId, "Hello"), "INBOX_CLOSED");
+      expect(await ana.withPage(pageId)).toMatchObject({ chatId: null, message: "as_request" });
+      const next = await ana.ask(pageId, "Once more");
+      expect(next.chatId).not.toBe(chatId);
+      expect(await ana.list("chats")).toEqual(["Once more waiting"]);
+    });
+
+    it("comes with closing a profile, and joining again brings nothing back", async () => {
+      const chatId = await answered();
+      await world.close(ana.accountId);
+      const again = hands(world, await world.join({ accountId: ana.accountId }));
+      await refused(again.chat(chatId), "INBOX_NOT_FOUND");
+      expect(await again.list("chats")).toEqual([]);
+      expect(await bo.chat(chatId)).toMatchObject({ chat: { other: { state: "former" }, state: "closed", unread: 1 }, seenByOther: null });
+    });
+  });
+
+  describe("marks and lists", () => {
+    it("has one mark for the whole team, and tells the person nothing of it", async () => {
+      const chatId = await asked();
+      const [{ messageId }] = (await bo.chat(chatId)).messages;
+      expect([await bo.pages(), await cy.pages()]).toEqual([[1], [1]]);
+      expect([await bo.see(chatId, messageId), await cy.see(chatId, messageId)]).toMatchObject([{ outcome: "done" }, { outcome: "unchanged" }]);
+      expect([await bo.pages(), await cy.pages(), (await ana.chat(chatId)).seenByOther]).toEqual([[0], [0], null]);
+      const { messageId: answer } = await cy.answer(chatId, "We do");
+      expect([(await bo.chat(chatId)).seenByOther, await ana.counts()]).toEqual([null, [1, 0, 0]]);
+      await ana.see(chatId, answer);
+      expect([(await bo.chat(chatId)).seenByOther, await ana.counts()]).toEqual([answer, [0, 0, 0]]);
+      await refused(di.see(chatId, answer), "INBOX_NOT_FOUND");
+      await refused(ana.see(chatId, chatId), "INBOX_NOT_FOUND");
+    });
+
+    it("has marks that never move back, and that move before anybody has answered", async () => {
+      const first = await ana.ask(pageId, "Do you ship?");
+      expect(await ana.see(first.chatId, first.messageId)).toMatchObject({ outcome: "done" });
+      const second = await ana.ask(pageId, "To Porto");
+      await bo.see(first.chatId, second.messageId);
+      expect(await cy.see(first.chatId, first.messageId)).toMatchObject({ outcome: "unchanged" });
+      expect(await bo.pages()).toEqual([0]);
+    });
+
+    it("tells the team which of its answers the person has seen, and not while that has no name", async () => {
+      const chatId = await asked(), { messageId } = await bo.answer(chatId, "We do");
+      const later = await ana.reply(chatId, "Good");
+      await ana.see(chatId, later.messageId);
+      expect((await bo.chat(chatId)).seenByOther).toBe(messageId);
+      await world.set(ana.accountId, { nameHidden: true });
+      expect((await bo.chat(chatId)).seenByOther).toBeNull();
+    });
+
+    it("counts nothing that was removed as unread, and goes on counting in a chat that closed", async () => {
+      const first = await ana.ask(pageId, "Do you ship?"), { chatId } = first;
+      const { messageId } = await bo.answer(chatId, "We do");
+      const unread = async () => [(await ana.chat(chatId)).chat.unread, (await bo.chat(chatId)).chat.unread, await bo.pages(), await ana.counts()];
+      expect(await unread()).toEqual([1, 1, [1], [1, 0, 0]]);
+      await world.joinTeam(pageId, ana);
+      expect((await ana.chat(chatId)).chat.state).toBe("closed");
+      expect(await unread()).toEqual([1, 1, [1], [1, 0, 0]]);
+      await bo.drop(messageId);
+      await world.hide(first.messageId);
+      expect(await unread()).toEqual([0, 0, [0], [0, 0, 0]]);
+    });
+
+    it("has the time of its newest message, whatever became of that, for both sides", async () => {
+      const chatId = await answered(), last = await ana.reply(chatId, "Good");
+      const times = async () => [(await ana.chat(chatId)).chat.at, (await bo.chat(chatId)).chat.at];
+      await ana.drop(last.messageId);
+      expect(await times()).toEqual([last.at, last.at]);
+      await world.set(ana.accountId, { consent: "withdrawn" });
+      expect(await times()).toEqual([last.at, last.at]);
+    });
+
+    it("stands between the person's other chats, newest first", async () => {
+      await ana.write(di, "Hello");
+      const chatId = await answered();
+      const { chatId: ofTwo } = await di.write(ana, "Hi");
+      expect((await ana.read({ view: "chats" })).rows.map((row) => [row.chatId, row.other.state])).toEqual([[ofTwo, "member"], [chatId, "page"]]);
+      expect(await ana.counts()).toEqual([2, 0, 0]);
+    });
+
+    it("turns the pages of a long chat and of a long list", async () => {
+      const chatId = await answered();
+      for (let n = 0; n < INBOX_PAGE; n += 1) await bo.answer(chatId, `Answer ${n}`);
+      const newest = await ana.chat(chatId), older = await ana.chat(chatId, newest.next ?? "");
+      expect([newest.messages.length, older.messages.length, older.next]).toEqual([INBOX_PAGE, 2, null]);
+      for (let n = 0; n < INBOX_PAGE; n += 1) await (await person(`p${n}`)).ask(pageId, `Question ${n}`);
+      const first = await bo.read({ view: "page_chats", pageId }), rest = await bo.read({ view: "page_chats", pageId, after: first.next ?? "" });
+      expect([first.rows.length, first.rows[0].last, rest.rows.map((row) => row.chatId), rest.next]).toMatchObject([INBOX_PAGE, { text: "Question 49" }, [chatId], null]);
+      expect(await bo.pages()).toEqual([INBOX_PAGE + 1]);
+    });
+
+    it("names every page whose team they are on, in order of name, and no other", async () => {
+      const [other, first] = [await world.addPage("Casa Dos"), await world.addPage("Álamo Tres")];
+      for (const one of [other, first]) await world.joinTeam(one, bo);
+      await asked();
+      await world.hide(other);
+      expect((await bo.read({ view: "counts" })).pages).toEqual([{ pageId: first, name: "Álamo Tres", hidden: false, chats: 0 }, { pageId, name: "Bodega Uno", hidden: false, chats: 1 }, { pageId: other, name: "Casa Dos", hidden: true, chats: 0 }]);
+      expect((await ana.read({ view: "counts" })).pages).toEqual([]);
+      await refused(ana.ofPage(pageId), "PRODUCER_NOT_ON_TEAM");
+      await refused(ana.ofPage(other), "PRODUCER_NOT_FOUND");
+      await refused(ana.ofPage(ana.memberId), "PRODUCER_NOT_FOUND");
+    });
+
+    it("gives somebody who is suspended nothing of a team, and their own chats as before", async () => {
+      const chatId = await answered(), other = await world.addPage("Casa Dos");
+      await world.joinTeam(other, di);
+      const { chatId: own } = await bo.ask(other, "Hello");
+      await world.set(bo.accountId, { suspended: true });
+      const [{ messageId }, answer] = (await ana.chat(chatId)).messages;
+      for (const work of [bo.ofPage(pageId), bo.chat(chatId), bo.see(chatId, messageId), bo.answer(chatId, "Hello")]) await refused(work, "SAFETY_SUSPENDED");
+      expect([await bo.pages(), await says(bo, own)]).toEqual([[], ["me: Hello"]]);
+      await refused(ana.ofPage(pageId), "PRODUCER_NOT_ON_TEAM");
+      // Who may not read a team hears that first, also of one that they are not on.
+      await world.set(ana.accountId, { suspended: true });
+      for (const one of [pageId, ana.memberId]) await refused(ana.ofPage(one), "SAFETY_SUSPENDED");
+      expect(await ana.list("chats")).toEqual(["We do open"]);
+      await ana.leave(chatId);
+      expect(await ana.received()).toEqual([answer.messageId]);
+    });
+  });
+
+  describe("what is kept for a report", () => {
+    const rows = async (who: Hands) => (await who.read({ view: "received" })).rows;
+
+    it("is every answer in a chat that the person left, and every one that went with its page or its team, and never who wrote it", async () => {
+      const chatId = await answered(), { messageId } = (await ana.chat(chatId)).messages[1];
+      expect(await rows(ana)).toEqual([]);
+      await world.hide(pageId);
+      expect(await rows(ana)).toMatchObject([{ messageId, memberId: null, page: { state: "hidden_page", pageId } }]);
+      await world.hide(pageId, false);
+      expect(await rows(ana)).toEqual([]);
+      await world.takePage(pageId);
+      expect(await rows(ana)).toMatchObject([{ messageId, memberId: null, page: { state: "page", pageId, name: "Bodega Uno" } }]);
+      await bo.drop(messageId);
+      expect(await rows(ana)).toEqual([]);
+      await world.joinTeam(pageId, di);
+      const left = await ana.ask(pageId, "Hello"), last = await di.answer(left.chatId, "Hi");
+      await ana.leave(left.chatId);
+      expect(await rows(ana)).toMatchObject([{ messageId: last.messageId }]);
+      await world.later(24 * INBOX_RECEIVED_DAYS + 1);
+      expect(await rows(ana)).toEqual([]);
+    });
+
+    it("is what a block or a withdrawn consent takes from somebody on the team, and nothing that they never had", async () => {
+      const { chatId, messageId } = await ana.ask(pageId, "Do you ship?");
+      await bo.answer(chatId, "We do");
+      await world.block(bo, ana);
+      const later = await ana.reply(chatId, "Good");
+      expect([await rows(bo), await rows(cy)]).toMatchObject([[{ messageId, memberId: ana.memberId }], []]);
+      expect((await rows(bo))[0]).not.toHaveProperty("page");
+      await world.set(ana.accountId, { consent: "withdrawn" });
+      // Who joins now never had any of it.
+      await world.joinTeam(pageId, di);
+      expect([await bo.received(), await cy.received(), await di.received()]).toEqual([[messageId], [later.messageId, messageId], []]);
+      // A second block or withdrawal counts from the first.
+      await world.block(bo, ana);
+      await world.set(ana.accountId, { consent: "withdrawn" });
+      expect([await bo.received(), await cy.received(), await di.received()]).toEqual([[messageId], [later.messageId, messageId], []]);
+      await world.set(cy.accountId, { suspended: true });
+      expect([await bo.received(), await cy.received()]).toEqual([[messageId], []]);
+      await world.set(cy.accountId, { suspended: false });
+      await world.leaveTeam(pageId, bo);
+      expect([await bo.received(), await cy.received(), await ana.received()]).toEqual([[], [], []]);
+    });
+
+    it("says of a profile that has closed since, or whose account is turned off, only that there is none", async () => {
+      await asked();
+      await world.set(ana.accountId, { consent: "withdrawn", turnedOff: true });
+      expect(await rows(bo)).toMatchObject([{ memberId: null }]);
+      await world.set(ana.accountId, { turnedOff: false });
+      expect(await rows(bo)).toMatchObject([{ memberId: ana.memberId }]);
+      await world.close(ana.accountId);
+      expect(await rows(bo)).toMatchObject([{ memberId: null }]);
+    });
+
+    it("holds nothing for a later team, or for somebody who comes back to the team after a block", async () => {
+      const chatId = await answered();
+      await world.leaveTeam(pageId, cy);
+      await ana.reply(chatId, "While Cy is away");
+      await world.block(cy, ana);
+      await world.joinTeam(pageId, cy);
+      expect(await cy.received()).toEqual([]);
+      await world.leaveTeam(pageId, bo);
+      // Bo was on the team that had the chat, and di wasn't.
+      for (const one of [bo, di]) await world.joinTeam(pageId, one);
+      for (const one of [bo, di]) await world.block(one, ana);
+      expect([await bo.received(), await di.received()]).toEqual([[], []]);
+    });
+
+    it("goes by the block that stands now, and not by one that was lifted", async () => {
+      const chatId = await answered();
+      await world.block(bo, ana);
+      const { messageId } = await ana.reply(chatId, "Good");
+      await world.block(ana, bo);
+      expect(await bo.received()).not.toContain(messageId);
+      await world.block(bo, ana, false);
+      expect(await bo.received()).toContain(messageId);
     });
   });
 }
