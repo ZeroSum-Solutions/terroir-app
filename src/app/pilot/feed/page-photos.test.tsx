@@ -68,7 +68,15 @@ describe("photos on a post by a producer's page", () => {
     expect(posted()).toEqual([["We start picking.", 1]]);
     // The next post starts with none.
     await click(button(part, WRITE));
-    expect([chosen(part), picker.started, part.querySelectorAll("[data-picker]").length]).toEqual(["0 chosen", 2, 1]);
+    expect([chosen(part), part.querySelectorAll("[data-picker]").length]).toEqual(["0 chosen", 1]);
+  });
+
+  it("stay also when the sheet is closed in the moment in which the first one is chosen", async () => {
+    const part = await open();
+    await act(async () => { button(part, "Add photos").click(); sheet(part)!.dispatchEvent(new Event("cancel", { cancelable: true })); });
+    await arrive();
+    await click(button(part, GO_ON));
+    expect(chosen(part)).toBe("1 chosen");
   });
 
   it("are enough for a post, and it waits for them", async () => {

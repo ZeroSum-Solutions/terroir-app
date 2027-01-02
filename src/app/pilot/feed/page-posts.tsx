@@ -88,13 +88,19 @@ function WriteAs({ pageId, name, mayWrite, accountId, cleared, onChanged, onEmpt
   function close() {
     setIsOpen(false);
     if (mayBeThere.current) { mayBeThere.current = draft.writing.stuck !== null; onChanged(); }
+  }
+  function open() {
+    // Who can read it was chosen for words that are gone. Not asked when it closes: a photo chosen in that moment isn't in the draft yet.
     if (!draft.writing.stuck && !draft.isDirty) draft.clear();
+    setIsShared(false);
+    setApart((was) => was ?? document.createElement("div"));
+    setIsOpen(true);
   }
   // The photos stand first either way, so they stay for somebody who can write for the page again.
   if (!mayWrite) return <>{photos}{draft.text.trim() === "" ? null : <WordsToCopy why={OVER} text={draft.text} held={draft.held} onDone={() => { draft.clear(); onEmpty(); }} />}</>;
   return <>{photos}
     <div className="grid justify-items-start gap-sm">
-      <PressButton ref={opener} tone="primary" aria-haspopup="dialog" className="wrap-anywhere" onClick={() => { setIsShared(false); setApart((was) => was ?? document.createElement("div")); setIsOpen(true); }}>{draft.isDirty ? "Go on with your post" : title}</PressButton>
+      <PressButton ref={opener} tone="primary" aria-haspopup="dialog" className="wrap-anywhere" onClick={open}>{draft.isDirty ? "Go on with your post" : title}</PressButton>
       {isOpen ? null : draft.held}
       <div role="status" className="empty:hidden">{isShared ? <p className={OK_NOTICE}>The post is shared.</p> : null}</div>
       {isOpen ? (
