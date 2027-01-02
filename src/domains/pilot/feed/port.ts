@@ -9,7 +9,7 @@ import { editionIdSchema, namedWineSchema, pickedWineSchema, VINTAGE_MAX, VINTAG
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 
 /**
- * Feed port, lane L9: posts, comments, likes, and following wines and producers. It is also the request to lane S for the
+ * Feed port, lane L9: posts, comments, likes, and following producers. It is also the request to lane S for the
  * migrations `posts` and `comments_reactions`. The schemas say what goes in and comes out. What the database must do beyond
  * them stands beside the schema it belongs to. The functions are listed at the end, and `./rules` holds the decisions.
  *
@@ -41,6 +41,7 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   What these refuse with a code that isn't below is FEED_NOT_FOUND. The post never becomes `only_me`: FEED_REQUEST_INVALID. A
  *   page that a moderator hid takes its posts along for everybody but its team, and a team that lost the page over a false claim
  *   takes them along for everybody.
+ * FOLLOWING A WINE is watching it, in `story/port.ts`: who watches what, and how much of its story is new. Nothing here stores it again.
  * WHOSE IT IS. Posts, comments, likes and follows hold the member id. When a profile closes, by any path, everything here that
  *   belongs to it, except what was written for a page, is deleted in the same transaction. The result is the same as if its owner
  *   had done it one by one: with the profile gone, nobody could take it down any more. So "Former member" never stands beside a
@@ -67,8 +68,8 @@ const words = (most: number) => z.string().trim().min(1).max(most)
 /** What can be liked, commented on or reported here, named as `can_see` names it. */
 export const feedItemSchema = z.strictObject({ kind: z.enum(["post", "comment"]), id });
 export type FeedItem = z.infer<typeof feedItemSchema>;
-/** What can be followed here. A person is followed through `people/port.ts`. */
-export const followTargetSchema = z.strictObject({ kind: z.enum(["wine_page", "producer_page"]), id });
+/** What can be followed here. A person is followed through `people/port.ts`, and a wine is watched through `story/port.ts`. */
+export const followTargetSchema = z.strictObject({ kind: z.literal("producer_page"), id });
 export type FollowTarget = z.infer<typeof followTargetSchema>;
 
 /* ---------------------------------------------------------------- What a person sends */
@@ -136,11 +137,11 @@ export const feedCommandSchema = z.discriminatedUnion("kind", [
   /** It goes by the person's own row alone: the answer is the same for any id, real or not. */
   z.strictObject({ kind: z.literal("unlike"), item: feedItemSchema }),
   /**
-   * Action `follow`, no kind: the allowance that `member_follows` made. A target that can't be opened is FEED_NOT_FOUND. Somebody who
-   * follows a wine by any of its `wine_ids` gets no second row.
+   * Action `follow`, no kind: the allowance that `member_follows` made. A target that can't be opened is FEED_NOT_FOUND. A second one
+   * changes nothing.
    */
   z.strictObject({ kind: z.literal("follow"), target: followTargetSchema }),
-  /** Ends every follow that the person has of any of the `wine_ids`, hidden page or not. The answer is the same for any id, real or not. */
+  /** It goes by the person's own row alone, hidden page or not. The answer is the same for any id, real or not. */
   z.strictObject({ kind: z.literal("unfollow"), target: followTargetSchema }),
 ]);
 export type FeedCommand = z.infer<typeof feedCommandSchema>;
@@ -240,7 +241,7 @@ export const feedQuerySchema = z.discriminatedUnion("view", [
   /** Every post the reader may see. With years: those with a wine of a vintage from the one to the other, both included. */
   z.strictObject({ view: z.literal("latest"), fromYear: year, toYear: year, after })
     .refine(({ fromYear, toYear }) => fromYear === undefined || toYear === undefined || fromYear <= toYear),
-  /** Posts by people and producers the reader follows, or with a wine they follow. Not their own. */
+  /** Posts by people and producers the reader follows, or with a wine they watch. Not their own. */
   z.strictObject({ view: z.literal("following"), after }),
   /** One person's posts, one producer's, and those with one wine. An id that nobody has answers like one with nothing to see. */
   z.strictObject({ view: z.literal("person"), id: memberIdSchema, after }),
@@ -259,7 +260,7 @@ export type FeedView = FeedQuery["view"];
 /** For `openConsumerReader`. But `post` and `person` can be the reader's own, so they are for `readOwnFirst`. The other four are for `openAccountReader`. */
 export const SIGNED_OUT_VIEWS = ["latest", "person", "producer", "wine", "post", "comments"] as const satisfies readonly FeedView[];
 
-/** Hidden ones are in it too: they are still the person's own words. Wines and targets are the stored ids, merged and hidden ones too. Newest first. */
+/** Hidden ones are in it too: they are still the person's own words. Wines and pages are the stored ids, merged and hidden ones too. Newest first. */
 const recordSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("post"), postId: id, asPage: id.nullable(), audience: audienceSchema, text: storedWords.nullable(),
@@ -279,11 +280,8 @@ export const FEED_VIEWS = {
   ]),
   comments: pageOf(commentSchema, ROWS_PAGE),
   follow: z.strictObject({ target: followTargetSchema, iFollow: z.boolean() }),
-  /** A wine or a page that nobody can open now is left out. Two that were merged are one, since the first. Nobody sees what somebody else follows. */
-  follows: pageOf(z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("wine_page"), wine: namedWineSchema, since: at }),
-    z.strictObject({ kind: z.literal("producer_page"), pageId: id, name: z.string().min(1), since: at }),
-  ]), ROWS_PAGE),
+  /** A page that nobody can open now is left out. Nobody sees what somebody else follows. */
+  follows: pageOf(z.strictObject({ kind: z.literal("producer_page"), pageId: id, name: z.string().min(1), since: at }), ROWS_PAGE),
   records: pageOf(recordSchema, ROWS_PAGE),
 } as const satisfies Record<FeedView, z.ZodType>;
 export type FeedRead<V extends FeedView> = z.infer<(typeof FEED_VIEWS)[V]>;
@@ -346,7 +344,7 @@ export interface FeedPort {
 /**
  * To `authenticated`. The person is read from the verified token. A command takes the operation key and then what its schema
  * above holds, and answers `feedReceiptSchema`. A read answers `feedViewAnswerSchema` of its view.
- *   In `posts`: create_post, change_post, change_audience, delete_post, follow_page, unfollow_page (also for producers later);
+ *   In `posts`: create_post, change_post, change_audience, delete_post, follow_page, unfollow_page;
  *     read_feed (the five lists of posts), read_post, read_followed_pages (`follow` and `follows`), read_feed_records.
  *   In `comments_reactions`: add_comment, delete_comment, like_item, unlike_item; read_comments. Until then `likes` and
  *     `comments` are 0 and a deleted post is FEED_NOT_FOUND.
@@ -364,6 +362,11 @@ export interface FeedPort {
  *   `producer`; `canChange` is false there until change_audience takes them. All the rest comes in later migrations: the other
  *   commands and views, years and notices. What was written before there are notices gives none. Until its own is there, each is
  *   SAFETY_NOT_OPEN, also for a visitor, and never left out in silence: a post with a page is refused, not saved without it.
+ * LIKES have a step of their own. One row holds the person, the item and the time, and nobody reads the rows but to count them: every
+ *   answer with a post or a comment gives `likes` in place of the 0 that it gives now, also to a visitor, with `mine` false. An index by
+ *   item finds them, so a page of posts costs the same however many likes there are elsewhere. `like` is the same whether the row is
+ *   new or was there, and so is `unlike`. One's own may be liked, and a page's post by its team. Both count, and neither gives a notice.
+ *   Deleting an item takes its likes along, and a profile that closes takes those it gave. What a moderator hides keeps them.
  *
  * SAFETY learns two kinds, both switched off until their matrix rows are green. `can_see`, `could_open`, `item_facts` and
  *   `is_party` take `post` and then `comment`, by `./rules`. `item_facts` gives a post's words, then a line for each wine as an

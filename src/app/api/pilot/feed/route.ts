@@ -1,7 +1,7 @@
 import { commandFeed } from "./feed-http";
 import { readFeed } from "./feed-reads";
 
-/** Feed: posts and the comments below them, for members and for everyone. Likes, following wines and a change of words are not open yet. */
+/** Feed: posts and the comments below them, for members and for everyone. Likes, following producers and a change of words are not open yet. */
 export async function GET(request: Request): Promise<Response> {
   return readFeed(request);
 }

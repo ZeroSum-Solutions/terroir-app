@@ -117,7 +117,7 @@ describe("what a person does with a post", () => {
   });
 
   it("says of what has no function yet that it isn't open, also to a visitor", async () => {
-    const item = { kind: "post", id: postId }, target = { kind: "wine_page", id: third };
+    const item = { kind: "post", id: postId }, target = { kind: "producer_page", id: third };
     const later = [
       { kind: "like", item }, { kind: "unlike", item }, { kind: "follow", target }, { kind: "unfollow", target },
       { kind: "change_post", postId, expectedVersion: 1, text: "Other words.", wines: [], shownWines: [], photos: null },
@@ -309,7 +309,7 @@ describe("reading the feed", () => {
     }
   });
 
-  it.each(["?view=following", `?view=person&id=${memberId}`, `?view=follow&kind=wine_page&id=${third}`, "?view=follows", "?view=records"])("isn't open yet: %s", async (query) => {
+  it.each(["?view=following", `?view=person&id=${memberId}`, `?view=follow&kind=producer_page&id=${third}`, "?view=follows", "?view=records"])("isn't open yet: %s", async (query) => {
     await signIn();
     expect(await get(query, saidYes())).toMatchObject({ status: 403, code: "SAFETY_NOT_OPEN" });
     expect(calls).toEqual([]);
