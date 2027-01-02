@@ -1,4 +1,5 @@
 import type { Audience } from "@/domains/pilot/people/port";
+import type { ProducerRole } from "@/domains/pilot/producers/port";
 import type { ItemKind } from "@/domains/pilot/safety/port";
 import type { NamedWine } from "@/domains/pilot/wines/port";
 
@@ -32,12 +33,20 @@ export interface InboxWorld {
   /** `others`: an organiser put this person out. */
   leaveClub(clubId: string, person: Joined, by?: "self" | "others"): Promise<void>;
   closeClub(clubId: string): Promise<void>;
-  /** `can_see` says no to this message, wine page, club or thing a notice is about, or yes again: as when a moderator hides it. */
+  /** A producer's page that nobody runs. Answers its id. */
+  addPage(name?: string): Promise<string>;
+  /** The first one on a team is its manager, whatever `role` says. */
+  joinTeam(pageId: string, person: Joined, role?: ProducerRole): Promise<void>;
+  /** When the last manager leaves, the team ends. */
+  leaveTeam(pageId: string, person: Joined): Promise<void>;
+  /** A moderator finds that the claim of the page's newest team was false: it ends, and what it wrote goes with it. */
+  takePage(pageId: string): Promise<void>;
+  /** `can_see` says no to this message, wine page, club, producer's page or thing a notice is about, or yes again: as when a moderator hides it. */
   hide(id: string, yes?: boolean): Promise<void>;
   /** Makes something that everybody can see, for a notice to be about. Null while this world has no table for it. */
   addThing(kind: ItemKind): Promise<string | null>;
-  /** The switch of the kind `message`. */
-  switchOn(on: boolean): Promise<void>;
+  /** The switch of a kind, `message` unless another is named. */
+  switchOn(on: boolean, kind?: "message" | "producer_page"): Promise<void>;
   /** Time passes. The database world moves back the times it stored. */
   later(hours: number): Promise<void>;
   /** `open_chat`. Fails with INBOX_NOT_FOUND when either profile is closed. */

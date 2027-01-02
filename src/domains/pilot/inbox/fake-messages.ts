@@ -12,6 +12,8 @@ export function createMessages({ profileOf }: People) {
   let rows: MessageRow[] = [];
   const wines = new Map<string, NamedWine>();
   const photos = new Map</* the photo */ string, /* its account */ string>();
+  /** Photos on what somebody wrote as a producer's page. They have no other use, or that would tell who it was. */
+  const onAnswers = new Set<string>();
   /** What a moderator hid. */
   const hidden = new Set<string>();
   const isRemoved = (row: MessageRow) => row.deleted || hidden.has(row.messageId);
@@ -29,11 +31,13 @@ export function createMessages({ profileOf }: People) {
       return { wineId, editionId };
     },
     /** What `send` asks last, before anything is stored. */
-    assertCanHold(me: Profile, { wine, photos: attached }: Sent): void {
-      if (attached.some(({ mediaId }) => photos.get(mediaId) !== me.accountId)) refuse("MEDIA_NOT_FOUND");
+    assertCanHold(me: Profile, { wine, photos: attached }: Sent, asPage = false): void {
+      const isTaken = (mediaId: string) => (asPage ? rows.some((row) => row.photos.some((photo) => photo.mediaId === mediaId)) : onAnswers.has(mediaId));
+      if (attached.some(({ mediaId }) => photos.get(mediaId) !== me.accountId || isTaken(mediaId))) refuse("MEDIA_NOT_FOUND");
       if (wine && !wineAt(wine)) refuse("INBOX_WINE_NOT_FOUND");
     },
-    add(by: Profile, chatId: string, at: string, { text, wine, photos: attached }: Sent): MessageRow {
+    add(by: Profile, chatId: string, at: string, { text, wine, photos: attached }: Sent, asPage = false): MessageRow {
+      if (asPage) for (const { mediaId } of attached) onAnswers.add(mediaId);
       const row = { messageId: crypto.randomUUID(), chatId, by: by.memberId, at, deleted: false, text, wine, photos: attached };
       rows = [...rows, row];
       return row;

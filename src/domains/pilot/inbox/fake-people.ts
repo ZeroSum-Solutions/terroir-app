@@ -7,16 +7,17 @@ import { INBOX_HOURLY_ALLOWANCES, isInboxRefusal, type InboxResult } from "./por
 
 /** What stands between a reader and somebody else. */
 type Apart = { blockedSince: string | null; muted: boolean };
-/** `closed`: whether consent was withdrawn then, and who stood apart. What people do after that doesn't change it. */
+/** `closed`: since when consent was withdrawn then, if it was, and who stood apart. What people do after that doesn't change it. */
 export type Profile = {
-  memberId: string; accountId: string; handle: string; displayName: string; audience: Audience; closed: { withdrawn: boolean; apart: Map<string, Apart> } | null;
+  memberId: string; accountId: string; handle: string; displayName: string; audience: Audience; closed: { withdrawnSince: string | null; apart: Map<string, Apart> } | null;
 };
-type Account = Standing & { accountId: string; answers: Map<string, { asked: string; result: InboxResult }>; uses: { action: string; micros: number }[] };
+type Account = Standing & { accountId: string; withdrawnSince: string | null; answers: Map<string, { asked: string; result: InboxResult }>; uses: { action: string; micros: number }[] };
 type PeopleWorld = Pick<InboxWorld, "addAccount" | "join" | "set" | "setAudience" | "follow" | "block" | "mute" | "switchOn" | "later">;
 
 /** The people of `./fake`: what other lanes know of them, and the time. */
 export function createPeople(clock: () => number) {
-  let [ahead, last, switchedOn] = [0, 0, true];
+  let [ahead, last] = [0, 0];
+  const switchedOn = { message: true, producer_page: true };
   const now = () => clock() + ahead;
   const accounts = new Map<string, Account>();
   const profiles = new Map<string, Profile>();
@@ -31,7 +32,8 @@ export function createPeople(clock: () => number) {
   const profileOf = (memberId: string) => profiles.get(memberId) ?? refuse("INBOX_NOT_FOUND");
   const accountOf = (profile: Profile) => accounts.get(profile.accountId) ?? refuse("SETUP_AUTH_REQUIRED");
   const joined = (accountId: string) => [...profiles.values()].find((profile) => profile.accountId === accountId && profile.closed === null) ?? refuse("PEOPLE_NOT_JOINED");
-  const withdrawn = (profile: Profile) => profile.closed?.withdrawn ?? accountOf(profile).consent === "withdrawn";
+  const withdrawnSince = (profile: Profile) => (profile.closed ?? accountOf(profile)).withdrawnSince;
+  const withdrawn = (profile: Profile) => withdrawnSince(profile) !== null;
   /** This member id is not joined: for good, or while the account is turned off. */
   const gone = (profile: Profile) => profile.closed !== null || accountOf(profile).turnedOff;
   function apartNow(reader: string, other: string): Apart {
@@ -57,14 +59,14 @@ export function createPeople(clock: () => number) {
     account.uses = account.uses.filter((use) => use.micros > micros - HOUR);
     const refusal = actRefusal({
       signedIn: true, joined: true, ageConfirmed: account.ageConfirmed, consented: account.consent === "given", suspended: account.suspended,
-      switchedOn: switchedOn || action === "accept_chat", underAllowance: account.uses.filter((use) => use.action === action).length < INBOX_HOURLY_ALLOWANCES[action],
+      switchedOn: switchedOn.message || action === "accept_chat", underAllowance: account.uses.filter((use) => use.action === action).length < INBOX_HOURLY_ALLOWANCES[action],
     });
     if (refusal !== null) return isInboxRefusal(refusal) ? refuse(refusal) : refuse("INBOX_REQUEST_INVALID");
     return () => { account.uses = [...account.uses, { action, micros }]; };
   }
 
   async function addAccount(accountId: string = crypto.randomUUID()): Promise<string> {
-    accounts.set(accountId, { accountId, ageConfirmed: true, consent: "given", suspended: false, nameHidden: false, turnedOff: false, answers: new Map(), uses: [] });
+    accounts.set(accountId, { accountId, ageConfirmed: true, consent: "given", suspended: false, nameHidden: false, turnedOff: false, withdrawnSince: null, answers: new Map(), uses: [] });
     return accountId;
   }
   const world: PeopleWorld = {
@@ -72,13 +74,17 @@ export function createPeople(clock: () => number) {
     async join({ accountId = crypto.randomUUID(), handle, displayName, audience = "members" } = {}) {
       if (!accounts.has(accountId)) await addAccount(accountId);
       // Joining asks for both. A moderator had hidden the name of the profile before.
-      Object.assign(accounts.get(accountId) ?? {}, { ageConfirmed: true, consent: "given", nameHidden: false });
+      Object.assign(accounts.get(accountId) ?? {}, { ageConfirmed: true, consent: "given", withdrawnSince: null, nameHidden: false });
       const memberId = crypto.randomUUID();
       const name = handle ?? `m_${memberId.slice(0, 8)}`;
       profiles.set(memberId, { memberId, accountId, handle: name, displayName: displayName ?? `Name of ${name}`, audience, closed: null });
       return { accountId, memberId };
     },
-    async set(accountId, change) { Object.assign(accounts.get(accountId) ?? refuse("SETUP_AUTH_REQUIRED"), change); },
+    async set(accountId, change) {
+      const account = accounts.get(accountId) ?? refuse("SETUP_AUTH_REQUIRED");
+      Object.assign(account, change);
+      account.withdrawnSince = account.consent === "withdrawn" ? account.withdrawnSince ?? moment() : null;
+    },
     async setAudience({ memberId }, audience) { profileOf(memberId).audience = audience; },
     async follow(from, to, yes = true) { put(follows, pair(from.memberId, to.memberId), yes === true); },
     async block(by, of, yes = true) {
@@ -90,22 +96,22 @@ export function createPeople(clock: () => number) {
       }
     },
     async mute(by, of, yes = true) { put(mutes, pair(by.accountId, of.accountId), yes); },
-    async switchOn(on) { switchedOn = on; },
+    async switchOn(on, kind = "message") { switchedOn[kind] = on; },
     async later(hours) { ahead += hours * 3_600_000; },
   };
   return {
-    world, now, moment, profileOf, accountOf, joined, withdrawn, gone, nameOf, assertStanding, assertCanAct,
+    world, now, moment, profileOf, accountOf, joined, withdrawn, withdrawnSince, gone, nameOf, assertStanding, assertCanAct,
     account: (accountId: string | null) => accounts.get(accountId ?? "") ?? refuse("SETUP_AUTH_REQUIRED"),
-    isOn: () => switchedOn,
+    isOn: (kind: keyof typeof switchedOn) => switchedOn[kind],
     follows: (from: Profile, to: Profile) => follows.has(pair(from.memberId, to.memberId)),
     canOpen: (profile: Profile) => profile.audience !== "only_me" && nameOf(profile).state === "member",
     /** In a chat of two. A profile that has closed is never blocked. */
     blocked: (one: Profile, other: Profile) => one.closed === null && other.closed === null && apartNow(one.accountId, other.accountId).blockedSince !== null,
     muted: (by: Profile, of: Profile) => mutes.has(pair(by.accountId, of.accountId)),
-    /** In a room, where what stood when a profile closed stays. */
+    /** In a room and in a chat with a page, where what stood when a profile closed stays. */
     apart: (reader: Profile, writer: Profile): Apart => (writer.closed ? writer.closed.apart.get(reader.accountId) ?? { blockedSince: null, muted: false } : apartNow(reader.accountId, writer.accountId)),
     close(profile: Profile): void {
-      profile.closed = { withdrawn: withdrawn(profile), apart: new Map([...accounts.keys()].map((reader) => [reader, apartNow(reader, profile.accountId)])) };
+      profile.closed = { withdrawnSince: withdrawnSince(profile), apart: new Map([...accounts.keys()].map((reader) => [reader, apartNow(reader, profile.accountId)])) };
       for (const key of follows) if (key.includes(profile.memberId)) follows.delete(key);
       accountOf(profile).answers.clear();
     },
