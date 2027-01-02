@@ -26,6 +26,8 @@ export function usePagePhotos(page: Page | null, newest: Page | null, problem: (
   const [picked, setPicked] = useState<Picked>();
   /** The opened ones that are taken away, and why. It is settled when they go, whatever a later read says of them. */
   const [gone, setGone] = useState<Record<string, "asked" | "own">>({});
+  /** While nothing can be saved, the picker doesn't say what is taken away. This is what the form had asked for until then. */
+  const [askedFor, setAskedFor] = useState<readonly string[] | null>(null);
   /** The last save that was refused for a photo, and what was known of the page then. */
   const [refusal, setRefusal] = useState<{ save: Save; before: Page | null } | null>(null);
   const refused = problem?.code === "MEDIA_NOT_FOUND" && problem.command.kind === "save_page" ? problem.command : null;
@@ -44,11 +46,13 @@ export function usePagePhotos(page: Page | null, newest: Page | null, problem: (
     /** What a save sends. */ listed: picked && { ...picked, shown: picked.shown.filter((mediaId) => gone[mediaId] !== "asked") },
     /** Answers whether there is something to save now. */
     pick(photos: AttachedPhotos | null): boolean {
+      const asks = askedFor ?? lost;
       setPicked(photos);
-      if (photos) setGone((before) => Object.fromEntries(missingFrom(photos.photos, opened).map((mediaId) => [mediaId, before[mediaId] ?? (lost.includes(mediaId) ? "asked" : "own")])));
+      setAskedFor(photos ? null : asks);
+      if (photos) setGone((before) => Object.fromEntries(missingFrom(photos.photos, opened).map((mediaId) => [mediaId, before[mediaId] ?? (asks.includes(mediaId) ? "asked" : "own")])));
       return isOther(photos);
     },
     /** The photos are as they were opened, or the form stands on a newer page. */
-    startOver() { setPicked(undefined); setGone({}); setRefusal(null); },
+    startOver() { setPicked(undefined); setGone({}); setRefusal(null); setAskedFor(null); },
   };
 }

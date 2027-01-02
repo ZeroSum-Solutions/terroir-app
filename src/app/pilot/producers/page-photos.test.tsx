@@ -200,6 +200,51 @@ describe("the photos in the form of a page", () => {
       expect([sent()[1]?.shown, alertText(), await onPage()]).toEqual([[gate, cellar, barrels], null, [gate, barrels]]);
     });
 
+    /** Nothing can be saved until what this answers is called. */
+    const blocked = {
+      "an upload runs": async () => {
+        let arrive: () => void = () => undefined;
+        server.upload = new Promise((resolve) => { arrive = resolve; });
+        await choose();
+        return async () => { arrive(); await arrived(); };
+      },
+      "a description can't be stored": async () => {
+        await type(words()[0], "Our\tgate");
+        return () => type(words()[0], "Our gate");
+      },
+    };
+    it.each(Object.entries(blocked))("keeps to what a photo went for when it went while %s", async (_what, block) => {
+      await type(words()[0], "Our gate");
+      await server.world.deletePhoto(vines);
+      await server.world.setStanding(bo.accountId, { consented: false });
+      await submit();
+      expect(status()).toContain("Photo 2, photo 3 and photo 4 aren’t available now. Remove them, then save.");
+      // The form asked for these, and both are there again before the save.
+      const ready = await block();
+      for (const label of ["Remove photo 4", "Remove photo 3", "Remove photo 2"]) await pressLabelled(label);
+      await server.world.setStanding(bo.accountId, { consented: true });
+      await comeBack();
+      await ready();
+      expect(status().join(" ")).not.toContain("deleted for good");
+      await submit();
+      expect([sent().at(-1)?.shown, (await onPage()).filter((mediaId) => [gate, cellar, barrels].includes(mediaId))]).toEqual([[gate], [gate, cellar, barrels]]);
+    });
+
+    it.each(Object.entries(blocked))("deletes what the person took away while %s, also when it is hidden before that ends", async (_what, block) => {
+      await type(words()[0], "Our gate");
+      await server.world.deletePhoto(vines);
+      await submit();
+      await pressLabelled("Remove photo 4");
+      const ready = await block();
+      await pressLabelled("Remove photo 2");
+      await server.world.setStanding(bo.accountId, { consented: false });
+      await comeBack();
+      await ready();
+      expect(status().join(" ")).toContain("When you save, the photo you removed will be deleted for good.");
+      await submit();
+      expect([sent().at(-1)?.shown, (await onPage()).includes(cellar)]).toEqual([[gate, cellar, barrels], false]);
+    });
+
     it("sends the same save again while nobody knows what became of it, also when a hidden photo is back", async () => {
       await type(words()[0], "Our gate");
       await goAway();
@@ -347,6 +392,21 @@ describe("the photos in the form of a page", () => {
     expect(words()[1].value).toBe("The cellar");
   });
 
+  it("knows where somebody is who ends a press over a button that is off, or moves the scrollbar", async () => {
+    const mouse = async (at: Element, kind: string) => { await act(async () => { at.dispatchEvent(new MouseEvent(kind, { bubbles: true })); }); await settle(); };
+    await mouse(words()[0], "mousedown");
+    await act(async () => words()[0].focus());
+    // No mouseup comes from a button that is off.
+    await mouse(labelled("Earlier: move photo 1")!, "pointerup");
+    await save(bo, 3, [[gate, "The gate"], [cellar, "The cellar"]], [gate, cellar]);
+    await comeBack();
+    expect([document.activeElement, words()[1].value]).toEqual([words()[0], ""]);
+    for (const kind of ["mousedown", "mouseup"]) await mouse(document.documentElement, kind);
+    expect([document.activeElement, words()[1].value]).toEqual([words()[0], ""]);
+    await act(async () => field("about").focus());
+    expect(words()[1].value).toBe("The cellar");
+  });
+
   it("doesn't take somebody for being at the photos after a save took their place away", async () => {
     await act(async () => words()[0].focus());
     await type(words()[0], "Our gate");
@@ -355,6 +415,22 @@ describe("the photos in the form of a page", () => {
     await save(bo, 4, [[gate, "Our gate"], [cellar, "The cellar"]], [gate, cellar]);
     await comeBack();
     expect(words()[1].value).toBe("The cellar");
+  });
+
+  it("tells somebody who pressed on an unchanged form that the page is a newer one", async () => {
+    await act(async () => words()[0].focus());
+    await save(bo, 3, [[gate, "The gate"], [cellar, "The cellar"]], [gate, cellar]);
+    await comeBack();
+    await act(async () => {
+      const save = button("Save page")!;
+      save.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      save.focus();
+      save.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      save.click();
+    });
+    await settle();
+    expect([server.sent.length, words()[1].value, alertText(), status()]).toEqual([1, "The cellar", null, ["Somebody changed this page meanwhile. This is the newest version."]]);
+    expect(document.activeElement?.textContent).toBe("Somebody changed this page meanwhile. This is the newest version.");
   });
 
   it("leaves no refusal over a form that shows the newest photos, also without a new version", async () => {
@@ -400,15 +476,15 @@ describe("the photos in the form of a page", () => {
     await type(words()[0], "Our gate");
     server.nextSend = ["lostAfter"];
     await submit();
-    expect([words().every(({ disabled }) => disabled), (labelled("Remove photo 1") as HTMLButtonElement).disabled]).toEqual([true, true]);
+    expect([words().every(({ readOnly }) => readOnly), (labelled("Remove photo 1") as HTMLButtonElement).disabled]).toEqual([true, true]);
     await submit();
-    expect([new Set(server.sent.map(({ operationKey }) => operationKey)).size, sent()[1], words()[0].disabled]).toEqual([1, sent()[0], false]);
+    expect([new Set(server.sent.map(({ operationKey }) => operationKey)).size, sent()[1], words()[0].readOnly]).toEqual([1, sent()[0], false]);
   });
 
   it("locks them for somebody who can't save any more", async () => {
     await type(words()[0], "Our gate");
     await run(server.world, bo.accountId, { kind: "set_role", pageId, memberId: ana.memberId, role: "writer" });
     await comeBack();
-    expect([words()[0].value, words()[0].disabled, button("Save page")!.disabled]).toEqual(["Our gate", true, true]);
+    expect([words()[0].value, words()[0].readOnly, button("Save page")!.disabled]).toEqual(["Our gate", true, true]);
   });
 });

@@ -56,9 +56,9 @@ function Own({ id, accountId, check }: { id: string; accountId: string; check: n
   /** The form starts over with a read that comes after this one and has this version at least. */
   const [awaited, setAwaited] = useState<{ after: Page | null; least: number; words?: string } | null>(null);
 
-  /** The form that was sent last. Its problem goes with it. */
-  const [sentFrom, setSentFrom] = useState(0);
-  const problem = sentFrom === form?.start ? refusedSave : null;
+  /** The form that was sent last, and whether there was anything new in it. Its problem goes with it. */
+  const [sent, setSent] = useState({ start: 0, unsaved: false });
+  const problem = sent.start === form?.start ? refusedSave : null;
 
   const manages = mayAct(value?.me?.role ?? null, "edit");
   const newest = value && manages ? value.page : null;
@@ -83,6 +83,8 @@ function Own({ id, accountId, check }: { id: string; accountId: string; check: n
     photos.startOver();
     setAwaited(null);
     if (awaited?.words) say(awaited.words);
+    // The form takes the refusal with it, so somebody who pressed the button would hear nothing.
+    else if (problem?.code === "PRODUCER_STALE" && !sent.unsaved) say("Somebody changed this page meanwhile. This is the newest version.");
   }
   function startOver(least: number, words?: string) {
     setAwaited({ after: newest, least, words });
@@ -111,7 +113,7 @@ function Own({ id, accountId, check }: { id: string; accountId: string; check: n
         onSave={async (words) => {
           // Only a manager gets a version, and nobody else can save.
           if (placeId === null || page.pageVersion === null) return;
-          setSentFrom(start);
+          setSent({ start, unsaved });
           unsay();
           // Photos that nobody touched are left out, so that the save changes nothing about them.
           const listed = photos.isChanged && photos.listed ? { photos: photos.listed } : {};
