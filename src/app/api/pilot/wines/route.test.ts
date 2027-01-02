@@ -14,6 +14,7 @@ vi.mock("next/headers", () => ({ cookies: async () => jar }));
 const ORIGIN = "http://127.0.0.1:3100", SERVER_KEY = "synthetic-server-key";
 const rpc = (name: string) => `POST /rest/v1/rpc/${name}`;
 const [FIND, CHOICES, ADD, ADD_VINTAGE, LINK, UNLINK, PAGE, MINE, ME] = ["public_find_wines", "public_wine_choices", "add_wine_page", "add_wine_vintage", "link_own_wine", "unlink_own_wine", "public_wine_page", "read_my_wines", "read_my_membership"].map(rpc);
+const [SUGGEST, DECIDE, CHECK, MERGES] = ["suggest_wine_merge", "decide_wine_merge", "check_wine_page", "read_wine_merges"].map(rpc);
 const [wineId, editionId, packageId, tenantId, operationKey, third] = ["a1", "a2", "b1", "b2", "e1", "c3"].map((end) => `00000000-0000-4000-8000-0000000000${end}`);
 
 const raise = (message: string, code = "42501", status = 403) => () => Response.json({ code, message, details: null, hint: null }, { status });
@@ -42,6 +43,8 @@ const own = { owner: { tenantId, venueId: null }, packageId, wineId };
 const add = { kind: "add_wine", wine: typed, vintage: 2019, notThese: [] };
 const fromCatalog = { ...add, wine: { catalog: "xwines", entryId: "100001" }, vintage: null };
 const link = { kind: "link", ...own };
+const suggest = { kind: "suggest_merge", wineId, intoId: third }, decide = { kind: "decide_merge", mergeId: packageId, accept: true };
+const check = { kind: "check_wine", wineId, seen: "a".repeat(64), wrong: ["region"] };
 const saved = { version: 1, operationKey, replayed: false };
 const linked = { ...saved, kind: "link", outcome: "linked", packageId, wine: { wineId, editionId } };
 const origin = { name: "Added by a member", url: null, licence: null, confidence: "low" };
@@ -69,6 +72,11 @@ describe("what a person does with a wine page", () => {
     [{ kind: "add_vintage", wineId, vintage: 2019 }, ADD_VINTAGE, { ...saved, kind: "add_vintage", outcome: "already_there", wine: named }, { ...saved, kind: "add_vintage", outcome: "added", wine: { ...named, vintage: 2018 } }],
     [link, LINK, linked, { ...linked, packageId: third }],
     [{ kind: "unlink", ...own }, UNLINK, { ...saved, kind: "unlink", outcome: "unlinked", packageId }, { ...saved, kind: "unlink", outcome: "unlinked", packageId: third }],
+    [suggest, SUGGEST, { ...saved, kind: "suggest_merge", outcome: "suggested", mergeId: packageId }, { ...saved, kind: "decide_merge", outcome: "merged", mergeId: packageId }],
+    // A yes is never taken for a no, nor the other way round.
+    [decide, DECIDE, { ...saved, kind: "decide_merge", outcome: "merged", mergeId: packageId }, { ...saved, kind: "decide_merge", outcome: "refused", mergeId: packageId }],
+    [{ ...decide, accept: false }, DECIDE, { ...saved, kind: "decide_merge", outcome: "refused", mergeId: packageId }, { ...saved, kind: "decide_merge", outcome: "merged", mergeId: packageId }],
+    [check, CHECK, { ...saved, kind: "check_wine", wineId }, { ...saved, kind: "check_wine", wineId: third }],
   ])("goes whole to its own function, with their token and their key: $kind", async (command, name, answer, another) => {
     const token = await signIn();
     replies.set(name, says(answer));
@@ -106,6 +114,14 @@ describe("what a person does with a wine page", () => {
       replies.set(ADD, raise(code));
       expect(await post(add)).toEqual({ status: SAFETY_REFUSALS[code].status, code, message: SAFETY_REFUSALS[code].message });
     }
+    for (const [command, name, code, status] of [[suggest, SUGGEST, "WINES_SAME_PAGE", 400], [decide, DECIDE, "WINES_MERGE_GONE", 409], [check, CHECK, "WINES_OWN_PAGE", 403], [check, CHECK, "WINES_FACTS_CHANGED", 409]] as const) {
+      replies.set(name, raise(code));
+      expect(await post(command)).toEqual({ status, code, message: WINES_REFUSALS[code].message });
+    }
+    for (const [command, name] of [[decide, DECIDE], [check, CHECK]] as const) {
+      replies.set(name, raise("SAFETY_NOT_MODERATOR"));
+      expect(await post(command)).toEqual({ status: 403, code: "SAFETY_NOT_MODERATOR", message: SAFETY_REFUSALS.SAFETY_NOT_MODERATOR.message });
+    }
     replies.set(ADD, raise("PEOPLE_NOT_FOUND"));
     expect(await post(add)).toMatchObject({ status: 404, message: PEOPLE_REFUSALS.PEOPLE_NOT_FOUND.message });
   });
@@ -122,7 +138,7 @@ describe("what a person does with a wine page", () => {
 
   it("is not ready where the database can't do it yet", async () => {
     await signIn();
-    for (const [command, name] of [[add, "add_wine_page"], [link, "link_own_wine"]] as const) {
+    for (const [command, name] of [[add, "add_wine_page"], [link, "link_own_wine"], [suggest, "suggest_wine_merge"], [decide, "decide_wine_merge"], [check, "check_wine_page"]] as const) {
       replies.set(rpc(name), missing(name));
       expect(await post(command)).toMatchObject({ status: 503, code: "not_ready" });
     }
@@ -130,12 +146,12 @@ describe("what a person does with a wine page", () => {
     expect(await get(`?view=wine&id=${wineId}`, saidYes()), "it is there with other arguments").not.toHaveProperty("code", "not_ready");
     replies.set(PAGE, missing("public_wine_page"));
     expect(await get(`?view=wine&id=${wineId}`, saidYes())).toMatchObject({ status: 503, code: "not_ready" });
-    replies.set(MINE, missing("read_my_wines"));
-    expect(await get("?view=mine")).toMatchObject({ status: 503, code: "not_ready" });
-    calls.length = 0;
-    for (const command of [{ ...add, wine: { catalog: "lwin", entryId: "1012345" }, vintage: null }, { kind: "suggest_merge", wineId, intoId: third }, { kind: "decide_merge", mergeId: third, accept: true }, { kind: "check_wine", wineId, seen: "a".repeat(64), wrong: [] }]) {
-      expect(await post(command)).toMatchObject({ status: 503, code: "not_ready" });
+    for (const [view, name] of [["mine", "read_my_wines"], ["merges", "read_wine_merges"]]) {
+      replies.set(rpc(name), missing(name));
+      expect(await get(`?view=${view}`)).toMatchObject({ status: 503, code: "not_ready" });
     }
+    calls.length = 0;
+    expect(await post({ ...add, wine: { catalog: "lwin", entryId: "1012345" }, vintage: null })).toMatchObject({ status: 503, code: "not_ready" });
     expect(calls).toEqual([]);
   });
 
@@ -304,10 +320,36 @@ describe("one's own wines", () => {
   });
 });
 
-describe("a read that nothing answers", () => {
-  it.each(["?view=merges", "?view=mine&text=clos"])("is not ready: %s", async (query) => {
+describe("the merges that wait for a moderator", () => {
+  const row = { from: "page", wineId, checked: false, origin, producer: "Clos Exemple", name: "Cuvée Modèle", style: "red", country: "France", region: null, years: { first: 2019, last: 2019 } };
+  const merges = { merges: [{ mergeId: packageId, goes: row, stays: { ...row, wineId: third, checked: true, origin: { ...origin, confidence: "high" }, years: null }, suggestedAt: "2026-12-30T10:00:00.000000Z" }], next: "next page" };
+
+  it.each([["?view=merges", null], ["?view=merges&cursor=next%20page", "next page"]])("are read with the moderator's own token, without an age answer: %s", async (query, cursor) => {
+    expect(await get(query)).toMatchObject({ status: 401, code: "SETUP_AUTH_REQUIRED" });
+    expect(calls).toEqual([]);
+    const token = await signIn();
+    replies.set(MERGES, says(merges));
+    expect(await get(query)).toEqual({ status: 200, version: 1, accountId: alice.id, view: "merges", body: merges });
+    expect(calls.map((call) => [call.what, call.token, call.body])).toEqual([["GET user", token, null], [MERGES, token, { p_cursor: cursor }]]);
+  });
+
+  it("are for moderators alone, and no answer when one isn't whole", async () => {
     await signIn();
-    expect(await get(query, saidYes())).toMatchObject({ status: 503, code: "not_ready" });
+    for (const code of ["SAFETY_NOT_MODERATOR", "SAFETY_SUSPENDED", "PEOPLE_NOT_JOINED", "SETUP_ACTOR_DISABLED"]) {
+      replies.set(MERGES, raise(code));
+      expect(await get("?view=merges")).toEqual({ status: 403, code, message: expect.not.stringMatching(/saved|changed/u) as string });
+    }
+    replies.set(MERGES, raise("WINES_REQUEST_INVALID"));
+    expect(await get("?view=merges&cursor=old")).toEqual({ status: 400, code: "WINES_REQUEST_INVALID", message: "Something in this request isn't right." });
+    replies.set(MERGES, says({ ...merges, merges: [{ ...merges.merges[0], suggestedBy: third }] }));
+    expect(await get("?view=merges")).toMatchObject({ status: 503 });
+  });
+});
+
+describe("a read that nothing answers", () => {
+  it("is not ready", async () => {
+    await signIn();
+    expect(await get("?view=mine&text=clos", saidYes())).toMatchObject({ status: 503, code: "not_ready" });
     expect(calls).toEqual([]);
   });
 
