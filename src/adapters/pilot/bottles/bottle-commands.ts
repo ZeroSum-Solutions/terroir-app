@@ -1,21 +1,21 @@
 import { z } from "zod";
 
 import {
-  bottleIdSchema, bottleReceiptSchema, bottleStateSchema, BOTTLES_VIEWS, isBottlesRefusal, isStockCommand, matchBottleReceipt,
-  type BottleReceipt, type BottleRequest, type BottlesAnswer, type BottlesRefusalCode, type StockCommand, type YearCommand,
+  bottleIdSchema, bottleReceiptSchema, bottleStateSchema, BOTTLES_VIEWS, isBottlesRefusal, matchBottleReceipt,
+  type BottleCommand, type BottleReceipt, type BottleRequest, type BottlesAnswer, type BottlesRefusalCode,
 } from "@/domains/pilot/bottles/port";
 import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { callMember, MemberCallFailed, type MemberRpc } from "@/lib/pilot/member-rpc";
 
-/** What the database can do with a bottle so far. What a person says of its past has no function yet. */
-export type KnownRequest = BottleRequest & { command: StockCommand | YearCommand };
-export const isKnownRequest = (request: BottleRequest): request is KnownRequest => isStockCommand(request.command) || request.command.kind === "correct_year";
-type OutCommand = Extract<StockCommand, { kind: "take_out" | "put_back" }>;
-/** The functions that find whose bottle it is by themselves, take the port's command and give the port's receipt: 0227 and 0228. */
-const OWN_FUNCTIONS = { take_out: "take_out_personal_bottle", put_back: "take_out_personal_bottle", correct_year: "correct_personal_wine_year" } as const;
-const hasOwnFunction = (command: KnownRequest["command"]): command is OutCommand | YearCommand => Object.hasOwn(OWN_FUNCTIONS, command.kind);
+/** The functions that find whose bottle it is by themselves, take the port's command and give the port's receipt: 0227, 0228 and 0237. */
+const OWN_FUNCTIONS = {
+  take_out: "take_out_personal_bottle", put_back: "take_out_personal_bottle", correct_year: "correct_personal_wine_year",
+  add_claim: "record_bottle_claim", correct_claim: "record_bottle_claim", take_back_claim: "record_bottle_claim",
+} as const;
+type OwnCommand = Extract<BottleCommand, { kind: keyof typeof OWN_FUNCTIONS }>;
+const hasOwnFunction = (command: BottleCommand): command is OwnCommand => Object.hasOwn(OWN_FUNCTIONS, command.kind);
 /** The commands of the stock ledger that restaurants use too. */
-type ServiceCommand = Exclude<StockCommand, OutCommand>;
+type ServiceCommand = Exclude<BottleCommand, OwnCommand>;
 
 /** One row by its id, as the person's own token may see it, or null. */
 export type OwnRow = (table: "physical_bottles" | "personal_contexts", columns: string, id: string) => PromiseLike<{ data: unknown; error: unknown }>;
@@ -71,7 +71,7 @@ const ledgerReceipt = z.object({
 
 /**
  * Opens, pours, throws away, finishes and undoes for one person, through the ledger that restaurants use too, takes a sealed
- * bottle out or puts it back, and corrects the year of its wine. `rpc` and `row` carry their token, from which the database reads who they are, and `accountId` is its owner.
+ * bottle out or puts it back, corrects the year of its wine, and writes down what they know of its past. `rpc` and `row` carry their token, from which the database reads who they are, and `accountId` is its owner.
  */
 export function createBottleCommands({ accountId, rpc, row }: { accountId: string; rpc: MemberRpc; row: OwnRow }) {
   /** Whose bottle it is and what never changes about it. Nothing is written here, so a fault means that nothing was. */
@@ -91,7 +91,7 @@ export function createBottleCommands({ accountId, rpc, row }: { accountId: strin
     }
   }
 
-  async function ownFunction(request: KnownRequest, name: (typeof OWN_FUNCTIONS)[keyof typeof OWN_FUNCTIONS]): Promise<BottlesAnswer<BottleReceipt>> {
+  async function ownFunction(request: BottleRequest, name: (typeof OWN_FUNCTIONS)[keyof typeof OWN_FUNCTIONS]): Promise<BottlesAnswer<BottleReceipt>> {
     const result = await callMember(rpc, name, { p_operation_key: request.operationKey, p_command: request.command },
       bottleReceiptSchema.refine((receipt) => matchBottleReceipt(request, receipt) !== null), isBottlesRefusal);
     if (result.ok) return result;
@@ -100,7 +100,7 @@ export function createBottleCommands({ accountId, rpc, row }: { accountId: strin
   }
 
   return {
-    async run(request: KnownRequest): Promise<BottlesAnswer<BottleReceipt>> {
+    async run(request: BottleRequest): Promise<BottlesAnswer<BottleReceipt>> {
       if (request.accountId !== accountId) return { ok: false, refusal: ACCOUNT_CHANGED };
       const { operationKey, command } = request;
       if (hasOwnFunction(command)) return ownFunction(request, OWN_FUNCTIONS[command.kind]);
