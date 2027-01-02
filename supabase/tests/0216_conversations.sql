@@ -6,7 +6,7 @@ set local terroir.forward_suite = 'on';
 do $forward_suite$ begin if current_setting('terroir.forward_suite', true) is distinct from 'on' then raise exception 'FORWARD_SUITE_OUTSIDE_TRANSACTION'; end if; end $forward_suite$;
 select no_plan();
 -- What the browser journeys or people left in this database is out of the way until the rollback.
-truncate public.listing_offers,public.listing_enquiries,public.messages,public.conversation_members,public.conversations;
+truncate public.listing_offers,public.listing_enquiries,public.page_chats,public.messages,public.conversation_members,public.conversations;
 
 -- 1 ana writes to 2 max. 3 fay follows ana. 4 ben is blocked by ana. 5 cleo, 6 ada (an old age answer), 7 mia moderates, 8 wes is nobody
 -- to any of them, 9 has not joined, 10 dan, 11 eva, 12 gil and 13 hal are for the later parts.
@@ -400,7 +400,7 @@ select is(pg_temp.act(12,981,'leave',pg_temp.id('long'))->>'kind','leave','and i
 -- Every side has its other side: the key that waits for the end of a transaction is asked here.
 set constraints all immediate;
 set local session_replication_role=replica;
-truncate public.listing_offers,public.listing_enquiries,public.messages,public.conversation_members,public.conversations;
+truncate public.listing_offers,public.listing_enquiries,public.page_chats,public.messages,public.conversation_members,public.conversations;
 delete from public.moderation_actions where kind='message';
 delete from public.content_reports where kind='message';
 select lives_ok($down$do $$begin
