@@ -12,6 +12,7 @@ import { guarded } from "@/lib/pilot/guarded-link";
 import { PersonComments } from "../../feed/person-comments";
 import { PersonPosts } from "../../feed/person-posts";
 import { claimsHref } from "../../producers/producer-words";
+import { REVIEW_MERGES } from "../../wines/find-address";
 import { focusIsFree } from "../free-focus";
 import { OpensCase } from "../report-button";
 import { SafetyList } from "../safety-list";
@@ -30,8 +31,8 @@ const VIEWS = {
   decided: { label: "Decided", title: "Decided cases", empty: "There are no decided cases here.", older: "Show earlier cases" },
 } as const;
 
-/** Who works for a producer is decided on a page of its own. */
-const CLAIMS = claimsHref("waiting", null);
+/** What moderators decide on a page of its own: who works for a producer, and which wine pages are about the same wine. */
+const ELSEWHERE = [[claimsHref("waiting", null), "Producer claims"], [REVIEW_MERGES, "Wine pages"]] as const;
 
 type Kept = Outcome & { count: number; accountId: string };
 const keyOf = (accountId: string, { kind, id }: ReportedItem) => `${accountId} ${kind} ${id}`;
@@ -186,7 +187,7 @@ function Cases({ state, accountId, check, onRead }: { state: DeskState; accountI
               </Link>
             ))}
           </nav>
-          <Link href={CLAIMS} onClick={guarded(CLAIMS)} className="inline-flex min-h-11 items-center text-control font-semibold underline focus-ring">Producer claims</Link>
+          {ELSEWHERE.map(([href, label]) => <Link key={href} href={href} onClick={guarded(href)} className="inline-flex min-h-11 items-center text-control font-semibold underline focus-ring">{label}</Link>)}
         </div>
         <div onClickCapture={settledPress}>
           <SafetyList key={state} title={title} empty={empty} older={older} list={list} filter={DESK_FILTERS[state]}>
