@@ -1,10 +1,12 @@
-import { CLAIM_CONFIDENCES, CLAIM_KINDS, CLAIM_SOURCES, ENTRY_SOURCES, OUT_REASONS, WASTE_REASONS, type HistoryEntry, type OwnBottle } from "@/domains/pilot/bottles/port";
+import { CLAIM_CONFIDENCES, CLAIM_KINDS, CLAIM_SOURCES, ENTRY_SOURCES, OUT_REASONS, WASTE_REASONS, type BottlesRead, type HistoryEntry, type OwnBottle } from "@/domains/pilot/bottles/port";
 import { COLLECTION_LOCATION_SEPARATOR } from "@/domains/pilot/collection/contract";
 import { csvCell } from "@/domains/pilot/csv";
 
 import { LEFT, newestLines, reasonWords, SOURCE_WORDS } from "./history-words";
 
 type Claim = Extract<HistoryEntry, { kind: "claim" }>;
+/** One line of a bottle. `status` is only known where one bottle is read: for all of them the server doesn't say it. */
+export type FileRow = BottlesRead<"records">["rows"][number] & { status?: OwnBottle["state"]["status"] };
 
 /** The names that the copy of the collection has too are the same there, and so are its places, so both files can be put side by side. */
 const COLUMNS = [
@@ -53,16 +55,27 @@ const claimLines = ({ entryId, at, said, takenBackAt, earlier }: Claim): Cells[]
   }));
 
 /**
- * One bottle's whole history as a table, one line for each thing that was recorded, in the order that it was read. A line that came
- * twice, because something changed between two pages, is there once. Every line names the bottle, so the files of two can be joined.
+ * The whole history of one bottle or of many as a table, one line for each thing that was recorded, in the order that it was read. A line
+ * that came twice, because something changed between two pages, is there once. Every line names its bottle.
  */
-export function historyFile({ bottleId, wine, capacityMl, state, gone }: OwnBottle, rows: readonly HistoryEntry[]): { csv: string; lines: number } {
-  const about: Cells = {
-    bottle_id: bottleId, producer: wine.producerName, wine: wine.wineName, vintage_kind: wine.vintageKind, vintage_year: wine.vintageYear, volume_ml: capacityMl, status: state.status, in_collection: gone ? "no" : "yes",
-  };
-  const once = new Map(newestLines(rows).map((entry) => [entry.entryId, entry]));
-  const lines = [...once.values()].flatMap((entry) => (entry.kind === "claim" ? claimLines(entry) : [{ line_id: entry.entryId, recorded_utc: entry.at, event: EVENTS[entry.kind], ...ownCells(entry) }])
-    .map((cells): Cells => ({ ...about, recorded_by: SOURCE_WORDS[ENTRY_SOURCES[entry.kind]], ...cells })));
-  const table = [COLUMNS.map(csvCell), ...lines.map((cells) => COLUMNS.map((column) => csvCell(cells[column] ?? null)))];
-  return { csv: table.map((row) => `${row.join(",")}\r\n`).join(""), lines: lines.length };
+export function historyFile(rows: readonly FileRow[]): { csv: string; lines: number; bottles: number } {
+  const byBottle = new Map<string, FileRow[]>();
+  for (const row of rows) {
+    const own = byBottle.get(row.bottleId);
+    if (own) own.push(row);
+    else byBottle.set(row.bottleId, [row]);
+  }
+  const lines = [...byBottle].flatMap(([bottleId, own]) => {
+    // A bottle can change between two pages. All its lines say what the last one said, so it never looks like two.
+    const { wine, capacityMl, status, gone } = own[own.length - 1];
+    const about: Cells = {
+      bottle_id: bottleId, producer: wine.producerName, wine: wine.wineName, vintage_kind: wine.vintageKind, vintage_year: wine.vintageYear, volume_ml: capacityMl, status, in_collection: gone ? "no" : "yes",
+    };
+    const once = new Map(newestLines(own.map(({ entry }) => entry)).map((entry) => [entry.entryId, entry]));
+    return [...once.values()].flatMap((entry) => (entry.kind === "claim" ? claimLines(entry) : [{ line_id: entry.entryId, recorded_utc: entry.at, event: EVENTS[entry.kind], ...ownCells(entry) }])
+      .map((cells): Cells => ({ ...about, recorded_by: SOURCE_WORDS[ENTRY_SOURCES[entry.kind]], ...cells })));
+  });
+  const columns = COLUMNS.filter((column) => column !== "status" || rows.some(({ status }) => status !== undefined));
+  const table = [columns.map(csvCell), ...lines.map((cells) => columns.map((column) => csvCell(cells[column] ?? null)))];
+  return { csv: table.map((row) => `${row.join(",")}\r\n`).join(""), lines: lines.length, bottles: byBottle.size };
 }

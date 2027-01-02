@@ -15,6 +15,7 @@ import { CollectionGate, type CollectionBlock } from "./collection-gate";
 import { choiceNames, choiceTails, vintageWords } from "./choice-names";
 import { BottleRow, CollectionHead } from "./collection-view";
 import { GoneLink } from "./history-link";
+import { HistoryDownload } from "../bottles/history-download";
 import { CollectionStatusChips, countIndexedStatuses, indexPrimaryPhotos } from "./collection-filters";
 import { BottlePanel, type PhotoKind } from "./bottle-panel";
 import { CollectionForms, COLLECTION_INPUT } from "./collection-forms";
@@ -34,13 +35,15 @@ export function CollectionClient({ selector }: {
     const identity = useMemo(() => ({ selector, session: request.session }), [selector, request.session]);
     const access = useMemo(() => createWorkspaceAccess(identity), [identity]);
     const [resolved, setResolved] = useState<{ identity: object; revision: number; current: boolean } | null>(null);
-    const surface = useRef<HTMLDivElement>(null);
+    const surface = useRef<HTMLDivElement>(null), top = useRef(0);
     const lastContext = useRef<Pick<CollectionWorkspace, "actorUserId" | "scope"> | null>(null);
     const [retained, setRetained] = useState(false);
-    const refresh = useCallback(() => { access.invalidate(); setBlock(null); setRequest(value => ({ ...value, revision: value.revision + 1 })); }, [access]);
+    /** A hidden page is short, so the browser goes to its top. This is called just before. */
+    const keepPlace = useCallback(() => { if (surface.current && !surface.current.hidden) top.current = window.scrollY; }, []);
+    const refresh = useCallback(() => { keepPlace(); access.invalidate(); setBlock(null); setRequest(value => ({ ...value, revision: value.revision + 1 })); }, [access, keepPlace]);
     useEffect(() => {
         const changed = (event: Event) => {
-            access.invalidate();
+            access.invalidate(); keepPlace();
             if (surface.current) { surface.current.hidden = true; surface.current.inert = true; surface.current.setAttribute("aria-hidden", "true"); }
             const visibility = isPilotVisibilityCheck(event);
             if (!visibility) {
@@ -53,7 +56,7 @@ export function CollectionClient({ selector }: {
         };
         window.addEventListener("terroir:session-changed", changed);
         return () => window.removeEventListener("terroir:session-changed", changed);
-    }, [access]);
+    }, [access, keepPlace]);
     const previousAccess = useRef(access);
     useLayoutEffect(() => {
         if (previousAccess.current !== access) previousAccess.current.invalidate();
@@ -68,6 +71,8 @@ export function CollectionClient({ selector }: {
             const body: unknown = await response.json(); if (!current()) return;
             const parsed = collectionWorkspaceSchema.safeParse(body);
             if (response.ok && parsed.success) {
+                const before = lastContext.current;
+                if (before?.actorUserId !== parsed.data.actorUserId || before.scope.tenantId !== parsed.data.scope.tenantId) top.current = 0;
                 lastContext.current = parsed.data; setRetained(false); setData({ identity, value: parsed.data }); setNotice("");
                 setResolved({ identity, revision: request.revision, current: true });
             } else {
@@ -84,9 +89,15 @@ export function CollectionClient({ selector }: {
     const lease = useMemo(() => ({ access, generation, allowed: available }), [access, generation, available]);
     const empty = !data || data.identity !== identity;
     useRetryOnReconnect(empty && block === "unavailable", refresh);
+    const hidden = request.visibility && !available;
+    useLayoutEffect(() => {
+        if (hidden && !empty) return;
+        // Whoever finds another page starts at the top of it.
+        if (!empty && top.current > 0) window.scrollTo(0, top.current);
+        top.current = 0;
+    }, [hidden, empty]);
     if (empty)
         return <CollectionGate block={data ? null : block} retained={retained} refresh={refresh}/>;
-    const hidden = request.visibility && !available;
     return <><section hidden={available}><p role="status">{notice || "Checking your access…"}</p>{resolved?.revision === request.revision && <PressButton onClick={refresh}>Try again</PressButton>}</section>
         <div ref={surface} hidden={hidden} inert={hidden} aria-hidden={hidden || undefined}>
             <WorkspaceAccessContext.Provider value={lease}><CollectionWorkspaceView key={`${data.value.actorUserId}:${data.value.scope.actorId}:${data.value.scope.tenantId}`} data={data.value} refresh={refresh} available={available} shown={!hidden}/></WorkspaceAccessContext.Provider>
@@ -315,5 +326,6 @@ function CollectionWorkspaceView({ data, refresh, available, shown }: {
   {data.locations.some(l => l.parentId) && <p className="text-control text-ink-soft">Each place also counts the places inside it.</p>}
   <ul className="divide-y divide-rule-strong border-y border-rule-strong">{data.locations.map(l => { const count = held.get(l.id) ?? 0; return <li key={l.id}><button type="button" aria-pressed={locationFilter === l.id} className="flex min-h-[70px] w-full items-center justify-between gap-md px-xs py-sm text-left focus-ring aria-pressed:bg-surface-inverse aria-pressed:text-on-inverse" onClick={() => showResults(locationFilter === l.id ? "" : l.id)}><span className="min-w-0 break-words font-serif text-2xl font-bold leading-tight tracking-tight">{placeTitle(l)}<span className="block font-sans text-control font-medium tracking-normal first-letter:uppercase">{l.kind.replaceAll("_", " ")}</span></span><span className="shrink-0 font-serif text-3xl font-extrabold tabular-nums">{count}<span className="sr-only"> {count === 1 ? "bottle" : "bottles"}</span></span></button></li>; })}</ul></section>}
  <InventoryExportControl data={data}/>
+ <section className="rounded-card border border-edge p-md" aria-label="Copy of every history"><HistoryDownload accountId={data.actorUserId} bottleId={null}/></section>
  </div>;
 }

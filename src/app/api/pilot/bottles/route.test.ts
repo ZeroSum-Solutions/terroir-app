@@ -7,7 +7,7 @@ import { GET, POST } from "./route";
 
 vi.mock("next/headers", () => ({ cookies: async () => jar }));
 
-const ORIGIN = "http://127.0.0.1:3100", READ = "POST /rest/v1/rpc/read_personal_bottle_history", RUN = "POST /rest/v1/rpc/pilot_commit_physical_service", OF_WINE = "POST /rest/v1/rpc/read_my_bottles_of_wine", OUT = "POST /rest/v1/rpc/take_out_personal_bottle", GONE = "POST /rest/v1/rpc/read_my_gone_bottles", YEAR = "POST /rest/v1/rpc/correct_personal_wine_year", CLAIM = "POST /rest/v1/rpc/record_bottle_claim";
+const ORIGIN = "http://127.0.0.1:3100", READ = "POST /rest/v1/rpc/read_personal_bottle_history", RUN = "POST /rest/v1/rpc/pilot_commit_physical_service", OF_WINE = "POST /rest/v1/rpc/read_my_bottles_of_wine", OUT = "POST /rest/v1/rpc/take_out_personal_bottle", GONE = "POST /rest/v1/rpc/read_my_gone_bottles", RECORDS = "POST /rest/v1/rpc/read_my_bottle_records", YEAR = "POST /rest/v1/rpc/correct_personal_wine_year", CLAIM = "POST /rest/v1/rpc/record_bottle_claim";
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [bottleId, operationKey, tenantId, lotId, wineId, actorId, eventId, undoesKey, other, placeId] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(id);
 const BOTTLE = `GET /rest/v1/physical_bottles?select=owner_tenant_id%2Clot_id%2Cwine_id%2Ccaptured_capacity_ml&id=eq.${bottleId}`;
@@ -256,8 +256,6 @@ describe("what a person does with a bottle", () => {
 
   it("is not ready where the database or this build can't do it yet", async () => {
     await signIn();
-    expect(await get("?view=records")).toMatchObject({ status: 503, code: "not_ready" });
-    expect(calls).toEqual([]);
     replies.set(READ, raise("Could not find the function", "PGRST202", 404));
     expect(await post(open)).toMatchObject({ status: 503, code: "not_ready" });
     expect(await get(`?view=bottle&id=${bottleId}`)).toMatchObject({ status: 503, code: "not_ready" });
@@ -265,6 +263,8 @@ describe("what a person does with a bottle", () => {
     expect(await get(`?view=wine&wineId=${wineId}`)).toMatchObject({ status: 503, code: "not_ready" });
     replies.set(GONE, raise("Could not find the function", "PGRST202", 404));
     expect(await get("?view=gone")).toMatchObject({ status: 503, code: "not_ready" });
+    replies.set(RECORDS, raise("Could not find the function", "PGRST202", 404));
+    expect(await get("?view=records")).toMatchObject({ status: 503, code: "not_ready" });
     replies.set(OUT, raise("Could not find the function", "PGRST202", 404));
     expect(await post(takeOut)).toMatchObject({ status: 503, code: "not_ready" });
     replies.set(OUT, raise("Could not find the function", "PGRST202", 404, "Perhaps you meant to call the function public.take_out_personal_bottle(p_command)"));
@@ -345,6 +345,33 @@ describe("what a person reads of a bottle", () => {
       expect(await get(query)).toEqual({ status: 400, code: "BOTTLES_REQUEST_INVALID", message: "Check the details and try again." });
       expect(calls).toEqual([]);
     });
+});
+
+describe("what a person reads for a copy of all their bottles", () => {
+  const lines = { rows: [{ bottleId, wine: history.bottle.wine, capacityMl: 750, gone: true, entry: history.rows[0] }], next: `${bottleId}/${other}` };
+
+  it("is every line, page after page, under their own token", async () => {
+    replies.set(RECORDS, says(lines));
+    expect(await get("?view=records")).toMatchObject({ status: 401, code: "SETUP_AUTH_REQUIRED" });
+    expect(calls).toEqual([]);
+    const token = await signIn();
+    const { status, ...answer } = await get("?view=records");
+    expect([status, bottlesViewAnswerSchema("records").parse(answer)]).toEqual([200, { version: 1, accountId: alice.id, view: "records", body: lines }]);
+    await get(`?${new URLSearchParams({ view: "records", after: lines.next })}`);
+    expect(calls.map((call) => [call.what, call.token, call.body])).toEqual([["GET user", token, null], [RECORDS, token, {}], ["GET user", token, null], [RECORDS, token, { p_after: lines.next }]]);
+  });
+
+  it("is refused for a made-up place, and is a fault when a line can't be read", async () => {
+    await signIn();
+    replies.set(RECORDS, raise("BOTTLES_REQUEST_INVALID"));
+    expect(await get("?view=records&after=x")).toEqual({ status: 400, code: "BOTTLES_REQUEST_INVALID", message: "Check the details and try again." });
+    replies.set(RECORDS, raise("SETUP_ACTOR_DISABLED"));
+    expect(await get("?view=records")).toMatchObject({ status: 403, code: "SETUP_ACTOR_DISABLED" });
+    for (const broken of [raise("BOTTLE_HISTORY_INCOMPLETE", "XX000", 500), says({ ...lines, rows: [{ ...lines.rows[0], entry: { kind: "unheard" } }] }), says({ rows: lines.rows })]) {
+      replies.set(RECORDS, broken);
+      expect(await get("?view=records")).toMatchObject({ status: 503 });
+    }
+  });
 });
 
 describe("what a person reads of a wine", () => {
