@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import Link from "next/link";
 
 import { REASONS, type SafetyRead } from "@/domains/pilot/safety/port";
+import { guarded } from "@/lib/pilot/guarded-link";
 
 import { CARD, PRIMARY_LINK } from "../setup/setup-api";
 import { DESK } from "./desk/desk-words";
@@ -53,7 +54,7 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
     return (
       <section className={CARD}>
         <p className="text-control">{refused.words}</p>
-        <Link href="/pilot/people/join" className={`mt-md ${PRIMARY_LINK}`}>Join</Link>
+        <Link href="/pilot/people/join" onClick={guarded("/pilot/people/join")} className={`mt-md ${PRIMARY_LINK}`}>Join</Link>
       </section>
     );
   }
@@ -65,7 +66,7 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
     <Moved value={moved}>
       <div className="grid gap-lg" onClickCapture={settledPress}>
         {failed}
-        {standing.moderator && !standing.suspension ? <Link href={DESK} className="inline-flex min-h-11 items-center justify-self-start text-control font-semibold underline focus-ring">Open the moderation desk</Link> : null}
+        {standing.moderator && !standing.suspension ? <Link href={DESK} onClick={guarded(DESK)} className="inline-flex min-h-11 items-center justify-self-start text-control font-semibold underline focus-ring">Open the moderation desk</Link> : null}
         {standing.suspension ? (
           <section className="rounded-card border border-risk-ink bg-risk-wash p-md text-control text-risk-ink">
             <h2 className="font-semibold">{suspensionWords(standing.suspension)}</h2>

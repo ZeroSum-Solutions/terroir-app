@@ -7,7 +7,7 @@ import { cleanup, click, mount } from "@/test/render";
 
 import { MySafety } from "./my-safety";
 import { noticeWords } from "./safety-words";
-import { alertText, ana, bo, button, member, post, pretendSafety, run, settle, tap, uuid } from "./safety-test-helpers";
+import { alertText, ana, bo, button, canBeStopped, member, post, pretendSafety, run, settle, tap, uuid } from "./safety-test-helpers";
 
 const mod = uuid(3);
 let server: ReturnType<typeof pretendSafety>;
@@ -68,7 +68,8 @@ describe("who the page is for", () => {
     await cleanup();
     server.signedIn = uuid(4);
     window.dispatchEvent(new Event("terroir:session-changed"));
-    expect((await open()).querySelector("a")?.getAttribute("href")).toBe("/pilot/people/join");
+    const join = (await open()).querySelector("a");
+    expect([join?.getAttribute("href"), await canBeStopped(join)]).toEqual(["/pilot/people/join", true]);
   });
 
   it("drops one person's lists as soon as somebody else may be here", async () => {
@@ -415,7 +416,7 @@ it("shows the way to the desk to moderators only", async () => {
   expect(link()).toBeNull();
   server.safety.moderators.add(bo);
   await comeBack();
-  expect(link()?.textContent).toBe("Open the moderation desk");
+  expect([link()?.textContent, await canBeStopped(link())]).toEqual(["Open the moderation desk", true]);
   // The desk is closed to a moderator who is suspended.
   const theirs = { kind: "post" as const, id: uuid(750) };
   server.safety.put({ ...theirs, writer: member(bo), text: "Theirs" });

@@ -5,7 +5,7 @@ import { SAFETY_REFUSALS, type Decision, type ReportedItem } from "@/domains/pil
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { cleanup, click, mount } from "@/test/render";
 
-import { alertText, ana, bo, button, member, post, pretendSafety, run, settle, tap, uuid } from "../safety-test-helpers";
+import { alertText, ana, bo, button, canBeStopped, member, post, pretendSafety, run, settle, tap, uuid } from "../safety-test-helpers";
 import { when } from "../safety-words";
 import { Desk } from "./desk";
 
@@ -106,6 +106,20 @@ describe("the list of cases", () => {
     expect(page.textContent).toContain("There are no decided cases here.");
   });
 
+  it("leads to the producer claims that wait, from both lists, and not for somebody who may not open the desk", async () => {
+    const claims = () => [...document.querySelectorAll("a")].filter((link) => link.textContent === "Producer claims").map((link) => link.getAttribute("href"));
+    for (const where of ["", "state=decided"]) {
+      await open(where);
+      expect(claims()).toEqual(["/pilot/producers/manage?claims=waiting"]);
+      // It is no list of cases, so it stands outside them.
+      expect([...document.querySelectorAll("nav a")].map((link) => link.textContent)).toEqual(["Open", "Decided"]);
+    }
+    expect(await canBeStopped([...document.querySelectorAll("a")].find((link) => link.textContent === "Producer claims"))).toBe(true);
+    server.safety.moderators.delete(mod);
+    await open();
+    expect([document.querySelector("h2, nav"), claims()]).toEqual([null, []]);
+  });
+
   /** Sixty posts are reported, one every ten minutes, as nobody may report more in an hour. */
   async function manyCases() {
     for (let n = 0; n < 60; n += 1) {
@@ -200,7 +214,8 @@ describe("the list of cases", () => {
       await pressAndWait("Try again");
       expect([alertText(), page.textContent?.includes("ana_test")]).toEqual([null, true]);
       server.nextRead = [Response.json({ code: "PEOPLE_NOT_JOINED" }, { status: 403 })];
-      expect((await open(where)).querySelector('[href="/pilot/people/join"]')?.textContent).toBe("Join");
+      const join = (await open(where)).querySelector('[href="/pilot/people/join"]');
+      expect([join?.textContent, await canBeStopped(join)]).toEqual(["Join", true]);
     }
   });
 
@@ -317,6 +332,13 @@ describe("a case", () => {
     await run(server.safety, bo, report());
     const page = await open();
     const goes = () => reaches(page.querySelector("li a")!);
+    /** Whether a tap gets as far as each link above the list: the two lists and the producer claims. */
+    async function above() {
+      const links = [...page.querySelectorAll("a")];
+      let reached: boolean[] = [];
+      for (const link of links.slice(0, links.findIndex((one) => one.closest("li")))) reached = [...reached, await reaches(link)];
+      return reached;
+    }
     const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 500);
     expect(await goes()).toBe(true);
     for (const changes of [false, true]) {
@@ -325,15 +347,15 @@ describe("a case", () => {
       const late = Promise.withResolvers<undefined>();
       server.nextRead = [late.promise];
       await comeBack();
-      expect(await goes()).toBe(false);
+      expect([await goes(), ...await above()]).toEqual([false, false, false, false]);
       clock.mockReturnValue(performance.now() + 500);
       expect(await goes()).toBe(true);
       // A list that was read again and is the same has moved nothing.
       await act(async () => late.resolve(undefined));
       await settle();
       expect(await goes()).toBe(!changes);
-      // The choice of the list stands above it, and has not moved.
-      expect(await reaches(page.querySelector("nav a")!)).toBe(true);
+      // What stands above the list has not moved.
+      expect(await above()).toEqual([true, true, true]);
     }
     clock.mockRestore();
   });
