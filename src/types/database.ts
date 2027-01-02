@@ -9773,6 +9773,7 @@ export type Database = {
       }
       read_enquiry: { Args: { p_enquiry: string }; Returns: Json }
       read_feed: { Args: { p_query: Json }; Returns: Json }
+      read_feed_records: { Args: { p_after?: string }; Returns: Json }
       read_held_members: {
         Args: { p_after: string; p_view: string }
         Returns: Json
@@ -9789,6 +9790,7 @@ export type Database = {
       read_member_contact: { Args: { p_member_id: string }; Returns: Json }
       read_member_profile: { Args: { p_member_id: string }; Returns: Json }
       read_member_records: { Args: never; Returns: Json }
+      read_my_bottle_records: { Args: { p_after?: string }; Returns: Json }
       read_my_bottles_of_wine: {
         Args: { p_after?: string; p_edition_id?: string; p_wine_id: string }
         Returns: Json
@@ -9822,6 +9824,7 @@ export type Database = {
       }
       read_watched_wines: { Args: never; Returns: Json }
       read_wine_merges: { Args: { p_cursor: string }; Returns: Json }
+      read_wine_review_records: { Args: { p_after?: string }; Returns: Json }
       read_wine_reviews: { Args: { p_query: Json }; Returns: Json }
       read_wine_story: {
         Args: {
