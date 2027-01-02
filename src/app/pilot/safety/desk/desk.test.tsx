@@ -106,18 +106,18 @@ describe("the list of cases", () => {
     expect(page.textContent).toContain("There are no decided cases here.");
   });
 
-  it("leads to the producer claims that wait, from both lists, and not for somebody who may not open the desk", async () => {
-    const claims = () => [...document.querySelectorAll("a")].filter((link) => link.textContent === "Producer claims").map((link) => link.getAttribute("href"));
+  it("leads to the producer claims that wait and to the wine pages, from both lists, and not for somebody who may not open the desk", async () => {
+    const others = () => [...document.querySelectorAll("a")].filter((link) => ["Producer claims", "Wine pages"].includes(link.textContent!));
     for (const where of ["", "state=decided"]) {
       await open(where);
-      expect(claims()).toEqual(["/pilot/producers/manage?claims=waiting"]);
-      // It is no list of cases, so it stands outside them.
+      expect(others().map((link) => [link.textContent, link.getAttribute("href")])).toEqual([["Producer claims", "/pilot/producers/manage?claims=waiting"], ["Wine pages", "/pilot/wines?review=merges"]]);
+      // They are no lists of cases, so they stand outside them.
       expect([...document.querySelectorAll("nav a")].map((link) => link.textContent)).toEqual(["Open", "Decided"]);
     }
-    expect(await canBeStopped([...document.querySelectorAll("a")].find((link) => link.textContent === "Producer claims"))).toBe(true);
+    for (const link of others()) expect(await canBeStopped(link)).toBe(true);
     server.safety.moderators.delete(mod);
     await open();
-    expect([document.querySelector("h2, nav"), claims()]).toEqual([null, []]);
+    expect([document.querySelector("h2, nav"), others()]).toEqual([null, []]);
   });
 
   /** Sixty posts are reported, one every ten minutes, as nobody may report more in an hour. */
@@ -343,7 +343,7 @@ describe("a case", () => {
     await run(server.safety, bo, report());
     const page = await open();
     const goes = () => reaches(page.querySelector("li a")!);
-    /** Whether a tap gets as far as each link above the list: the two lists and the producer claims. */
+    /** Whether a tap gets as far as each link above the list: the two lists and the two pages of their own. */
     async function above() {
       const links = [...page.querySelectorAll("a")];
       let reached: boolean[] = [];
@@ -358,7 +358,7 @@ describe("a case", () => {
       const late = Promise.withResolvers<undefined>();
       server.nextRead = [late.promise];
       await comeBack();
-      expect([await goes(), ...await above()]).toEqual([false, false, false, false]);
+      expect([await goes(), ...await above()]).toEqual([false, false, false, false, false]);
       clock.mockReturnValue(performance.now() + 500);
       expect(await goes()).toBe(true);
       // A list that was read again and is the same has moved nothing.
@@ -366,7 +366,7 @@ describe("a case", () => {
       await settle();
       expect(await goes()).toBe(!changes);
       // What stands above the list has not moved.
-      expect(await above()).toEqual([true, true, true]);
+      expect(await above()).toEqual([true, true, true, true]);
     }
     clock.mockRestore();
   });

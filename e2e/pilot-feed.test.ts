@@ -523,3 +523,88 @@ test("one person's posts stand on their page, and only a moderator gets their co
   moderators.dismiss(mo.handle);
   expect((await list(moPage, comments)).status).toBe(404);
 });
+
+/** Each run leaves three invented members, one producer, four posts, one comment, four reports, three decisions and a suspension of a day. */
+test("a moderator goes from a case to what else the person wrote, and hides a post and a comment that nobody reported", async ({ openSession, moderators }) => {
+  test.setTimeout(360_000);
+  const tag = crypto.randomUUID().slice(0, 8), ada = newcomer(`Ada Reader ${tag}`), bea = newcomer(`Bea Spammer ${tag}`), mo = newcomer(`Mo Moderator ${tag}`);
+  const adaPage = await openSession(), beaPage = await openSession(), moPage = await openSession();
+  const ids = new Map<Page, string>();
+  for (const [page, person] of [[adaPage, ada], [beaPage, bea], [moPage, mo]] as const) {
+    await signUp(page, person);
+    await signIn(page, person);
+    ids.set(page, (await (await page.request.get("/api/pilot/people?view=me")).json() as { accountId: string }).accountId);
+  }
+  const tell = async (page: Page, lane: string, command: object) => {
+    const sent = await page.request.post(`/api/pilot/${lane}`, { headers: { origin: new URL(page.url()).origin }, data: { version: 1, accountId: ids.get(page), operationKey: crypto.randomUUID(), command } });
+    expect(sent.status(), await sent.text()).toBe(200);
+    return await sent.json() as { pageId: string; claimId: string; postId: string; commentId: string };
+  };
+  const write = async (page: Page, text: string, asPage: string | null = null) => (await tell(page, "feed", { kind: "create_post", asPage, audience: "everyone", text: `${text}. ${tag}`, wines: [], photos: null })).postId;
+  const report = (item: object) => tell(adaPage, "safety", { kind: "report", item, reason: "spam", note: null });
+  const producer = `Bodega Ejemplo ${tag}`, { pageId } = await tell(beaPage, "producers", { kind: "add_page", name: producer, country: "ES" });
+  const { claimId } = await tell(beaPage, "producers", { kind: "claim", pageId, statement: "I make the wine here." });
+  moderators.appoint(mo.handle);
+  await tell(moPage, "producers", { kind: "decide_claim", claimId, accept: true, note: "An invented reason.", claimsSeen: 1 });
+  const first = await write(beaPage, "Buy followers"), second = await write(beaPage, "Buy them here"), forThePage = await write(beaPage, "News of the cellar", pageId), byAda = await write(adaPage, "A quiet evening");
+  const { commentId } = await tell(beaPage, "feed", { kind: "add_comment", postId: byAda, replyTo: null, text: `Buy them below. ${tag}` });
+  await report({ kind: "post", id: first });
+  await report({ kind: "post", id: forThePage });
+
+  /** Decides the case that is open, and stays there. */
+  const settle = async (action: string) => {
+    await press(moPage, moPage.getByRole("radio", { name: action }));
+    await moPage.getByLabel("Which rule was broken?").selectOption({ label: "Spam or a scam" });
+    if (action === "Suspend the person") await press(moPage, moPage.getByRole("radio", { name: "1 day", exact: true }));
+    await moPage.getByLabel("Why? Only moderators read this.").fill("An invented reason.");
+    await press(moPage, button(moPage, action));
+    await expect(moPage.getByText(`Saved: ${action.toLowerCase()}.`)).toBeVisible();
+    // The case is read again after that, and takes no press in the moment when it comes.
+    await expect(moPage.getByText(action === "Hide it" ? "It is hidden now." : "This person is suspended until")).toBeVisible();
+  };
+  const way = moPage.getByRole("link", { name: "Posts and comments by this person" });
+  // Readers don't learn who wrote for the page, so its case leads nowhere.
+  await moPage.goto(`/pilot/safety/desk?kind=post&id=${forThePage}`);
+  await expect(moPage.getByText("What else they wrote isn’t linked here.")).toBeVisible();
+  await expect(way).toHaveCount(0);
+
+  await moPage.goto(`/pilot/safety/desk?kind=post&id=${first}`);
+  await settle("Suspend the person");
+  await press(moPage, way);
+  await moPage.waitForURL(({ searchParams }) => searchParams.has("person"));
+  const memberId = new URL(moPage.url()).searchParams.get("person")!;
+  const posts = moPage.getByRole("region", { name: "Posts", exact: true }).getByRole("article"), comments = moPage.getByRole("region", { name: "Comments", exact: true }).getByRole("article");
+  await expect(posts).toHaveText([/Buy them here/, /Buy followers/]);
+  await expect(comments).toHaveText([/Buy them below/]);
+  // With both lists on it, the page fits a small phone and has no serious access fault.
+  await moPage.setViewportSize({ width: 320, height: 640 });
+  expect(await moPage.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await assertNoSeriousA11yViolations(moPage, "what one person wrote, at 320 px");
+  for (const trace of [producer, "News of the cellar"]) expect(await moPage.content()).not.toContain(trace);
+
+  // A suspension takes nothing down. Each thing that has to go is reported by the moderator and then hidden.
+  const stillThere = async (query: string) => (await (await adaPage.request.get(`/api/pilot/feed?${query}`)).text()).includes(`Buy them ${query.includes("comments") ? "below" : "here"}. ${tag}`);
+  for (const [card, kind, id, query] of [[posts.first(), "post", second, `view=post&id=${second}`], [comments.first(), "comment", commentId, `view=comments&id=${byAda}`]] as const) {
+    expect(await stillThere(query)).toBe(true);
+    await moPage.goto(`/pilot/safety/desk?person=${memberId}`);
+    await press(moPage, button(card, `Report this ${kind}`));
+    await sheetSays(moPage, `Report this ${kind}`);
+    await moPage.getByRole("radio", { name: "Spam or a scam" }).check();
+    await press(moPage, button(moPage, "Send report"));
+    await sheetSays(moPage, "Report sent");
+    await press(moPage, moPage.getByRole("link", { name: "Open the case" }));
+    await expect(moPage.getByRole("heading", { name: new RegExp(`^${kind} by .*${bea.name}`, "i") })).toBeVisible();
+    expect(new URL(moPage.url()).searchParams.get("id")).toBe(id);
+    await settle("Hide it");
+    expect(await stillThere(query)).toBe(false);
+  }
+  await press(moPage, way);
+  await expect(posts).toHaveText([/Buy followers/]);
+  await expect(moPage.getByText("There are no comments by this person that you can read.")).toBeVisible();
+  // What she wrote for the page stays, and her own page of the desk says nothing but that it is for moderators.
+  expect((await readsFor(adaPage, forThePage)).text).toContain(`News of the cellar. ${tag}`);
+  await beaPage.goto(`/pilot/safety/desk?person=${memberId}`);
+  await expect(beaPage.getByText("Only moderators can open this.")).toBeVisible();
+  await expect(beaPage.getByText("Buy followers")).toHaveCount(0);
+  moderators.dismiss(mo.handle);
+});

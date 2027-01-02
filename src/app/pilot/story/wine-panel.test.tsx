@@ -63,7 +63,7 @@ describe("the story on a wine page", () => {
     for (const put of [() => server.post(bo), () => server.post(ana), () => server.statement("1998"), server.review, server.tasting, server.lesson]) put();
     await open();
     const names = [...reports()].map((one) => one.getAttribute("aria-label")).sort();
-    expect(names).toEqual(["Report this event", "Report this lesson", "Report this post", "Report this review"]);
+    expect(names).toEqual(["Report this lesson", "Report this post", "Report this review", "Report this tasting"]);
     await cleanup();
     server.signedIn = null;
     await open(null);
