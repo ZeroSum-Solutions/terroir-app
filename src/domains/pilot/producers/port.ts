@@ -46,7 +46,9 @@ import { PRODUCER_ROLES } from "./rules";
  *     a reported post that was written as one it names the writer, whom a moderator can warn or suspend, and the page.
  *   Three things would give a person away without a name:
  *   - A photo on a page, or on anything written as it, has no other use, on no item of any kind: when either item is one of
- *     these, `attach_media` answers MEDIA_NOT_FOUND for a photo that is new to it and used elsewhere. A picker uploads anew.
+ *     these, `attach_media` answers MEDIA_NOT_FOUND for a photo that is new to it and used elsewhere. A picker uploads anew,
+ *     but the same file is stored as the same bytes. Somebody who compares can match it with one that its uploader shows
+ *     elsewhere. That hint stays, and the form says so.
  *   - A photo leaves the page while its uploader's consent is withdrawn, and for good with their account or when they delete it,
  *     also after they left the team. Somebody who watches both can see the two go at one moment. That hint stays.
  *   - When the last manager closes their profile, the page shows as unclaimed at that moment. That hint stays too.

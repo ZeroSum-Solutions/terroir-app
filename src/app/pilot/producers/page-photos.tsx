@@ -32,7 +32,7 @@ export function PagePhotos({ accountId, opened, picked, newest, problem, disable
     // Its name lets the form give it the focus, as it does with a field that is wrong.
     <fieldset name="photos" aria-label="The photos of this page" tabIndex={-1} className="grid min-w-0 gap-sm outline-none">
       <PhotoPicker accountId={accountId} opened={opened} onChange={onChange} disabled={disabled} />
-      <p className="text-control text-ink-soft">Everyone who opens the page sees its photos. Nobody outside your team is told who added them. If you delete your account, yours go too.</p>
+      <p className="text-control text-ink-soft">Everyone who opens the page sees its photos. Nobody outside your team is told who added them, but one that you also show as yourself can tell. If you delete your account, yours go too.</p>
       {line ? <p className="text-control">{line}</p> : null}
       {problem && picked === null ? <p role="alert" className={RISK_NOTICE}>{problem}</p> : null}
     </fieldset>
