@@ -242,7 +242,6 @@ select is(pg_temp.after($$select pg_temp.publish(3,'estate','Beside',jsonb_build
 select is(pg_temp.after($$select pg_temp.moderate('producer_page',pg_temp.page('estate'),'hide')$$,$$select concat_ws(' / ',pg_temp.titles(pg_temp.lessons(1,'{"view":"lessons"}')),pg_temp.titles(pg_temp.lessons(null,'{"view":"lessons"}')),pg_temp.titles(pg_temp.lessons(10,jsonb_build_object('view','lessons','wineId',pg_temp.account(70)))))$$),
  'Rivals, Terroirs / Rivals, Terroirs / none','a hidden page takes its lessons out of every list, for its team too');
 select is(pg_temp.after($$select pg_temp.moderate('producer_page',pg_temp.page('estate'),'hide'),pg_temp.moderate('producer_page',pg_temp.page('estate'),'restore',2)$$,$$select pg_temp.titles(pg_temp.lessons(null,'{"view":"lessons"}'))$$),'No longer, On the hill, Rivals, Terroirs, Lous, Sams, Ours again','and gives them back with the page');
-select is((select string_agg(e.kind||' '||(e.shows->>'title'),', ') from member_internal.story_entries(null,pg_temp.account(70),null) e where e.kind='lesson'),null,'a page''s lesson isn''t in the story of the wine yet');
 select pg_temp.as_user(10);
 select public.save_lesson_progress(pg_temp.key(),jsonb_build_object('kind','finish','lessonId',pg_temp.l('Ours'),'version',3));
 select is(pg_temp.mine(10,'finished')#>'{rows,0,lesson}',jsonb_build_object('author',jsonb_build_object('kind','producer','pageId',pg_temp.page('estate'),'name','Estate 0243'),'title','Ours again','version',3),'a page''s lesson can be finished');

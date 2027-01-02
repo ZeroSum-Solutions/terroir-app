@@ -683,8 +683,9 @@ What was published stays readable, and can still be finished, reported, hidden a
 `member_profiles`. It replaces no function.
 
 - **It has no switch.** A watch is private and publishes nothing. A story shows only what is already open to everyone.
-- **A story holds what Terroir has today**: when the wine and each of its vintages were added, and each lesson by Terroir that names
-  the wine. What is hidden, removed or replaced leaves every story at once, and comes back when it is shown again.
+- **A story holds what Terroir has today**: when the wine was added, when a member added a vintage of it, and each lesson by Terroir that names
+  the wine. What is hidden, removed or replaced leaves every story at once, and comes back when it is shown again. Reviews and posts joined with 0234,
+  tastings and lessons by a producer's page with 0244.
 - **Only the watcher can see a watch.** It isn't in a report, and a moderator can't read it.
 - **What a member adds to a wine they watch is new to them too.** Nothing in the database says to a story who added it.
 - **A profile that closes loses its watches**, in the same transaction.
@@ -929,7 +930,8 @@ changes. Nobody can save a review or a post while the indexes are built: 0.15 se
 - **People see what is there already.** Whoever watches a wine finds each review and post since their last look as new, also from before this migration.
 - **One limit, far off.** The list of watched wines takes about a millisecond for each new entry that it counts, and it counts at most a hundred for a
   wine. A call of the app is stopped after 8 seconds: some 7,000 new entries in one person's list. Each wine's own page still opens then, and
-  marking it as read there takes its entries out of the count. Reviews of a wine whose pages were merged take longer, but nothing merges pages yet.
+  marking it as read there takes its entries out of the count. Reviews of a wine whose pages were merged take longer. 0238 and 0244 moved this limit
+  much further off ("Migration 0244" below).
 - **The undo loses nothing and refuses nothing.** Reviews and posts stay where they were written and are gone from the stories. It waits for
   `wine_reviews` only. When somebody is saving or reading posts at that moment, it stops with `55P03` and has changed nothing: run it again.
 
@@ -1054,7 +1056,7 @@ row changes. It locks `lessons`, `producer_pages`, `producer_claims` and `produc
 - **Readers never learn who wrote for a page**, and the team learns it from its history alone. These columns hold it: `lesson_versions.published_by`,
   `lessons.removed_by`, `producer_history.by_member`, `author_member_id` and `author_actor_id` of `content_reports`, and `member_internal.requests.actor_id`. Never give one out, a count by it, or a list that
   goes by it. A moderator who opens a report doesn't see the name either, and can hide the lesson or dismiss the report.
-- **These lessons aren't in a wine's story yet**, and somebody who watches the wine isn't told of them.
+- **These lessons aren't in a wine's story before 0244**, and somebody who watches the wine isn't told of them.
 - **Nobody who is or was with the page can judge a report about its lessons**, a moderator included. The query of 0217 above finds these lessons too.
 - **Hiding a page hides its lessons**, from its own team as well. The team still finds their titles in the list of what it wrote, and can remove them. Ending a team over a false claim hides what that team wrote for good.
   A team that just ends leaves its lessons, and nobody can change or remove them then: a moderator hides one that has to go.
@@ -1063,12 +1065,28 @@ row changes. It locks `lessons`, `producer_pages`, `producer_claims` and `produc
 - **The undo stops once there is such a lesson**, also a removed one, or a row about one in a team's history, with `PRODUCER_LESSONS_DOWN_REQUIRES_NO_ROWS`. From
   then on, repair forward.
 
+### Migration 0244 on a database in use
+
+0244 puts tastings and lessons by a producer's page into the story of a wine, and makes the list of watched wines faster. It adds and changes no table, no index
+and no row, and it locks none. Three inner functions go and others take their place, so somebody who reads a story in that very moment may see an error once.
+
+- **People see what is there already.** Whoever watches a wine finds each tasting and each page's lesson since their last look as new, also from before this migration.
+- **A tasting is in the story for those who find it among the tastings of the wine**, and for nobody else. One for the club alone is there for its members. A
+  wine that is still covered is in nobody's story, for the organisers neither, until it is shown. A tasting that is cancelled leaves every story.
+- **What a wine's page says of itself is now what its own page says.** A page from the catalog is no longer "Added by a member", and its vintages from the catalog have no entry of
+  their own. So some stories get shorter, and that of one such vintage can be empty. After two pages were merged, the page and each year stand under the earliest day.
+- **The list of watched wines asks who may read once for each writer, page and club.** With 20,000 new entries by 2,000 people in 200 wines, the most that it counts, it took
+  1.7 seconds here instead of 3.9. By 20,000 different people it would still take about 4. With 20,000 new reviews of wines whose pages were merged it took 2 seconds
+  instead of 16. Only somebody who reviewed both pages still costs a question for each review, and some 10,000 of those in one list would reach the 8 seconds after
+  which a call is stopped. What a moderator hides leaves the list at once, as before.
+- **The undo loses nothing and refuses nothing.** Tastings and lessons stay where they were written and are gone from the stories.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235`, `0236`, `0237`, `0238`, `0239`, `0240`, `0241`, `0242` and `0243`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235`, `0236`, `0237`, `0238`, `0239`, `0240`, `0241`, `0242`, `0243` and `0244`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] Public sign-up is off in Auth: `GET /auth/v1/settings` answers `"disable_signup": true`, also after the last change to Auth's settings.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.

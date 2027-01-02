@@ -94,10 +94,7 @@ begin perform pg_temp.as_user(who);
 
 -- Who may call what, and nothing new is open.
 select is((select string_agg(p.proname||':'||r,' ') from pg_proc p cross join unnest(array['anon','authenticated','service_role']) r where p.pronamespace='member_internal'::regnamespace and p.proname like 'story_%' and has_function_privilege(r,p.oid,'execute')),null,'the inner functions, nobody');
-select is((select string_agg(p.proname,' ' order by p.proname) from pg_proc p where p.pronamespace='member_internal'::regnamespace and p.proname in ('story_written','story_shows','story_view','watch_view') and p.prosecdef and p.provolatile='s' and p.proconfig @> array['search_path=""']),
- 'story_shows story_view story_written watch_view','each has an empty search path and only reads');
-select is((select string_agg(distinct m[1],' ' order by m[1]) from pg_proc p cross join lateral regexp_matches(p.prosrc,'public\.([a-z_]+)','g') m where p.proname in ('story_written','story_shows','story_view','watch_view')),
- 'member_follows member_mutes member_profiles post_items posts producer_pages wine_page_editions wine_reviews wine_watches','they read these tables, and none of bottles, messages, comments or collections');
+-- What they are called since, and which tables they read, stands in 0244_story_tastings.sql.
 
 -- What an entry shows.
 select pg_temp.review('long',2,'hill/2016',1,'everyone',repeat('é',401)),pg_temp.review('bare',2,'hill',2,'members',null),pg_temp.post('two',7,'hill/nv',3,'everyone',null,repeat('ß',400)),pg_temp.names('two','hill/2018',3),pg_temp.names('two','side/2016',3),
@@ -181,9 +178,9 @@ select is(pg_temp.after($$select pg_temp.post('ours',2,'hill',9,'everyone','now'
 select is(pg_temp.after($$select pg_temp.post('ours',2,'hill',9,'everyone','now');select member_internal.end_page_place(pg_temp.key(900),pg_temp.member(2),'removed',pg_temp.member(9))$$,$$select concat_ws(' / ',pg_temp.reads(2,'hill','new'),pg_temp.counts(2,'hill'))$$),'*ours *new2 *new1 / 3 to 9','until they are off its team');
 select is(pg_temp.after($$select pg_temp.moderate('wine_page',pg_temp.wine('hill'));select pg_temp.as_user(1)$$,$$select concat_ws(' ',r->'wine',r#>>'{watch,newCount}',r#>'{watch,readTo}'=r#>'{watch,seenUntil}') from jsonb_array_elements(public.read_watched_wines()#>'{body,rows}') r$$),'null 0 t','a hidden wine page tells nothing of what came');
 
-select is(pg_temp.after('update public.wine_watches set seen_until=pg_temp.day(8)',$$select pg_temp.reads(1,'hill','new')||' / '||pg_temp.counts(1,'hill')$$)||', '||pg_temp.after('update public.wine_watches set seen_until=pg_temp.day(6)',$$select pg_temp.reads(1,'hill','new')||' / '||pg_temp.counts(1,'hill')$$),
+select is(pg_temp.after('update public.wine_watches set seen_until=pg_temp.day(8) where wine_id=pg_temp.wine(''hill'')',$$select pg_temp.reads(1,'hill','new')||' / '||pg_temp.counts(1,'hill')$$)||', '||pg_temp.after('update public.wine_watches set seen_until=pg_temp.day(6) where wine_id=pg_temp.wine(''hill'')',$$select pg_temp.reads(1,'hill','new')||' / '||pg_temp.counts(1,'hill')$$),
  'none / 0 to 8, *new2 / 1 to 8','what came at the very moment of the mark was read');
-select is(pg_temp.after($$update public.wine_watches set seen_until=pg_temp.day(8);select pg_temp.names('new2','hill/2016',9)$$,$$select pg_temp.reads(1,'hill','new')||' / '||pg_temp.counts(1,'hill')$$),'none / 0 to 8','also when it named one more vintage since');
+select is(pg_temp.after($$update public.wine_watches set seen_until=pg_temp.day(8) where wine_id=pg_temp.wine('hill');select pg_temp.names('new2','hill/2016',9)$$,$$select pg_temp.reads(1,'hill','new')||' / '||pg_temp.counts(1,'hill')$$),'none / 0 to 8','also when it named one more vintage since');
 select is(pg_temp.after($$select pg_temp.leave(7);update pg_temp.s_member set id=pg_temp.join_as(7,'pia_again_0234') where i=7;select pg_temp.post('again',7,'hill',9,'only_me')$$,$$select pg_temp.reads(7,'hill')$$),'+again page_post post review','somebody who left and joined again has what they wrote since, as their own');
 create function pg_temp.again(p_first text) returns text language sql as $$ select pg_temp.after(p_first||$f$;select pg_temp.leave(7);update pg_temp.s_member set id=pg_temp.join_as(7,'pia_again_0234') where i=7;select pg_temp.post('again',7,'hill',9)$f$,
  $f$select pg_temp.reads(1,'hill','new')||' / '||pg_temp.counts(1,'hill')$f$) $$;
@@ -268,14 +265,14 @@ select is(pg_temp.after($$insert into public.wine_page_editions(edition_id,wine_
 select is(pg_temp.walk(1,'cap','new'),(select string_agg(c||' ('||t||')',' ' order by g) from (select (n-1)/20 g,count(*) c,string_agg('*c'||n,' ' order by n) t from generate_series(1,130) n group by 1) p),'all that is new, on seven pages');
 create function pg_temp.listed() returns text language plpgsql as $$ begin perform pg_temp.as_user(1);return (select r#>>'{watch,newCount}' from jsonb_array_elements(public.read_watched_wines()#>'{body,rows}') r where r->>'wineId'=pg_temp.wine('cap')::text);end $$;
 delete from public.wine_watches where wine_id<>pg_temp.wine('cap');
-select is(pg_temp.asks('select pg_temp.listed()'),'100, 100 asked','it asks about no more than it counts');
-select is(pg_temp.asks($$select pg_temp.reads(null,'cap')$$),(select string_agg('c'||n,' ' order by n) from generate_series(1,20) n)||', 21 asked','and a page about one more than it shows, the last in date first');
+select is(pg_temp.asks('select pg_temp.listed()'),'100, 1 asked','of a hundred new ones by one writer it asks about the first alone, since 0244');
+select is(pg_temp.asks($$select pg_temp.reads(null,'cap')$$),(select string_agg('c'||n,' ' order by n) from generate_series(1,20) n)||', 1 asked','and so does a page, the last in date first');
 select is(pg_temp.after($$select pg_temp.contact(7,'block',1)$$,$$select pg_temp.asks('select pg_temp.listed()')$$),'0, 1 asked','a writer who is shut to the reader costs one question');
 select is(pg_temp.after(f,$$select pg_temp.asks('select pg_temp.listed()')$$),'0, 1 asked',w) from (values('select pg_temp.withdraw(7)','also without their consent'),('select pg_temp.off(7)','or while their account is off')) v(f,w);
-select is(pg_temp.after($$update public.posts set page_id=pg_temp.key(900),team_id=pg_temp.team('now') where post_id in (select i.post_id from public.post_items i where i.wine_id=pg_temp.wine('cap'));select pg_temp.moderate('producer_page',pg_temp.key(900))$$,$$select pg_temp.asks('select pg_temp.listed()')$$),'0, 3 asked','and so does a team, with two about its page');
+select is(pg_temp.after($$update public.posts set page_id=pg_temp.key(900),team_id=pg_temp.team('now') where post_id in (select i.post_id from public.post_items i where i.wine_id=pg_temp.wine('cap'));select pg_temp.moderate('producer_page',pg_temp.key(900))$$,$$select pg_temp.asks('select pg_temp.listed()')$$),'0, 2 asked','and so does a team, with one about its page');
 select is(pg_temp.after($$update public.posts set author_member_id=pg_temp.member(1) where post_id in (select id from pg_temp.s_item where name ~ '^c[0-9]')$$,$$select pg_temp.asks('select pg_temp.listed()')||' / '||pg_temp.counts(1,'cap')$$),'0, 1 asked / 0 to 43','of one''s own it asks about the last alone');
 select is(pg_temp.after($$update public.posts set author_member_id=pg_temp.member(1) where post_id=pg_temp.id('c130')$$,$$select pg_temp.counts(1,'cap')$$),'100 to 43','one''s own doesn''t stand in for a new one');
-select is(pg_temp.after($$update public.posts set author_member_id=pg_temp.member(1) where post_id in (select id from pg_temp.s_item where name ~ '^c[0-9]');delete from public.wine_watches$$,$$select pg_temp.asks('select jsonb_array_length(pg_temp.story(1,''cap'')->''rows'')::text')$$),'20, 21 asked','and a page of one''s own is a page');
+select is(pg_temp.after($$update public.posts set author_member_id=pg_temp.member(1) where post_id in (select id from pg_temp.s_item where name ~ '^c[0-9]');delete from public.wine_watches$$,$$select pg_temp.asks('select jsonb_array_length(pg_temp.story(1,''cap'')->''rows'')::text')$$),'20, 1 asked','and a page of one''s own is a page');
 select is(pg_temp.after($$update public.posts set audience='only_me' where post_id in (select id from pg_temp.s_item where name ~ '^c[0-9]')$$,$$select pg_temp.asks('select pg_temp.listed()')$$),'0, 0 asked','and about nothing that its audience leaves out');
 
 select * from finish();
