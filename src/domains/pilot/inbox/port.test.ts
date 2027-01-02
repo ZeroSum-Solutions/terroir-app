@@ -46,9 +46,9 @@ describe("commands", () => {
     expect(accepts({ ...send, photos: [photo(1), photo(1)] })).toBe(false);
   });
 
-  it("goes to a person, to a chat or to the room of a club, and to nothing else yet", () => {
-    for (const to of [{ kind: "chat", chatId: id(7) }, { kind: "room", chatId: id(7), from: id(4) }]) expect(accepts({ ...send, to })).toBe(true);
-    for (const to of [{ kind: "member", memberId: id(5) }, { kind: "producer_page", pageId: id(7) }, { kind: "member", chatId: id(7) }, { kind: "chat", chatId: id(7), memberId: id(5) }]) {
+  it("goes to a person, a chat, the room of a club or a producer's page, or from one, and to nothing else", () => {
+    for (const to of [{ kind: "chat", chatId: id(7) }, ...["room", "as_page"].map((kind) => ({ kind, chatId: id(7), from: id(4) })), { kind: "page", pageId: id(3), from: id(4) }]) expect(accepts({ ...send, to })).toBe(true);
+    for (const to of [{ kind: "member", memberId: id(5) }, { kind: "producer_page", pageId: id(7) }, { kind: "page", pageId: id(3) }, { kind: "member", chatId: id(7) }, { kind: "chat", chatId: id(7), memberId: id(5) }]) {
       expect(accepts({ ...send, to })).toBe(false);
     }
   });
@@ -76,8 +76,10 @@ describe("results", () => {
     }));
     for (const [chatId, proves] of [[id(7), true], [id(6), false]] as const) {
       expect(matchesInboxResult(request({ ...send, to: { kind: "chat", chatId } }), RESULTS[0])).toBe(proves);
-      expect(matchesInboxResult(request({ ...send, to: { kind: "room", chatId, from: id(4) } }), RESULTS[0])).toBe(proves);
+      for (const kind of ["room", "as_page"] as const) expect(matchesInboxResult(request({ ...send, to: { kind, chatId, from: id(4) } }), RESULTS[0])).toBe(proves);
     }
+    // Who writes to a page doesn't know the chat yet.
+    expect(matchesInboxResult(request({ ...send, to: { kind: "page", pageId: id(3), from: id(4) } }), RESULTS[0])).toBe(true);
     expect(matchesInboxResult(request({ kind: "accept", chatId: id(6) }), RESULTS[1])).toBe(false);
     expect(matchesInboxResult(request({ kind: "delete", messageId: id(6) }), RESULTS[3])).toBe(false);
   });
@@ -103,7 +105,7 @@ describe("what a reader is told", () => {
   });
 
   it("asks for exactly the views it answers, each for a named account", () => {
-    const queries = { counts: {}, chats: {}, requests: {}, chat: { id: id(7) }, with: { id: id(5) }, room: { clubId: id(3) }, received: {}, notices: {}, records: {} };
+    const queries = { counts: {}, chats: {}, requests: {}, chat: { id: id(7) }, with: { id: id(5) }, room: { clubId: id(3) }, with_page: { pageId: id(3) }, page_chats: { pageId: id(3) }, received: {}, notices: {}, records: {} };
     expect(Object.keys(queries).sort()).toEqual(Object.keys(INBOX_VIEWS).sort());
     for (const [view, rest] of Object.entries(queries)) {
       expect(inboxQuerySchema.safeParse({ view, ...rest }).success, view).toBe(true);

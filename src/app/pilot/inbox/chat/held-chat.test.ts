@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { InboxRead, Message, Room } from "@/domains/pilot/inbox/port";
+import type { InboxRead, Message, PageChat, Room, TeamChat } from "@/domains/pilot/inbox/port";
 
 import { withNewest, withOlder } from "./held-chat";
 
@@ -9,7 +9,7 @@ const message = (n: number, state: "shown" | "removed" = "shown"): Message => {
   const wrote = { messageId: `m${n}`, mine: false, at: at(n) };
   return state === "removed" ? { ...wrote, state } : { ...wrote, state, text: `Message ${n}`, wine: null, photos: [] };
 };
-type OfTwo = Exclude<InboxRead<"chat">, { chat: Room }>;
+type OfTwo = Exclude<InboxRead<"chat">, { chat: Room | PageChat | TeamChat }>;
 const answer = (numbers: number[], next: string | null, more: Partial<OfTwo["chat"]> = {}): OfTwo => ({
   version: 1, accountId: "a", view: "chat", me: "me", next, seenByOther: null, messages: numbers.map((n) => message(n)),
   chat: { chatId: "c", other: { state: "member", memberId: "p", handle: "ana", displayName: "Ana" }, state: "open", at: at(59), unread: 0, ...more },

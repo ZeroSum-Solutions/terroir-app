@@ -3,7 +3,7 @@ import { z } from "zod";
 import { CLUB_REPORT_DAYS, isIn, type ClubFacts, type Standing } from "@/domains/pilot/clubs/port";
 import { memberIdSchema, personSchema } from "@/domains/pilot/people/port";
 
-import { chatIdSchema, count, INBOX_PAGE, messageSchema, moment, type Chat } from "./shapes";
+import { chatIdSchema, count, INBOX_PAGE, messageSchema, moment } from "./shapes";
 
 /**
  * Inbox port, second part: the room of a club. It is also the request to lane S, for the migration `clubs`, or for a later one
@@ -125,7 +125,7 @@ export const roomSchema = z.strictObject({
 });
 export type Room = z.infer<typeof roomSchema>;
 /** Where an answer has a room or a chat of two people. */
-export const isRoom = (chat: Chat | Room): chat is Room => chat.other.state === "club";
+export const isRoom = <C extends { other: { state: string } }>(chat: C | Room): chat is Room => chat.other.state === "club";
 
 /** The query of the new view. The club's page and its link `/pilot/inbox/chat?club=` know the club and not the chat. */
 export const roomQuerySchema = z.strictObject({ view: z.literal("room"), clubId: chatIdSchema });

@@ -31,7 +31,7 @@ const NONE: string[] = [];
 
 /** Nobody can tell one former member from another, so each of their messages says that it is from one. */
 const isSamePerson = (by: Person, before: HeldChat["messages"][number]) =>
-  by.state !== "former" && "by" in before && !before.mine && before.by.state !== "former" && before.by.memberId === by.memberId;
+  by.state !== "former" && "by" in before && !before.mine && before.by !== null && before.by.state !== "former" && before.by.memberId === by.memberId;
 
 /**
  * The messages, oldest first. The page opens at the newest one and stays there while the reader is there. A reader further up

@@ -6,7 +6,7 @@ import { memo, useEffect, useId, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { WrittenText } from "@/components/terroir-ui/written-text";
-import type { Message, RoomMessage } from "@/domains/pilot/inbox/port";
+import type { Message, RoomMessage, TeamMessage } from "@/domains/pilot/inbox/port";
 import type { Person } from "@/domains/pilot/people/port";
 import { wineWords } from "@/domains/pilot/wines/port";
 
@@ -20,7 +20,7 @@ import { useInboxCommand } from "../use-inbox-command";
 import styles from "./chat.module.css";
 
 export type MessageItemProps = {
-  message: Message | RoomMessage; /** When it was written. */ time: string; accountId: string; /** Who wrote it, in words, when it isn't the reader. */ name: string;
+  message: Message | RoomMessage | TeamMessage; /** When it was written. */ time: string; accountId: string; /** Who wrote it, in words, when it isn't the reader. */ name: string;
   /** The same person, where their name stands above it: in a room, over the first of what they wrote in a row. */ writer?: Person | null; /** It is in the room of a club. */ inRoom?: boolean;
   /** The other person has seen it, and none of the reader's own after it. */ isSeen: boolean;
   onDeleted: (messageId: string) => void; /** The reader blocked or muted who wrote it, or may have. */ onApart: () => void; /** The reader opened or closed a long one. */ onTurn: () => void;
@@ -44,7 +44,7 @@ export const MessageItem = memo(function MessageItem({ message, time, accountId,
   }
   const { text, wine, photos } = message;
   // A chat of two has this above it. In a room their page may not show it: some people show that to nobody.
-  const blocks = "by" in message && !mine && message.by.state !== "former" ? message.by.memberId : null;
+  const blocks = !mine && "by" in message && message.by && message.by.state !== "former" ? message.by.memberId : null;
   return (
     <div className={styles.message}>
       {by}
