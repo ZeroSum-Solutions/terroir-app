@@ -36,17 +36,22 @@ function deed({ act, about, role }: Row): ReactNode {
   }
 }
 
-/** The post that a row is about, unless a row above says that it is gone. One that went since the list was read is missed on its own page. */
-function postOf({ act, itemId }: Row, rows: Row[]): string | null {
-  if (itemId === null || (act !== "post_written" && act !== "post_changed")) return null;
-  return rows.some((other) => other.act === "post_deleted" && other.itemId === itemId) ? null : `/pilot/feed/post?id=${itemId}`;
+/**
+ * The post or the lesson that a row is about, unless a row above says that it is gone. One that went since the list was read is missed on its
+ * own page, and so is one that a moderator hid by itself, which no row tells. While the producer's page is hidden, its team still reads the
+ * posts and nobody the lessons.
+ */
+function itemOf({ act, itemId }: Row, rows: Row[], pageHidden: boolean): string | null {
+  if (itemId === null || rows.some((other) => other.itemId === itemId && (other.act === "post_deleted" || other.act === "lesson_deleted"))) return null;
+  if (act === "post_written" || act === "post_changed") return `/pilot/feed/post?id=${itemId}`;
+  return !pageHidden && (act === "lesson_written" || act === "lesson_changed") ? `/pilot/learn/lesson?id=${itemId}` : null;
 }
 
-/** Who did what for the page since this team started, newest first. A row about a post opens it. */
-export function TeamHistory({ pageId, accountId, check }: { pageId: string; accountId: string; check: string }) {
+/** Who did what for the page since this team started, newest first. A row about a post or a lesson opens it. */
+export function TeamHistory({ pageId, pageHidden, accountId, check }: { pageId: string; pageHidden: boolean; accountId: string; check: string }) {
   const { rows, ...list } = useProducerList<"history">({ view: "history", id: pageId }, { accountId, check });
   const title = useRef<HTMLHeadingElement>(null);
-  // A row loses its link when somebody deletes the post.
+  // A row loses its link when somebody deletes what it opens.
   const keepFocus = useFocusHome(() => title.current);
   return (
     <section aria-labelledby="team-history" onFocusCapture={keepFocus} className={CARD}>
@@ -54,7 +59,7 @@ export function TeamHistory({ pageId, accountId, check }: { pageId: string; acco
       <p className="mt-xs mb-md text-control text-ink-soft">What this team did for the page, and who did it. Readers don’t see this list.</p>
       <ProducerList rows={rows} list={list} rowKey={(row) => row.id} empty={<p className="text-control">Nothing yet.</p>}>
         {(row) => {
-          const href = postOf(row, rows!), words = (
+          const href = itemOf(row, rows!, pageHidden), words = (
             <>
               <span className="block text-control wrap-anywhere">{row.by.state === "moderator" ? "A moderator" : <PersonName person={row.by} />} {href === null ? deed(row) : <span className="underline underline-offset-4">{deed(row)}</span>}</span>
               <span className="block text-control text-ink-soft">{readingTime(row.at)}</span>

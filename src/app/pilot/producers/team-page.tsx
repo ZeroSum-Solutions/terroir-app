@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRef, useState, type ReactNode } from "react";
 
 import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
-import type { ProducerCommand, ProducerRead } from "@/domains/pilot/producers/port";
+import { mayAct, type ProducerCommand, type ProducerRead } from "@/domains/pilot/producers/port";
 import { REASONS } from "@/domains/pilot/safety/port";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { RISK_NOTICE } from "../people/form-parts";
@@ -61,7 +61,7 @@ function Own({ id, accountId, check }: { id: string; accountId: string; check: n
               <SaidLine said={said} />
               <Members team={team} accountId={accountId} onDone={done} onStale={refresh} />
               <InvitePerson may={team.role === "manager" && !team.hiddenFor} pageId={id} accountId={accountId} onDone={done} onStale={refresh} />
-              <TeamHistory pageId={id} accountId={accountId} check={`${check} ${again}`} />
+              <TeamHistory pageId={id} pageHidden={team.hiddenFor !== null} accountId={accountId} check={`${check} ${again}`} />
               <div><PressButton onClick={() => setLeaving(mine)}>Leave the team</PressButton></div>
             </article>
           )}
@@ -86,12 +86,13 @@ function Top({ team: { page, hiddenFor, role } }: { team: Team }) {
         <div className="mt-md flex flex-wrap gap-xs">
           {manager ? <Link href={editHref(pageId)} onClick={guarded(editHref(pageId))} className={SECONDARY_LINK}>Change the page</Link> : null}
           <Link href={producerHref(pageId)} onClick={guarded(producerHref(pageId))} className={SECONDARY_LINK}>See the page</Link>
+          {mayAct(role, "teach") && !hiddenFor ? <Link href="/pilot/learn" onClick={guarded("/pilot/learn")} className={SECONDARY_LINK}>Write a lesson</Link> : null}
           <YoursLink />
         </div>
       </header>
       {hiddenFor ? (
         <p className={RISK_NOTICE}>
-          A moderator hid this page. The reason: {REASONS[hiddenFor]}. Until it is restored, only its team sees it, and nobody can join.{manager ? " You can still change it." : ""}
+          A moderator hid this page. The reason: {REASONS[hiddenFor]}. Until it is restored, only its team sees it, nobody can read its lessons, and nobody can join.{manager ? " You can still change it." : ""}
         </p>
       ) : null}
     </>
