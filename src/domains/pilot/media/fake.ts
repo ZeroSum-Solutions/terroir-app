@@ -38,6 +38,8 @@ export type FakeMediaOptions = {
   canReview?(reader: string, kind: Exclude<MediaItemKind, "storage_unit">, itemId: string): boolean;
   canReviewPhoto?(reader: string, mediaId: string): boolean;
   isEvidence?(mediaId: string): boolean;
+  /** Whether a producer's page wrote this post or message. The page itself needs no answer. */
+  isWrittenAsPage?(kind: MediaItemKind, itemId: string): boolean;
   /** Milliseconds since 1970. */
   now?(): number;
 };
@@ -293,6 +295,13 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
     }
   }
 
+  const asPage = ({ kind, itemId }: Item) => kind === "producer_page" || !!options.isWrittenAsPage?.(kind, itemId);
+  /** Whether a photo that is new to this item may have it beside the uses it has: nothing of a producer's page shares a photo. */
+  function mayShare(item: Item, mediaId: string): boolean {
+    const others = usesOf(mediaId);
+    return others.length === 0 || ![item, ...others].some(asPage);
+  }
+
   function attach(actorId: string, { kind, itemId }: Item, wanted: AttachedPhotos): MediaAnswer<null> {
     mediaIdSchema.parse(itemId);
     if (wanted?.photos?.length > MEDIA_MAX_PER_ITEM) return refuse("MEDIA_ITEM_FULL");
@@ -307,7 +316,7 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
     const among = (list: Use[], mediaId: string) => list.some((use) => use.mediaId === mediaId);
     const allowed = listed.every(({ mediaId }) => {
       const photo = photos.get(mediaId);
-      return live(photo) && (among(before, mediaId) || photo.owner === actorId);
+      return live(photo) && (among(before, mediaId) || (photo.owner === actorId && mayShare({ kind, itemId }, mediaId)));
     });
     if (!allowed) return refuse("MEDIA_NOT_FOUND");
     const after = [...listed, ...before.filter(({ mediaId }) => !among(listed, mediaId) && !shown.includes(mediaId))];

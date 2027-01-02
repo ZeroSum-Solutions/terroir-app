@@ -14,6 +14,10 @@ const POST = { kind: "post", itemId: id(900) } as const;
 const CLUB = { kind: "club", itemId: id(901) } as const;
 const [OTHER_POST, POST_LIKE_CLUB] = [{ kind: "post", itemId: id(903) }, { kind: "post", itemId: CLUB.itemId }] as const;
 const RACK = { kind: "storage_unit", itemId: id(902) } as const;
+/** A producer's page, and what somebody wrote as one. */
+const [PAGE, PAGE_POST, PAGE_ANSWER] = [
+  { kind: "producer_page", itemId: id(904) }, { kind: "post", itemId: id(905) }, { kind: "message", itemId: id(906) },
+] as const;
 const [DAMAGED, HUGE] = [0, 201];
 
 let time: number;
@@ -75,6 +79,7 @@ beforeEach(() => {
     },
     canReviewPhoto: (reader, mediaId) => reader === actor(mo) && named.has(mediaId),
     isEvidence: (mediaId) => named.has(mediaId),
+    isWrittenAsPage: (kind, itemId) => [PAGE_POST, PAGE_ANSWER].some((item) => item.kind === kind && item.itemId === itemId),
     now: () => time,
   });
 });
@@ -439,6 +444,28 @@ describe("photos on an item", () => {
     ann.consent = "withdrawn"; // Ben opened the club before this, and before Mo's photo
     expect(attach(ben, CLUB, [first, ...bens].map(plain), [first])).toEqual({ ok: false, refusal: "MEDIA_ITEM_FULL" });
     expect(media.itemPhotosForReport(CLUB).map(({ mediaId }) => mediaId)).toEqual([first, mos]);
+  });
+
+  it("gives nothing of a producer's page a photo that is used elsewhere, and the other way round", async () => {
+    const message = { kind: "message", itemId: id(907) } as const;
+    const ofPage = [PAGE, PAGE_POST, PAGE_ANSWER, { kind: "producer_page", itemId: id(908) }] as const;
+    const pairs = ofPage.flatMap((one) => [POST, CLUB, RACK, message, ...ofPage].filter((other) => other !== one).flatMap((other) => [[one, other], [other, one]]));
+    for (const [first, second] of pairs) {
+      const [used, fresh] = [await add(ann, 1), await add(ann, 2)];
+      expect(attach(ann, first, [plain(used)]).ok).toBe(true);
+      expect(attach(ann, second, [plain(fresh), plain(used)])).toEqual(NOT_FOUND);
+      expect([first, second].map((item) => media.itemPhotosForReport(item).map(({ mediaId }) => mediaId))).toEqual([[used], []]);
+      later(1); // or the hour's uploads would run out
+      media.detach(first);
+    }
+  });
+
+  it("asks only about a photo that is new to the item, so a page's own photos stay, whoever saves it", async () => {
+    const [first, second] = [await add(ann, 1), await add(ben, 2)];
+    attach(ann, PAGE, [plain(first)]);
+    const list = [plain(second), { mediaId: first, description: "Six rows of vines" }];
+    for (const who of [ben, ann]) expect(attach(who, PAGE, list)).toEqual({ ok: true, value: null });
+    expect(media.itemPhotosForReport(PAGE)).toEqual(list.map((photo) => ({ ...photo, width: 800, height: 600 })));
   });
 
   it("throws for an item whose id could never be read back", async () => {
