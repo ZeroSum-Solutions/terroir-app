@@ -7,12 +7,12 @@ import { MARKET_TERMS, marketQuerySchema, type MarketRead } from "@/domains/pilo
 
 import { Asking } from "./ask";
 import { ASKED } from "./enquiry-parts";
-import { ReportThis } from "./held-words";
 import { Loaded } from "./market-answers";
 import { AppLink, COLLECTION, MARKET, pastLine, PersonName, WineHead } from "./market-parts";
 import { historyWords, priceWords, stateWords } from "./market-words";
 import { OwnListing } from "./own-listing";
 import { Questions } from "./questions";
+import { ReportThis } from "./report-this";
 import { SignedInOnly } from "./signed-in-only";
 import { isAny, type Doubt } from "./use-market-command";
 import { useMarketRead } from "./use-market-read";
@@ -54,7 +54,7 @@ function Shown({ accountId, listingId, check }: { accountId: string; listingId: 
           <section aria-labelledby="terms" className="grid justify-items-start gap-xs">
             <h2 id="terms" className="font-serif text-subheading font-bold">How a sale works</h2>
             <p className="text-control">{MARKET_TERMS.words}</p>
-            {listing.own ? null : <div className="-ml-sm"><ReportThis item={{ kind: "listing", id: listingId }} accountId={accountId} /></div>}
+            {listing.own ? null : <ReportThis item={{ kind: "listing", id: listingId }} accountId={accountId} />}
           </section>
         </article>
       )}

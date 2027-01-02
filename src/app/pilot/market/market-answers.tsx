@@ -4,10 +4,11 @@ import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } 
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 
+import { AroundSheets } from "../safety/safety-sheet";
 import { Moved } from "../safety/settled-press";
 import { PRIMARY_LINK, useLeaveGuardWithWords } from "../setup/setup-api";
-import { focusIsFree, useFocusKept, useNoSheets } from "./focus";
-import { ClearedMore, HOLDS, KeepingProvider, TypedWords, type Keep, type Unsent } from "./held-words";
+import { focusIsFree, useFocusKept } from "./focus";
+import { ClearedMore, HOLDS, KeepingProvider, TypedWords, usePage, useStaysUntil, type Keep, type Unsent } from "./held-words";
 import type { Refused } from "./market-api";
 import { AppLink, BesideLink, COLLECTION, RISK_NOTICE, TEXT_LINK } from "./market-parts";
 
@@ -75,8 +76,11 @@ export function Loaded<Body>({ of: { body, problem, read }, elsewhere, children 
   const [drops, setDrops] = useState(0);
   const held = useLeaveGuardWithWords(isAway, HOLDS);
 
-  // Before the focus moves: a sheet that is open lets nothing beside it have it.
-  useNoSheets(place, isAway);
+  // A sheet that is open in what is away would still block everything beside it.
+  const around = useContext(AroundSheets);
+  const page = usePage(), staysUntil = useStaysUntil();
+  const [told, setTold] = useState<{ words: string; until: number } | null>(null);
+  const say = useCallback((words: string) => setTold({ words, until: staysUntil() }), [staysUntil]);
   // A refusal takes away what was here, and the focus with it.
   const had = useRef(false);
   useEffect(() => {
@@ -90,15 +94,15 @@ export function Loaded<Body>({ of: { body, problem, read }, elsewhere, children 
   return (
     <div ref={place} tabIndex={-1} className="grid gap-md focus-ring">
       {problem ? <NotRead problem={problem} isOld={body !== null} isHolding={isAway} elsewhere={elsewhere} onRetry={() => void read()} /> : null}
-      {body === null && !problem ? <p role="status" className="text-control text-ink-soft">Loading…</p> : null}
+      <p role="status" className="text-control text-ink-soft empty:hidden">{body === null && !problem ? "Loading…" : told && page.views <= told.until ? told.words : null}</p>
       {isAway ? (
         <div className="grid justify-items-start gap-sm">
-          {typed.map(([id, { words, isUnsure }]) => <TypedWords key={id} says={isUnsure ? "We don’t know if this was saved:" : "This wasn’t saved:"} words={words} />)}
+          {typed.map(([id, { words, isUnsure, says }]) => <TypedWords key={id} says={says ?? (isUnsure ? "We don’t know if this was saved:" : "This wasn’t saved:")} words={words} />)}
           {held}
           <PressButton onClick={() => { setDrops(drops + 1); place.current?.focus(); }}>Drop what I typed</PressButton>
         </div>
       ) : null}
-      {shown !== null ? <div hidden={isAway}><KeepingProvider value={{ keep, isAway }}><ClearedMore by={drops}>{children(shown)}</ClearedMore></KeepingProvider></div> : null}
+      {shown !== null ? <div hidden={isAway}><AroundSheets value={isAway ? "stuck" : around}><KeepingProvider value={{ keep, isAway, say }}><ClearedMore by={drops}>{children(shown)}</ClearedMore></KeepingProvider></AroundSheets></div> : null}
     </div>
   );
 }

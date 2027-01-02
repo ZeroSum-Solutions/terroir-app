@@ -5,7 +5,7 @@ import { MARKET_TERMS } from "@/domains/pilot/market/port";
 import { cleanup, click } from "@/test/render";
 
 import { eur, openAsked, terms } from "./listing-test-helpers";
-import { alertOf, back, bea, dialog, later, leave, named, onScreens, press, primaries, refusal, run, sam, section, settle, terrasses, uuid, type Server } from "./market-test-helpers";
+import { alertOf, back, bea, dialog, holdAccount, later, leave, named, onScreens, press, primaries, refusal, run, sam, section, settle, terrasses, uuid, type Server } from "./market-test-helpers";
 
 const mine = (page: Element) => section(page, "Your offer");
 const theirs = (page: Element) => section(page, "Questions about it");
@@ -198,7 +198,7 @@ describe("the seller's answer to an offer", () => {
     expect(alertOf(page)).toBeUndefined();
   });
 
-  it("keeps a no that came while the seller was in another tab, until they have seen it", async () => {
+  it.each([false, true])("keeps a no that came while the seller was in another tab, until they have seen it (gone again before the page was back: %s)", async (isShort) => {
     const { page, server } = await openAsked({ reader: sam, offer: eur("15000") });
     await press(page, "Accept");
     const { answer, come } = later<Response>();
@@ -206,17 +206,27 @@ describe("the seller's answer to an offer", () => {
     await press(dialog(), "Accept");
     const comeBack = leave();
     await come(refusal("SAFETY_SLOW_DOWN", 429));
+    if (isShort) {
+      const show = holdAccount();
+      await comeBack();
+      leave();
+      await show(sam);
+    }
     await comeBack();
     expect(alertOf(theirs(page))).toContain("Try again later.");
     await back();
     expect(alertOf(page)).toBeUndefined();
   });
 
-  it("keeps the reason when the server names somebody else, and then the same person after all", async () => {
+  it.each([false, true])("keeps the reason when the server names somebody else, and then the same person after all (in another tab by then: %s)", async (isAway) => {
     const { page, server } = await openAsked({ reader: sam, offer: eur("15000") });
     await press(page, "Accept");
     server.next = [refusal("ACCOUNT_CHANGED")];
+    const show = holdAccount();
     await press(dialog(), "Accept");
+    const comeBack = isAway ? leave() : async () => {};
+    await show(sam);
+    await comeBack();
     expect(alertOf(theirs(page))).toBeTruthy();
     await back();
     expect(alertOf(page)).toBeUndefined();

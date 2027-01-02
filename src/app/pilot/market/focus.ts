@@ -23,34 +23,6 @@ export function useFocusAt(place: RefObject<HTMLElement | null>, turn: number) {
   });
 }
 
-const AWAY = "data-away";
-/**
- * A sheet that is open in a hidden place would still block everything beside it, so it is put away until the place shows again. It isn't
- * told, so it keeps what was typed in it, and an answer that comes meanwhile is on it when it's back.
- */
-export function useNoSheets(place: RefObject<HTMLElement | null>, isHidden: boolean) {
-  useEffect(() => {
-    const box = place.current;
-    if (!isHidden || !box) return;
-    const untold = (event: Event) => event.stopPropagation();
-    box.addEventListener("close", untold, true);
-    box.querySelectorAll<HTMLDialogElement>("dialog[open]").forEach((sheet) => { sheet.setAttribute(AWAY, ""); sheet.close(); });
-    return () => box.removeEventListener("close", untold, true);
-  }, [place, isHidden]);
-  useEffect(() => {
-    if (isHidden) return;
-    place.current?.querySelectorAll<HTMLDialogElement>(`dialog[${AWAY}]`).forEach((sheet) => {
-      // The place can be in another one that is still hidden.
-      if (sheet.closest("[hidden]")) return;
-      sheet.removeAttribute(AWAY);
-      // The button that opened it stands before it. A browser gives the focus back to what has it now.
-      if (sheet.previousElementSibling instanceof HTMLElement) sheet.previousElementSibling.focus({ preventScroll: true });
-      sheet.showModal();
-      sheet.querySelector<HTMLElement>("[role=alert]")?.focus();
-    });
-  });
-}
-
 /** The places around something that can take the focus, the nearest first: a row or a part of the page, or the title of a section. */
 function placesAround(target: Element, box: Element): HTMLElement[] {
   const around = target.parentElement;

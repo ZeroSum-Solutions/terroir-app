@@ -3,15 +3,17 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { useSignedInAccount } from "../account/use-signed-in-account";
+import { AroundSheets } from "../safety/safety-sheet";
 import { Moved, usePressGuard } from "../safety/settled-press";
 import { HeldScreen } from "../setup/held-screen";
 import { CARD, PRIMARY_LINK } from "../setup/setup-api";
-import { useNoSheets } from "./focus";
-import { ClearedMore, PageProvider, type PageState } from "./held-words";
+import { ClearedMore, isInSight, PageProvider, type PageState } from "./held-words";
 import { Failed, signInHere } from "./market-answers";
 import { BesideLink } from "./market-parts";
 
 const UNSURE = "We can’t show which account is signed in right now.";
+/** What a sheet that is open hears of it. */
+const AROUND = { no: "shown", checking: "asking", stuck: "stuck" } as const;
 const SIGNED_OUT = "You’re signed out. Sign in again in another tab, then come back here.";
 
 /**
@@ -24,14 +26,12 @@ export function SignedInOnly({ why, hasFields = false, children }: {
   children: (accountId: string, check: number) => ReactNode;
 }) {
   const { state, session, reload } = useSignedInAccount();
-  const [last, setLast] = useState<{ state: typeof state; session: number; accountId: string; check: number } | null>(null);
+  const [last, setLast] = useState<{ state: typeof state; session: number; accountId: string; check: number; views: number } | null>(null);
   const [clearings, setClearings] = useState(0);
-  if (state.kind === "ready" && last?.state !== state) setLast({ state, session, accountId: state.account.accountId, check: (last?.check ?? 0) + 1 });
-  const held = state.kind === "ready" ? "no" : state.kind === "loading" ? "checking" : "stuck", check = last?.check ?? 0;
-  const page = useMemo<PageState>(() => ({ check, held }), [check, held]);
+  if (state.kind === "ready" && last?.state !== state) setLast({ state, session, accountId: state.account.accountId, check: (last?.check ?? 0) + 1, views: (last?.views ?? 0) + (isInSight() ? 1 : 0) });
+  const held = state.kind === "ready" ? "no" : state.kind === "loading" ? "checking" : "stuck", check = last?.check ?? 0, views = last?.views ?? 0;
+  const page = useMemo<PageState>(() => ({ check, views, held }), [check, views, held]);
 
-  const box = useRef<HTMLDivElement>(null);
-  useNoSheets(box, held === "stuck");
   // What comes back or moves up under the finger that tapped "Try again" can send something. So for a moment the page takes no tap,
   // also when it is hidden once more in that moment. The "Try again" of a hidden page always does.
   const { moved, settledPress } = usePressGuard();
@@ -59,9 +59,9 @@ export function SignedInOnly({ why, hasFields = false, children }: {
     return state.kind === "unavailable" ? <Failed words={UNSURE} onRetry={askAgain} /> : <p role="status" className="text-control text-ink-soft">Checking who is signed in…</p>;
   }
   return (
-    <div ref={box} onClickCapture={held === "no" ? settledPress : undefined} className="grid gap-md">
+    <div onClickCapture={held === "no" ? settledPress : undefined} className="grid gap-md">
       <HeldScreen held={state.kind === "ready" ? null : { message: isOut ? SIGNED_OUT : state.kind === "unavailable" ? UNSURE : null }} onRetry={askAgain} onClear={hasFields ? () => setClearings(clearings + 1) : undefined}>
-        <PageProvider value={page}><Moved value={moved}><ClearedMore by={clearings}><Fragment key={last.accountId}>{children(last.accountId, last.check)}</Fragment></ClearedMore></Moved></PageProvider>
+        <PageProvider value={page}><AroundSheets value={AROUND[held]}><Moved value={moved}><ClearedMore by={clearings}><Fragment key={last.accountId}>{children(last.accountId, last.check)}</Fragment></ClearedMore></Moved></AroundSheets></PageProvider>
       </HeldScreen>
       {isOut ? <div><BesideLink look={PRIMARY_LINK} href={signInHere()}>Sign in</BesideLink></div> : null}
     </div>

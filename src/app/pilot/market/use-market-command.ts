@@ -28,7 +28,7 @@ export function useMarketCommand(accountId: string) {
   const [found, setFound] = useState<{ no: Refused; problem: Refused; doubt: Doubt; until: number } | null>(null);
   const kept = useRef<{ command: string; operationKey: string; doubt: Doubt } | null>(null);
   const sending = useRef(false);
-  const { check } = usePage(), staysUntil = useStaysUntil();
+  const { views } = usePage(), staysUntil = useStaysUntil();
 
   /**
    * `onNo` hears of every try that didn't prove itself. `readAgain` shows what stands now, after a doubt or a no from Market itself. Any
@@ -55,7 +55,7 @@ export function useMarketCommand(accountId: string) {
     const doubt = { ofThis: sent.code === "unknown" || (was.ofThis && ASKED_FIRST.includes(sent.code)), ofEarlier: was.ofEarlier };
     kept.current = { command: text, operationKey, doubt };
     const isRecheck = sent.code === ACCOUNT_CHANGED;
-    setFound({ no: sent, problem: isAny(doubt) && sent.code !== "unknown" ? { ...sent, words: STILL_UNSURE } : sent, doubt, until: staysUntil() + (isRecheck ? 1 : 0) });
+    setFound({ no: sent, problem: isAny(doubt) && sent.code !== "unknown" ? { ...sent, words: STILL_UNSURE } : sent, doubt, until: staysUntil(isRecheck) });
     onNo?.(isAny(doubt));
     if (isRecheck) recheckAccount();
     else if (isAny(doubt) || sent.code.startsWith("MARKET_")) void readAgain?.(doubt);
@@ -74,7 +74,7 @@ export function useMarketCommand(accountId: string) {
   }, []);
 
   // A plain no goes when the person comes back to the page: they may have settled it by then, and everything is read again.
-  const shown = found && (check <= found.until || isAny(found.doubt)) ? found : null;
+  const shown = found && (views <= found.until || isAny(found.doubt)) ? found : null;
   return { send, busy, problem: shown?.problem ?? null, doubt: shown?.doubt ?? NO_DOUBT, isUnsure: shown !== null && isAny(shown.doubt), know, forget };
 }
 export type MarketSender = ReturnType<typeof useMarketCommand>;
