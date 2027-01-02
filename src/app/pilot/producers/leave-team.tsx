@@ -38,8 +38,8 @@ export function LeaveSheet({ opened, now, accountId, onStale, onClose, onLeft }:
   return (
     <SafetySheet title={ends ? "End this team?" : "Leave this team?"} notice={problem?.words ?? null} busy={busy !== null} onClose={close}>
       {ends ? (
-        <p className="wrap-anywhere">You are the only manager of {name}. If you leave, the team ends for everybody on it, and nobody runs the page until a moderator accepts a new claim. To keep the team, make somebody else a manager first.</p>
-      ) : <p className="wrap-anywhere">You can’t act for {name} after that, until a manager invites you again.{role === "manager" ? " Invitations that you sent and nobody has answered end too." : ""}</p>}
+        <p className="wrap-anywhere">You are the only manager of {name}. If you leave, the team ends for everybody on it, and nobody runs the page until a moderator accepts a new claim. The next team can’t read what people wrote to this one. To keep the team, make somebody else a manager first.</p>
+      ) : <p className="wrap-anywhere">You can’t act for {name} or read what people wrote to it after that, until a manager invites you again.{role === "manager" ? " Invitations that you sent and nobody has answered end too." : ""}</p>}
       <p className="text-control text-ink-soft">What you wrote on the page stays.</p>
       {problem && problem.code !== "PRODUCER_LAST_MANAGER" ? <SheetProblem>{problem.words}</SheetProblem> : null}
       <div className="flex flex-wrap gap-xs">

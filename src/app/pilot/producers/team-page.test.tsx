@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PRODUCER_REFUSALS, type ProducerRole } from "@/domains/pilot/producers/port";
 import { cleanup, click } from "@/test/render";
 
+import { pageListHref } from "../inbox/inbox-words";
 import ManageProducersPage from "./manage/page";
 import { accept, alertText, button, comeBack, dialog, endTest, labelled, lost, press, pressLabelled, pretendProducers, run, seen, settle, show, status, text, title, type, type Who } from "./producers-test-helpers";
 import { TeamPage } from "./team-page";
@@ -112,8 +113,8 @@ describe("a team's page", () => {
     await run(server.world, ana.accountId, { kind: "invite", pageId, memberId: (await server.world.join("cat_test")).memberId, role: "writer" });
     await open(<TeamPage id={pageId} />, bo);
     expect([...document.querySelectorAll("section button")]).toEqual([]);
-    expect([...document.querySelectorAll("a")].map((link) => link.textContent)).toEqual(["See the page", "Write a lesson", "Your producers"]);
-    expect(text()).toContain("You are a writer. A writer posts and writes lessons for the page, and sees the team and what was done.");
+    expect([...document.querySelectorAll("a")].map((link) => link.textContent)).toEqual(["See the page", "Read messages", "Write a lesson", "Your producers"]);
+    expect(text()).toContain("You are a writer. A writer posts, answers messages and writes lessons for the page, and sees the team and what was done.");
     expect(section("team-people")).toHaveLength(3);
   });
 
@@ -314,14 +315,14 @@ describe("a team's page", () => {
   it("says why it is hidden, and keeps away who isn't on the team", async () => {
     await server.world.setHidden(pageId, true, "spam");
     await open(<TeamPage id={pageId} />);
-    expect(text()).toContain("A moderator hid this page. The reason: Spam or a scam. Until it is restored, only its team sees it, nobody can read its lessons, and nobody can join.");
-    // Nobody may write a lesson for it now, so nothing offers it.
-    const teach = () => document.querySelector('a[href="/pilot/learn"]')?.textContent;
-    expect(teach()).toBeUndefined();
+    expect(text()).toContain("A moderator hid this page. The reason: Spam or a scam. Until it is restored, only its team sees it, nobody can write to it or read its lessons, and nobody can join.");
+    // Nobody may write a lesson for it now, so nothing offers it. What people wrote can still be read.
+    const teach = () => document.querySelector('a[href="/pilot/learn"]')?.textContent, read = () => document.querySelector(`a[href="${pageListHref(pageId)}"]`)?.textContent;
+    expect([teach(), read()]).toEqual([undefined, "Read messages"]);
     await cleanup();
     await server.world.setHidden(pageId, false);
     await open(<TeamPage id={pageId} />);
-    expect(teach()).toBe("Write a lesson");
+    expect([teach(), read()]).toEqual(["Write a lesson", "Read messages"]);
     await cleanup();
     await open(<TeamPage id={pageId} />, bo);
     expect([alertText(), section("team-people")]).toEqual([PRODUCER_REFUSALS.PRODUCER_NOT_ON_TEAM.message, []]);
