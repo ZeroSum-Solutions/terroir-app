@@ -83,10 +83,13 @@ const distinct = (photos: readonly { mediaId: string }[]) => new Set(photos.map(
  * - A photo on a producer's page, or on a post or a message that is written as one, has no other use, on an item of any kind.
  *   So a photo that is new to this item and used elsewhere is MEDIA_NOT_FOUND when this item, or one that uses it, is such an
  *   item. Otherwise the same photo on somebody's own post would say who wrote for the page. New means that the item has no row
- *   for it: `shown` comes from the browser and proves nothing. Whether an item is written as a page is read from its own row,
- *   so a new item stands, with its page, before this is called. No function puts photos on such an item yet. The first
- *   migration that lets one do so brings this rule along. The picker makes each chosen file a new photo, so it never meets this.
- *   But one file chosen twice is stored as the same bytes, so the same picture in both places still hints at who it was.
+ *   for it: `shown` comes from the browser and proves nothing. Whether an item is written as a page is read from what is
+ *   stored and never from the command: a post from its own row, and a message from its chat and its writer, because in a chat
+ *   with a page the person writes as themselves. So all of that stands before this is called. No function puts photos on such
+ *   an item yet. The first migration that lets one do so brings this rule along.
+ *   The picker makes each chosen file a new photo, so it meets this in one case: an answer was lost, the first try was saved
+ *   after all, and the person changes the words and sends them as another item. The screen says then that the first may be there.
+ *   One file chosen twice is stored as the same bytes, so the same picture in both places still hints at who it was.
  * - A photo on the item that is in neither list stays, after the listed ones, in its old order and with its description. The
  *   person never saw it: its owner's consent was withdrawn, or somebody else just added it. A save must not delete that.
  * - Listed and staying, there can't be more than `MEDIA_MAX_PER_ITEM`. If there are, the last of the staying ones go first that
