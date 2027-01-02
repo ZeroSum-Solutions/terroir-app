@@ -2,6 +2,7 @@ import type { OwnReview, ReviewRow } from "@/domains/pilot/reviews/port";
 import { POST_AUDIENCE_WORDS } from "../feed/feed-words";
 import { PersonName } from "../people/person-name";
 import { ReportButton } from "../safety/report-button";
+import { ReviewText } from "./review-text";
 import { agoWords, vintageLabel } from "./reviews-words";
 import styles from "./reviews.module.css";
 import { Stars } from "./stars";
@@ -17,7 +18,7 @@ export function ReviewBody({ review: { halfStars, vintage, text, writtenAt, chan
         <span className="text-ink-soft">{agoWords(writtenAt)}{changedAt ? ", changed later" : ""}</span>
       </p>
       {byProducer ? <p className="text-body-sm"><span className={styles.mark}>Works or worked for the producer</span> Not counted in the rating.</p> : null}
-      {text ? <p dir="auto" className={`${styles.words} text-body`}>{text}</p> : null}
+      {text ? <ReviewText key={text} text={text} className="text-body" /> : null}
     </>
   );
 }
@@ -45,7 +46,7 @@ export function OwnReviewBody({ review }: { review: OwnReview }) {
             {review.earlier.map(({ halfStars, text, at }) => (
               <li key={at} className="grid justify-items-start gap-xs border-t border-rule py-sm">
                 <p className="flex flex-wrap items-center gap-sm text-control"><Stars halfStars={halfStars} /><span className="text-ink-soft">{agoWords(at)}</span></p>
-                {text ? <p dir="auto" className={`${styles.words} text-control`}>{text}</p> : null}
+                {text ? <ReviewText text={text} className="text-control" /> : null}
               </li>
             ))}
           </ul>
