@@ -22,6 +22,8 @@ let media: FakeMedia;
 let ann: FakeAccount, ben: FakeAccount, mo: FakeAccount;
 /** Who can see, review or judge what: `<actor or "visitor">/<kind>/<item id>`, `<kind>/<item id>` and photo ids. */
 let seen: Set<string>, reviewed: Set<string>, named: Set<string>;
+/** `<owner>/<kind>/<item id>`: a suspension keeps this person's photos on this item from others. */
+let held: Set<string>;
 let whilePreparing: () => void | Promise<void>;
 
 const account = (n: number): FakeAccount => ({ accountId: id(n), actorId: id(n + 100) });
@@ -59,7 +61,7 @@ beforeEach(() => {
   time = Date.UTC(2026, 11, 26, 10);
   keys = 0;
   [ann, ben, mo] = [account(1), account(2), account(3)];
-  [seen, reviewed, named] = [new Set(), new Set(), new Set()];
+  [seen, reviewed, named, held] = [new Set(), new Set(), new Set(), new Set()];
   whilePreparing = () => {};
   media = createFakeMedia({
     accounts: [ann, ben, mo],
@@ -75,6 +77,7 @@ beforeEach(() => {
     },
     canReviewPhoto: (reader, mediaId) => reader === actor(mo) && named.has(mediaId),
     isEvidence: (mediaId) => named.has(mediaId),
+    isHeld: (owner, kind, itemId) => held.has(`${owner}/${kind}/${itemId}`),
     now: () => time,
   });
 });
@@ -247,6 +250,36 @@ describe("who can load a photo", () => {
       ann.consent = consent;
       expect([await canLoad(ben, photo), listed(null)]).toEqual([true, [photo, other]]);
     }
+  });
+
+  it("rests a suspended person's photo on their own post alone, and brings it back", async () => {
+    const [onPost, onBoth] = [await add(ann, 1), await add(ann, 2)];
+    attach(ann, POST, [plain(onPost), plain(onBoth)]);
+    for (const item of [CLUB, OTHER_POST]) attach(ann, item, [plain(onBoth)]);
+    for (const who of [ann, ben, mo].map(actor).concat("visitor")) for (const item of [POST, CLUB]) show(who, item);
+    const everyone = async () => Promise.all([ben, null, ann].map(async (who) => [
+      await canLoad(who, onPost), await canLoad(who, onBoth), media.itemPhotos(who && actor(who), POST).length, media.itemPhotos(who && actor(who), CLUB).length,
+    ]));
+    const before = [[true, true, 2, 1], [true, true, 2, 1], [true, true, 2, 1]];
+    ann.suspended = true; // over something without Ann's name, such as a price: no photo rests
+    expect(await everyone()).toEqual(before);
+    held.add(`${actor(ann)}/post/${POST.itemId}`);
+    expect(await everyone()).toEqual([[false, true, 0, 1], [false, true, 0, 1], [true, true, 2, 1]]);
+    expect([media.itemPhotosForReport(POST).length, media.itemPhotos(null, OTHER_POST).length]).toEqual([2, 1]);
+    seen.delete(`visitor/club/${CLUB.itemId}`); // the club shows its photo to those who see the club
+    expect([await canLoad(null, onBoth), await canLoad(ben, onBoth)]).toEqual([false, true]);
+    show("visitor", CLUB);
+    ann.consent = "withdrawn";
+    expect(await everyone()).toEqual([[false, false, 0, 0], [false, false, 0, 0], [true, true, 2, 1]]);
+    ann.consent = "given";
+    expect(await canLoad(mo, onPost)).toBe(false);
+    named.add(onPost); // a report names the photo
+    expect(await canLoad(mo, onPost)).toBe(true);
+    named.clear();
+    reviewed.add(`post/${POST.itemId}`); // a moderator judges a report about the post
+    expect(await canLoad(mo, onPost)).toBe(true);
+    held.clear();
+    expect(await everyone()).toEqual(before);
   });
 });
 
@@ -429,6 +462,15 @@ describe("photos on an item", () => {
     expect(all()).toEqual([first, second, mos]);
     expect(save(8).ok).toBe(true);
     expect([all(), await canLoad(ann, second)]).toEqual([[...bens.slice(0, 8), first, mos], false]);
+  });
+
+  it("goes by the consent alone when it makes room, and not by a suspension", async () => {
+    const photo = await add(ann, 1);
+    const bens = await Promise.all(Array.from({ length: MEDIA_MAX_PER_ITEM }, (_, n) => add(ben, n + 10)));
+    attach(ann, POST, [plain(photo)]);
+    held.add(`${actor(ann)}/post/${POST.itemId}`);
+    expect(attach(ben, POST, bens.map(plain))).toEqual({ ok: false, refusal: "MEDIA_ITEM_FULL" });
+    expect([media.itemPhotosForReport(POST).map(({ mediaId }) => mediaId), await canLoad(ann, photo)]).toEqual([[photo], true]);
   });
 
   it("never makes room with a photo that the person listed, also when its owner has withdrawn consent since", async () => {

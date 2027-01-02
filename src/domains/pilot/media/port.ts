@@ -20,6 +20,13 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   member id, so this goes by the newest consent row of all the owner's profiles, closed ones too: withdrawn means it says
  *   no. Closing the profile therefore shows nothing again. Only a new yes does, such as the one for joining again. No helper
  *   of People answers this, so the functions here read the consent rows themselves.
+ * - While its owner is SUSPENDED, a photo on a post under their own name rests: others get neither the picture there nor its id
+ *   and description, except a moderator, and no answer says why. It is back when the suspension ends. The words stay, and so does
+ *   a photo on any other item, which a moderator hides one by one. On a club, a producer's page or a post by one, a photo that
+ *   went at that moment would also say who uploaded it. `photo_rests` says which suspensions count.
+ * - A BLOCK closes a photo only together with its item, through `can_see`. A block with whoever uploaded a photo to a club or a
+ *   producer's page takes no photo off it while the page still opens: a photo that went would say who that was, and that there is
+ *   a block. It can end a place in a club, and then a private club closes as a whole.
  */
 
 const id = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
@@ -79,9 +86,11 @@ const distinct = (photos: readonly { mediaId: string }[]) => new Set(photos.map(
  * - A photo already on the item may stay, move or go, whoever added it.
  * - A photo on the item that is in neither list stays, after the listed ones, in its old order and with its description. The
  *   person never saw it: its owner's consent was withdrawn, or somebody else just added it. A save must not delete that.
- * - Listed and staying, there can't be more than `MEDIA_MAX_PER_ITEM`. If there are, the last of those that `item_photos`
- *   still leaves out for this person go first, or photos they can't see could block the item for good. If it is still too
- *   many, it is MEDIA_ITEM_FULL and nothing changes: when they open the item again, they see what somebody else added.
+ * - Listed and staying, there can't be more than `MEDIA_MAX_PER_ITEM`. If there are, the last of the staying ones go first that
+ *   belong to somebody else whose consent is withdrawn, or photos this person can't see could block the item for good. A listed
+ *   one never goes. A suspension makes no room: it rests photos on a person's own post alone, and every photo there is theirs. If
+ *   it is still too many, it is MEDIA_ITEM_FULL and nothing changes: when they open the item again, they see what somebody else
+ *   added.
  * - A photo that loses its last use is deleted in the same transaction.
  * An item that is deleted calls `detach_media`. An item that is hidden keeps its photos, because it can be restored.
  */
@@ -272,10 +281,16 @@ export const mediaRemovalsSchema = z.array(id).max(MEDIA_REMOVALS_MAX);
  *   can_read_media(p_reader, p_media_id): the reader is an actor, or null for a visitor. Yes in these four cases alone. The
  *     Safety helpers they name decide on audience, blocks and hiding.
  *     - The photo is the reader's own, stored and not deleted.
- *     - An item that uses it now passes `can_see`, and the owner's consent isn't withdrawn.
+ *     - An item that uses it now passes `can_see`, and the photo doesn't rest there. Each item is asked on its own, because one
+ *       photo can be on a post and in a chat.
  *     - The reader is signed in, and an item of a kind in Safety's `REPORTABLE_KINDS` that uses it now passes `can_review`.
  *       It isn't asked about any other kind, such as a storage map: nobody can report one.
  *     - The reader is signed in, and `can_review_photo` says yes, also after the photo was deleted or taken off the item.
+ *   photo_rests(p_owner, p_kind, p_item_id): whether this item shows this person's photos to themselves alone now, moderators
+ *     apart. Yes while their consent is withdrawn, on every item. Yes on a post under their own name while a suspension runs that
+ *     was decided on something that carries the name they have now. A post by a producer's page, a price and what was made under
+ *     an earlier profile don't. Whoever reported such an item reads when a moderator acted, so a photo that went at that moment
+ *     would be the name. A later kind without a name on it joins that list.
  *   attach_media(p_actor, p_kind, p_item_id, p_photos) answers nothing. `p_actor` is the person who changes the item, and
  *     `p_photos` is an `attachedPhotosSchema`: see there. Null, or anything else that the schema refuses, is
  *     MEDIA_REQUEST_INVALID. Only too many `photos` is MEDIA_ITEM_FULL. What the database refuses in a description stands at
@@ -283,8 +298,8 @@ export const mediaRemovalsSchema = z.array(id).max(MEDIA_REMOVALS_MAX);
  *   detach_media(p_kind, p_item_id) answers nothing. It takes every photo off an item that is being deleted, those that some
  *     people don't see too. A photo that loses its last use is deleted.
  *   item_photos(p_reader, p_kind, p_item_id) answers `shownPhotosSchema` for a page. The reader is as in `can_read_media`, and
- *     the caller has asked `can_see` for the same one. It leaves out a photo whose owner's consent is withdrawn, its id and
- *     description too, unless the reader is that owner.
+ *     the caller has asked `can_see` for the same one. It leaves out a photo that rests there, its id and description too,
+ *     unless the reader is its owner.
  *   item_photos_for_report(p_kind, p_item_id) answers `shownPhotosSchema` with every photo. Only the Safety function that
  *     copies a reported item calls it: the ids and descriptions in a report never come from the reporter.
  *   remove_member_media(p_actor) deletes all photos of a person, started ones too. `close_membership` calls it when the

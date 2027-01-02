@@ -37,6 +37,8 @@ export type FakeMediaOptions = {
   /** Never asked about a storage map, which nobody can report. */
   canReview?(reader: string, kind: Exclude<MediaItemKind, "storage_unit">, itemId: string): boolean;
   canReviewPhoto?(reader: string, mediaId: string): boolean;
+  /** Whether a suspension keeps this person's photos on this item from others: `photo_rests` without the withdrawn consent. */
+  isHeld?(owner: string, kind: MediaItemKind, itemId: string): boolean;
   isEvidence?(mediaId: string): boolean;
   /** Milliseconds since 1970. */
   now?(): number;
@@ -130,11 +132,16 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
   /** Whether withdrawn consent hides this photo from this reader. */
   const withheld = (reader: string | null, mediaId: string) => options.accounts.some(({ actorId, consent }) =>
     consent === "withdrawn" && actorId !== reader && actorId === photos.get(mediaId)?.owner);
+  /** `photo_rests`, for everybody but the owner. */
+  function rests(reader: string | null, mediaId: string, { kind, itemId }: Item): boolean {
+    const owner = photos.get(mediaId)?.owner;
+    return withheld(reader, mediaId) || (owner !== undefined && owner !== reader && (options.isHeld?.(owner, kind, itemId) ?? false));
+  }
 
   function canRead(reader: string | null, photo: Photo): boolean {
     if (photo.deletedAt === null && photo.owner === reader) return true;
     if (reader !== null && options.canReviewPhoto?.(reader, photo.mediaId)) return true;
-    return usesOf(photo.mediaId).some(({ kind, itemId }) => (!withheld(reader, photo.mediaId) && options.canSee?.(reader, kind, itemId))
+    return usesOf(photo.mediaId).some(({ kind, itemId }) => (!rests(reader, photo.mediaId, { kind, itemId }) && options.canSee?.(reader, kind, itemId))
       || (reader !== null && kind !== "storage_unit" && options.canReview?.(reader, kind, itemId)));
   }
 
@@ -281,7 +288,7 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
       return picture ? [{ mediaId, description, width: picture.width, height: picture.height }] : [];
     });
   }
-  const itemPhotos = (reader: string | null, item: Item) => itemPhotosForReport(item).filter(({ mediaId }) => !withheld(reader, mediaId));
+  const itemPhotos = (reader: string | null, item: Item) => itemPhotosForReport(item).filter(({ mediaId }) => !rests(reader, mediaId, item));
 
   /** Gives the item these uses instead of the ones it has. A photo that loses its last use is deleted. */
   function setUses(item: Item, after: Use[]): void {
@@ -311,7 +318,8 @@ export function createFakeMedia(options: FakeMediaOptions): FakeMedia {
     });
     if (!allowed) return refuse("MEDIA_NOT_FOUND");
     const after = [...listed, ...before.filter(({ mediaId }) => !among(listed, mediaId) && !shown.includes(mediaId))];
-    // Photos that this person didn't list and still can't see make room, the last one before the others. A listed one never does.
+    // Unlisted photos of somebody else whose consent is withdrawn make room, the last one before the others. A listed one never does,
+    // and a suspension makes none.
     for (let index = after.length - 1; index >= listed.length && after.length > MEDIA_MAX_PER_ITEM; index -= 1) {
       if (withheld(actorId, after[index].mediaId)) after.splice(index, 1);
     }
