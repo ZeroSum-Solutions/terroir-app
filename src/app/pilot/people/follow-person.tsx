@@ -5,22 +5,20 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { PersonPage, Relation } from "@/domains/pilot/people/port";
 import { useJustChanged, useSettledPress } from "../safety/settled-press";
+import type { Refused } from "../setup/setup-api";
 import { AskEnding, ENDINGS } from "./ask-ending";
-import { RefusedLine, type Refused } from "./form-parts";
+import { RefusedLine } from "./form-parts";
 import { maybeDone, useCommand, wordsAfter } from "./use-command";
 import { focusIsFree } from "./use-focus-trail";
 
 type IFollow = Relation["iFollow"];
-/**
- * Why the last press did not work. `unknown`: it, or one before it, got no answer, so it may have been saved. `known`: the page
- * tells since then that it was. `from` is how it stood when it was pressed, and `of` what the page had said.
- */
-type Problem = { kind: "refused" | "unknown" | "known"; refused: Refused; asked: "follow" | "unfollow"; from: IFollow; of: Relation };
-/** The page says what was asked for. When the other person said yes or no meanwhile, that tells nothing about the press. */
-const isDone = ({ asked, from, of }: Problem, page: Relation) => page !== of && (asked === "unfollow" ? page.iFollow === "no" : page.iFollow !== "no" && page.iFollow !== from);
+/** A press, with how it stood then. `of` is what the page had said, which may be older. */
+type Press = { asked: "follow" | "unfollow"; from: IFollow; of: Relation };
+/** The page says what was asked for. When the other person says yes meanwhile, that is no answer to taking a request back. */
+const isDone = ({ asked, from, of }: Press, page: Relation) => page !== of && page.iFollow !== from && (asked === "follow" ? page.iFollow !== "no" : page.iFollow === "no" || from === "yes");
 
 const ASKED = "You asked to follow them. They haven't answered yet.", FOLLOWS = "You follow them.";
-const OVER = { requested: "You took back your request.", yes: "You don't follow them any more." } as const;
+const ENDED = { requested: "You took back your request.", yes: "You don't follow them any more." } as const;
 const UNFOLLOW = ENDINGS.following;
 /** About the reader or the person, and not about the press. The page finds out when it is read again, and says it in place of all this. */
 const FOR_THE_PAGE = new Set(["SETUP_AUTH_REQUIRED", "SETUP_ACTOR_DISABLED", "PEOPLE_NOT_JOINED", "PEOPLE_AGE_NEEDED", "PEOPLE_NOT_FOUND"]);
@@ -37,8 +35,11 @@ export function FollowPerson({ page: { person, detail }, relation, accountId, on
   const { sending, run, forget } = useCommand(accountId, onSomeoneElse);
   /** The server's answer to a press, until the page brings a newer one. */
   const [told, setTold] = useState<{ iFollow: IFollow; of: Relation } | null>(null);
-  const [problem, setProblem] = useState<Problem | null>(null);
-  const [over, setOver] = useState<string | null>(null);
+  /** The last press without an answer: it may have been saved. `over`: the page has told since then. */
+  const [lost, setLost] = useState<{ press: Press; why: Refused; over: boolean } | null>(null);
+  /** The last refusal, until the reader has seen it and left the tab. */
+  const [refused, setRefused] = useState<{ press: Press; why: Refused } | null>(null);
+  const [ended, setEnded] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const newest = useRef(relation), part = useRef<HTMLDivElement>(null), main = useRef<HTMLButtonElement>(null);
   /** Set at once, so that a second press in the same moment changes nothing. */
@@ -49,7 +50,8 @@ export function FollowPerson({ page: { person, detail }, relation, accountId, on
   const name = now === "yes" ? UNFOLLOW.button : opened ? "Follow now" : now === "requested" ? "Take back your request" : detail === "full" ? "Follow" : "Ask to follow";
   // Ended from another device while the question was open.
   if (asking && now !== "yes") setAsking(false);
-  if (problem && problem.kind !== "known" && isDone(problem, relation)) setProblem({ ...problem, kind: "known" });
+  if (lost && !lost.over && isDone(lost.press, relation)) setLost({ ...lost, over: true });
+  if (refused && isDone(refused.press, relation)) setRefused(null);
   useEffect(() => { newest.current = relation; }, [relation]);
   useEffect(() => {
     // Not from where the reader has gone meanwhile. After an end, a second Enter must not follow again.
@@ -57,12 +59,12 @@ export function FollowPerson({ page: { person, detail }, relation, accountId, on
     wasAsking.current = asking;
     kept.current = false;
   }, [asking]);
-  // Someone who leaves the tab has read why it was refused, and may put it right there.
+  // Someone who leaves the tab has read the refusal, and may put it right there.
   useEffect(() => {
     const leave = () => {
       // While the page checks who is here, nobody sees it.
       if (document.visibilityState !== "hidden" || part.current?.closest("[hidden]")) return;
-      setProblem((last) => last?.kind === "refused" ? null : last);
+      setRefused(null);
     };
     document.addEventListener("visibilitychange", leave);
     return () => document.removeEventListener("visibilitychange", leave);
@@ -75,35 +77,37 @@ export function FollowPerson({ page: { person, detail }, relation, accountId, on
     event.stopPropagation();
   }
 
-  async function send(asked: Problem["asked"]) {
+  async function send(asked: Press["asked"]) {
     if (busy.current) return;
     busy.current = true;
-    const from = now, of = relation, earlier = problem?.kind === "unknown";
-    setOver(null);
+    const press = { asked, from: now, of: relation };
+    setEnded(null);
     // With the old key, the same press would get the old answer, and nothing would be done.
-    if (problem?.kind === "known") forget(slot);
+    if (lost?.over) forget(slot);
     const sent = await run(slot, { kind: asked, memberId: person.memberId });
     busy.current = false;
     if (!sent) return;
     if (sent.ok) {
-      setProblem(null);
+      setLost(null);
+      setRefused(null);
       setTold({ iFollow: sent.data.relation.iFollow, of: newest.current });
-      if (asked === "unfollow" && from !== "no") setOver(OVER[from]);
+      if (asked === "unfollow" && now !== "no") setEnded(ENDED[now]);
       onChanged();
       return;
     }
     const forThePage = FOR_THE_PAGE.has(sent.code), unknown = !forThePage && maybeDone(sent);
-    setProblem({ kind: unknown || earlier ? "unknown" : "refused", refused: { code: sent.code, message: wordsAfter(earlier, sent) }, asked, from, of });
+    setRefused(unknown ? null : { press, why: sent });
+    if (unknown) setLost({ press, why: sent, over: false });
     // The page may also tell whether it was saved.
     if (unknown || forThePage) onChanged();
     // A button that is switched off while it sends loses the focus.
     if (focusIsFree()) part.current?.focus();
   }
 
-  const shown = problem && !sending && problem.kind !== "known" ? problem.refused : null;
+  const isOpen = lost !== null && !lost.over, why = refused ? { ...refused.why, message: wordsAfter(isOpen, refused.why) } : isOpen ? lost.why : null;
   return (
     <div ref={part} tabIndex={-1} role="group" aria-label="Follow" className="grid justify-items-start gap-sm outline-none" onClickCapture={guard}>
-      {shown ? <RefusedLine refused={shown} page={`/pilot/people?id=${person.memberId}`} /> : null}
+      {why && !sending ? <RefusedLine refused={why} page={`/pilot/people?id=${person.memberId}`} /> : null}
       {asking ? (
         <AskEnding ending={UNFOLLOW} label={UNFOLLOW.button} who={<bdi className="font-medium">{person.displayName}</bdi>} busy={sending} sending={sending} onYes={() => void send("unfollow")} onKeep={() => { kept.current = true; setAsking(false); }} />
       ) : (
@@ -114,7 +118,7 @@ export function FollowPerson({ page: { person, detail }, relation, accountId, on
             {sending ? "Saving…" : name}
           </PressButton>
           {opened ? <PressButton disabled={sending} onClick={() => void send("unfollow")}>Take back your request</PressButton> : null}
-          <p role="status" className="text-ink-soft">{sending ? "" : now === "yes" ? FOLLOWS : now === "requested" ? ASKED : over}</p>
+          <p role="status" className="text-ink-soft">{sending ? "" : now === "yes" ? FOLLOWS : now === "requested" ? ASKED : ended}</p>
         </div>
       )}
     </div>

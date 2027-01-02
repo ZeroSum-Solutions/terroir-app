@@ -256,6 +256,40 @@ describe("when a press doesn't work", () => {
     expect([names(page), said(page), keys()]).toEqual([["Ask to follow"], ["You don't follow them any more."], 2]);
   });
 
+  it("takes a new request for the end of the follow before it", async () => {
+    const { ada, bo, page, press } = await open();
+    await press("Follow");
+    await press("Unfollow");
+    server.onSend = async (reply) => { server.onRead = lost; return savedButLost(reply); };
+    await press("Yes, unfollow");
+    expect(said(page)).toContain(NO_ANSWER);
+    // Meanwhile Bo's profile is for followers, and Ada asks from another device.
+    await setAudience(bo.account, "followers", 2);
+    await as(ada.account, { kind: "follow", memberId: bo.memberId });
+    server.onRead = passOn;
+    server.onSend = passOn;
+    await backToTab();
+    expect([names(page), said(page)]).toEqual([["Take back your request"], [ASKED]]);
+    await press("Take back your request");
+    await backToTab();
+    expect([names(page), keys()]).toEqual([["Ask to follow"], 3]);
+  });
+
+  it("knows of two presses which one is still open", async () => {
+    const { bo, page, press } = await open("followers");
+    await press("Ask to follow");
+    await setAudience(bo.account, "members", 1);
+    await backToTab();
+    server.onSend = async (reply) => { server.onRead = lost; return savedButLost(reply); };
+    await press("Take back your request");
+    server.onSend = async () => Response.json({ code: "SAFETY_SUSPENDED", message: "Your account is suspended." }, { status: 403 });
+    await press("Follow now");
+    expect(said(page)).toContain(`Your account is suspended. ${STILL_UNKNOWN}`);
+    server.onRead = passOn;
+    await click(button(page, "Try again"));
+    expect([names(page), said(page)]).toEqual([["Follow"], ["Your account is suspended."]]);
+  });
+
   it("keeps the key of what is being sent when it is pressed twice", async () => {
     const { ada, bo, page, press } = await open();
     server.onSend = savedButLost;
