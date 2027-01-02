@@ -55,7 +55,7 @@ describe("deleting an account that joining made", () => {
     const page = await open();
     sessionStorage.setItem("terroir:pilot-setup:someone:draft:venue", "typed");
     expect(document.activeElement).toBe(document.body);
-    expect(visible(page)).toContain("First download your data, copy any posts and reviews you want to keep, and delete messages that you don't want to stay. You can't do any of this afterwards.To hide all your messages, take back your agreement first.");
+    expect(visible(page)).toContain("First download your data, save any photos you want to keep, take your address off tastings you planned, and delete messages and tasting notes that you don't want to stay. You can't do any of this afterwards.To hide all messages and tasting notes from this profile, take back your agreement first.");
     await press(page, OPENER);
     const form = field(page, "currentPassword").form!;
     expect([document.activeElement, visible(form), field(page, "username").value]).toEqual([form, expect.stringContaining("Signed in as ada@example.test"), "ada@example.test"]);
@@ -243,13 +243,14 @@ describe("deleting an account that joining made", () => {
     await backToTab();
     expect(visible(page)).not.toContain("take back your agreement first");
     // Hidden or not, they are still there, and nobody can sign in to delete them.
-    expect(visible(page)).toContain("delete messages that you don't want to stay. You can't do any of this afterwards.");
-    expect(visible(page)).toContain("Messages you sent stay hidden from the people you wrote to.");
+    expect(visible(page)).toContain("delete messages and tasting notes that you don't want to stay. You can't do any of this afterwards.");
+    expect(visible(page)).toContain("Messages and tasting notes from this profile stay hidden from the people who could read them.");
     await cleanup();
     const other = await open({ joined: false });
     expect(visible(other)).toContain("Delete this accountYou can't sign in with it again, and its photos are deleted.");
     // The profile may be closed already. This page doesn't know whether their messages are hidden.
-    expect(visible(other)).toContain("If it had a profile, messages sent from it stay, and you can't delete them afterwards.");
+    expect(visible(other)).toContain("If it had a profile, messages and tasting notes from it stay, and you can't delete them afterwards.");
+    expect(visible(other)).toContain("If this account had a profile, join again to copy or delete your notes from club tastings.");
     expect(visible(other)).not.toMatch(/Former member|stay hidden/);
     await leave(other, { opener: "Delete this account" });
     expect(visible(other)).toContain("Your account is deleted");
@@ -272,11 +273,13 @@ describe("closing the profile of an account that stays", () => {
   it("says what stays, and shows at once that there is no profile, also when that can't be read yet", async () => {
     const page = await open({ marked: false });
     expect(visible(page)).toContain("Your sign-in, your bottles and any restaurant you work in stay as they are.");
-    expect(visible(page)).toContain("Your posts, comments, reviews, listings, watched wines and lesson progress are deleted");
+    expect(visible(page)).toContain("Your posts, comments, reviews, prices, listings, watched wines and lesson progress are deleted");
+    expect(visible(page)).toContain("You leave your chats, clubs and producer teams. A club without another organiser closes, and a team without another manager ends.");
+    expect(visible(page)).toContain("posts you wrote for a producer's page, what you wrote about a club and its tastings, and the amounts you offered sellers, without your name");
     // The account stays, so some of it can be done later too.
-    expect(visible(page)).toContain("You can't open them here afterwards.");
+    expect(visible(page)).toContain("You can't open your messages here afterwards, and your notes only if you join again.");
     expect(visible(page)).not.toContain("You can't do any of this afterwards.");
-    expect(visible(page)).toContain("Messages you sent stay with the people you wrote to, under the name “Former member”.");
+    expect(visible(page)).toContain("Messages you sent and your notes from club tastings stay with the people who could read them, under the name “Former member”.");
     server.onRead = offline;
     await leave(page, CLOSE);
     await vi.waitFor(() => expect(button(page, "Try again")).toBeDefined());
