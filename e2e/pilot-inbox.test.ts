@@ -148,10 +148,7 @@ async function noticesFor(page: Page): Promise<[string[], number]> {
   return [(list as { rows: { kind: string; by: { displayName: string } | null }[] }).rows.map(({ kind, by }) => `${kind} ${by?.displayName}`), (counts as { notices: number }).notices];
 }
 
-/**
- * No page has a button to follow somebody yet, so Ada asks past it. Each run leaves its two invented members, a block between
- * them and two notices that were taken back on the local stack.
- */
+/** Each run leaves its two invented members, a block between them and two notices that were taken back on the local stack. */
 test("somebody asks to follow another, each is told of what the other did, and a block takes that back", async ({ openSession }) => {
   test.setTimeout(300_000);
   const ada = newcomer("Ada Example"), bo = newcomer("Bo Example");
@@ -171,9 +168,9 @@ test("somebody asks to follow another, each is told of what the other did, and a
   await find(adaPage, bo.handle);
   await adaPage.getByRole("list", { name: "People found" }).getByRole("link", { name: new RegExp(bo.name) }).click();
   await adaPage.waitForURL(({ searchParams }) => searchParams.has("id"));
-  const boId = new URL(adaPage.url()).searchParams.get("id")!, { accountId } = await (await adaPage.request.get("/api/pilot/people?view=me")).json() as { accountId: string };
-  const asked = await adaPage.request.post("/api/pilot/people", { headers: { origin: new URL(adaPage.url()).origin }, data: { version: 1, kind: "follow", accountId, operationKey: crypto.randomUUID(), memberId: boId } });
-  expect([asked.status(), await asked.json()]).toEqual([200, expect.objectContaining({ relation: { iFollow: "requested", followsMe: "no" } })]);
+  const boId = new URL(adaPage.url()).searchParams.get("id")!;
+  await press(adaPage, button(adaPage, "Ask to follow"));
+  await expect(adaPage.getByText("You asked to follow them.")).toBeVisible();
   await expect(tab(boPage)).toHaveText("Notices1 new", SOON);
 
   // To look at them is enough, and the next visit shows none of them as new.
