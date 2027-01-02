@@ -267,6 +267,7 @@ function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld
   });
 
   describe("following a page", () => {
+    const refusal = (code: string) => ({ ok: false, refusal: code });
     const done = { ok: true }, follows = async (who: Hands, pageId: string) => (await page(who, pageId)).me?.iFollow;
     const write = async (who: Hands, pageId: string, size: "everyone" | "members" | "followers") => {
       const answer = await world().writePost(who.accountId, pageId, size);
@@ -286,7 +287,7 @@ function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld
 
     it("begins only on a page that opens, for somebody who may act, and ends whatever stands in the way", async () => {
       const { mia, pageId } = await withTeam();
-      const fay = await member("fay"), refusal = (code: string) => ({ ok: false, refusal: code });
+      const fay = await member("fay");
       const ways = [
         [{ ageConfirmed: false }, "PEOPLE_AGE_NEEDED"], [{ consented: false }, "PEOPLE_CONSENT_NEEDED"], [{ suspended: true }, "SAFETY_SUSPENDED"],
       ] as const;
@@ -297,7 +298,13 @@ function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld
         await world().setStanding(fay.accountId, { ageConfirmed: true, consented: true, suspended: false });
         expect(await follows(fay, pageId)).toBe("no");
       }
+      await world().setStanding(fay.accountId, { disabled: true });
+      expect([await world().follow(fay.accountId, pageId), await world().unfollow(fay.accountId, pageId)]).toEqual([refusal("SETUP_ACTOR_DISABLED"), refusal("SETUP_ACTOR_DISABLED")]);
+      await world().setStanding(fay.accountId, { disabled: false, suspended: true });
       await world().setHidden(pageId, true);
+      // What a person may do comes first, so this doesn't tell what became of the page.
+      expect(await world().follow(fay.accountId, pageId)).toEqual(refusal("SAFETY_SUSPENDED"));
+      await world().setStanding(fay.accountId, { suspended: false });
       // Its team still opens it.
       expect([await world().follow(fay.accountId, pageId), await world().follow(fay.accountId, nobody), await world().follow(mia.accountId, pageId)])
         .toMatchObject([refusal("PRODUCER_NOT_FOUND"), refusal("PRODUCER_NOT_FOUND"), done]);
@@ -309,8 +316,8 @@ function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld
 
     it("outlives a hidden page, a team and a claim that was false, a block too, and goes with the profile", async () => {
       const { mia, pageId, claimId } = await withTeam();
-      const fay = await member("fay");
-      await world().follow(fay.accountId, pageId);
+      const [fay, guy] = [await member("fay"), await member("guy")];
+      for (const who of [fay, guy]) await world().follow(who.accountId, pageId);
       await world().block(mia.accountId, fay.accountId);
       await world().setHidden(pageId, true);
       await world().setHidden(pageId, false);
@@ -320,10 +327,10 @@ function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld
       await decide(await claim(next, pageId));
       expect([await follows(fay, pageId), await world().postShows(await write(next, pageId, "followers"), fay.accountId)]).toEqual(["yes", true]);
       await world().closeProfile(fay.accountId);
-      expect(await follows(await member("fay2", fay.accountId), pageId)).toBe("no");
+      expect([await follows(await member("fay2", fay.accountId), pageId), await follows(guy, pageId)]).toEqual(["no", "yes"]);
     });
 
-    it("opens a post for followers to them and to the team, and never to who follows its writer as a person", async () => {
+    it("opens a post for followers to them and to the team, as long as each of them may read it", async () => {
       const { mia, will, pageId, claimId } = await withTeam();
       const [fay, ana] = [await member("fay"), await member("ana")];
       await world().follow(fay.accountId, pageId);
@@ -338,6 +345,12 @@ function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld
       for (const who of [fay, mia, will]) await world().setStanding(who.accountId, { ageConfirmed: true, suspended: true });
       expect([await reads(fay), await reads(mia), await reads(will)]).toEqual([all, most, all]);
       for (const who of [fay, mia, will]) await world().setStanding(who.accountId, { suspended: false });
+      // Withdrawn consent closes nothing to its reader. Somebody whose account is turned off reads as a visitor.
+      await world().setStanding(fay.accountId, { consented: false });
+      expect(await reads(fay)).toEqual(all);
+      await world().setStanding(fay.accountId, { consented: true, disabled: true });
+      expect(await reads(fay)).toEqual(one);
+      await world().setStanding(fay.accountId, { disabled: false });
       await world().setHidden(pageId, true);
       expect([await reads(fay), await reads(fay, true), await reads(mia)]).toEqual([none, none, all]);
       await world().setHidden(pageId, false);
@@ -349,16 +362,44 @@ function readingRules(createWorld: () => ProducersWorld | Promise<ProducersWorld
       expect([await reads(mia), await reads(ana, true)]).toEqual([none, none]);
     });
 
-    it("lets a post's writer alone choose fewer readers, also while suspended or hidden, and the team sees that they did", async () => {
+    it("closes what a writer wrote for an earlier team as it does for everybody, also when they are on the next one", async () => {
+      const { will, pageId, claimId } = await withTeam();
+      const post = await write(will, pageId, "followers"), reads = () => world().postShows(post, will.accountId);
+      await endTeam(claimId, false);
+      await decide(await claim(will, pageId));
+      expect(await reads()).toBe(true);
+      await world().setStanding(will.accountId, { suspended: true });
+      expect(await reads()).toBe(false);
+      await world().setStanding(will.accountId, { suspended: false, ageConfirmed: false });
+      expect(await reads()).toBe(false);
+    });
+
+    it("doesn't tell a suspended manager that there is a post which they can't read", async () => {
+      const { mia, will, pageId } = await withTeam();
+      const drop = (post: string) => world().deletePost(mia.accountId, post);
+      const [wide, members, post] = [await write(will, pageId, "everyone"), await write(will, pageId, "members"), await write(will, pageId, "followers")];
+      await world().setStanding(mia.accountId, { suspended: true });
+      expect([await drop(wide), await drop(members), await drop(post)]).toEqual([refusal("SAFETY_SUSPENDED"), refusal("SAFETY_SUSPENDED"), refusal("PRODUCER_NOT_FOUND")]);
+      await world().setStanding(mia.accountId, { ageConfirmed: false });
+      expect([await drop(wide), await drop(members)]).toEqual([refusal("SAFETY_SUSPENDED"), refusal("PRODUCER_NOT_FOUND")]);
+      await world().setStanding(mia.accountId, { ageConfirmed: true, suspended: false });
+      await world().follow(mia.accountId, pageId);
+      await world().setStanding(mia.accountId, { suspended: true });
+      expect(await drop(post)).toEqual(refusal("SAFETY_SUSPENDED"));
+    });
+
+    it("lets a post's writer alone choose fewer readers, whatever stops them from writing, and the team sees that they did", async () => {
       const { mia, will, pageId } = await withTeam();
       const post = await write(will, pageId, "everyone"), gone = { ok: false, refusal: "PRODUCER_NOT_FOUND" };
       const narrow = (who: Hands, size: "everyone" | "members" | "followers") => world().narrowPost(who.accountId, post, size);
       expect([await narrow(mia, "members"), await narrow(await member("ana"), "members")]).toEqual([gone, gone]);
-      await world().setStanding(will.accountId, { suspended: true });
+      await world().setStanding(will.accountId, { suspended: true, ageConfirmed: false, consented: false });
       await world().setHidden(pageId, true);
+      await world().setSwitch(false);
       expect([await narrow(will, "members"), await narrow(will, "members")]).toMatchObject([done, done]);
+      await world().setSwitch(true);
       await world().setHidden(pageId, false);
-      await world().setStanding(will.accountId, { suspended: false });
+      await world().setStanding(will.accountId, { suspended: false, ageConfirmed: true, consented: true });
       expect([await narrow(will, "followers"), await narrow(will, "members")]).toMatchObject([done, { ok: false }]);
       expect((await mia.read({ view: "history", id: pageId })).rows.slice(0, 3).map(({ act, itemId }) => [act, itemId])).toEqual([["post_changed", post], ["post_changed", post], ["post_written", post]]);
       await mia.run({ kind: "remove_member", pageId, memberId: will.memberId });

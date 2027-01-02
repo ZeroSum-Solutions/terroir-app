@@ -64,7 +64,7 @@ export interface ProducersWorld {
   writeLesson(accountId: string, pageId: string): Promise<ProducerAnswer<string>>;
   changeLesson(accountId: string, lessonId: string): Promise<ProducerAnswer<void>>;
   deleteLesson(accountId: string, lessonId: string): Promise<ProducerAnswer<void>>;
-  /** To one account, or to a visitor. `forReport`: whether they may report it, which looks past a missing follow. */
+  /** To one account, or to a visitor. `forReport`: as `could_open`, which looks past a missing follow. Whether somebody may report it asks more. */
   postShows(postId: string, accountId?: string | null, forReport?: boolean): Promise<boolean>;
   onWineTeam(memberId: string, wineId: string, since: string): Promise<boolean>;
   /** The words of a claim as they are stored, to see that they were wiped. */
@@ -183,7 +183,8 @@ export abstract class HeldWorld implements ProducersWorld {
     });
   }
   async deletePost(accountId: string, postId: string) { return this.deleteAs("post", accountId, postId); }
-  async postShows(postId: string, accountId: string | null = null, forReport = false) {
+  async postShows(postId: string, accountId: string | null = null, forReport = false) { return this.opens(postId, accountId, forReport); }
+  private opens(postId: string, accountId: string | null, forReport = false): boolean {
     const post = this.written.get(postId);
     if (!post || this.claimBy(post.teamId).state === "taken_away") return false;
     const { pageId, teamId, memberId, size } = post, account = accountId === null ? undefined : this.accounts.get(accountId);
@@ -223,9 +224,8 @@ export abstract class HeldWorld implements ProducersWorld {
       const it = this.changeable(item, "delete", accountId, memberId, itemId);
       // Nothing else is asked of whoever wrote it, or they could never take it back.
       if (it.memberId !== memberId && account.suspended) {
-        // Somebody who is suspended doesn't hear that a hidden page has a post. Of a lesson they know it from Learn's own list.
-        if (item === "post") this.pageFor(accountId, it.pageId);
-        return refuse("SAFETY_SUSPENDED");
+        // Nobody hears that there is a post which they can't read. Of a lesson they know it from Learn's own list.
+        return refuse(item === "post" && !this.opens(itemId, accountId) ? "PRODUCER_NOT_FOUND" : "SAFETY_SUSPENDED");
       }
       if (it.deleted) return;
       if (item === "post") this.written.delete(itemId);
