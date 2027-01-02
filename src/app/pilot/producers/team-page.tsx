@@ -92,7 +92,7 @@ function Top({ team: { page, hiddenFor, role } }: { team: Team }) {
       </header>
       {hiddenFor ? (
         <p className={RISK_NOTICE}>
-          A moderator hid this page. The reason: {REASONS[hiddenFor]}. Until it is restored, only its team sees it, and nobody can join.{manager ? " You can still change it." : ""}
+          A moderator hid this page. The reason: {REASONS[hiddenFor]}. Until it is restored, only its team sees it, nobody can read its lessons, and nobody can join.{manager ? " You can still change it." : ""}
         </p>
       ) : null}
     </>

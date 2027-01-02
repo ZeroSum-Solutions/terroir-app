@@ -240,7 +240,7 @@ describe("a team's page", () => {
   it("says why it is hidden, and keeps away who isn't on the team", async () => {
     await server.world.setHidden(pageId, true, "spam");
     await open(<TeamPage id={pageId} />);
-    expect(text()).toContain("A moderator hid this page. The reason: Spam or a scam.");
+    expect(text()).toContain("A moderator hid this page. The reason: Spam or a scam. Until it is restored, only its team sees it, nobody can read its lessons, and nobody can join.");
     // Nobody may write a lesson for it now, so nothing offers it.
     const teach = () => document.querySelector('a[href="/pilot/learn"]')?.textContent;
     expect(teach()).toBeUndefined();
