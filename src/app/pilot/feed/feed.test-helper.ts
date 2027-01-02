@@ -9,8 +9,8 @@ import { installPeopleServer, server, type Member } from "../people/people.test-
 
 /**
  * A pretend feed for the screen tests, beside the pretend People server. It checks each request with the port's schemas. It
- * knows who wrote what, and that a visitor gets what is for everyone. Of other audiences and of blocks it knows nothing: those are
- * the database's, and a test takes a row away by itself.
+ * knows who wrote what, that a visitor gets what is for everyone, and who reads what a page wrote for its followers. Of other audiences
+ * and of blocks it knows nothing: those are the database's, and a test takes a row away by itself.
  */
 type Stored = { id: string; writer: Member & { name: string }; text: string | null; audience: Audience; version: number; deleted: boolean; photos: Post["photos"]; wines: Post["wines"]; page: { pageId: string; name: string } | null; /** False for a manager who didn't write it. */ canChange?: boolean };
 type Said = { id: string; postId: string; writer: Member & { name: string }; text: string; replyTo: string | null; state: "shown" | "gone" };
