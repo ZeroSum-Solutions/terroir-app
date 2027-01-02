@@ -25,11 +25,18 @@ type Props = {
 
 /** What this person can do for the page: run it, answer an invitation, wait for a moderator, or claim it. */
 export function ReaderPart({ page, me, accountId, cleared, onChanged }: Props) {
-  const { send, busy, problem, reset, forget } = useProducerCommand(accountId);
+  const { send, busy, problem, reset } = useProducerCommand(accountId);
   const { said, say, unsay } = useSaid();
-  // The next claim that waits is another one, wherever it was sent from.
-  useEffect(() => { if (me.claimId !== null) reset(); else forget(); }, [me.claimId, reset, forget]);
   const { claimId } = me;
+  /** The claim that the problem is about. It can be an older one than the one that waits. */
+  const about = problem?.command.kind === "withdraw_claim" ? problem.command.claimId : null;
+  const last = useRef(claimId);
+  // The next claim that waits is another one, wherever it was sent from. What was said stays only when its own claim is the one that has just gone.
+  useEffect(() => {
+    const before = last.current;
+    last.current = claimId;
+    if (before !== claimId && before !== about) reset();
+  }, [claimId, about, reset]);
   async function takeBack() {
     if (claimId !== null && await send({ kind: "withdraw_claim", pageId: page.pageId, claimId })) say("You took your claim back.");
     // Also after a refusal: a moderator may have answered it meanwhile.
@@ -40,7 +47,10 @@ export function ReaderPart({ page, me, accountId, cleared, onChanged }: Props) {
       {/* Above whatever this person can do now, or a claim that a moderator ended would look as if it had been taken back. */}
       {problem ? (
         <div className="grid justify-items-start gap-sm">
-          <SheetProblem>{claimId !== null ? problem.words : "Your claim doesn’t wait any more. “Your producers” shows what became of it."}</SheetProblem>
+          <SheetProblem>
+            {claimId === null ? "Your claim doesn’t wait any more. “Your producers” shows what became of it."
+              : about !== claimId ? "That claim doesn’t wait any more. You sent a newer one since, and it waits for a moderator." : problem.words}
+          </SheetProblem>
           {claimId !== null ? null : <YoursLink />}
         </div>
       ) : null}
