@@ -1,19 +1,19 @@
 "use client";
 
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { RISK_NOTICE } from "../people/form-parts";
 import { useFocusTrail } from "../people/use-focus-trail";
 import { useBehindSheets } from "./use-behind-sheets";
-import { useFirstNew, useRows, type Read } from "./use-rows";
+import { useFirstNew, useOpenPages, useRows, type Read } from "./use-rows";
 import { asItIs, isQuiet, useReader } from "./use-visitor";
 
 export type ListPartProps<R> = {
   title: string; /** On the button for further rows. */ more: string; /** What it says when there is nothing to read. */ empty: string;
   /** Stays the same between two draws. */
-  read: Read<R>; accountId: string | null; /** Another one reads the rows again. */ turn?: number;
+  read: Read<R>; accountId: string | null; /** Another one reads the rows again. */ turn?: number; /** The name to keep it by: see `useRows`. */ kept?: string;
   idOf: (row: R) => string; /** One row. While a sheet of its own is open, the rows stay as they are. */ children: (row: R) => ReactNode;
   /** Goes above the rows, once Terroir has opened them, and stays from then on. */ head?: ReactNode;
   /** How many are there at first. */ first: number; /** It takes its room from the start. */ isAlwaysThere?: boolean;
@@ -23,11 +23,16 @@ export type ListPartProps<R> = {
  * A list below something that it is about, such as the posts about a wine, for a visitor too. It takes no room while there is nothing in
  * it. Once somebody is in it or was told of a failure, it stays, and then `empty` says that there is nothing to read.
  */
-export function ListPart<R>({ title, more: moreWords, empty, read, accountId, turn, idOf, children, head = null, first, isAlwaysThere = false }: ListPartProps<R>) {
+export function ListPart<R>({ title, more: moreWords, empty, read, accountId, turn, kept, idOf, children, head = null, first, isAlwaysThere = false }: ListPartProps<R>) {
   const id = useId();
   const { part, show } = useBehindSheets();
-  const { shown, refused, readAgain, growing, showMore } = useRows(read, useReader(accountId, turn), { show, about: asItIs });
-  const [isOpen, setOpen] = useState(false), [isKept, setKept] = useState(isAlwaysThere), [hasOpened, setHasOpened] = useState(false);
+  const { shown, refused, readAgain, growing, showMore } = useRows(read, useReader(accountId, turn), { show, about: asItIs, kept });
+  /** Whether more than the first few are there. It is kept as if it were one more page of a list beside this one. */
+  const [isOpen, setOpen] = useState(false), opened = useOpenPages(kept && `${kept}Whole`);
+  if (shown && !isOpen && opened && opened.before() > 1) setOpen(true);
+  // With each answer, as the router drops it when somebody follows a link to the page where they are.
+  useEffect(() => { if (isOpen) opened?.keep(2); }, [isOpen, opened, shown]);
+  const [isKept, setKept] = useState(isAlwaysThere), [hasOpened, setHasOpened] = useState(false);
   const all = shown?.rows ?? [], rows = isOpen ? all : all.slice(0, first);
   const list = useFirstNew(rows.length, growing), trail = useFocusTrail();
   const isLost = refused !== null && !isQuiet(refused);

@@ -42,7 +42,7 @@ function PostsNow({ onChanged, ...writing }: Props) {
   if (mayWrite && !couldWrite) setCouldWrite(true);
   const changed = () => { setTurn((value) => value + 1); onChanged(); };
   return (
-    <PostsPart read={read} accountId={accountId} turn={turn} empty="There is nothing to read from this producer yet."
+    <PostsPart read={read} accountId={accountId} turn={turn} kept="posts" empty="There is nothing to read from this producer yet."
       head={couldWrite && accountId !== null ? <WriteAs {...writing} accountId={accountId} onChanged={changed} onEmpty={() => setCouldWrite(false)} /> : null} />
   );
 }

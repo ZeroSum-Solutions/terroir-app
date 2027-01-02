@@ -12,5 +12,5 @@ export const WinePanel = (props: WinePanelProps) => <WinePosts key={props.editio
 
 function WinePosts({ wineId, editionId, accountId }: WinePanelProps) {
   const read: ReadPosts = useCallback((after, signal) => readWinePosts({ wineId, editionId }, after, signal), [wineId, editionId]);
-  return <PostsPart read={read} accountId={accountId} empty={`There is nothing to read about this ${editionId === null ? "wine" : "vintage"} yet.`} />;
+  return <PostsPart read={read} accountId={accountId} kept="posts" empty={`There is nothing to read about this ${editionId === null ? "wine" : "vintage"} yet.`} />;
 }

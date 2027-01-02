@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { FEED_REFUSALS, type Post } from "@/domains/pilot/feed/port";
 import { AGE_NEEDED } from "@/lib/pilot/age-contract";
@@ -9,6 +10,7 @@ import { focusIsFree } from "../people/use-focus-trail";
 import { useWhoAgain } from "../people/use-who-again";
 import type { Sent } from "../setup/setup-api";
 import { useRetryOnReconnect } from "../shell/connection-notice";
+import { openPages } from "../story/open-pages";
 
 /** For an answer to another account than this page's: someone else signed in meanwhile. */
 export const SOMEONE_ELSE: Refused = { code: "SETUP_AUTH_REQUIRED", message: FEED_REFUSALS.SETUP_AUTH_REQUIRED.message };
@@ -25,15 +27,23 @@ export type ReadPosts = Read<Post>;
 /** Shows an answer now, or once the sheet that is open over the page is closed. Not when its `signal` has ended by then. */
 export type Show = (name: string, signal: AbortSignal, apply: () => void) => void;
 export const atOnce: Show = (_name, _signal, apply) => apply();
-/** `about` says which refusals are about who is here. */
-export type Options = { show?: Show; about?: typeof aboutWho };
+/** `about` says which refusals are about who is here. With a name in `kept`, the list opens as far again after the browser's Back. */
+export type Options = { show?: Show; about?: typeof aboutWho; kept?: string };
+
+/** How far the list with this name was open at this place in the browser's history, or null for a list without a name. */
+export function useOpenPages(list: string | undefined) {
+  // As the page was drawn: with the cellar that some links name, and not yet the next page that the browser may be at already.
+  const pathname = usePathname(), asked = useSearchParams()?.toString() ?? "";
+  return useMemo(() => list === undefined ? null : openPages(list, `${pathname}?${asked}`), [list, pathname, asked]);
+}
 
 /**
  * One list, as far as the reader has opened it. Each read starts at the top and replaces all of it, so what they may no longer see
  * goes, and nothing shows twice. Only a further page is put behind what is there. `me` is new after each check of who is here:
  * then all is read again. `read` and the options stay the same between two draws.
  */
-export function useRows<R>(read: Read<R>, me: { accountId: string | null }, { show = atOnce, about = aboutWho }: Options = {}) {
+export function useRows<R>(read: Read<R>, me: { accountId: string | null }, { show = atOnce, about = aboutWho, kept }: Options = {}) {
+  const opened = useOpenPages(kept);
   /** How many pages the reader has opened, and the one read that is under way: all of it from the top, or a further page. */
   const wanted = useRef(1), reading = useRef<{ controller: AbortController; isWhole: boolean } | null>(null);
   const [turn, setTurn] = useState(0);
@@ -67,8 +77,10 @@ export function useRows<R>(read: Read<R>, me: { accountId: string | null }, { sh
     stop();
     const controller = new AbortController(), { signal } = controller;
     reading.current = { controller, isWhole: true };
+    wanted.current = Math.max(wanted.current, opened?.before() ?? 1);
     void (async () => {
       let rows: R[] = [], next: string | null = null, pages = 0;
+      // Even the first time, all of it shows at once: rows that came by themselves later would move the reader and what they are doing.
       do {
         const answer = await readOne(next, signal);
         if (signal.aborted) return;
@@ -78,10 +90,10 @@ export function useRows<R>(read: Read<R>, me: { accountId: string | null }, { sh
         pages += 1;
       } while (pages < wanted.current && next !== null);
       askWho(null);
-      show("rows", signal, () => { reading.current = null; setRefused(null); setGrowing(false); setShown({ rows, next, pages }); });
+      show("rows", signal, () => { reading.current = null; setRefused(null); setGrowing(false); setShown({ rows, next, pages }); opened?.keep(pages); });
     })();
     return stop;
-  }, [readOne, refuse, turn, askWho, show, stop]);
+  }, [readOne, refuse, turn, askWho, show, stop, opened]);
   useRetryOnReconnect(refused !== null && refused.code !== "FEED_NOT_FOUND", readAgain);
 
   async function showMore() {
@@ -101,7 +113,7 @@ export function useRows<R>(read: Read<R>, me: { accountId: string | null }, { sh
       if (answer.why.code === "FEED_REQUEST_INVALID") readAgain(); else refuse(answer.why, signal);
       return;
     }
-    show("rows", signal, () => { reading.current = null; setGrowing(false); setShown({ rows: [...shown.rows, ...answer.page.rows], next: answer.page.next, pages: shown.pages + 1 }); });
+    show("rows", signal, () => { reading.current = null; setGrowing(false); setShown({ rows: [...shown.rows, ...answer.page.rows], next: answer.page.next, pages: shown.pages + 1 }); opened?.keep(shown.pages + 1); });
   }
   return {
     shown, refused, readAgain,

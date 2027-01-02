@@ -140,6 +140,8 @@ export function installFeedServer(): void {
   beforeEach(() => {
     Object.assign(feed, { posts: [], comments: [], sent: [], next: [], reads: [], nextRead: [], answers: new Map(), page: 20, visitors: "open" });
     writers.clear();
+    // Each test opens its page anew.
+    window.history.replaceState(null, "", "/");
     const people = globalThis.fetch;
     vi.stubGlobal("fetch", vi.fn(async (address: string, init?: RequestInit) => {
       const url = new URL(address, "http://local.test");
