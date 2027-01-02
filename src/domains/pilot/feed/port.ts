@@ -30,7 +30,7 @@ import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
  *   nothing. Comments run the other way, oldest first.
  * A PRODUCER'S POST. Readers see the page's name and nobody's. So nothing about the person who wrote it changes what they see: no
  *   block, mute, withdrawn consent, turned-off account or closed profile. `followers` are those of the page and, for `can_see`, whoever
- *   is on the team that runs it now. Who is suspended reads such a post only as a follower or as its writer. The post belongs to the
+ *   is on the team that runs it now. Who is suspended reads one for `followers` only as a follower or as its writer. The post belongs to the
  *   page and stays when its writer leaves; its photos go by Media's rules for their owner. `mayChange` in `producers/port.ts` says
  *   who may change it, which is its writer while they are on that team, and who may delete it, which is a manager too. `own` means
  *   the first here, so it ends when the writer leaves. `records` still lists it for them, and Safety still knows them as its author:
@@ -360,8 +360,7 @@ export interface FeedPort {
  *
  * IN STEPS. The database takes this over in parts, and the head of each migration says which. Until its own is there, a command, a
  *   view or a part of one is SAFETY_NOT_OPEN, also for a visitor: years, and for a page's post its photos. Nothing is left out in
- *   silence, so a page's post with photos is refused, not saved without them. `canChange`
- *   is false for a post that nobody can change yet. What was written before there are notices gives none.
+ *   silence, so a page's post with photos is refused, not saved without them. What was written before there are notices gives none.
  * LIKES have a step of their own. One row holds the person, the item and the time. Others only ever get the count: every
  *   answer with a post or a comment gives `likes` in place of the 0 that it gives now, also to a visitor, with `mine` false. An index by
  *   item finds them, so a page of posts costs the same however many likes there are elsewhere. `like` is the same whether the row is

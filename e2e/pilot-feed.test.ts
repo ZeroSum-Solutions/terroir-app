@@ -496,8 +496,8 @@ test("a team writes as its producer's page, everybody reads it there, and only t
   moderators.dismiss(mo.handle);
 });
 
-/** Each run leaves four invented members, one producer with its team, one wine, three posts and a comment. */
-test("who follows a producer reads what it shares with its followers, and nobody else learns that they follow", async ({ openSession, moderators }) => {
+/** Each run leaves four invented members, one producer with its team, one wine, two posts and a comment. */
+test("who follows a producer reads what it shares with its followers, and its team isn't told who follows", async ({ openSession, moderators }) => {
   test.setTimeout(360_000);
   const tag = crypto.randomUUID().slice(0, 8), ada = newcomer(`Ada Manager ${tag}`), bea = newcomer(`Bea Writer ${tag}`), cleo = newcomer(`Cleo Follower ${tag}`), mo = newcomer(`Mo Reader ${tag}`);
   const adaPage = await openSession(), beaPage = await openSession(), cleoPage = await openSession(), moPage = await openSession(), visitor = await openSession();
@@ -519,7 +519,11 @@ test("who follows a producer reads what it shares with its followers, and nobody
     const answer = await page.request.get(`/api/pilot/${lane}?${query}`), text = await answer.text();
     return { status: answer.status(), text, ...JSON.parse(text) as { code?: string; body?: { rows?: { text?: string; kind?: string; name?: string; target?: object }[]; iFollow?: boolean; me?: { iFollow: string } } } };
   };
-  const has = async (page: Page, query: string) => ((await read(page, "feed", query)).body?.rows ?? []).flatMap(({ text }) => text?.endsWith(`. ${tag}`) ? [text.replace(`. ${tag}`, "")] : []);
+  const has = async (page: Page, query: string) => {
+    const { status, body } = await read(page, "feed", query);
+    expect(status, query).toBe(200); // Nothing and no answer aren't the same.
+    return (body?.rows ?? []).flatMap(({ text }) => text?.endsWith(`. ${tag}`) ? [text.replace(`. ${tag}`, "")] : []);
+  };
   const following = "view=following", everywhere = ["view=latest", `view=producer&id=${pageId}`, `view=wine&id=${wineId}`];
   const target = { kind: "producer_page", id: pageId }, mine = async (page: Page) => [(await read(page, "feed", `view=follow&kind=producer_page&id=${pageId}`)).body?.iFollow, (await read(page, "producers", `view=page&id=${pageId}`)).body?.me?.iFollow];
 
@@ -537,12 +541,12 @@ test("who follows a producer reads what it shares with its followers, and nobody
 
   const post = { kind: "create_post", asPage: pageId, text: null, wines: [{ wineId, editionId: null }], photos: null };
   const share = (page: Page, text: string, audience: string) => tell(page, "feed", { ...post, audience, text: `${text}. ${tag}` });
-  const inside = await share(beaPage, "Come to the cellar", "followers"), wide = await share(adaPage, "We start to pick", "everyone");
+  const inside = await share(adaPage, "Come to the cellar", "followers"), wide = await share(beaPage, "We start to pick", "everyone");
   // Who follows it and who works there have the one for followers in every list. Nobody else has, and its link finds nothing for them.
   for (const page of [cleoPage, adaPage, beaPage]) for (const query of everywhere) expect(await has(page, query), query).toEqual(["We start to pick", "Come to the cellar"]);
   for (const query of everywhere) expect([await has(moPage, query), await has(visitor, query)], query).toEqual([["We start to pick"], ["We start to pick"]]);
   for (const page of [moPage, visitor]) expect(await read(page, "feed", `view=post&id=${inside.postId}`)).toMatchObject({ status: 404, code: "FEED_NOT_FOUND" });
-  // To work there is not to follow. And no list tells who wrote it, to those who may not know.
+  // To work there is not to follow, and to follow Bea isn't either: what Bea wrote for the page would name her there. And no answer names a writer to those who may not know.
   expect([await has(cleoPage, following), await has(adaPage, following), await has(beaPage, following), await has(moPage, following)]).toEqual([["We start to pick", "Come to the cellar"], [], [], []]);
   for (const query of [following, ...everywhere, `view=post&id=${inside.postId}`, `view=person&id=${memberId}`]) {
     const { status, text } = await read(cleoPage, "feed", query);
@@ -559,27 +563,32 @@ test("who follows a producer reads what it shares with its followers, and nobody
   expect(await has(adaPage, `view=comments&id=${inside.postId}`)).toEqual(["I will be there"]);
   expect((await read(moPage, "feed", `view=comments&id=${inside.postId}`)).status).toBe(404);
 
-  // Ada shows hers to fewer people, on its page: no visitor has it any more. And then to fewer again: Mo hasn't either.
-  await adaPage.goto(`/pilot/feed/post?id=${wide.postId}`);
-  await press(adaPage, adaPage.getByText("Show it to fewer people"));
-  const fewer = adaPage.getByRole("form", { name: "Show it to fewer people" });
-  await expect(fewer.getByRole("radio", { name: /^Only me/ })).toHaveCount(0);
+  // Bea shows the other one to fewer people, on its page: no visitor has it any more. And then to fewer again: Mo hasn't either.
+  await beaPage.goto(`/pilot/feed/post?id=${wide.postId}`);
+  await press(beaPage, beaPage.getByText("Show it to fewer people"));
+  const fewer = beaPage.getByRole("form", { name: "Show it to fewer people" });
   await fewer.getByRole("radio", { name: /^Members/ }).check();
-  await press(adaPage, button(adaPage, "Save"));
-  await expect(adaPage.getByText("Saved. The new choice counts from now on.")).toBeVisible();
+  await expect(fewer.getByRole("radio", { name: /^Only me/ })).toHaveCount(0);
+  await press(beaPage, button(beaPage, "Save"));
+  await expect(beaPage.getByText("Saved. The new choice counts from now on.")).toBeVisible();
   for (const query of everywhere) expect([await has(moPage, query), await has(visitor, query)], query).toEqual([["We start to pick"], []]);
   const narrow = { kind: "change_audience", postId: wide.postId, expectedVersion: 2 };
-  expect(await tell(adaPage, "feed", { ...narrow, audience: "followers" })).toMatchObject({ postId: wide.postId, postVersion: 3 });
+  expect(await tell(beaPage, "feed", { ...narrow, audience: "followers" })).toMatchObject({ postId: wide.postId, postVersion: 3 });
   for (const query of everywhere) expect(await has(moPage, query), query).toEqual([]);
   expect(await has(cleoPage, following)).toEqual(["We start to pick", "Come to the cellar"]);
   narrow.expectedVersion = 3;
-  expect(await ask(adaPage, "feed", { ...narrow, audience: "only_me" })).toMatchObject({ status: 400, answer: { code: "FEED_REQUEST_INVALID" } });
-  expect(await ask(adaPage, "feed", { ...narrow, audience: "members" })).toMatchObject({ status: 409, answer: { code: "FEED_AUDIENCE_FIXED" } });
-  for (const page of [beaPage, moPage]) expect(await ask(page, "feed", { ...narrow, audience: "followers" })).toMatchObject({ status: 404, answer: { code: "FEED_NOT_FOUND" } });
+  expect(await ask(beaPage, "feed", { ...narrow, audience: "only_me" })).toMatchObject({ status: 400, answer: { code: "FEED_REQUEST_INVALID" } });
+  expect(await ask(beaPage, "feed", { ...narrow, audience: "members" })).toMatchObject({ status: 409, answer: { code: "FEED_AUDIENCE_FIXED" } });
+  for (const page of [adaPage, moPage]) expect(await ask(page, "feed", { ...narrow, audience: "followers" })).toMatchObject({ status: 404, answer: { code: "FEED_NOT_FOUND" } });
   await adaPage.goto(`/pilot/producers/manage?id=${pageId}`);
   const history = adaPage.getByRole("region", { name: "What was done" });
-  await expect(history).toContainText(`@${ada.handle} changed a post`);
+  await expect(history).toContainText(`@${bea.handle} changed a post`);
   await expect(history).not.toContainText(cleo.handle);
+  for (const page of [adaPage, beaPage]) {
+    const { status, text } = await read(page, "inbox", "view=notices");
+    expect(status).toBe(200);
+    for (const trace of [cleo.name, cleo.handle]) expect(text).not.toContain(trace);
+  }
 
   // Cleo's own records say that they follow. Once they don't, what was for followers is closed, and their comment is still theirs.
   const records = async () => ((await read(cleoPage, "feed", "view=records")).body?.rows ?? []).map(({ kind, target: of, text }) => of ?? `${kind}: ${text}`);
