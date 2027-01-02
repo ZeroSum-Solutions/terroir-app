@@ -1,16 +1,28 @@
-import { createElement, type ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, createElement, useState, type ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { cleanup, mount } from "@/test/render";
+import { POSTS_PAGE } from "@/domains/pilot/feed/port";
+import { SAFETY_REFUSALS } from "@/domains/pilot/safety/port";
+import { cleanup, click, mount } from "@/test/render";
 import { backToTab, button, member, server } from "../people/people.test-helper";
-import { addPost, feed, installFeedServer, named, uuid } from "./feed.test-helper";
+import type { ReportButtonProps } from "../safety/report-button";
+import { addPost, feed, installFeedServer, named, type, uuid } from "./feed.test-helper";
 import { PersonPanel } from "./person-panel";
 import { PersonPosts } from "./person-posts";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
-vi.mock("../safety/report-button", () => ({ ReportButton: ({ item }: { item: { kind: string; id: string } }) => createElement("button", { "data-report": `${item.kind} ${item.id}` }) }));
+/** The real one, with a name on it that says what it reports. */
+vi.mock("../safety/report-button", async (original) => {
+  const { ReportButton } = await original<typeof import("../safety/report-button")>();
+  return { ReportButton: (props: ReportButtonProps) => createElement("div", { "data-report": `${props.item.kind} ${props.item.id}` }, createElement(ReportButton, props)) };
+});
 
 installFeedServer();
+beforeEach(() => {
+  // jsdom has no modal dialogs.
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event("close")); };
+});
 afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); });
 
 /** Ada reads what Bo wrote: five posts, one of them for members, beside one for a producer's page and one by somebody else. */
@@ -52,6 +64,40 @@ describe("one person's posts", () => {
     const { ada, bo, posts } = await setUp(), page = await desk(bo.memberId, ada.account);
     expect(words(page)).toEqual(["For members", "Fourth", "Third", "Second", "First"]);
     expect(reports(page)).toEqual([...posts].reverse().map((post) => `post ${post.id}`));
+    await cleanup();
+    for (let more = posts.length; more <= POSTS_PAGE; more += 1) addPost(bo, `Number ${more}`);
+    const full = await desk(bo.memberId, ada.account);
+    expect(words(full)).toHaveLength(POSTS_PAGE);
+    await click(button(full, "Show more posts"));
+    expect(words(full)).toHaveLength(POSTS_PAGE + 1);
+    expect(button(full, "Show more posts")).toBeUndefined();
+  });
+  it("keeps a report that is being written when its post goes meanwhile, until the sheet is closed", async () => {
+    const { ada, bo, posts } = await setUp(), page = await desk(bo.memberId, ada.account);
+    await click(page.querySelector(`[data-report="post ${posts[4].id}"] button`)!);
+    await type(page.querySelector("dialog textarea")!, "An insult");
+    posts[4].deleted = true;
+    await backToTab();
+    expect(page.querySelector<HTMLTextAreaElement>("dialog textarea")?.value).toBe("An insult");
+    expect(words(page)).toHaveLength(5);
+    await click(button(page, "Not now"));
+    expect(words(page)).toEqual(["Fourth", "Third", "Second", "First"]);
+    expect(page.querySelector("dialog")).toBeNull();
+  });
+  it("leaves nothing of one reader for the next, also when the next read fails", async () => {
+    const { ada, bo } = await setUp();
+    let turn!: (accountId: string | null) => void;
+    function Host() {
+      const [accountId, setAccountId] = useState<string | null>(ada.account);
+      turn = setAccountId;
+      return createElement(PersonPosts, { memberId: bo.memberId, accountId, isForDesk: true });
+    }
+    const page = await mount(createElement(Host));
+    expect(words(page)).toContain("For members");
+    server.account = null;
+    feed.nextRead = ["offline"];
+    await act(async () => turn(null));
+    expect(page.textContent).not.toContain("For members");
   });
   it("offers nobody to report what they wrote themselves", async () => {
     const { ada } = await setUp(), page = await desk(ada.memberId, ada.account);
@@ -69,7 +115,6 @@ describe("one person's posts", () => {
     await cleanup();
     feed.nextRead = ["SAFETY_NOT_OPEN"];
     const closed = await desk(bo.memberId, ada.account);
-    expect(closed.textContent).not.toContain("no posts");
-    expect(closed.textContent!.length).toBeGreaterThan("Posts".length);
+    expect(closed.textContent).toBe(`Posts${SAFETY_REFUSALS.SAFETY_NOT_OPEN.message}`);
   });
 });
