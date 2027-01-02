@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isReviewsRefusal, matchesReviewsResult, reviewsCommandSchema, reviewsQuerySchema, type ReviewsCommand, type ReviewsRequest, type ReviewsResult } from "./port";
+import { isReviewsRefusal, matchesReviewsResult, reviewsCommandSchema, reviewsQuerySchema, reviewsViewAnswerSchema, type ReviewsCommand, type ReviewsRequest, type ReviewsResult } from "./port";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [account, wineId, editionId, key, other] = [1, 2, 3, 4, 5].map(uuid);
@@ -45,6 +45,23 @@ it("asks totals for one to twenty different wines, also as an address holds them
   expect(query(ids.slice(0, 20).join(",")).data).toEqual({ view: "totals", wineIds: ids.slice(0, 20) });
   expect(query(ids.slice(0, 2)).success).toBe(true);
   for (const wrong of ["", [], ids, `${wineId},${wineId}`, `${wineId},`, undefined]) expect(query(wrong).success).toBe(false);
+});
+
+it("gives somebody's records to that member alone, a page at a time", () => {
+  const at = "2026-12-26T12:00:00.000001Z", wine = { wineId, editionId, producer: "Example Estate", name: "Hill", vintage: 2018, style: "red" };
+  const written = { kind: "review", reviewId: other, wineId, editionId, wine, hidden: false, halfStars: 9, text: null, audience: "only_me", writtenAt: at, changedAt: null, current: true };
+  const before = { kind: "earlier_version", reviewId: other, halfStars: 8, text: "Cherry.", at };
+  const paid = { kind: "price", priceId: other, wineId, editionId: null, wine: null, hidden: true, price: price.price, shop: price.shop, seenOn: price.seenOn, addedAt: at };
+  const says = (rows: unknown[], accountId: string | null = account) =>
+    reviewsViewAnswerSchema("records").safeParse({ version: 1, accountId, view: "records", body: { rows, next: null } }).success;
+  expect([says([written, before, paid]), says([])]).toEqual([true, true]);
+  expect([says([written], null), says([], null), says(Array(21).fill(before))]).toEqual([false, false, false]);
+  for (const row of [written, before, paid]) {
+    for (const field of Object.keys(row)) expect(says([{ ...row, [field]: undefined }]), `${row.kind} without ${field}`).toBe(false);
+    expect(says([{ ...row, memberId: account }])).toBe(false);
+  }
+  const asks = (query: object) => reviewsQuerySchema.safeParse({ view: "records", ...query }).success;
+  expect([asks({}), asks({ after: "mark" }), asks({ memberId: account }), asks({ after: "" })]).toEqual([true, true, false, false]);
 });
 
 it("knows its refusals by name", () => {

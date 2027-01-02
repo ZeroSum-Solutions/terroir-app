@@ -3,7 +3,7 @@ import type { z } from "zod";
 import { REVIEWS_REFUSALS, reviewsQuerySchema, reviewsViewAnswerSchema, type ReviewsQuery } from "@/domains/pilot/reviews/port";
 import { openConsumerReader } from "@/lib/pilot/public-read";
 import { NO_STORE } from "@/lib/pilot/scope-context";
-import { words } from "./reviews-answers";
+import { refuse, words } from "./reviews-answers";
 
 type Answer = z.infer<ReturnType<typeof reviewsViewAnswerSchema>>;
 type Read = { value: Answer } | Response;
@@ -35,6 +35,8 @@ export async function readReviews(request: Request): Promise<Response> {
   const asked = new URL(request.url).searchParams;
   const { data: query } = reviewsQuerySchema.safeParse(Object.fromEntries(asked));
   if (!query || asked.size !== Object.values(query).filter((value) => value !== undefined).length) return words("REVIEWS_REQUEST_INVALID", INVALID.message, INVALID.status);
+  // The copy of somebody's data has no function in the database yet.
+  if (query.view === "records") return refuse("SAFETY_NOT_OPEN");
   const answer = await read(request, query);
   return answer instanceof Response ? answer : Response.json(answer.value, { headers: NO_STORE });
 }
