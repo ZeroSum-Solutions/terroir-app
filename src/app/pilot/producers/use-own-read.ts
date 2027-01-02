@@ -13,7 +13,8 @@ type OwnView = "mine" | "team" | "page";
 /**
  * One read for the signed-in person. It is asked again when `check` changes and by `refresh`, and what is there stays
  * meanwhile. No answer keeps it too. A refusal takes it away. An answer for somebody else is never shown.
- * `held`: nobody has said since the newest `check` that it may still be read. What is for a team alone is hidden then.
+ * `held`: nobody has said since the newest `check` that it may still be read. What is for a team alone is hidden then. It
+ * says so also when there is nothing to hide, because `HeldScreen` hides what it has at each new check and shows it again by this.
  */
 export function useOwnRead<V extends OwnView>(query: Extract<ProducerQuery, { view: V }>, accountId: string, check: number) {
   const [value, setValue] = useState<ProducerRead<V> | null>(null);
@@ -38,5 +39,5 @@ export function useOwnRead<V extends OwnView>(query: Extract<ProducerQuery, { vi
 
   const refresh = useCallback(() => setAgain((count) => count + 1), []);
   useRetryOnReconnect(refused?.code === "unknown", refresh);
-  return { value, refused, refresh, held: value === null ? null : heldBy(confirmed, check), /** Grows with each `refresh`, for lists beside this read. */ again };
+  return { value, refused, refresh, held: heldBy(confirmed, check), /** Grows with each `refresh`, for lists beside this read. */ again };
 }

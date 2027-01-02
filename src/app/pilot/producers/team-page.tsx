@@ -52,24 +52,24 @@ function Own({ id, accountId, check }: { id: string; accountId: string; check: n
   const place = team?.members.find(({ isMe }) => isMe);
   const mine: Leaving | null = team && place ? { pageId: id, placeId: place.placeId, name: team.page.name, role: team.role, onlyManager: team.role === "manager" && managersOf(team) === 1 } : null;
   const problem = refused ? <OwnProblem refused={refused} onRetry={refresh} back={BACK} /> : null;
+  // The team is closed to somebody who left, so the page says that it worked and leads on. Nothing here is the team's any more.
+  if (left) return <div className="grid justify-items-start gap-md"><SaidLine said={said} /><YoursLink /></div>;
   return (
     <div ref={content} tabIndex={-1} className="outline-none">
       {/* Somebody may be off the team by now, so each return to the page asks before it shows who is on it. */}
       <HeldScreen held={held} onRetry={refresh}>
-        {/* The team is closed to somebody who left, so the page says that it worked and leads on. */}
-        {left ? <div className="grid justify-items-start gap-md"><SaidLine said={said} /><YoursLink /></div>
-          : team === null ? problem ?? <p role="status" className="text-control text-ink-soft">Loading…</p>
-            : (
-              <article className="grid gap-lg">
-                <Top team={team} />
-                {held ? null : problem}
-                <SaidLine said={said} />
-                <Members team={team} accountId={accountId} onDone={done} onStale={refresh} />
-                <InvitePerson may={team.role === "manager" && !team.hiddenFor} pageId={id} accountId={accountId} onDone={done} onStale={refresh} />
-                <TeamHistory pageId={id} pageHidden={team.hiddenFor !== null} accountId={accountId} check={`${check} ${again}`} />
-                <div><PressButton onClick={() => setLeaving(mine)}>Leave the team</PressButton></div>
-              </article>
-            )}
+        {team === null ? problem ?? <p role="status" className="text-control text-ink-soft">Loading…</p>
+          : (
+            <article className="grid gap-lg">
+              <Top team={team} />
+              {held ? null : problem}
+              <SaidLine said={said} />
+              <Members team={team} accountId={accountId} onDone={done} onStale={refresh} />
+              <InvitePerson may={team.role === "manager" && !team.hiddenFor} pageId={id} accountId={accountId} onDone={done} onStale={refresh} />
+              <TeamHistory pageId={id} pageHidden={team.hiddenFor !== null} accountId={accountId} check={`${check} ${again}`} />
+              <div><PressButton onClick={() => setLeaving(mine)}>Leave the team</PressButton></div>
+            </article>
+          )}
         {leaving ? (
           <LeaveSheet
             opened={leaving} now={refused?.code === "PRODUCER_NOT_ON_TEAM" || refused?.code === "PRODUCER_NOT_FOUND" ? null : mine ?? leaving} accountId={accountId} onStale={refresh} onClose={() => setLeaving(null)}

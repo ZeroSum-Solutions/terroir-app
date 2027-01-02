@@ -123,6 +123,12 @@ export const labelled = (label: string) => document.querySelector(`[aria-label="
 export const dialog = () => document.querySelector("dialog");
 export const title = () => dialog()?.querySelector("h2")?.textContent;
 export const text = () => document.body.textContent;
+/** What a person can see: the words outside every part that is hidden. */
+export const seen = () => {
+  const page = document.body.cloneNode(true) as HTMLElement;
+  for (const part of page.querySelectorAll("[hidden]")) part.remove();
+  return page.textContent;
+};
 export const status = () => [...document.querySelectorAll('[role="status"]')].map((line) => line.textContent).filter(Boolean);
 export const press = async (words: string) => { await click(button(words)!); await settle(); };
 export const pressLabelled = async (label: string) => { await click(labelled(label)); await settle(); };
