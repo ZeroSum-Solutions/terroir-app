@@ -15,6 +15,7 @@ import { CommentList, Comments, outOf, type Out } from "./comments";
 import { readComments, readPost } from "./feed-api";
 import { FeedFrame, type Kit } from "./feed-frame";
 import { KeptWords } from "./kept-words";
+import { LikeButton, LikeCount } from "./likes";
 import { OwnPost } from "./own-post";
 import { postPage, WholePost } from "./post-card";
 import { useBehindSheets } from "./use-behind-sheets";
@@ -82,6 +83,8 @@ function OnePost({ id, kit }: { id: string; kit: Kit }) {
             {shown.state === "deleted" ? <p className="text-control text-ink-soft">{DELETED}</p> : (
               <div className={`${CARD} grid gap-md`}>
                 <WholePost post={shown.post} />
+                {shown.post.canChange ? <LikeCount count={shown.post.likes.count} />
+                  : <div className="flex flex-wrap gap-sm"><LikeButton item={{ kind: "post", id }} name="Like this post" likes={shown.post.likes} sender={sender} onChanged={allAgain} /></div>}
                 {shown.post.canDelete ? <OwnPost post={shown.post} sender={sender} onChanged={allAgain}
                   onDeleted={() => { setIsMyDelete(true); done(shown.post.author.state === "page" ? "The post is deleted." : "Your post is deleted.", { takesFocus: true }); replace({ state: "deleted", postId: id }); readListAgain(); }} />
                   : <About post={shown.post} accountId={me.accountId} onOut={onOut} />}
@@ -111,7 +114,7 @@ function VisitorPost({ id, accountId, card }: { id: string; accountId: string | 
       {shown === null ? null : (
         <>
           <BackToFeed />
-          {shown.state === "deleted" ? <p className="text-control text-ink-soft">{DELETED}</p> : <div className={CARD}><WholePost post={shown.post} /></div>}
+          {shown.state === "deleted" ? <p className="text-control text-ink-soft">{DELETED}</p> : <div className={`${CARD} grid gap-md`}><WholePost post={shown.post} /><LikeCount count={shown.post.likes.count} /></div>}
           <VisitorComments id={id} me={me} />
         </>
       )}

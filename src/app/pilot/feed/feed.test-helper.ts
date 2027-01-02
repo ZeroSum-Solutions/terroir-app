@@ -22,6 +22,8 @@ export const feed = {
   posts: [] as Stored[], comments: [] as Said[],
   sent: [] as FeedRequest[], next: [] as Fate[], reads: [] as string[], nextRead: [] as (FeedRefusalCode | "offline" | Promise<void> | undefined)[],
   answers: new Map<string, Response>(), page: 20,
+  /** The accounts that like a post or a comment, by its id. */
+  likes: new Map<string, Set<string>>(),
   /** What a visitor meets, and somebody who hasn't joined: the posts, the question about their age, or a part that isn't open. */
   visitors: "open" as "open" | "age" | "closed",
 };
@@ -42,15 +44,16 @@ export const addComment = (post: Stored, writer: Said["writer"], text: string, m
   return comment;
 };
 
+const likesOf = (id: string) => ({ count: feed.likes.get(id)?.size ?? 0, mine: server.account !== null && (feed.likes.get(id)?.has(server.account) ?? false) });
 function viewOf(post: Stored): Post {
   const isMine = post.writer.account === server.account, canChange = isMine && (post.canChange ?? post.page === null);
   return {
     postId: post.id, author: post.page ? { state: "page", ...post.page } : person(post.writer), canChange, canDelete: isMine, postVersion: canChange ? post.version : null, audience: post.audience, text: post.text,
-    photos: post.photos, wines: post.wines, postedAt: AT, changedAt: null, likes: { count: 0, mine: false }, comments: feed.comments.filter((one) => one.postId === post.id && one.state === "shown").length,
+    photos: post.photos, wines: post.wines, postedAt: AT, changedAt: null, likes: likesOf(post.id), comments: feed.comments.filter((one) => one.postId === post.id && one.state === "shown").length,
   };
 }
 const lineOf = (one: Said): Comment => one.state === "gone" ? { state: "gone", commentId: one.id }
-  : { state: "shown", commentId: one.id, author: person(one.writer), isMine: one.writer.account === server.account, text: one.text, replyTo: one.replyTo, at: AT, likes: { count: 0, mine: false } };
+  : { state: "shown", commentId: one.id, author: person(one.writer), isMine: one.writer.account === server.account, text: one.text, replyTo: one.replyTo, at: AT, likes: likesOf(one.id) };
 
 /** `after` is the last row that the reader has, as in the database. */
 function paged<T>(all: T[], idOf: (row: T) => string, after: string | undefined) {
@@ -98,6 +101,13 @@ function carryOut(command: FeedCommand): object | FeedRefusalCode {
     return post ? { postId: post.id, commentId: addComment(post, mine, command.text, { replyTo: command.replyTo }).id } : "FEED_NOT_FOUND";
   }
   if (command.kind === "delete_comment") { feed.comments = feed.comments.filter((one) => one.id !== command.commentId); return { commentId: command.commentId }; }
+  if (command.kind === "like") {
+    const { kind, id } = command.item;
+    if (!(kind === "post" ? feed.posts.some((one) => one.id === id && !one.deleted) : feed.comments.some((one) => one.id === id && one.state === "shown"))) return "FEED_NOT_FOUND";
+    feed.likes.set(id, new Set([...feed.likes.get(id) ?? [], server.account!]));
+    return { item: command.item };
+  }
+  if (command.kind === "unlike") { feed.likes.get(command.item.id)?.delete(server.account!); return { item: command.item }; }
   if (command.kind !== "delete_post" && command.kind !== "change_audience") throw new Error(`Not sent by these screens: ${command.kind}`);
   const post = feed.posts.find((one) => one.id === command.postId)!;
   if (command.kind === "delete_post") { post.deleted = true; return { postId: post.id }; }
@@ -138,7 +148,7 @@ export function named(member: Member, name: string) {
 export function installFeedServer(): void {
   installPeopleServer();
   beforeEach(() => {
-    Object.assign(feed, { posts: [], comments: [], sent: [], next: [], reads: [], nextRead: [], answers: new Map(), page: 20, visitors: "open" });
+    Object.assign(feed, { posts: [], comments: [], sent: [], next: [], reads: [], nextRead: [], answers: new Map(), likes: new Map(), page: 20, visitors: "open" });
     writers.clear();
     const people = globalThis.fetch;
     vi.stubGlobal("fetch", vi.fn(async (address: string, init?: RequestInit) => {

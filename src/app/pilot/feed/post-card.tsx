@@ -11,6 +11,7 @@ import { nameOf, PersonName } from "../people/person-name";
 import { producerHref } from "../producers/producer-words";
 import { CARD } from "../setup/setup-api";
 import { countOf, POST_AUDIENCE_WORDS } from "./feed-words";
+import { LikeCount } from "./likes";
 import { PostWines } from "./post-wines";
 
 /** How many wines a post names in a list before the rest waits on its own page. */
@@ -47,6 +48,7 @@ export function PostCard({ post, children }: { post: Post; children?: ReactNode 
       {isBare(post) ? <Nothing /> : null}
       <div className="flex flex-wrap gap-sm">
         <Link href={href} onClick={guarded(href)} className={SECONDARY_LINK}>Open post ({countOf(post.comments, "comment", "comments")})</Link>
+        <LikeCount count={post.likes.count} />
         {children}
       </div>
     </article>

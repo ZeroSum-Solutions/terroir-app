@@ -14,6 +14,7 @@ import { ReportButton } from "../safety/report-button";
 import { AskFirst } from "./ask-first";
 import { CommentForm, type ReplyTo } from "./comment-form";
 import type { Joined } from "./feed-frame";
+import { LikeButton, LikeCount } from "./likes";
 import { postPage } from "./post-card";
 import type { FeedSender } from "./use-feed-command";
 import { useFirstNew, type useRows } from "./use-rows";
@@ -68,6 +69,7 @@ export function Comments({ postId, me, sender, list, canWrite, draft, onChanged,
       <CommentList postId={postId} list={list}>
         {(row) => (
           <div className="flex flex-wrap gap-xs">
+            {row.isMine ? <LikeCount count={row.likes.count} /> : <LikeButton item={{ kind: "comment", id: row.commentId }} name={`Like the comment by ${nameOf(row.author)}`} likes={row.likes} sender={sender} onChanged={onChanged} />}
             {canWrite ? <PressButton size="sm" disabled={writing.isFixed} aria-label={`Reply to ${nameOf(row.author)}`} onClick={() => { setReplyTo({ commentId: row.commentId, name: nameOf(row.author) }); field.current?.focus(); }}>Reply</PressButton> : null}
             {row.isMine ? <AskFirst name="Delete" label={`Delete your comment of ${when(row.at)}`} ask="Its words go for everybody, and that can't be undone." yes="Delete it" keep="Keep it"
               busy={sender.busy} sending={sender.sending === `delete:${row.commentId}`} onYes={() => remove(row.commentId)} />
@@ -79,7 +81,7 @@ export function Comments({ postId, me, sender, list, canWrite, draft, onChanged,
   );
 }
 
-/** The comments that were read, or why there are none. `children` gives what can be done about one, and a visitor can do nothing. */
+/** The comments that were read, or why there are none. `children` gives what can be done about one, and how many like it. A visitor can do nothing. */
 export function CommentList({ postId, list, children }: { postId: string; list: ReturnType<typeof useRows<Comment>>; children?: (row: Shown) => ReactNode }) {
   const { shown, refused, readAgain, growing, showMore } = list, rows = useFirstNew(shown?.rows.length ?? 0, growing);
   const answered = new Map(shown?.rows.map((row) => [row.commentId, row]));
@@ -96,7 +98,7 @@ export function CommentList({ postId, list, children }: { postId: string; list: 
                     <div className="flex flex-wrap items-baseline justify-between gap-x-md"><PersonName person={row.author} isMe={row.isMine} /><p className="text-ledger text-ink-soft">{when(row.at)}</p></div>
                     {row.replyTo === null ? null : <InAnswer to={answered.get(row.replyTo)} />}
                     <WrittenText text={row.text} className="whitespace-pre-wrap wrap-anywhere text-base" />
-                    {children?.(row)}
+                    {children ? children(row) : <LikeCount count={row.likes.count} />}
                   </>
                 )}
               </li>
