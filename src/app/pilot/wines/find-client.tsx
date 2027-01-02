@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useRef } from "react";
 
 import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
@@ -23,7 +23,9 @@ const ME = "/pilot/people/me";
 /** Finding wines, and browsing those that have a page, for a visitor too. */
 export function FindClient({ asked }: { asked: Asked }) {
   const router = useRouter();
-  const found = useFound(asked);
+  // As somebody's link spells it, which can hold more than `asked`, or the same in another order.
+  const keptAt = `${usePathname()}?${useSearchParams()}`;
+  const found = useFound(asked, { keptAt });
   const { list, refused } = found;
 
   function find(next: Asked) {
@@ -82,11 +84,13 @@ function Results({ asked, found }: { asked: Asked; found: ReturnType<typeof useF
   const title = useId(), rows = useRef<HTMLUListElement>(null);
   /** The first of the rows that "Show more" is to bring. The button goes, or is below them, so that row takes the focus. */
   const awaited = useRef<number | null>(null);
-  const count = list?.wines.length ?? 0, isAsked = findAddress(asked) !== "/pilot/wines";
+  const count = list?.wines.length ?? 0, address = findAddress(asked), isAsked = address !== "/pilot/wines";
   const pages = list?.wines.flatMap((wine) => wine.from === "page" ? [wine] : []) ?? [], listing = list?.wines.find((wine) => wine.from === "catalog")?.entry.catalog;
   /** The catalog is only looked through for words. */ const needsWords = list !== null && list.hasCatalog && asked.text === undefined;
   const totals = useTotals(pages.map(({ wineId }) => wineId), list?.accountId ?? null);
   const sameOrigin = pages.length > 0 && pages.every(({ origin }) => isSameOrigin(origin, pages[0].origin));
+  // Nobody pressed for more of these wines yet, also when the last ones never came.
+  useEffect(() => { awaited.current = null; }, [address]);
   useEffect(() => {
     if (awaited.current === null || count <= awaited.current) return;
     rows.current?.querySelectorAll("li")[awaited.current]?.focus();

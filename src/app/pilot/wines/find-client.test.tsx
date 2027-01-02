@@ -11,7 +11,7 @@ import { ADA, backToTab, button, entryRow, installWinesServer, later, row, serve
 vi.mock("next/link", () => ({ default: ({ children, scroll: _, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
 vi.mock("next/image", () => ({ default: () => createElement("img", { alt: "" }) }));
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
-vi.mock("next/navigation", () => ({ useRouter: () => router }));
+vi.mock("next/navigation", () => ({ useRouter: () => router, usePathname: () => "/pilot/wines", useSearchParams: () => new URLSearchParams() }));
 
 installWinesServer();
 afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); router.push.mockReset(); router.replace.mockReset(); });
