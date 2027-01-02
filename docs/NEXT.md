@@ -33,20 +33,20 @@ in many small pull requests at once. The list below is the restaurant track. It 
 and its drafts stay as they are. A migration from either track takes the next free number through the
 schema lane in that plan.
 
-## The consumer side on 2026-12-31
+## The consumer side on 2027-01-02
 
 In the app, each behind its switch in `surface_switches`: members, posts and comments, wine pages, Inbox,
-Learn, Story, Market (0219), Producers (0220), and reviews and prices on a wine page (0222). Clubs has only its stub page.
+Learn, Story, Market (0219), Producers (0220), and reviews and prices on a wine page (0222). Clubs has its
+screens, but keeps nothing yet: its tables are still to be built, and its two addresses to be connected.
 
 - A wine page says how such a wine usually tastes, what goes with it, how to serve it, and tells of its region, vintage and grapes. That is
   worked out from the page's facts by `src/domains/pilot/wines/guide/`. Its texts are general notes that nobody in the trade has checked yet.
 - Market's sale terms (`market-terms-test-1`) are test wording. The owner approves real terms before real use.
-- Not built in Market: a notice to the other side, and a shared bottle history. The seller takes a sold bottle out of their
-  collection on the bottle's own page, with the reason "Sold" (0227). A finished sale doesn't do that by itself.
-- Nothing links to the waiting claims (`/pilot/producers/manage?claims=waiting`). Add it to the moderation desk.
-- Reviews: no ratings from outside Terroir, and reviews are not in a wine's story yet. The rating asks each writer's standing, about
-  0.4 ms a review: keep a total per wine before one wine has thousands.
-- Producer pages have no photos, no following and no posts of their own yet.
+- Not built in Market: a shared bottle history. The seller takes a sold bottle out of their collection on the bottle's
+  own page, with the reason "Sold" (0227). A finished sale doesn't do that by itself.
+- Reviews: no ratings from outside Terroir. The rating asks each writer's standing, about 0.4 ms a review: keep a total per
+  wine before one wine has thousands.
+- Producer pages have no photos and no following yet. Both wait for the schema lane's queue.
 
 On the restaurant side, `/pilot/setup` takes a whole cellar from an .xlsx or CSV file (0221): dropped or chosen, read in the
 browser, checked, then saved 200 rows at a time.
@@ -54,13 +54,12 @@ browser, checked, then saved 200 rows at a time.
 Follow-ups from the last reviews, none of which shows anyone something they could not already read:
 
 - Market: rows stay on an open listing when a re-read gets no answer (`market-lists.tsx`); closing the offer
-  form loses its retry key; `offers.tsx` tells its parent what is typed during render; `list-bottle.tsx` keeps
-  the new wine, not the sent one, for a retry after the bottle was linked again; an edit takes the bottle's
-  newest wine link (0219); `withdraw_offer` locks the listing before it refuses a finished offer (0219).
+  form loses its retry key; an edit takes the bottle's newest wine link (0219); `withdraw_offer` locks the
+  listing before it refuses a finished offer (0219).
 - Producers: a cached team list shows until it is read again; `withdraw_invite` locks early (0220); a press on
   "Take it back" for an older claim says nothing (`reader-part.tsx`); the directory ignores a changed address;
   the people search is not cancelled when the words change.
-- Story: Back to another vintage; reading order against the watch time; marking as read offline says nothing.
+- Story: reading order against the watch time; marking as read offline says nothing.
 
 ## Do next on the restaurant track, in this order
 

@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useLayoutEffect, useRef, type MouseEvent } from "react";
 
-const DOUBLE_TAP_MS = 400;
+export const DOUBLE_TAP_MS = 400;
 
 /**
  * For `onClickCapture`. For a moment after `change` gets another value a press does nothing, so the second half of a double
