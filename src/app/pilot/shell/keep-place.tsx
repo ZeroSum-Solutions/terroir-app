@@ -21,7 +21,7 @@ const DEEDS = ["pointerdown", "touchstart", "wheel", "keydown", "click"] as cons
 type Goal = Place & {
   address: string; until: number; /** The page of that address is on the screen, and no longer the one before it. */ isHere: boolean;
   /** It has the height it had, whatever is in it. */ isHeld: boolean; /** The reader does something on the page, which is theirs from then on. */ isTaken: boolean;
-  own: number; stillSince: number; /** Where the window stands, once it was at the place or the page is too short for it. */ rest: number | null;
+  own: number; stillSince: number; /** Where the window was last. */ at: number;
 };
 
 const nameIn = (state: unknown) => (state as Record<string, string | undefined> | null)?.[KEY];
@@ -49,12 +49,14 @@ export function KeepPlace() {
   useEffect(() => {
     const content = document.getElementById("pilot-content");
     if (!content || typeof ResizeObserver === "undefined") return;
-    const places = storedPlaces();
+    const root = document.documentElement, places = storedPlaces();
     let goal: Goal | null = null, looking: ReturnType<typeof setInterval> | undefined;
 
-    /** How high the parts of the page make it by themselves, whatever height it was given. */
-    const ownHeight = () => Math.max(0, ...[...content.children].map((part) => part.getBoundingClientRect().bottom))
-      - content.getBoundingClientRect().top + (parseFloat(getComputedStyle(content).paddingBottom) || 0);
+    /** How high the parts of the page make it by themselves, whatever height it was given. What sticks to the window is as far down as the reader is, and says nothing. */
+    const ownHeight = () => {
+      const { top } = content.getBoundingClientRect(), parts = [...content.children].filter((part) => getComputedStyle(part).position !== "sticky");
+      return Math.max(0, ...parts.map((part) => part.getBoundingClientRect().bottom - top)) + (parseFloat(getComputedStyle(content).paddingBottom) || 0);
+    };
     const note = () => {
       // Before the router has written its entry, and while the window is on its way to a place, there is nothing to remember.
       if (!window.history.state || (goal && !goal.isTaken)) return;
@@ -67,32 +69,36 @@ export function KeepPlace() {
     const letGo = () => {
       clearInterval(looking);
       goal = null;
-      content.style.minHeight = content.style.overflowAnchor = "";
+      content.style.minHeight = root.style.overflowAnchor = "";
     };
     const go = ({ top }: Goal) => { if (Math.abs(window.scrollY - top) > 1) window.scrollTo({ top, behavior: "instant" }); };
     const look = () => {
       if (!goal) return;
       const now = performance.now(), own = ownHeight();
       if (own !== goal.own || !goal.isHere) Object.assign(goal, { own, stillSince: now });
-      if (!goal.isHeld || Math.abs(window.scrollY - goal.top) <= 1) goal.rest ??= window.scrollY;
-      // A reader who acts keeps the height a little longer. A page that goes somewhere by itself, such as to the newest message, stays there.
-      if (goal.isTaken ? !goal.isHeld : goal.rest !== null && Math.abs(window.scrollY - goal.rest) > 1) return letGo();
-      if (!goal.isHeld && document.documentElement.scrollHeight - window.innerHeight >= goal.top) { go(goal); goal.rest = window.scrollY; }
-      if (now > goal.until || (goal.isHere && own >= goal.height - 1)) return letGo();
-      if (goal.isHeld && now - goal.stillSince >= STILL_MS) {
-        Object.assign(goal, { isHeld: false, rest: null });
+      const isOver = now > goal.until || (goal.isHere && own >= goal.height - 1);
+      if (goal.isHeld) {
+        if (isOver) return letGo();
+        if (now - goal.stillSince < STILL_MS) return;
+        goal.isHeld = false;
         content.style.minHeight = "";
       }
+      const at = window.scrollY, reach = Math.min(goal.top, root.scrollHeight - window.innerHeight);
+      // A browser moves the window only when the page gets too short for it, and then to its end. Anywhere else the reader went, or the page by itself, such as to the newest message.
+      if (goal.isTaken || ![goal.at, reach].some((known) => Math.abs(at - known) <= 1)) return letGo();
+      goal.at = at;
+      if (reach === goal.top) go(goal);
+      if (isOver) letGo();
     };
     const goTo = (state: unknown) => {
       letGo();
       const place = places.get(nameIn(state) ?? "");
       if (!place || place.top <= 0) return;
-      const now = performance.now(), to = addressNow(), mine: Goal = { ...place, address: to, until: now + SEEK_MS, isHere: shown.current === to, isHeld: true, isTaken: false, own: 0, stillSince: now, rest: null };
+      const now = performance.now(), to = addressNow(), mine: Goal = { ...place, address: to, until: now + SEEK_MS, isHere: shown.current === to, isHeld: true, isTaken: false, own: 0, stillSince: now, at: place.top };
       goal = mine;
       content.style.minHeight = `${place.height}px`;
-      // What comes in above the reader's place belongs there, so the browser must not move the reader along with it.
-      content.style.overflowAnchor = "none";
+      // What comes in above the reader's place belongs there, so the browser must not move the reader along with it. This is for the whole document, because a browser holds on to what is beside the page too.
+      root.style.overflowAnchor = "none";
       looking = setInterval(look, LOOK_MS);
       // A browser that looked for the place before the page was high enough, or that loads the page anew, doesn't look again.
       requestAnimationFrame(() => { if (goal === mine && !mine.isTaken) go(mine); });

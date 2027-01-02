@@ -332,10 +332,18 @@ test("a reader comes back to the place where they left a long page, and a page t
   await visitor.goBack();
   await isBack(5, next, "Back from the next post");
 
-  // The further posts aren't there again. Then the reader sees what there is, and no empty screen.
-  await posts.getByRole("button", { name: "Show more posts" }).click();
-  await placeOf(1);
-  await open(1);
+  // On a slow line the page comes in parts. What stands above the posts comes last, and the reader is at their place once it is there.
+  await open(5);
+  await visitor.route("**/api/pilot/**", async (route) => {
+    await new Promise((later) => { setTimeout(later, route.request().url().includes("/feed?") ? 700 : 1_400); });
+    await route.continue();
+  });
   await visitor.goBack();
-  await expect(posts.getByRole("button", { name: "Show more posts" })).toBeInViewport({ timeout: 3_000 });
+  await isBack(5, next, "Back on a slow line");
+
+  // When the page can't be read again, the reader sees what it says, and no empty screen.
+  await open(5);
+  await visitor.route("**/api/pilot/**", (route) => route.abort());
+  await visitor.goBack();
+  await expect(visitor.getByRole("button", { name: "Try again" }).first()).toBeInViewport({ timeout: 3_000 });
 });

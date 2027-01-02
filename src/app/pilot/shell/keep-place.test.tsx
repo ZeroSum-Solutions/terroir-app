@@ -36,7 +36,7 @@ const back = async ({ state, path }: Entry, itsRows: number, isDrawnFirst = true
   window.dispatchEvent(new PopStateEvent("popstate", { state }));
   if (!isDrawnFirst) await draw(path, itsRows);
 };
-const given = () => [content.style.minHeight, content.style.overflowAnchor];
+const given = () => [content.style.minHeight, document.documentElement.style.overflowAnchor];
 const HELD = ["3060px", "none"], FREE = ["", ""];
 const wait = (ms: number) => vi.advanceTimersByTime(ms);
 /** A page that the browser loads anew. */
@@ -55,11 +55,14 @@ beforeEach(async () => {
   vi.stubGlobal("scrollTo", scrollTo);
   vi.stubGlobal("innerHeight", SCREEN);
   Object.defineProperty(window, "scrollY", { configurable: true, get: top });
-  Object.defineProperty(document.documentElement, "scrollHeight", { configurable: true, get: high });
+  Object.defineProperty(document.documentElement, "scrollHeight", { configurable: true, get: () => Math.max(SCREEN, high()) });
   at = 0;
   content = document.body.appendChild(Object.assign(document.createElement("div"), { id: "pilot-content" }));
   content.style.paddingBottom = `${ROOM}px`;
-  const main = content.appendChild(document.createElement("main"));
+  // What the shell says about the connection stays at the top of the window.
+  const notice = content.appendChild(document.createElement("div")), main = content.appendChild(document.createElement("main"));
+  notice.style.position = "sticky";
+  notice.getBoundingClientRect = () => new DOMRect(0, 0, 390, 32);
   content.getBoundingClientRect = () => new DOMRect(0, -top(), 390, high());
   main.getBoundingClientRect = () => new DOMRect(0, -top(), 390, rows);
   Object.defineProperty(content, "offsetHeight", { get: high });
@@ -87,7 +90,7 @@ describe("the place on a long page", () => {
     await back(wines, 120, isDrawnFirst);
     expect(given()).toEqual(HELD);
     wait(STILL_MS - 50);
-    rows = 2_000;
+    rows = 800;
     wait(STILL_MS - 50);
     expect(given()).toEqual(HELD);
     // The room below the rows counts too.
@@ -168,7 +171,7 @@ describe("the place on a long page", () => {
     await back(wines, 120);
     wait(1_000);
     expect(top()).toBe(0);
-    // Some are there, and the place isn't yet. The reader isn't taken along to the end of each part.
+    // Some are there, and the place isn't yet.
     rows = 1_200;
     wait(1_000);
     expect(top()).toBe(0);
@@ -201,6 +204,37 @@ describe("the place on a long page", () => {
     expect(top()).toBe(200);
   });
 
+  it.each([false, true])("is found by rows that come in parts, whether the browser goes along with the end of the page or not: %s", async (goesAlong) => {
+    scroll(2_400);
+    const wines = here();
+    await follow("/pilot/wines/one", 440);
+    await back(wines, 900);
+    wait(STILL_MS + 50);
+    expect(top()).toBe(460);
+    // In between it gets shorter once, as when a note that it is loading goes.
+    for (const [part, left] of [[700, 260], [1_500, 260], [2_100, 260]]) {
+      rows = part;
+      if (goesAlong) scroll(10_000);
+      wait(700);
+      expect([given()[1], top()]).toEqual(["none", goesAlong ? own() - SCREEN : left]);
+    }
+    rows = 3_000;
+    wait(50);
+    expect([given(), top()]).toEqual([FREE, 2_400]);
+  });
+
+  it("is given up for a press that moves nothing, such as on a menu", async () => {
+    scroll(1_400);
+    const wines = here();
+    await follow("/pilot/wines/one", 440);
+    await back(wines, 900);
+    wait(STILL_MS + 50);
+    window.dispatchEvent(new Event("click"));
+    rows = 3_000;
+    wait(1_000);
+    expect([given(), top()]).toEqual([FREE, 460]);
+  });
+
   it("is not sought at all once the reader scrolls right after Back", async () => {
     scroll(1_400);
     const wines = here();
@@ -223,6 +257,19 @@ describe("the place on a long page", () => {
     scroll(2_060);
     wait(1_000);
     expect([given(), top()]).toEqual([FREE, 2_060]);
+  });
+
+  it("is given up when the page goes somewhere by itself in the moment when it gives up its height", async () => {
+    scroll(1_400);
+    const wines = here();
+    await follow("/pilot/wines/one", 440);
+    await back(wines, 900);
+    wait(STILL_MS + 50);
+    at = 100;
+    wait(50);
+    rows = 3_000;
+    wait(1_000);
+    expect([given(), top()]).toEqual([FREE, 100]);
   });
 
   it("keeps its height a little longer for a reader who scrolls away from it while rows come in", async () => {
