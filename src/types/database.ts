@@ -2498,6 +2498,46 @@ export type Database = {
           },
         ]
       }
+      listing_history: {
+        Row: {
+          confidence: string | null
+          entry_id: string
+          kind: string
+          line: number
+          listing_id: string
+          said_when: string | null
+          source: string
+          words: string | null
+        }
+        Insert: {
+          confidence?: string | null
+          entry_id: string
+          kind: string
+          line: number
+          listing_id: string
+          said_when?: string | null
+          source: string
+          words?: string | null
+        }
+        Update: {
+          confidence?: string | null
+          entry_id?: string
+          kind?: string
+          line?: number
+          listing_id?: string
+          said_when?: string | null
+          source?: string
+          words?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "listing_history_listing_id_fkey"
+            columns: ["listing_id"]
+            referencedRelation: "listings"
+            referencedColumns: ["listing_id"]
+          },
+        ]
+      }
       listing_offers: {
         Row: {
           amount_minor: number

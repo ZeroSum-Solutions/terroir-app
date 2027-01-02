@@ -349,6 +349,7 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
   - `src/domains/import/p3-live.test.ts` and `src/domains/import/tenant-isolation.test.ts`
   - `src/lib/jobs/tenant-isolation.test.ts`
   - `src/test/fixtures/pilot-live.test.ts`
+  - `src/test/agent-evals/turn-live.test.ts`, which needs no database and runs in CI
 
   The wrapper never hands them keys, and `src/test/live-db-target.ts` refuses them
   without a verified run. The X-Wines search, fuzzy search and import hardening suites are
