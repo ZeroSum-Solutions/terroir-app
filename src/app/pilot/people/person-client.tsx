@@ -8,7 +8,6 @@ import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import { PEOPLE_REFUSALS, type MyMembership, type PersonPage } from "@/domains/pilot/people/port";
 import { askForAge } from "@/lib/pilot/age-visit";
 import { guarded } from "@/lib/pilot/guarded-link";
-import { FollowButton } from "../feed/follow-button";
 import { PersonPanel as Messages } from "../inbox/person-panel";
 import { BlockButton } from "../safety/block-button";
 import { ReportButton } from "../safety/report-button";
@@ -20,6 +19,7 @@ import { useRetryOnReconnect } from "../shell/connection-notice";
 import { PanelBoundary } from "../shell/panel-boundary";
 import { PersonPanels } from "../shell/person-panels";
 import { FailedRead } from "./failed-read";
+import { FollowPerson } from "./follow-person";
 import { readPerson, signInTo } from "./people-api";
 import { useFocusTrail } from "./use-focus-trail";
 import { SaidLine, useMe, whileUnknown } from "./use-me";
@@ -48,8 +48,8 @@ export function PersonClient({ id }: { id: string | null }) {
   return (
     <div ref={content} tabIndex={-1} className="outline-none" {...trail}>
       {over ? <div className="mb-md"><SaidLine said={over} /></div> : null}
-      {state.kind === "visitor" || state.kind === "turned-off" ? <Person key={id} id={id} reader={state} checkedRef={checked} sure />
-        : state.kind === "signed-in" ? <HeldScreen held={page.held} onRetry={page.checkAgain}><Person key={`${id} ${myId}`} id={id} reader={state} checkedRef={checked} sure={page.held === null} /></HeldScreen>
+      {state.kind === "visitor" || state.kind === "turned-off" ? <Person key={id} id={id} reader={state} checkedRef={checked} sure onSomeoneElse={page.someoneElse} />
+        : state.kind === "signed-in" ? <HeldScreen held={page.held} onRetry={page.checkAgain}><Person key={`${id} ${myId}`} id={id} reader={state} checkedRef={checked} sure={page.held === null} onSomeoneElse={page.someoneElse} /></HeldScreen>
           : <><Head name="Profile" />{whileUnknown(page)}</>}
     </div>
   );
@@ -66,7 +66,7 @@ const SIGNED_OUT: Refused = { ok: false, status: 401, code: "SETUP_AUTH_REQUIRED
  * `reader` is new after each check of who is here, and the page is read again with it. Nothing is read while that is not
  * `sure`: it would be read for whoever is here then. `checkedRef` has the last one that a page was read for, whoever's page it was.
  */
-function Person({ id, reader, checkedRef, sure }: { id: string | null; reader: Reader; checkedRef: RefObject<Reader | null>; sure: boolean }) {
+function Person({ id, reader, checkedRef, sure, onSomeoneElse }: { id: string | null; reader: Reader; checkedRef: RefObject<Reader | null>; sure: boolean; onSomeoneElse: (message: string) => void }) {
   const [shown, setShown] = useState<PersonPage | null>(null);
   const [refused, setRefused] = useState<Refused | null>(null);
   const [blocked, setBlocked] = useState(false);
@@ -125,14 +125,14 @@ function Person({ id, reader, checkedRef, sure }: { id: string | null; reader: R
     <div ref={part} tabIndex={-1} className="outline-none" {...trail}>
       {blocked ? <Blocked />
         : id === null || refused?.code === "PEOPLE_NOT_FOUND" ? <NotFound id={id} reader={reader} />
-          : shown ? <Shown page={shown} reader={reader} failed={failed} onChanged={readAgain} onBlocked={() => setBlocked(true)} />
+          : shown ? <Shown page={shown} reader={reader} failed={failed} onChanged={readAgain} onBlocked={() => setBlocked(true)} onSomeoneElse={onSomeoneElse} />
             : <><Head name="Profile" />{failed ?? <p role="status" className="text-control text-ink-soft">Loading…</p>}</>}
     </div>
   );
 }
 
 /** What the server let this reader see, with the other lanes' parts. `failed` is why the last look at it did not work. */
-function Shown({ page, reader, failed, onChanged, onBlocked }: { page: PersonPage; reader: Reader; failed: ReactNode; onChanged: () => void; onBlocked: () => void }) {
+function Shown({ page, reader, failed, onChanged, onBlocked, onSomeoneElse }: { page: PersonPage; reader: Reader; failed: ReactNode; onChanged: () => void; onBlocked: () => void; onSomeoneElse: (message: string) => void }) {
   const me: MyMembership | null = reader.kind === "signed-in" ? reader.me : null;
   const { person, isMe, relation, detail } = page, accountId = me?.accountId ?? null;
   return (
@@ -164,11 +164,11 @@ function Shown({ page, reader, failed, onChanged, onBlocked }: { page: PersonPag
             <p>Your account is turned off, so you see what everyone sees. To use another account, sign out first.</p>
             <SignOut className={SECONDARY_LINK} />
           </div>
-        ) : <FollowButton target={{ kind: "member_profile", id: person.memberId }} state={relation?.iFollow ?? null} accountId={accountId} onChanged={onChanged} />}
+        ) : relation && accountId ? <FollowPerson page={page} relation={relation} accountId={accountId} onChanged={onChanged} onSomeoneElse={onSomeoneElse} /> : null}
         {detail === "full" ? <PersonPanels memberId={person.memberId} isMe={isMe} accountId={accountId} />
           : (
             <>
-              <p className="text-ink-soft">{relation?.iFollow === "requested" ? "You asked to follow them. Once they say yes, you see more here." : "Only their followers see more here."}</p>
+              <p className="text-ink-soft">Only their followers see more here.</p>
               {/* A first message may go to anyone whose name the reader sees. It waits there as a request. */}
               <PanelBoundary name="Messages" subject={`${person.memberId}:${accountId}`}><Messages memberId={person.memberId} isMe={false} accountId={accountId} /></PanelBoundary>
             </>

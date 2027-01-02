@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AUDIENCES, PEOPLE_REFUSALS } from "@/domains/pilot/people/port";
 import { cleanup, click, mount } from "@/test/render";
-import type { FollowButtonProps } from "../feed/follow-button";
 import type { BlockButtonProps } from "../safety/block-button";
 import type { ReportButtonProps } from "../safety/report-button";
 import type { PersonPanelProps } from "../shell/person-panels";
@@ -19,8 +18,8 @@ vi.mock("next/navigation", () => ({ useRouter: () => router }));
 const { given, part, broken } = vi.hoisted(() => {
   const broken = new Set<string>();
   /** What the other lanes' parts were last given, and null while a part has not been on the page. */
-  const given = { follow: null, block: null, report: null, panels: null, messages: null } as {
-    follow: FollowButtonProps | null; block: BlockButtonProps | null; report: ReportButtonProps | null; panels: PersonPanelProps | null; messages: PersonPanelProps | null;
+  const given = { block: null, report: null, panels: null, messages: null } as {
+    block: BlockButtonProps | null; report: ReportButtonProps | null; panels: PersonPanelProps | null; messages: PersonPanelProps | null;
   };
   const part = (name: keyof typeof given) => function Part(props: object) {
     Object.assign(given, { [name]: props });
@@ -29,7 +28,6 @@ const { given, part, broken } = vi.hoisted(() => {
   };
   return { given, part, broken };
 });
-vi.mock("../feed/follow-button", () => ({ FollowButton: part("follow") }));
 vi.mock("../safety/block-button", () => ({ BlockButton: part("block") }));
 vi.mock("../safety/report-button", () => ({ ReportButton: part("report") }));
 vi.mock("../shell/person-panels", () => ({ PersonPanels: part("panels") }));
@@ -38,7 +36,7 @@ vi.mock("../inbox/person-panel", () => ({ PersonPanel: part("messages") }));
 installPeopleServer();
 afterEach(async () => {
   await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); router.replace.mockReset(); broken.clear(); window.history.replaceState(null, "", "/");
-  Object.assign(given, { follow: null, block: null, report: null, panels: null, messages: null });
+  Object.assign(given, { block: null, report: null, panels: null, messages: null });
 });
 
 const show = async (id: string | string[]) => mount(await PeoplePage({ searchParams: Promise.resolve({ id }) }));
@@ -49,7 +47,12 @@ const link = (page: Element, name: string) => [...page.querySelectorAll("a")].fi
 /** The title of the page that has the focus, and null when the focus fell to the top of the document. */
 const focused = () => document.activeElement === document.body ? null : document.activeElement!.querySelector("h1")?.textContent;
 /** Which questions the page asked. */
-const asked = () => vi.mocked(fetch).mock.calls.map(([address]) => new URL(String(address), "http://local.test").searchParams.get("view"));
+const asked = () => vi.mocked(fetch).mock.calls.flatMap(([address]) => new URL(String(address), "http://local.test").searchParams.get("view") ?? []);
+/** The page reads itself again after a press, also after one whose answer is lost. That one changes nothing here. */
+async function readsAgain(page: Element) {
+  server.onSend = async () => new Response("Bad gateway", { status: 502 });
+  await click(button(page, "Follow"));
+}
 
 /** The route's answer before the browser holds an age answer. */
 const ageFirst = () => Response.json({ code: "age_needed", message: "Confirm your age first." }, { status: 403 });
@@ -83,8 +86,8 @@ describe("what a reader sees of someone", () => {
     expect(visible(page)).toContain("@bo_example");
     // A name in another writing direction stays in its place.
     expect(page.querySelector("h1 > bdi")?.textContent).toBe("Bo Example");
-    expect(parts(page)).toEqual(["follow", "panels", "report", "block"]);
-    expect(given.follow).toMatchObject({ target: { kind: "member_profile", id: bo.memberId }, state: "no", accountId: ada.account });
+    expect(parts(page)).toEqual(["panels", "report", "block"]);
+    expect(button(page, "Follow").dataset.tone).toBe("primary");
     expect(given.panels).toEqual({ memberId: bo.memberId, isMe: false, accountId: ada.account });
     expect(given.report).toEqual({ item: { kind: "member_profile", id: bo.memberId }, accountId: ada.account });
     expect(given.block).toMatchObject({ memberId: bo.memberId, accountId: ada.account });
@@ -94,17 +97,17 @@ describe("what a reader sees of someone", () => {
     const { ada, bo } = await people("followers");
     const page = await show(bo.memberId);
     expect(title(page)).toBe("Bo Example");
-    expect(parts(page)).toEqual(["follow", "messages", "report", "block"]);
+    expect(parts(page)).toEqual(["messages", "report", "block"]);
     expect(given.messages).toEqual({ memberId: bo.memberId, isMe: false, accountId: ada.account });
     expect(visible(page)).toContain("Only their followers see more here.");
-    await follow(ada, bo);
-    await act(async () => given.follow!.onChanged!());
-    expect(visible(page)).toContain("Once they say yes, you see more here.");
-    expect(given.follow!.state).toBe("requested");
+    await click(button(page, "Ask to follow"));
+    expect(server.sent).toEqual([expect.objectContaining({ kind: "follow", accountId: ada.account, memberId: bo.memberId })]);
+    expect(said(page)).toEqual(["You asked to follow them. They haven't answered yet."]);
     await yes(bo, ada);
     await backToTab();
-    expect(parts(page)).toEqual(["follow", "panels", "report", "block"]);
-    expect(given.follow!.state).toBe("yes");
+    expect(parts(page)).toEqual(["panels", "report", "block"]);
+    expect(said(page)).toEqual(["You follow them."]);
+    expect(visible(page)).not.toContain("Only their followers");
   });
 
   it("says that they follow the reader, or asked to", async () => {
@@ -134,8 +137,8 @@ describe("what a reader sees of someone", () => {
     server.account = null;
     const page = await show(bo.memberId);
     expect(title(page)).toBe("Bo Example");
-    for (const one of ["follow", "panels", "report", "block"] as const) expect(given[one], one).toMatchObject({ accountId: null });
-    expect(given.follow!.state).toBeNull();
+    for (const one of ["panels", "report", "block"] as const) expect(given[one], one).toMatchObject({ accountId: null });
+    expect(page.querySelector('[role="group"][aria-label="Follow"]')).toBeNull();
   });
 
   it("sends an account that has not joined to join before it can follow", async () => {
@@ -165,7 +168,7 @@ describe("what a reader sees of someone", () => {
     broken.add("messages");
     const page = await show(bo.memberId);
     expect(visible(page)).toContain("Messages can’t be shown right now.");
-    expect(parts(page)).toEqual(["follow", "report", "block"]);
+    expect(parts(page)).toEqual(["report", "block"]);
   });
 
   it("asks before it leaves something unsent on the page", async () => {
@@ -372,7 +375,7 @@ describe("blocking, and who is here", () => {
     const { ada, bo } = await people();
     const page = await show(bo.memberId), slow = later();
     server.onRead = async (reply) => { const sent = await reply(); await slow.wait; return sent; };
-    await act(async () => given.follow!.onChanged!());
+    await readsAgain(page);
     server.onRead = (reply) => reply();
     await server.world.block(ada.account, bo.account);
     await act(async () => given.block!.onBlocked!());
@@ -400,7 +403,7 @@ describe("blocking, and who is here", () => {
     server.onRead = (reply) => { reads += 1; if (reads === 2) server.account = null; return reply(); };
     const page = await show(bo.memberId);
     await vi.waitFor(() => expect(given.panels).toMatchObject({ accountId: null }));
-    expect([title(page), given.follow!.accountId]).toEqual(["Bo Example", null]);
+    expect([title(page), button(page, "Follow")]).toEqual(["Bo Example", undefined]);
   });
 
   it.each([["someone's page for members", "members", "bo"], ["their own page", "everyone", "ada"]] as const)("notices it also when the page only reads itself again: %s", async (_, audience, whose) => {
@@ -409,7 +412,7 @@ describe("blocking, and who is here", () => {
     const page = await show({ ada, bo }[whose].memberId);
     server.onRead = onPerson(() => new Response("Bad gateway", { status: 502 }));
     await backToTab();
-    Object.assign(given, { follow: null, block: null });
+    Object.assign(given, { block: null });
     server.onRead = (reply) => reply();
     server.account = null;
     await act(async () => { window.dispatchEvent(new Event("online")); });
@@ -418,7 +421,7 @@ describe("blocking, and who is here", () => {
       expect(visible(page)).not.toContain("Bo Example");
     } else {
       // A visitor may see that page. Nothing on it acts for the account that was here.
-      expect([title(page), given.follow!.accountId, given.block!.accountId]).toEqual(["Ada Example", null, null]);
+      expect([title(page), button(page, "Follow"), given.block!.accountId]).toEqual(["Ada Example", undefined, null]);
     }
   });
 
@@ -427,7 +430,7 @@ describe("blocking, and who is here", () => {
     const page = await show(bo.memberId);
     await server.world.block(bo.account, ada.account);
     vi.mocked(fetch).mockClear();
-    await act(async () => given.follow!.onChanged!());
+    await readsAgain(page);
     expect(visible(page)).toContain("We can't find that person");
     expect(asked()).toEqual(["person", "me", "person"]);
     vi.mocked(fetch).mockClear();
@@ -504,9 +507,9 @@ describe("blocking, and who is here", () => {
     // It worked in between, so the page may ask again.
     vi.mocked(fetch).mockClear();
     server.onRead = signIn;
-    await act(async () => given.follow!.onChanged!());
+    await readsAgain(page);
     await vi.waitFor(() => expect(said(page)).toEqual([`${PEOPLE_REFUSALS.SETUP_AUTH_REQUIRED.message}Sign in`]));
-    expect(vi.mocked(fetch).mock.calls).toHaveLength(3);
+    expect(asked()).toEqual(["person", "me", "person"]);
   });
 
   it.each(["a member", "a visitor"])("starts afresh when a link on the page leads to someone else, and keeps the focus there: %s", async (who) => {
@@ -532,10 +535,10 @@ describe("blocking, and who is here", () => {
   it("keeps the focus in the page when somebody else reads it, and for an account that is turned off", async () => {
     const { bo } = await people("everyone");
     const page = await show(bo.memberId);
-    page.querySelector<HTMLElement>('[data-part="follow"]')!.focus();
+    button(page, "Follow").focus();
     server.account = null;
     await sessionChanged();
-    expect([given.follow!.accountId, focused()]).toEqual([null, "Bo Example"]);
+    expect([button(page, "Follow"), focused()]).toEqual([undefined, "Bo Example"]);
     await cleanup();
     turnOff(bo.memberId);
     const other = await show(bo.memberId);
@@ -548,13 +551,13 @@ describe("blocking, and who is here", () => {
     const { ada, bo } = await people();
     const page = await show(bo.memberId), slow = later();
     server.onRead = async (reply) => { const sent = await reply(); await slow.wait; return sent; };
-    await act(async () => given.follow!.onChanged!());
+    await readsAgain(page);
     // Asking again gives up the first question, and that is not a failure to show.
-    await act(async () => given.follow!.onChanged!());
+    await readsAgain(page);
     expect([title(page), button(page, "Try again")]).toEqual(["Bo Example", undefined]);
     server.onRead = (reply) => reply();
     await server.world.block(bo.account, ada.account);
-    await act(async () => given.follow!.onChanged!());
+    await readsAgain(page);
     expect(visible(page)).toContain("We can't find that person");
     await slow.release();
     expect(visible(page)).toContain("We can't find that person");
@@ -569,11 +572,11 @@ describe("blocking, and who is here", () => {
     expect(said(page).join()).toContain("Sign in first.");
   });
 
-  it("has 44 px targets and no red button for someone who can see the page", async () => {
+  it("has 44 px targets and one red button for someone who can see the page", async () => {
     const { ada, bo } = await people();
     await follow(bo, ada);
     const page = await show(bo.memberId);
-    expect(page.querySelector('[data-tone="primary"], [data-tone="danger"]')).toBeNull();
+    expect([...page.querySelectorAll('[data-tone="primary"], [data-tone="danger"]')].map((one) => one.textContent)).toEqual(["Follow"]);
     for (const control of page.querySelectorAll("a, button:not([data-part])")) expect(control.className, control.outerHTML).toMatch(/(?:^| )min-h-(?:11|12)(?: |$)/);
   });
 });
