@@ -42,8 +42,8 @@ screens, but keeps nothing yet: its tables are still to be built, and its two ad
 - A wine page says how such a wine usually tastes, what goes with it, how to serve it, and tells of its region, vintage and grapes. That is
   worked out from the page's facts by `src/domains/pilot/wines/guide/`. Its texts are general notes that nobody in the trade has checked yet.
 - Market's sale terms (`market-terms-test-1`) are test wording. The owner approves real terms before real use.
-- Not built in Market: a notice to the other side, and a shared bottle history. The seller takes a sold bottle out of their
-  collection on the bottle's own page, with the reason "Sold" (0227). A finished sale doesn't do that by itself.
+- Not built in Market: a shared bottle history. The seller takes a sold bottle out of their collection on the bottle's
+  own page, with the reason "Sold" (0227). A finished sale doesn't do that by itself.
 - Reviews: no ratings from outside Terroir, and reviews are not in a wine's story yet. The rating asks each writer's standing, about
   0.4 ms a review: keep a total per wine before one wine has thousands.
 - Producer pages have no photos, no following and no posts of their own yet.
