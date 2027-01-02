@@ -2,7 +2,7 @@ import { PEOPLE_REFUSALS, type FollowList, type MemberRecords } from "@/domains/
 import type { Sent } from "../../setup/setup-api";
 import type { Refused } from "../form-parts";
 import { readFollows, readRecords, type FollowView } from "../people-api";
-import { askEnquiries, askListing, askListings, askMessages, listingOf, type Page } from "./shared-records";
+import { askEnquiries, askFeed, askListing, askListings, askMessages, askNotes, askReviews, feedOf, listingOf, reviewsOf, type Page } from "./shared-records";
 
 /** The requests first: one that is answered meanwhile is then in two lists, and otherwise it would be in none. */
 const LISTS = ["requests", "followers", "following"] as const satisfies readonly FollowView[];
@@ -14,7 +14,7 @@ class Stopped extends Error {
   constructor(readonly refused: Refused) { super(refused.code); }
 }
 /** An answer about this account. Any other answer, or none, stops the copy. */
-function mine<T extends { accountId: string }>(accountId: string, sent: Sent<T>): T {
+function mine<T extends { accountId: string | null }>(accountId: string, sent: Sent<T>): T {
   if (!sent.ok) throw new Stopped(sent);
   if (sent.data.accountId !== accountId) throw new Stopped(SOMEONE_ELSE);
   return sent.data;
@@ -36,19 +36,23 @@ const askFollows = (view: FollowView, signal: AbortSignal) => async (after: stri
   return sent.ok ? { ok: true, data: { accountId: sent.data.accountId, rows: sent.data.people, next: sent.data.nextCursor } } : sent;
 };
 
-/** Their lists of people, their listings and what they asked sellers: only someone with a profile has these. */
+/** Their lists of people, and what they wrote, listed and asked for: only someone with a profile can read these. */
 async function readLists(accountId: string, signal: AbortSignal) {
   let people: Partial<Record<FollowView, FollowList["people"]>> = {}, listings: ReturnType<typeof listingOf>[] = [];
   for (const view of LISTS) people = { ...people, [view]: await all(accountId, askFollows(view, signal)) };
   for (const row of await all(accountId, (after) => askListings(after, signal))) {
     listings = [...listings, listingOf(row, row.own.hidden ? null : mine(accountId, await askListing(row.listingId, signal)).body)];
   }
-  return { ...people, listings, enquiries: await all(accountId, (after) => askEnquiries(after, signal)) };
+  return {
+    ...people, listings, enquiries: await all(accountId, (after) => askEnquiries(after, signal)),
+    ...feedOf(await all(accountId, (after) => askFeed(after, signal))), ...reviewsOf(await all(accountId, (after) => askReviews(after, signal))),
+    tastingNotes: await all(accountId, (after) => askNotes(after, signal)),
+  };
 }
 
 /**
- * What this lane holds about the reader, with their messages and listings, as one JSON file. All of it or nothing, because a
- * file that misses a part would look whole.
+ * What this lane holds about the reader, with what they wrote and listed in the other lanes, as one JSON file. All of it or
+ * nothing, because a file that misses a part would look whole.
  */
 export async function readMyData(accountId: string, signal: AbortSignal): Promise<{ ok: true; name: string; text: string } | { ok: false; refused: Refused }> {
   try {
