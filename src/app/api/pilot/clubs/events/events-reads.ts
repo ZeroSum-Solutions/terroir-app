@@ -24,7 +24,8 @@ const keepsCovered = (wines: EventsRead<"event">["wines"]) => wines.every(({ sho
  * An answer for another account, another view, another tasting or another club is no answer. Nor is one for everybody
  * (`accountId` null) that names a person or an address, or holds a tasting for the club alone: the server's own key reads it,
  * and no row rule stands behind that. What an answer doesn't show is for the database alone: whether the club is private,
- * closed or hidden, when the tasting ended, and in `guests`, `notes` and `my_notes` which tasting it is and what is covered.
+ * closed or hidden, and in `guests`, `notes` and `my_notes` which tasting it is and what is covered. So is whether a tasting
+ * is over, after which a guest no longer reads the address: that is for one clock to say, and this server has another.
  */
 function answerFor(query: EventsQuery, accountId: string | null): z.ZodType<Answer> {
   switch (query.view) {

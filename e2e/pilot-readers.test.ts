@@ -46,8 +46,8 @@ const titled = (page: Page, name: string) => page.getByRole("heading", { level: 
 /** Each run leaves two invented members. One has a wine, a review, a post and its comment, a producer, a lesson, a club with a tasting, a bottle and a storage unit. */
 test("a visitor reads what is public once they have said their age, and writes nothing", async ({ openSession, moderators }) => {
   test.setTimeout(300_000);
-  const ada = newcomer("Ada Example"), bea = newcomer("Bea Example"), tag = ada.handle.slice(-8), writer = await openSession(), visitor = await openSession();
-  await signUp(await openSession(), bea);
+  const ada = newcomer("Ada Example"), bea = newcomer("Bea Example"), tag = ada.handle.slice(-8), writer = await openSession(), visitor = await openSession(), member = await openSession();
+  await signUp(member, bea);
   await signUp(writer, ada);
   await signIn(writer, ada);
   const me = await meOn(writer), producer = `Domaine Exemple ${tag}`, wine = `Cuvée Publique ${tag}`, lesson = `How to look at a glass ${tag}`, club = `Example Tasters ${tag}`, tasting = `An evening outside ${tag}`, door = "1 Example Street, the green door";
@@ -103,9 +103,19 @@ test("a visitor reads what is public once they have said their age, and writes n
   await expect(visitor.getByText(`Opened one tonight. ${tag}`)).toBeVisible();
   for (const address of ofMembers) expect((await read(visitor, address)).answer, address).toMatch(/^401/);
   expect((await read(visitor, `clubs?view=club&clubId=${clubId}`)).words, "who runs a club is for members").not.toContain(ada.handle);
-  const ofTasting = `clubs/events?view=event&eventId=${eventId}`;
-  expect((await read(writer, ofTasting)).words).toContain(door);
-  expect((await read(visitor, ofTasting)).words, "where it is, exactly, is for those who come").not.toContain(door);
+  // Where a tasting is, exactly, is for who runs it and who comes.
+  const isToldWhere = async (page: Page) => {
+    const { words } = await read(page, `clubs/events?view=event&eventId=${eventId}`);
+    expect(words).toContain(tasting);
+    return words.includes(door);
+  };
+  await signIn(member, bea);
+  const guest = await meOn(member);
+  expect([await isToldWhere(writer), await isToldWhere(visitor), await isToldWhere(member)]).toEqual([true, false, false]);
+  await done(member, "clubs", guest, { kind: "join_club", clubId });
+  expect(await isToldWhere(member), "not for everybody in the club").toBe(false);
+  await done(member, "clubs/events", guest, { kind: "answer_event", eventId, coming: true });
+  expect(await isToldWhere(member)).toBe(true);
 
   // One command to each lane, in the name of the member, aimed at the other one where it needs somebody. Nothing changes.
   const { people: [{ memberId }] } = await (await writer.request.get(`/api/pilot/people?view=find&handle=${bea.handle}`)).json() as { people: { memberId: string }[] };
