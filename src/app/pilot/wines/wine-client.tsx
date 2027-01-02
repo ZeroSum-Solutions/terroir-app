@@ -18,6 +18,8 @@ import { useSheetsAside } from "../setup/use-sheets-aside";
 import { useRetryOnReconnect } from "../shell/connection-notice";
 import { WinePanels } from "../shell/wine-panels";
 import { AddVintage } from "./add-vintage";
+import { CheckPage } from "./check-page";
+import { checkAddress } from "./find-address";
 import { OwnWines } from "./own-wines";
 import { SameWine } from "./same-wine";
 import { Facts, Source, Vintages } from "./wine-facts";
@@ -34,9 +36,9 @@ type Shown = { page: WinesRead<"wine">; edition: string | null; accountId: strin
 /**
  * One wine's page, for a visitor too. Its facts are the same for everyone and stay on screen while the page asks again who is
  * here. What is the reader's own is hidden until the same account is confirmed. A null `id` is a broken link, and `brokenEdition` one that
- * names a vintage in no way we know.
+ * names a vintage in no way we know. `check`: a moderator came to check this page, or one that is part of it now.
  */
-export function WineClient({ id, edition, brokenEdition = false }: { id: string | null; edition: string | null; brokenEdition?: boolean }) {
+export function WineClient({ id, edition, brokenEdition = false, check = null }: { id: string | null; edition: string | null; brokenEdition?: boolean; check?: "yes" | "merged" | null }) {
   const { checks, changes } = useSessionRevision();
   const [shown, setShown] = useState<Shown | null>(null);
   const [refused, setRefused] = useState<(Refused & { check: number }) | null>(null);
@@ -58,7 +60,7 @@ export function WineClient({ id, edition, brokenEdition = false }: { id: string 
         setShown({ page: body, edition, accountId, confirmed: confirmedAt(checks), check: checks, session: changes });
         setRefused(null);
         // An old id answers the page or the vintage that it became part of.
-        if (body.wineId !== id || (body.editionId !== null && body.editionId !== edition)) router.replace(wineAddress(body), { scroll: false });
+        if (body.wineId !== id || (body.editionId !== null && body.editionId !== edition)) router.replace(check !== null && body.wineId !== id ? checkAddress(body.wineId, true) : wineAddress(body), { scroll: false });
         return;
       }
       // A fault keeps the facts on screen, and says so. A refusal ends the page. Before the age answer the age page opens, and it comes back here.
@@ -67,7 +69,7 @@ export function WineClient({ id, edition, brokenEdition = false }: { id: string 
       setRefused(askForAge(sent.code, router) ? null : { ...sent, check: checks });
     });
     return () => controller.abort();
-  }, [id, edition, checks, changes, again, router]);
+  }, [id, edition, check, checks, changes, again, router]);
 
   const totals = useTotals(shown === null ? [] : [shown.page.wineId], shown?.accountId ?? null);
   // After a session change nothing that was confirmed before counts, and only the newest failure says why it takes long.
@@ -96,6 +98,7 @@ export function WineClient({ id, edition, brokenEdition = false }: { id: string 
 
   const { page, accountId } = shown;
   const chosen = page.vintages.find(({ editionId }) => editionId === edition) ?? null, kind = kindOf(page.facts);
+  const isMerged = check === "merged" || page.wineId !== id;
   const summary = summaryOf(kind), address = wineAddress({ wineId: page.wineId, editionId: chosen?.editionId ?? null });
   return (
     <>
@@ -117,11 +120,13 @@ export function WineClient({ id, edition, brokenEdition = false }: { id: string 
         <HeldScreen held={held} onRetry={readAgain}>
           {shown.session !== changes ? null : (
             <div className="grid gap-lg">
+              {check === null || accountId === null ? null
+                : <CheckPage key={`check ${page.wineId} ${accountId}`} wine={page} accountId={accountId} isMerged={isMerged} onSaved={readAgain} />}
               {accountId === null
                 ? (
                   <div className="grid justify-items-start gap-sm">
                     <p>Do you have this wine? Sign in to link yours to this page, or to add a vintage that is missing.</p>
-                    <a href={signInTo(address)} className={PRIMARY_LINK}>Sign in</a>
+                    <a href={signInTo(check === null ? address : checkAddress(page.wineId, isMerged))} className={PRIMARY_LINK}>Sign in</a>
                   </div>
                 )
                 : <OwnWines key={`${page.wineId} ${accountId}`} wineId={page.wineId} accountId={accountId} check={shown.check} />}

@@ -31,3 +31,6 @@ export function findAddress(asked: Asked): string {
 export const ADD_ADDRESS = "/pilot/wines?add=yes";
 /** Where moderators say whether two pages are one wine. */
 export const REVIEW_MERGES = "/pilot/wines?review=merges";
+/** Where moderators find a page to check, and the page with what they check. `isMerged`: they came to check another page, which is part of this one now. */
+export const REVIEW_PAGES = "/pilot/wines?review=pages";
+export const checkAddress = (wineId: string, isMerged = false) => `/pilot/wines?${new URLSearchParams({ id: wineId, check: isMerged ? "merged" : "yes" })}`;

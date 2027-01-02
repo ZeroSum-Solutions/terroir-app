@@ -1,7 +1,7 @@
 import type { z } from "zod";
 
 import {
-  matchesWinesResult, winesResultSchema, winesViewAnswerSchema, type CatalogEntry, type PickedWine, type Vintage, type WineOwner, type WinesCommand, type WinesRequest, type WinesResult, type WinesView,
+  matchesWinesResult, winesResultSchema, winesViewAnswerSchema, type CatalogEntry, type FactField, type PickedWine, type Vintage, type WineOwner, type WinesCommand, type WinesRequest, type WinesResult, type WinesView,
 } from "@/domains/pilot/wines/port";
 import { mayPass } from "../setup/held-screen";
 import { sendSetup, type Refused, type Sent } from "../setup/setup-api";
@@ -83,3 +83,5 @@ export const sendVintage = (accountId: string, operationKey: string, wineId: str
 export const sendSuggestion = (accountId: string, operationKey: string, wineId: string, intoId: string) => send(accountId, operationKey, { kind: "suggest_merge", wineId, intoId });
 /** A moderator's answer to a pair of pages. A yes can't be taken back. */
 export const sendDecision = (accountId: string, operationKey: string, mergeId: string, accept: boolean) => send(accountId, operationKey, { kind: "decide_merge", mergeId, accept });
+/** A moderator compared the page with its label. The `wrong` facts go, and the rest counts as checked. `seen` is the version of the facts that they read. */
+export const sendCheck = (accountId: string, operationKey: string, wineId: string, seen: string, wrong: FactField[]) => send(accountId, operationKey, { kind: "check_wine", wineId, seen, wrong });

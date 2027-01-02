@@ -9,10 +9,10 @@ import { PageFacts, titleOf, type PageRow } from "./page-facts";
 import { useFound } from "./use-found";
 import { isFinal } from "./wines-api";
 
-/** Finds a page by its words, among those that wines have, and lets somebody choose one. `not` is a page that they can't choose. */
+/** Finds a page by its words, or lists them all without any, and lets somebody choose one. `not` is a page that they can't choose. */
 export function FindPage({ text, not, onFind, onChoose }: { text: string; not: string | null; onFind: (text: string) => void; onChoose: (row: PageRow) => void }) {
   const id = useId(), list = useRef<HTMLUListElement>(null), awaited = useRef<number | null>(null);
-  const { list: found, refused, retry, restart, more, isGoingOn } = useFound({ text }, true);
+  const { list: found, refused, retry, restart, more, isGoingOn } = useFound(text === "" ? {} : { text }, true);
   const rows = found?.wines.flatMap((row) => row.from === "page" && row.wineId !== not ? [row] : []) ?? [], count = rows.length;
   useEffect(() => {
     if (awaited.current === null || count <= awaited.current) return;
@@ -22,7 +22,7 @@ export function FindPage({ text, not, onFind, onChoose }: { text: string; not: s
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const words = String(new FormData(event.currentTarget).get("text")).trim();
-    if (words === text) restart(); else if (words !== "") onFind(words);
+    if (words === text) restart(); else onFind(words);
   }
   return (
     <>

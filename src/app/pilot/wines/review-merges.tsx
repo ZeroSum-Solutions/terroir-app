@@ -15,7 +15,7 @@ import { SignedInOnly } from "../safety/signed-in-only";
 import { mayPass } from "../setup/held-screen";
 import { CARD, type Refused } from "../setup/setup-api";
 import { useRetryOnReconnect } from "../shell/connection-notice";
-import { REVIEW_MERGES } from "./find-address";
+import { REVIEW_MERGES, REVIEW_PAGES } from "./find-address";
 import { haveOneTitle, MergeSheet, type Decided, type Pair } from "./merge-sheet";
 import { PageFacts, titleOf } from "./page-facts";
 import { readMerges, wineAddress } from "./wines-api";
@@ -29,6 +29,7 @@ export function ReviewMerges() {
       <SignedInOnly why="Sign in to compare pages.">
         {(accountId, check) => <Pairs key={accountId} accountId={accountId} check={check} />}
       </SignedInOnly>
+      <Link href={REVIEW_PAGES} onClick={guarded(REVIEW_PAGES)} className="mt-md inline-flex min-h-11 items-center text-control font-medium underline underline-offset-2 focus-ring">Check what a page says</Link>
     </>
   );
 }
