@@ -57,7 +57,6 @@ describe("live-DB skip banner", () => {
 
     // Named individually rather than counted: a count assertion would keep
     // passing if the scan silently started matching the wrong files.
-    expect(out).toContain("src/domains/identity/tenant-isolation.test.ts");
     expect(out).toContain("src/domains/import/tenant-isolation.test.ts");
     expect(out).toContain("src/lib/jobs/tenant-isolation.test.ts");
     expect(out).toContain("src/domains/import/p3-live.test.ts");

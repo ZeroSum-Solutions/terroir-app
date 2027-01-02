@@ -1,3 +1,4 @@
+// @vitest-environment node
 // P2 — MANDATORY two-tenant fixture test for resolve_wine_variants_bulk.
 //
 // resolve_wine_variants_bulk is SECURITY INVOKER (0099): RLS on
@@ -8,40 +9,11 @@
 // convention src/domains/import/tenant-isolation.test.ts's header calls
 // MANDATORY.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import type { Database } from "@/types/database";
-import { assertLiveDbTargetIsLocal } from "@/test/live-db-target";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { createPilotFreshFixture } from "@/test/fixtures/pilot-fresh";
+import { liveRunRequested } from "@/test/fixtures/pilot-fresh-env";
+import { openTwoRestaurants, type TwoRestaurants } from "@/test/fixtures/legacy-restaurants";
 import { reserveLwinCatalogRow } from "@/test/fixtures/reserve-lwin-catalog-row";
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-const hasLiveDb = Boolean(supabaseUrl && publishableKey && serviceRoleKey);
-
-// Refuse to point the destructive, RLS-bypassing live suites at anything
-// but a throwaway local stack. See src/test/live-db-target.ts.
-if (hasLiveDb) assertLiveDbTargetIsLocal(supabaseUrl!);
-// Fail LOUD, never skip, when the live stack should be there (integration
-// critic finding): a silent describe.skipIf here once let a full run
-// report green with every MANDATORY live-DB suite unexecuted. CI always
-// brings up the local stack, so a missing env var there is an error, not
-// a reason to skip.
-if (!hasLiveDb && process.env.CI) {
-  throw new Error(
-    "MANDATORY live-DB suite: NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY / SUPABASE_SERVICE_ROLE_KEY missing in CI - refusing to skip silently.",
-  );
-}
-
-async function signedInClient(email: string, password: string): Promise<SupabaseClient<Database>> {
-  const throwaway = createClient<Database>(supabaseUrl!, publishableKey!, { auth: { persistSession: false } });
-  const { data, error } = await throwaway.auth.signInWithPassword({ email, password });
-  if (error || !data.session) throw error ?? new Error(`sign-in failed for ${email}`);
-  return createClient<Database>(supabaseUrl!, publishableKey!, {
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-    global: { headers: { Authorization: `Bearer ${data.session.access_token}` } },
-  });
-}
 
 // P2 ROUND-6 (D9-residual #2): payloads carry RAW text only. The RPC
 // derives producer_norm/cuvee_norm itself and canonical_wines GENERATES
@@ -62,14 +34,13 @@ function variantPayload(idx: number, producer: string, cuvee: string, vintage: n
 // 60s per-test budget: these live-DB tests share one local stack with
 // every other live suite in a full run; the default 5s flakes under that
 // parallel load (same fix as p3-live.test.ts).
-describe.skipIf(!hasLiveDb)("P2 resolve_wine_variants_bulk: cross-tenant containment (MANDATORY)", { timeout: 60_000 }, () => {
-  let admin: SupabaseClient<Database>;
+describe.skipIf(!liveRunRequested())("P2 resolve_wine_variants_bulk: cross-tenant containment (MANDATORY)", { timeout: 60_000 }, () => {
+  let two: TwoRestaurants | undefined;
+  let admin: SupabaseClient;
   let restaurantA: string;
   let restaurantB: string;
-  let userAClient: SupabaseClient<Database>;
-  let userBClient: SupabaseClient<Database>;
-  let userAId: string;
-  let userBId: string;
+  let userAClient: SupabaseClient;
+  let userBClient: SupabaseClient;
   // Reserved in beforeAll against the live catalogue, not derived from the clock:
   // `Date.now() % N` hit one of the 211,512 seeded rows on ~1 run in 40 (23505).
   let d9LwinId = "";
@@ -77,7 +48,8 @@ describe.skipIf(!hasLiveDb)("P2 resolve_wine_variants_bulk: cross-tenant contain
 
 
   beforeAll(async () => {
-    admin = createClient<Database>(supabaseUrl!, serviceRoleKey!, { auth: { persistSession: false } });
+    two = await openTwoRestaurants(createPilotFreshFixture, ["P2 RWVB Tenant A", "P2 RWVB Tenant B"]);
+    ({ admin, restaurantA, restaurantB, userAClient, userBClient } = two);
 
     d9LwinId = await reserveLwinCatalogRow(admin, {
       display_name: "P2 D9 Real Producer Real Wine",
@@ -87,59 +59,15 @@ describe.skipIf(!hasLiveDb)("P2 resolve_wine_variants_bulk: cross-tenant contain
       display_name: "Chateau Pichon Longueville Baron Grand Vin",
       producer: "Chateau Pichon Longueville Baron",
     });
-
-    const { data: rA, error: rAErr } = await admin.from("restaurants").insert({ name: "P2 RWVB Tenant A" } as never).select("id").single();
-    if (rAErr || !rA) throw rAErr ?? new Error("failed to insert restaurant A");
-    restaurantA = (rA as { id: string }).id;
-
-    const { data: rB, error: rBErr } = await admin.from("restaurants").insert({ name: "P2 RWVB Tenant B" } as never).select("id").single();
-    if (rBErr || !rB) throw rBErr ?? new Error("failed to insert restaurant B");
-    restaurantB = (rB as { id: string }).id;
-
-    const run = Date.now();
-    const password = "P2-RWVB-Tenant-Test-123!";
-
-    const { data: userA, error: userAErr } = await admin.auth.admin.createUser({
-      email: `p2-rwvb-tenant-a-${run}@terroir.test`,
-      password,
-      email_confirm: true,
-    });
-    if (userAErr || !userA) throw userAErr ?? new Error("failed to create user A");
-    userAId = userA.user.id;
-
-    const { data: userB, error: userBErr } = await admin.auth.admin.createUser({
-      email: `p2-rwvb-tenant-b-${run}@terroir.test`,
-      password,
-      email_confirm: true,
-    });
-    if (userBErr || !userB) throw userBErr ?? new Error("failed to create user B");
-    userBId = userB.user.id;
-
-    const { error: memAErr } = await admin.from("memberships").insert({ user_id: userAId, restaurant_id: restaurantA, role: "staff" } as never);
-    if (memAErr) throw memAErr;
-    const { error: memBErr } = await admin.from("memberships").insert({ user_id: userBId, restaurant_id: restaurantB, role: "staff" } as never);
-    if (memBErr) throw memBErr;
-
-    userAClient = await signedInClient(userA.user.email!, password);
-    userBClient = await signedInClient(userB.user.email!, password);
-  });
+  }, 60_000);
 
   afterAll(async () => {
-    // Cascades: memberships, wines, wine_variants (restaurant_id) all FK
-    // restaurant_id ON DELETE CASCADE. canonical_wines is global and
-    // never touched by restaurant deletion — clean up explicitly.
-    const { data: canonRows } = await admin
-      .from("canonical_wines")
-      .select("id")
-      .or("producer.like.P2 RWVB%,producer.like.P2 Concurrent%,producer.like.P2 D9%,producer.like.Chateau Pichon Longueville%");
-    await admin.from("restaurants").delete().in("id", [restaurantA, restaurantB]);
-    if (canonRows && canonRows.length > 0) {
-      await admin.from("canonical_wines").delete().in("id", (canonRows as { id: string }[]).map((r) => r.id));
+    try {
+      await admin?.from("lwin_catalog").delete().in("lwin_id", [d9LwinId, baronLwinId].filter(Boolean));
+    } finally {
+      await two?.close();
     }
-    await admin.from("lwin_catalog").delete().in("lwin_id", [d9LwinId, baronLwinId].filter(Boolean));
-    if (userAId) await admin.auth.admin.deleteUser(userAId);
-    if (userBId) await admin.auth.admin.deleteUser(userBId);
-  });
+  }, 60_000);
 
   it("tenant A's resolve_wine_variants_bulk targeting tenant B's restaurant_id fails via RLS, not a manual check", async () => {
     const { error } = await userAClient.rpc("resolve_wine_variants_bulk", {
@@ -371,9 +299,9 @@ describe.skipIf(!hasLiveDb)("P2 resolve_wine_variants_bulk: cross-tenant contain
   // legitimate import carrying the same number. The fix
   // (canonical_wines_lwin7_requires_verified) is a table-level CHECK
   // CONSTRAINT, not an RLS policy clause — this test proves it is
-  // universal by attempting the squat as service_role, which bypasses
-  // RLS entirely (the same role 0101's backfill runs under).
-  it("D9-residual fix: an unverified row can never carry a claimed lwin7, even via service_role (RLS bypass)", async () => {
+  // universal by attempting the squat in the owner session, which bypasses
+  // RLS entirely (as 0101's backfill did).
+  it("D9-residual fix: an unverified row can never carry a claimed lwin7, even via the owner session (RLS bypass)", async () => {
     const { error } = await admin.from("canonical_wines").insert({
       producer: "P2 D9r5 Squatter",
       cuvee: "Junk Label",
@@ -404,7 +332,7 @@ describe.skipIf(!hasLiveDb)("P2 resolve_wine_variants_bulk: cross-tenant contain
   //
   // Both columns are now GENERATED ALWAYS from producer/cuvee, so the
   // attack is not blocked, it is unrepresentable — at the database, for
-  // every role including service_role. (The generated Insert type still
+  // every role including the tables' owner. (The generated Insert type still
   // lists both as optional fields — `supabase gen types` emits generated
   // columns that way — so the defense is the column definition alone,
   // never the types.) `as never` below keeps this test independent of
