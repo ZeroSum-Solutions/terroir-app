@@ -10,9 +10,9 @@ import { sendBottle, UNKNOWN, type Refused } from "./bottles-api";
 
 /**
  * The ledger's refusals that come after its search for the key. So after one of these an earlier try of the same command was not
- * saved either. It looks whose bottle it is, and at the grant, before its keys.
+ * saved either. It looks whose bottle it is, and at the grant, before its keys. So does the correction of a year, which alone looks at the date.
  */
-const KEY_IS_NEW: ReadonlySet<string> = new Set<BottlesRefusalCode>(["BOTTLES_KEY_CONFLICT", "BOTTLES_CHANGED", "BOTTLES_UNDO_UNAVAILABLE"]);
+const KEY_IS_NEW: ReadonlySet<string> = new Set<BottlesRefusalCode>(["BOTTLES_KEY_CONFLICT", "BOTTLES_CHANGED", "BOTTLES_UNDO_UNAVAILABLE", "BOTTLES_DATE_AHEAD"]);
 /** The bottle when a stock command was done. */
 export type BottleAfter = Pick<OwnBottle, "state" | "gone">;
 /** How a command ended, for the page to say. */

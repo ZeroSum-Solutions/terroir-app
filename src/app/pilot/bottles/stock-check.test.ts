@@ -1,25 +1,25 @@
 import { describe, expect, it } from "vitest";
 
-import { OUT_REASONS, type OwnBottle } from "@/domains/pilot/bottles/port";
+import { OUT_REASONS, type BottleVintage, type OwnBottle } from "@/domains/pilot/bottles/port";
 
-import { uuid } from "./bottles-test-helpers";
+import { TINTO, uuid } from "./bottles-test-helpers";
 import { checkStock, stockActions, type StockAction } from "./stock-check";
 
 const bottleId = uuid(1);
-const is = (status: OwnBottle["state"]["status"], remainingMl: number) => ({ bottleId, state: { status, remainingMl, version: 4 }, gone: false, canService: true });
-function check(action: StockAction, bottle: ReturnType<typeof is>, values: Record<string, string>) {
+const is = (status: OwnBottle["state"]["status"], remainingMl: number) => ({ bottleId, state: { status, remainingMl, version: 4 }, gone: false, canService: true, wine: TINTO.wine });
+function check(action: StockAction, bottle: ReturnType<typeof is>, values: Record<string, string>, now?: Date) {
   const form = new FormData();
   for (const [name, value] of Object.entries(values)) form.set(name, value);
-  return checkStock(action, bottle, form);
+  return checkStock(action, bottle, form, now);
 }
 const OPEN = is("open", 450);
 
 describe("what can be recorded of a bottle", () => {
   it("fits its state, the likely thing first", () => {
-    expect([is("sealed", 750), OPEN, is("open", 0), is("closed", 0)].map(stockActions)).toEqual([["open", "finish", "out"], ["draw", "finish"], ["finish"], []]);
-    expect([{ ...OPEN, gone: true }, { ...OPEN, canService: false }].map(stockActions)).toEqual([[], []]);
+    expect([is("sealed", 750), OPEN, is("open", 0), is("closed", 0)].map(stockActions)).toEqual([["open", "finish", "out", "year"], ["draw", "finish", "year"], ["finish", "year"], ["year"]]);
+    expect([{ ...OPEN, gone: true }, { ...OPEN, canService: false }].map(stockActions)).toEqual([["year"], ["year"]]);
     // Taking a sealed bottle out doesn't need the right to open and pour.
-    expect([{ ...is("sealed", 750), canService: false }, { ...is("sealed", 750), gone: true }].map(stockActions)).toEqual([["out"], []]);
+    expect([{ ...is("sealed", 750), canService: false }, { ...is("sealed", 750), gone: true }].map(stockActions)).toEqual([["out", "year"], ["year"]]);
   });
 });
 
@@ -37,7 +37,7 @@ describe("the commands of the form", () => {
   });
 
   it("finishes a bottle in as many steps as it needs", () => {
-    const kinds = (answer: ReturnType<typeof check>) => ("commands" in answer ? answer.commands.map((command) => [command.kind, command.expectedVersion]) : answer);
+    const kinds = (answer: ReturnType<typeof check>) => ("commands" in answer ? answer.commands.map((command) => [command.kind, "expectedVersion" in command && command.expectedVersion]) : answer);
     expect(kinds(check("finish", is("open", 0), {}))).toEqual([["close", 4]]);
     expect(kinds(check("finish", OPEN, { fate: "pour" }))).toEqual([["pour", 4], ["close", 5]]);
     expect(kinds(check("finish", is("sealed", 750), { fate: "waste", reason: "spoiled" }))).toEqual([["open", 4], ["waste", 5], ["close", 6]]);
@@ -64,5 +64,27 @@ describe("the commands of the form", () => {
     for (const reason of ["", "corked", "toString"]) expect(check("out", is("sealed", 750), { reason })).toEqual({ problems: { reason: "Choose why it leaves." } });
     expect(check("out", is("sealed", 750), { reason: "other", note: " " })).toEqual({ problems: { note: "Say why." } });
     expect(check("out", is("sealed", 750), { note: "a".repeat(501) })).toEqual({ problems: { reason: "Choose why it leaves.", note: "Use at most 500 characters." } });
+  });
+
+  const now = new Date("2025-06-01T12:00:00Z");
+  /** The seen vintage is 2016 unless another one is given. */
+  const year = (vintageKind: string, vintageYear?: string, { before, at = now }: { before?: BottleVintage; at?: Date } = {}) =>
+    check("year", { ...OPEN, wine: { ...TINTO.wine, ...before } }, { vintageKind, ...(vintageYear === undefined ? {} : { vintageYear }) }, at);
+  const corrects = (vintageKind: string, vintageYear: number | null, seen: object = { vintageKind: "year", vintageYear: 2016 }) => ({ commands: [{ kind: "correct_year", bottleId, vintageKind, vintageYear, seen }] });
+
+  it("corrects the vintage to a year, to none, or to not known, with the one that the person saw", () => {
+    expect([year("year", " 2015 "), year("year", "1800"), year("non_vintage"), year("unknown", "2015")]).toEqual([corrects("year", 2015), corrects("year", 1800), corrects("non_vintage", null), corrects("unknown", null)]);
+    const before: BottleVintage = { vintageKind: "unknown", vintageYear: null };
+    expect(year("year", "2016", { before })).toEqual(corrects("year", 2016, before));
+    // It has begun somewhere, ten hours before it does in UTC.
+    expect(year("year", "2026", { at: new Date("2025-12-31T14:00:00Z") })).toEqual(corrects("year", 2026));
+  });
+
+  it("says what is wrong with a vintage", () => {
+    expect([year(""), year("toString")]).toEqual([{ problems: { vintageKind: "Choose one." } }, { problems: { vintageKind: "Choose one." } }]);
+    for (const typed of ["", "19", "1799", "2e3", "02016", "20 16", "MMXVI", "-2015", "2015.0"]) expect(year("year", typed), typed).toEqual({ problems: { vintageYear: "Use a year from 1800 on, like 2019." } });
+    for (const typed of ["2026", "9999"]) expect(year("year", typed), typed).toEqual({ problems: { vintageYear: "That year is still to come. Use one like 2019." } });
+    const same = "This is what it was when you began. Change it, or cancel.";
+    expect([year("year", "2016"), year("non_vintage", "", { before: { vintageKind: "non_vintage", vintageYear: null } })]).toEqual([{ problems: { vintageYear: same } }, { problems: { vintageKind: same } }]);
   });
 });

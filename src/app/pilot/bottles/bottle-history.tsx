@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ActionDialog } from "@/components/action-dialog";
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { bottleIdSchema, type BottlesRefusalCode, type HistoryEntry, type OwnBottle } from "@/domains/pilot/bottles/port";
+import { bottleIdSchema, type BottleVintage, type BottlesRefusalCode, type HistoryEntry, type OwnBottle } from "@/domains/pilot/bottles/port";
 import { PILOT_UUID } from "@/lib/pilot/scope-context";
 
 import { useLeaveGuard, useLeaveGuardWithWords, useOnClear } from "../setup/setup-api";
@@ -79,6 +79,8 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
   /** How the last command ended, and the line where the reader goes on once it is on screen. */
   const [said, setSaid] = useState<{ words: string; entryId: string | null } | null>(null);
   const take = useBottleCommand(accountId), back = useBottleCommand(accountId);
+  /** The vintage as the last receipt had it, until a read that began after it or has its line. */
+  const [corrected, setCorrected] = useState<{ turn: number; entryId: string; now: BottleVintage } | null>(null);
   const isUnsure = back.problem?.code === "unknown";
   // Its key is only here. The dialog covers the links, so only leaving the page itself has to be held. While the page is hidden the
   // question can't be closed, so then an answer that never came holds nobody: the history says what was saved.
@@ -229,7 +231,7 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
       }}
     />
   ) : null;
-  const bottle = isBarred ? null : held && newestOf(held.last.bottle, [take.after, back.after]);
+  const bottle = isBarred ? null : held && newestOf(corrected && held.turn <= corrected.turn && !held.rows.some((entry) => entry.entryId === corrected.entryId) ? { ...held.last.bottle, wine: { ...held.last.bottle.wine, ...corrected.now } } : held.last.bottle, [take.after, back.after]);
   // One heading before and after the first answer, so the focus can stay on it.
   const head = (
     <header className={held ? undefined : "mb-md"}>
@@ -264,11 +266,13 @@ function History({ accountId, bottleId, check, isHeld, cleared, onOpen, from }: 
     <>
       {head}
       <StockPanel
-        bottle={bottle} asked={stock} isPart={isPart} isTold={back.problem?.code === "BOTTLES_SERVICE_OFF"} isBehind={isBehind} isRead={task === null && problem === null} hasMore={held.last.next !== null} staying={staying} command={take} first={acting}
+        bottle={bottle} sameWine={held.last.sameWine} asked={stock} isPart={isPart} isTold={back.problem?.code === "BOTTLES_SERVICE_OFF"} isBehind={isBehind} isRead={task === null && problem === null} hasMore={held.last.next !== null} staying={staying} command={take} first={acting}
         onAsk={(asked) => ask({ stock: asked })} onClose={() => end(true)}
-        onDone={(words, entryId) => {
+        onDone={(words, { command, entryId, replayed }) => {
           setStock(null);
           setSaid({ words, entryId });
+          // The answer to an older try can be older than the page.
+          if (command.kind === "correct_year" && !replayed) setCorrected({ turn: begun(), entryId, now: { vintageKind: command.vintageKind, vintageYear: command.vintageYear } });
           void read("all");
         }}
         onRefused={(isOver, isLater) => {

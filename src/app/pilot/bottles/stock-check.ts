@@ -1,18 +1,19 @@
 import {
-  CLAIM_WORDS_MAX, finishCommands, OUT_REASONS, preservationSchema, WASTE_REASONS, type OutReason, type OwnBottle, type StockCommand, type WasteReason,
+  claimIsAhead, CLAIM_WORDS_MAX, finishCommands, OUT_REASONS, preservationSchema, WASTE_REASONS, yearCommandSchema, type OutReason, type OwnBottle, type StockCommand, type WasteReason, type YearCommand,
 } from "@/domains/pilot/bottles/port";
 
-export type StockAction = "open" | "draw" | "finish" | "out";
-export type StockField = "fate" | "reason" | "note" | "amount";
+/** A corrected year changes no stock. It is here because it is recorded in the same way, one thing at a time. */
+export type StockAction = "open" | "draw" | "finish" | "out" | "year";
+export type StockField = "fate" | "reason" | "note" | "amount" | "vintageKind" | "vintageYear";
 export type StockProblems = Partial<Record<StockField, string>>;
 /** In the order of the form, so the first problem is the first field that needs work. */
-export const STOCK_FIELDS: readonly StockField[] = ["fate", "reason", "note", "amount"];
+export const STOCK_FIELDS: readonly StockField[] = ["fate", "reason", "note", "amount", "vintageKind", "vintageYear"];
 
-/** What can be recorded of a bottle as it is now, the likely thing first. Only a sealed one leaves whole, and that doesn't need the right to open and pour. */
+/** What can be recorded of a bottle as it is now, the likely thing first. Only a sealed one leaves whole, and that doesn't need the right to open and pour. The year can be wrong on any. */
 export function stockActions({ state, gone, canService }: Pick<OwnBottle, "state" | "gone" | "canService">): StockAction[] {
-  if (gone || state.status === "closed") return [];
+  if (gone || state.status === "closed") return ["year"];
   const isSealed = state.status === "sealed";
-  return [...(canService ? [...(isSealed ? ["open"] as const : state.remainingMl > 0 ? ["draw"] as const : []), "finish"] as const : []), ...(isSealed ? ["out"] as const : [])];
+  return [...(canService ? [...(isSealed ? ["open"] as const : state.remainingMl > 0 ? ["draw"] as const : []), "finish"] as const : []), ...(isSealed ? ["out"] as const : []), "year"];
 }
 
 const isReason = (reason: string): reason is WasteReason => Object.hasOwn(WASTE_REASONS, reason);
@@ -25,10 +26,21 @@ function amountProblem(typed: string, remainingMl: number): string | null {
   return amount > remainingMl ? `Write at most ${remainingMl} ml.` : null;
 }
 
+/** `seen` is the vintage as the person saw it when they began. Another one now is refused, so nobody corrects what they haven't read. */
+function checkYear(bottleId: string, { vintageKind, vintageYear }: OwnBottle["wine"], chosen: string, typed: string, now: Date): { commands: YearCommand[] } | { problems: StockProblems } {
+  const isYear = chosen === "year", year = isYear ? Number(typed) : null, old = { problems: { vintageYear: "Use a year from 1800 on, like 2019." } };
+  if (isYear && !/^\d{4}$/.test(typed)) return old;
+  if (chosen === vintageKind && year === vintageYear) return { problems: { [isYear ? "vintageYear" : "vintageKind"]: "This is what it was when you began. Change it, or cancel." } };
+  if (isYear && claimIsAhead(typed, now)) return { problems: { vintageYear: "That year is still to come. Use one like 2019." } };
+  const { data } = yearCommandSchema.safeParse({ kind: "correct_year", bottleId, vintageKind: chosen, vintageYear: year, seen: { vintageKind, vintageYear } });
+  return data ? { commands: [data] } : isYear ? old : { problems: { vintageKind: "Choose one." } };
+}
+
 /** The commands for what the form says, in the order in which they are sent, or what is still wrong with it. */
-export function checkStock(action: StockAction, bottle: Pick<OwnBottle, "bottleId" | "state" | "gone">, form: FormData): { commands: StockCommand[] } | { problems: StockProblems } {
+export function checkStock(action: StockAction, bottle: Pick<OwnBottle, "bottleId" | "state" | "gone" | "wine">, form: FormData, now = new Date()): { commands: (StockCommand | YearCommand)[] } | { problems: StockProblems } {
   const text = (name: string) => String(form.get(name) ?? "").trim();
   const { bottleId, state: { version: expectedVersion, remainingMl } } = bottle;
+  if (action === "year") return checkYear(bottleId, bottle.wine, text("vintageKind"), text("vintageYear"), now);
   if (action === "open") return { commands: [{ kind: "open", bottleId, expectedVersion, preservation: preservationSchema.parse(text("preservation")) }] };
   if (action === "out") {
     const reason = text("reason"), note = tidy(text("note"));
