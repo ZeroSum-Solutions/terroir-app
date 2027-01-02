@@ -30,11 +30,16 @@ export type ClubListFilterConfig<Row> = {
   plural: string;
   /** Minimum loaded rows before showing controls (defaults to CLUB_LIST_FILTER_MIN_ROWS). */
   minRows?: number;
+  /** Optional controlled search query owned by the parent section. */
+  query?: string;
+  onQuery?: (value: string) => void;
   /** Optional controlled category value owned by the parent section (e.g. to reconcile off-screen command errors). */
   category?: string;
   onCategory?: (value: string) => void;
   /** Optional focus hooks so parent section-level problem banners never steal focus from filter controls. */
   onFilterFocusChange?: (focused: boolean) => void;
+  /** Keep unmatched rows mounted with `hidden` so per-row unsent state (such as report drafts) survives filtering. */
+  preserveHiddenRows?: boolean;
 };
 
 export type IndexedClubRow<Row> = {
