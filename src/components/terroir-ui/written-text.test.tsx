@@ -45,6 +45,11 @@ describe("what somebody typed", () => {
     expect([isCut(page, LONG), document.activeElement?.textContent]).toEqual([true, "Show all"]);
   });
 
+  it("can describe a field by its words alone, without its button", async () => {
+    const page = await mount(<WrittenText text={LONG} id="line" />);
+    expect([button(page)?.textContent, page.querySelector("#line")?.textContent]).toEqual(["Show all", LONG]);
+  });
+
   it("finds out again when the width changes or a font arrives, and stops asking once it is gone", async () => {
     const fonts = new EventTarget(), left = vi.spyOn(fonts, "removeEventListener");
     Object.defineProperty(document, "fonts", { value: fonts, configurable: true });
