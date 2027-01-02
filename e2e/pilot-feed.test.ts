@@ -401,7 +401,9 @@ test("a team writes as its producer's page, everybody reads it there, and only t
   await press(beaPage, beaPage.getByRole("list", { name: "Wines for your post" }).getByRole("button").first());
   await press(beaPage, button(beaPage, "2021"));
   await expect(form.getByRole("region", { name: "Wines in your post" }).getByRole("listitem")).toContainText(wine);
-  expect(await form.getByRole("radio").count()).toBe(2);
+  // What a page says is never for its writer alone.
+  await expect(form.getByRole("radio", { name: /^Members/ })).toBeVisible();
+  await expect(form.getByRole("radio", { name: /^Only me/ })).toHaveCount(0);
   await assertNoSeriousA11yViolations(beaPage, "writing as a producer");
   await press(beaPage, form.getByRole("radio", { name: /^Everyone/ }));
   await expect(form.getByRole("radio", { name: /^Everyone/ })).toBeChecked();
