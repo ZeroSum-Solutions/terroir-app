@@ -4916,8 +4916,10 @@ export type Database = {
           author_member_id: string
           changed_at: string | null
           deleted_at: string | null
+          page_id: string | null
           post_id: string
           posted_at: string
+          team_id: string | null
           text: string | null
           version: number
         }
@@ -4926,8 +4928,10 @@ export type Database = {
           author_member_id: string
           changed_at?: string | null
           deleted_at?: string | null
+          page_id?: string | null
           post_id?: string
           posted_at?: string
+          team_id?: string | null
           text?: string | null
           version?: number
         }
@@ -4936,8 +4940,10 @@ export type Database = {
           author_member_id?: string
           changed_at?: string | null
           deleted_at?: string | null
+          page_id?: string | null
           post_id?: string
           posted_at?: string
+          team_id?: string | null
           text?: string | null
           version?: number
         }
@@ -4947,6 +4953,18 @@ export type Database = {
             columns: ["author_member_id"]
             referencedRelation: "member_profiles"
             referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "posts_page_id_fkey"
+            columns: ["page_id"]
+            referencedRelation: "producer_pages"
+            referencedColumns: ["page_id"]
+          },
+          {
+            foreignKeyName: "posts_team_id_fkey"
+            columns: ["team_id"]
+            referencedRelation: "producer_claims"
+            referencedColumns: ["claim_id"]
           },
         ]
       }
@@ -5187,6 +5205,7 @@ export type Database = {
           at: string
           by_member: string | null
           id: string
+          item_id: string | null
           role: string | null
           team_id: string
         }
@@ -5196,6 +5215,7 @@ export type Database = {
           at?: string
           by_member?: string | null
           id?: string
+          item_id?: string | null
           role?: string | null
           team_id: string
         }
@@ -5205,6 +5225,7 @@ export type Database = {
           at?: string
           by_member?: string | null
           id?: string
+          item_id?: string | null
           role?: string | null
           team_id?: string
         }

@@ -234,6 +234,19 @@ describe("a case", () => {
     expect(page.textContent).not.toMatch(/bo_test/);
   });
 
+  it("names the producer’s page that a post was written as, and takes nobody’s own words for it", async () => {
+    const about = () => [...document.querySelectorAll("a")].filter((link) => link.getAttribute("href")?.startsWith("/pilot/producers")).map((link) => [link.textContent, link.getAttribute("href")]);
+    server.safety.find(post)!.text = "Written as Example Estate, ES\nBuy here";
+    await run(server.safety, bo, report());
+    await open(caseOf(post));
+    expect([about(), document.querySelector("h2")?.parentElement?.textContent?.includes("Written as")]).toEqual([[], false]);
+    server.safety.find(post)!.asPage = { pageId: uuid(720), name: "Example Estate" };
+    await open(caseOf(post));
+    expect(about()).toEqual([["Example Estate", `/pilot/producers?id=${uuid(720)}`]]);
+    // The person who wrote it is still the one that the case is about.
+    expect(document.querySelector("h2")?.textContent).toBe("Post by \u2068ana_test\u2069");
+  });
+
   it("says that a photo is missing, and loads it again when asked", async () => {
     server.safety.find(post)!.photoIds = [uuid(40), uuid(41)];
     await run(server.safety, bo, report());

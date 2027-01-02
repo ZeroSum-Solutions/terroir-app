@@ -92,7 +92,7 @@ select is(pg_temp.said(format('select pg_temp.write(1,%L)',pg_temp.command('x','
 select is((select count(*)::integer from public.posts p where p.author_member_id=pg_temp.member(1))+(select count(*)::integer from public.post_items),0,'and nothing was saved');
 select is(pg_temp.after($$select pg_temp.hide('wine_page',pg_temp.w('hill'))$$,$$select pg_temp.said('select pg_temp.write(1,pg_temp.command(''x'',''everyone'',pg_temp.wines(''hill'')))')$$),'PT409 FEED_WINE_NOT_FOUND','nor one whose page is hidden');
 select is(pg_temp.said($$select pg_temp.write(1,pg_temp.command(null,'everyone','[]'))$$),'PT422 FEED_POST_EMPTY','nothing at all is no post');
-select is(pg_temp.said($$select pg_temp.write(1,pg_temp.command('x','everyone',pg_temp.wines('hill'))||jsonb_build_object('asPage',pg_temp.key(1)))$$),'42501 SAFETY_NOT_OPEN','a page''s post waits for its migration');
+select is(pg_temp.said($$select pg_temp.write(1,pg_temp.command('x','everyone',pg_temp.wines('hill'))||jsonb_build_object('asPage',pg_temp.key(1)))$$),'42501 FEED_NOT_FOUND','a page that isn''t there writes none');
 select is(pg_temp.after($$update public.surface_switches set is_on=false where kind='post'$$,$$select pg_temp.said('select pg_temp.write(1,pg_temp.command(''x'',''everyone'',pg_temp.wines(''unknown'')))')$$),'42501 SAFETY_NOT_OPEN','while posts are off, nobody learns whether a wine is there');
 
 -- A post with wines.
@@ -192,7 +192,7 @@ select is(pg_temp.after($$select pg_temp.del(1,'all')$$,$$select pg_temp.said('s
 -- Requests.
 select is(pg_temp.said(format('select pg_temp.feed(%s,%L)',coalesce(who::text,'null'),q)),'22023 FEED_REQUEST_INVALID',coalesce(who::text,'a visitor')||': '||q) from unnest(array[5,null]) who cross join lateral (values('null'::jsonb),('[]'),('{}'),('{"view":"all"}'),('{"view":"latest","more":1}'),('{"view":"latest","after":5}'),
  ('{"view":"latest","after":"x"}'),('{"view":"wine"}'),('{"view":"wine","id":"x"}'),('{"view":"wine","id":null}'),(pg_temp.q('hill')||'{"editionId":"x"}'),(pg_temp.q('hill')||'{"editionId":null}'),(pg_temp.q('hill')||'{"fromYear":2018}'),(pg_temp.q('hill')||'{"after":"x"}'),(pg_temp.q('hill')||'{"after":null}'),(pg_temp.q('hill')||'{"more":1}')) v(q);
-select is(pg_temp.said(format('select pg_temp.feed(%s,%L)',coalesce(who::text,'null'),q)),'42501 SAFETY_NOT_OPEN',coalesce(who::text,'a visitor')||': '||q) from unnest(array[5,null]) who cross join (values('{"view":"following"}'::jsonb),(jsonb_build_object('view','person','id',pg_temp.member(1))),(jsonb_build_object('view','producer','id',pg_temp.key(1))),
+select is(pg_temp.said(format('select pg_temp.feed(%s,%L)',coalesce(who::text,'null'),q)),'42501 SAFETY_NOT_OPEN',coalesce(who::text,'a visitor')||': '||q) from unnest(array[5,null]) who cross join (values('{"view":"following"}'::jsonb),(jsonb_build_object('view','person','id',pg_temp.member(1))),
  ('{"view":"latest","fromYear":2018,"toYear":2019}'),('{"view":"latest","id":"f2312000-0000-4000-8000-000000000001"}')) v(q);
 select is(pg_temp.said('select public.read_feed(null)')||', '||pg_temp.said('select public.public_feed(null)'),'22023 FEED_REQUEST_INVALID, 22023 FEED_REQUEST_INVALID','no query');
 select is(pg_temp.said(format('select pg_temp.feed(%s,pg_temp.q(''hill''))',who)),answer,t) from (values(4,'42501 PEOPLE_AGE_NEEDED','an old age answer'),(7,'42501 PEOPLE_NOT_JOINED','somebody who has not joined')) v(who,answer,t);

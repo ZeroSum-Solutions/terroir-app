@@ -57,6 +57,7 @@ const MEMBER_MIGRATIONS = [
   "0229_notices",
   "0230_personal_bottles_gone",
   "0231_post_wines",
+  "0232_producer_posts",
 ];
 /** Down files of member migrations that build on the stock functions of 0197, the last one first. */
 const STOCK_AFTER_0197 = ["supabase/migrations/down/0228_personal_wine_year.down.sql", "supabase/migrations/down/0227_personal_bottle_out.down.sql"];
@@ -73,6 +74,11 @@ const NO_MEMBERS = "truncate member_internal.accounts,public.member_profiles,pub
  * row there, and wants this error from it. The rows need no members, so foreign keys are off while they are written.
  */
 const REFUSALS = {
+  "0232_producer_posts": { error: "PRODUCER_POSTS_DOWN_REQUIRES_NO_ROWS", rows: {
+    "a page's post": "insert into public.posts(author_member_id,page_id,team_id,audience) values(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'everyone');",
+    "a page's post that is deleted": "insert into public.posts(author_member_id,page_id,team_id,audience,deleted_at) values(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'everyone',clock_timestamp());",
+    "a team's history of one": "insert into public.producer_history(team_id,act,by_member,item_id) values(gen_random_uuid(),'post_deleted',gen_random_uuid(),gen_random_uuid());",
+  } },
   "0231_post_wines": { error: "POST_WINES_DOWN_REQUIRES_NO_ROWS", rows: {
     "a wine on a post": "insert into public.post_items(post_id,position,wine_id,named_at) values(gen_random_uuid(),1,gen_random_uuid(),clock_timestamp());",
   } },
@@ -465,12 +471,22 @@ export function refusalScript(pair, row, systemIdentifier, root = REPO_ROOT) {
     `select '${DOWN_DID_NOT_REFUSE}';`, "ROLLBACK;"].join("\n");
 }
 
+/** Sends a script that undoes all it does. Down files wait for their first lock alone, so the database's own cleaning of a table can stop one: then it is
+ * sent again, three times in all. */
+function sendUndone(read, script) {
+  for (let left = 2; ; left -= 1) {
+    try { return read.sql(script); } catch (thrown) {
+      if (!left || !/^(?:psql failed .*: )?(?:psql:.*: )?ERROR: +could not obtain lock on relation /m.test(thrown.message)) throw thrown;
+    }
+  }
+}
+
 /** Each row that the down file of a pair must refuse over. Any other error, or none, fails the run. */
 function checkRefusals(pair, read, systemIdentifier) {
   const { error, rows } = pair.refuses;
   for (const [what, row] of Object.entries(rows)) {
     let said = "no error";
-    try { read.sql(refusalScript(pair, row, systemIdentifier)); } catch (thrown) { said = thrown.message; }
+    try { sendUndone(read, refusalScript(pair, row, systemIdentifier)); } catch (thrown) { said = thrown.message; }
     if (!new RegExp(`ERROR: +${error}$`, "m").test(said)) throw new Error(`the down file of ${pair.name} did not refuse ${what} with ${error}: ${said}`);
     console.log(`rollback refused with ${error} over ${what}: ${pair.name}`);
   }
@@ -488,7 +504,7 @@ function runRollback(history, stack, only) {
     const { read, systemIdentifier } = checkedStack(stack, history, forwardPsql());
     for (const pair of pairs) {
       if (pair.refuses) checkRefusals(pair, read, systemIdentifier);
-      const output = read.sql(roundtripScript(pair, systemIdentifier));
+      const output = sendUndone(read, roundtripScript(pair, systemIdentifier));
       if (output.split("\n").at(-1) !== ROUND_TRIP_COMPLETE) throw new Error(`round trip of ${pair.name} did not run to its end`);
       console.log(`rollback down->up ${pair.check ? "check" : "smoke test"} ok (rolled back): ${pair.name}`);
     }

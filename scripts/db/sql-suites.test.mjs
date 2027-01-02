@@ -353,7 +353,7 @@ test("rollback takes one version of its list, and sends down, seed, up and check
   assert.ok(script.startsWith("\\set AUTOCOMMIT off\nBEGIN;\n") && script.endsWith("\nROLLBACK;"), "after a commit that nobody saw, psql must not commit the rest too");
 });
 
-/** Runs main() on a stand-in for the stack that holds `history` (this checkout's, if none is given) and answers every script with `output`, and a down file that must refuse with `refusal` (null: it lets the row go; not given: the error of that down file, which comes after those it unwinds). What it does goes into `events`. `pinned`: psql was the one with the client encoding pinned. */
+/** Runs main() on a stand-in for the stack that holds `history` (this checkout's, if none is given) and answers every script with `output` (or what it returns), and a down file that must refuse with `refusal` (null: it lets the row go; not given: the error of that down file, which comes after those it unwinds). What it does goes into `events`. `pinned`: psql was the one with the client encoding pinned. */
 function runMain(argv, events, history = JSON.stringify(expectedHistory(forwardMigrations(join(REPO_ROOT, "supabase/migrations")))), output = "1..1\nok 1 - x\nROUND_TRIP_COMPLETE", refusal) {
   const printed = [], note = (event) => { events[events.length] = event; };
   let pinned = false;
@@ -361,7 +361,7 @@ function runMain(argv, events, history = JSON.stringify(expectedHistory(forwardM
     lock: () => { note("lock"); return () => note("release"); },
     status: () => {}, network: () => "net-1", inspect: () => ({}), confirm: () => CLUSTER, query: () => () => history,
     readers: (_owned, exec) => { pinned = typeof exec === "function"; return { sql: (script) => {
-      if (!script.includes("DOWN_DID_NOT_REFUSE")) { note("suite"); return output; }
+      if (!script.includes("DOWN_DID_NOT_REFUSE")) { note("suite"); return typeof output === "function" ? output() : output; }
       note("refusal");
       if (refusal !== null) throw new Error(refusal ?? `psql failed (exit 3): ERROR:  ${[...script.matchAll(/message='(\w+_DOWN_REQUIRES_\w+)'/g)].at(-1)[1]}\nCONTEXT:  x`);
       return "DOWN_DID_NOT_REFUSE";
@@ -375,6 +375,15 @@ function runMain(argv, events, history = JSON.stringify(expectedHistory(forwardM
   try { runner.main(argv, stack); } catch (error) { return { error: error.message, printed: "", pinned }; } finally { console.log = log; process.env = env; }
   return { error: null, printed: printed.join("\n"), pinned };
 }
+
+test("a round trip that meets a busy table is sent again, three times in all, and no other error is", () => {
+  const busy = 'psql failed (exit 3): psql:<stdin>:668: ERROR:  could not obtain lock on relation "sample"', ends = "1..1\nok 1 - x\nROUND_TRIP_COMPLETE";
+  const run = (...answers) => { const events = [], out = runMain(["rollback", "0182"], events, undefined, () => { const next = answers.shift(); if (next !== ends) throw new Error(next); return next; }); return [out.error, events.filter((event) => event === "suite").length]; };
+  assert.deepEqual(run(ends), [null, 1]);
+  assert.deepEqual(run(busy, busy, ends), [null, 3]);
+  assert.deepEqual(run(busy, busy, busy, ends), [busy, 3]);
+  assert.deepEqual(run("psql failed (exit 3): ERROR:  boom", ends), ["psql failed (exit 3): ERROR:  boom", 1]);
+});
 
 /** Calls `check` with a pair of small files, one of each kind that a pair may name, where `role` holds `body` instead. */
 function withPair(role, body, check) {
