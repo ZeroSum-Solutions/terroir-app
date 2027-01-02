@@ -11,6 +11,7 @@ import { REASONS } from "@/domains/pilot/safety/port";
 import { askForAge } from "@/lib/pilot/age-visit";
 import { guarded } from "@/lib/pilot/guarded-link";
 import { confirmAccount } from "@/lib/pilot/page-account";
+import { FollowButton } from "../feed/follow-button";
 import { PagePosts } from "../feed/page-posts";
 import { Photo } from "../media/photo";
 import { RISK_NOTICE } from "../people/form-parts";
@@ -174,6 +175,8 @@ function Producer({ id }: { id: string }) {
                   {words}
                 </>
               ) : null}
+              {/* Not on a hidden page: nobody else can follow it now, and who does goes on. */}
+              {reader && !hidden ? <FollowButton key={`follow ${reader.accountId}`} target={{ kind: "producer_page", id }} state={reader.me.iFollow} accountId={reader.accountId} onChanged={refresh} /> : null}
               {reader ? <ReaderPart key={reader.accountId} page={page} me={reader.me} accountId={reader.accountId} cleared={cleared} onChanged={refresh} /> : null}
               {/* A hidden page can’t be reported again. Mounted anew, it drops its note. What was on its way arrives without a word about it, and sent again it changes nothing. */}
               {reader && !hidden ? (

@@ -98,6 +98,41 @@ describe("inviting somebody", () => {
     expect(labelled("Invite @bo_test")).toBeNull();
   });
 
+  it("drops who was found, and who is still looked for, once other words stand there", async () => {
+    await open(<TeamPage id={pageId} />);
+    server.found = [{ ...bo, handle: "bo_test" }];
+    await type(field("handle"), "bo_t");
+    await submit();
+    expect(labelled("Invite @bo_test")).not.toBeNull();
+    await type(field("handle"), "bo_te");
+    expect([labelled("Invite @bo_test"), status()]).toEqual([null, []]);
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    let go: () => void = () => undefined;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url).startsWith("/api/pilot/people")) await new Promise<void>((resolve) => { go = resolve; });
+      return answer(url, init);
+    });
+    await submit();
+    expect(button("Looking…")).toBeDefined();
+    await type(field("handle"), "cat");
+    expect([button("Looking…"), button("Find")?.disabled]).toEqual([undefined, false]);
+    await act(async () => go());
+    await settle();
+    expect([labelled("Invite @bo_test"), status(), button("Find")?.disabled]).toEqual([null, [], false]);
+    vi.mocked(fetch).mockImplementation(answer);
+    await submit();
+    expect(status()).toEqual(["1 person found"]);
+  });
+
+  it("takes away what was wrong with the handle as soon as it is changed", async () => {
+    await open(<TeamPage id={pageId} />);
+    await type(field("handle"), "b!");
+    await submit();
+    expect(text()).toContain(NOT_A_HANDLE);
+    await type(field("handle"), "bo");
+    expect([text().includes(NOT_A_HANDLE), status()]).toEqual([false, []]);
+  });
+
   it("doesn't say that somebody was invited who was already", async () => {
     await open(<TeamPage id={pageId} />);
     server.found = [{ ...bo, handle: "bo_test" }];

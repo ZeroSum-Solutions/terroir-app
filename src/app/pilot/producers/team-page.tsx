@@ -10,7 +10,9 @@ import { guarded } from "@/lib/pilot/guarded-link";
 import { RISK_NOTICE } from "../people/form-parts";
 import { SaidLine } from "../people/use-me";
 import { SafetySheet, SheetProblem } from "../safety/safety-sheet";
+import { HeldScreen } from "../setup/held-screen";
 import { CARD } from "../setup/setup-api";
+import { useSheetsAside } from "../setup/use-sheets-aside";
 import { InvitePerson } from "./invite-person";
 import { LeaveSheet, type Leaving } from "./leave-team";
 import { MISSING, OwnProblem } from "./own-problem";
@@ -41,7 +43,8 @@ export function TeamPage({ id }: { /** Null when the address names no page. */ i
 const YoursLink = () => <Link href={MANAGE} onClick={guarded(MANAGE)} className={SECONDARY_LINK}>{BACK[1]}</Link>;
 
 function Own({ id, accountId, check }: { id: string; accountId: string; check: number }) {
-  const { value: team, refused, refresh, again } = useOwnRead<"team">({ view: "team", id }, accountId, check);
+  const { value: team, refused, refresh, held, again } = useOwnRead<"team">({ view: "team", id }, accountId, check);
+  const content = useSheetsAside(held);
   const { said, say } = useSaid();
   const [leaving, setLeaving] = useState<Leaving | null>(null);
   const [left, setLeft] = useState(false);
@@ -50,28 +53,31 @@ function Own({ id, accountId, check }: { id: string; accountId: string; check: n
   const mine: Leaving | null = team && place ? { pageId: id, placeId: place.placeId, name: team.page.name, role: team.role, onlyManager: team.role === "manager" && managersOf(team) === 1 } : null;
   const problem = refused ? <OwnProblem refused={refused} onRetry={refresh} back={BACK} /> : null;
   return (
-    <>
-      {/* The team is closed to somebody who left, so the page says that it worked and leads on. */}
-      {left ? <div className="grid justify-items-start gap-md"><SaidLine said={said} /><YoursLink /></div>
-        : team === null ? problem ?? <p role="status" className="text-control text-ink-soft">Loading…</p>
-          : (
-            <article className="grid gap-lg">
-              <Top team={team} />
-              {problem}
-              <SaidLine said={said} />
-              <Members team={team} accountId={accountId} onDone={done} onStale={refresh} />
-              <InvitePerson may={team.role === "manager" && !team.hiddenFor} pageId={id} accountId={accountId} onDone={done} onStale={refresh} />
-              <TeamHistory pageId={id} pageHidden={team.hiddenFor !== null} accountId={accountId} check={`${check} ${again}`} />
-              <div><PressButton onClick={() => setLeaving(mine)}>Leave the team</PressButton></div>
-            </article>
-          )}
-      {leaving ? (
-        <LeaveSheet
-          opened={leaving} now={refused?.code === "PRODUCER_NOT_ON_TEAM" || refused?.code === "PRODUCER_NOT_FOUND" ? null : mine ?? leaving} accountId={accountId} onStale={refresh} onClose={() => setLeaving(null)}
-          onLeft={() => { say(`You left the team of ${leaving.name}.`); setLeaving(null); setLeft(true); }}
-        />
-      ) : null}
-    </>
+    <div ref={content} tabIndex={-1} className="outline-none">
+      {/* Somebody may be off the team by now, so each return to the page asks before it shows who is on it. */}
+      <HeldScreen held={held} onRetry={refresh}>
+        {/* The team is closed to somebody who left, so the page says that it worked and leads on. */}
+        {left ? <div className="grid justify-items-start gap-md"><SaidLine said={said} /><YoursLink /></div>
+          : team === null ? problem ?? <p role="status" className="text-control text-ink-soft">Loading…</p>
+            : (
+              <article className="grid gap-lg">
+                <Top team={team} />
+                {held ? null : problem}
+                <SaidLine said={said} />
+                <Members team={team} accountId={accountId} onDone={done} onStale={refresh} />
+                <InvitePerson may={team.role === "manager" && !team.hiddenFor} pageId={id} accountId={accountId} onDone={done} onStale={refresh} />
+                <TeamHistory pageId={id} pageHidden={team.hiddenFor !== null} accountId={accountId} check={`${check} ${again}`} />
+                <div><PressButton onClick={() => setLeaving(mine)}>Leave the team</PressButton></div>
+              </article>
+            )}
+        {leaving ? (
+          <LeaveSheet
+            opened={leaving} now={refused?.code === "PRODUCER_NOT_ON_TEAM" || refused?.code === "PRODUCER_NOT_FOUND" ? null : mine ?? leaving} accountId={accountId} onStale={refresh} onClose={() => setLeaving(null)}
+            onLeft={() => { say(`You left the team of ${leaving.name}.`); setLeaving(null); setLeft(true); }}
+          />
+        ) : null}
+      </HeldScreen>
+    </div>
   );
 }
 

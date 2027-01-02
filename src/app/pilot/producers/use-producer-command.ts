@@ -25,8 +25,7 @@ export function useProducerCommand(accountId: string) {
   const kept = useRef<{ text: string; operationKey: string } | null>(null);
   const sending = useRef(false);
   const guard = useAnswerGuard();
-  const forget = useCallback(() => { kept.current = null; }, []);
-  const reset = useCallback(() => { forget(); setProblem(null); }, [forget]);
+  const reset = useCallback(() => { kept.current = null; setProblem(null); }, []);
 
   async function send(command: ProducerCommand): Promise<ProducerResult | null> {
     // A second press can come before the button is drawn as busy.
@@ -52,6 +51,6 @@ export function useProducerCommand(accountId: string) {
 
   return {
     send, busy, problem, /** For when the person leaves the question. What is sent later is a new command, or an old key would bring back an old answer. */
-    reset, /** The same, with the problem still on screen. */ forget,
+    reset,
   };
 }
