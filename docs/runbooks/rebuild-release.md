@@ -1126,12 +1126,35 @@ another one is busy, it stops with `55P03` and has changed nothing: run it again
 - **Take 0246 back before any older migration from 0205 on.** Nothing stops most of those from going first, and some put back a function that knows nothing of these chats. Without 0239
   or 0236, for one, a moderator who wrote to a page could read in a case who answered.
 
+### Migration 0247 on a database in use
+
+0247 gives each club a room in the Inbox. It adds two tables, a third kind of `conversations`, one read and twelve functions in a new form, and makes a room for every club there is.
+The file holds `conversations`, `clubs`, the profiles and `closed_apart` while it runs. Nobody can start a chat or a club, join or close a profile then. With 3,000 clubs here it took
+0.1 seconds. It waits for the first table alone. If another one is busy, it stops with `55P03` and has changed nothing: run it again at a quiet moment.
+
+- **It is on as soon as `message` is.** There is no switch of its own. Turning `message` off stops writing in every room, and reading goes on. Hiding a club takes its room away until the
+  club is back. A closed club keeps its room, and nobody writes in it.
+- **Nobody is listed in a room.** Who finds it is asked of the club each time. `room_marks` only says how far somebody has read. Deleting a mark makes everything new for that person again, and
+  nothing else.
+- **Nobody is told what is left out**: not that there is a block or a mute, and not how many messages it takes away. Keep to that in a case and in support.
+- **`closed_apart` has more rows from now on**: also for whoever wrote in a room, with who stood in a block with them and who had muted them when they closed their profile. Never show it, and
+  never fill or clean it by hand.
+- **The time of a message in a room is never earlier than the newest one there**, nor than the last time somebody came into the club. If the clock of the server was ahead for a while, new
+  messages and places carry on from that time. Correcting times by hand would change who can read and report what.
+- **Somebody who was put out can report what they could read for 30 days.** `club_endings` says so. Its rows go when they are older than that, as before.
+- **Long lists.** Somebody in 3,000 clubs waited 1.1 seconds here for the list and 0.9 for the numbers of the inbox. Where somebody had muted the writer of the newest 190,000 messages of a room,
+  a page of it took 1.2. What somebody received took 2.2 at most. A call is stopped after 8.
+- **The undo stops once somebody has written in a room**, with `CLUB_ROOMS_DOWN_REQUIRES_NO_ROWS`. From then on, repair forward. Its down file may stop with `55P03`: it has changed nothing
+  then, run it again. A command of the inbox or a club that waits while the undo goes in can fail once. It saves nothing, and works when it is sent again.
+- **Take 0247 back before 0246, 0236 or 0235.** Nothing stops most older ones either, from 0229 on. Without 0246 or 0236 the inbox or the tastings
+  fail, and the undo of 0247 stops. Without 0243 or 0232 somebody of a club could judge a report from its room.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235`, `0236`, `0237`, `0238`, `0239`, `0240`, `0241`, `0242`, `0243`, `0244`, `0245` and `0246`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235`, `0236`, `0237`, `0238`, `0239`, `0240`, `0241`, `0242`, `0243`, `0244`, `0245`, `0246` and `0247`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] Public sign-up is off in Auth: `GET /auth/v1/settings` answers `"disable_signup": true`, also after the last change to Auth's settings.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.

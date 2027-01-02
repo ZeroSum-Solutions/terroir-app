@@ -6,7 +6,7 @@ set local terroir.forward_suite = 'on';
 do $forward_suite$ begin if current_setting('terroir.forward_suite', true) is distinct from 'on' then raise exception 'FORWARD_SUITE_OUTSIDE_TRANSACTION'; end if; end $forward_suite$;
 select no_plan();
 -- What the browser journeys or people left in this database is out of the way until the rollback.
-truncate public.listing_offers,public.listing_enquiries,public.page_chats,public.closed_apart,public.messages,public.conversation_members,public.conversations;
+truncate public.listing_offers,public.listing_enquiries,public.page_chats,public.closed_apart,public.messages,public.conversation_members,public.room_marks,public.club_rooms,public.conversations;
 delete from public.moderator_grants;
 
 -- 1 mia manages the page estate, 2 wes and 3 tom write for it, 4 ana and 5 ben write to it, 6 sue writes for it and is suspended, 7 eve manages another page,
