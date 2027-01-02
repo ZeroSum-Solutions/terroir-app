@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { FEED_REFUSALS } from "@/domains/pilot/feed/port";
@@ -9,6 +10,7 @@ import { OK_NOTICE } from "../people/form-parts";
 import { producerHref } from "../producers/producer-words";
 import { SafetySheet } from "../safety/safety-sheet";
 import { useOnClear, useSessionRevision } from "../setup/setup-api";
+import { DraftPhotos } from "./draft-photos";
 import { readPagePosts } from "./feed-api";
 import { WordsToCopy } from "./kept-words";
 import { PostForm, usePostDraft } from "./post-form";
@@ -17,6 +19,8 @@ import { useFeedCommand, type FeedSender } from "./use-feed-command";
 import type { ReadPosts } from "./use-rows";
 
 const OVER = "You can't write for this page now.", NOT_NOW = `${OVER} You may have left its team, or a moderator hid the page. Copy your words if you want to keep them.`;
+/** A photo of a page's post has no other use. So when its first post was saved after all, the next one can't have it. */
+const TWICE = "We had no answer to the first post with these photos, and it may be there already. Close this to look for it among the posts below. If it isn't there, take the photos out and add them again. Nothing was saved this time.";
 /** The page around finds out by itself who is here, and nothing below it says more about what was sent. */
 const TOLD = { onSomeoneElse: recheckAccount, onUnknown: () => {} };
 
@@ -53,12 +57,14 @@ function PostsNow({ onChanged, iFollow = "no", ...writing }: Props) {
 function WriteAs({ pageId, name, mayWrite, accountId, cleared, onChanged, onEmpty }: Props & { accountId: string; /** They can't, and nothing of theirs is left here. */ onEmpty: () => void }) {
   const { send, ...rest } = useFeedCommand(accountId, TOLD);
   /** A post may be there without a clear answer, so closing the form looks for it. */
-  const mayBeThere = useRef(false);
+  const mayBeThere = useRef(false), sentPhotos = useRef(new Set<string>());
   const sender: FeedSender = {
     ...rest,
     send: async (slot, command) => {
       const outcome = await send(slot, command);
-      if (outcome && !outcome.ok && outcome.maybe) mayBeThere.current = true;
+      const photos = command.kind === "create_post" ? (command.photos?.photos ?? []).map(({ mediaId }) => mediaId) : [];
+      if (outcome && !outcome.ok && outcome.code === "MEDIA_NOT_FOUND" && photos.some((id) => sentPhotos.current.has(id))) { onChanged(); return { ...outcome, message: TWICE }; }
+      if (outcome && !outcome.ok && outcome.maybe) { mayBeThere.current = true; photos.forEach((id) => sentPhotos.current.add(id)); }
       if (!outcome || outcome.ok || outcome.code !== "FEED_NOT_FOUND") return outcome;
       onChanged();
       return { ...outcome, message: outcome.message.replace(FEED_REFUSALS.FEED_NOT_FOUND.message, NOT_NOW) };
@@ -66,6 +72,8 @@ function WriteAs({ pageId, name, mayWrite, accountId, cleared, onChanged, onEmpt
   };
   const draft = usePostDraft(sender, !mayWrite), opener = useRef<HTMLButtonElement>(null);
   const [isOpen, setIsOpen] = useState(false), [isShared, setIsShared] = useState(false);
+  /** The photos stand in an element of their own, which moves into the sheet and stays when the sheet goes: also one that is still on its way. */
+  const [apart, setApart] = useState<HTMLElement | null>(null);
   const title = `Write as ${name}`;
   useOnClear(cleared, () => { draft.clear(); if (!mayWrite) onEmpty(); });
   if (isOpen && !mayWrite) setIsOpen(false);
@@ -77,13 +85,15 @@ function WriteAs({ pageId, name, mayWrite, accountId, cleared, onChanged, onEmpt
   if (!mayWrite) return draft.text.trim() === "" ? null : <WordsToCopy why={OVER} text={draft.text} held={draft.held} onDone={() => { draft.clear(); onEmpty(); }} />;
   return (
     <div className="grid justify-items-start gap-sm">
-      <PressButton ref={opener} tone="primary" aria-haspopup="dialog" className="wrap-anywhere" onClick={() => { setIsShared(false); setIsOpen(true); }}>{draft.isDirty ? "Go on with your post" : title}</PressButton>
+      <PressButton ref={opener} tone="primary" aria-haspopup="dialog" className="wrap-anywhere" onClick={() => { setIsShared(false); setApart((was) => was ?? document.createElement("div")); setIsOpen(true); }}>{draft.isDirty ? "Go on with your post" : title}</PressButton>
       {isOpen ? null : draft.held}
+      {apart ? createPortal(<DraftPhotos draft={draft} accountId={accountId} />, apart) : null}
       <div role="status" className="empty:hidden">{isShared ? <p className={OK_NOTICE}>The post is shared.</p> : null}</div>
       {isOpen ? (
         <SafetySheet title={title} opener={opener} notice={draft.writing.refused?.message ?? null} busy={draft.writing.isSending} onClose={close}>
-          <p className="text-control text-ink-soft">Readers see the name of the page and “posted by a team member”. Your team can see that it was you.</p>
+          <p className="text-control text-ink-soft">Readers see the name of the page and “posted by a team member”. Your team can see that it was you. So could readers who know one of your photos here from something of your own.</p>
           <PostForm draft={draft} accountId={accountId} sender={sender} asPage={pageId} page={producerHref(pageId)} where="among the posts of this page"
+            photoPart={<div ref={(place) => { if (place && apart && apart.parentElement !== place) place.append(apart); }} />}
             onPosted={() => { draft.clear(); setIsOpen(false); setIsShared(true); onChanged(); }} />
           <PressButton disabled={draft.writing.isSending} className="justify-self-start" onClick={close}>{draft.writing.refused?.code === "FEED_NOT_FOUND" ? "Close" : draft.isDirty ? "Close, and keep what you wrote here" : "Not now"}</PressButton>
         </SafetySheet>

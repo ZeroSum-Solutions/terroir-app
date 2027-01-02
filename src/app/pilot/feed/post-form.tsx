@@ -6,10 +6,10 @@ import { feedCommandSchema, POST_TEXT_MAX, type FeedCommand } from "@/domains/pi
 import type { AttachedPhotos } from "@/domains/pilot/media/port";
 import { AUDIENCES, type Audience } from "@/domains/pilot/people/port";
 import { WineChoice, type ChosenWine } from "../inbox/wine-choice";
-import { PhotoPicker } from "../media/photo-picker";
 import { useLeaveGuardWithWords } from "../setup/setup-api";
 import { AudienceField } from "./audience-field";
 import { ChosenWines, isSameWine, type Chosen } from "./chosen-wines";
+import { DraftPhotos } from "./draft-photos";
 import { PAGE_AUDIENCES, tidy, UNSTORABLE } from "./feed-words";
 import { STILL_HERE } from "./kept-words";
 import { SendRow } from "./send-row";
@@ -46,30 +46,33 @@ export function usePostDraft(sender: FeedSender, isOver = false) {
   };
 }
 export type PostDraft = ReturnType<typeof usePostDraft>;
-type Problem = { field: "words" | "audience" | "photos"; text: string };
+/** `at` is the photos as they were then: once they change, nothing is wrong until the next press. */
+type Problem = { field: "words" | "audience" | "photos"; text: string; at: AttachedPhotos | null };
 
 /** Words, wines and photos, or only some of them, and who can read them. */
-export function PostForm({ draft, accountId, sender, asPage = null, head, page, where, onSend, onPosted }: {
+export function PostForm({ draft, accountId, sender, asPage = null, head, photoPart, page, where, onSend, onPosted }: {
   draft: PostDraft; accountId: string; sender: FeedSender;
-  /** The producer's page that it is written for. Such a post can't have photos yet, and has readers of its own. */
+  /** The producer's page that it is written for. Such a post has readers of its own. */
   asPage?: string | null;
   /** Above the fields. */
   head?: ReactNode;
+  /** Where the photos stand, for a form that comes and goes while its draft stays: see `DraftPhotos`. */
+  photoPart?: ReactNode;
   /** Where to come back to after signing in, and where the post shows, in a sentence. */
   page: string; where: string;
   onSend?: () => void; onPosted: () => void;
 }) {
   const id = useId(), words = useRef<HTMLTextAreaElement>(null), firstLevel = useRef<HTMLInputElement>(null);
-  const { text, setText, wines, setWines, photos, setPhotos, audience, setAudience, writing, isDirty, held } = draft;
+  const { text, setText, wines, setWines, photos, audience, setAudience, writing, isDirty, held } = draft;
   const [chosen, setChosen] = useState<Chosen | null>(null);
   /** The sheet for the wines goes with what was typed: a wine could still be on its way in it. */
   const [choosingIn, setChoosingIn] = useState<number | null>(null), isChoosing = choosingIn === draft.round, wineOpener = useRef<HTMLButtonElement>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   useEffect(() => { words.current?.focus(); }, []);
-  const wrong = (field: Problem["field"]) => problem?.field === field ? problem.text : null;
+  const wrong = (field: Problem["field"]) => problem?.field === field && problem.at === photos ? problem.text : null;
 
   function stop(field: Problem["field"], why: string) {
-    setProblem({ field, text: why });
+    setProblem({ field, text: why, at: photos });
     if (field === "audience") firstLevel.current?.focus(); else if (field === "words") words.current?.focus();
   }
   async function post(command: FeedCommand) {
@@ -83,7 +86,7 @@ export function PostForm({ draft, accountId, sender, asPage = null, head, page, 
     if (writing.isFixed) return;
     const said = tidy(text);
     if (photos === null) return stop("photos", "Wait for your photos, or take out the ones that can't be sent.");
-    if (said === "" && photos.photos.length === 0 && wines.length === 0) return stop("words", asPage === null ? "Write something, or add a wine or a photo." : "Write something, or add a wine.");
+    if (said === "" && photos.photos.length === 0 && wines.length === 0) return stop("words", "Write something, or add a wine or a photo.");
     if (audience === null) return stop("audience", "Choose who can read it.");
     const command = feedCommandSchema.safeParse({
       kind: "create_post", asPage, audience, text: said === "" ? null : said, wines: wines.map(({ wineId, editionId }) => ({ wineId, editionId })), photos: photos.photos.length === 0 ? null : photos,
@@ -111,7 +114,7 @@ export function PostForm({ draft, accountId, sender, asPage = null, head, page, 
       <WritingField id={`${id}-words`} label="Your words" value={text} most={POST_TEXT_MAX} rows={4} problem={wrong("words")} readOnly={writing.isFixed} fieldRef={words}
         onChange={(value) => { setText(value); setProblem(null); writing.forget(); }} />
       <ChosenWines wines={wines} disabled={writing.isFixed} chosen={chosen} opener={wineOpener} onAdd={() => { setChosen(null); setChoosingIn(draft.round); }} onChange={change} />
-      {asPage !== null ? null : <PhotoPicker accountId={accountId} opened={[]} disabled={writing.isFixed} onChange={(value) => { if (JSON.stringify(value) !== JSON.stringify(photos)) writing.forget(); setPhotos(value); setProblem((last) => last?.field === "photos" || (last && value?.photos.length) ? null : last); }} />}
+      {photoPart ?? <DraftPhotos draft={draft} accountId={accountId} />}
       {wrong("photos") ? <p role="alert" className="text-control text-risk-ink">{wrong("photos")}</p> : null}
       <AudienceField id={`${id}-audience`} legend="Who can read it" levels={asPage === null ? AUDIENCES : PAGE_AUDIENCES} isPage={asPage !== null} value={audience} disabled={writing.isFixed} problem={wrong("audience")} firstRef={firstLevel}
         onChange={(value) => { setAudience(value); setProblem(null); writing.forget(); }} />

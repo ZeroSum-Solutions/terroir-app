@@ -143,7 +143,7 @@ describe("writing as the page", () => {
     const part = await write("");
     expect(visible(sheet(part)!)).toContain("Your team can see that it was you.");
     await submit(part.querySelector("form")!);
-    expect(said(part)).toEqual(["Write something, or add a wine."]);
+    expect(said(part)).toEqual(["Write something, or add a wine or a photo."]);
     expect(feed.sent).toEqual([]);
   });
   it("offers only what a page's post can have, sends it as the page, and shows it", async () => {
@@ -151,7 +151,7 @@ describe("writing as the page", () => {
     expect([...sheet(part)!.querySelectorAll("input")].map((one) => one.value)).toEqual(["everyone", "members", "followers"]);
     expect(visible(sheet(part)!)).toContain("People who follow this producer, and anyone who follows it later. Your team can read it too.");
     expect(visible(sheet(part)!)).not.toContain("follow you");
-    expect(button(part, "Add photos")).toBeUndefined();
+    expect(sheet(part)!.contains(button(part, "Add photos"))).toBe(true);
     button(part, "Post").focus();
     await submit(part.querySelector("form")!);
     expect(feed.sent.map((one) => one.command)).toEqual([{ kind: "create_post", asPage: PAGE, audience: "everyone", text: "We start picking on Monday.", wines: [], photos: null }]);
