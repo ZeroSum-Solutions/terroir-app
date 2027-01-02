@@ -13,7 +13,10 @@ import { FieldProblem, SafetySheet, SheetProblem } from "./safety-sheet";
 import styles from "./safety.module.css";
 import { useSafetyCommand } from "./use-safety-command";
 
-/** A note as it would be sent. `isUnsure`: a report is on its way or never got an answer, so one may have been saved, perhaps with other words. */
+/**
+ * A note as it would be sent. `isUnsure`: a report is on its way or never got an answer, so one may have been saved, perhaps with other
+ * words. Once the reader was told that an earlier report still waits, it means that these words may be the ones that wait.
+ */
 export type UnsentReport = { words: string; isUnsure: boolean };
 export type ReportButtonProps = {
   /** What would be reported: its kind and its own id. For a person, `member_profile` and the member id. */
@@ -22,9 +25,9 @@ export type ReportButtonProps = {
   accountId: string | null;
   /**
    * Told what is typed here and not sent, for a page that can lose the item while somebody reports it. That is null when the button
-   * comes onto the page, without a note, and once the report was sent. When an earlier report still waits, the words were not sent, and
-   * it is null once the reader has closed the sheet that says so. After "Not now" the note stays here. Nothing is told when the page
-   * takes the button away: what it was told last is what goes with it.
+   * comes onto the page, without a note, and once the report was sent. When an earlier report still waits, this one was not saved, and it
+   * is null once the reader has closed the sheet that says so. After "Not now" the note stays here. Nothing is told when the page takes
+   * the button away: what it was told last is what goes with it. Another function is told from the next change on.
    */
   onUnsent?: (unsent: UnsentReport | null) => void;
 };
@@ -55,9 +58,9 @@ function Report({ item, accountId, onUnsent }: ReportButtonProps & { accountId: 
   const [tries, setTries] = useState(0);
   const [sent, setSent] = useState<keyof typeof SENT | null>(null);
   const opensCase = useContext(OpensCase);
-  /** A try never got an answer. No later refusal is about that one. */
-  const [maybeSent, setMaybeSent] = useState(false);
-  const { send, busy, problem, reset } = useSafetyCommand(accountId, ({ code }) => { if (code === "unknown") setMaybeSent(true); });
+  /** The notes of the tries that never got an answer, null for one without. No later refusal is about those. */
+  const [lost, setLost] = useState<(string | null)[]>([]);
+  const { send, busy, problem, reset } = useSafetyCommand(accountId, ({ code }) => { if (code === "unknown") setLost([...lost, tidyNote(note)]); });
   const opener = useRef<HTMLButtonElement>(null);
   const firstReason = useRef<HTMLInputElement>(null);
   const noteField = useRef<HTMLTextAreaElement>(null);
@@ -65,7 +68,8 @@ function Report({ item, accountId, onUnsent }: ReportButtonProps & { accountId: 
   const what = ITEM_KINDS[item.kind];
   const isPrivate = item.kind === "message";
 
-  const words = sent === null || sent === "unchanged" ? tidyNote(note) : null, isUnsure = words !== null && sent === null && (busy || maybeSent);
+  const words = sent === null || sent === "unchanged" ? tidyNote(note) : null;
+  const isUnsure = words !== null && (busy || (sent === null ? lost.length > 0 : lost.includes(words)));
   const tell = useRef(onUnsent);
   useEffect(() => { tell.current = onUnsent; });
   useEffect(() => { tell.current?.(words === null ? null : { words, isUnsure }); }, [words, isUnsure]);
@@ -89,7 +93,7 @@ function Report({ item, accountId, onUnsent }: ReportButtonProps & { accountId: 
     reset();
     if (sent === null) return;
     setSent(null);
-    setMaybeSent(false);
+    setLost([]);
     setReason(null);
     setNote("");
   }

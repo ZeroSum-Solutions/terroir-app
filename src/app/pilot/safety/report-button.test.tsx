@@ -291,6 +291,31 @@ describe("the report button", () => {
     expect(told()).toEqual([{ words: "Something new", isUnsure: false }]);
   });
 
+  it.each(["the same report again", "another reason"])("doesn't tell the page that words weren't saved which may be the ones that wait: %s", async (next) => {
+    const server = pretendSafety(), onUnsent = vi.fn();
+    const told = () => onUnsent.mock.calls.splice(0).map(([unsent]) => unsent);
+    await mount(<ReportButton item={post} accountId={bo} onUnsent={onUnsent} />);
+    await click(button("Report this"));
+    await choose(REASONS.hate);
+    await type(note(), "Rude words");
+    server.next = ["saved but lost"];
+    await send();
+    await click(button("Not now"));
+    await click(button("Report this"));
+    told();
+    // Closing the sheet doesn't tell anybody what became of the first try.
+    await type(note(), "Other words");
+    await type(note(), "Rude words");
+    expect(told()).toEqual([{ words: "Other words", isUnsure: true }, { words: "Rude words", isUnsure: true }]);
+    if (next === "another reason") await choose(REASONS.spam);
+    await send();
+    expect([heading().textContent, told()]).toEqual(["You already reported this", []]);
+    await click(button("Close"));
+    await click(button("Report this"));
+    await type(note(), "Something new");
+    expect(told()).toEqual([null, { words: "Something new", isUnsure: false }]);
+  });
+
   it("leaves the page with the note that goes with the button, and tells the next reader's page of none", async () => {
     const server = pretendSafety();
     const { createRoot } = await import("react-dom/client");
