@@ -445,6 +445,16 @@ function chatRules(createWorld: () => InboxWorld | Promise<InboxWorld>) {
       expect((await bo.leave(chatId)).outcome).toBe("done");
     });
 
+    it("ends the follows between the two for good, also on an id that one of them had before", async () => {
+      await world.close(bo.accountId);
+      const again = hands(world, await world.join({ accountId: bo.accountId }));
+      await world.follow(again, ana);
+      await world.block(ana, bo);
+      await world.block(ana, bo, false);
+      await ana.write(again, "Hello");
+      expect([await ana.list("chats"), await again.list("requests")]).toEqual([["Hello waiting"], ["Hello request"]]);
+    });
+
     it("and a mute hold for the person, also after they closed their profile and joined again", async () => {
       await world.block(ana, bo);
       await world.mute(ana, cy);
@@ -716,6 +726,8 @@ function chatRules(createWorld: () => InboxWorld | Promise<InboxWorld>) {
       const [mine, theirs] = await Promise.all([ana, bo].map(async ({ accountId }) => ({ mediaId: await world.addPhoto(accountId), description: null })));
       await refused(ana.reply(chatId, "Look", { photos: [mine, theirs] }), "MEDIA_NOT_FOUND");
       await refused(ana.reply(chatId, "Look", { photos: [{ ...mine, mediaId: crypto.randomUUID() }] }), "MEDIA_NOT_FOUND");
+      // With a wine that is not there either, it is the wine that they hear of.
+      await refused(ana.reply(chatId, "Look", { wine: { wineId: crypto.randomUUID(), editionId: null }, photos: [theirs] }), "INBOX_WINE_NOT_FOUND");
       expect(await ana.says(chatId)).toEqual(["Hello"]);
     });
   });
