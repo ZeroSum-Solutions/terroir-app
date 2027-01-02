@@ -52,6 +52,7 @@ export function FollowPerson({ page: { person, detail }, relation, accountId, on
   if (asking && now !== "yes") setAsking(false);
   if (lost && !lost.over && isDone(lost.press, relation)) setLost({ ...lost, over: true });
   if (refused && isDone(refused.press, relation)) setRefused(null);
+  const isOpen = lost !== null && !lost.over;
   useEffect(() => { newest.current = relation; }, [relation]);
   useEffect(() => {
     // Not from where the reader has gone meanwhile. After an end, a second Enter must not follow again.
@@ -97,14 +98,14 @@ export function FollowPerson({ page: { person, detail }, relation, accountId, on
     }
     const forThePage = FOR_THE_PAGE.has(sent.code), unknown = !forThePage && maybeDone(sent);
     setRefused(unknown ? null : { press, why: sent });
-    if (unknown) setLost({ press, why: sent, over: false });
+    if (unknown) setLost({ press, why: { ...sent, message: wordsAfter(isOpen, sent) }, over: false });
     // The page may also tell whether it was saved.
     if (unknown || forThePage) onChanged();
     // A button that is switched off while it sends loses the focus.
     if (focusIsFree()) part.current?.focus();
   }
 
-  const isOpen = lost !== null && !lost.over, why = refused ? { ...refused.why, message: wordsAfter(isOpen, refused.why) } : isOpen ? lost.why : null;
+  const why = refused ? { ...refused.why, message: wordsAfter(isOpen, refused.why) } : isOpen ? lost.why : null;
   return (
     <div ref={part} tabIndex={-1} role="group" aria-label="Follow" className="grid justify-items-start gap-sm outline-none" onClickCapture={guard}>
       {why && !sending ? <RefusedLine refused={why} page={`/pilot/people?id=${person.memberId}`} /> : null}

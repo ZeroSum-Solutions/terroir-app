@@ -363,11 +363,11 @@ describe("when a press doesn't work", () => {
     expect([names(page), said(page)]).toEqual([["Follow"], ["Your account is suspended."]]);
   });
 
-  it("doesn't let a refusal deny an earlier press that may have been saved", async () => {
+  it.each([["a refusal", "SAFETY_SLOW_DOWN", 429], ["a fault", "PEOPLE_UNAVAILABLE", 503]] as const)("doesn't let %s deny an earlier press that may have been saved", async (_, code, status) => {
     const { page, press } = await open();
     server.onSend = lost;
     await press("Follow");
-    server.onSend = async () => Response.json({ code: "SAFETY_SLOW_DOWN", message: "Try again later." }, { status: 429 });
+    server.onSend = async () => Response.json({ code, message: "Try again later." }, { status });
     await press("Follow");
     expect(said(page)).toEqual([`Try again later. ${STILL_UNKNOWN}`]);
   });
