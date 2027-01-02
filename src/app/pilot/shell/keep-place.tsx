@@ -21,7 +21,7 @@ const DEEDS = ["pointerdown", "touchstart", "wheel", "keydown", "click"] as cons
 type Goal = Place & {
   address: string; until: number; /** The page of that address is on the screen, and no longer the one before it. */ isHere: boolean;
   /** It has the height it had, whatever is in it. */ isHeld: boolean; /** The reader does something on the page, which is theirs from then on. */ isTaken: boolean;
-  own: number; stillSince: number; /** Where the window was last. */ at: number;
+  own: number; stillSince: number; /** Where the window was last. At first, the place itself. */ at: number;
 };
 
 const nameIn = (state: unknown) => (state as Record<string, string | undefined> | null)?.[KEY];
@@ -76,10 +76,12 @@ export function KeepPlace() {
       if (!goal) return;
       const now = performance.now(), own = ownHeight();
       if (own !== goal.own || !goal.isHere) Object.assign(goal, { own, stillSince: now });
-      const isOver = now > goal.until || (goal.isHere && own >= goal.height - 1);
+      const isStill = now - goal.stillSince >= STILL_MS, more = own - goal.height;
+      // What makes a page higher than it was may stand there only for a moment, and when it goes the browser would take the reader along.
+      const isOver = now > goal.until || (goal.isHere && more >= -1 && (more <= 1 || isStill || goal.isTaken));
       if (goal.isHeld) {
         if (isOver) return letGo();
-        if (now - goal.stillSince < STILL_MS) return;
+        if (!isStill) return;
         goal.isHeld = false;
         content.style.minHeight = "";
       }
