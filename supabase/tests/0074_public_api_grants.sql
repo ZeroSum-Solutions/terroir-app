@@ -46,7 +46,7 @@ select ok(
         'storage_units', 'slot_placements', 'slot_events', 'posts', 'post_items', 'comments', 'conversations', 'conversation_members', 'messages',
         'lessons', 'lesson_versions', 'lesson_progress', 'wine_watches', 'listings', 'listing_enquiries', 'listing_offers',
         'notices', 'notice_marks', 'wine_reviews', 'wine_review_versions', 'wine_prices', 'producer_pages', 'producer_claims', 'producer_decisions', 'producer_places',
-        'producer_invites', 'producer_history', 'producer_saves', 'clubs', 'club_members', 'club_removals', 'club_endings'
+        'producer_invites', 'producer_history', 'producer_saves', 'clubs', 'club_members', 'club_removals', 'club_endings', 'club_events', 'event_rsvps', 'event_wines', 'event_notes'
       )
       and not (
         has_table_privilege('service_role', format('%I.%I', schemaname, tablename), 'select')
@@ -117,7 +117,7 @@ select ok(
         'storage_units', 'slot_placements', 'slot_events', 'posts', 'post_items', 'comments', 'conversations', 'conversation_members', 'messages',
         'lessons', 'lesson_versions', 'lesson_progress', 'wine_watches', 'listings', 'listing_enquiries', 'listing_offers',
         'notices', 'notice_marks', 'wine_reviews', 'wine_review_versions', 'wine_prices', 'producer_pages', 'producer_claims', 'producer_decisions', 'producer_places',
-        'producer_invites', 'producer_history', 'producer_saves', 'clubs', 'club_members', 'club_removals', 'club_endings'
+        'producer_invites', 'producer_history', 'producer_saves', 'clubs', 'club_members', 'club_removals', 'club_endings', 'club_events', 'event_rsvps', 'event_wines', 'event_notes'
       )
       and not (
         has_table_privilege('authenticated', format('%I.%I', schemaname, tablename), 'select')
@@ -160,7 +160,7 @@ select ok(
         'storage_units', 'slot_placements', 'slot_events', 'posts', 'post_items', 'comments', 'conversations', 'conversation_members', 'messages',
         'lessons', 'lesson_versions', 'lesson_progress', 'wine_watches', 'listings', 'listing_enquiries', 'listing_offers',
         'notices', 'notice_marks', 'wine_reviews', 'wine_review_versions', 'wine_prices', 'producer_pages', 'producer_claims', 'producer_decisions', 'producer_places',
-        'producer_invites', 'producer_history', 'producer_saves', 'clubs', 'club_members', 'club_removals', 'club_endings'
+        'producer_invites', 'producer_history', 'producer_saves', 'clubs', 'club_members', 'club_removals', 'club_endings', 'club_events', 'event_rsvps', 'event_wines', 'event_notes'
         )
       )
       and has_table_privilege('authenticated', format('%I.%I', schemaname, tablename), 'insert,update,delete')

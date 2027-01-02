@@ -482,7 +482,7 @@ select is(pg_temp.said(format('select public.read_clubs(%L)',q)),'22023 CLUBS_RE
 -- Who may call what.
 select is((select string_agg(r||' '||p.proname,', ' order by r,p.proname) from pg_proc p cross join unnest(array['anon','authenticated','service_role']) r where p.pronamespace='public'::regnamespace
  and p.proname in ('write_club','read_clubs','public_clubs') and has_function_privilege(r,p.oid,'execute')),'authenticated read_clubs, authenticated write_club, service_role public_clubs','one role for each function');
-create temporary table s_inner as select p.oid,p.proname,p.proconfig,p.prosecdef,p.provolatile from pg_proc p where p.pronamespace='member_internal'::regnamespace and (p.proname ~ 'club' or p.proname in ('item_facts','can_see','could_open','is_party','end_notices'));
+create temporary table s_inner as select p.oid,p.proname,p.proconfig,p.prosecdef,p.provolatile from pg_proc p where p.pronamespace='member_internal'::regnamespace and ((p.proname ~ 'club' and p.proname<>'end_club_seats') or p.proname in ('item_facts','can_see','could_open','is_party','end_notices'));
 select is((select string_agg(proname,' ' order by proname) from s_inner),'act_on_club can_see club_apart club_card club_command_ok club_now club_opens club_person_can club_place club_query_ok club_standing clubs_view could_open end_club_place end_club_places end_notices forget_club_notices give_club_place is_party item_facts refuse_club shut_club','the inner functions');
 select is((select string_agg(proname||':'||r,' ') from s_inner cross join unnest(array['anon','authenticated','service_role']) r where has_function_privilege(r,oid,'execute')),null,'nobody calls them');
 select is((select string_agg(proname,' ' order by proname) from s_inner where not prosecdef),'club_command_ok club_person_can club_query_ok refuse_club','each as its owner, but for those that touch no table');
@@ -782,7 +782,7 @@ select is((select string_agg(distinct t.tgrelid::regclass||' '||(c.tgname<t.tgna
 select throws_ok($down$do $$begin
  if exists(select 1 from public.clubs) then raise exception using errcode='55000',message='CLUBS_DOWN_REQUIRES_NO_ROWS';end if;
 end $$;$down$,'55000','CLUBS_DOWN_REQUIRES_NO_ROWS','not while there is a club, also a closed one');
-truncate public.clubs,public.club_members,public.club_removals,public.club_endings;
+truncate public.clubs,public.club_members,public.club_removals,public.club_endings cascade;
 select lives_ok($down$do $$begin
  if exists(select 1 from public.clubs) then raise exception using errcode='55000',message='CLUBS_DOWN_REQUIRES_NO_ROWS';end if;
 end $$;$down$,'with none it may go');

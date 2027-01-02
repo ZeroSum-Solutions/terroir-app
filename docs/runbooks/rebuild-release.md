@@ -942,12 +942,29 @@ functions of 0220 and 0232, two of 0229 and one of 0203. No stored row changes. 
   club is locked by its row, and more than 500 people who are told at once take one lock: other notices wait for that moment.
 - **The undo stops once there was a club**, also a closed one, with `CLUBS_DOWN_REQUIRES_NO_ROWS`.
 
+### Migration 0236 on a database in use
+
+0236 adds the tastings of a club: four empty tables, a trigger on `member_blocks` and one on `member_profiles`, and three functions for the app. It replaces six
+functions of 0235 and `give_notices` of 0233. No stored row changes. It holds `member_blocks` and `member_profiles` for a moment.
+
+- **Tastings and their notes start switched off**: the rows `club_event` and `event_note` in `surface_switches`. While the first is off nobody plans one, changes one or
+  says yes. While the second is off nobody writes a note. Saying no, keeping somebody out, cancelling and deleting a note still work.
+- **`public_club_events` is for the app server alone**, and it doesn't check an age: the app does that first. Never grant it to `anon` or `authenticated`.
+- **The address is for organisers and for who is going.** Only the table `club_events` holds it. Never copy it into a notice, a report or a log.
+- **A covered wine is told to the organisers alone.** `event_wines.shown_at` is null for it. A query for support that lists wines has to leave those out.
+- **A moment that was stored doesn't move.** When a country changes its clocks by a new law, the server's time zones change with an update of the database, and
+  the tastings planned before keep the old moment. To find them: `select event_id from public.club_events e where e.starts_at > now() and e.starts_local <> e.starts_at at time zone e.time_zone`.
+  An organiser saves such a tasting once more, also with the same words. That moves it, and tells everybody who is going or waits.
+- **A club that closes tells everybody in each of its coming tastings**, and nobody else's notice is written until that is done. 60,000 notices took 5.5 seconds here,
+  and a statement may take 8. If a club has more than that (people going and waiting, added up over its coming tastings), its organisers first cancel some of them.
+- **The undo stops once a tasting was planned**, also a cancelled one, with `CLUB_EVENTS_DOWN_REQUIRES_NO_ROWS`.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234` and `0235`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235` and `0236`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] Public sign-up is off in Auth: `GET /auth/v1/settings` answers `"disable_signup": true`, also after the last change to Auth's settings.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.

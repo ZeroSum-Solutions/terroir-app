@@ -895,6 +895,82 @@ export type Database = {
           },
         ]
       }
+      club_events: {
+        Row: {
+          about: string | null
+          address: string | null
+          area: string | null
+          audience: string
+          blind: boolean
+          cancelled_at: string | null
+          changed_by: string
+          club_id: string
+          ends_at: string
+          event_id: string
+          minutes: number
+          planned_at: string
+          seats: number | null
+          starts_at: string
+          starts_local: string
+          time_zone: string
+          title: string
+          version: number
+        }
+        Insert: {
+          about?: string | null
+          address?: string | null
+          area?: string | null
+          audience: string
+          blind: boolean
+          cancelled_at?: string | null
+          changed_by: string
+          club_id: string
+          ends_at: string
+          event_id?: string
+          minutes: number
+          planned_at?: string
+          seats?: number | null
+          starts_at: string
+          starts_local: string
+          time_zone: string
+          title: string
+          version?: number
+        }
+        Update: {
+          about?: string | null
+          address?: string | null
+          area?: string | null
+          audience?: string
+          blind?: boolean
+          cancelled_at?: string | null
+          changed_by?: string
+          club_id?: string
+          ends_at?: string
+          event_id?: string
+          minutes?: number
+          planned_at?: string
+          seats?: number | null
+          starts_at?: string
+          starts_local?: string
+          time_zone?: string
+          title?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "club_events_changed_by_fkey"
+            columns: ["changed_by"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "club_events_club_id_fkey"
+            columns: ["club_id"]
+            referencedRelation: "clubs"
+            referencedColumns: ["club_id"]
+          },
+        ]
+      }
       club_members: {
         Row: {
           actor_id: string
@@ -1532,6 +1608,159 @@ export type Database = {
           sort?: number
         }
         Relationships: []
+      }
+      event_notes: {
+        Row: {
+          actor_id: string
+          deleted_at: string | null
+          event_id: string
+          half_stars: number | null
+          member_id: string
+          note_id: string
+          pour_id: string | null
+          words: string | null
+          written_at: string
+        }
+        Insert: {
+          actor_id: string
+          deleted_at?: string | null
+          event_id: string
+          half_stars?: number | null
+          member_id: string
+          note_id?: string
+          pour_id?: string | null
+          words?: string | null
+          written_at?: string
+        }
+        Update: {
+          actor_id?: string
+          deleted_at?: string | null
+          event_id?: string
+          half_stars?: number | null
+          member_id?: string
+          note_id?: string
+          pour_id?: string | null
+          words?: string | null
+          written_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "event_notes_actor_id_fkey"
+            columns: ["actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "event_notes_event_id_fkey"
+            columns: ["event_id"]
+            referencedRelation: "club_events"
+            referencedColumns: ["event_id"]
+          },
+          {
+            foreignKeyName: "event_notes_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "event_notes_pour_id_fkey"
+            columns: ["pour_id"]
+            referencedRelation: "event_wines"
+            referencedColumns: ["pour_id"]
+          },
+        ]
+      }
+      event_rsvps: {
+        Row: {
+          actor_id: string
+          event_id: string
+          member_id: string
+          seat: string
+          since: string
+          went: boolean
+        }
+        Insert: {
+          actor_id: string
+          event_id: string
+          member_id: string
+          seat: string
+          since: string
+          went?: boolean
+        }
+        Update: {
+          actor_id?: string
+          event_id?: string
+          member_id?: string
+          seat?: string
+          since?: string
+          went?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: "event_rsvps_actor_id_fkey"
+            columns: ["actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "event_rsvps_event_id_fkey"
+            columns: ["event_id"]
+            referencedRelation: "club_events"
+            referencedColumns: ["event_id"]
+          },
+          {
+            foreignKeyName: "event_rsvps_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
+      event_wines: {
+        Row: {
+          edition_id: string | null
+          event_id: string
+          position: number
+          pour_id: string
+          shown_at: string | null
+          wine_id: string
+        }
+        Insert: {
+          edition_id?: string | null
+          event_id: string
+          position: number
+          pour_id?: string
+          shown_at?: string | null
+          wine_id: string
+        }
+        Update: {
+          edition_id?: string | null
+          event_id?: string
+          position?: number
+          pour_id?: string
+          shown_at?: string | null
+          wine_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "event_wines_edition_id_fkey"
+            columns: ["edition_id"]
+            referencedRelation: "wine_page_editions"
+            referencedColumns: ["edition_id"]
+          },
+          {
+            foreignKeyName: "event_wines_event_id_fkey"
+            columns: ["event_id"]
+            referencedRelation: "club_events"
+            referencedColumns: ["event_id"]
+          },
+          {
+            foreignKeyName: "event_wines_wine_id_fkey"
+            columns: ["wine_id"]
+            referencedRelation: "wine_pages"
+            referencedColumns: ["wine_id"]
+          },
+        ]
       }
       identity_merge_log: {
         Row: {
@@ -9290,6 +9519,7 @@ export type Database = {
         }
         Returns: Json
       }
+      public_club_events: { Args: { p_query: Json }; Returns: Json }
       public_clubs: { Args: { p_query: Json }; Returns: Json }
       public_comments: {
         Args: { p_after: string; p_post_id: string }
@@ -9330,6 +9560,7 @@ export type Database = {
         Returns: Json
       }
       read_chat_with: { Args: { p_member_id: string }; Returns: Json }
+      read_club_events: { Args: { p_query: Json }; Returns: Json }
       read_clubs: { Args: { p_query: Json }; Returns: Json }
       read_comments: {
         Args: { p_after: string; p_post_id: string }
@@ -9646,6 +9877,10 @@ export type Database = {
         }[]
       }
       write_club: {
+        Args: { p_command: Json; p_operation_key: string }
+        Returns: Json
+      }
+      write_club_event: {
         Args: { p_command: Json; p_operation_key: string }
         Returns: Json
       }

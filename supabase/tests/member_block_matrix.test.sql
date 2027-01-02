@@ -74,6 +74,18 @@ insert into public.wine_prices(price_id,member_id,wine_id,amount_minor,currency,
 select pg_temp.item('club',gen_random_uuid());
 insert into public.clubs(club_id,name,access,changed_by) select id,mark,'public',pg_temp.mia() from pg_temp.one('club') union all select page,'Block matrix '||i,'public',id from s_member where i between 2 and 4;
 insert into public.club_members(club_id,actor_id,member_id,place,since,organiser_since) select case i when 1 then (select id from pg_temp.one('club')) else page end,actor,id,'organiser',now(),now() from s_member where i<5;
+-- A tasting of mia's club, and a note of hers at one of tom's, to which all of them came.
+create function pg_temp.tasting(p_id uuid,p_club uuid,p_title text,p_writer uuid,p_start timestamp) returns void language sql as $$
+ insert into public.club_events(event_id,club_id,title,audience,blind,starts_local,time_zone,minutes,starts_at,ends_at,changed_by) values(p_id,p_club,p_title,'everyone',false,p_start,'Africa/Abidjan',600,p_start at time zone 'UTC',p_start at time zone 'UTC'+interval '10 hours',p_writer) $$;
+select pg_temp.item('club_event',gen_random_uuid()),pg_temp.item('event_note',gen_random_uuid(),gen_random_uuid());
+select pg_temp.tasting(e.id,c.id,e.mark,pg_temp.mia(),'2031-06-01 19:00') from pg_temp.one('club_event') e,pg_temp.one('club') c;
+create temporary table s_tom as select gen_random_uuid() club,gen_random_uuid() event,m.id from s_member m where m.i=5;
+insert into public.clubs(club_id,name,access,changed_by) select club,'Tom''s','public',id from s_tom;
+insert into public.club_members(club_id,actor_id,member_id,place,since,organiser_since) select t.club,m.actor,m.id,case i when 5 then 'organiser' else 'member' end,now(),case i when 5 then now() end from s_tom t,s_member m;
+select pg_temp.tasting(event,club,'By tom',id,(now() at time zone 'UTC')-interval '1 hour') from s_tom;
+insert into public.event_rsvps(event_id,actor_id,member_id,seat,since) select t.event,m.actor,m.id,'going',now() from s_tom t,s_member m where m.i<5;
+insert into public.event_wines(pour_id,event_id,position,wine_id,shown_at) select n.more,t.event,1,pg_temp.wine(),now() from s_tom t,pg_temp.one('event_note') n;
+insert into public.event_notes(note_id,event_id,pour_id,actor_id,member_id,words) select n.id,t.event,n.more,m.actor,m.id,n.mark from s_tom t,pg_temp.one('event_note') n,s_member m where m.i=1;
 
 -- The matrix. `closed`: the two no longer see it of each other. `open`: they still do, and why.
 create temporary table s_matrix(kind text primary key,block text not null check(block in ('closed','open')),why text,check((block='open')=(why is not null)));
@@ -88,6 +100,8 @@ insert into s_matrix values
  ('listing_enquiry','closed',null),
  ('producer_page','open','it is a producer''s, and says who acted to its team alone'),
  ('club','open','it belongs to nobody, and the page names no organiser to somebody who has a block with one'),
+ ('club_event','open','it is its club''s and names nobody, and the list of who comes leaves out a block'),
+ ('event_note','closed',null),
  ('wine_review','closed',null),
  ('wine_price','open','it names nobody, and a no would tell whose it is');
 -- Where a reader comes across it: every list and page of its lane. %1$L is the item, %2$L what it stands in. The way from her page to the
@@ -104,6 +118,8 @@ insert into s_read values
  ('listing_enquiry','select public.read_enquiry(%1$L)'),('listing_enquiry','select public.read_enquiries(''selling'',%2$L,null)'),
  ('producer_page','select public.read_producers(jsonb_build_object(''view'',''page'',''id'',%1$L))'),('producer_page','select public.read_producers(''{"view":"directory","name":"producer page mark"}'')'),
  ('club','select public.read_clubs(jsonb_build_object(''view'',''club'',''clubId'',%1$L))'),('club','select public.read_clubs(''{"view":"clubs","text":"club mark"}'')'),
+ ('club_event','select public.read_club_events(jsonb_build_object(''view'',''event'',''eventId'',%1$L))'),('club_event','select public.read_club_events(jsonb_build_object(''view'',''club_events'',''when'',''coming'',''clubId'',(select id from pg_temp.one(''club''))))'),
+ ('event_note','select public.read_club_events(jsonb_build_object(''view'',''notes'',''eventId'',(select event from s_tom),''pourId'',%2$L))'),
  ('wine_review','select public.read_wine_reviews(jsonb_build_object(''view'',''reviews'',''wineId'',%2$L))'),
  ('wine_price','select public.read_wine_reviews(jsonb_build_object(''view'',''prices'',''wineId'',%2$L))');
 -- Every way to reach mia through it: to follow, answer, write, ask or invite. None: nobody is written to through it. %3$L is the reader, and %4$L a
@@ -122,6 +138,9 @@ insert into s_way values
  ('producer_page','invite to a team','select public.write_producer(pg_temp.key(),jsonb_build_object(''kind'',''invite'',''pageId'',%4$L,''memberId'',pg_temp.mia(),''role'',''writer''))','42501 PEOPLE_NOT_FOUND'),
  ('club','join it','select public.write_club(pg_temp.key(),jsonb_build_object(''kind'',''join_club'',''clubId'',%1$L))','PT409 CLUBS_UNAVAILABLE'),
  ('club','invite her to another','select public.write_club(pg_temp.key(),jsonb_build_object(''kind'',''admit_person'',''clubId'',%4$L,''memberId'',pg_temp.mia(),''from'',''none''))','42501 CLUBS_PERSON_NOT_FOUND'),
+ -- Coming to it takes a place in the club, and a block with an organiser ends that.
+ ('club_event','none',null,null),
+ ('event_note','none',null,null),
  ('wine_review','none',null,null),
  ('wine_price','none',null,null);
 
