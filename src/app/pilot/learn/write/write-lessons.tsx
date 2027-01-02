@@ -21,6 +21,8 @@ import { LessonForm, type Published } from "./lesson-form";
 import { HELD, heldLines, RemoveLesson, type RemovalStep } from "./write-parts";
 
 type Row = LearnRead<"authoring">["rows"][number];
+/** In one answer: whoever may still change a page's lesson writes for that page too, unless a moderator hides it. */
+const isPageHidden = ({ author }: Row, authors: Row["author"][]) => author.kind === "producer" && authors.every((other) => other.kind === "terroir" || other.pageId !== author.pageId);
 const keepsWords = (accountId: string | null) => accountId !== null && readDraft(accountId, draftSlot(null)) !== null;
 
 /**
@@ -117,7 +119,7 @@ export function WriteLessons({ here, plain, above }: { here: string | null; plai
                 : kept ? <PressButton className="justify-self-start" onClick={write}>See the lesson you were writing</PressButton> : null}
               {lessons.length > 0 ? (
                 <ul>
-                  {lessons.map((row) => <Mine key={row.lessonId} row={row} accountId={accountId} onStep={(step) => removal(row.lessonId, step)} />)}
+                  {lessons.map((row) => <Mine key={row.lessonId} row={row} pageHidden={isPageHidden(row, authors)} accountId={accountId} onStep={(step) => removal(row.lessonId, step)} />)}
                 </ul>
               ) : null}
             </div>
@@ -129,14 +131,18 @@ export function WriteLessons({ here, plain, above }: { here: string | null; plai
   );
 }
 
-function Mine({ row: { lessonId, title, author, version, changedAt }, ...remove }: { row: Row; accountId: string; onStep: (step: RemovalStep) => void }) {
-  const about = useId();
+/** One that nobody can read now can't be opened, so it is removed from here. Its title says which one, unless a moderator hid the lesson itself. */
+function Mine({ row: { lessonId, title, author, version, changedAt }, pageHidden, ...remove }: { row: Row; pageHidden: boolean; accountId: string; onStep: (step: RemovalStep) => void }) {
+  const id = useId();
+  const opens = title !== null && !pageHidden;
   return (
     <li className="border-t border-rule py-sm text-control first:border-t-0 first:pt-0">
-      {title === null ? <p>A moderator hid this lesson or its page. All you can do is remove it.</p>
-        : <Link href={lessonHref(lessonId)} onClick={guarded(lessonHref(lessonId))} className={styles.source}><span dir="auto">{title}</span></Link>}
-      <p id={about} className="text-ink-soft"><ByLine author={author} />, version {version}, {dayOf(changedAt)}</p>
-      {title === null ? <div className="mt-xs"><RemoveLesson lessonId={lessonId} about={about} {...remove} /></div> : null}
+      {opens ? <Link href={lessonHref(lessonId)} onClick={guarded(lessonHref(lessonId))} className={styles.source}><span dir="auto">{title}</span></Link>
+        : title !== null ? <p id={`${id}-title`} className="[overflow-wrap:anywhere]"><span dir="auto">{title}</span></p>
+          : <p>A moderator hid this lesson. All you can do is remove it.</p>}
+      <p id={id} className="text-ink-soft"><ByLine author={author} />, version {version}, {dayOf(changedAt)}</p>
+      {title !== null && pageHidden ? <p id={`${id}-why`} className="text-ink-soft">A moderator hid this producer’s page. The lesson comes back with it.</p> : null}
+      {opens ? null : <div className="mt-xs"><RemoveLesson lessonId={lessonId} about={title === null ? id : `${id}-title ${id} ${id}-why`} {...remove} /></div>}
     </li>
   );
 }

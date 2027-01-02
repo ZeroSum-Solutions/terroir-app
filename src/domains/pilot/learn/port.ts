@@ -216,8 +216,9 @@ export const LEARN_VIEWS = {
    * `authors` is for whom this person may write: Terroir for a moderator, and each page that gives them a role and isn't hidden.
    * The rows are the lessons they may change or remove, without the removed ones. Neither: this person writes no lessons. No
    * switch, age, consent or suspension is asked here: publishing asks, and removing asks about a suspension. `title` is null
-   * while a moderator hides the lesson or its page: it can only be removed then. A hidden page keeps its name here, taken from
-   * the page and not from `page_name`, because only its own team gets these rows.
+   * while a moderator hides the lesson itself. While a moderator hides its page, the page isn't in `authors`, and the titles and
+   * the page's name stay here, taken from the page and not from `page_name`, because only its own team gets these rows: nobody
+   * should have to guess which lesson they remove. Either way it can only be removed then.
    */
   authoring: pageOf(z.strictObject({ ...published, title: stored.nullable() })).extend({ authors: z.array(lessonAuthorSchema) }),
 } as const;

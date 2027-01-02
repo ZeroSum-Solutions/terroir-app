@@ -59,7 +59,7 @@ function Finished({ above }: { above: LearnProblem["code"] | null }) {
               <ul>
                 {body.rows.map((row) => (
                   <li key={row.lessonId} className="border-t border-rule py-sm text-control">
-                    {row.lesson === null ? <p>A lesson that was taken down</p> : (
+                    {row.lesson === null ? <p tabIndex={-1} className="outline-none">A lesson that was taken down</p> : (
                       <Link href={lessonHref(row.lessonId)} onClick={guarded(lessonHref(row.lessonId))} className={styles.source}><span dir="auto">{row.lesson.title}</span></Link>
                     )}
                     {row.lesson?.author.kind === "producer" ? <p className="text-body-sm text-ink-soft"><ByLine author={row.lesson.author} /></p> : null}

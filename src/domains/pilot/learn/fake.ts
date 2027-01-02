@@ -318,7 +318,7 @@ export class FakeLearn {
     return {
       authors: all.filter((author) => this.canWriteFor(me, author)).map((author) => this.authorOf(author)),
       ...pageOf(theirs.map((lesson) => {
-        const title = this.isOpen(lesson) ? newest(lesson).content.title : null;
+        const title = this.hidden.has(lesson.lessonId) ? null : newest(lesson).content.title;
         return { at: lesson.versions[0].at, id: lesson.lessonId, row: { ...this.head(lesson), title } };
       }), after),
     };
