@@ -37,7 +37,11 @@ describe("whose page it is", () => {
     expect(shown()).toBe(`${bo} 3`);
   });
 
-  it("puts an open sheet aside while nobody can say whose it is, so that the way on can be pressed", async () => {
+  it("leaves the way on free of an open sheet while nobody can say whose it is, and then goes on in it", async () => {
+    // The sheets that take every press. The test page doesn't tell them from others that are open, and a browser does.
+    const modal = new Set<Element>(), { showModal, close } = HTMLDialogElement.prototype;
+    vi.spyOn(HTMLDialogElement.prototype, "showModal").mockImplementation(function (this: HTMLDialogElement) { modal.add(this); showModal.call(this); });
+    vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function (this: HTMLDialogElement) { modal.delete(this); close.call(this); });
     const Page = () => { const [isOpen, setIsOpen] = useState(false); return isOpen ? <SafetySheet title="A sheet" onClose={() => setIsOpen(false)}><textarea /></SafetySheet> : <button onClick={() => setIsOpen(true)}>Open it</button>; };
     await mount(<ClubsReader>{(accountId) => <Page key={accountId} />}</ClubsReader>);
     await settle();
@@ -46,10 +50,15 @@ describe("whose page it is", () => {
     document.querySelector("textarea")!.value = "Half a report";
     let back = loseAccount();
     await comeBack();
-    expect([sheet()?.open, alertText()]).toEqual([false, "We can’t show which account is signed in right now."]);
+    // It still counts as open, because what was typed in it would go with it.
+    expect([modal.size, sheet()?.open, alertText()]).toEqual([0, true, "We can’t show which account is signed in right now."]);
     back();
     await press("Try again");
-    expect([sheet()?.open, document.querySelector("textarea")?.value]).toEqual([true, "Half a report"]);
+    expect([modal.has(sheet()!), document.querySelector("textarea")?.value, focused()]).toEqual([true, "Half a report", "A sheet"]);
+    // A return to the tab that gets its answer leaves the sheet where it is.
+    const opened = vi.mocked(HTMLDialogElement.prototype.showModal).mock.calls.length;
+    await comeBack();
+    expect([modal.has(sheet()!), opened, vi.mocked(HTMLDialogElement.prototype.showModal).mock.calls.length]).toEqual([true, 2, 2]);
     // It comes back to nobody else.
     back = loseAccount();
     await comeBack();

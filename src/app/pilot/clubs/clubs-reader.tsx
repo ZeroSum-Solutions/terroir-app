@@ -12,8 +12,8 @@ import { useSignedInAccount } from "../account/use-signed-in-account";
 import { RISK_NOTICE } from "../people/form-parts";
 import { signInTo } from "../people/people-api";
 import { focusIsFree } from "../safety/free-focus";
+import { AroundSheets } from "../safety/safety-sheet";
 import { HeldScreen } from "../setup/held-screen";
-import { useSheetsAside } from "../setup/use-sheets-aside";
 import type { Refused } from "./clubs-api";
 import { LastPress, useMayGoOn } from "./last-press";
 
@@ -45,10 +45,14 @@ export function ClubsReader({ isForm = false, after = isForm ? `${WORDS_KEPT} Ph
     if (focusIsFree(null)) document.querySelector<HTMLElement>("main h1")?.focus({ preventScroll: true });
   }, [isKnown]);
 
-  // An open sheet would take the press on "Try again", so it goes aside until the same person is confirmed.
-  const held = typeof who !== "string" || state.kind === "ready" ? null : { message: isLost ? WHO + (isForm ? " Anything you typed is still here." : "") : null }, around = useSheetsAside(held);
+  const held = typeof who !== "string" || state.kind === "ready" ? null : { message: isLost ? WHO + (isForm ? " Anything you typed is still here." : "") : null };
   if (typeof who === "string") {
-    return <div ref={around} tabIndex={-1} className="outline-none"><HeldScreen held={held} onRetry={reload}><LastPress>{children(who, seen.count)}</LastPress></HeldScreen></div>;
+    return (
+      // An open sheet leaves the press on "Try again" free, and goes on as it was once the same person is confirmed.
+      <AroundSheets value={held === null ? "shown" : held.message === null ? "asking" : "stuck"}>
+        <HeldScreen held={held} onRetry={reload}><LastPress>{children(who, seen.count)}</LastPress></HeldScreen>
+      </AroundSheets>
+    );
   }
   const problem = isLost ? <ClubsProblem problem={{ code: "unknown", words: WHO }} onRetry={() => { again.current = !isKnown; reload(); }} />
     : seen.hasEnded && who === null ? <ClubsProblem problem={{ code: "SETUP_AUTH_REQUIRED", words: `You were signed out. ${after}` }} /> : null;
