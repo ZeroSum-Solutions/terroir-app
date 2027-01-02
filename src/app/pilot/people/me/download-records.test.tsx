@@ -75,8 +75,8 @@ describe("a copy of one's own data", () => {
     const { page } = await open();
     await download(page);
     expect(files[0].name).not.toMatch(/ada/iu);
-    expect(visible(page)).toContain("One file with your profile, your followers, who you follow and who asked to follow you, your age answers");
-    expect(visible(page)).toContain("It doesn't hold your email address, your bottles, requests you sent that still wait, or anything you posted, wrote or listed.");
+    expect(visible(page)).toContain("One file with your profile, your followers, who you follow and who asked to follow you, messages you sent, your listings, what you asked sellers with your latest offer, your age answers");
+    expect(visible(page)).toContain("It doesn't hold your email address, your bottles, requests you sent that still wait, or anything else you did here, such as posts, comments, reviews and photos. If you can't see a part of a listing now, such as words a moderator hid, the file names it as left out.");
     const { workspaceId } = await contents();
     expect([...page.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toContain(`/pilot/collection?tenantId=${workspaceId}`);
   });
@@ -86,7 +86,7 @@ describe("a copy of one's own data", () => {
     await as(account, { kind: "delete_account", currentPassword: "an invented password" });
     const { page } = await open(account);
     expect(visible(page)).toContain("You don't have a profile");
-    expect(visible(page)).toContain("One file with your age answers with your country, each time you agreed to the member terms or took that back, and what we keep of profiles you closed.It doesn't hold your email address or your bottles.");
+    expect(visible(page)).toContain("One file with messages you sent, your age answers with your country, each time you agreed to the member terms or took that back, and the handle of each profile you closed.It doesn't hold your email address, your bottles, or anything else you did here, such as posts, comments, reviews and photos.");
     await download(page);
     expect(await contents()).toMatchObject({ joined: false, closedProfiles: [{ handle: "ada" }], consents: [{ agreed: true }] });
     expect(await contents()).not.toHaveProperty("followers");
@@ -107,6 +107,91 @@ describe("a copy of one's own data", () => {
     const [letGo] = timers.mock.calls.find(([, ms]) => ms === 60_000)!;
     (letGo as () => void)();
     expect(kept.size).toBe(0);
+  });
+});
+
+describe("what they wrote to others", () => {
+  const at = "2026-12-30T10:00:00.000000Z", next = "page-two", [wineId, editionId, bottleId] = [1, 2, 3].map(() => crypto.randomUUID());
+  const wine = { wineId, editionId, producer: "Clos Exemple", name: "Les Terrasses", vintage: 2019, style: "red" }, price = { amountMinor: "18000", currency: "EUR" };
+  const message = (text: string) => ({ messageId: crypto.randomUUID(), chatId: crypto.randomUUID(), at, text, wine: null, photoIds: [] });
+  const card = { sizeMl: 750, price, wine, seller: { state: "former" }, state: "open", listedAt: at, expiresAt: at, bottleGone: false };
+  const listing = (hidden = false) => ({ ...card, listingId: crypto.randomUUID(), own: { bottleId, hidden, outcome: null, enquiries: 0, waitingOffers: 0, acceptedOfferId: null } });
+  const [shown, hidden, first, second] = [listing(), { ...listing(true), wine: null }, message("Hello Bo"), message("Is it still there?")];
+  const offer = { offerId: crypto.randomUUID(), price, state: "waiting", madeAt: at, settledAt: null, wineChanged: false };
+  const asked = {
+    enquiryId: crypto.randomUUID(), listingId: crypto.randomUUID(), side: "buying", hidden: false, words: "May I come and see it?", askedAt: at, chatId: null, offer,
+    listing: { ...card, listingId: crypto.randomUUID(), seller: { state: "member", memberId: crypto.randomUUID(), handle: "sol", displayName: "Sol Example" } }, buyer: { state: "former" },
+  };
+  // Its wine's page is hidden, and the listing opens.
+  const unnamed = { ...asked, enquiryId: crypto.randomUUID(), listing: { ...asked.listing, wine: null } };
+  const unseen = { ...asked, enquiryId: crypto.randomUUID(), hidden: true, words: null, offer: null, listing: null };
+  /** Two pages of each list. Another cursor than the one it gave answers nothing. */
+  const answer = (query: URLSearchParams): object => {
+    const view = query.get("view"), after = query.get("after"), cursor = `${view}-${next}`;
+    const page = <T,>(one: T, two: T) => ({ rows: after === null ? [one] : after === cursor ? [two] : [], next: after === null ? cursor : null });
+    switch (view) {
+      case "records": { const { rows, next: more } = page(first, second); return { messages: rows, next: more }; }
+      case "mine": return { body: page<object>(shown, hidden) };
+      case "enquiries": return { body: query.get("side") === "buying" ? { rows: after === null ? [asked, unnamed] : page<object>({}, unseen).rows, next: page({}, {}).next } : page({}, {}) };
+      default: return { body: { ...shown, listingId: query.get("id"), listingVersion: 1, note: "Kept lying down.", history: [], own: { ...shown.own, historyIds: [] }, enquiryId: null } };
+    }
+  };
+
+  it("is in the file to its last page, without the name of anybody else", async () => {
+    const { page } = await open();
+    server.lane = answer;
+    await download(page);
+    expect(await contents()).toMatchObject({
+      messages: [first, second],
+      enquiries: [{ wine, words: "May I come and see it?", latestOffer: offer, leftOut: [] }, { enquiryId: unnamed.enquiryId, leftOut: ["wine"] }, { enquiryId: unseen.enquiryId, latestOffer: null, leftOut: ["wine", "words"] }],
+      listings: [{ listingId: shown.listingId, bottleId, price, note: "Kept lying down.", hiddenByModerator: false, leftOut: [] }, { listingId: hidden.listingId, hiddenByModerator: true, leftOut: ["wine", "note", "history"] }],
+    });
+    expect(await text(files[0].blob)).not.toMatch(/sol|former/iu);
+    expect(said(page)).toEqual([STARTED]);
+  });
+
+  it("holds the messages of a profile that is closed, and doesn't ask for listings then", async () => {
+    const { page } = await open(await server.world.addAccount());
+    server.lane = answer;
+    await download(page);
+    expect(await contents()).toMatchObject({ joined: false, messages: [first, second] });
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/market"))).toBe(false);
+  });
+
+  it.each(["records", "mine", "listing", "enquiries"])("asks no further for someone who signs out while the %s are read", async (view) => {
+    const { page } = await open(), slow = later();
+    server.lane = answer;
+    let isThere = false;
+    server.onRead = async (reply) => {
+      const given = await reply(), body = await given.clone().json() as Record<string, unknown>;
+      if (body.view === view && !("membership" in body)) { isThere = true; await slow.wait; }
+      return given;
+    };
+    const asks = () => vi.mocked(fetch).mock.calls.filter(([url]) => /pilot\/(inbox|market)/.test(String(url))).length;
+    await click(button(page, NAME));
+    await act(async () => { await vi.waitFor(() => expect(isThere).toBe(true)); });
+    server.account = null;
+    await sessionChanged();
+    const before = asks();
+    await slow.release();
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect([asks() - before, files, visible(page).includes("You're signed out")]).toEqual([0, [], true]);
+  });
+
+  it("stops when a page leads back to itself", async () => {
+    const { page } = await open();
+    server.lane = (query) => query.get("view") === "records" ? { messages: [first], next } : answer(query);
+    await download(page);
+    expect([files, said(page)]).toEqual([[], [FAILED]]);
+  });
+
+  it.each(["records", "mine", "listing", "enquiries"])("makes no file when the %s can't be read, or are about someone else", async (view) => {
+    const { page } = await open();
+    for (const spoiled of [{ accountId: crypto.randomUUID() }, { view: "other" }]) {
+      server.lane = (query) => ({ ...answer(query), ...(query.get("view") === view ? spoiled : {}) });
+      await download(page);
+      expect([files, said(page)]).toEqual([[], [FAILED]]);
+    }
   });
 });
 

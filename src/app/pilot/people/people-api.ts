@@ -24,13 +24,14 @@ const UNKNOWN: Partial<Record<PeopleCommand["kind"], string>> = { create_account
 /** Comes back to `page` after signing in. Use a plain link: /login is a document-only entrance. */
 export const signInTo = (page: string) => `/login?next=${encodeURIComponent(page)}`;
 
-/** Never throws. */
-async function read<T>(query: Record<string, string>, schema: z.ZodType<T>, signal?: AbortSignal): Promise<Sent<T>> {
-  const sent = await sendSetup(`${API}?${new URLSearchParams(query)}`, schema, { signal });
+/** Asks a lane's route for one view. Never throws. */
+export async function readLane<T>(api: string, query: Record<string, string>, schema: z.ZodType<T>, signal?: AbortSignal): Promise<Sent<T>> {
+  const sent = await sendSetup(`${api}?${new URLSearchParams(query)}`, schema, { signal });
   if (sent.ok || !sent.code.startsWith("HTTP_")) return sent;
   // The route's shared reader asks for a sign-in with a status and words, and no code.
   return sent.status === 401 ? { ...sent, code: "SETUP_AUTH_REQUIRED", message: PEOPLE_REFUSALS.SETUP_AUTH_REQUIRED.message } : { ...sent, message: READ_FAILED };
 }
+const read = <T>(query: Record<string, string>, schema: z.ZodType<T>, signal?: AbortSignal) => readLane(API, query, schema, signal);
 /** Who is asking and where they stand. */
 export const readMe = (signal?: AbortSignal) => read({ view: "me" }, myMembershipSchema, signal);
 /** What this lane holds about the reader, for a copy of their data. */

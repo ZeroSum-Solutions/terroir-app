@@ -16,6 +16,8 @@ export const server = {
   account: null as string | null,
   /** The email that the account page and the join page read for them. Null when that read fails. */
   email: "ada@example.test" as string | null,
+  /** What another lane's route answers about them, for the copy of their data. */
+  lane: null as unknown as (query: URLSearchParams) => object,
   /** Every command that arrived, in order. */
   sent: [] as PeopleCommand[],
   /** What the network does with a read and with a command. Both get the server's real answer to pass on, delay or lose. */
@@ -41,10 +43,15 @@ async function run(command: PeopleCommand): Promise<Response> {
   return server.account === null ? answer(await server.world.door().createAccount(command)) : refusal("PEOPLE_ALREADY_SIGNED_IN");
 }
 
+/** Somebody who wrote no message and lists no bottle. */
+const nothing = (query: URLSearchParams) => query.get("view") === "records" ? { messages: [], next: null } : { body: { rows: [], next: null } };
+const lane = async (query: URLSearchParams) => server.account === null ? refusal("SETUP_AUTH_REQUIRED")
+  : Response.json({ version: 1, accountId: server.account, view: query.get("view"), ...server.lane(query) });
+
 /** Call it once at the top of a test file. */
 export function installPeopleServer(): void {
   beforeEach(() => {
-    Object.assign(server, { world: createPeopleWorld(), account: null, email: "ada@example.test", sent: [], onRead: passOn, onSend: passOn });
+    Object.assign(server, { world: createPeopleWorld(), account: null, email: "ada@example.test", lane: nothing, sent: [], onRead: passOn, onSend: passOn });
     sessionStorage.clear();
     // The page still knows whose it was in the test before. Without this, the first read here would count as a change of person.
     window.dispatchEvent(new Event("terroir:session-changed"));
@@ -52,6 +59,7 @@ export function installPeopleServer(): void {
       const url = new URL(address, "http://local.test");
       if (url.pathname === "/api/pilot/account") return server.account && server.email
         ? Response.json({ accountId: server.account, email: server.email }) : Response.json({}, { status: server.account ? 503 : 401 });
+      if (["/api/pilot/inbox", "/api/pilot/market"].includes(url.pathname) && init?.method !== "POST") return server.onRead(() => lane(url.searchParams));
       if (url.pathname !== "/api/pilot/people") throw new Error(`Not a People request: ${address}`);
       if (init?.method !== "POST") return server.onRead(() => read(url));
       const command = peopleCommandSchema.parse(JSON.parse(String(init.body)));

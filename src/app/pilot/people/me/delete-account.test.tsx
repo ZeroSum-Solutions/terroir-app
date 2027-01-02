@@ -55,7 +55,7 @@ describe("deleting an account that joining made", () => {
     const page = await open();
     sessionStorage.setItem("terroir:pilot-setup:someone:draft:venue", "typed");
     expect(document.activeElement).toBe(document.body);
-    expect(visible(page)).toContain("First download your data, copy any posts you want to keep, and delete messages that you don't want to stay. You can't do any of this afterwards.To hide all your messages, take back your agreement first.");
+    expect(visible(page)).toContain("First download your data, copy any posts and reviews you want to keep, and delete messages that you don't want to stay. You can't do any of this afterwards.To hide all your messages, take back your agreement first.");
     await press(page, OPENER);
     const form = field(page, "currentPassword").form!;
     expect([document.activeElement, visible(form), field(page, "username").value]).toEqual([form, expect.stringContaining("Signed in as ada@example.test"), "ada@example.test"]);
@@ -273,6 +273,9 @@ describe("closing the profile of an account that stays", () => {
     const page = await open({ marked: false });
     expect(visible(page)).toContain("Your sign-in, your bottles and any restaurant you work in stay as they are.");
     expect(visible(page)).toContain("Your posts, comments, reviews, listings, watched wines and lesson progress are deleted");
+    // The account stays, so some of it can be done later too.
+    expect(visible(page)).toContain("You can't open them here afterwards.");
+    expect(visible(page)).not.toContain("You can't do any of this afterwards.");
     expect(visible(page)).toContain("Messages you sent stay with the people you wrote to, under the name “Former member”.");
     server.onRead = offline;
     await leave(page, CLOSE);

@@ -12,17 +12,16 @@ import type { Leave } from "./use-leave";
 
 type Words = { title: string; what: string; stays: string; first: string; opener: string; last: string; keep: string; busy: string };
 const SHOWN = "Messages you sent stay with the people you wrote to, under the name “Former member”.", HIDDEN = "Messages you sent stay hidden from the people you wrote to.";
-const KEPT = "Wine and producer pages you added stay, without your name. Moderators keep a copy of anything that was reported, such as a post or your name. Your handle stays, so that nobody else gets it.";
+const KEPT = "Wine and producer pages you added stay, and so do the amounts you offered sellers, without your name. Moderators keep a copy of anything that was reported, such as a post or your name. Your handle stays, so that nobody else gets it.";
 /** Every lane deletes or ends its own part in the step that closes the profile. */
 const ENDS = "You leave your chats and producer teams, and a team without another manager ends.";
-const FIRST = "First download your data, copy any posts you want to keep, and delete messages that you don't want to stay. You can't do any of this afterwards.";
 const HOW_LONG = "We haven't decided yet how long we keep these.";
 const DELETE = { last: "Delete my account for good", keep: "Keep my account", busy: "Deleting…" };
 /** An account that joining made is deleted. One that was here before stays, and only the profile closes. */
 const WORDS: Record<"account" | "unfinished" | "profile", Words> = {
   account: {
     ...DELETE, title: "Delete your account", opener: "Delete my account",
-    first: FIRST,
+    first: "First download your data, copy any posts and reviews you want to keep, and delete messages that you don't want to stay. You can't do any of this afterwards.",
     what: `You can't sign in again, and you can't undo this. Your name goes from your profile, and your follows end. Your posts, comments, reviews, listings, photos, watched wines and lesson progress are deleted. ${ENDS}`,
     stays: `${KEPT} Your bottles, age answers and agreements stay, and no other member can read them. Our sign-in log keeps your email address. ${HOW_LONG}`,
   },
@@ -35,7 +34,7 @@ const WORDS: Record<"account" | "unfinished" | "profile", Words> = {
   },
   profile: {
     title: "Close your profile", opener: "Close my profile", last: "Close my profile for good", keep: "Keep my profile", busy: "Closing…",
-    first: FIRST,
+    first: "First download your data, because your name, your lists, your listings and what you asked sellers go. Copy any posts and reviews you want to keep, and delete messages that you don't want to stay. You can't open them here afterwards.",
     what: `You can't undo this. Your name goes, and your follows end. Your posts, comments, reviews, listings, watched wines and lesson progress are deleted, and so are photos you used only there. ${ENDS} Your sign-in, your bottles and any restaurant you work in stay as they are. You can join again, but with another handle.`,
     stays: `${KEPT} Your age answers and agreements stay, and no other member can read them. ${HOW_LONG}`,
   },
