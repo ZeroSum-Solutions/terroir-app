@@ -12,7 +12,7 @@ vi.mock("next/headers", () => ({ cookies: async () => jar }));
 
 const ORIGIN = "http://127.0.0.1:3100", SERVER_KEY = "synthetic-server-key";
 const rpc = (name: string) => `POST /rest/v1/rpc/${name}`;
-const [WRITE, READ, PUBLIC, ME] = ["write_wine_review", "read_wine_reviews", "public_wine_reviews", "read_my_membership"].map(rpc);
+const [WRITE, READ, RECORDS, PUBLIC, ME] = ["write_wine_review", "read_wine_reviews", "read_wine_review_records", "public_wine_reviews", "read_my_membership"].map(rpc);
 const [reviewId, wineId, editionId, memberId, operationKey, third, priceId] = ["a1", "a2", "a3", "b1", "e1", "c3", "d1"].map((end) => `00000000-0000-4000-8000-0000000000${end}`);
 
 const raise = (message: string, code = "42501", status = 403) => () => Response.json({ code, message, details: null, hint: null }, { status });
@@ -51,6 +51,14 @@ const bodies = {
   prices: { wineId, editionId: null, ranges: [{ editionId, vintage: 2018, ...range }], rows: [{ priceId, editionId, vintage: 2018, price: addPrice.price, shop: "Example Cellars", seenOn: "2026-12-20", own: false }], next: null },
   person: { memberId, rows: [{ ...row, wine: null }], next: null },
   totals: { rows: [{ wineId, rating: { count: 1, average: null }, prices: [range] }] },
+  records: {
+    rows: [
+      { kind: "review", reviewId, wineId, editionId, wine: null, hidden: false, halfStars: 9, text: "Cherry and smoke.", audience: "only_me", writtenAt: at, changedAt: at, current: true },
+      { kind: "earlier_version", reviewId, halfStars: 8, text: null, at },
+      { kind: "price", priceId, wineId, editionId: null, wine: null, hidden: true, price: addPrice.price, shop: "Example Cellars", seenOn: "2026-12-20", addedAt: at },
+    ],
+    next: "next page",
+  },
 };
 const whole = (view: keyof typeof bodies, more: object = {}) => ({ version: 1, accountId: alice.id as string | null, view, body: bodies[view], ...more });
 const membership = (more: object) => ({ version: 1, view: "me", accountId: alice.id, ...more });
@@ -201,15 +209,38 @@ describe("reading reviews and prices", () => {
     expect(await get(READS[0][1])).toMatchObject({ status: 404, code: "REVIEWS_WINE_NOT_FOUND" });
   });
 
-  const many = Array.from({ length: 21 }, (_, index) => `${wineId.slice(0, -2)}${10 + index}`).join(",");
-  it("says that the copy of one's data isn't open yet, and asks nothing of the database", async () => {
-    await signIn();
-    expect(await get("?view=records", saidYes())).toMatchObject({ status: 403, code: "SAFETY_NOT_OPEN" });
-    expect(await get(`?view=records&memberId=${third}`, saidYes())).toMatchObject({ status: 400, code: "REVIEWS_REQUEST_INVALID" });
-    expect(calls).toEqual([]);
+  it.each([["", null], ["&after=next%20page", "next page"]])("gives a member their own reviews and prices for a copy, and asks nobody's age: %s", async (more, after) => {
+    const query = `?view=records${more}`, token = await signIn();
+    replies.set(RECORDS, says(whole("records")));
+    expect(await get(query)).toEqual({ status: 200, ...whole("records") });
+    expect(calls.map((call) => [call.what, call.token])).toEqual([["GET user", token], [RECORDS, token]]);
+    expect(calls[1].body).toEqual({ p_after: after });
+    for (const wrong of [{ accountId: third }, { accountId: null }, { view: "person" }, { body: { ...bodies.records, memberId } }]) {
+      replies.set(RECORDS, says(whole("records", wrong)));
+      expect(await get(query)).toMatchObject({ status: 503 });
+    }
+    replies.set(RECORDS, missing("read_wine_review_records"));
+    expect(await get(query)).toMatchObject({ status: 503, code: "not_ready" });
   });
 
-  it.each(["", "?view=toString", "?view=reviews", "?view=reviews&wineId=1", `?view=reviews&wineId=${wineId}&wineId=${third}`, `?view=reviews&wineId=${wineId}&accountId=1`, `?view=prices&wineId=${wineId}&after=`, `?view=reviews&wineId=${wineId}&after=next%00`, `?view=person&memberId=${third}&after=%00`,
+  it("has no copy for a visitor or for an account without a profile, and never asks as for a visitor instead", async () => {
+    for (const cookie of ["", saidYes()]) expect(await get("?view=records", cookie)).toMatchObject({ status: 401, message: "Sign in again to continue." });
+    expect(calls).toEqual([]);
+    await signIn();
+    for (const [code, status] of [["PEOPLE_NOT_JOINED", 403], ["SETUP_ACTOR_DISABLED", 403], ["SETUP_AUTH_REQUIRED", 401]] as const) {
+      replies.set(RECORDS, raise(code));
+      expect(await get("?view=records", saidYes())).toMatchObject({ status, code });
+    }
+    replies.set(RECORDS, raise("REVIEWS_REQUEST_INVALID", "22023", 400));
+    expect(await get("?view=records&after=elsewhere")).toEqual({ status: 400, code: "REVIEWS_REQUEST_INVALID", message: "Something in this request isn't right." });
+    expect(new Set(asked())).toEqual(new Set(["GET user", RECORDS]));
+    // Nobody knows who this is while Auth is down. That is no reason to sign in again.
+    replies.set("GET user", () => Response.json({ message: "down" }, { status: 500 }));
+    expect(await get("?view=records")).toMatchObject({ status: 503, message: "We can't show this right now. Try again in a moment." });
+  });
+
+  const many = Array.from({ length: 21 }, (_, index) => `${wineId.slice(0, -2)}${10 + index}`).join(",");
+  it.each(["", "?view=toString", "?view=reviews", "?view=reviews&wineId=1", `?view=reviews&wineId=${wineId}&wineId=${third}`, `?view=reviews&wineId=${wineId}&accountId=1`, `?view=prices&wineId=${wineId}&after=`, `?view=reviews&wineId=${wineId}&after=next%00`, `?view=person&memberId=${third}&after=%00`, `?view=records&memberId=${third}`, "?view=records&after=%00",
     "?view=totals", "?view=totals&wineIds=", `?view=totals&wineIds=${wineId},${wineId}`, `?view=totals&wineIds=${many}`, `?view=totals&wineIds=${wineId}&wineIds=${third}`])("is refused when no screen asks it: %s", async (query) => {
     await signIn();
     expect(await get(query, saidYes())).toEqual({ status: 400, code: "REVIEWS_REQUEST_INVALID", message: "Something in this request isn't right." });
