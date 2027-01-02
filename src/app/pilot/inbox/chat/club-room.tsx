@@ -61,7 +61,7 @@ export function ClubRoom({ clubId, accountId, check, onLed }: { clubId: string; 
 function NoRoom({ clubId }: { clubId: string }) {
   return (
     <div className="grid justify-items-start gap-md">
-      <p data-heading tabIndex={-1} className="text-control focus-ring">You can’t open this room now. It is for the people who are in the club, or it isn’t there any more.</p>
+      <p data-heading tabIndex={-1} className="text-control focus-ring">You can’t open this chat now. It is for the people who are in the club, or it isn’t there any more.</p>
       <div className={styles.ways}>
         <Link href={clubHref(clubId)} className={SECONDARY_LINK}>See the club</Link>
         <Link href="/pilot/inbox" className={SECONDARY_LINK}>Open your inbox</Link>

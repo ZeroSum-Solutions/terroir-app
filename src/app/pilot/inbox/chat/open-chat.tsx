@@ -43,7 +43,7 @@ const STANDS: Record<Chat["state"], string | null> = {
 };
 const CLUB_CLOSED = "This club is closed, so nobody can write here any more.";
 /** The server says it the same way to somebody who was put out of a club as to everybody when a moderator hides that. */
-const ROOM_GONE = "You aren’t in this room any more, or it isn’t there now.";
+const ROOM_GONE = "You aren’t in this chat any more, or it isn’t there now.";
 /** There may be no answers, and a reader who is on the page's team by now keeps them. */
 const pageHidden = (losesAnswers: boolean) => `A moderator hid this producer’s page, so you can’t ${losesAnswers ? "read its answers or " : ""}write to it now.`;
 const OWN_PAGE_HIDDEN = "A moderator hid this producer’s page, so nobody can answer here now. You can still read this.";
