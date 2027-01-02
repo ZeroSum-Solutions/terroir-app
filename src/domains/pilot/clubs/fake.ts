@@ -52,9 +52,10 @@ export class FakeClubs extends FakeBase {
     for (const member of this.members.values()) if (member.accountId === accountId) member.closed = true;
     for (const club of this.clubs.values()) {
       const row = club.rows.find((one) => one.accountId === accountId);
+      // First, as in `close_club`: an invite that a block with this organiser kept from counting doesn't count at its end either.
+      if (row?.place === "organiser" && !club.closed && !club.rows.some((one) => one !== row && one.place === "organiser")) this.shut(club);
       if (row) this.end(club, row);
       for (const one of club.endings) if (one.accountId === accountId) one.shutOut = false;
-      if (row?.place === "organiser" && !club.closed && !club.rows.some((one) => one.place === "organiser")) this.shut(club);
     }
   }
   /** A moderator hides or restores a club. */
