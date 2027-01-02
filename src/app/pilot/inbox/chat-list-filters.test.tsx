@@ -123,6 +123,54 @@ describe("Inbox ChatList search and quick filters", () => {
     expect(rows()).toHaveLength(3);
   });
 
+  describe("when a read moves the chats", () => {
+    /** Whether the first chat takes a tap now, and a second later. */
+    async function takesTap() {
+      const link = document.querySelector("li a")!, now = vi.mocked(performance.now), taken: boolean[] = [];
+      for (const later of [0, 1_000]) {
+        now.mockReturnValue(performance.now() + later);
+        const heard = vi.fn((event: Event) => event.preventDefault());
+        link.addEventListener("click", heard, { once: true });
+        await act(async () => { link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })); });
+        taken.push(heard.mock.calls.length === 1);
+        link.removeEventListener("click", heard);
+      }
+      return taken;
+    }
+    async function readAgain() {
+      vi.spyOn(performance, "now").mockReturnValue(performance.now() + 10_000);
+      await act(async () => requestPilotVisibilityCheck());
+      await settle();
+    }
+
+    it("lets go of a tap after one left what the filter shows", async () => {
+      await server.world.follow(server.bo, server.ana);
+      const dee = await server.world.join({ displayName: "Dee" });
+      await server.world.follow(server.bo, dee);
+      await write(server.world, server.ana, server.bo, "Still here");
+      const { messageId } = await write(server.world, dee, server.bo, "Taken back");
+      await openInbox("chats");
+      await chooseFilter("unread");
+      expect(rows().map((row) => row.slice(0, 3))).toEqual(["Dee", "Ana"]);
+      await run(server.world, dee, { kind: "delete", messageId });
+      await readAgain();
+      expect(rows().map((row) => row.slice(0, 3))).toEqual(["Ana"]);
+      expect(await takesTap()).toEqual([false, true]);
+    });
+
+    it("lets go of a tap after the filter came up above them", async () => {
+      await server.world.openChat(server.ana, server.bo);
+      const dee = await server.world.join({ displayName: "Dee" });
+      await server.world.openChat(dee, server.bo);
+      await openInbox("chats");
+      expect([rows().length, filterSelect()]).toEqual([2, null]);
+      await write(server.world, dee, server.bo, "Hello");
+      await readAgain();
+      expect([rows().map((row) => row.slice(0, 3)), filterSelect()]).toEqual([["Dee", "Ana"], expect.anything()]);
+      expect(await takesTap()).toEqual([false, true]);
+    });
+  });
+
   it("indexes attached wines alongside message text so wine queries match", async () => {
     await server.world.follow(server.ana, server.bo);
     await server.world.follow(server.bo, server.ana);

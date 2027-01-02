@@ -17,14 +17,15 @@ import { stops, Stopped } from "./stopped";
 import { Unsent } from "./unsent";
 import { useCounts } from "./use-counts";
 import type { ListView } from "./use-inbox-list";
+import { useTabsMoved } from "./use-tabs-moved";
 
-/** Notices get their tab here once the database gives any: `ChatList` can show them. */
 const VIEWS = [
   { view: "chats", label: "Chats", href: "/pilot/inbox", waiting: "with new messages" },
   { view: "requests", label: "Requests", href: "/pilot/inbox?view=requests", waiting: "waiting for you" },
+  { view: "notices", label: "Notices", href: "/pilot/inbox?view=notices", waiting: "new" },
 ] as const;
 
-/** The signed-in person's chats, and the requests that wait for their yes or no. */
+/** The signed-in person's chats, the requests that wait for their yes or no, and the notices of what others did. */
 export function MyInbox() {
   return (
     <SignedInOnly why="Sign in to read and answer your messages.">
@@ -39,6 +40,7 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
   const open: ListView = asked === "received" ? asked : VIEWS.find(({ view }) => view === asked)?.view ?? "chats";
   const { counts, refused, refresh } = useCounts(accountId, check);
   const { moved, settledPress } = usePressGuard();
+  const { tabs, settledPress: settledTab } = useTabsMoved(moved);
   // A no or a yes here changes what waits in a chat too.
   useEffect(() => keepAgain(), [check]);
   const page = useRef<HTMLDivElement>(null);
@@ -58,7 +60,7 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
   }
   return (
     <>
-      <nav aria-label="Inbox" className={styles.views}>
+      <nav ref={tabs} onClickCapture={settledTab} aria-label="Inbox" className={styles.views}>
         {VIEWS.map(({ view, label, href, waiting }) => (
           <Link key={view} href={href} replace scroll={false} aria-current={view === open ? "page" : undefined} className="focus-ring">
             {label}
@@ -70,7 +72,7 @@ function Mine({ accountId, check }: { accountId: string; check: number }) {
       <div ref={page} onClickCapture={settledPress}>
         <Unsent accountId={accountId} onMoved={moved} />
         <ChatList key={open} view={open} accountId={accountId} check={check} onAnswered={() => void refresh()} />
-        {open !== "received" ? <Link href={GONE_HREF} prefetch={false} scroll={false} className={`${styles.gone} focus-ring`}>Report a message that is gone</Link> : null}
+        {open === "chats" || open === "requests" ? <Link href={GONE_HREF} prefetch={false} scroll={false} className={`${styles.gone} focus-ring`}>Report a message that is gone</Link> : null}
       </div>
     </>
   );

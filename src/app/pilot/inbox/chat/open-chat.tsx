@@ -74,7 +74,7 @@ export function ChatScreen() {
 function NoChat() {
   return (
     <div className="grid justify-items-start gap-md">
-      <p data-heading tabIndex={-1} className="text-control focus-ring">We can’t find that chat. You may have left it, or it isn’t there any more.</p>
+      <p data-heading tabIndex={-1} className="text-control focus-ring">We can’t find that chat. You may not be in it any more, or it isn’t there now.</p>
       <Link href={LIST} className={SECONDARY_LINK}>Open your inbox</Link>
       <Link href={GONE_HREF} prefetch={false} className={`${inbox.gone} focus-ring`}>Report a message that is gone</Link>
     </div>

@@ -13,6 +13,8 @@ export type ListView = "chats" | "requests" | "notices" | "received";
 export type Row = InboxRead<ListView>["rows"][number];
 export const rowId = (row: Row) => ("chatId" in row ? row.chatId : "noticeId" in row ? row.noticeId : row.messageId);
 type Held = { rows: Row[]; next: string | null; pages: number };
+/** A page can be empty and still lead on, when all of it is hidden from the reader now. So many of them in a row are read for one press. */
+const EMPTY_PAGES = 5;
 /** `quiet` is a read that nobody asked for. */
 type Task = "all" | "older" | "quiet";
 export type InboxList = {
@@ -65,7 +67,7 @@ export function useInboxList(view: ListView, accountId: string, check: unknown, 
     }
     const before = kind === "older" ? shown.current : null;
     const until = kind === "older" ? (before?.pages ?? 0) + 1 : Math.max(1, shown.current?.pages ?? 1);
-    let [rows, next, pages]: [Row[], string | null, number] = [before?.rows ?? [], before?.next ?? null, before?.pages ?? 0];
+    let [rows, next, pages, empty]: [Row[], string | null, number, number] = [before?.rows ?? [], before?.next ?? null, before?.pages ?? 0, 0];
     try {
       do {
         const sent = await readInbox({ view, ...(next === null ? {} : { after: next }) }, accountId, stop.signal);
@@ -80,9 +82,9 @@ export function useInboxList(view: ListView, accountId: string, check: unknown, 
           return null;
         }
         // What moved up in between is on two pages, and belongs where it was read first.
-        const known = new Set(rows.map(rowId));
-        [rows, next, pages] = [[...rows, ...sent.value.rows.filter((row: Row) => !known.has(rowId(row)))], sent.value.next, pages + 1];
-      } while (next !== null && pages < until);
+        const known = new Set(rows.map(rowId)), added = sent.value.rows.filter((row: Row) => !known.has(rowId(row)));
+        [rows, next, pages, empty] = [[...rows, ...added], sent.value.next, pages + 1, added.length === 0 ? empty + 1 : 0];
+      } while (next !== null && (pages < until || (empty > 0 && empty < EMPTY_PAGES)));
     } catch {
       // Stopped by a newer read, or because the list left the page.
       return null;

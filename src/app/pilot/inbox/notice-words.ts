@@ -1,6 +1,8 @@
 import type { InboxRead, Notice, NoticeKind } from "@/domains/pilot/inbox/port";
 import type { ItemKind } from "@/domains/pilot/safety/port";
 
+/** The requests to follow, each with its yes and no. The page of who asks has neither, and is closed to the reader when they show it to nobody. */
+const REQUESTS = "/pilot/people";
 /** The page that a tap on a notice opens, by what it opens there. */
 const PAGES = {
   post: "/pilot/feed/post", club: "/pilot/clubs/club", club_event: "/pilot/clubs/event", producer_page: "/pilot/producers", listing: "/pilot/market/listing",
@@ -41,6 +43,6 @@ export type NoticeRow = InboxRead<"notices">["rows"][number];
 export function noticeWords({ kind, by, opensId }: Notice): { name: string | null; words: string; href: string } {
   const said = WORDS[kind];
   const name = by?.state === "member" ? by : null;
-  const href = said.opens !== null && opensId !== null ? `${PAGES[said.opens]}?id=${opensId}` : `/pilot/people?id=${name?.memberId ?? ""}`;
+  const href = said.opens !== null && opensId !== null ? `${PAGES[said.opens]}?id=${opensId}` : kind === "follow_asked" ? REQUESTS : `/pilot/people?id=${name?.memberId ?? ""}`;
   return { name: name?.displayName ?? null, words: "did" in said ? said.did : said.says, href };
 }

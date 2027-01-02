@@ -307,17 +307,7 @@ describe("chats", () => {
     const last = document.querySelector<HTMLElement>("li a")!;
     last.focus();
     await leave(last.getAttribute("href")!.split("=")[1]);
-    expect([rows().length, document.activeElement?.getAttribute("role")]).toEqual([0, "status"]);
-  });
-
-  it("offers no notices, because there are none yet, and shows the chats at their address", async () => {
-    await people(1);
-    route.query = "view=notices";
-    await mount(<MyInbox />);
-    await settle();
-    expect([...document.querySelectorAll("nav a")].map((link) => link.textContent)).toEqual(["Chats", "Requests"]);
-    expect([rows().length, tab("Chats").getAttribute("aria-current")]).toEqual([1, "page"]);
-    expect(server.reads).not.toContain("notices");
+    expect([rows().length, document.activeElement?.textContent]).toEqual([0, expect.stringMatching(/^No chats yet/)]);
   });
 
   it("opens the requests from their tab, and shows no chat there while they are not read yet", async () => {
@@ -756,6 +746,22 @@ describe("requests", () => {
     }
     expect(rows()).toHaveLength(1);
     expect(rows()[0]).toMatch(/^Ana/);
+  });
+
+  it("doesn't say that there is nothing newer while it reads the page behind the last one, or can't", async () => {
+    const waiting = await server.world.reader(server.bo.accountId).read({ view: "requests" });
+    server.nextRead = [Response.json(waiting.ok ? { ...waiting.value, next: "more" } : null)];
+    await open("requests");
+    expect(rows()).toHaveLength(1);
+    let arrive = () => {};
+    server.nextRead = [0, 1].map(() => new Promise((done) => { arrive = ((before) => () => { before(); done(failure()); })(arrive); }));
+    await click(button("Say no to Ana"));
+    await press("Say no");
+    expect([rows(), button("Show earlier requests").disabled, page()]).toEqual([[], true, expect.not.stringContaining("Nothing newer")]);
+    arrive();
+    await settle();
+    expect(alertText()).toMatch(/couldn’t load this/);
+    expect(page()).not.toContain("Nothing newer");
   });
 
   it("shows no chat with a yes and a no while the requests are not read yet", async () => {
