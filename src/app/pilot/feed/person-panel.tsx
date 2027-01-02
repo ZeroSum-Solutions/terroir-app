@@ -1,5 +1,7 @@
-import type { ComponentType } from "react";
-import type { PersonPanelProps } from "../shell/person-panels";
+"use client";
 
-/** This person's posts. Shows nothing until this lane builds it. */
-export const PersonPanel: ComponentType<PersonPanelProps> = () => null;
+import type { PersonPanelProps } from "../shell/person-panels";
+import { PersonPosts } from "./person-posts";
+
+/** This person's posts. */
+export const PersonPanel = ({ memberId, accountId }: PersonPanelProps) => <PersonPosts memberId={memberId} accountId={accountId} />;
