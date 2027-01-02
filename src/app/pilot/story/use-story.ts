@@ -8,6 +8,8 @@ import { AGE_NEEDED } from "@/lib/pilot/age-contract";
 import { recheckAccount } from "@/lib/pilot/page-account";
 
 import { useSessionRevision } from "../setup/setup-api";
+import { wineAddress } from "../wines/wines-api";
+import { openPages } from "./open-pages";
 import { readStory, type Refused } from "./story-api";
 
 type Task = "all" | "older";
@@ -20,8 +22,9 @@ const joined = (rows: StoryEntry[], more: StoryEntry[]) => {
 };
 
 /**
- * One wine's story, a page at a time. Another vintage, or only what is new, starts from the top, and nothing of what was
- * there before is shown for it. `all` reads it again as far down as it was open, and the old rows stay until then. `again`
+ * One wine's story, a page at a time. It starts from the top, or as far down as it was open when the reader left this place in
+ * the browser's history. So does another vintage, and only what is new is always from the top. Nothing of what was there before
+ * is shown for them. `all` reads it again as far down as it was open, and the old rows stay until then. `again`
  * does the same for whatever is chosen by then: `isBehind` says that this is still to come, and `isUnread` that what is here
  * is from before it. A return to the tab reads it again too, but not "Only new": what was marked as read by itself would go
  * from under the reader. Before an entry goes, `untilFree` is asked with the ones that stay.
@@ -42,7 +45,7 @@ export function useStory({ wineId, editionId, onlyNew, accountId, untilFree }: {
   const reading = useRef<AbortController | null>(null);
   const rechecked = useRef(false);
   /** How far down it was asked for: `again` can stop the read of the older entries. */
-  const wanted = useRef({ about, pages: 1 });
+  const wanted = useRef<{ about: string; pages: number } | null>(null);
 
   /** Answers with the first of the older entries that it brought, or null when a newer read or leaving stopped it. */
   const read = useCallback(async (kind: Task): Promise<{ first: StoryEntry | null } | null> => {
@@ -51,13 +54,14 @@ export function useStory({ wineId, editionId, onlyNew, accountId, untilFree }: {
     reading.current = stop;
     const open = shown.current?.about === about ? shown.current : null;
     const pages = open?.pages ?? 1;
-    const until = kind === "older" ? pages + 1 : Math.max(pages, wanted.current.about === about ? wanted.current.pages : 1);
+    const opened = openPages("story", wineAddress({ wineId, editionId }));
+    const until = kind === "older" ? pages + 1 : Math.max(pages, wanted.current?.about === about ? wanted.current.pages : onlyNew ? 1 : opened.before());
     wanted.current = { about, pages: until };
     // Older entries don't follow what stood here before a command, or the watch would stay as it was then.
     let next: Held | null = kind === "older" && open?.turn === turn ? open : null;
     setTask(kind);
     setRefused(null);
-    do {
+    for (;;) {
       const got = await readStory({ view: "story", wineId, editionId: editionId ?? undefined, only: onlyNew ? "new" : undefined, after: next?.next ?? undefined }, accountId, stop.signal).catch(() => null);
       // Stopped by a newer read, or because the panel left the page.
       if (got === null || stop.signal.aborted) return null;
@@ -80,10 +84,14 @@ export function useStory({ wineId, editionId, onlyNew, accountId, untilFree }: {
       }
       // What is new, and up to when, comes from the first page: it covers the whole wine.
       next = { wine, about, rows: joined(next?.rows ?? [], got.value.rows), next: got.value.next, pages: (next?.pages ?? 0) + 1, turn, watch: next ? next.watch : got.value.watch };
-    } while (next.next !== null && next.pages < until);
+      if (next.next === null || next.pages >= until) break;
+      // Nothing stands here yet, so the reader doesn't wait for the last page to see the first.
+      if (open === null) { shown.current = next; setHeld(next); }
+    }
     await untilFree(next.rows.map(entryKey), stop.signal);
     if (stop.signal.aborted) return null;
     rechecked.current = false;
+    if (!onlyNew) opened.keep(next.pages);
     shown.current = next;
     // Together with the rows: a button that waits for them comes back with its new words.
     setHeld(next);
