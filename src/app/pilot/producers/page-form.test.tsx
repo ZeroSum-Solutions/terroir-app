@@ -117,11 +117,23 @@ describe("changing the page", () => {
   it("doesn't say that changes are gone which may have been saved", async () => {
     await open(<PageForm id={pageId} />);
     await type(field("region"), "Valle");
-    server.nextSend = ["lostAfter", refusal("SAFETY_SLOW_DOWN", 429)];
+    server.nextSend = ["lostAfter", new Response("<html>", { status: 403 })];
     await submit();
     await submit();
     await press("Drop my changes and show the newest");
     expect([field("region").value, status()]).toEqual(["Valle", ["This is the page as it is now. Check whether your changes are in it."]]);
+  });
+
+  it("doesn't say that nothing was saved to somebody who can't save any more and doesn't know", async () => {
+    await open(<PageForm id={pageId} />);
+    await type(field("region"), "Valle");
+    server.nextSend = ["lostAfter"];
+    await submit();
+    await joins(bo, "manager");
+    await run(server.world, bo.accountId, { kind: "set_role", pageId, memberId: ana.memberId, role: "writer" });
+    await comeBack();
+    expect([await leaves(), text()]).toEqual([false, expect.stringContaining("We don’t know if this was saved, and you can’t send it again now. Copy what you need, drop your changes, then leave.")]);
+    expect(text()).not.toMatch(/is not saved|are not saved/);
   });
 
   it("leaves no refusal over a form that follows a newer page", async () => {

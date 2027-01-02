@@ -115,6 +115,7 @@ function Form({ page, may, start, typed, unsaved, waiting, busy, problem, back, 
   // While nobody knows if it was saved, the same words can go out again, and only those: others would meet the first ones.
   const locked = busy || waiting || unsure || !may;
   const held = useLeaveGuardWithWords(busy || unsaved, busy ? "The page is being saved. Wait for the answer."
+    : !may && unsure ? "We don’t know if this was saved, and you can’t send it again now. Copy what you need, drop your changes, then leave."
     : !may ? "What you typed is not saved, and you can’t save it now. Copy what you need, drop your changes, then leave."
     : unsure ? "We don’t know yet if this was saved. Press “Save page” again, or drop your changes, then leave." : "What you typed is not saved yet. Save it, or drop your changes, then leave.");
   const now = (field: keyof Typed) => typed[field] ?? page[field] ?? "";
