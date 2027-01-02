@@ -913,6 +913,34 @@ export type Database = {
           },
         ]
       }
+      closed_apart: {
+        Row: {
+          actor_id: string
+          blocked_since: string | null
+          member_id: string
+          muted: boolean
+        }
+        Insert: {
+          actor_id: string
+          blocked_since?: string | null
+          member_id: string
+          muted: boolean
+        }
+        Update: {
+          actor_id?: string
+          blocked_since?: string | null
+          member_id?: string
+          muted?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: "closed_apart_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+        ]
+      }
       club_endings: {
         Row: {
           actor_id: string
@@ -3177,10 +3205,10 @@ export type Database = {
         }
         Relationships: [
           {
-            foreignKeyName: "messages_chat_id_writer_id_fkey"
-            columns: ["chat_id", "writer_id"]
-            referencedRelation: "conversation_members"
-            referencedColumns: ["chat_id", "member_id"]
+            foreignKeyName: "messages_chat_id_fkey"
+            columns: ["chat_id"]
+            referencedRelation: "conversations"
+            referencedColumns: ["chat_id"]
           },
           {
             foreignKeyName: "messages_edition_id_fkey"
@@ -3193,6 +3221,12 @@ export type Database = {
             columns: ["wine_id"]
             referencedRelation: "wine_pages"
             referencedColumns: ["wine_id"]
+          },
+          {
+            foreignKeyName: "messages_writer_id_fkey"
+            columns: ["writer_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
           },
         ]
       }
@@ -3437,6 +3471,64 @@ export type Database = {
           name?: string
         }
         Relationships: []
+      }
+      page_chats: {
+        Row: {
+          answered: boolean
+          chat_id: string
+          left_at: string | null
+          member_id: string
+          page_id: string
+          seen_at: string | null
+          team_id: string
+          team_seen_at: string | null
+        }
+        Insert: {
+          answered?: boolean
+          chat_id: string
+          left_at?: string | null
+          member_id: string
+          page_id: string
+          seen_at?: string | null
+          team_id: string
+          team_seen_at?: string | null
+        }
+        Update: {
+          answered?: boolean
+          chat_id?: string
+          left_at?: string | null
+          member_id?: string
+          page_id?: string
+          seen_at?: string | null
+          team_id?: string
+          team_seen_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "page_chats_chat_id_fkey"
+            columns: ["chat_id"]
+            referencedRelation: "conversations"
+            referencedColumns: ["chat_id"]
+          },
+          {
+            foreignKeyName: "page_chats_member_id_fkey"
+            columns: ["member_id"]
+            referencedRelation: "member_profiles"
+            referencedColumns: ["member_id"]
+          },
+          {
+            foreignKeyName: "page_chats_page_id_fkey"
+            columns: ["page_id"]
+            referencedRelation: "producer_pages"
+            referencedColumns: ["page_id"]
+          },
+          {
+            foreignKeyName: "page_chats_team_id_fkey"
+            columns: ["team_id"]
+            referencedRelation: "producer_claims"
+            referencedColumns: ["claim_id"]
+          },
+        ]
       }
       personal_contexts: {
         Row: {
@@ -9819,6 +9911,7 @@ export type Database = {
         Returns: Json
       }
       read_chat_with: { Args: { p_member_id: string }; Returns: Json }
+      read_chat_with_page: { Args: { p_page_id: string }; Returns: Json }
       read_club_events: { Args: { p_query: Json }; Returns: Json }
       read_clubs: { Args: { p_query: Json }; Returns: Json }
       read_comments: {
@@ -9869,6 +9962,10 @@ export type Database = {
       read_my_requests: { Args: { p_after: string }; Returns: Json }
       read_my_standing: { Args: never; Returns: Json }
       read_my_wines: { Args: { p_query: Json }; Returns: Json }
+      read_page_chats: {
+        Args: { p_after: string; p_page_id: string }
+        Returns: Json
+      }
       read_person_comments: {
         Args: { p_after?: string; p_member_id: string }
         Returns: Json

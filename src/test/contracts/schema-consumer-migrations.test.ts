@@ -178,6 +178,9 @@ const BUCKET = /^(?:begin )?(?:perform pg_catalog\.set_config\('storage\.allow_d
 /** The block of a down file that refuses while rows would be lost. */
 const isGuard = (statement: Statement) => onlyLooks(statement, new RegExp(`^begin ${HOLD}$`))
   && statements(statement.bodies[0]!).some(({ text }) => /\braise exception\b[^']*('[^']*'[^']*)*?'\w*_DOWN_REQUIRES_\w+'/.test(text));
+/** What an up file holds before it changes tables that people use, in a block of its own. Readers take such tables in any order, so it waits for the first one only. */
+const onlyLocks = ({ head, bodies }: Statement) => head === "do $body$" && statements(bodies[0]!).every((step, i, all) => (i > 0 && i === all.length - 1
+  ? step.head === "end" : new RegExp(`^${i ? "" : "begin "}lock table ${NAME}${i ? `(?:,${NAME})*` : ""} in (?:access|share row) exclusive mode${i ? " nowait" : ""}$`).test(step.head)));
 const lockOf = ({ head }: Statement) => {
   const [, tables, nowait] = new RegExp(`^lock table (${NAME}(?:,${NAME})*) in access exclusive mode( nowait)?$`).exec(head) ?? [];
   return tables ? { tables: parts(tables), waits: !nowait } : undefined;
@@ -271,7 +274,7 @@ function unseen(down: Statement[], text: string): string[] {
 
 const CHECKS = {
   "uses only the forms that these checks can read": ({ up, down }: Migration) => [
-    ...up.filter((statement) => !UP.test(statement.head) && !onlyLooks(statement) && !loans(up).includes(statement)),
+    ...up.filter((statement) => !UP.test(statement.head) && !onlyLooks(statement) && !onlyLocks(statement) && !loans(up).includes(statement)),
     ...opening(down).rest.filter((statement) => !DOWN.test(statement.head) && !onlyLooks(statement, BUCKET) && !isGuard(statement) && !loans(down).includes(statement)),
   ].map(({ head }) => `${head}: these checks can't read this form`),
 
@@ -306,11 +309,14 @@ const CHECKS = {
     const sum = new Map<string, number>(), constraints = "alter table (NAME drop constraint \\w+)";
     for (const statement of up) count(sum, statement);
     for (const kind of answersOf(one)) sum.set(`row kind=${kind} on ${ANSWERS}`, 1);
-    const taken = [...sum].filter(([, by]) => by < 0).map(([thing]) => `${thing}: an older migration made it`);
+    // A foreign key may go when the up file gives the same table another one for it, and the down file puts it back.
+    const swapped = each(up, "alter table (NAME drop constraint \\w+_fkey)").filter((thing) => each(down, "alter table (NAME add constraint \\w+)").includes(thing.replace(" drop ", " add "))
+      && each(up, "alter table (NAME) add constraint \\w+_fkey foreign key").includes(thing.split(" ")[0]!));
+    const taken = [...sum].filter(([thing, by]) => by < 0 && !swapped.some((key) => thing === `constraint ${key.split(" ")[3]} on ${key.split(" ")[0]}`)).map(([thing]) => `${thing}: an older migration made it`);
     const inside = down.flatMap(({ bodies }) => bodies.flatMap(statements)).filter(({ head }) => head.startsWith("delete "));
     for (const statement of [...down, ...inside]) count(sum, statement);
     // A constraint that is dropped and added again counts as nothing above, so the down file has to do the same.
-    const again = each(up, constraints).filter((thing) => !each(down, constraints).includes(thing)).map((thing) => `${thing}: not put back`);
+    const again = each(up, constraints).filter((thing) => !swapped.includes(thing) && !each(down, constraints).includes(thing)).map((thing) => `${thing}: not put back`);
     const triggers = made.filter(({ statement }) => / returns trigger /.test(statement.head)).map(({ name }) => name);
     const wide = each(down, "drop function (NAME)\\(\\) cascade").filter((name) => !triggers.includes(name)).map((name) => `${name}: only the function of a trigger may take others with it`);
     return [...taken, ...again, ...wide, ...[...sum].map(([thing, by]) => `${thing}: ${by > 0 ? "not dropped" : "dropped, but not made here"}`)];
@@ -456,6 +462,24 @@ notify pgrst,'reload schema';`;
     const loud = (sql: string) => sql.replace(/\b(create|table|function|grant|execute|on|to|drop|lock|revoke|all|from|alter|do|insert|delete)\b/g, (word) => word.toUpperCase())
       .replace(/^/gm, "  /* note; */ ").replace(/$/gm, " -- ' ; $$");
     expect(sample(loud(UP), loud(DOWN))).toEqual([]);
+  });
+
+  it("lets an up file hold tables that are in use, and waits for the first one only", () => {
+    const held = (...locks: string[]) => sample(swap(UP, "create schema shop;", `do $$begin ${locks.join(";")};end $$;\ncreate schema shop;`), DOWN);
+    const first = "lock table public.actors in access exclusive mode", next = "lock table public.posts,public.people in share row exclusive mode nowait";
+    for (const good of [[first], [first, next]]) expect(held(...good)).toEqual([]);
+    for (const wrong of [[next], [first, next.replace(" nowait", "")], [first, next.replace("share row exclusive", "share")], [first, "delete from public.posts"], ["lock table public.actors,public.posts in access exclusive mode"]]) {
+      expect(held(...wrong)).toEqual([cannot("do $body$")]);
+    }
+  });
+
+  it("lets other foreign keys take the place of one, if the down file puts that back", () => {
+    const gone = "drop constraint actors_a_fkey", other = "constraint actors_b_fkey foreign key(b) references public.posts(id)", was = "add constraint actors_a_fkey foreign key(a,b) references public.posts(a,b)";
+    const up = more(UP, `alter table public.actors ${gone},add ${other}`), down = (...steps: string[]) => more(DOWN, `alter table public.actors ${["drop constraint actors_b_fkey", ...steps].join(",")}`);
+    const TAKEN = "constraint actors_a_fkey on public.actors: an older migration made it";
+    expect(sample(up, down(was))).toEqual([]);
+    expect(sample(up, down())).toEqual([TAKEN, "public.actors drop constraint actors_a_fkey: not put back", "constraint actors_a_fkey on public.actors: dropped, but not made here"]);
+    expect(sample(more(UP, `alter table public.actors ${gone}`), more(DOWN, `alter table public.actors ${was}`))).toContain(TAKEN);
   });
 
   it("accepts a function that fills a table made here, and nothing more", () => {

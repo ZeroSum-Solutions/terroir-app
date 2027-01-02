@@ -1101,12 +1101,37 @@ its year and closing a profile wait too. Reading, asking and offering go on.
 - **Take 0245 back before 0237, 0233 or 0231.** Nothing stops those from going first. Without 0237 a save that names a line fails. Without 0233 it is refused, and a save that
   names none leaves the old lines on show. Without 0231 a report no longer copies the lines, and the undo of 0245 stops because `post_items` is gone.
 
+### Migration 0246 on a database in use
+
+0246 lets a person write to a producer's page, and the page's team answer. It adds two empty tables, a second kind of `conversations`, two reads and thirteen functions in a new
+form. No stored row changes. Two keys on `messages` take the place of one, and that holds `messages`, `conversations` and the tables they point at, such as the profiles. With
+500,000 messages here it was 0.1 seconds. Nobody can read or write a message then, join, close a profile, or change a page or its team. The file waits for the first table alone. If
+another one is busy, it stops with `55P03` and has changed nothing: run it again at a quiet moment.
+
+- **It is on as soon as `message` and `producer_page` both are.** Either of them off stops every such chat, and one is enough. Reading goes on. To turn off both, use a statement each:
+  writing in such a chat holds both, so one statement for the two can end in a deadlock while people write, and then it turned nothing off.
+- **The person never learns who answered**, and a case must not tell them. An answer names the page to its reader. `page_chats` and the writer of a message say who it was: that is
+  for the team and for moderators. Nobody else sees a suspension over an answer. Who wrote it finds it on their own safety page, like any other.
+- **A chat belongs to the team that it was begun with** (`page_chats.team_id`, the claim). A later team doesn't find it, and a claim that is taken away takes the answers from
+  the person for good. Hiding the page does that only until it is back.
+- **`closed_apart` keeps who stood in a block with somebody who closed their profile, and who had muted them**, for those who had written to a page. Nothing reads it but these chats. Never
+  show it, and never fill or clean it by hand: it would tell whose a closed profile was.
+- **A photo on a producer's page, its posts or its answers has no other use now.** Where one person had put the same photo on a page and on something of their own, both stay, and a
+  new place for either is refused with `MEDIA_NOT_FOUND`. This lists them, and is empty while no function puts a photo on a page:
+  `select media_id from member_media_uses group by media_id having count(*)>1 and bool_or(member_internal.written_as_page(kind,item_id));`
+- **Long lists.** With 20,000 chats of one page the list took 0.06 seconds here, the numbers of the inbox 0.13 and what was received 1.7. For somebody who had muted all of
+  those 20,000 people the list took 4.4 and the numbers 4.8, and with a block on each of them what was received took 5.3. A call is stopped after 8.
+- **The undo stops once there is such a chat**, with `PAGE_CHATS_DOWN_REQUIRES_NO_ROWS`. From then on, repair forward. Its down file may stop with `55P03`: it has changed nothing then,
+  run it again. A command of the inbox that waits while the undo goes in can fail once. It saves nothing, and works when it is sent again.
+- **Take 0246 back before any older migration from 0205 on.** Nothing stops most of those from going first, and some put back a function that knows nothing of these chats. Without 0239
+  or 0236, for one, a moderator who wrote to a page could read in a case who answered.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235`, `0236`, `0237`, `0238`, `0239`, `0240`, `0241`, `0242`, `0243`, `0244` and `0245`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187`, `0190`, `0191`, `0192`, `0193`, `0194`, `0195`, `0196`, `0197`, `0198`, `0199`, `0200`, `0201`, `0202`, `0203`, `0204`, `0205`, `0206`, `0207`, `0208`, `0209`, `0210`, `0211`, `0212`, `0213`, `0214`, `0215`, `0216`, `0217`, `0218`, `0219`, `0220`, `0221`, `0222`, `0223`, `0224`, `0225`, `0226`, `0227`, `0228`, `0229`, `0230`, `0231`, `0232`, `0233`, `0234`, `0235`, `0236`, `0237`, `0238`, `0239`, `0240`, `0241`, `0242`, `0243`, `0244`, `0245` and `0246`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] Public sign-up is off in Auth: `GET /auth/v1/settings` answers `"disable_signup": true`, also after the last change to Auth's settings.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.

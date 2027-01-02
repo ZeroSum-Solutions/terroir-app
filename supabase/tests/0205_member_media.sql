@@ -122,8 +122,9 @@ select pg_temp.add(1,n) from generate_series(2,12) n;
 select pg_temp.add(2,n) from generate_series(21,23) n;
 select is(pg_temp.save(1,1,array[3,1,2],'{}')||' '||pg_temp.seen(2,1),'saved 3 1 2','three photos in the order of the list');
 select is((select array_agg(p.n order by p.n) from s_photo p join public.member_media m on m.media_id=p.id where m.used_at is not null),array[1,2,3],'these three count as used');
-select lives_ok(format('select member_internal.attach_media(pg_temp.actor(1),%L,pg_temp.key(97),jsonb_build_object(''shown'',''[]''::jsonb,''photos'',jsonb_build_array(jsonb_build_object(''mediaId'',(select id from s_big),''description'',null))))',k),'a photo on a '||k)
- from unnest(array['storage_unit','post','message','producer_page','club']) k;
+create function pg_temp.big_on(k text) returns text language sql as $$ select format('select member_internal.attach_media(pg_temp.actor(1),%L,pg_temp.key(97),jsonb_build_object(''shown'',''[]''::jsonb,''photos'',jsonb_build_array(jsonb_build_object(''mediaId'',(select id from s_big),''description'',null))))',k) $$;
+select lives_ok(pg_temp.big_on(k),'a photo on a '||k) from unnest(array['storage_unit','post','message','club']) k;
+select throws_ok(pg_temp.big_on('producer_page'),'42501','MEDIA_NOT_FOUND','and a producer''s page shares none of those, since 0246');
 select is(member_internal.item_photos(null,'club',pg_temp.key(1))->0,jsonb_build_object('mediaId',pg_temp.photo(3),'description','Photo 3','width',640,'height',480),'one photo, whole');
 select is(member_internal.item_photos_for_report('club',pg_temp.key(1)),member_internal.item_photos(null,'club',pg_temp.key(1)),'the copy in a report has the same fields');
 select is(member_internal.item_photos(null,'club',pg_temp.key(96))||member_internal.item_photos_for_report('club',pg_temp.key(96)),'[]','an item without photos has an empty list');
