@@ -122,6 +122,13 @@ function run(body: string): Response {
     const ids = [command.wineId, command.intoId], had = server.pairs.find(({ goes, stays }) => ids.includes(goes.wineId) && ids.includes(stays.wineId));
     return Response.json({ version: 1, operationKey, replayed: false, kind: "suggest_merge", outcome: had ? "unchanged" : "suggested", mergeId: had?.mergeId ?? NEW });
   }
+  if (command.kind === "check_wine") {
+    const { wineId, seen, wrong } = command;
+    if (!server.moderators.includes(server.account)) return notModerator();
+    if (seen !== server.page.factsVersion) return refusal("WINES_FACTS_CHANGED");
+    server.page = { ...server.page, checked: true, factsVersion: "c".repeat(64), facts: server.page.facts.filter(({ field }) => !wrong.includes(field)) };
+    return Response.json({ version: 1, operationKey, replayed: false, kind: "check_wine", wineId });
+  }
   if (command.kind === "decide_merge") {
     if (!server.moderators.includes(server.account)) return notModerator();
     const { mergeId, accept } = command, had = server.pairs.find((one) => one.mergeId === mergeId);
@@ -129,7 +136,6 @@ function run(body: string): Response {
     server.pairs = server.pairs.filter(({ mergeId: other, goes, stays }) => other !== mergeId && !(accept && [goes.wineId, stays.wineId].includes(had.goes.wineId)));
     return Response.json({ version: 1, operationKey, replayed: false, kind: "decide_merge", outcome: accept ? "merged" : "refused", mergeId });
   }
-  if (command.kind !== "link" && command.kind !== "unlink") throw new Error(`Not a command of this page: ${command.kind}`);
   const { kind, packageId } = command, wine = kind === "link" ? LINKED : null;
   server.wines = server.wines.map((one) => one.packageId === packageId ? { ...one, wine } : one);
   return Response.json({ version: 1, operationKey, replayed: false, kind, packageId, ...(wine ? { outcome: "linked", wine } : { outcome: "unlinked" }) });
